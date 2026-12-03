@@ -180,82 +180,30 @@ impl KiteFeed {
         let Some(sub) = self.subs.get(&token) else {
             return;
         };
-        let div = match token & 0xff {
-            3 => 10_000_000.0, // CDS
-            6 => 10_000.0,     // BCD
-            _ => 100.0,
+        let packet = Packet {
+            bytes: p,
+            div: match token & 0xff {
+                3 => 10_000_000.0, // CDS
+                6 => 10_000.0,     // BCD
+                _ => 100.0,
+            },
         };
-        let price = |o: usize| f64::from(be_i32(p, o)) / div;
-        let qty = |o: usize| i64::from(be_u32(p, o));
-        let now = now_ms();
         let mut t = NormalizedTick {
             symbol: sub.symbol.clone(),
             exchange: sub.exchange.clone(),
             mode: packet_mode(p.len(), sub.mode).code(),
-            ltp: price(4),
-            timestamp_ms: now,
+            ltp: packet.price(4),
+            timestamp_ms: now_ms(),
             ..Default::default()
         };
-        let mut depth = None;
-        match p.len() {
+        let depth = match p.len() {
             28 | 32 => {
-                // Index packet (Kite docs "Index packet structure"): ltp,
-                // high, low, open, close, change, then the exchange time in
-                // full mode. Its order is not the quote packet's.
-                t.high = price(8);
-                t.low = price(12);
-                t.open = price(16);
-                t.close = price(20);
-                t.change = price(24);
-                if t.close > 0.0 {
-                    t.change_percent = round2(t.change / t.close * 100.0);
-                }
-                if p.len() == 32 {
-                    t.last_trade_time_ms = i64::from(be_u32(p, 28)) * 1000;
-                    // Web `_transform_index_tick`: `exchange_timestamp`.
-                    t.extras.exchange_time_ms = Some(t.last_trade_time_ms);
-                }
-                t.absent = NOT_IN_AN_INDEX_PACKET;
-                // The packet's own change, sent even when it is 0 (web
-                // `price_change`, as recorded).
-                t.carried = AbsentFields::of(&[QuoteField::Change]);
+                index_packet(&packet, &mut t);
+                None
             }
-            n if n >= 44 => {
-                t.last_quantity = qty(8);
-                t.average_price = price(12);
-                t.volume = qty(16);
-                t.total_buy_quantity = qty(20);
-                t.total_sell_quantity = qty(24);
-                t.open = price(28);
-                t.high = price(32);
-                t.low = price(36);
-                t.close = price(40);
-                t.derive_change();
-                if n >= 184 {
-                    t.last_trade_time_ms = i64::from(be_u32(p, 44)) * 1000;
-                    t.oi = qty(48);
-                    let level = |o: usize| DepthLevel {
-                        quantity: i64::from(be_u32(p, o)),
-                        price: f64::from(be_i32(p, o + 4)) / div,
-                        orders: i64::from(be_u16(p, o + 8)),
-                    };
-                    let buy: Vec<DepthLevel> = (0..5).map(|i| level(64 + i * 12)).collect();
-                    let sell: Vec<DepthLevel> = (0..5).map(|i| level(124 + i * 12)).collect();
-                    depth = Some(NormalizedDepth {
-                        symbol: t.symbol.clone(),
-                        exchange: t.exchange.clone(),
-                        ltp: t.ltp,
-                        total_buy_quantity: t.total_buy_quantity,
-                        total_sell_quantity: t.total_sell_quantity,
-                        buy,
-                        sell,
-                        timestamp_ms: now,
-                        ..Default::default()
-                    });
-                }
-            }
-            _ => {}
-        }
+            n if n >= 44 => regular_packet(&packet, &mut t),
+            _ => None,
+        };
         out.push(FeedEvent::Tick(t));
         if let Some(d) = depth {
             out.push(FeedEvent::Depth(d));
@@ -321,6 +269,82 @@ impl KiteFeed {
             },
         }
     }
+}
+
+/// One Kite packet and its segment's price divisor.
+struct Packet<'a> {
+    bytes: &'a [u8],
+    div: f64,
+}
+
+impl Packet<'_> {
+    fn price(&self, o: usize) -> f64 {
+        f64::from(be_i32(self.bytes, o)) / self.div
+    }
+
+    fn qty(&self, o: usize) -> i64 {
+        i64::from(be_u32(self.bytes, o))
+    }
+}
+
+/// Index packet (Kite docs "Index packet structure"): ltp, high, low,
+/// open, close, change, then the exchange time in full mode. Its order is
+/// not the quote packet's.
+fn index_packet(p: &Packet, t: &mut NormalizedTick) {
+    t.high = p.price(8);
+    t.low = p.price(12);
+    t.open = p.price(16);
+    t.close = p.price(20);
+    t.change = p.price(24);
+    if t.close > 0.0 {
+        t.change_percent = round2(t.change / t.close * 100.0);
+    }
+    if p.bytes.len() == 32 {
+        t.last_trade_time_ms = i64::from(be_u32(p.bytes, 28)) * 1000;
+        // Web `_transform_index_tick`: `exchange_timestamp`.
+        t.extras.exchange_time_ms = Some(t.last_trade_time_ms);
+    }
+    t.absent = NOT_IN_AN_INDEX_PACKET;
+    // The packet's own change, sent even when it is 0 (web
+    // `price_change`, as recorded).
+    t.carried = AbsentFields::of(&[QuoteField::Change]);
+}
+
+/// Quote (44 bytes) and full (184 bytes) packet of an instrument: the
+/// quote fields, and in full mode the trade time, OI and the five-level
+/// book, returned beside the tick.
+fn regular_packet(p: &Packet, t: &mut NormalizedTick) -> Option<NormalizedDepth> {
+    t.last_quantity = p.qty(8);
+    t.average_price = p.price(12);
+    t.volume = p.qty(16);
+    t.total_buy_quantity = p.qty(20);
+    t.total_sell_quantity = p.qty(24);
+    t.open = p.price(28);
+    t.high = p.price(32);
+    t.low = p.price(36);
+    t.close = p.price(40);
+    t.derive_change();
+    if p.bytes.len() < 184 {
+        return None;
+    }
+    t.last_trade_time_ms = i64::from(be_u32(p.bytes, 44)) * 1000;
+    t.oi = p.qty(48);
+    let level = |o: usize| DepthLevel {
+        quantity: p.qty(o),
+        price: p.price(o + 4),
+        orders: i64::from(be_u16(p.bytes, o + 8)),
+    };
+    Some(NormalizedDepth {
+        symbol: t.symbol.clone(),
+        exchange: t.exchange.clone(),
+        ltp: t.ltp,
+        total_buy_quantity: t.total_buy_quantity,
+        total_sell_quantity: t.total_sell_quantity,
+        buy: (0..5).map(|i| level(64 + i * 12)).collect(),
+        sell: (0..5).map(|i| level(124 + i * 12)).collect(),
+        timestamp_ms: t.timestamp_ms,
+        ..Default::default()
+    })
 }
 
 fn be_u16(b: &[u8], o: usize) -> u16 {
