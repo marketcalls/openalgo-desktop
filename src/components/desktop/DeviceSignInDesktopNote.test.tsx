@@ -40,9 +40,10 @@ describe('DeviceSignInDesktopNote', () => {
     renderNote()
     const link = await screen.findByRole('link', { name: 'Server Settings' })
     expect(link).toHaveAttribute('href', '/settings/server')
-    expect(screen.getByTestId('device-sign-in-desktop-note').textContent).toContain(
-      'Allow access from other devices'
-    )
+    const note = screen.getByTestId('device-sign-in-desktop-note').textContent
+    expect(note).toContain('Allow access from other devices')
+    // Desktop signs in the mobile app only (docs/mobile.md), never a TV app.
+    expect(note).toContain('A phone on your network cannot reach OpenAlgo Desktop yet.')
   })
 
   it('leaves the reachability sentence out once other devices are allowed', async () => {

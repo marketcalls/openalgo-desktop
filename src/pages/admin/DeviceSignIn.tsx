@@ -40,6 +40,8 @@ import { showToast } from '@/utils/toast'
  * Desktop: the server sends no `trusted_proxies` or `client_ip_header` (it
  * reads no forwarding header), so the Advanced section is hidden unless they
  * are sent, and the sentences that name the web or .env say the app instead.
+ * The two sentences that name the mobile and TV apps name the mobile app
+ * only: Desktop signs in `openalgo-mobile` alone (docs/mobile.md).
  */
 
 const FIELDS: (keyof DeviceSignInSettings)[] = [
@@ -90,7 +92,7 @@ function Status({ data }: { data: DeviceSignInResponse }) {
   if (state.ready) {
     return (
       <p data-testid="device-sign-in-status" className="text-sm">
-        {`On. The OpenAlgo mobile and TV apps can sign in with a code.${devicesPhrase(state.active_devices)}`}
+        {`On. The OpenAlgo mobile app can sign in with a code.${devicesPhrase(state.active_devices)}`}
       </p>
     )
   }
@@ -215,8 +217,8 @@ export default function DeviceSignIn() {
       </div>
 
       <p className="text-muted-foreground max-w-3xl">
-        The OpenAlgo mobile and TV apps sign in to this OpenAlgo with a short code instead of your
-        API key. You approve each sign-in in OpenAlgo, and see and sign out every device on{' '}
+        The OpenAlgo mobile app signs in to this OpenAlgo with a short code instead of your API key.
+        You approve each sign-in in OpenAlgo, and see and sign out every device on{' '}
         <Link to="/devices" className="font-medium underline">
           Connected devices
         </Link>
