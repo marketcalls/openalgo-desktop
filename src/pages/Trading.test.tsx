@@ -243,6 +243,8 @@ beforeEach(() => {
   vi.stubGlobal(
     'fetch',
     vi.fn(async () => ({
+      ok: true,
+      status: 200,
       json: async () => ({
         status: 'success',
         api_key: 'fixture',
