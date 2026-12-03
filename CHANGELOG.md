@@ -3,6 +3,16 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Security
+
+- react-router is updated to 8.5.3 and ws to 8.23.1 for three high-severity
+  advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, GHSA-37g9-w4hg-h9qr;
+  OpenAlgo web 4ea7139a3). The app never ran the affected code: the first
+  two are in server-side rendering, which the app's pages do not use, and ws
+  runs only under Node.js in the test tools, never in the app's window.
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage
