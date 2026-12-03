@@ -12,6 +12,7 @@ import {
 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link } from 'react-router'
+import { type DeviceRow, devicesApi, TRADING_SCOPE } from '@/api/devices'
 import { McpTokens } from '@/components/desktop/McpTokens'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import {
@@ -26,6 +27,9 @@ import {
 } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Checkbox } from '@/components/ui/checkbox'
+import { Label } from '@/components/ui/label'
+import { quotedName } from '@/lib/deviceText'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -45,6 +49,11 @@ export default function ApiKey() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRegenerating, setIsRegenerating] = useState(false)
   const [showRegenerateDialog, setShowRegenerateDialog] = useState(false)
+  // Devices signed in with a code keep working after a regenerate (they use
+  // the account's key on the server), so the confirmation names the ones that
+  // can trade and offers to sign every device out in the same step (M-6).
+  const [signedInDevices, setSignedInDevices] = useState<DeviceRow[]>([])
+  const [alsoSignOutDevices, setAlsoSignOutDevices] = useState(false)
 
   // Order mode state
   const [orderMode, setOrderMode] = useState<'auto' | 'semi_auto'>('auto')
@@ -95,7 +104,35 @@ export default function ApiKey() {
     }
   }
 
+  const openRegenerateDialog = async () => {
+    setAlsoSignOutDevices(false)
+    setSignedInDevices([])
+    setShowRegenerateDialog(true)
+    try {
+      setSignedInDevices((await devicesApi.list()).active)
+    } catch {
+      // Device sign-in is off or unreachable: nothing to offer.
+      setSignedInDevices([])
+    }
+  }
+
+  const signOutAllDevices = async () => {
+    try {
+      const outcome = await devicesApi.signOutAll(false)
+      const devices = `${outcome.signed_out} ${outcome.signed_out === 1 ? 'device' : 'devices'}`
+      showToast.success(`Signed out ${devices}.`, 'system')
+    } catch (error) {
+      showToast.error(
+        error instanceof Error
+          ? `The devices are still signed in. ${error.message}`
+          : 'The devices are still signed in. Sign them out on Connected devices.',
+        'system'
+      )
+    }
+  }
+
   const handleRegenerateApiKey = async () => {
+    const signOutDevices = alsoSignOutDevices && signedInDevices.length > 0
     setIsRegenerating(true)
     setShowRegenerateDialog(false)
 
@@ -124,6 +161,7 @@ export default function ApiKey() {
         setHasApiKey(true)
         setShowApiKey(true)
         showToast.success('API key generated successfully', 'system')
+        if (signOutDevices) await signOutAllDevices()
       } else {
         showToast.error(data.error || 'Failed to generate API key', 'system')
       }
@@ -230,7 +268,7 @@ export default function ApiKey() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() => setShowRegenerateDialog(true)}
+                onClick={openRegenerateDialog}
                 disabled={isRegenerating}
               >
                 <RefreshCw className={`h-4 w-4 mr-2 ${isRegenerating ? 'animate-spin' : ''}`} />
@@ -381,7 +419,7 @@ export default function ApiKey() {
 
       {/* Regenerate Confirmation Dialog */}
       <AlertDialog open={showRegenerateDialog} onOpenChange={setShowRegenerateDialog}>
-        <AlertDialogContent>
+        <AlertDialogContent role="alertdialog">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {hasApiKey ? 'Regenerate API Key?' : 'Generate API Key?'}
@@ -392,6 +430,33 @@ export default function ApiKey() {
                 : 'Generate a new API key for authenticating your API requests?'}
             </AlertDialogDescription>
           </AlertDialogHeader>
+          {signedInDevices.length > 0 && (
+            <div className="space-y-3 rounded-lg border p-3 text-sm">
+              <p>Devices signed in with a code keep working: they use the new key on the server.</p>
+              {signedInDevices.some((d) => d.scopes.includes(TRADING_SCOPE)) && (
+                <div className="space-y-1">
+                  <p className="font-medium">These devices can place orders:</p>
+                  <ul className="list-disc pl-5">
+                    {signedInDevices
+                      .filter((d) => d.scopes.includes(TRADING_SCOPE))
+                      .map((d) => (
+                        <li key={d.device_id}>
+                          {`${quotedName(d.device_name)} (${d.client_name})`}
+                        </li>
+                      ))}
+                  </ul>
+                </div>
+              )}
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="also-sign-out-devices"
+                  checked={alsoSignOutDevices}
+                  onCheckedChange={(value) => setAlsoSignOutDevices(value === true)}
+                />
+                <Label htmlFor="also-sign-out-devices">Also sign out all devices</Label>
+              </div>
+            </div>
+          )}
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction onClick={handleRegenerateApiKey}>

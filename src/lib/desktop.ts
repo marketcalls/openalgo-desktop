@@ -209,11 +209,14 @@ export function installDesktopShellHandlers(): () => void {
 
 /**
  * Pages inside the app layout that a signed-in trader can open before
- * logging in to a broker: Profile, and Server Settings, which may be needed
- * to free a port first. The broker pages themselves (Select Broker, Broker
- * Configuration, the broker login forms) sit outside the layout.
+ * logging in to a broker: Profile, Server Settings, which may be needed
+ * to free a port first, and Connected devices, which lists the phones and
+ * TVs signed in with a code: they belong to the OpenAlgo account rather
+ * than to the day's broker session (web `PRE_BROKER_PATHS`, 2d9f2fc1a).
+ * The broker pages themselves (Select Broker, Broker Configuration, the
+ * broker login forms) sit outside the layout.
  */
-export const DESKTOP_PRE_BROKER_PATHS = ['/profile', '/settings/server'] as const
+export const DESKTOP_PRE_BROKER_PATHS = ['/profile', '/settings/server', '/devices'] as const
 
 export function isPreBrokerPath(pathname: string): boolean {
   const p = pathname.replace(/\/+$/, '') || '/'
