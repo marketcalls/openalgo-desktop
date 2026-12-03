@@ -6,7 +6,6 @@ pub mod sign_in_failures;
 pub mod web;
 
 use crate::brokers::catalog;
-use crate::brokers::types::AuthToken;
 use crate::services::broker_auth_service::BrokerAuthService;
 use crate::services::master_contract_service;
 use crate::state::AppState;
@@ -90,9 +89,7 @@ pub fn refresh_master_if_day_turned(ctx: &AppState, last_check: DateTime<Utc>) -
     let (Some(broker), Some(me)) = (ctx.brokers.get(&s.broker_id), ctx.arc()) else {
         return false;
     };
-    let auth = AuthToken::new(s.auth_token.expose())
-        .with_feed(s.feed_token.as_ref().map(|t| t.expose().to_string()))
-        .with_user_id(s.user_id.clone());
+    let auth = s.auth();
     let weak = Arc::downgrade(&me);
     drop(me);
     tracing::info!(

@@ -181,9 +181,7 @@ impl BrokerRuntime {
             tracing::warn!("No adapter for {}; nothing to start", session.broker_id);
             return;
         };
-        let auth = AuthToken::new(session.auth_token.expose())
-            .with_feed(session.feed_token.as_ref().map(|s| s.expose().to_string()))
-            .with_user_id(session.user_id.clone());
+        let auth = session.auth();
         *self.active.lock() = Some(broker.clone());
         *self.started.lock() = Some(session.authenticated_at);
         // Every order update this session relays carries its generation; one
