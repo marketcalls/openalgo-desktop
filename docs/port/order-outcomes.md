@@ -56,7 +56,7 @@ An uncertain placement is never placed again (and is announced as
 It looks the order up in the broker's order book (`find_placed`, P1-4):
 
 - by client tag only, when the broker reports every order's tag
-  (`Broker::reports_order_tags`, today Zerodha and Angel: a capability,
+  (`Broker::reports_order_tags`, today Zerodha, Angel and Kotak: a capability,
   never guessed from the rows) and the placement carried one;
 - otherwise by symbol, exchange, side, quantity, product and shape (price
   type, where a MARKET order may show as LIMIT and an SL-M as SL after
@@ -124,7 +124,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 
 | Adapter | Marked refusals | Uncertain on purpose | Client tag |
 | --- | --- | --- | --- |
-| zerodha | Kite error envelope on a non-5xx | success with no `data`; tagged answers | per order, read back |
+| zerodha | Kite error envelope on a non-5xx | success with no `data`; tagged answers | per order, read back; a lost reply looked up by it for 2 s |
 | angel | `status: false` on a non-5xx | ambiguous replies | per order, read back |
 | aliceblue | the two refusal answers | success without an id | constant |
 | arrow | error envelope on a non-5xx | success without `orderNo` | none |
@@ -139,7 +139,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | hdfcsky | refusal on a non-5xx; LTP read is `before_send` | success without `oms_order_id` | per order, not read back |
 | iiflcapital | refusal on a non-5xx | throttle on a write, unreadable answer, success without an id | none |
 | indmoney | readable refusal on a non-5xx; quote read is `before_send` | "no order number", unreadable answer, success without an id | none |
-| kotak | `stat` not Ok on a non-5xx | success without `nOrdNo` | per order `ig`, no tagged book |
+| kotak | `stat` not Ok on a non-5xx | success without `nOrdNo`, unreadable answer | per order `ig`, read back (`GuiOrdId`); a lost reply looked up by it for 2 s (`tests/it/broker_kotak_recovery.rs`) |
 | motilal | FAILURE envelope on a non-5xx; quote read is `before_send` | success without `uniqueorderid` | none |
 | mstock | `status: false` on a non-5xx | success without an id, empty answer (tested) | empty |
 | nubra | non-2xx on a non-5xx, repeated 429 | 2xx without `intentOrderId` (tested) | constant |
@@ -152,4 +152,4 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | constant |
 
 Next: per-order tags read back for Upstox, Dhan (`correlationId`), Fyers,
-Kotak, Groww and HDFC Sky.
+Groww and HDFC Sky.

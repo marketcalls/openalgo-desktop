@@ -33,6 +33,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   used to install a master without that segment (NSE stocks, say)
   (marketcalls/openalgo#2516). A token an earlier segment already listed is
   no longer listed twice.
+- Kotak: an order whose reply was lost on the way back (the connection
+  dropped after it was sent) is looked up in Kotak's order book by its own
+  tag for two seconds (marketcalls/openalgo#2552). When Kotak shows it, it
+  is reported placed with Kotak's order number; otherwise it stays
+  unconfirmed, is never sent again, and is settled from the order book by
+  that tag. A square-off goes on with the other positions after such an
+  order, as before.
 
 ### Master contract
 

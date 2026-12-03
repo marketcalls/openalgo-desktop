@@ -191,6 +191,7 @@ mod broker_groww_feed;
 mod broker_groww_hygiene;
 mod broker_kotak_adapter;
 mod broker_kotak_feed;
+mod broker_kotak_recovery;
 mod broker_malformed_replies;
 mod broker_nuvama;
 mod broker_order_outcomes;

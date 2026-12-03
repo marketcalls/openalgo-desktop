@@ -5,6 +5,7 @@ use super::{kotak_error, stat_ok, KotakBroker, KotakSession};
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
 use crate::brokers::Broker;
@@ -12,7 +13,17 @@ use crate::error::{AppError, Result};
 use reqwest::StatusCode;
 use serde_json::{json, Value};
 use std::collections::HashMap;
+use std::time::Duration;
 
+/// How long an order whose reply was lost is looked for in Kotak's order
+/// book by its tag (web `_recover_order_by_tag`, openalgo#2552).
+pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(2);
+
+/// Place one order. The jData's fresh `ig` tag, which Kotak echoes back as
+/// `GuiOrdId`, finds the order again when its reply is lost (web #2530: an
+/// order filled while OpenAlgo answered 500 with no id): the order book is
+/// read for [`RECOVERY_WINDOW`], the order is never sent again, and one not
+/// found stays uncertain with its tag for the order reconciler.
 pub async fn place_order(
     b: &KotakBroker,
     auth: &AuthToken,
@@ -20,12 +31,33 @@ pub async fn place_order(
 ) -> Result<OrderResponse> {
     let sess = KotakSession::parse(auth)?;
     let jdata = mapping::place_order_jdata(o)?;
-    let (status, v) = b
+    let tag = s(&jdata, "ig");
+    let placed = match b
         .trading_post(&sess, "/quick/order/rule/ms/place", &jdata)
-        .await?;
+        .await
+    {
+        Ok((status, v)) => placed_from_reply(status, &v),
+        // Sent, and the reply lost on the way back: Kotak may hold it.
+        Err(e) if outcome::unanswered(&e) => {
+            let read_book = || get_order_book_tagged(b, auth);
+            match outcome::recover_by_tag("Kotak", &tag, b.recovery_window, read_book).await {
+                Some(order_id) => Ok(OrderResponse {
+                    order_id,
+                    message: None,
+                }),
+                None => Err(e),
+            }
+        }
+        Err(e) => Err(e),
+    };
+    outcome::with_client_tag(placed, &tag)
+}
+
+/// What Kotak's answer to a place request says.
+fn placed_from_reply(status: StatusCode, v: &Value) -> Result<OrderResponse> {
     // web: `orderid = nOrdNo if stat == "Ok"`.
-    if s(&v, "stat") == "Ok" {
-        let id = s(&v, "nOrdNo");
+    if s(v, "stat") == "Ok" {
+        let id = s(v, "nOrdNo");
         if !id.is_empty() {
             return Ok(OrderResponse {
                 order_id: id,
@@ -42,13 +74,13 @@ pub async fn place_order(
     // Kotak's explicit failure (`stat: Not_Ok`, an error message) is a
     // definite refusal (LOG-08); a 2xx without one and a 5xx leave the
     // order unknown.
-    let failed = s(&v, "stat").eq_ignore_ascii_case("not_ok")
-        || !s(&v, "errMsg").is_empty()
-        || !s(&v, "emsg").is_empty();
-    Err(crate::brokers::common::outcome::not_accepted_err(
+    let failed = s(v, "stat").eq_ignore_ascii_case("not_ok")
+        || !s(v, "errMsg").is_empty()
+        || !s(v, "emsg").is_empty();
+    Err(outcome::not_accepted_err(
         status.as_u16(),
         failed,
-        kotak_error(status, &v, "Kotak did not accept the order."),
+        kotak_error(status, v, "Kotak did not accept the order."),
     ))
 }
 
@@ -176,6 +208,24 @@ pub(crate) async fn raw_positions(b: &KotakBroker, auth: &AuthToken) -> Result<V
 pub async fn get_order_book(b: &KotakBroker, auth: &AuthToken) -> Result<Vec<Order>> {
     let rows = book(b, auth, "/quick/user/orders", Book::Orders).await?;
     Ok(mapping::map_orders(&rows, b.resolver()))
+}
+
+/// The order book with the tag each order was sent with (`GuiOrdId`, web
+/// #2145): the lost-reply lookup's and the order reconciler's.
+pub async fn get_order_book_tagged(b: &KotakBroker, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+    Ok(get_order_book(b, auth)
+        .await?
+        .into_iter()
+        .map(|order| {
+            let client_tag = order
+                .order_tag
+                .as_deref()
+                .map(str::trim)
+                .filter(|t| !t.is_empty())
+                .map(str::to_string);
+            TaggedOrder { order, client_tag }
+        })
+        .collect())
 }
 
 pub async fn get_trade_book(b: &KotakBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
@@ -320,7 +370,9 @@ pub async fn get_open_position(
     Ok(0)
 }
 
-/// web `close_all_positions`: one MARKET order per non-zero row.
+/// web `close_all_positions`: one MARKET order per non-zero row. Each exit
+/// is recorded as it went, so one whose reply was lost (uncertain) does not
+/// stop the others (web #2552).
 pub async fn close_all_positions(b: &KotakBroker, auth: &AuthToken) -> Result<CloseAllResult> {
     let symbols = b.resolver().clone();
     let mut result = CloseAllResult::default();
@@ -346,7 +398,7 @@ pub async fn close_all_positions(b: &KotakBroker, auth: &AuthToken) -> Result<Cl
             amo: false,
         };
         let placed = match ResolvedOrder::resolve(&req, &symbols) {
-            Ok(o) => crate::brokers::common::outcome::placing(place_order(b, auth, &o)).await,
+            Ok(o) => outcome::placing(place_order(b, auth, &o)).await,
             Err(e) => Err(e),
         };
         result.record(&label, placed);

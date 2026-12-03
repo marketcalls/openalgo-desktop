@@ -174,6 +174,9 @@ pub struct KotakBroker {
     /// What carried cash-segment positions cost, from Holdings
     /// (`carry_cost`).
     pub(crate) holding_costs: carry_cost::HoldingCosts,
+    /// How long an order whose reply was lost is looked for in the order
+    /// book by its tag (`orders::RECOVERY_WINDOW`).
+    pub(crate) recovery_window: Duration,
 }
 
 impl KotakBroker {
@@ -205,6 +208,7 @@ impl KotakBroker {
             feed_url: Arc::new(Mutex::new(None)),
             ucc: Mutex::new(None),
             holding_costs: carry_cost::HoldingCosts::default(),
+            recovery_window: orders::RECOVERY_WINDOW,
         }
     }
 
@@ -226,6 +230,13 @@ impl KotakBroker {
     /// Shrink the retry back-off (tests).
     pub fn with_retry_base(mut self, base: Duration) -> Self {
         self.retry_base = base;
+        self
+    }
+
+    /// Look for an order whose reply was lost for `window` instead of two
+    /// seconds (tests).
+    pub fn with_recovery_window(mut self, window: Duration) -> Self {
+        self.recovery_window = window;
         self
     }
 
@@ -439,6 +450,17 @@ impl Broker for KotakBroker {
 
     async fn get_order_book(&self, auth: &AuthToken) -> Result<Vec<Order>> {
         orders::get_order_book(self, auth).await
+    }
+
+    /// Every order is sent with a fresh `ig` tag and Kotak echoes it back
+    /// as `GuiOrdId` (web #2145, #2177), so an unconfirmed order is found
+    /// by its tag.
+    fn reports_order_tags(&self) -> bool {
+        true
+    }
+
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth).await
     }
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
