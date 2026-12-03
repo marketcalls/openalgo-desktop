@@ -34,6 +34,18 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   (marketcalls/openalgo#2516). A token an earlier segment already listed is
   no longer listed twice.
 
+### Master contract
+
+- A master contract downloaded before the 08:00 IST cutoff is downloaded
+  again at 08:00 while that broker's session is live, or as soon as the
+  computer wakes after it, so a session signed in early in the morning no
+  longer trades the whole day on the list from before the cutoff (OpenAlgo
+  web b6217a0d8, marketcalls/openalgo#2533). A download already running is
+  waited out for about 15 minutes.
+- Signing in again to the same broker on the same day keeps the symbols
+  already loaded instead of reading the whole stored master contract
+  again.
+
 ### Order Book
 
 - A stop-loss (SL or SL-M) order waiting for its trigger can be modified
