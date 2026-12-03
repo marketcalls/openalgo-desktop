@@ -50,7 +50,7 @@ class FakeSocket {
 }
 
 function json(body: unknown) {
-  return Promise.resolve({ json: () => Promise.resolve(body) } as Response)
+  return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) } as Response)
 }
 
 /** Answers for each URL; a test replaces one to make it fail or hang. */
@@ -189,6 +189,8 @@ describe('useWebSocketTester', () => {
     // The abandoned attempt's answer arrives: it must not open a socket.
     await act(async () => {
       finish({
+        ok: true,
+        status: 200,
         json: () => Promise.resolve({ status: 'success', websocket_url: 'ws://127.0.0.1:8765' }),
       } as Response)
       await first
@@ -221,6 +223,8 @@ describe('useWebSocketTester', () => {
     unmount()
     await act(async () => {
       finish({
+        ok: true,
+        status: 200,
         json: () => Promise.resolve({ status: 'success', websocket_url: 'ws://127.0.0.1:8765' }),
       } as Response)
       await first

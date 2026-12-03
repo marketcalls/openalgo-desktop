@@ -60,6 +60,7 @@ import {
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useHostServer } from '@/hooks/useHostServer'
+import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
   defaultQtyMode,
@@ -918,6 +919,14 @@ export function PositionsTab({
       .map((row) => ({ ...row, source: 'local/unreconciled' as const }))
     return [...brokerPositions, ...omittedResiduals]
   }, [broker.rows, derived])
+  const positionKeys = useMemo(
+    () =>
+      rowKeyMap(
+        positions,
+        (p) => `${p.symbol}-${p.exchange}-${p.product}-${p.source}-${p.position_ref ?? ''}`
+      ),
+    [positions]
+  )
 
   const checkpoint = strategy.status === 'running' && live.runId === runId ? live.checkpoint : null
   // Lifetime realized is the sum of every finalised run of this book's mode,
@@ -1011,10 +1020,8 @@ export function PositionsTab({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {positions.map((position, index) => (
-                    <TableRow
-                      key={`${position.symbol}-${position.exchange}-${position.product}-${position.source}-${position.position_ref ?? index}`}
-                    >
+                  {positions.map((position) => (
+                    <TableRow key={positionKeys.get(position)}>
                       <TableCell className="font-mono font-medium">{position.symbol}</TableCell>
                       <TableCell className="font-mono text-xs">{position.exchange}</TableCell>
                       <TableCell>
@@ -1283,6 +1290,10 @@ export function OrdersTab({
         : { confirmed: [], localOnly: currentOrders },
     [broker.rows, currentOrders]
   )
+  const orderKeys = useMemo(
+    () => rowKeyMap(reconciled.confirmed, (row) => String(row.orderid)),
+    [reconciled.confirmed]
+  )
   const auditRows =
     !broker.active || broker.unavailable ? orders : [...reconciled.localOnly, ...historicalOrders]
 
@@ -1343,8 +1354,8 @@ export function OrdersTab({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {reconciled.confirmed.map((row, index) => (
-                      <TableRow key={`${row.orderid}-${index}`}>
+                    {reconciled.confirmed.map((row) => (
+                      <TableRow key={orderKeys.get(row)}>
                         <TableCell className="whitespace-nowrap text-xs">
                           {row.timestamp ?? 'Unavailable'}
                         </TableCell>
@@ -1442,6 +1453,10 @@ export function TradesTab({
         : { confirmed: [], localOnly: currentTrades },
     [broker.rows, currentTrades]
   )
+  const tradeKeys = useMemo(
+    () => rowKeyMap(reconciled.confirmed, (row) => `${row.orderid}-${row.timestamp ?? ''}`),
+    [reconciled.confirmed]
+  )
   const auditRows =
     !broker.active || broker.unavailable
       ? [...currentTrades, ...historicalTrades]
@@ -1503,8 +1518,8 @@ export function TradesTab({
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {reconciled.confirmed.map((row, index) => (
-                      <TableRow key={`${row.orderid}-${row.timestamp ?? ''}-${index}`}>
+                    {reconciled.confirmed.map((row) => (
+                      <TableRow key={tradeKeys.get(row)}>
                         <TableCell className="whitespace-nowrap text-xs">
                           {row.timestamp ?? 'Unavailable'}
                         </TableCell>
@@ -1906,6 +1921,10 @@ function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
     if (modeFilter === 'all') return allTrips
     return allTrips.filter((trip) => runModeById.get(trip.run_id) === modeFilter)
   }, [allTrips, modeFilter, runModeById])
+  const tripKeys = useMemo(
+    () => rowKeyMap(trips, (trip) => `${trip.run_id}-${trip.leg_id}`),
+    [trips]
+  )
 
   // A multi-leg basket closes as ONE trade attempt: its win or loss is the sum
   // across its legs. Counting each leg separately would score a strangle that
@@ -2402,10 +2421,10 @@ function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {trips.map((trip, index) => {
+                  {trips.map((trip) => {
                     const mode = runModeById.get(trip.run_id)
                     return (
-                      <TableRow key={`${trip.run_id}-${trip.leg_id}-${index}`}>
+                      <TableRow key={tripKeys.get(trip)}>
                         <TableCell className="font-mono text-xs">#{trip.run_id}</TableCell>
                         <TableCell>
                           <Badge

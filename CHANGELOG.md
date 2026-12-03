@@ -18,6 +18,16 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   use. The app was never built with that code switched on. pin-project-lite
   moves to 0.2.19, since every earlier 0.2 release was withdrawn.
 
+### Fixed
+
+- A failed reply from OpenAlgo no longer reads as a success on any page,
+  and a broker that signs in on its own card logs in only when OpenAlgo
+  says it did. The order, modify, basket, stop-loss, save-strategy and
+  add-model dialogs no longer show the previous values for a moment when
+  they open, order, trade and position rows keep their own state when the
+  list changes, and the WebSocket test pages no longer reconnect after you
+  leave them (OpenAlgo web d65432608).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage
