@@ -69,8 +69,11 @@ export function WorkspaceGrid({
     setWeights(next)
     if (owner.disposed) return
     owner.setWeights(next)
-    if (visible() && !latest.current.props.transitionLocked)
+    if (visible() && !latest.current.props.transitionLocked) {
+      // The split is part of the setup devices read as well as the workspace.
       latest.current.props.onWorkspaceChange?.()
+      latest.current.props.onSetupChange?.(focusedPaneId, { kind: 'layout' })
+    }
   }
   return (
     <>
@@ -106,6 +109,9 @@ export function WorkspaceGrid({
             }
             onWorkspaceChange={() => {
               if (visible() && !locked) latest.current.props.onWorkspaceChange?.()
+            }}
+            onSetupChange={(paneId, change) => {
+              if (visible() && !locked) latest.current.props.onSetupChange?.(paneId, change)
             }}
             onReplayStart={
               props.onReplayStart
