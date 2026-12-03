@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "rupeezy",
   "inputs_sha256": "526d3b8b1b6f900f2e70ec5c8a60a264eb5eb0a3aee77099d8593710563f5bd7",
   "instruments": [

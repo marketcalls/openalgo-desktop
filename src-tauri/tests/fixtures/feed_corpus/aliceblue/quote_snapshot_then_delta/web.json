@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "aliceblue",
   "inputs_sha256": "3066c8019a497c11dbf175b23d93dfa534968c07ea940818973f6d09ab9219d6",
   "instruments": [

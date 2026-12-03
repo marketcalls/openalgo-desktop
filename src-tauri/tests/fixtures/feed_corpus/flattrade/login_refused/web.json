@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "flattrade",
   "inputs_sha256": "123bb4b10eb339f7318ae1390740624b200cb3c7b783a1c3dcc65cccb656cf7f",
   "instruments": [

@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "definedge",
   "inputs_sha256": "af47d42e0b6194d5d5942f7a78d8588106a08dd23135f23e9ed0da74f662c5c3",
   "instruments": [

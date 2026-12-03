@@ -29,6 +29,8 @@ from shadow import ShadowAdapter
 from webkit import Source, load
 
 USER = "<USER_ID>"
+# web utils/device_auth/revocation_bus.py: DEVICE_REVOKE_TOPIC.
+DEVICE_REVOKE_TOPIC = "DEVICE_REVOKE"
 
 SOURCES = [
     Source(
@@ -48,6 +50,7 @@ SOURCES = [
             "_indexed_client_subscriptions",
             "_purge_client_subscription_ownership",
             "cleanup_client",
+            "_forget_sign_in_state",
             "subscribe_orders_client",
             "unsubscribe_orders_client",
             "_handle_order_update",
@@ -162,7 +165,14 @@ class WebServer:
         ns = load(
             glue.web_root,
             SOURCES,
-            {"get_market_data_service": _MarketDataService, "websockets": None, "zmq": None},
+            {
+                "get_market_data_service": _MarketDataService,
+                "websockets": None,
+                "zmq": None,
+                # The bus topic of a device sign-out (web 2d9f2fc1a), which
+                # `zmq_listener` checks before market data; no replay sends it.
+                "DEVICE_REVOKE_TOPIC": DEVICE_REVOKE_TOPIC,
+            },
         )
         ns["logger"] = _Logger()
         cls = ns["WebSocketProxy"]

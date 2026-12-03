@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zebu",
   "inputs_sha256": "85f24c3b249cbf08c15c4f0e169d4b0e4b411064957abced878e235ba59267b8",
   "instruments": [
