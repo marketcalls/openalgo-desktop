@@ -236,6 +236,7 @@ pub fn map_gtt_book(rules: Vec<AngelRule>, symbols: &SymbolResolver) -> Vec<GttO
                 created_at: r.createddate,
                 updated_at: r.updateddate,
                 expires_at: r.expirydate,
+                parent_order_id: None,
             })
         })
         .collect()

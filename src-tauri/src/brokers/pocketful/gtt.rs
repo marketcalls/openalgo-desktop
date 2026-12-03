@@ -619,6 +619,7 @@ fn book_row(rule: &Value, status: String, symbols: &SymbolResolver) -> GttOrder 
             u => u,
         },
         expires_at: text(rule, "expiry_time"),
+        parent_order_id: None,
     }
 }
 

@@ -862,6 +862,7 @@ fn gtt(trigger_type: GttTriggerType, action: Action, symbol: &str, exchange: &st
         target: 0.0,
         last_price: None,
         expires_at: None,
+        strategy: None,
     }
 }
 

@@ -104,6 +104,7 @@ pub fn broker_gtt(req: &Value) -> Result<GttRequest, AppError> {
         target: f(req, "target"),
         last_price: None,
         expires_at: expires_at(req),
+        strategy: None,
     })
 }
 

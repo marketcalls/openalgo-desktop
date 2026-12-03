@@ -318,6 +318,7 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
                 created_at: text(o, "create_time"),
                 updated_at: String::new(),
                 expires_at: String::new(),
+                parent_order_id: None,
             }
         })
         .collect()

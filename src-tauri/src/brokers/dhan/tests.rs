@@ -628,6 +628,7 @@ fn gtt(kind: GttTriggerType) -> GttRequest {
         target: 25600.0,
         last_price: None,
         expires_at: None,
+        strategy: None,
     }
 }
 

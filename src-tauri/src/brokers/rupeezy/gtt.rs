@@ -274,6 +274,7 @@ fn gtt_row(
         updated_at,
         expires_at,
         exchange,
+        parent_order_id: None,
     }
 }
 
