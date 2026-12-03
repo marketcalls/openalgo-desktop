@@ -15,6 +15,7 @@
 mod auth;
 mod data;
 mod funds;
+mod gtt;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -502,7 +503,8 @@ impl Broker for IndmoneyBroker {
             history: true,
             multiquotes_batch: true,
             margin: true,
-            gtt: false,
+            // Single GTTs as smart orders (web openalgo#2529, gtt.rs).
+            gtt: true,
             streaming: true,
             // Offered by `IndmoneyBroker::order_socket` through `Broker::create_order_feed`; the trait had no
             // order-feed factory yet.
@@ -618,6 +620,33 @@ impl Broker for IndmoneyBroker {
 
     async fn download_master_contract(&self, auth: &AuthToken) -> Result<Vec<SymbolData>> {
         master_contract::download(self, auth).await.map_err(redact)
+    }
+
+    async fn place_gtt(&self, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
+        gtt::place_gtt(self, auth, req).await.map_err(redact)
+    }
+
+    async fn modify_gtt(
+        &self,
+        auth: &AuthToken,
+        trigger_id: &str,
+        req: &GttRequest,
+    ) -> Result<GttResponse> {
+        gtt::modify_gtt(self, auth, trigger_id, req)
+            .await
+            .map_err(redact)
+    }
+
+    async fn cancel_gtt(&self, auth: &AuthToken, trigger_id: &str) -> Result<GttResponse> {
+        gtt::cancel_gtt(self, auth, trigger_id)
+            .await
+            .map_err(redact)
+    }
+
+    async fn get_gtt_book(&self, auth: &AuthToken, include_history: bool) -> Result<Vec<GttOrder>> {
+        gtt::get_gtt_book(self, auth, include_history)
+            .await
+            .map_err(redact)
     }
 
     fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {

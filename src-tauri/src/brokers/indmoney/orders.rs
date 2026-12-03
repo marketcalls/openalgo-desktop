@@ -365,7 +365,11 @@ pub fn write_route(order_id: &str, book: Option<&[Value]>) -> WriteRoute {
 /// read refused before it was sent (`AppError::Busy`) is the answer, never
 /// "not found" (web `_find_order`); any other failure routes as the id
 /// alone says, as the web does.
-async fn route_write(b: &IndmoneyBroker, auth: &AuthToken, order_id: &str) -> Result<WriteRoute> {
+pub(crate) async fn route_write(
+    b: &IndmoneyBroker,
+    auth: &AuthToken,
+    order_id: &str,
+) -> Result<WriteRoute> {
     match raw_order_book(b, auth).await {
         Ok(book) => Ok(write_route(order_id, Some(&book))),
         Err(e @ AppError::Busy(_)) if order_id.starts_with("GTT-") => Err(e),

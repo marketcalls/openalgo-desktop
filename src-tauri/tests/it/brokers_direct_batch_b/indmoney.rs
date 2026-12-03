@@ -658,3 +658,50 @@ async fn master_contract_downloads_four_sources() {
     assert!(msg.contains("INDmoney fno instrument list"), "{}", msg);
     assert!(msg.contains("existing symbols were kept"), "{}", msg);
 }
+
+/// A single GTT is a TRIGGER smart order (web openalgo#2529); its cancel
+/// reads the order book for the GTT's segment and posts to
+/// /smart/order/cancel.
+#[tokio::test]
+async fn a_single_gtt_is_a_trigger_smart_order() {
+    use openalgo_desktop_lib::brokers::common::mapping::{Action, PriceType};
+    let (b, fake, auth) = broker().await;
+    assert!(b.capabilities().gtt);
+    let req = GttRequest {
+        key: QuoteKey::new("NSE", "SBIN"),
+        trigger_type: GttTriggerType::Single,
+        action: Action::Sell,
+        product: Product::Cnc,
+        quantity: 1,
+        pricetype: PriceType::Limit,
+        price: 809.0,
+        trigger_price: 810.0,
+        triggerprice_sl: 0.0,
+        stoploss: 0.0,
+        triggerprice_tg: 0.0,
+        target: 0.0,
+        last_price: None,
+        expires_at: None,
+        strategy: Some("swing".into()),
+    };
+    let placed = b.place_gtt(&auth, &req).await.unwrap();
+    assert_eq!(placed.trigger_id, "GTT-42");
+    let sent = fake.calls("/smart/order");
+    assert_eq!(
+        sent[0].body,
+        json!({"txn_type":"SELL","exchange":"NSE","segment":"EQUITY","product":"CNC",
+               "order_type":"TRIGGER","validity":"DAY","security_id":"3045","qty":1,
+               "algo_id":"99999","trigger_price":810.0,"trigger_limit_price":809.0,
+               "remarks":"swing"})
+    );
+    let before = fake.calls("/order-book").len();
+    b.cancel_gtt(&auth, "GTT-42").await.unwrap();
+    assert_eq!(fake.calls("/order-book").len(), before + 1);
+    let cancel = &fake.calls("/smart/order/cancel")[0];
+    // Not in the book: EQUITY, as the web sends it.
+    assert_eq!(cancel.body, json!({"order_id":"GTT-42","segment":"EQUITY"}));
+    // A modify of a GTT the book does not list is not found (404).
+    let e = b.modify_gtt(&auth, "GTT-42", &req).await.unwrap_err();
+    assert_eq!(e.code(), "NOT_FOUND");
+    assert!(fake.calls("/smart/order/modify").is_empty());
+}

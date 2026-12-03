@@ -30,6 +30,12 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   was sent as equity and refused. The option chain shows bid and ask from
   IndMoney's full quote; it showed 0 on every strike. Sign-in with TOTP
   uses INDstocks' new token address, api.indmoney.com.
+- **IndMoney GTT orders** (marketcalls/openalgo#2529, OpenAlgo web
+  c4d0642e3). A single GTT on NSE, NFO or MCX is placed as an INDstocks
+  trigger order and listed, modified and cancelled from the GTT page and
+  `/api/v1`, together with the stop-loss and target legs of your entry
+  orders. IndMoney has no stand-alone two-leg GTT, so an OCO GTT is
+  refused with that reason.
 
 ## 1.0.10
 

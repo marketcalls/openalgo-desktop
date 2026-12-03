@@ -25,6 +25,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 
 mod commodity;
+mod gtt;
 mod history_chunks;
 mod master_contract;
 mod order_ids;
@@ -997,7 +998,8 @@ fn identity_and_capabilities() {
     assert_eq!(b.timeframe_map().len(), 15);
     assert!(!b.requires_totp());
     let c = b.capabilities();
-    assert!(c.history && c.margin && c.streaming && c.order_feed && c.multiquotes_batch && !c.gtt);
+    // GTT on smart orders (openalgo#2529).
+    assert!(c.history && c.margin && c.streaming && c.order_feed && c.multiquotes_batch && c.gtt);
     assert!(b.create_feed(&AuthToken::new("tok")).is_ok());
     assert!(b.order_socket(&AuthToken::new("tok")).is_ok());
     assert!(b.create_feed(&AuthToken::new(" ")).is_err());
