@@ -96,7 +96,7 @@ export function useOrderEventRefresh(
   // shared socket — re-attach listeners only when the socket or the set changes.
   const eventsKey = events.join('|')
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: events read via ref; eventsKey tracks content
+  // biome-ignore lint/correctness/useExhaustiveDependencies: events read via ref; eventsKey tracks content // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the one pending refresh timer lives in `timer`, and the cleanup below clears it with the listeners, so none fires after unmount or a socket change
   useEffect(() => {
     if (!enabled || !socket) return
 

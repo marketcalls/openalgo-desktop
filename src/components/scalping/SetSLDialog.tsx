@@ -115,23 +115,28 @@ export function SetSLDialog({
     const tgt = Number(targetPrice)
     const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
     setSaving(true)
-    const saved = await onSave({
-      symbol: leg.symbol,
-      exchange: leg.exchange,
-      product,
-      side,
-      entry,
-      quantity,
-      initialSl: sl,
-      trailingEnabled,
-      trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
-      highestPrice: entry,
-      lowestPrice: entry,
-      currentSl: sl,
-      target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
-      active: true,
-    })
-    setSaving(false)
+    // Reset in finally: a save that throws must not leave Save disabled.
+    let saved = false
+    try {
+      saved = await onSave({
+        symbol: leg.symbol,
+        exchange: leg.exchange,
+        product,
+        side,
+        entry,
+        quantity,
+        initialSl: sl,
+        trailingEnabled,
+        trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
+        highestPrice: entry,
+        lowestPrice: entry,
+        currentSl: sl,
+        target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
+        active: true,
+      })
+    } finally {
+      setSaving(false)
+    }
     if (saved) onOpenChange(false)
   }
 
@@ -229,8 +234,12 @@ export function SetSLDialog({
               disabled={saving}
               onClick={async () => {
                 setSaving(true)
-                const cleared = await onClear()
-                setSaving(false)
+                let cleared = false
+                try {
+                  cleared = await onClear()
+                } finally {
+                  setSaving(false)
+                }
                 if (cleared) onOpenChange(false)
               }}
             >

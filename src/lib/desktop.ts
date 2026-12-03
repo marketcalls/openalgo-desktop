@@ -14,8 +14,10 @@
 
 import { invoke, isTauri } from '@tauri-apps/api/core'
 import { Server } from 'lucide-react'
+import { fetchCSRFToken } from '@/api/client'
 import type { UpdateActivity, UpdateWarning } from '@/api/updates'
 import type { NavItem } from '@/config/navigation'
+import { readJsonReply } from '@/lib/jsonReply'
 
 /** True when running inside the Tauri window rather than a plain browser tab. */
 export function isDesktopShell(): boolean {
@@ -99,8 +101,8 @@ export async function signInWithSavedKeys(broker: string): Promise<string | null
       headers: { 'X-CSRFToken': csrf },
       body: form,
     })
-    const body = await res.json().catch(() => null)
-    if (res.ok && body?.status === 'success') return null
+    const body = await readJsonReply(res).catch(() => null)
+    if (body?.status === 'success') return null
     return body?.message || 'Could not sign in to your broker. Try again.'
   } catch {
     return 'Could not reach OpenAlgo. Try again.'
@@ -312,11 +314,9 @@ export interface McpClientConfig {
   claude_code_note?: string
 }
 
+/** The session's CSRF token, or undefined when OpenAlgo could not give one. */
 async function csrfToken(): Promise<string | undefined> {
-  return fetch('/auth/csrf-token', { credentials: 'include' })
-    .then((r) => r.json())
-    .then((b) => b?.csrf_token as string | undefined)
-    .catch(() => undefined)
+  return fetchCSRFToken().catch(() => undefined)
 }
 
 async function mcpWrite(url: string, method: 'POST' | 'DELETE', body?: unknown) {
@@ -328,7 +328,7 @@ async function mcpWrite(url: string, method: 'POST' | 'DELETE', body?: unknown) 
     headers: { 'Content-Type': 'application/json', 'X-CSRFToken': csrf },
     body: body === undefined ? undefined : JSON.stringify(body),
   })
-  const data = await res.json().catch(() => null)
+  const data = await readJsonReply(res).catch(() => null)
   if (!res.ok) throw new Error(data?.message || 'The request failed. Try again.')
   return data
 }

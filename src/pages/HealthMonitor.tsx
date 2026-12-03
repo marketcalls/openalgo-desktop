@@ -275,6 +275,7 @@ export default function HealthMonitor() {
   // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch on mount; fetchData is recreated every render but only calls module-level APIs and setters, so adding it would refire on every render.
   useEffect(() => {
     fetchData()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- one fetch on mount: fetchData only calls refresh from useHealthReads, which depends on the module constants CHART_HOURS and HISTORY_HOURS alone and so never changes, plus state setters; no closure it reads can go stale
   }, [])
 
   // Auto-refresh
@@ -287,6 +288,7 @@ export default function HealthMonitor() {
     }, AUTO_REFRESH_INTERVAL)
 
     return () => clearInterval(interval)
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the interval is rebuilt only when autoRefresh or tabVisible change: fetchData only calls refresh from useHealthReads, which depends on the module constants CHART_HOURS and HISTORY_HOURS alone and so never changes, plus state setters; no closure it reads can go stale
   }, [autoRefresh, tabVisible])
 
   // Pause refresh when tab is hidden

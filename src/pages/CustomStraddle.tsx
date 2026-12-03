@@ -591,6 +591,7 @@ export default function CustomStraddle() {
       const msg = axiosErr?.response?.data?.message || 'Failed to fetch simulation data'
       showToast.error(msg, 'positions')
     } finally {
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current request; a request a newer one superseded leaves the flag to that one (it set it and its own finally clears it), and every requests.invalidate() clears it itself, so it never sticks
       if (requests.isCurrent(request)) setIsLoading(false)
     }
   }, [
@@ -612,6 +613,7 @@ export default function CustomStraddle() {
   useEffect(() => {
     requests.invalidate()
     setIsLoading(false)
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- loadData's identity is the set of simulation inputs, so any input change drops the request still running for the old ones; the body never calls it
   }, [loadData, requests])
 
   // ── Display helpers ──────────────────────────────────────────

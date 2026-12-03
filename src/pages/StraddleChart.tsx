@@ -504,6 +504,7 @@ export default function StraddleChart() {
       if (!requests.isCurrent(request)) return
       showToast.error(serverSentence(error, 'Failed to fetch straddle data'), 'positions')
     } finally {
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current request; a request a newer one superseded leaves the flag to that one (it set it and its own finally clears it), and every requests.invalidate() clears it itself, so it never sticks
       if (requests.isCurrent(request)) setIsLoading(false)
     }
   }, [
