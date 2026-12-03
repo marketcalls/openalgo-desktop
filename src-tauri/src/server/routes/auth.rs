@@ -49,9 +49,17 @@ pub async fn check_setup(State(ctx): Ctx) -> Response {
     }
 }
 
-/// GET /auth/app-info
+/// GET /auth/app-info. `product` is how OpenAlgo Mobile tells Desktop from
+/// the web (`docs/mobile.md`, "How the app tells Desktop from web"):
+/// `"desktop"` is the only value it reads as Desktop; `name` stays
+/// `"OpenAlgo"` as on the web.
 pub async fn app_info() -> Response {
-    ok(json!({"status": "success", "version": env!("CARGO_PKG_VERSION"), "name": "OpenAlgo"}))
+    ok(json!({
+        "status": "success",
+        "version": env!("CARGO_PKG_VERSION"),
+        "name": "OpenAlgo",
+        "product": "desktop",
+    }))
 }
 
 /// POST /setup (form: username, email, password[, confirm_password]).

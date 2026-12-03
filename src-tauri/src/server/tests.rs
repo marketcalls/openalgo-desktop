@@ -758,6 +758,25 @@ fn api_namespaces_are_told_apart_from_pages() {
     }
 }
 
+/// `docs/mobile.md` build item 1: OpenAlgo Mobile reads `product` to tell
+/// Desktop from the web; every other key is the web's
+/// (`blueprints/auth.py::get_app_info`).
+#[tokio::test]
+async fn app_info_says_this_is_desktop() {
+    let h = H::new();
+    let (status, body) = h.json(get("/auth/app-info")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "status": "success",
+            "version": env!("CARGO_PKG_VERSION"),
+            "name": "OpenAlgo",
+            "product": "desktop",
+        })
+    );
+}
+
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
     let public: Vec<String> = routes::table()
