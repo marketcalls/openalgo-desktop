@@ -209,6 +209,13 @@ call (web openalgo#2463).
     symbol;
   - Historify: its watchlist rows fail every download until replaced, and
     the stored candles stay under `HFCL-BE`; add `HFCL` and download again.
+- **A changed strike text is a rename too.** Angel's master wrote an
+  option's strike with every ".0" removed until web openalgo#2515
+  (EURUSD 1.05 as `EURUSD29DEC2615CE`); it carries the strike as written
+  now (`format_strike`), and the same carry-over moves rows saved under
+  the old text (`db::sqlite::symbol_renames::strike_text_renames`). Any
+  master change that alters an existing instrument's OpenAlgo symbol needs
+  such a rule, derived from the stored master alone.
 - **A symbol search that finds HFCL proves nothing about its symbol.**
   Search matches substrings, so it shows HFCL-BE for "HFCL". Only an exact
   lookup of NSE's own list does: the Nifty 500 check.

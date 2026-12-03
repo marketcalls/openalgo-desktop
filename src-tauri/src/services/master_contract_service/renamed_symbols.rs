@@ -1,6 +1,8 @@
 //! After a master is installed, rows saved under a symbol it renamed move to
-//! the current symbol (`db::sqlite::symbol_renames`, web openalgo#2463):
-//! Zerodha's master stores HFCL-BE as HFCL now.
+//! the current symbol (`db::sqlite::symbol_renames`): Zerodha's master
+//! stores HFCL-BE as HFCL now (web openalgo#2463), and Angel's carries an
+//! option strike as written, EURUSD29DEC261.05CE where it wrote
+//! EURUSD29DEC2615CE (web openalgo#2515).
 //!
 //! Moved: what holds a quantity no running owner keeps in memory, so the
 //! position can still be closed and netted: the sandbox's orders, trades,
@@ -16,7 +18,9 @@
 //! and once the download claim is released, so it never holds up the next
 //! download.
 
-use crate::db::sqlite::symbol_renames::{series_renames, RenameTally};
+use crate::db::sqlite::symbol_renames::{
+    series_renames, strike_text_renames, RenameTally, SymbolRename,
+};
 use crate::error::{AppError, Result};
 use crate::state::AppState;
 use std::sync::Arc;
@@ -31,7 +35,7 @@ pub(super) async fn carry_over(ctx: &Arc<AppState>) {
 }
 
 fn move_saved_rows(ctx: &AppState) {
-    let renames = match ctx.sqlite.conn().and_then(|c| series_renames(&c)) {
+    let renames = match ctx.sqlite.conn().and_then(|c| master_renames(&c)) {
         Ok(r) if r.is_empty() => return,
         Ok(r) => r,
         Err(e) => {
@@ -45,6 +49,13 @@ fn move_saved_rows(ctx: &AppState) {
         .map_err(|e| AppError::Internal(e.message));
     report("sandbox", sandbox);
     report("strategy book", ctx.strategy.book.rename_symbols(&renames));
+}
+
+/// Every rename the stored master implies.
+fn master_renames(conn: &rusqlite::Connection) -> Result<Vec<SymbolRename>> {
+    let mut renames = series_renames(conn)?;
+    renames.extend(strike_text_renames(conn)?);
+    Ok(renames)
 }
 
 fn report(store: &str, moved: Result<RenameTally>) {

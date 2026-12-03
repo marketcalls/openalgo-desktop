@@ -12,9 +12,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   1.05 is EURUSD29DEC261.05CE, where it read EURUSD29DEC2615CE, so an order
   for the right name found nothing; a currency, MCX or BSE option with a
   strike such as 1.025 or 100.05 changes the same way, and no other symbol
-  does. After the next master contract download a symbol saved in the old
-  form names nothing: close a sandbox position held in one before you
-  update, and replace it in strategies, watchlists and alerts.
+  does. At the next master contract download the sandbox's orders,
+  trades, positions, holdings and GTTs and the strategy book's legs saved
+  under the old form move to the new symbol, so they can still be closed
+  (OpenAlgo web moves nothing). Replace the old form yourself in scalping
+  stops, Strategy module legs and OpenScript deployments, Action Center
+  queued orders, Chartink mappings, the `/trading` watchlists, chart
+  alerts, Flow nodes and Historify.
 - Angel One currency (CDS) contracts have their real tick size: 0.0025 for
   the rupee pairs and the interest-rate contracts, 0.0001 for EURUSD and
   GBPUSD and 0.01 for USDJPY, where they read 250, 10 and 1000
