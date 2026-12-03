@@ -32,6 +32,10 @@ paths-ignore:
   # scripts/ci/code_health.py fails CI if any glob here hides production code.
   - "src-tauri/src/**/*_tests.rs"
   - "src-tauri/src/**/*_tests/**"
+  # Unit-test folders, `foo/tests/` behind `foo.rs` or `foo/mod.rs`
+  # declaring `#[cfg(test)] mod tests;` (the Agent's MCP test server in
+  # agent/mcp/tests/http.rs raised alert 322).
+  - "src-tauri/src/**/tests/**"
   - "**/*.test.ts"
   - "**/*.test.tsx"
   - e2e/**
