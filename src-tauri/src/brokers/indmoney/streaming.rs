@@ -437,24 +437,17 @@ fn as_text(v: &Value) -> String {
     }
 }
 
-/// An order-update frame as an OpenAlgo update (web `normalize`).
-pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
-    let data = match frame.get("data") {
-        Some(d) if d.is_object() => d,
-        _ => frame,
-    };
-    let orderid = field(
-        data,
-        &[
-            "order_id", "orderId", "orderid", "id", "order_no", "orderNo",
-        ],
-    )?;
-    let raw_status = field(data, &["order_status", "orderStatus", "status"])?;
-    let status = map_stream_status(&as_text(raw_status));
-    let mut quantity = num_value(field(
-        data,
-        &["req_quantity", "quantity", "qty", "requested_qty"],
-    )) as i64;
+/// How much of an order filled, in units.
+struct Fill {
+    quantity: i64,
+    filled: i64,
+    pending: i64,
+}
+
+/// The fill of an update (web `normalize`): the explicit filled and
+/// remaining fields when the frame has either (they fill in a quantity the
+/// frame does not name), else worked out from the status.
+fn fill_split(data: &Value, status: &str, quantity: i64) -> Fill {
     let filled = field(
         data,
         &[
@@ -475,20 +468,54 @@ pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
             "remaining_qty",
         ],
     );
-    let (filled, pending) = if filled.is_none() && remaining.is_none() {
-        if status == "complete" {
+    if filled.is_none() && remaining.is_none() {
+        let (filled, pending) = if status == "complete" {
             (quantity, 0)
         } else {
             (0, quantity)
-        }
-    } else {
-        let f = num_value(filled) as i64;
-        let r = num_value(remaining) as i64;
-        if quantity == 0 {
-            quantity = f + r;
-        }
-        (f, r)
+        };
+        return Fill {
+            quantity,
+            filled,
+            pending,
+        };
+    }
+    let filled = num_value(filled) as i64;
+    let pending = num_value(remaining) as i64;
+    Fill {
+        quantity: if quantity == 0 {
+            filled + pending
+        } else {
+            quantity
+        },
+        filled,
+        pending,
+    }
+}
+
+/// An order-update frame as an OpenAlgo update (web `normalize`).
+pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
+    let data = match frame.get("data") {
+        Some(d) if d.is_object() => d,
+        _ => frame,
     };
+    let orderid = field(
+        data,
+        &[
+            "order_id", "orderId", "orderid", "id", "order_no", "orderNo",
+        ],
+    )?;
+    let raw_status = field(data, &["order_status", "orderStatus", "status"])?;
+    let status = map_stream_status(&as_text(raw_status));
+    let quantity = num_value(field(
+        data,
+        &["req_quantity", "quantity", "qty", "requested_qty"],
+    )) as i64;
+    let Fill {
+        quantity,
+        filled,
+        pending,
+    } = fill_split(data, &status, quantity);
     let average_price = num_value(field(
         data,
         &[
