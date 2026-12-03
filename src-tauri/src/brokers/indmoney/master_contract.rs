@@ -142,6 +142,41 @@ fn reformat_symbol(parts: SymbolParts<'_>) -> String {
     }
 }
 
+/// Where each column the master reads sits in an instruments CSV, read
+/// once from its header.
+struct Columns {
+    exch: Option<usize>,
+    segment: Option<usize>,
+    security_id: Option<usize>,
+    instrument: Option<usize>,
+    trading_symbol: Option<usize>,
+    lot_units: Option<usize>,
+    expiry: Option<usize>,
+    strike: Option<usize>,
+    option_type: Option<usize>,
+    tick_size: Option<usize>,
+    symbol_name: Option<usize>,
+}
+
+impl Columns {
+    fn of(head: &str) -> Self {
+        let h = CsvHeader::parse(head);
+        Self {
+            exch: h.index("EXCH"),
+            segment: h.index("SEGMENT"),
+            security_id: h.index("SECURITY_ID"),
+            instrument: h.index("INSTRUMENT_NAME"),
+            trading_symbol: h.index("TRADING_SYMBOL"),
+            lot_units: h.index("LOT_UNITS"),
+            expiry: h.index("EXPIRY_DATE"),
+            strike: h.index("STRIKE_PRICE"),
+            option_type: h.index("OPTION_TYPE"),
+            tick_size: h.index("TICK_SIZE"),
+            symbol_name: h.index("SYMBOL_NAME"),
+        }
+    }
+}
+
 /// Parse one instruments CSV (`source` is `equity`, `fno` or `index`).
 pub fn parse_csv(source: &str, text: &str) -> Vec<SymbolData> {
     let index_file = source == "index";
@@ -149,99 +184,85 @@ pub fn parse_csv(source: &str, text: &str) -> Vec<SymbolData> {
     let Some(head) = lines.next() else {
         return Vec::new();
     };
-    let h = CsvHeader::parse(head);
-    let col = |name: &str| h.index(name);
-    let (c_exch, c_seg, c_id, c_inst, c_ts, c_lot, c_exp, c_strike, c_opt, c_tick, c_name) = (
-        col("EXCH"),
-        col("SEGMENT"),
-        col("SECURITY_ID"),
-        col("INSTRUMENT_NAME"),
-        col("TRADING_SYMBOL"),
-        col("LOT_UNITS"),
-        col("EXPIRY_DATE"),
-        col("STRIKE_PRICE"),
-        col("OPTION_TYPE"),
-        col("TICK_SIZE"),
-        col("SYMBOL_NAME"),
-    );
-    let mut out = Vec::new();
-    for line in lines {
-        let f = split_csv_line(line);
-        let get = |c: Option<usize>| {
-            c.and_then(|i| f.get(i))
-                .map(|s| s.trim().to_string())
-                .unwrap_or_default()
-        };
-        let token = {
-            let t = get(c_id);
-            // pandas reads an integer column; a float-looking id keeps its
-            // integer text.
-            t.strip_suffix(".0").map(str::to_string).unwrap_or(t)
-        };
-        if token.is_empty() {
-            continue;
-        }
-        let exch = get(c_exch);
-        let segment = get(c_seg);
-        let instrument = get(c_inst);
-        let option_type = get(c_opt);
-        let Some((exchange, brexchange, itype)) =
-            assign(&exch, &segment, &instrument, &option_type, index_file)
-        else {
-            continue;
-        };
-        let expiry = parse_expiry(&get(c_exp))
-            .map(format_expiry)
-            .unwrap_or_default();
-        let strike: f64 = get(c_strike).parse().unwrap_or(0.0);
-        let strike = if strike.is_finite() { strike } else { 0.0 };
-        let trading_symbol = get(c_ts);
-        let raw_symbol = reformat_symbol(SymbolParts {
-            instrument: &instrument,
-            option_type: &option_type,
-            symbol_name: &get(c_name),
-            trading_symbol: &trading_symbol,
-            segment: &segment,
-            expiry: &expiry,
-            strike,
-            index_file,
-        });
-        let symbol = RENAMES
-            .iter()
-            .find(|(from, _)| *from == raw_symbol)
-            .map(|(_, to)| to.to_string())
-            .unwrap_or(raw_symbol);
-        let name = if matches!(itype.as_str(), "CE" | "PE" | "FUT") {
-            let b = base_of(&trading_symbol).trim();
-            if b.is_empty() {
-                symbol.clone()
-            } else {
-                b.to_string()
-            }
-        } else {
-            symbol.clone()
-        };
-        let lot: f64 = get(c_lot).parse().unwrap_or(1.0);
-        let tick: f64 = get(c_tick).parse().unwrap_or(0.05);
-        out.push(SymbolData {
-            brsymbol: if index_file {
-                segment.clone()
-            } else {
-                trading_symbol
-            },
-            symbol,
-            name,
-            exchange: exchange.into(),
-            brexchange: brexchange.into(),
-            token,
-            expiry,
-            strike,
-            lot_size: if lot.is_finite() { lot as i32 } else { 1 },
-            instrument_type: itype,
-            tick_size: if tick.is_finite() { tick } else { 0.05 },
-        });
+    let cols = Columns::of(head);
+    lines
+        .filter_map(|line| parse_row(&cols, &split_csv_line(line), index_file))
+        .collect()
+}
+
+/// One instruments row as a master row, `None` for a row without a
+/// security id or on a venue the web files as `Unknown`.
+fn parse_row(cols: &Columns, f: &[String], index_file: bool) -> Option<SymbolData> {
+    let get = |c: Option<usize>| {
+        c.and_then(|i| f.get(i))
+            .map(|s| s.trim().to_string())
+            .unwrap_or_default()
+    };
+    let token = {
+        let t = get(cols.security_id);
+        // pandas reads an integer column; a float-looking id keeps its
+        // integer text.
+        t.strip_suffix(".0").map(str::to_string).unwrap_or(t)
+    };
+    if token.is_empty() {
+        return None;
     }
-    out
+    let segment = get(cols.segment);
+    let instrument = get(cols.instrument);
+    let option_type = get(cols.option_type);
+    let (exchange, brexchange, itype) = assign(
+        &get(cols.exch),
+        &segment,
+        &instrument,
+        &option_type,
+        index_file,
+    )?;
+    let expiry = parse_expiry(&get(cols.expiry))
+        .map(format_expiry)
+        .unwrap_or_default();
+    let strike: f64 = get(cols.strike).parse().unwrap_or(0.0);
+    let strike = if strike.is_finite() { strike } else { 0.0 };
+    let trading_symbol = get(cols.trading_symbol);
+    let raw_symbol = reformat_symbol(SymbolParts {
+        instrument: &instrument,
+        option_type: &option_type,
+        symbol_name: &get(cols.symbol_name),
+        trading_symbol: &trading_symbol,
+        segment: &segment,
+        expiry: &expiry,
+        strike,
+        index_file,
+    });
+    let symbol = RENAMES
+        .iter()
+        .find(|(from, _)| *from == raw_symbol)
+        .map(|(_, to)| to.to_string())
+        .unwrap_or(raw_symbol);
+    let name = if matches!(itype.as_str(), "CE" | "PE" | "FUT") {
+        let b = base_of(&trading_symbol).trim();
+        if b.is_empty() {
+            symbol.clone()
+        } else {
+            b.to_string()
+        }
+    } else {
+        symbol.clone()
+    };
+    let lot: f64 = get(cols.lot_units).parse().unwrap_or(1.0);
+    let tick: f64 = get(cols.tick_size).parse().unwrap_or(0.05);
+    Some(SymbolData {
+        brsymbol: if index_file { segment } else { trading_symbol },
+        symbol,
+        name,
+        exchange: exchange.into(),
+        brexchange: brexchange.into(),
+        token,
+        expiry,
+        strike,
+        lot_size: if lot.is_finite() { lot as i32 } else { 1 },
+        instrument_type: itype,
+        tick_size: if tick.is_finite() { tick } else { 0.05 },
+    })
 }
 
 /// Every source, all or nothing (MC-02, a hardening over the web, which
