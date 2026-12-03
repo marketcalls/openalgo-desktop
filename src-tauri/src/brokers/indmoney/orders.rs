@@ -59,30 +59,7 @@ pub fn place_body(o: &ResolvedOrder, ltp: Option<f64>) -> Result<(&'static str, 
     m.insert("algo_id".into(), json!(mapping::algo_id(api_ex)));
 
     if matches!(o.pricetype, PriceType::Sl | PriceType::SlM) {
-        let trigger = o.trigger_price;
-        if trigger <= 0.0 {
-            return Err(AppError::Validation(format!(
-                "A trigger price is required for an {} order ({}).",
-                o.pricetype, o.symbol
-            )));
-        }
-        if api_ex != "NSE" {
-            return Err(AppError::Validation(format!(
-                "INDmoney supports stop orders (SL/SL-M) on NSE only; {} was requested for {}.",
-                o.exchange, o.symbol
-            )));
-        }
-        let tick = o.instrument.tick_size;
-        let limit = if o.pricetype == PriceType::Sl && o.price > 0.0 {
-            o.price
-        } else {
-            protective_limit(trigger, o.action, &o.symbol, tick)?
-        };
-        m.insert("order_type".into(), json!("TRIGGER"));
-        m.insert("validity".into(), json!("DAY"));
-        m.insert("trigger_price".into(), json!(trigger));
-        m.insert("trigger_limit_price".into(), json!(limit));
-        return Ok(("/smart/order", Value::Object(m)));
+        return stop_body(o, api_ex, m);
     }
 
     let mut order_type = mapping::order_type(o.pricetype);
@@ -117,6 +94,39 @@ pub fn place_body(o: &ResolvedOrder, ltp: Option<f64>) -> Result<(&'static str, 
         m.insert("limit_price".into(), json!(limit));
     }
     Ok(("/order", Value::Object(m)))
+}
+
+/// An SL / SL-M order: a `TRIGGER` smart order with its trigger-limit,
+/// on top of the fields `place_body` filled in `m`.
+fn stop_body(
+    o: &ResolvedOrder,
+    api_ex: &str,
+    mut m: Map<String, Value>,
+) -> Result<(&'static str, Value)> {
+    let trigger = o.trigger_price;
+    if trigger <= 0.0 {
+        return Err(AppError::Validation(format!(
+            "A trigger price is required for an {} order ({}).",
+            o.pricetype, o.symbol
+        )));
+    }
+    if api_ex != "NSE" {
+        return Err(AppError::Validation(format!(
+            "INDmoney supports stop orders (SL/SL-M) on NSE only; {} was requested for {}.",
+            o.exchange, o.symbol
+        )));
+    }
+    let tick = o.instrument.tick_size;
+    let limit = if o.pricetype == PriceType::Sl && o.price > 0.0 {
+        o.price
+    } else {
+        protective_limit(trigger, o.action, &o.symbol, tick)?
+    };
+    m.insert("order_type".into(), json!("TRIGGER"));
+    m.insert("validity".into(), json!("DAY"));
+    m.insert("trigger_price".into(), json!(trigger));
+    m.insert("trigger_limit_price".into(), json!(limit));
+    Ok(("/smart/order", Value::Object(m)))
 }
 
 /// Order id of a placement answer: `/order` -> `data.order_id`,
