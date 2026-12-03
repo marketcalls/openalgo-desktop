@@ -30,6 +30,7 @@ mod history_chunks;
 mod master_contract;
 mod order_ids;
 mod quote_feed;
+mod stream_modes;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -237,7 +238,9 @@ fn statuses_types_products() {
     assert_eq!(segment_from_order_id("GTT-1"), "EQUITY");
     assert_eq!(scrip_segment("NSE_INDEX"), Some("NIDX"));
     assert_eq!(ws_segment("BSE_INDEX"), Some("BIDX"));
-    assert_eq!(ws_segment("MCX"), None);
+    // MCX streams, undocumented (openalgo#2529); currency does not.
+    assert_eq!(ws_segment("MCX"), Some("MCX"));
+    assert_eq!(ws_segment("CDS"), None);
 }
 
 #[test]
@@ -728,12 +731,13 @@ fn subscribe_frames_split_by_mode_and_segment() {
         sub("CRUDE", "MCX", "9", FeedMode::Ltp),
     ]);
     let v: Vec<Value> = frames.iter().map(text).collect();
-    assert_eq!(v.len(), 4);
+    assert_eq!(v.len(), 5);
     assert!(v.contains(&json!({"action":"subscribe","mode":"ltp","instruments":["NSE:2885"]})));
+    assert!(v.contains(&json!({"action":"subscribe","mode":"ltp","instruments":["MCX:9"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NSE:3045"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NIDX:13"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NFO:2885"]})));
-    assert_eq!(f.subscription_count(), 4);
+    assert_eq!(f.subscription_count(), 5);
     let many: Vec<FeedSubscription> = (0..2500)
         .map(|i| sub(&format!("S{}", i), "NSE", &i.to_string(), FeedMode::Ltp))
         .collect();
@@ -745,7 +749,7 @@ fn subscribe_frames_split_by_mode_and_segment() {
     );
     let un = f.unsubscribe_frames(&many);
     assert_eq!(text(&un[0])["action"], "unsubscribe");
-    assert_eq!(f.subscription_count(), 4);
+    assert_eq!(f.subscription_count(), 5);
 }
 
 #[test]
@@ -756,8 +760,10 @@ fn ticks_resolve_and_keep_the_last_price() {
         sub("RELIANCE", "NSE", "2885", FeedMode::Ltp),
         sub("RELIANCE27OCT26FUT", "NFO", "2885", FeedMode::Depth),
     ]);
+    // The live quote packet: `close` is the last price, `prev_close` the
+    // previous close (openalgo#2529).
     let q = json!({"mode":"quote","instrument":"3045","timestamp":1750138351089_i64,
-        "data":{"ltp":1426,"open":1410,"high":1430,"low":1400,"close":1418,"volume":5000,
+        "data":{"open":1410,"high":1430,"low":1400,"close":1426,"prev_close":1418,"volume":5000,
                 "bid_price":1425.9,"bid_qty":10,"ask_price":1426.1,"ask_qty":20,"average_price":1420.5,"oi":0}});
     let ev = f.parse(&Message::Text(q.to_string()));
     let FeedEvent::Tick(t) = &ev[0] else {
@@ -785,7 +791,8 @@ fn ticks_resolve_and_keep_the_last_price() {
     let amb = json!({"mode":"ltp","instrument":"2885","data":{"ltp":1}});
     assert!(f.parse(&Message::Text(amb.to_string())).is_empty());
     // Qualified instrument resolves; no book is made of the best bid and
-    // ask (audit RB-13): they go out as the quote's own fields.
+    // ask (audit RB-13): they go out as the quote's own fields, and an
+    // instrument held at Depth gets a Depth frame without a book.
     let nfo = json!({"mode":"quote","instrument":"NFO:2885","data":{"ltp":1450,"bid_price":1449.5,"bid_qty":500,"ask_price":1450.5,"ask_qty":250}});
     let ev = f.parse(&Message::Text(nfo.to_string()));
     let [FeedEvent::Tick(t)] = &ev[..] else {
@@ -795,6 +802,7 @@ fn ticks_resolve_and_keep_the_last_price() {
         (t.symbol.as_str(), t.extras.bid_price, t.extras.ask_quantity),
         ("RELIANCE27OCT26FUT", Some(1449.5), Some(250))
     );
+    assert_eq!((t.mode, t.book_absent), (3, true));
     let ltp = json!({"mode":"ltp","instrument":"NSE:2885","data":{"ltp":1427}});
     let ev = f.parse(&Message::Text(ltp.to_string()));
     let FeedEvent::Tick(t) = &ev[0] else { panic!() };
@@ -844,8 +852,9 @@ fn mode_changes_are_gapless_and_keep_the_last_values() {
     let partial = json!({"mode":"quote","instrument":"NSE:3045","data":{"ltp":1427}});
     let ev = f.parse(&Message::Text(partial.to_string()));
     match &ev[..] {
+        // Held at Depth now: a Depth frame without a book (openalgo#2529).
         [FeedEvent::Tick(t)] => {
-            assert_eq!((t.ltp, t.mode), (1427.0, 2));
+            assert_eq!((t.ltp, t.mode, t.book_absent), (1427.0, 3, true));
             assert!(!t.knows(QuoteField::Open));
         }
         other => panic!("unexpected {:?}", other),
@@ -957,6 +966,90 @@ fn order_updates_map_letters_and_canonical_ids() {
     assert_eq!(map_stream_status("PARTIALLY_EXECUTED"), "open");
     assert_eq!(map_stream_status("weird"), "weird");
     assert!(decode("[1,2]").is_none());
+}
+
+/// The documented status codes (web indmoney_order_adapter.py
+/// `_CONFIRMED_STATUS_CODES`, openalgo#2529) and a partial fill worked
+/// out from the lots: `lot` lots filled of `requested_lot`, units per lot
+/// `req_quantity / requested_lot`; a `PFC` has nothing left working.
+#[test]
+fn order_updates_map_the_documented_codes_and_partial_fills() {
+    for (code, status) in [
+        ("R", "open"),
+        ("P", "open"),
+        ("S", "complete"),
+        ("F", "rejected"),
+        ("C", "cancelled"),
+        ("RJ", "rejected"),
+        ("PF", "open"),
+        ("pfc", "cancelled"),
+    ] {
+        assert_eq!(map_stream_status(code), status, "{}", code);
+    }
+    let ids = OrderIdMap::default();
+    let update = |data: Value| normalize_order(&json!({ "data": data }), &ids).unwrap();
+    let pf = update(
+        json!({"order_id":"7","order_status":"PF","order_type":"BUY",
+        "req_quantity":150,"requested_lot":2,"lot":1}),
+    );
+    assert_eq!(
+        (
+            pf.order_status.as_str(),
+            pf.quantity,
+            pf.filled_quantity,
+            pf.pending_quantity
+        ),
+        ("open", 150, 75, 75)
+    );
+    let pfc = update(
+        json!({"order_id":"7","order_status":"PFC","order_type":"BUY",
+        "req_quantity":150,"requested_lot":2,"lot":"1"}),
+    );
+    assert_eq!(
+        (
+            pfc.order_status.as_str(),
+            pfc.filled_quantity,
+            pfc.pending_quantity
+        ),
+        ("cancelled", 75, 0)
+    );
+    // No lot, or a quantity that is not a whole number of lots: nothing
+    // is known to have filled, the whole quantity is pending.
+    for data in [
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,"requested_lot":2}),
+        json!({"order_id":"7","order_status":"PF","req_quantity":151,"requested_lot":2,"lot":1}),
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,"requested_lot":0,"lot":1}),
+        json!({"order_id":"7","order_status":"P","req_quantity":150,"requested_lot":2,"lot":1}),
+    ] {
+        let u = update(data.clone());
+        assert_eq!(
+            (u.filled_quantity, u.pending_quantity),
+            (0, u.quantity),
+            "{}",
+            data
+        );
+        assert_eq!(Some(u.quantity), data["req_quantity"].as_i64(), "{}", data);
+    }
+    // More lots than asked for fill the order, never more.
+    let over = update(
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,
+        "requested_lot":2,"lot":5}),
+    );
+    assert_eq!((over.filled_quantity, over.pending_quantity), (150, 0));
+    // A code with spaces around it reads its lots too: `as_text` strips it,
+    // as the web's `status_code`.
+    let spaced = update(
+        json!({"order_id":"7","order_status":" pfc ","req_quantity":150,
+        "requested_lot":2,"lot":1}),
+    );
+    assert_eq!(
+        (
+            spaced.order_status.as_str(),
+            spaced.filled_quantity,
+            spaced.pending_quantity
+        ),
+        ("cancelled", 75, 0)
+    );
 }
 
 // ---------------------------------------------------------------------------

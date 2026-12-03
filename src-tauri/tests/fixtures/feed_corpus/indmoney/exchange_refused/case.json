@@ -13,25 +13,25 @@
       "brexchange": "NSE"
     },
     {
-      "symbol": "CRUDEOIL19NOV26FUT",
-      "exchange": "MCX",
-      "token": "472790",
-      "brsymbol": "CRUDEOIL19NOV26FUT",
-      "brexchange": "MCX",
+      "symbol": "USDINR26NOV26FUT",
+      "exchange": "CDS",
+      "token": "8869",
+      "brsymbol": "USDINR26NOV26FUT",
+      "brexchange": "CDS",
       "instrumenttype": "FUT",
-      "expiry": "19-NOV-26",
-      "name": "CRUDEOIL"
+      "expiry": "26-NOV-26",
+      "name": "USDINR"
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "web-script",
     "sources": [
       "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter.subscribe",
       "websocket_proxy/server.py::WebSocketProxy.subscribe_client"
     ],
     "notes": [
-      "The web's answer (indmoney_adapter.py:328-333 through server.py:1286-1336): its UNSUPPORTED_EXCHANGE error, whose message alone reaches the client, after the symbol lookup; the row is in the case's master, as the web reaches this answer only for a symbol its master holds (IndMoney's own master has no MCX rows, so there the web answers that the symbol is not found).",
+      "The web's answer (indmoney_adapter.py:337-344 through server.py's subscribe_client): its UNSUPPORTED_EXCHANGE error, whose message alone reaches the client, after the symbol lookup; the row is in the case's master, as the web reaches this answer only for a symbol its master holds (IndMoney's own master has no currency rows, so there the web answers that the symbol is not found). MCX streams since openalgo#2529, so currency stands for an exchange without a price feed.",
       "No push: web.json records no publish."
     ]
   },

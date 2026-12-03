@@ -1,0 +1,20 @@
+{
+  "type": "market_data",
+  "symbol": "NIFTY01DEC2625900CE",
+  "exchange": "NFO",
+  "mode": 2,
+  "broker": "indmoney",
+  "data": {
+    "symbol": "NIFTY01DEC2625900CE",
+    "exchange": "NFO",
+    "mode": 2,
+    "ltp": 108.4,
+    "ltt": 1796015100250,
+    "timestamp": 1796015100250,
+    "volume": 1000,
+    "open": 100.0,
+    "high": 110.0,
+    "low": 95.0,
+    "close": 99.5
+  }
+}

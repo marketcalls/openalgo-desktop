@@ -1,0 +1,21 @@
+{
+  "type": "market_data",
+  "symbol": "CRUDEOIL18DEC26FUT",
+  "exchange": "MCX",
+  "mode": 2,
+  "broker": "indmoney",
+  "data": {
+    "symbol": "CRUDEOIL18DEC26FUT",
+    "exchange": "MCX",
+    "mode": 2,
+    "ltp": 7806.0,
+    "ltt": 1796015400100,
+    "timestamp": 1796015400100,
+    "volume": 42100,
+    "open": 7790.0,
+    "high": 7820.0,
+    "low": 7781.0,
+    "close": 7795.0,
+    "oi": 18250
+  }
+}

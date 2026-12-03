@@ -23,11 +23,13 @@ fn tick(f: &mut IndmoneyFeed, packet: Value) -> NormalizedTick {
     }
 }
 
-/// The web's quote dict (indmoney_adapter.py:672-688): the best bid and
-/// ask and the OI change as extras, OI beyond the Quote mode, the packet's
-/// time as `ltt` and `timestamp`; no last quantity and no book totals,
-/// which the stream does not carry (the desktop sent the best bid's and
-/// ask's quantities as the totals).
+/// The web's quote dict (indmoney_adapter.py:695-718, openalgo#2529): the
+/// quote packet's `close` is the last price and `prev_close` the previous
+/// close; the best bid and ask as extras and OI beyond the Quote mode when
+/// the packet has them; the packet's time as `ltt` and `timestamp`; no
+/// last quantity and no book totals, which the stream does not carry (the
+/// desktop sent the best bid's and ask's quantities as the totals), and no
+/// OI change, which the web stopped publishing.
 #[test]
 fn a_quote_packet_carries_what_the_web_publishes() {
     let mut f = IndmoneyFeed::new("wss://x", "tok");
@@ -35,12 +37,15 @@ fn a_quote_packet_carries_what_the_web_publishes() {
     let t = tick(
         &mut f,
         json!({"mode":"quote","instrument":"NFO:52345","timestamp":1794302700777_i64,
-            "data":{"ltp":24510.5,"open":24400.5,"high":24550.25,"low":24380.75,"close":24390.5,
+            "data":{"open":24400.5,"high":24550.25,"low":24380.75,"close":24510.5,"prev_close":24390.5,
                     "volume":125000,"bid_price":24510.25,"bid_qty":75,"ask_price":24511.5,"ask_qty":150,
                     "average_price":24470.25,"oi":13456725,"oi_change":-12500}}),
     );
     assert_eq!(t.mode, 2);
-    assert_eq!((t.ltp, t.volume, t.oi), (24510.5, 125000, 13456725));
+    assert_eq!(
+        (t.ltp, t.close, t.volume, t.oi),
+        (24510.5, 24390.5, 125000, 13456725)
+    );
     assert_eq!(
         (t.last_trade_time_ms, t.timestamp_ms),
         (1794302700777, 1794302700777)
@@ -50,7 +55,7 @@ fn a_quote_packet_carries_what_the_web_publishes() {
         (x.bid_price, x.bid_quantity, x.ask_price, x.ask_quantity),
         (Some(24510.25), Some(75), Some(24511.5), Some(150))
     );
-    assert_eq!(x.oi_change, Some(-12500));
+    assert_eq!(x.oi_change, None);
     assert_eq!((t.change, t.change_percent), (120.0, 0.49));
     assert!(t.knows(QuoteField::OpenInterest));
     for lacked in [
@@ -66,11 +71,12 @@ fn a_quote_packet_carries_what_the_web_publishes() {
     let t = tick(
         &mut f,
         json!({"mode":"quote","instrument":"NFO:52345","timestamp":1794302701999_i64,
-            "data":{"ltp":24512.75,"volume":125150,"oi":0,"oi_change":0}}),
+            "data":{"close":24512.75,"volume":125150,"oi":0}}),
     );
     assert_eq!((t.ltp, t.volume), (24512.75, 125150));
     assert!(!t.knows(QuoteField::OpenInterest) && !t.knows(QuoteField::Open));
-    assert_eq!((t.extras.oi_change, t.extras.bid_price), (None, None));
+    assert!(!t.knows(QuoteField::Close));
+    assert_eq!(t.extras.bid_price, None);
 }
 
 /// A packet with no price before the instrument's first one publishes
@@ -91,20 +97,21 @@ fn a_new_connection_starts_afresh() {
     assert!(!tick(&mut f, none).knows(QuoteField::Ltp));
 }
 
-/// Web indmoney_adapter.py:328-333: an exchange the price socket has no
+/// Web indmoney_adapter.py:337-344: an exchange the price socket has no
 /// segment for is refused with the web's words (the web proxy forwards
-/// the message, not the `UNSUPPORTED_EXCHANGE` code).
+/// the message, not the `UNSUPPORTED_EXCHANGE` code). MCX streams since
+/// openalgo#2529.
 #[test]
 fn an_exchange_without_a_price_feed_is_refused_in_the_web_words() {
     let b = IndmoneyBroker::new(master());
     assert_eq!(
-        b.feed_refusal("MCX").as_deref(),
+        b.feed_refusal("CDS").as_deref(),
         Some(
-            "INDmoney does not provide a market data feed for MCX. Supported: NSE, NFO, BSE, \
-             BFO, NSE_INDEX, BSE_INDEX"
+            "INDmoney does not provide a market data feed for CDS. Supported: NSE, NFO, BSE, \
+             BFO, MCX, NSE_INDEX, BSE_INDEX"
         )
     );
-    for streamed in ["NSE", "NFO", "BSE", "BFO", "NSE_INDEX", "BSE_INDEX"] {
+    for streamed in ["NSE", "NFO", "BSE", "BFO", "MCX", "NSE_INDEX", "BSE_INDEX"] {
         assert_eq!(b.feed_refusal(streamed), None, "{}", streamed);
     }
 }

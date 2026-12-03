@@ -509,7 +509,8 @@ impl Broker for IndmoneyBroker {
             // Offered by `IndmoneyBroker::order_socket` through `Broker::create_order_feed`; the trait had no
             // order-feed factory yet.
             order_feed: true,
-            // The web registry's one level; Depth itself is refused.
+            // The web registry's one level; Depth is served from the quote
+            // stream, without a book (openalgo#2529).
             depth_levels: &[1],
         }
     }

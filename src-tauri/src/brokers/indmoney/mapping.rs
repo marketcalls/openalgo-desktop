@@ -94,13 +94,16 @@ pub fn scrip_segment(exchange: &str) -> Option<&'static str> {
     })
 }
 
-/// Segment prefix on the price WebSocket (`SEGMENT:TOKEN`).
+/// Segment prefix on the price WebSocket (`SEGMENT:TOKEN`). The docs list
+/// no MCX prefix, but `MCX:<token>` streams (verified live by the web,
+/// openalgo#2529).
 pub fn ws_segment(exchange: &str) -> Option<&'static str> {
     Some(match exchange {
         "NSE" => "NSE",
         "NFO" => "NFO",
         "BSE" => "BSE",
         "BFO" => "BFO",
+        "MCX" => "MCX",
         "NSE_INDEX" => "NIDX",
         "BSE_INDEX" => "BIDX",
         _ => return None,
@@ -109,7 +112,7 @@ pub fn ws_segment(exchange: &str) -> Option<&'static str> {
 
 /// The exchanges `ws_segment` streams, as the web's refusal lists them
 /// (`IndmoneyExchangeMapper.EXCHANGE_SEGMENTS`, in its order).
-const STREAMED: &str = "NSE, NFO, BSE, BFO, NSE_INDEX, BSE_INDEX";
+const STREAMED: &str = "NSE, NFO, BSE, BFO, MCX, NSE_INDEX, BSE_INDEX";
 
 /// Why the price socket does not stream `exchange`, in the web adapter's
 /// words (its `UNSUPPORTED_EXCHANGE` answer, indmoney_adapter.py:328-333;

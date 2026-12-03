@@ -1,0 +1,15 @@
+{
+  "type": "market_data",
+  "symbol": "CRUDEOIL18DEC26FUT",
+  "exchange": "MCX",
+  "mode": 1,
+  "broker": "indmoney",
+  "data": {
+    "symbol": "CRUDEOIL18DEC26FUT",
+    "exchange": "MCX",
+    "mode": 1,
+    "ltp": 7809.0,
+    "ltt": 1796015402300,
+    "timestamp": 1796015402300
+  }
+}

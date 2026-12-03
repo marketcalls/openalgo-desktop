@@ -61,8 +61,11 @@ broker, symbol, time and the frame text.
   partial fill and a modify push, whether `remainingQty` is left at the
   quantity on a cancel or a rejection, and what unit the push's prices are
   in (neither side reads them while that is unknown).
-- **IndMoney:** Depth refused; /trading and the depth panels show the quote
-  and the note; whether the idle price socket is ever closed by IndMoney;
+- **IndMoney:** Depth served from the quote stream (openalgo#2529): the
+  option chain streams, and /trading's depth panel shows no book; MCX on
+  `MCX:<token>`; the partial-fill codes PF and PFC with `lot` and
+  `requested_lot` (the web verified the price feed live, not a partial
+  fill); whether the idle price socket is ever closed by IndMoney;
   whether INDstocks' 0 means "unchanged" or is sometimes a real zero (the
   desktop, like the web, reads it as nothing new), and whether equity quotes
   carry `oi: 0`; whether the packet time is a trade time or a send time;

@@ -1,0 +1,1 @@
+"{\"mode\": \"order_update\", \"timestamp\": 1796015200100, \"data\": {\"order_id\": \"96057850\", \"entity_name\": \"NIFTY 01 Dec 25900 CE\", \"order_type\": \"BUY\", \"order_status\": \"PF\", \"lot\": 1, \"error_message\": \" \", \"req_quantity\": 130, \"requested_lot\": 2, \"executed_price\": 108.4}}"

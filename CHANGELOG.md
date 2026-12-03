@@ -36,6 +36,17 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   `/api/v1`, together with the stop-loss and target legs of your entry
   orders. IndMoney has no stand-alone two-leg GTT, so an OCO GTT is
   refused with that reason.
+- **IndMoney streams the option chain, MCX and quotes again**
+  (marketcalls/openalgo#2529, OpenAlgo web c4d0642e3). A Depth
+  subscription is served from IndMoney's quote stream, with the quote's
+  prices and no order book (IndMoney streams none), so the option chain
+  streams instead of waiting for its 30-second refresh; it was refused.
+  Quote subscribers get a price again: IndMoney's live quote packet names
+  the last price `close` and the previous close `prev_close`, and the
+  desktop published nothing for it. MCX streams. The WebSocket feed no
+  longer sends IndMoney's `oi_change`, as OpenAlgo web stopped sending it.
+  Order updates read IndMoney's documented status codes, a partial fill
+  among them (filled quantity worked out from the lots filled).
 
 ## 1.0.10
 

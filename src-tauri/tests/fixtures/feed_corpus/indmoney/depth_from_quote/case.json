@@ -1,0 +1,39 @@
+{
+  "broker": "indmoney",
+  "summary": "A Depth subscription is served from the quote stream (web openalgo#2529, so the option chain streams): the broker is asked for the quote stream, and each quote packet reaches the Depth holder as a Depth frame with the quote's prices and no book; the last holder leaving drops the stream.",
+  "scenarios": [
+    "first-full-packet",
+    "partial-packet",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY01DEC2625900CE",
+      "exchange": "NFO",
+      "token": "47855",
+      "brsymbol": "NIFTY01DEC2625900CE",
+      "brexchange": "NSE",
+      "instrumenttype": "CE",
+      "expiry": "01-DEC-26",
+      "strike": 25900.0,
+      "lotsize": 65,
+      "name": "NIFTY"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-script",
+    "sources": [
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter.subscribe",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter._on_data",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter._normalize_market_data",
+      "broker/indmoney/streaming/indmoney_mapping.py::IndmoneyModeMapper",
+      "websocket_proxy/server.py::WebSocketProxy.subscribe_client"
+    ],
+    "notes": [
+      "Mode 3 maps to INDmoney's quote stream (indmoney_mapping.py MODE_MAP); the adapter publishes the quote packet on the DEPTH topic with mode 3 and no book (indmoney_adapter.py:626-640). The adapter echoes the depth asked for in its reply.",
+      "Frames in the live quote packet's shape the web observed on 2026-11-30 (test/test_indmoney_stream_modes.py QUOTE): no ltp key, close is the last price and prev_close the previous close; the instrument is the bare token, as the web's test sends it."
+    ]
+  },
+  "deviations": []
+}

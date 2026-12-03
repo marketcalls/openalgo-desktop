@@ -52,11 +52,14 @@ corpus_cases!(
         quote_mode,
         index_quote,
         future_quote_oi,
-        depth_refused,
+        depth_from_quote,
+        quote_and_depth_share_feed,
+        mcx_quote,
         exchange_refused,
         reconnect_starts_afresh,
         ltp_quote_mode_change,
         order_lifecycle,
+        order_partial_fill,
         order_unknown_id,
     ]
 );

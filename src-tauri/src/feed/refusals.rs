@@ -66,10 +66,6 @@ pub(crate) fn refusal(
     if mode != Mode::Depth {
         return None;
     }
-    // indmoney_adapter.py:311-315: INVALID_MODE, before the symbol lookup.
-    if broker == "indmoney" {
-        return Some("Invalid mode 3. INDmoney supports only 1 (LTP) or 2 (Quote)".to_string());
-    }
     // nubra_adapter.py:379: an index has no book on Nubra's feed.
     if broker == "nubra" && key.is_index() {
         return Some("Depth mode not supported for index symbols".to_string());
@@ -193,11 +189,10 @@ mod tests {
         );
         assert_eq!(refusal("nubra", &nse(), Mode::Depth, 5), None);
         assert_eq!(refusal("nubra", &nifty, Mode::Ltp, 5), None);
-        assert_eq!(
-            refusal("indmoney", &nse(), Mode::Depth, 5).as_deref(),
-            Some("Invalid mode 3. INDmoney supports only 1 (LTP) or 2 (Quote)")
-        );
-        assert_eq!(refusal("indmoney", &nse(), Mode::Quote, 5), None);
+        // Served from the quote stream since web openalgo#2529, at any
+        // depth (the adapter echoes the depth asked for).
+        assert_eq!(refusal("indmoney", &nse(), Mode::Depth, 5), None);
+        assert_eq!(refusal("indmoney", &nse(), Mode::Depth, 20), None);
     }
 
     /// Each adapter's words for a symbol it cannot find.

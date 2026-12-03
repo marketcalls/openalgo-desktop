@@ -1,0 +1,37 @@
+{
+  "broker": "indmoney",
+  "summary": "The documented partial-fill codes (web openalgo#2529): PF with one of two lots filled is open with half filled, PFC is cancelled with that half filled and nothing working; the fill is worked out from lot and requested_lot, as the stream gives no filled quantity in units.",
+  "scenarios": [
+    "order-partial-fill",
+    "order-cancelled"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY01DEC2625900CE",
+      "exchange": "NFO",
+      "token": "47855",
+      "brsymbol": "NIFTY01DEC2625900CE",
+      "brexchange": "NSE",
+      "instrumenttype": "CE",
+      "expiry": "01-DEC-26",
+      "strike": 25900.0,
+      "lotsize": 65,
+      "name": "NIFTY"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-script",
+    "sources": [
+      "broker/indmoney/streaming/indmoney_order_adapter.py::IndmoneyOrderUpdateAdapter.normalize",
+      "broker/indmoney/streaming/indmoney_order_adapter.py::IndmoneyOrderUpdateAdapter._map_status",
+      "broker/indmoney/streaming/indmoney_order_adapter.py::_canonical_order_id",
+      "subscribers/wsproxy_subscriber.py::on_order_update"
+    ],
+    "notes": [
+      "The documented order_status codes PF and PFC and the lot fields (indmoney_order_adapter.py, openalgo#2529: units per lot = req_quantity / requested_lot, filled = lot x that). The frames are in the live frame's shape (order_lifecycle), double-encoded as the stream sends them.",
+      "Order 96057850 is in the account's order book (the glue's ORDER_BOOK and the case module's order_book()), so its canonical id is EQ-96057850."
+    ]
+  },
+  "deviations": []
+}

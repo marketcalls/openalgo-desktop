@@ -1,6 +1,6 @@
 {
   "broker": "indmoney",
-  "summary": "A Quote subscription on an index future (segment NFO, built from the OpenAlgo exchange, not the master's parent brexchange NSE): open interest and its change, then a partial packet whose OI 0 keeps the last OI.",
+  "summary": "A Quote subscription on an index future (segment NFO, built from the OpenAlgo exchange, not the master's parent brexchange NSE): open interest, the best bid and ask and the average price, then a partial packet whose OI 0 and missing fields keep their last values.",
   "scenarios": [
     "derivative-oi",
     "first-full-packet",
@@ -20,7 +20,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "web-script",
     "sources": [
       "broker/indmoney/streaming/indWebSocket.py::IndWebSocket._on_message",
@@ -30,9 +30,87 @@
       "broker/indmoney/streaming/indmoney_mapping.py::IndmoneyExchangeMapper"
     ],
     "notes": [
-      "Frames follow the INDstocks price socket's documented shape (indmoney_adapter.py:575-583: mode, instrument, timestamp in ms, data) with fractional prices so a price's JSON type is not what differs.",
-      "indmoney_adapter.py:316-327: the instrument is NFO:<token> even though brexchange is NSE."
+      "Frames in the live quote packet's shape (openalgo#2529: no ltp key, close is the last price, prev_close the previous close), with the best bid and ask, average price and OI a frame may carry, which the web forwards when present."
     ]
   },
-  "deviations": []
+  "deviations": [
+    {
+      "key": "bid_price",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the best bid; since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          24510.25
+        ]
+      ]
+    },
+    {
+      "key": "bid_qty",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the best bid quantity; since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          75
+        ]
+      ]
+    },
+    {
+      "key": "ask_price",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the best ask; since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          24511.5
+        ]
+      ]
+    },
+    {
+      "key": "ask_qty",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the best ask quantity; since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          150
+        ]
+      ]
+    },
+    {
+      "key": "average_price",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the average price; since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          24470.25
+        ]
+      ]
+    },
+    {
+      "key": "oi",
+      "kind": "desktop-decision",
+      "reason": "Market-state rule (lead 2026-11-09: market-state values overlay and go only on an explicit clear). The partial quote packet does not repeat the open interest (sent as 0); since openalgo#2529 the web's quote dict carries bid/ask, average price and OI only when a frame has them (indmoney_adapter.py:714-718), so its frame leaves the value out, while the bridge keeps the instrument's last known value within one connection (feed/bridge/snapshot.rs) and the desktop sends it. Every value is the broker's.",
+      "ref": "indmoney_adapter.py:714-718; feed/bridge/snapshot.rs",
+      "approval": "market-state-overlay",
+      "allows": [
+        [
+          "<absent>",
+          13456725
+        ]
+      ]
+    }
+  ]
 }

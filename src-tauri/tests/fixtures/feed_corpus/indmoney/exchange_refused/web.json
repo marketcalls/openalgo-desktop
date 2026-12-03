@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "indmoney",
-  "inputs_sha256": "824ce5ce1c5c216119e781e4db1b71f85ab84045b652b73f08759e8df744a3f4",
+  "inputs_sha256": "02a6c236f918dc1c044ebd3f85445f3d0bc859f8cc03360101b8fea913c98eba",
   "instruments": [
     {
       "symbol": "RELIANCE",
@@ -12,14 +12,14 @@
       "brexchange": "NSE"
     },
     {
-      "symbol": "CRUDEOIL19NOV26FUT",
-      "exchange": "MCX",
-      "token": "472790",
-      "brsymbol": "CRUDEOIL19NOV26FUT",
-      "brexchange": "MCX",
+      "symbol": "USDINR26NOV26FUT",
+      "exchange": "CDS",
+      "token": "8869",
+      "brsymbol": "USDINR26NOV26FUT",
+      "brexchange": "CDS",
       "instrumenttype": "FUT",
-      "expiry": "19-NOV-26",
-      "name": "CRUDEOIL"
+      "expiry": "26-NOV-26",
+      "name": "USDINR"
     }
   ],
   "uncompared": [],
@@ -32,10 +32,10 @@
           "status": "partial",
           "subscriptions": [
             {
-              "symbol": "CRUDEOIL19NOV26FUT",
-              "exchange": "MCX",
+              "symbol": "USDINR26NOV26FUT",
+              "exchange": "CDS",
               "status": "error",
-              "message": "INDmoney does not provide a market data feed for MCX. Supported: NSE, NFO, BSE, BFO, NSE_INDEX, BSE_INDEX",
+              "message": "INDmoney does not provide a market data feed for CDS. Supported: NSE, NFO, BSE, BFO, MCX, NSE_INDEX, BSE_INDEX",
               "broker": "indmoney"
             }
           ],
@@ -61,10 +61,10 @@
               "broker": "indmoney"
             },
             {
-              "symbol": "CRUDEOIL19NOV26FUT",
-              "exchange": "MCX",
+              "symbol": "USDINR26NOV26FUT",
+              "exchange": "CDS",
               "status": "error",
-              "message": "INDmoney does not provide a market data feed for MCX. Supported: NSE, NFO, BSE, BFO, NSE_INDEX, BSE_INDEX",
+              "message": "INDmoney does not provide a market data feed for CDS. Supported: NSE, NFO, BSE, BFO, MCX, NSE_INDEX, BSE_INDEX",
               "broker": "indmoney"
             }
           ],

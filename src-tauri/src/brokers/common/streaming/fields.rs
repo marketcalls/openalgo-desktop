@@ -35,7 +35,7 @@
 //! * hdfcsecurities, hdfcsky: circuits (full and CIRC packets), OI on derivative
 //!   quote packets, index order flow absent.
 //! * iiflcapital, nubra, samco: best bid and ask (nubra done).
-//! * indmoney: best bid and ask, OI change, OI in Quote.
+//! * indmoney: best bid and ask, OI in Quote; Depth without a book.
 //! * kotak: OI in Quote (`carried`, market pictures); the packet's own
 //!   change (`carried`).
 //! * motilal: volume in LTP packets (`carried`), circuits.

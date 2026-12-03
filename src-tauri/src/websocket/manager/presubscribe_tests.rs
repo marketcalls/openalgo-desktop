@@ -113,9 +113,9 @@ async fn a_step_past_the_deadline_refuses_its_items() {
     assert_eq!(m.instrument_count(), 0);
 }
 
-/// IndMoney (bk-b RB-13): what the broker's web adapter refuses is refused
-/// for every consumer of the manager, Flow and the sandbox as well as the
-/// feed clients, in its words.
+/// What the broker's web adapter refuses (bk-b RB-13, IndMoney's Depth
+/// then) is refused for every consumer of the manager, Flow and the
+/// sandbox as well as the feed clients, in its words.
 #[tokio::test]
 async fn what_the_broker_refuses_is_refused_for_every_consumer() {
     let m = WebSocketManager::with_config(fast());

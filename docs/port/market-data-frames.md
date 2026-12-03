@@ -148,12 +148,14 @@ as the web's `server.py` sends them):
   Rupeezy, Upstox, Fyers, Pocketful). The app's own pages read the envelope's `mode`,
   not this one. In a lower holder's frame from a one-dict broker it is the
   dict's own mode where the web adapter writes the packet's (Paytm, Dhan,
-  IndMoney, the XTS adapters but Jainam), and the holder's where it writes
+  the XTS adapters but Jainam), and the holder's where it writes
   the subscription's (`mode_of_holder`: mStock and Delta Exchange publish
   once per subscription; Jainam publishes each subscription its own mode's
   dict, so its frames are per mode; Angel writes the mode of the one
   subscription it keeps per token, which on the web is the latest
-  subscribed when a token is held in several modes).
+  subscribed when a token is held in several modes; IndMoney, since
+  openalgo#2529, writes the highest held mode into a quote packet's one
+  dict, so on the web a Quote holder beside a Depth holder reads 3).
 - An index's order-flow fields (`last_quantity`, `average_price`, the book
   totals) go out only where the broker's keys put them on an index
   (mStock's fixed packet, `index_key(.., QUOTE_UP)`), under the canonical
@@ -257,7 +259,7 @@ the tick (`carried`, `absent`), a `QuoteExtras` field or a `BrokerField`.
 | groww | L OHLC, `volume`, `value`, `broker`, `topic`, `subscription_mode`; D `bid`, `bid_price`, `bid_qty`, `bid_size`, `bid_quantity`, `ask`, `ask_price`, `offer_price`, `ask_qty`, `ask_size`, `ask_quantity`, `offer_quantity` | number | `BrokerField::TradedValue`, best bid and ask from the book |
 | hdfcsecurities, hdfcsky | L `token`, `last_price`, `close`, `prev_close`, `change`, `change_percent`; Q `oi` (quote packets); D circuits | none | the packet's mode (`investright::finish`): circuits from full and CIRC packets (`extras`), `carried(OpenInterest)` on derivative quote packets, `absent` volume, order flow and OI on an index, `absent(LastTradeTime)` for a packet without a trade time |
 | iiflcapital | Q `bid`, `ask`, `bid_quantity`, `ask_quantity`; an index Q `change`, `change_percent` (docs keys, from the packet's close; the adapter sends none, lead 2026-11-09), no canonical change (`no_index_change`) | label | best bid and ask; OI only when the OI topic sent one; `absent(Change)` on an instrument |
-| indmoney | Q `bid_price`, `bid_qty`, `ask_price`, `ask_qty`, `oi_change`, `oi`; no Depth on the web | number | best bid and ask, OI change, `carried(OpenInterest)` |
+| indmoney | Q `bid_price`, `bid_qty`, `ask_price`, `ask_qty`, `oi` when the packet has them (the quote packet's `close` is its last price, `prev_close` its close; no `oi_change` since openalgo#2529); Depth from the quote stream, without a book | number | best bid and ask, `carried(OpenInterest)`; a quote packet held at Depth is a Depth frame with `book_absent` |
 | kotak | Q `percent_change` (the packet's `nc`), `last_trade_time`; D `totalbuyqty`, `totalsellqty` | none | `carried(OpenInterest)` in Quote (market pictures), the packet's change (`carried`) |
 | motilal | L `volume`; Q `ltq` (no `last_quantity`); D circuits; no `ltt`, no change on an index | number | the scrip's quote so far at Quote level (each field group absent until its packet), OI from m (or A for a derivative), circuits from W. One instrument per wire key (`motilal/wire_keys.rs`): a reservation that has not registered lapses after 60 s, so during a socket outage longer than that a second instrument on the same code can pass the check, and the first to register then receives both contracts' packets (the web always does) |
 | mstock | L `last_trade_time`, `exchange_timestamp`; Q `prev_close`, `last_trade_quantity`; D circuits; no change on an index; an index's `last_quantity`, `average_price` and book totals from Q when the packet fills them; a lower holder gets the whole packet | number (the holder's) | `extras.exchange_time_ms`, circuits, `mark_cleared` on an index's 0-filled order flow (audit RB: true trade time) |

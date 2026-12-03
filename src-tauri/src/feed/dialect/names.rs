@@ -568,7 +568,6 @@ const INDMONEY: &[WebName] = &[
     n("bid_qty", S::Extra(E::BidQuantity), Q),
     n("ask_price", S::Extra(E::AskPrice), Q),
     n("ask_qty", S::Extra(E::AskQuantity), Q),
-    n("oi_change", S::Extra(E::OiChange), Q),
 ];
 
 /// kotak_adapter.py `_on_data_received`: mode 1 publishes `ltp` and `ltt`
@@ -879,7 +878,13 @@ fn numbered_modes(broker: &str) -> Dialect {
         "fivepaisa" => d(Number, FIVEPAISA).depth_needs_book().no_index_change(),
         // groww_protobuf.py reads tsInMillis and volume as doubles.
         "groww" => d(Number, GROWW).floats(&["ltt", "volume"]),
-        "indmoney" => d(Number, INDMONEY).richer().no_index_change(),
+        // indmoney_adapter.py `_on_data` (openalgo#2529): a quote packet is
+        // one dict with the highest held subscription's mode, which the
+        // proxy hands Quote holders too (data-mode-per-holder).
+        "indmoney" => d(Number, INDMONEY)
+            .richer()
+            .mode_of_holder()
+            .no_index_change(),
         // motilal_adapter.py: the last quantity as `ltq` only, no change.
         "motilal" => d(Number, MOTILAL)
             .no_ltt()

@@ -1,0 +1,143 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "adapter": "indmoney",
+  "inputs_sha256": "175199145ceb8a32ae33c83f6054135c45c3985e3ac440a83962e890e9105273",
+  "instruments": [
+    {
+      "symbol": "NIFTY01DEC2625900CE",
+      "exchange": "NFO",
+      "token": "47855",
+      "brsymbol": "NIFTY01DEC2625900CE",
+      "brexchange": "NSE",
+      "instrumenttype": "CE",
+      "expiry": "01-DEC-26",
+      "strike": 25900.0,
+      "lotsize": 65,
+      "name": "NIFTY"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY01DEC2625900CE",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 5,
+              "broker": "indmoney"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "indmoney"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 7,
+      "frames": [
+        {
+          "type": "unsubscribe",
+          "status": "success",
+          "message": "Unsubscription processing complete",
+          "successful": [
+            {
+              "symbol": "NIFTY01DEC2625900CE",
+              "exchange": "NFO",
+              "mode": "Depth",
+              "status": "success",
+              "broker": "indmoney"
+            }
+          ],
+          "failed": [],
+          "broker": "indmoney"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 3,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY01DEC2625900CE_DEPTH",
+          "exchange": "NFO",
+          "symbol": "NIFTY01DEC2625900CE",
+          "mode": 3,
+          "data": {
+            "ltp": 108.4,
+            "ltt": 1796015100250,
+            "open": 100.0,
+            "high": 110.0,
+            "low": 95.0,
+            "close": 99.5,
+            "volume": 1000,
+            "symbol": "NIFTY01DEC2625900CE",
+            "exchange": "NFO",
+            "mode": 3,
+            "timestamp": 1796015100250
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "indmoney",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "line": 5,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY01DEC2625900CE_DEPTH",
+          "exchange": "NFO",
+          "symbol": "NIFTY01DEC2625900CE",
+          "mode": 3,
+          "data": {
+            "ltp": 108.65,
+            "ltt": 1796015101750,
+            "open": 100.0,
+            "high": 110.0,
+            "low": 95.0,
+            "close": 99.5,
+            "volume": 1000,
+            "symbol": "NIFTY01DEC2625900CE",
+            "exchange": "NFO",
+            "mode": 3,
+            "timestamp": 1796015101750
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "indmoney",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}
