@@ -3,7 +3,7 @@
   "data": {
     "close": 24300.0,
     "exchange": "NSE_INDEX",
-    "exchange_timestamp": 1762156800,
+    "exchange_timestamp": 1762156800000,
     "high": 24600.0,
     "low": 24400.0,
     "ltp": 24500.1,

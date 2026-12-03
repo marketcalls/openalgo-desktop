@@ -4,11 +4,20 @@
 //! * URL `wss://ws.kite.trade?api_key=..&access_token=..` (the access-token
 //!   half of the stored `api_key:access_token`).
 //! * Subscribe is two JSON frames: `{"a":"subscribe","v":[..]}` then
-//!   `{"a":"mode","v":["full",[..]]}`, batches of 200 tokens.
+//!   `{"a":"mode","v":["full",[..]]}`, batches of 200 tokens. OpenAlgo's
+//!   Quote streams Kite's full mode, as Depth does (web 33ef372bf,
+//!   openalgo#2534): the 44-byte quote packet carries no trade time and no
+//!   OI. LTP stays on Kite's `ltp` mode.
 //! * Binary frames are big-endian: `u16` packet count, then `u16` length +
 //!   packet. Packet sizes: 8 (LTP), 28/32 (index quote/full), 44 (quote),
 //!   184 (full with 5-level depth). A tick's mode is its packet's, read
 //!   from the size, as the web reads it.
+//! * Times are the packet's, never the clock: `ltt` is the last trade time
+//!   (full packet bytes 44-48), an index's the exchange time of its value
+//!   (32-byte packet bytes 28-32), and `exchange_timestamp` the exchange
+//!   time (bytes 60-64 of a full packet), all epoch ms. A packet without a
+//!   time (8, 28 and 44 bytes) has neither; `timestamp` is the receipt
+//!   time.
 //! * The exchange of a tick comes from the subscription map, never from the
 //!   token, so `NSE_INDEX:NIFTY` stays `NSE_INDEX`.
 //! * Prices are paise (/100), CDS /10^7 and BCD /10^4 by segment.
@@ -94,11 +103,13 @@ impl KiteFeed {
         }
     }
 
+    /// Kite's mode for an OpenAlgo mode: Quote streams the full packet
+    /// (web `mode_map`, 33ef372bf), whose depth the bridge gives only Depth
+    /// holders.
     fn kite_mode(mode: FeedMode) -> &'static str {
         match mode {
             FeedMode::Ltp => "ltp",
-            FeedMode::Quote => "quote",
-            FeedMode::Depth => "full",
+            FeedMode::Quote | FeedMode::Depth => "full",
         }
     }
 
@@ -127,12 +138,14 @@ impl KiteFeed {
             .collect()
     }
 
+    /// Frames by Kite mode, so Quote and Depth tokens go in one `full`
+    /// frame, as the web's queue sends them.
     fn mode_frames(tokens: &[(u32, FeedMode)], with_subscribe: bool) -> Vec<Message> {
         let mut out = Vec::new();
-        for mode in [FeedMode::Ltp, FeedMode::Quote, FeedMode::Depth] {
+        for kite in ["ltp", "full"] {
             let ts: Vec<u32> = tokens
                 .iter()
-                .filter(|(_, m)| *m == mode)
+                .filter(|(_, m)| Self::kite_mode(*m) == kite)
                 .map(|(t, _)| *t)
                 .collect();
             for batch in ts.chunks(BATCH) {
@@ -142,7 +155,7 @@ impl KiteFeed {
                     ));
                 }
                 out.push(Message::Text(
-                    json!({"a": "mode", "v": [Self::kite_mode(mode), batch]}).to_string(),
+                    json!({"a": "mode", "v": [kite, batch]}).to_string(),
                 ));
             }
         }
@@ -202,7 +215,11 @@ impl KiteFeed {
                 None
             }
             n if n >= 44 => regular_packet(&packet, &mut t),
-            _ => None,
+            // The 8-byte LTP packet carries no time.
+            _ => {
+                t.mark_absent(QuoteField::LastTradeTime);
+                None
+            }
         };
         out.push(FeedEvent::Tick(t));
         if let Some(d) = depth {
@@ -287,9 +304,18 @@ impl Packet<'_> {
     }
 }
 
+/// A packet time (epoch seconds) in epoch ms; 0 is no time (web
+/// `_epoch_ms`).
+fn epoch_ms(p: &Packet, o: usize) -> Option<i64> {
+    let s = be_u32(p.bytes, o);
+    (s > 0).then(|| i64::from(s) * 1000)
+}
+
 /// Index packet (Kite docs "Index packet structure"): ltp, high, low,
 /// open, close, change, then the exchange time in full mode. Its order is
-/// not the quote packet's.
+/// not the quote packet's. An index has no trades: its `ltt` is the
+/// exchange time of its value (web `_time_fields`), and the 28-byte packet
+/// has none.
 fn index_packet(p: &Packet, t: &mut NormalizedTick) {
     t.high = p.price(8);
     t.low = p.price(12);
@@ -299,20 +325,25 @@ fn index_packet(p: &Packet, t: &mut NormalizedTick) {
     if t.close > 0.0 {
         t.change_percent = round2(t.change / t.close * 100.0);
     }
-    if p.bytes.len() == 32 {
-        t.last_trade_time_ms = i64::from(be_u32(p.bytes, 28)) * 1000;
-        // Web `_transform_index_tick`: `exchange_timestamp`.
-        t.extras.exchange_time_ms = Some(t.last_trade_time_ms);
-    }
     t.absent = NOT_IN_AN_INDEX_PACKET;
+    let exchange_time = (p.bytes.len() == 32).then(|| epoch_ms(p, 28)).flatten();
+    match exchange_time {
+        Some(ms) => {
+            t.last_trade_time_ms = ms;
+            // Web `_transform_index_tick`: `exchange_timestamp`.
+            t.extras.exchange_time_ms = Some(ms);
+        }
+        None => t.mark_absent(QuoteField::LastTradeTime),
+    }
     // The packet's own change, sent even when it is 0 (web
     // `price_change`, as recorded).
     t.carried = AbsentFields::of(&[QuoteField::Change]);
 }
 
 /// Quote (44 bytes) and full (184 bytes) packet of an instrument: the
-/// quote fields, and in full mode the trade time, OI and the five-level
-/// book, returned beside the tick.
+/// quote fields, and in full mode the trade time, OI, the exchange time and
+/// the five-level book, returned beside the tick. The quote packet has no
+/// time.
 fn regular_packet(p: &Packet, t: &mut NormalizedTick) -> Option<NormalizedDepth> {
     t.last_quantity = p.qty(8);
     t.average_price = p.price(12);
@@ -325,9 +356,14 @@ fn regular_packet(p: &Packet, t: &mut NormalizedTick) -> Option<NormalizedDepth>
     t.close = p.price(40);
     t.derive_change();
     if p.bytes.len() < 184 {
+        t.mark_absent(QuoteField::LastTradeTime);
         return None;
     }
-    t.last_trade_time_ms = i64::from(be_u32(p.bytes, 44)) * 1000;
+    match epoch_ms(p, 44) {
+        Some(ms) => t.last_trade_time_ms = ms,
+        None => t.mark_absent(QuoteField::LastTradeTime),
+    }
+    t.extras.exchange_time_ms = epoch_ms(p, 60);
     t.oi = p.qty(48);
     let level = |o: usize| DepthLevel {
         quantity: p.qty(o),
@@ -388,13 +424,18 @@ impl BrokerFeed for KiteFeed {
             .collect()
     }
 
+    /// Kite switches a subscribed token's mode with one `mode` frame; Quote
+    /// and Depth are both Kite's `full`, so a move between them sends
+    /// nothing (it provably changes nothing at Kite).
     fn mode_change_frames(
         &mut self,
-        _old: &FeedSubscription,
+        old: &FeedSubscription,
         new: &FeedSubscription,
     ) -> Vec<Message> {
-        // Kite switches a subscribed token's mode with one `mode` frame.
         let tokens = self.tokens(std::slice::from_ref(new), true);
+        if Self::kite_mode(old.mode) == Self::kite_mode(new.mode) {
+            return Vec::new();
+        }
         Self::mode_frames(&tokens, false)
     }
 

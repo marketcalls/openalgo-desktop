@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
   "inputs_sha256": "4923c47f2e29274a10acb8b0b6805faaaaed9765271bdcec491e7a550ad54686",
   "instruments": [
@@ -55,7 +55,6 @@
             "exchange": "NFO",
             "mode": "full",
             "ltp": 24450.3,
-            "ltt": 1794302701,
             "timestamp": "<receipt_ms>",
             "volume": 1234500,
             "last_quantity": 75,
@@ -123,7 +122,9 @@
                   "orders": 7
                 }
               ]
-            }
+            },
+            "ltt": 1794302700000,
+            "exchange_timestamp": 1794302701000
           }
         }
       ],
@@ -154,7 +155,6 @@
             "exchange": "NFO",
             "mode": "full",
             "ltp": 24455.0,
-            "ltt": 1794302761,
             "timestamp": "<receipt_ms>",
             "volume": 1240000,
             "last_quantity": 150,
@@ -222,7 +222,9 @@
                   "orders": 0
                 }
               ]
-            }
+            },
+            "ltt": 1794302760000,
+            "exchange_timestamp": 1794302761000
           }
         }
       ],

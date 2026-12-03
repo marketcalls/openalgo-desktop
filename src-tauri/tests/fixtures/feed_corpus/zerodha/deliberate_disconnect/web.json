@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
-  "inputs_sha256": "396d7d8546f9b392b613fd3d913a97ef49e7af954f7357073e0239057ed608fa",
+  "inputs_sha256": "2c436c7e94ad365c146e2623a45cc517acfe70ba912c565a1508bb99cc9a3bd4",
   "instruments": [
     {
       "symbol": "INFY",

@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
-  "inputs_sha256": "be526a113f2a53149871d419703df2814fa35c979856013517401ac2f6255a4e",
+  "inputs_sha256": "ef6269ddaff2b101b1ad99d7d13929a99c6efb23b0a603fd0cfe24478d11b44a",
   "instruments": [
     {
       "symbol": "USDINR25NOV26FUT",
@@ -56,7 +56,6 @@
             "exchange": "CDS",
             "mode": "quote",
             "ltp": 8812340.0,
-            "ltt": "<receipt_ms>",
             "timestamp": "<receipt_ms>",
             "volume": 152340,
             "last_quantity": 1,

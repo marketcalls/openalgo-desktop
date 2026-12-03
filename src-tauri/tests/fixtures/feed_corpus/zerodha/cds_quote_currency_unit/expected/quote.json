@@ -9,7 +9,6 @@
     "exchange": "CDS",
     "mode": "quote",
     "ltp": 88.1234,
-    "ltt": "<receipt_ms>",
     "timestamp": "<receipt_ms>",
     "volume": 152340,
     "last_quantity": 1,

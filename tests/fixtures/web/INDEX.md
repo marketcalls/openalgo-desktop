@@ -305,6 +305,23 @@ One JSON object per line: `{ts, iso, direction: send|recv|note, message|raw, ...
 | 04_auth_grace_timeout.jsonl | connect and send nothing | Server closes after ~15s with close code 4401 reason 'auth timeout' (WS_AUTH_GRACE_SECONDS). |
 | 05_auth_alias_forms_and_mode_labels.jsonl | `type`:'auth' + `apikey` alias, re-auth on same socket, mode labels ltp/QUOTE/depth, mode '2' (string digit), mode 2.0 (float) | Labels are case-insensitive and canonicalised to LTP/Quote/Depth in the ack. String digit '2' is REJECTED (INVALID_MODE); float rejected 'Mode must be int or str, got float'. |
 
+**Edited by hand (2026-12-03, maintainer decision for 1.0.11, source web
+33ef372bf, openalgo#2534).** Transcripts 01 and 05 were recorded on Zerodha
+before that commit changed the `ltt` of Zerodha's frames; they were not
+recorded again (the maintainer's web instance is not used). Edited to the
+shape the web now sends: an LTP-mode frame from Kite's 8-byte LTP packet has
+no `ltt` (01 lines 14-15, 05 line 15; the packet carries no time, and the web
+no longer stamps its clock); the LTP copy of a Quote or Depth tick carries
+that tick's `ltt` (01 lines 20, 22, 28, 31; 05 lines 17, 20; the web's
+`_ltp_fanout_tick`); and a full packet's `ltt`, which the web sent as the
+exchange time in epoch seconds, is in epoch ms (01 lines 26-27, 05 lines
+18-19; the web now sends the last trade time in ms, whose exact value the
+recording does not hold). Not edited: the web's Quote now streams Kite's full
+mode, so its Quote frames also carry `oi`, `open_interest` and
+`exchange_timestamp`; these recordings have the quote-mode shape, and the
+feed corpus (`src-tauri/tests/fixtures/feed_corpus/zerodha/quote_mode`) pins
+the new one against the web's own adapter.
+
 ## Observed conventions
 
 ### Transport and auth

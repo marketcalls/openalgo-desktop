@@ -16,7 +16,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "web-test",
     "sources": [
       "broker/zerodha/streaming/zerodha_websocket.py::ZerodhaWebSocket._parse_packet",
@@ -24,7 +24,9 @@
       "test/test_zerodha_index_packets.py",
       "test/test_zerodha_index_packets.py::test_index_full_packet_adds_exchange_timestamp"
     ],
-    "notes": []
+    "notes": [
+      "The web's ltt and exchange_timestamp follow the packet since web 33ef372bf (openalgo#2534): ltt the last trade time (an index's exchange time) and exchange_timestamp the exchange time, both in epoch ms; the ltt web-defect deviation this case declared is gone."
+    ]
   },
   "deviations": [
     {
@@ -37,19 +39,6 @@
         [
           0,
           0.82
-        ]
-      ]
-    },
-    {
-      "key": "ltt",
-      "kind": "web-defect",
-      "reason": "The web sends the exchange time in epoch seconds as ltt (zerodha_adapter.py:620); feed timestamps are epoch milliseconds (docs/prompt/websockets-format.md), as the desktop sends it.",
-      "ref": "zerodha_adapter.py:620",
-      "approval": "alias-unit",
-      "allows": [
-        [
-          1762156800,
-          1762156800000
         ]
       ]
     }

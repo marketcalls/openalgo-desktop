@@ -20,7 +20,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "by-hand",
     "sources": [
       "broker/zerodha/streaming/zerodha_websocket.py::ZerodhaWebSocket._parse_packet",
@@ -29,26 +29,9 @@
     ],
     "notes": [
       "Worked by hand from the Kite full packet layout (zerodha-api-docs/10-websocket.md: last trade time at byte 44, OI at 48, exchange timestamp at 60, depth from 64), which the desktop decoder follows (brokers/zerodha/streaming.rs parse_packet).",
-      "Kite sends an empty book as five zero levels per side; the web and the desktop pass them on as they come."
+      "Kite sends an empty book as five zero levels per side; the web and the desktop pass them on as they come.",
+      "The web's ltt and exchange_timestamp follow the packet since web 33ef372bf (openalgo#2534): ltt the last trade time (an index's exchange time) and exchange_timestamp the exchange time, both in epoch ms; the ltt web-defect deviation this case declared is gone."
     ]
   },
-  "deviations": [
-    {
-      "key": "ltt",
-      "kind": "web-defect",
-      "reason": "The web reads the exchange timestamp (byte 60) as ltt and sends it in epoch seconds; the packet's last trade time is at byte 44, and feed timestamps are epoch milliseconds (docs/prompt/websockets-format.md). The desktop sends the trade time in ms.",
-      "ref": "audit WEBSOCKET_AUDIT_PRIMARY_BROKERS.md, 'Zerodha Rust corrects existing web parser defects'; zerodha_websocket.py `_parse_packet` (exchange_timestamp at bytes 60-64), zerodha_adapter.py `_transform_regular_tick`",
-      "approval": "zerodha-dhan-web-defects",
-      "allows": [
-        [
-          1794302701,
-          1794302700000
-        ],
-        [
-          1794302761,
-          1794302760000
-        ]
-      ]
-    }
-  ]
+  "deviations": []
 }

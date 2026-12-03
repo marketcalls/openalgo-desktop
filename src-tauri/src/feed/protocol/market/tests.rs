@@ -330,8 +330,11 @@ fn the_canonical_keys_follow_each_brokers_web_adapter() {
         render(&ltp, Mode::Ltp, "zerodha")["ltt"],
         1_791_000_000_000_i64
     );
-    assert!(
-        data(equity(), Mode::Ltp, "zerodha").get("ltt").is_none(),
+    // An LTP copy of a richer tick carries its ltt (web 33ef372bf,
+    // `_ltp_fanout_tick`).
+    assert_eq!(
+        data(equity(), Mode::Ltp, "zerodha")["ltt"],
+        1_791_000_000_000_i64,
         "an LTP copy"
     );
     assert!(data(equity(), Mode::Quote, "zerodha")["ltt"].is_i64());

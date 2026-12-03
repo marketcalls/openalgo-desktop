@@ -165,9 +165,10 @@ as the web's `server.py` sends them):
 - `open_interest` beside `oi` only where the adapter sends both (Zerodha,
   Sahi, Rupeezy, Arrow, both HDFC, IIFL Capital; Shoonya sends only
   `open_interest`, in Depth).
-- `ltt` where the adapter sends one; not in Zerodha's LTP copy of a richer
-  tick (as recorded), never for Fyers, Motilal, Nubra, the Noren family and
-  Delta Exchange.
+- `ltt` where the adapter sends one, an LTP copy of a richer tick included
+  (Zerodha's LTP copies left it out until web 33ef372bf, openalgo#2534; the
+  recorded transcripts were edited by hand to the new shape); never for
+  Fyers, Motilal, Nubra, the Noren family and Delta Exchange.
 - Number types: Angel's book totals are doubles (1000.0), as its packet
   carries them. A broker's list of doubles (`Dialect::floats`) covers its
   own names as well as the canonical keys, and a packet can mark the JSON
@@ -186,8 +187,7 @@ as the web's `server.py` sends them):
   to)` or `Modes::NEVER`), apart from the values the broker's own names
   read, so turning a canonical key off never removes a web name; a web
   name is bounded with `nt(key, source, from, to)`. The switches above are
-  presets of it (`open_interest`, `no_ltt`, `no_ltt_on_ltp_copies`,
-  `no_index_change`, `index_book`, `bare`). No web adapter sends
+  presets of it (`open_interest`, `no_ltt`, `no_index_change`, `index_book`, `bare`). No web adapter sends
   `price_change` on an equity, so a listed broker's equity carries the
   change under its own names only.
 
@@ -214,9 +214,10 @@ Deliberate differences, each a web defect or a desktop rule:
     the host's local time; the desktop keeps IST everywhere, so the text
     differs only on a web host not set to IST.
   - `ltt` and `timestamp`: the web's mixed or raw units under those names
-    (Zerodha's `ltt` in seconds on full packets, XTS's raw
-    `LastTradedTime`, Paytm's and IIFL Capital's seconds, Tradejini's text
-    `ltt`) are not copied.
+    (XTS's raw `LastTradedTime`, Paytm's and IIFL Capital's seconds,
+    Tradejini's text `ltt`) are not copied. Zerodha's `ltt` in seconds on
+    full packets was one until web 33ef372bf (openalgo#2534) sent the trade
+    time in ms, as the desktop did.
 - A web key that holds a wrong value is not copied with that value: Pocketful
   published the average price as Depth's `ltp` (until a1d539764), Zerodha web reads OI from the
   wrong offset; the desktop decoders keep the right values.
@@ -272,7 +273,7 @@ the tick (`carried`, `absent`), a `QuoteExtras` field or a `BrokerField`.
 | samco | L `last_trade_time`; Q `change`, `change_percentage`; Q only `last_trade_quantity`, `best_bid_price`, `best_bid_quantity`, `best_ask_price`, `best_ask_quantity` | number | best bid and ask; an index's `last_quantity` from Q (no canonical change) |
 | tradejini | Q `last_trade_time` (text, IST), `change`, `change_percent`, `percent_change` (only when Tradejini sent `chng`), `oi`; D circuits; no canonical `price_change*` | number | circuits, `carried(OpenInterest)` on Quote, `absent` for every L1 field never sent, `chng` included, `cleared` book totals on the first tick after Depth goes |
 | upstox | L only: `ltq`, `cp`; L `indicative_equilibrium_price`; Q `last_trade_quantity`, `last_trade_time`, `reference_price`, `indicative_equilibrium_quantity`, `indicative_imbalance_quantity_total`, `indicative_imbalance_quantity_market`, `cas_eligible`; `oi` a double; depth levels without `orders`; no change keys on an index | none | `carried(LastQuantity, Close)` on LTPC, the auction `BrokerField`s of the tick that carried them (audit P-11), `absent(Orders)` on the book |
-| zerodha | Q `exchange_timestamp` (index full packets, s) | label | `extras.exchange_time_ms` on 32-byte index packets, `carried(Change)` on index packets |
+| zerodha | Q `exchange_timestamp` (full packets, ms since web 33ef372bf) | label | `extras.exchange_time_ms` on 32-byte index and 184-byte full packets, `carried(Change)` on index packets; no `ltt` on 8-, 28- and 44-byte packets (they carry no time) |
 
 ## Several modes of one symbol (C08)
 

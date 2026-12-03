@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
-  "inputs_sha256": "37b6aec8970d58ba4459e485773eb2768192ad54580cc68ae8f29f16937a4ca9",
+  "inputs_sha256": "8d74bd5794c8f7f7776551782c0690208f01e59e9ed3175e4d6e8cfcebf49d82",
   "instruments": [
     {
       "symbol": "INFY",
@@ -52,7 +52,6 @@
             "exchange": "NSE",
             "mode": "quote",
             "ltp": 1500.0,
-            "ltt": "<receipt_ms>",
             "timestamp": "<receipt_ms>",
             "volume": 5000,
             "last_quantity": 10,
@@ -93,7 +92,6 @@
             "exchange": "NSE",
             "mode": "quote",
             "ltp": 1502.5,
-            "ltt": "<receipt_ms>",
             "timestamp": "<receipt_ms>",
             "volume": 7500,
             "last_quantity": 20,

@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
   "inputs_sha256": "3a800daa83838345cf334b9c1e064fdc49dfcf81134b03c79372f977f04dd707",
   "instruments": [
@@ -53,7 +53,6 @@
             "exchange": "NSE_INDEX",
             "mode": "full",
             "ltp": 24500.1,
-            "ltt": 1762156800,
             "timestamp": "<receipt_ms>",
             "volume": 0,
             "price_change": 200.1,
@@ -62,7 +61,8 @@
             "high": 24600.0,
             "low": 24400.0,
             "close": 24300.0,
-            "exchange_timestamp": 1762156800
+            "ltt": 1762156800000,
+            "exchange_timestamp": 1762156800000
           }
         }
       ],

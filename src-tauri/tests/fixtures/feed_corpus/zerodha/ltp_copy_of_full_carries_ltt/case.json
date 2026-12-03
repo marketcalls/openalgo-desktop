@@ -1,0 +1,54 @@
+{
+  "broker": "zerodha",
+  "summary": "LTP (client a) and Depth (client b) on one future: one full packet gives b its Depth frame and a the LTP frame cut from it, both with the packet's trade time as ltt (web 33ef372bf, openalgo#2534: the LTP copy of a full or quote tick carries ltt when the tick has one).",
+  "scenarios": [
+    "first-full-packet",
+    "depth-update",
+    "subscription-lifecycle",
+    "mode-change"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY24NOV26FUT",
+      "exchange": "NFO",
+      "token": "13238786",
+      "brsymbol": "NIFTY26NOVFUT",
+      "brexchange": "NFO",
+      "expiry": "24-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-test",
+    "sources": [
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter._handle_ticks",
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter._ltp_fanout_tick",
+      "test/test_zerodha_tick_time_2143.py::test_depth_and_ltp_fan_out_carry_trade_time"
+    ],
+    "notes": [
+      "The full packet of full_depth_future."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "fan-out",
+      "kind": "desktop-decision",
+      "reason": "The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode.",
+      "ref": "websocket_proxy/server.py zmq_listener (for m in range(1, mode + 1))",
+      "approval": "one-frame-per-held-mode",
+      "allows": [
+        [
+          {
+            "symbol": "NIFTY24NOV26FUT",
+            "exchange": "NFO",
+            "mode": 3,
+            "client": "a"
+          },
+          "<absent>"
+        ]
+      ]
+    }
+  ]
+}

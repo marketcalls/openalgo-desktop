@@ -89,6 +89,8 @@ fn an_index_quote_packet_carries_ohlc_and_change() {
     assert_eq!(t.mode, FeedMode::Quote.code());
     assert_index_fields(&t);
     assert_eq!(t.last_trade_time_ms, 0, "no exchange time in quote mode");
+    // No trade time either: the frame has no `ltt` (web 33ef372bf).
+    assert!(!t.knows(QuoteField::LastTradeTime));
 
     let frames = Frames::new("zerodha").at(&events, Mode::Quote);
     let [d] = frames.as_slice() else {
@@ -102,7 +104,6 @@ fn an_index_quote_packet_carries_ohlc_and_change() {
             "high",
             "low",
             "ltp",
-            "ltt",
             "mode",
             "open",
             "price_change",
@@ -147,7 +148,8 @@ fn an_index_full_packet_adds_the_exchange_time_and_no_oi() {
 }
 
 /// Web test_regular_quote_packet_still_uses_quote_layout: a 44-byte packet
-/// is a quote in the quote layout, every field carried.
+/// is a quote in the quote layout, every field carried but the trade time,
+/// which it does not have (web 33ef372bf, openalgo#2534).
 #[test]
 fn a_regular_quote_packet_keeps_the_quote_layout() {
     let mut f = subscribed("SBIN", "NSE", FeedMode::Ltp);
@@ -162,5 +164,8 @@ fn a_regular_quote_packet_keeps_the_quote_layout() {
         (t.open, t.high, t.low, t.close),
         (1490.0, 1510.0, 1480.0, 1495.0)
     );
-    assert!(t.absent.is_empty());
+    assert_eq!(
+        t.absent,
+        crate::brokers::common::streaming::AbsentFields::of(&[QuoteField::LastTradeTime])
+    );
 }

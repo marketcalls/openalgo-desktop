@@ -7,6 +7,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ### Brokers
 
+- **Zerodha quotes carry the exchange's trade time and open interest**
+  (marketcalls/openalgo#2534, OpenAlgo web 33ef372bf). A Quote
+  subscription streams Kite's full packet, so its frames carry the last
+  trade time as `ltt`, the open interest and `exchange_timestamp`; Kite's
+  quote packet carries none of them. `exchange_timestamp` is in epoch
+  milliseconds (it was seconds), an LTP frame cut from a Quote or Depth
+  tick carries its `ltt`, and a packet without a time (Kite's LTP packet,
+  an index quote) no longer gets the time it arrived as its `ltt`.
 - **IndMoney index symbols, shares that share a name with a debenture, and
   tick sizes** (marketcalls/openalgo#2529, OpenAlgo web c4d0642e3). After
   the next master contract download every IndMoney index has its OpenAlgo

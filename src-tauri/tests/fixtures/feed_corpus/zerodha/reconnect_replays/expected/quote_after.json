@@ -9,7 +9,6 @@
     "exchange": "NSE",
     "mode": "quote",
     "ltp": 1502.5,
-    "ltt": "<receipt_ms>",
     "timestamp": "<receipt_ms>",
     "volume": 7500,
     "last_quantity": 20,

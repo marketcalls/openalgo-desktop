@@ -170,10 +170,6 @@ pub(crate) struct Dialect {
     pub data_mode: DataMode,
     /// Which canonical keys go out, in which modes, per kind of instrument.
     pub keys: Keys,
-    /// Whether `ltt` goes in an LTP frame cut from a richer packet: not on
-    /// Zerodha (its LTP copy of a quote or full tick is `ltp` and
-    /// `timestamp` only, tests/fixtures/web/websocket/01).
-    pub ltt_on_ltp_copies: bool,
     /// Canonical integer keys the web adapter sends as JSON doubles (Angel's
     /// book totals, binary doubles in its packet).
     pub floats: &'static [&'static str],
@@ -232,13 +228,6 @@ impl Dialect {
     /// No `ltt` (Fyers, Motilal, Nubra, the Noren family, Delta Exchange).
     const fn no_ltt(self) -> Self {
         self.key(Key::Ltt, Modes::NEVER)
-    }
-
-    const fn no_ltt_on_ltp_copies(self) -> Self {
-        Self {
-            ltt_on_ltp_copies: false,
-            ..self
-        }
     }
 
     /// No canonical change on an index (Firstock, AliceBlue, Samco,
@@ -691,9 +680,11 @@ const UPSTOX: &[WebName] = &[
     n("last_trade_time", S::TradeTime(Unit::Millis), Q),
 ];
 
+/// zerodha_adapter.py `_time_fields`: the packet's exchange time in epoch
+/// ms (seconds before web 33ef372bf, openalgo#2534).
 const ZERODHA: &[WebName] = &[n(
     "exchange_timestamp",
-    S::Extra(E::ExchangeTime(Unit::Seconds)),
+    S::Extra(E::ExchangeTime(Unit::Millis)),
     Q,
 )];
 
@@ -710,7 +701,6 @@ const fn d(data_mode: DataMode, names: &'static [WebName]) -> Dialect {
     Dialect {
         data_mode,
         keys,
-        ltt_on_ltp_copies: true,
         floats: &[],
         fold: Fold::PerMode,
         book_time: false,
@@ -778,7 +768,7 @@ fn families(broker: &str) -> Option<Dialect> {
 fn named_modes(broker: &str) -> Option<Dialect> {
     use DataMode::{Absent, Label};
     Some(match broker {
-        "zerodha" => d(Label, ZERODHA).open_interest().no_ltt_on_ltp_copies(),
+        "zerodha" => d(Label, ZERODHA).open_interest(),
         "sahi" => d(Label, SAHI).open_interest().index_book(),
         "iiflcapital" => d(Label, IIFLCAPITAL).open_interest().no_index_change(),
         // nubra_adapter.py `_on_index_data`: no change keys on an index;
