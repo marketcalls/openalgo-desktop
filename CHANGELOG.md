@@ -34,6 +34,15 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   (marketcalls/openalgo#2516). A token an earlier segment already listed is
   no longer listed twice.
 
+### Order Book
+
+- A stop-loss (SL or SL-M) order waiting for its trigger can be modified
+  and cancelled from the Order Book, counts in Cancel All (and, in analyzer
+  mode, in the Open card), has its own Trigger Pending filter, and a
+  status the page has no style for shows in its own words rather than as
+  open (OpenAlgo web 1573abdb0). The sandbox's Cancel All always
+  cancelled such orders on the desktop; OpenAlgo web's now does too.
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

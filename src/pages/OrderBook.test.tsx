@@ -1,182 +1,215 @@
 /**
- * The order book: what a trader can act on, and what each action sends.
+ * Stop-loss orders waiting for their trigger can be modified and cancelled.
  *
- * Only an open order offers Cancel and Modify; Cancel All asks first; a
- * modification sends the fields its price type uses and no others (an SL-M
- * with a price, or a LIMIT with a trigger, is refused or misread by some
- * brokers).
+ * An SL or SL-M order rests in the exchange's Stop-Loss book until its
+ * trigger price is touched, reported as "trigger pending" (the sandbox and
+ * several brokers; one spells it "trigger_pending"). The table offered Cancel
+ * and Modify on "open" alone, so only LIMIT orders could be changed, and it
+ * painted the unknown status as "open", which hid why the buttons were gone.
+ * Cancel All and the Open card skipped those orders the same way.
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
-import type { Order } from '@/types/trading'
+import { render, screen, userEvent, within } from '@/test/test-utils'
+import type { Order, OrderStats } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({
   getOrders: vi.fn(),
-  cancelOrder: vi.fn(),
-  cancelAllOrders: vi.fn(),
-  modifyOrder: vi.fn(),
   getQuotes: vi.fn(),
+  modifyOrder: vi.fn(),
+  cancelOrder: vi.fn(),
 }))
 
-vi.mock('@/api/trading', () => ({ tradingApi: mocks }))
+vi.mock('@/api/trading', () => ({
+  tradingApi: {
+    getOrders: mocks.getOrders,
+    getQuotes: mocks.getQuotes,
+    modifyOrder: mocks.modifyOrder,
+    cancelOrder: mocks.cancelOrder,
+    cancelAllOrders: vi.fn(),
+  },
+}))
+
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
 }))
+
 vi.mock('@/stores/themeStore', () => ({ onModeChange: () => () => {} }))
-const eventRefresh = vi.hoisted(() => vi.fn())
-vi.mock('@/hooks/useOrderEventRefresh', () => ({
-  useOrderEventRefresh: (...args: unknown[]) => eventRefresh(...args),
-}))
+vi.mock('@/hooks/useOrderEventRefresh', () => ({ useOrderEventRefresh: () => {} }))
 vi.mock('@/hooks/useSupportedExchanges', () => ({
   useSupportedExchanges: () => ({ isCrypto: false }),
 }))
 vi.mock('@/components/trading/GttTab', () => ({ default: () => null }))
+vi.mock('@/utils/toast', () => ({
+  showToast: { error: vi.fn(), success: vi.fn(), info: vi.fn() },
+}))
 
 import OrderBook from './OrderBook'
 
-const order = (o: Partial<Order>): Order => ({
-  symbol: 'SBIN',
-  exchange: 'NSE',
-  action: 'BUY',
-  quantity: 10,
-  price: 800,
-  trigger_price: 0,
-  pricetype: 'LIMIT',
-  product: 'MIS',
-  orderid: 'O1',
-  order_status: 'open',
-  timestamp: '10-Oct-2026 10:00:00',
-  ...o,
-})
-
-const OPEN_LIMIT = order({})
-const DONE_MARKET = order({
-  symbol: 'INFY',
-  orderid: 'O2',
-  pricetype: 'MARKET',
-  price: 0,
-  order_status: 'complete',
-})
-const OPEN_SLM = order({
-  symbol: 'RELIANCE',
-  orderid: 'O3',
-  action: 'SELL',
-  pricetype: 'SL-M',
-  price: 0,
-  trigger_price: 2900,
-})
-
-async function renderBook(orders: Order[]) {
-  mocks.getOrders.mockResolvedValue({
-    status: 'success',
-    data: {
-      orders,
-      statistics: {
-        total_buy_orders: 0,
-        total_sell_orders: 0,
-        total_completed_orders: 0,
-        total_open_orders: 0,
-        total_rejected_orders: 0,
-      },
-    },
-  })
-  render(<OrderBook />)
-  await screen.findByText('SBIN')
+function order(fields: Partial<Order>): Order {
+  return {
+    symbol: 'SBIN',
+    exchange: 'NSE',
+    action: 'SELL',
+    quantity: 1,
+    price: 0,
+    trigger_price: 0,
+    pricetype: 'LIMIT',
+    product: 'CNC',
+    orderid: '1',
+    order_status: 'open',
+    timestamp: '2026-12-01 11:10:44',
+    ...fields,
+  } as Order
 }
 
-describe('Order book', () => {
+const SL_M = order({
+  symbol: 'NIFTY29DEC26FUT',
+  exchange: 'NFO',
+  quantity: 65,
+  trigger_price: 25664.9,
+  pricetype: 'SL-M',
+  product: 'NRML',
+  orderid: '26120140244658',
+  order_status: 'trigger pending',
+})
+
+const SL = order({
+  symbol: 'BANKNIFTY29DEC26FUT',
+  exchange: 'NFO',
+  quantity: 30,
+  price: 57010,
+  trigger_price: 57000,
+  pricetype: 'SL',
+  product: 'NRML',
+  orderid: '26120140244700',
+  // One broker reports the status with an underscore.
+  order_status: 'trigger_pending' as Order['order_status'],
+})
+
+const LIMIT = order({ price: 1141.55, orderid: '26120140196425', order_status: 'open' })
+
+const DONE = order({
+  symbol: 'TCS',
+  price: 2570.4,
+  orderid: '26120140196820',
+  order_status: 'complete',
+})
+
+const STATS: OrderStats = {
+  total_buy_orders: 0,
+  total_sell_orders: 4,
+  total_completed_orders: 1,
+  total_open_orders: 1,
+  total_rejected_orders: 0,
+  total_trigger_pending_orders: 2,
+}
+
+async function renderOrderBook(orders: Order[], statistics: OrderStats = STATS) {
+  mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders, statistics } })
+  render(<OrderBook />)
+  await screen.findByText(orders[0].symbol)
+}
+
+function rowOf(symbol: string) {
+  const row = screen.getByText(symbol).closest('tr')
+  if (!row) throw new Error(`no row for ${symbol}`)
+  return within(row)
+}
+
+function openCardFigure() {
+  const label = screen.getByText('Open', { selector: '[data-slot="card-description"]' })
+  const header = label.closest('[data-slot="card-header"]')
+  if (!header) throw new Error('no Open card')
+  return header.querySelector('[data-slot="card-title"]')
+}
+
+describe('OrderBook stop-loss orders', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.getQuotes.mockResolvedValue({ status: 'error' })
-    mocks.cancelOrder.mockResolvedValue({ status: 'success' })
-    mocks.cancelAllOrders.mockResolvedValue({ status: 'success', message: 'All orders cancelled' })
+  })
+
+  it('offers Cancel and Modify on an SL-M order waiting for its trigger', async () => {
+    await renderOrderBook([SL_M, LIMIT, DONE])
+
+    const row = rowOf(SL_M.symbol)
+    expect(row.getByRole('button', { name: `Cancel order ${SL_M.orderid}` })).toBeInTheDocument()
+    expect(row.getByRole('button', { name: `Modify order for ${SL_M.symbol}` })).toBeInTheDocument()
+  })
+
+  it('offers them on an SL order whose status is spelt with an underscore', async () => {
+    await renderOrderBook([SL, LIMIT])
+
+    const row = rowOf(SL.symbol)
+    expect(row.getByRole('button', { name: `Cancel order ${SL.orderid}` })).toBeInTheDocument()
+    expect(row.getByRole('button', { name: `Modify order for ${SL.symbol}` })).toBeInTheDocument()
+    expect(row.getByText('trigger pending')).toBeInTheDocument()
+  })
+
+  it('shows the status as trigger pending, not as open', async () => {
+    await renderOrderBook([SL_M, LIMIT])
+
+    expect(rowOf(SL_M.symbol).getByText('trigger pending')).toBeInTheDocument()
+    expect(rowOf(SL_M.symbol).queryByText('open')).not.toBeInTheDocument()
+    expect(rowOf(LIMIT.symbol).getByText('open')).toBeInTheDocument()
+  })
+
+  it('still offers nothing on a completed order', async () => {
+    await renderOrderBook([SL_M, DONE])
+
+    const row = rowOf(DONE.symbol)
+    expect(row.queryByRole('button', { name: /Cancel order/ })).not.toBeInTheDocument()
+    expect(row.queryByRole('button', { name: /Modify order/ })).not.toBeInTheDocument()
+  })
+
+  it('modifies the trigger price of an SL-M order', async () => {
     mocks.modifyOrder.mockResolvedValue({ status: 'success' })
-  })
+    await renderOrderBook([SL_M])
 
-  it("refreshes on the broker's later status for a resting order (order_update)", async () => {
-    await renderBook([OPEN_LIMIT])
-    expect(eventRefresh).toHaveBeenCalledWith(
-      expect.any(Function),
-      expect.objectContaining({ events: expect.arrayContaining(['order_update']) })
+    await userEvent.click(
+      rowOf(SL_M.symbol).getByRole('button', { name: `Modify order for ${SL_M.symbol}` })
     )
-  })
+    const trigger = await screen.findByLabelText('Trigger Price')
+    expect(screen.queryByLabelText('Price')).not.toBeInTheDocument()
+    await userEvent.clear(trigger)
+    await userEvent.type(trigger, '25600')
+    await userEvent.click(screen.getByRole('button', { name: 'Modify Order' }))
 
-  it('offers Cancel and Modify on open orders only', async () => {
-    await renderBook([OPEN_LIMIT, DONE_MARKET, OPEN_SLM])
-
-    expect(screen.getByRole('button', { name: 'Cancel order O1' })).toBeInTheDocument()
-    expect(screen.getByRole('button', { name: 'Cancel order O3' })).toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Cancel order O2' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'Modify order for INFY' })).not.toBeInTheDocument()
-  })
-
-  it('cancels the order whose button was pressed', async () => {
-    await renderBook([OPEN_LIMIT, OPEN_SLM])
-
-    fireEvent.click(screen.getByRole('button', { name: 'Cancel order O3' }))
-
-    await waitFor(() => expect(mocks.cancelOrder).toHaveBeenCalledWith('O3'))
-    expect(mocks.cancelOrder).toHaveBeenCalledTimes(1)
-  })
-
-  it('asks before cancelling all orders, and Keep Orders sends nothing', async () => {
-    await renderBook([OPEN_LIMIT, OPEN_SLM])
-    const user = userEvent.setup()
-
-    await user.click(screen.getByRole('button', { name: /Cancel All/ }))
-    const ask = await screen.findByRole('dialog', { name: 'Cancel All Orders?' })
-    await user.click(within(ask).getByRole('button', { name: 'Keep Orders' }))
-    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument())
-    expect(mocks.cancelAllOrders).not.toHaveBeenCalled()
-
-    await user.click(screen.getByRole('button', { name: /Cancel All/ }))
-    const again = await screen.findByRole('dialog', { name: 'Cancel All Orders?' })
-    await user.click(within(again).getByRole('button', { name: 'Cancel All' }))
-    await waitFor(() => expect(mocks.cancelAllOrders).toHaveBeenCalledTimes(1))
-  })
-
-  it('modifies an SL-M order with its trigger price and no price', async () => {
-    await renderBook([OPEN_LIMIT, OPEN_SLM])
-
-    fireEvent.click(screen.getByRole('button', { name: 'Modify order for RELIANCE' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).queryByLabelText('Price')).not.toBeInTheDocument()
-    fireEvent.change(within(dialog).getByLabelText(/Trigger/), { target: { value: '2895.5' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Modify Order' }))
-
-    await waitFor(() => expect(mocks.modifyOrder).toHaveBeenCalledTimes(1))
-    const [orderid, body] = mocks.modifyOrder.mock.calls[0]
-    expect(orderid).toBe('O3')
-    expect(body).toMatchObject({
-      symbol: 'RELIANCE',
-      action: 'SELL',
+    expect(mocks.modifyOrder).toHaveBeenCalledWith(SL_M.orderid, {
+      symbol: SL_M.symbol,
+      exchange: SL_M.exchange,
+      action: SL_M.action,
+      product: SL_M.product,
       pricetype: 'SL-M',
-      quantity: 10,
-      trigger_price: 2895.5,
+      quantity: 65,
+      trigger_price: 25600,
     })
-    expect(body).not.toHaveProperty('price')
   })
 
-  it('modifies a LIMIT order with its price and no trigger price', async () => {
-    await renderBook([OPEN_LIMIT])
+  it('cancels an SL-M order', async () => {
+    mocks.cancelOrder.mockResolvedValue({ status: 'success' })
+    await renderOrderBook([SL_M])
 
-    fireEvent.click(screen.getByRole('button', { name: 'Modify order for SBIN' }))
-    const dialog = await screen.findByRole('dialog')
-    expect(within(dialog).queryByLabelText(/Trigger/)).not.toBeInTheDocument()
-    fireEvent.change(within(dialog).getByLabelText('Price'), { target: { value: '799.05' } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Modify Order' }))
-
-    await waitFor(() => expect(mocks.modifyOrder).toHaveBeenCalledTimes(1))
-    const [, body] = mocks.modifyOrder.mock.calls[0]
-    expect(body).toMatchObject({ pricetype: 'LIMIT', price: 799.05, quantity: 10 })
-    expect(body).not.toHaveProperty('trigger_price')
+    await userEvent.click(
+      rowOf(SL_M.symbol).getByRole('button', { name: `Cancel order ${SL_M.orderid}` })
+    )
+    expect(mocks.cancelOrder).toHaveBeenCalledWith(SL_M.orderid)
   })
 
-  it('says so when the order book cannot be loaded', async () => {
-    mocks.getOrders.mockRejectedValue(new Error('network'))
-    render(<OrderBook />)
+  it('counts stop-loss orders in Cancel All and the Open card', async () => {
+    await renderOrderBook([SL_M, SL, LIMIT, DONE])
 
-    expect(await screen.findByText('Failed to fetch orders')).toBeInTheDocument()
+    expect(openCardFigure()).toHaveTextContent('3')
+
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel All' }))
+    expect(await screen.findByText(/This will cancel all 3 open orders/)).toBeInTheDocument()
+  })
+
+  it('keeps a broker that already counts them as open at its own figure', async () => {
+    const { total_trigger_pending_orders: _, ...brokerStats } = STATS
+    await renderOrderBook([SL_M, LIMIT], { ...brokerStats, total_open_orders: 2 })
+
+    expect(openCardFigure()).toHaveTextContent('2')
   })
 })

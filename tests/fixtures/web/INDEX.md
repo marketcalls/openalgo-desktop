@@ -394,3 +394,7 @@ No fixture records these; each is asserted by its own test.
 The web shares each of these defects; the desktop answers differently on purpose.
 - **Master contracts are all or nothing (MC-02)**: Kotak (NSE_CM, NSE_FO, BSE_CM, BSE_FO required; CDE_FO and MCX_FO only when listed), Motilal, Nubra and INDmoney keep whatever segments they got on the web; Shoonya, Zebu, TradeSmart and Pocketful fail there too. On the desktop a failed, empty or unreadable segment fails the download by name and the stored master is kept.
 - **The stored master has an owner (MC-01)**: written with the rows; a cache reload of another broker's master answers 409 with the reason, where the web reloads it as the current broker's.
+
+### Fixtures edited by hand after a web change
+Not re-recorded: the maintainer chose hand edits for 1.0.11 (2026-12-03), so the maintainer's web instance was not called. Each edit names the web commit that changed the shape; re-recording on a web at or after that commit gives the same result.
+- **`rest/orderbook/after_cleanup.json`** (web 1573abdb0, 2026-12-01): the sandbox's Cancel All matched `trigger_pending`, which it never stores, so the final cleanup left two stop-loss orders (26100363343152 SL-M, 26100356024725 SL) working (server bug (1) above). The web now cancels them: both read `cancelled` and `total_trigger_pending_orders` 0. The recorded `cancelallorder/*` and `cancelorder/trigger_pending_*` pairs still show the old Cancel All; `tests/it/api_v1_contract.rs` runs the two single cancels first.
