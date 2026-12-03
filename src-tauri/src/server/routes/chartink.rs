@@ -10,6 +10,7 @@ use crate::server::middleware::{
 };
 use crate::server::ratelimit::Bucket;
 use crate::server::routes::webui::int_id;
+use crate::server::silent_json::SilentJson;
 use crate::services::core::Reply;
 use crate::state::AppState;
 use axum::{
@@ -89,9 +90,8 @@ pub async fn strategy(State(ctx): Ctx, User(u): User, Path(id): Path<String>) ->
     }
 }
 
-pub async fn create(State(ctx): Ctx, User(u): User, body: Bytes) -> Response {
-    let parsed = serde_json::from_slice::<Value>(&body).ok();
-    let map = parsed.as_ref().and_then(Value::as_object);
+pub async fn create(State(ctx): Ctx, User(u): User, body: SilentJson) -> Response {
+    let map = body.value().and_then(Value::as_object);
     send(svc::create(&ctx, &u.username, map))
 }
 

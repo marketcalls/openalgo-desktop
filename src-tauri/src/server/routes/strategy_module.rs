@@ -15,6 +15,7 @@
 use crate::error::AppError;
 use crate::server::envelope::json_response;
 use crate::server::middleware::{ClientIp, User};
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use crate::strategy::store::{
     StrategyRow, ALREADY_RUNNING, CHANGED_WHILE_EDITING, CHANGED_WHILE_STARTING, RUN_MODES,
@@ -154,18 +155,9 @@ where
     text_or_failed(&what, text)
 }
 
-fn json_body(bytes: &Bytes) -> Result<Map<String, Value>, Box<Response>> {
-    match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Object(m)) => Ok(m),
-        Ok(_) => Err(Box::new(err(
-            "The request body must be a JSON object",
-            StatusCode::BAD_REQUEST,
-        ))),
-        Err(_) => Err(Box::new(err(
-            "A JSON body is required",
-            StatusCode::BAD_REQUEST,
-        ))),
-    }
+fn json_body(body: SilentJson) -> Result<Map<String, Value>, Box<Response>> {
+    body.required_object()
+        .map_err(|sentence| Box::new(err(sentence, StatusCode::BAD_REQUEST)))
 }
 
 fn int_arg(q: &HashMap<String, String>, name: &str) -> Result<Option<i64>, Box<Response>> {
@@ -229,8 +221,8 @@ pub async fn list(State(ctx): Ctx, User(u): User, Query(q): Q) -> Response {
 }
 
 /// POST /strategy/api/strategies
-pub async fn create(State(ctx): Ctx, User(u): User, body: Bytes) -> Response {
-    let payload = match json_body(&body) {
+pub async fn create(State(ctx): Ctx, User(u): User, body: SilentJson) -> Response {
+    let payload = match json_body(body) {
         Ok(p) => p,
         Err(r) => return *r,
     };
@@ -365,13 +357,13 @@ pub async fn update(
     State(ctx): Ctx,
     User(u): User,
     Path(sid): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     let row = match resolve(&ctx, &u.username, &sid).await {
         Ok(r) => r,
         Err(r) => return *r,
     };
-    let mut payload = match json_body(&body) {
+    let mut payload = match json_body(body) {
         Ok(p) => p,
         Err(r) => return *r,
     };
@@ -456,13 +448,13 @@ pub async fn set_live(
     State(ctx): Ctx,
     User(u): User,
     Path(sid): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     let row = match resolve(&ctx, &u.username, &sid).await {
         Ok(r) => r,
         Err(r) => return *r,
     };
-    let payload = match json_body(&body) {
+    let payload = match json_body(body) {
         Ok(p) => p,
         Err(r) => return *r,
     };
@@ -593,13 +585,13 @@ pub async fn start(
     State(ctx): Ctx,
     User(u): User,
     Path(sid): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     let row = match resolve(&ctx, &u.username, &sid).await {
         Ok(r) => r,
         Err(r) => return *r,
     };
-    let payload = match json_body(&body) {
+    let payload = match json_body(body) {
         Ok(p) => p,
         Err(r) => return *r,
     };

@@ -17,6 +17,7 @@
 use super::{Access, RouteSpec};
 use crate::server::envelope::json_response;
 use crate::server::middleware::User;
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
 use crate::trading::names::{
@@ -24,7 +25,6 @@ use crate::trading::names::{
 };
 use crate::trading::runner::{books, schedule, store, PageState, Refusal};
 use axum::{
-    body::Bytes,
     extract::{Path, Query, State},
     http::{HeaderMap, Method, StatusCode},
     response::Response,
@@ -170,20 +170,14 @@ fn refused(r: Refusal) -> Response {
     err(r.status, r.message)
 }
 
-fn object(body: &Bytes) -> Option<Map<String, Value>> {
-    serde_json::from_slice::<Value>(body)
-        .ok()
-        .and_then(|v| v.as_object().cloned())
-}
-
 // ------------------------------------------------------------ start / stop
 
 /// Start one deployment, and answer with its run (202).
-pub async fn start(State(ctx): Ctx, Path(name): Path<String>, body: Bytes) -> Response {
+pub async fn start(State(ctx): Ctx, Path(name): Path<String>, body: SilentJson) -> Response {
     if !names_something(&name) {
         return refusal(&name);
     }
-    if let Ok(options) = serde_json::from_slice::<Value>(&body) {
+    if let Some(options) = body.value() {
         if options.as_object().is_none_or(|m| !m.is_empty()) {
             return err(
                 400,
@@ -398,12 +392,12 @@ pub async fn set_settings(
     State(ctx): Ctx,
     User(user): User,
     Path(name): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     if !is_script_name(&name) {
         return refusal(&name);
     }
-    let Some(body) = object(&body) else {
+    let Some(body) = body.into_object() else {
         return err(
             400,
             "Send the instrument, the exchange and the interval to run this on.",
@@ -435,11 +429,11 @@ pub async fn clear_settings(State(ctx): Ctx, Path(name): Path<String>) -> Respon
 
 // ------------------------------------------------------------ schedule
 
-pub async fn set_schedule(State(ctx): Ctx, Path(name): Path<String>, body: Bytes) -> Response {
+pub async fn set_schedule(State(ctx): Ctx, Path(name): Path<String>, body: SilentJson) -> Response {
     if !names_something(&name) {
         return refusal(&name);
     }
-    let Some(body) = object(&body) else {
+    let Some(body) = body.into_object() else {
         return err(400, "Send a start time, as 24 hour HH:MM in IST.");
     };
     let entry = match schedule::parse(&body) {
@@ -613,9 +607,9 @@ pub async fn host_intents(
     State(ctx): Ctx,
     Path(run): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
-    let Some(body) = object(&body) else {
+    let Some(body) = body.into_object() else {
         return err(400, "Send the intents of one confirmed bar.");
     };
     if body.get("confirmed") != Some(&Value::Bool(true)) {
@@ -643,9 +637,9 @@ pub async fn host_log(
     State(ctx): Ctx,
     Path(run): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
-    let body = object(&body);
+    let body = body.into_object();
     let lines: Vec<String> = body
         .as_ref()
         .and_then(|b| b.get("lines").and_then(Value::as_array).cloned())
@@ -676,9 +670,10 @@ pub async fn host_ended(
     State(ctx): Ctx,
     Path(run): Path<String>,
     headers: HeaderMap,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
-    let message = object(&body)
+    let message = body
+        .into_object()
         .and_then(|b| b.get("message").and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
     if ctx

@@ -29,11 +29,10 @@ pub fn servers_answer(app: &AppState) -> Value {
 /// `POST /agent/api/mcp/test`: every server, or the one the optional
 /// `{"server": key}` names, tested with a fresh session. A server that
 /// fails is `ok: false` with a sentence, in a 200.
-pub async fn test_answer(app: &AppState, body: &[u8]) -> Result<Value, Refusal> {
+pub async fn test_answer(app: &AppState, body: Option<&Value>) -> Result<Value, Refusal> {
     // The web reads the body silently: none, or one that is not JSON, tests
     // every server.
-    let parsed: Option<Value> = serde_json::from_slice(body).ok();
-    let server = match &parsed {
+    let server = match body {
         None | Some(Value::Null) => None,
         Some(Value::Object(m)) => m.get("server").cloned(),
         Some(_) => {

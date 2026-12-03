@@ -10,11 +10,12 @@
 use super::{Access, RouteSpec};
 use crate::server::envelope::json_response;
 use crate::server::middleware::User;
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use crate::trading::names::{is_exchange_code, is_script_name, script_name_refusal};
 use crate::trading::scripts::{Refused, Replace, StoredScript};
 use axum::{
-    body::{Body, Bytes},
+    body::Body,
     extract::{DefaultBodyLimit, Path, Query, State},
     http::{header, HeaderValue, Method, StatusCode},
     response::{IntoResponse, Response},
@@ -156,14 +157,13 @@ pub async fn save(
     State(ctx): Ctx,
     User(_user): User,
     Path(file): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     if !is_script_name(&file) {
         return rejected(&file);
     }
-    let data: Option<Value> = serde_json::from_slice(&body).ok();
+    let data = body.value();
     let Some(source) = data
-        .as_ref()
         .and_then(|d| d.get("source"))
         .and_then(Value::as_str)
         .map(str::to_string)
@@ -174,7 +174,7 @@ pub async fn save(
         );
     };
     let program =
-        match data.as_ref().and_then(|d| d.get("program")) {
+        match data.and_then(|d| d.get("program")) {
             None | Some(Value::Null) => None,
             Some(Value::String(p)) => Some(p.clone()),
             Some(_) => return err(

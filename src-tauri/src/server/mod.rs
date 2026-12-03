@@ -14,6 +14,7 @@ pub mod middleware;
 pub mod origin;
 pub mod ratelimit;
 pub mod routes;
+pub(crate) mod silent_json;
 pub mod socketio;
 pub mod source;
 pub mod spa;
