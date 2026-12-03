@@ -388,12 +388,16 @@ async fn download_claimed(
         }
         None => broker.download_master(auth).await,
     };
+    // Nothing is stored or loaded until the whole list is in hand and has
+    // rows: a refresh that fails keeps the stored master and the symbols in
+    // memory (web openalgo#2515; `run_claimed` records the error).
     let master = match downloaded {
         Ok(m) if !m.rows.is_empty() => m,
         Ok(_) => {
-            return Err(AppError::Broker(
-                "The broker sent an empty instrument list. Try the download again shortly.".into(),
-            ))
+            return Err(AppError::Broker(format!(
+                "The {} instrument list had no usable rows. Your existing symbols were kept; try the download again.",
+                display_name(id)
+            )))
         }
         Err(e) => return Err(e),
     };
@@ -699,6 +703,10 @@ pub(crate) mod test_hooks {
         }
     }
 }
+
+/// Web test/test_angel_master_contract_swap.py (openalgo#2515).
+#[cfg(test)]
+mod refresh_tests;
 
 #[cfg(test)]
 mod tests {

@@ -8,8 +8,10 @@
 //! * `-EQ`/`-BE`/`-MF`/`-SG` are removed anywhere in the symbol.
 //! * expiry `19MAR2024` -> `19-MAR-24` (unparsable kept, uppercased).
 //! * strike `/100`; CDS `OPTCUR`/`OPTIRC` a further `/100000`.
+//! * tick `/100`; every CDS row a further `/100000` ([`CDS_SCALE`]).
 //! * CDS, MCX and BFO derivatives are rebuilt as `name + DDMMMYY + FUT` or
-//!   `name + DDMMMYY + strike + CE|PE`; NFO keeps Angel's symbol.
+//!   `name + DDMMMYY + strike + CE|PE`, the strike as written
+//!   ([`format_strike`]); NFO keeps Angel's symbol.
 //! * Index symbols come from `name` (upper, no spaces or hyphens, BSE also
 //!   without `S&P `), then the web's override table, applied to every row.
 //! * instrumenttype: options -> CE/PE by symbol suffix, futures -> FUT,
@@ -18,10 +20,17 @@
 use super::AngelBroker;
 use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
 use crate::brokers::common::http;
-use crate::brokers::common::master_contract::{expiry_compact, format_expiry};
+use crate::brokers::common::master_contract::{expiry_compact, format_expiry, format_strike};
 use crate::brokers::common::symbols::SymToken;
 use crate::error::Result;
 use serde::Deserialize;
+
+/// How much further up than the other segments Angel writes CDS prices:
+/// option strikes and every row's tick (web openalgo#2515). A tick of
+/// 25000 is 0.0025 (the rupee pairs and the interest-rate contracts, as
+/// Kite lists them), 1000 is EURUSD's and GBPUSD's 0.0001 and 100000 is
+/// USDJPY's 0.01; divided by 100 alone they read 250, 10 and 1000 rupees.
+const CDS_SCALE: f64 = 100_000.0;
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -52,18 +61,6 @@ pub fn convert_expiry(s: &str) -> String {
         Ok(d) => format_expiry(d),
         Err(_) => s.to_ascii_uppercase(),
     }
-}
-
-/// Python `str(float)` then `.replace(r"\.0", "")` as a regex (the web's
-/// strike text): `25000.0` -> `25000`, `83.25` -> `83.25`, and an interior
-/// `.0` is dropped too (`100.05` -> `1005`), kept for symbol parity.
-pub fn strike_text(strike: f64) -> String {
-    let s = if strike.is_finite() && strike.fract() == 0.0 && strike.abs() < 1e16 {
-        format!("{}.0", strike as i64)
-    } else {
-        format!("{}", strike)
-    };
-    s.replace(".0", "")
 }
 
 /// Index symbol from the scrip `name` (web NSE_INDEX / BSE_INDEX rules).
@@ -105,24 +102,31 @@ pub fn process_scrip(s: AngelScrip) -> SymToken {
         .fold(brsymbol.clone(), |acc, suf| acc.replace(suf, ""));
     let expiry = convert_expiry(&s.expiry);
     let mut strike = s.strike / 100.0;
+    let mut tick_size = s.tick_size / 100.0;
     let ex = exchange.as_str();
-    if ex == "CDS" && matches!(it, "OPTCUR" | "OPTIRC") {
-        strike /= 100_000.0;
+    if ex == "CDS" {
+        tick_size /= CDS_SCALE;
+        if matches!(it, "OPTCUR" | "OPTIRC") {
+            strike /= CDS_SCALE;
+        }
     }
     let date = expiry_compact(&expiry);
     let last2: String = {
         let chars: Vec<char> = symbol.chars().collect();
         chars[chars.len().saturating_sub(2)..].iter().collect()
     };
+    // The strike as written: the web stripped every ".0" from its text
+    // until openalgo#2515, so EURUSD 1.05 read 15 and a 100.05 strike 1005
+    // (QA MC-10); only a trailing ".0" goes now.
     match (it, ex) {
         ("FUTCUR" | "FUTIRC", "CDS") | ("FUTCOM", "MCX") | ("FUTIDX" | "FUTSTK", "BFO") => {
             symbol = format!("{}{}FUT", s.name, date);
         }
         ("OPTCUR" | "OPTIRC", "CDS") | ("OPTFUT", "MCX") => {
-            symbol = format!("{}{}{}{}", s.name, date, strike_text(strike), last2);
+            symbol = format!("{}{}{}{}", s.name, date, format_strike(strike), last2);
         }
         ("OPTIDX" | "OPTSTK", "BFO") if last2 == "CE" || last2 == "PE" => {
-            symbol = format!("{}{}{}{}", s.name, date, strike_text(strike), last2);
+            symbol = format!("{}{}{}{}", s.name, date, format_strike(strike), last2);
         }
         _ => {}
     }
@@ -156,7 +160,7 @@ pub fn process_scrip(s: AngelScrip) -> SymToken {
         strike,
         lot_size: i32::try_from(s.lotsize).unwrap_or(1),
         instrument_type,
-        tick_size: s.tick_size / 100.0,
+        tick_size,
     }
 }
 

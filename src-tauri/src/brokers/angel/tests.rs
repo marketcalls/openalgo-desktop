@@ -12,7 +12,7 @@ use super::gtt::{
     map_gtt_book, modify_bodies, reverse_gtt_product, AngelRule,
 };
 use super::mapping::*;
-use super::master_contract::{convert_expiry, index_symbol, parse_master, strike_text};
+use super::master_contract::{convert_expiry, index_symbol, parse_master};
 use super::streaming::{
     exchange_type, order_status_from_code, order_status_from_text, price_divisor, AngelFeed,
     AngelOrderFeed, LTP_LEN, QUOTE_LEN, SNAP_LEN,
@@ -166,7 +166,7 @@ fn master_derivatives_per_exchange() {
     assert_eq!((crude.lot_size, crude.tick_size), (100, 1.0));
     let copt = r.by_symbol("MCX", "CRUDEOIL15OCT268650CE").unwrap();
     assert_eq!((copt.strike, copt.instrument_type.as_str()), (8650.0, "CE"));
-    // CDS: options strike /100 then /100000.
+    // CDS: options strike and every tick /100 then /100000 (25000 is 0.0025).
     assert!(r.by_symbol("CDS", "USDINR27OCT26FUT").is_some());
     let usd = r.by_symbol("CDS", "USDINR27OCT2683.25CE").unwrap();
     assert_eq!(usd.strike, 83.25);
@@ -180,16 +180,11 @@ fn master_derivatives_per_exchange() {
 }
 
 #[test]
-fn expiry_and_strike_text_match_python() {
+fn expiry_text_matches_python() {
     assert_eq!(convert_expiry("19MAR2024"), "19-MAR-24");
     assert_eq!(convert_expiry("27oct2026"), "27-OCT-26");
     assert_eq!(convert_expiry(""), "");
     assert_eq!(convert_expiry("garbage"), "GARBAGE");
-    assert_eq!(strike_text(25000.0), "25000");
-    assert_eq!(strike_text(83.25), "83.25");
-    assert_eq!(strike_text(292.5), "292.5");
-    // The web's regex also drops an interior ".0".
-    assert_eq!(strike_text(100.05), "1005");
 }
 
 // ---------------------------------------------------------------------------
@@ -708,6 +703,8 @@ fn put_f64(p: &mut [u8], o: usize, v: f64) {
 
 /// Web test/test_angel_quote_feed.py (openalgo#2377).
 mod quote_feed;
+/// Web test/test_angel_strike_symbol_text.py (openalgo#2515).
+mod strike_symbol_text;
 
 #[test]
 fn exchange_types_and_divisors() {

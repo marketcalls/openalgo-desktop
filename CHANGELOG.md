@@ -3,6 +3,28 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Brokers
+
+- **Angel One: options whose strike has a decimal part carry the strike as
+  written** (marketcalls/openalgo#2515, OpenAlgo web 00cc90076). EURUSD
+  1.05 is EURUSD29DEC261.05CE, where it read EURUSD29DEC2615CE, so an order
+  for the right name found nothing; a currency, MCX or BSE option with a
+  strike such as 1.025 or 100.05 changes the same way, and no other symbol
+  does. After the next master contract download a symbol saved in the old
+  form names nothing: close a sandbox position held in one before you
+  update, and replace it in strategies, watchlists and alerts.
+- Angel One currency (CDS) contracts have their real tick size: 0.0025 for
+  the rupee pairs and the interest-rate contracts, 0.0001 for EURUSD and
+  GBPUSD and 0.01 for USDJPY, where they read 250, 10 and 1000
+  (marketcalls/openalgo#2515), in symbol search and `/api/v1/symbol` too.
+- A master contract download that brings no usable rows says that your
+  existing symbols were kept and asks you to try again
+  (marketcalls/openalgo#2515). As before, a download that fails on any
+  broker keeps the symbols you had and shows an error status; OpenAlgo web
+  now does the same.
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage
