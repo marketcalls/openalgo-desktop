@@ -3,20 +3,19 @@
 //! only), and a provider's live test (12 a minute: it reaches the
 //! provider). A route naming a provider resolves it before anything else.
 
-use super::chatgpt::optional_json;
 use super::{answer, refused, AgentBody, ApiCaller, Caller, TestCaller, MAX_REQUEST_BYTES};
 use crate::agent::reply::Refusal;
 use crate::agent::websearch::service;
 use crate::server::routes::{Access, RouteSpec};
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::{DefaultBodyLimit, Path, State},
     http::{Method, StatusCode},
     response::Response,
     routing::{delete, get, post, put, MethodRouter},
 };
-use serde_json::{Map, Value};
+use serde_json::Value;
 use std::sync::Arc;
 
 type Ctx = State<Arc<AppState>>;
@@ -31,17 +30,6 @@ where
         Err(Refusal::new(500, "Something went wrong. Try again.", None))
     });
     answer(r, StatusCode::OK)
-}
-
-/// The body a key write needs, refused as the web refuses it.
-fn required_json(bytes: &Bytes) -> Result<Map<String, Value>, Refusal> {
-    match optional_json(bytes) {
-        None => Err(Refusal::bad_request("A JSON body is required")),
-        Some(Value::Object(m)) => Ok(m),
-        Some(_) => Err(Refusal::bad_request(
-            "The request body must be a JSON object",
-        )),
-    }
 }
 
 /// `GET /agent/api/websearch`.
@@ -63,14 +51,15 @@ pub async fn put_key(
     State(ctx): Ctx,
     Caller(_): ApiCaller,
     Path(provider): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     if let Err(r) = service::checked_provider(&provider) {
         return refused(r);
     }
-    match required_json(&body) {
+    // The body a key write needs, refused as the web refuses it.
+    match body.required_object() {
         Ok(m) => blocking(&ctx, move |c| service::put_key(c, &provider, &m)).await,
-        Err(r) => refused(r),
+        Err(sentence) => refused(Refusal::bad_request(sentence)),
     }
 }
 
@@ -89,12 +78,12 @@ pub async fn test(
     State(ctx): Ctx,
     Caller(_): TestCaller,
     Path(provider): Path<String>,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     if let Err(r) = service::checked_provider(&provider) {
         return refused(r);
     }
-    match service::typed_key(optional_json(&body).as_ref()) {
+    match service::typed_key(body.value()) {
         Ok(typed) => answer(service::test(&ctx, &provider, typed).await, StatusCode::OK),
         Err(r) => refused(r),
     }

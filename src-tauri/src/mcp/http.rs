@@ -22,6 +22,7 @@ use super::store::{self, AuditEntry, TokenRow};
 use super::{schema, tools, Scope, ToolDef};
 use crate::server::envelope::EarlyReply;
 use crate::server::middleware::ClientIp;
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
     body::{Body, Bytes},
@@ -524,7 +525,7 @@ pub async fn post(
     ClientIp(ip): ClientIp,
     crate::server::middleware::Deferred(deferred): crate::server::middleware::Deferred,
     headers: HeaderMap,
-    body: Bytes,
+    body: SilentJson,
 ) -> Response {
     if !reachable(&ctx, ip) {
         return not_found();
@@ -545,7 +546,7 @@ pub async fn post(
     if !ctx.mcp.hit(&format!("{}|dispatch", tok.jti()), n, w) {
         return too_many();
     }
-    let Ok(Value::Object(msg)) = serde_json::from_slice::<Value>(&body) else {
+    let Some(msg) = body.into_object() else {
         return rpc_error(
             &Value::Null,
             -32700,

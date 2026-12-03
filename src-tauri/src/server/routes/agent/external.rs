@@ -6,9 +6,9 @@ use super::{answer, ApiCaller, Caller, TestCaller};
 use crate::agent::mcp::answers;
 use crate::agent::reply::Refusal;
 use crate::server::routes::{Access, RouteSpec};
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::State,
     http::{Method, StatusCode},
     response::Response,
@@ -32,8 +32,11 @@ pub async fn servers(State(ctx): Ctx, Caller(_): ApiCaller) -> Response {
 
 /// `POST /agent/api/mcp/test` with an optional `{"server": key}` (12 a
 /// minute, the web's `agent_test` limit).
-pub async fn test(State(ctx): Ctx, Caller(_): TestCaller, body: Bytes) -> Response {
-    answer(answers::test_answer(&ctx, &body).await, StatusCode::OK)
+pub async fn test(State(ctx): Ctx, Caller(_): TestCaller, body: SilentJson) -> Response {
+    answer(
+        answers::test_answer(&ctx, body.value()).await,
+        StatusCode::OK,
+    )
 }
 
 pub fn table() -> Vec<RouteSpec> {

@@ -8,9 +8,9 @@
 
 use super::store::{self, AuditQuery, Settings, TokenScope};
 use crate::server::envelope::json_response;
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::{Path, Query, State},
     http::{header, HeaderValue, StatusCode},
     response::Response,
@@ -44,14 +44,12 @@ fn failed(e: impl std::fmt::Display, what: &str, msg: &str) -> Response {
     err(StatusCode::INTERNAL_SERVER_ERROR, msg)
 }
 
-fn body_object(b: &Bytes) -> Option<Map<String, Value>> {
-    if b.is_empty() {
+/// The body as an object; no body at all reads as an empty one.
+fn body_object(body: SilentJson) -> Option<Map<String, Value>> {
+    if body.is_empty() {
         return Some(Map::new());
     }
-    match serde_json::from_slice::<Value>(b) {
-        Ok(Value::Object(m)) => Some(m),
-        _ => None,
-    }
+    body.into_object()
 }
 
 /// GET /admin/api/mcp/audit
@@ -100,8 +98,8 @@ pub async fn audit(State(ctx): Ctx, Query(q): Query<HashMap<String, String>>) ->
 /// POST /admin/api/mcp/kill-switch: revoke every token and withdraw the
 /// write scope, so no AI client can place, modify or cancel orders until it
 /// is turned back on in the settings.
-pub async fn kill_switch(State(ctx): Ctx, body: Bytes) -> Response {
-    let data = body_object(&body).unwrap_or_default();
+pub async fn kill_switch(State(ctx): Ctx, body: SilentJson) -> Response {
+    let data = body_object(body).unwrap_or_default();
     if data.get("confirm").and_then(Value::as_str) != Some(KILL_CONFIRM) {
         return err(
             StatusCode::BAD_REQUEST,
@@ -151,8 +149,8 @@ fn https_url_ok(u: &str) -> bool {
 
 /// PUT /admin/api/mcp/settings: saved and applied at once (the desktop has
 /// no service to restart).
-pub async fn settings_put(State(ctx): Ctx, body: Bytes) -> Response {
-    let Some(data) = body_object(&body) else {
+pub async fn settings_put(State(ctx): Ctx, body: SilentJson) -> Response {
+    let Some(data) = body_object(body) else {
         return err(StatusCode::BAD_REQUEST, "Body must be JSON object.");
     };
     for k in ["http_enabled", "require_approval", "write_scope_enabled"] {
@@ -238,8 +236,8 @@ pub async fn tokens_list(State(ctx): Ctx) -> Response {
 
 /// POST /api/mcp/tokens {name, scope: "read" | "read_write"}: the token is
 /// in this reply only.
-pub async fn tokens_create(State(ctx): Ctx, body: Bytes) -> Response {
-    let Some(data) = body_object(&body) else {
+pub async fn tokens_create(State(ctx): Ctx, body: SilentJson) -> Response {
+    let Some(data) = body_object(body) else {
         return err(
             StatusCode::BAD_REQUEST,
             "Send the token name and access level.",

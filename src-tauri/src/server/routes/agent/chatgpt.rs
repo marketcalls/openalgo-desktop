@@ -6,27 +6,17 @@
 use super::{answer, refused, ApiCaller, Caller, TestCaller, MAX_REQUEST_BYTES};
 use crate::agent::chatgpt::service;
 use crate::server::routes::{Access, RouteSpec};
+use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::{DefaultBodyLimit, State},
     http::{Method, StatusCode},
     response::Response,
     routing::{delete, get, post, MethodRouter},
 };
-use serde_json::Value;
 use std::sync::Arc;
 
 type Ctx = State<Arc<AppState>>;
-
-/// An optional JSON body, read as the web's `get_json(silent=True)`: none,
-/// or one that is not JSON, is absent.
-pub(super) fn optional_json(bytes: &Bytes) -> Option<Value> {
-    if bytes.is_empty() {
-        return None;
-    }
-    serde_json::from_slice(bytes).ok()
-}
 
 /// `GET /agent/api/chatgpt/status`.
 pub async fn status(State(ctx): Ctx, Caller(_): ApiCaller) -> Response {
@@ -34,8 +24,8 @@ pub async fn status(State(ctx): Ctx, Caller(_): ApiCaller) -> Response {
 }
 
 /// `POST /agent/api/chatgpt/login` with an optional `{"force": bool}`.
-pub async fn login(State(ctx): Ctx, Caller(_): TestCaller, body: Bytes) -> Response {
-    match service::force_of(optional_json(&body).as_ref()) {
+pub async fn login(State(ctx): Ctx, Caller(_): TestCaller, body: SilentJson) -> Response {
+    match service::force_of(body.value()) {
         Ok(force) => answer(service::login(&ctx, force).await, StatusCode::OK),
         Err(r) => refused(r),
     }

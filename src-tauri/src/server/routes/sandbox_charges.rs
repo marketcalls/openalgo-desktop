@@ -7,11 +7,11 @@
 use crate::sandbox::SandboxError;
 use crate::server::envelope::{error, json_response};
 use crate::server::routes::webui::{download, ok};
+use crate::server::silent_json::SilentJson;
 use crate::services::charges_service::market;
 use crate::services::sandbox_export_service::cost_report_csv;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::{Query, State},
     http::StatusCode,
     response::Response,
@@ -51,8 +51,8 @@ fn refused(e: SandboxError, failed: &str) -> Response {
 
 /// The body as Flask's `get_json(silent=True)` reads it: anything that is
 /// not JSON is `null`, which every charge route refuses in its own words.
-fn json_body(body: &Bytes) -> Value {
-    serde_json::from_slice(body).unwrap_or(Value::Null)
+fn json_body(body: SilentJson) -> Value {
+    body.into_value().unwrap_or(Value::Null)
 }
 
 /// GET /sandbox/commissions/api/settings
@@ -65,10 +65,10 @@ pub async fn settings(State(ctx): Ctx) -> Response {
 
 /// POST /sandbox/commissions/api/settings: the switch and the plan, saved
 /// in one commit.
-pub async fn save(State(ctx): Ctx, body: Bytes) -> Response {
+pub async fn save(State(ctx): Ctx, body: SilentJson) -> Response {
     match ctx
         .sandbox
-        .save_charge_settings(json_body(&body), market(&ctx))
+        .save_charge_settings(json_body(body), market(&ctx))
         .await
     {
         Ok((message, s)) => {
@@ -96,10 +96,10 @@ pub async fn reset(State(ctx): Ctx) -> Response {
 }
 
 /// POST /sandbox/calculator/api/estimate: a buy and a sell under a plan.
-pub async fn estimate(State(ctx): Ctx, body: Bytes) -> Response {
+pub async fn estimate(State(ctx): Ctx, body: SilentJson) -> Response {
     match ctx
         .sandbox
-        .estimate_charges(json_body(&body), market(&ctx))
+        .estimate_charges(json_body(body), market(&ctx))
         .await
     {
         Ok(r) => ok(json!({"status": "success", "data": r})),

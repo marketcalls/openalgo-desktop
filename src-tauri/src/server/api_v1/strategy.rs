@@ -13,6 +13,7 @@
 use super::{authorize, Auth};
 use crate::server::envelope::json_response;
 use crate::server::middleware::ClientIp;
+use crate::server::silent_json::SilentJson;
 use crate::services::core::INVALID_API_KEY;
 use crate::services::schema::{Field, Schema, Validator};
 use crate::state::AppState;
@@ -20,7 +21,7 @@ use crate::strategy::store::{
     ALREADY_RUNNING, CHANGED_WHILE_STARTING, EVENT_KINDS, EVENT_SEVERITIES, LIVE_NOT_ENABLED,
     RUN_MODES, STRATEGY_STATUSES,
 };
-use axum::{body::Bytes, extract::State, http::StatusCode, response::Response};
+use axum::{extract::State, http::StatusCode, response::Response};
 use serde_json::{json, Map, Value};
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -163,25 +164,18 @@ where
     }
 }
 
-/// `request.get_json(silent=True) or {}`: anything unreadable is an empty
-/// body, which the schema then refuses field by field.
-fn lenient_body(bytes: &Bytes) -> Map<String, Value> {
-    match serde_json::from_slice::<Value>(bytes) {
-        Ok(Value::Object(m)) => m,
-        _ => Map::new(),
-    }
-}
-
 /// Validate, authenticate the key, and (when asked) load the strategy. The
 /// error reply is boxed: a reply is large.
 async fn resolve(
     ctx: &AppState,
     ip: IpAddr,
-    bytes: &Bytes,
+    body: SilentJson,
     schema: &Schema,
     needs_strategy: bool,
 ) -> Result<(Value, String, Option<crate::strategy::store::StrategyRow>), Box<Response>> {
-    let body = lenient_body(bytes);
+    // `request.get_json(silent=True) or {}`: anything unreadable is an
+    // empty body, which the schema then refuses field by field.
+    let body = body.into_object().unwrap_or_default();
     let data = match schema.load(&body) {
         Ok(d) => Value::Object(d),
         Err(e) => {
@@ -267,8 +261,8 @@ async fn stop_current(
 }
 
 /// POST /api/v1/strategy/list
-pub async fn list(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, user, _) = match resolve(&ctx, ip, &body, &list_schema(), false).await {
+pub async fn list(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, user, _) = match resolve(&ctx, ip, body, &list_schema(), false).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -287,8 +281,8 @@ pub async fn list(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Respo
 }
 
 /// POST /api/v1/strategy/status
-pub async fn status(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (_, _, row) = match resolve(&ctx, ip, &body, &ref_schema(vec![]), true).await {
+pub async fn status(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (_, _, row) = match resolve(&ctx, ip, body, &ref_schema(vec![]), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -314,8 +308,8 @@ pub async fn status(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Res
 }
 
 /// POST /api/v1/strategy/start
-pub async fn start(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, user, row) = match resolve(&ctx, ip, &body, &start_schema(), true).await {
+pub async fn start(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, user, row) = match resolve(&ctx, ip, body, &start_schema(), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -358,8 +352,8 @@ fn start_refused_status(error: &str) -> StatusCode {
 }
 
 /// POST /api/v1/strategy/stop
-pub async fn stop(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    match resolve(&ctx, ip, &body, &ref_schema(vec![]), true).await {
+pub async fn stop(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    match resolve(&ctx, ip, body, &ref_schema(vec![]), true).await {
         Ok((_, user, Some(row))) => stop_current(&ctx, &row, &user, false).await,
         Ok(_) => failure(NOT_FOUND, StatusCode::NOT_FOUND, Value::Null),
         Err(r) => *r,
@@ -367,8 +361,8 @@ pub async fn stop(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Respo
 }
 
 /// POST /api/v1/strategy/close_all
-pub async fn close_all(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    match resolve(&ctx, ip, &body, &ref_schema(vec![]), true).await {
+pub async fn close_all(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    match resolve(&ctx, ip, body, &ref_schema(vec![]), true).await {
         Ok((_, user, Some(row))) => stop_current(&ctx, &row, &user, true).await,
         Ok(_) => failure(NOT_FOUND, StatusCode::NOT_FOUND, Value::Null),
         Err(r) => *r,
@@ -376,8 +370,8 @@ pub async fn close_all(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> 
 }
 
 /// POST /api/v1/strategy/close_leg
-pub async fn close_leg(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, user, row) = match resolve(&ctx, ip, &body, &close_leg_schema(), true).await {
+pub async fn close_leg(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, user, row) = match resolve(&ctx, ip, body, &close_leg_schema(), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -406,8 +400,8 @@ pub async fn close_leg(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> 
 }
 
 /// POST /api/v1/strategy/runs
-pub async fn runs(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, _, row) = match resolve(&ctx, ip, &body, &runs_schema(), true).await {
+pub async fn runs(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, _, row) = match resolve(&ctx, ip, body, &runs_schema(), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -421,8 +415,8 @@ pub async fn runs(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Respo
 }
 
 /// POST /api/v1/strategy/orders
-pub async fn orders(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, _, row) = match resolve(&ctx, ip, &body, &orders_schema(), true).await {
+pub async fn orders(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, _, row) = match resolve(&ctx, ip, body, &orders_schema(), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };
@@ -445,8 +439,8 @@ pub async fn orders(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Res
 }
 
 /// POST /api/v1/strategy/events
-pub async fn events(State(ctx): Ctx, ClientIp(ip): ClientIp, body: Bytes) -> Response {
-    let (data, _, row) = match resolve(&ctx, ip, &body, &events_schema(), true).await {
+pub async fn events(State(ctx): Ctx, ClientIp(ip): ClientIp, body: SilentJson) -> Response {
+    let (data, _, row) = match resolve(&ctx, ip, body, &events_schema(), true).await {
         Ok(v) => v,
         Err(r) => return *r,
     };

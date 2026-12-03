@@ -333,53 +333,64 @@ describe('useOptionChainLive', () => {
   })
 
   it('tracks only WebSocket provenance as stream freshness', async () => {
-    marketDataCapture.isConnected = true
-    marketDataCapture.isAuthenticated = true
-    marketDataCapture.connectionEpoch = 1
-    marketDataCapture.data = new Map([
-      [
-        'CRYPTO:BTCUSD',
-        {
-          exchange: 'CRYPTO',
-          symbol: 'BTCUSD',
-          lastUpdate: 1_796_000_000_000,
-          updateSource: 'rest',
-          data: { ltp: 100_050 },
-        },
-      ],
-    ])
+    // The tick times below are fixed, and freshness is judged against the
+    // clock, so the clock is pinned beside them; on the real clock the
+    // tick went stale on 2026-11-30 and the test failed on every run.
+    vi.useFakeTimers({ shouldAdvanceTime: true, toFake: ['Date', 'setInterval', 'clearInterval'] })
+    vi.setSystemTime(1_796_000_000_000)
+    try {
+      marketDataCapture.isConnected = true
+      marketDataCapture.isAuthenticated = true
+      marketDataCapture.connectionEpoch = 1
+      marketDataCapture.data = new Map([
+        [
+          'CRYPTO:BTCUSD',
+          {
+            exchange: 'CRYPTO',
+            symbol: 'BTCUSD',
+            lastUpdate: 1_796_000_000_000,
+            updateSource: 'rest',
+            data: { ltp: 100_050 },
+          },
+        ],
+      ])
 
-    const { result, rerender } = renderHook(() =>
-      useOptionChainLive('key', 'BTC', 'CRYPTO', 'CRYPTO', '28AUG26', 20, { enabled: true })
-    )
-    await waitFor(() => expect(result.current.data).not.toBeNull())
+      const { result, rerender } = renderHook(() =>
+        useOptionChainLive('key', 'BTC', 'CRYPTO', 'CRYPTO', '28AUG26', 20, { enabled: true })
+      )
+      await waitFor(() => expect(result.current.data).not.toBeNull())
 
-    // An authenticated socket with symbols requested is not streaming
-    // until a price arrives over it (TOOLS-10); a REST price does not count.
-    expect(result.current.isStreaming).toBe(false)
-    expect(result.current.streamStatus).toBe('waiting')
-    expect(result.current.lastStreamUpdate).toBeNull()
-    expect(result.current.data?.underlying_ltp).toBe(100_000)
+      // An authenticated socket with symbols requested is not streaming
+      // until a price arrives over it (TOOLS-10); a REST price does not count.
+      expect(result.current.isStreaming).toBe(false)
+      expect(result.current.streamStatus).toBe('waiting')
+      expect(result.current.lastStreamUpdate).toBeNull()
+      expect(result.current.data?.underlying_ltp).toBe(100_000)
 
-    marketDataCapture.data = new Map([
-      [
-        'CRYPTO:BTCUSD',
-        {
-          exchange: 'CRYPTO',
-          symbol: 'BTCUSD',
-          lastUpdate: 1_796_000_000_001,
-          updateSource: 'websocket',
-          connectionEpoch: 1,
-          data: { ltp: 100_075 },
-        },
-      ],
-    ])
-    rerender()
+      marketDataCapture.data = new Map([
+        [
+          'CRYPTO:BTCUSD',
+          {
+            exchange: 'CRYPTO',
+            symbol: 'BTCUSD',
+            lastUpdate: 1_796_000_000_001,
+            updateSource: 'websocket',
+            connectionEpoch: 1,
+            data: { ltp: 100_075 },
+          },
+        ],
+      ])
+      rerender()
 
-    await waitFor(() => expect(result.current.lastStreamUpdate?.getTime()).toBe(1_796_000_000_001))
-    expect(result.current.data?.underlying_ltp).toBe(100_075)
-    expect(result.current.isStreaming).toBe(true)
-    expect(result.current.streamingSymbols).toBe(1)
+      await waitFor(() =>
+        expect(result.current.lastStreamUpdate?.getTime()).toBe(1_796_000_000_001)
+      )
+      expect(result.current.data?.underlying_ltp).toBe(100_075)
+      expect(result.current.isStreaming).toBe(true)
+      expect(result.current.streamingSymbols).toBe(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('reports streaming only while prices keep arriving (TOOLS-10)', async () => {
