@@ -182,7 +182,7 @@ Each file: `{request:{method,path,headers,body}, response:{status_code,headers,b
 | optionsymbol | underlying_is_future_symbol | 200 | underlying=NIFTY27OCT26FUT on NFO works, expiry inferred from future (underlying as NIFTYddMMMyyFUT on NFO; expiry inferred) |
 | orderbook | after_cleanup | 200 | S2  |
 | orderbook | default | 200 | data:{orders:[], statistics:{...}} + top-level mode:'analyze' |
-| orderbook | populated | 200 | S2 orders newest first; statistics {total_buy_orders,total_completed_orders,total_open_orders,total_rejected_orders,total_sell_orders,total_trigger_pending_orders} |
+| orderbook | populated | 200 | S2 orders newest first; statistics {total_buy_orders,total_completed_orders,total_open_orders,total_rejected_orders,total_sell_orders} (hand-edited for web 37a0b0cdc, see the end) |
 | orderstatus | after_cancel | 200 | S2 order_status 'cancelled'; pending_quantity NOT zeroed |
 | orderstatus | after_modify | 200 | S2  |
 | orderstatus | limit_buy_cnc_sbin_far_below | 200 | S2  |
@@ -398,3 +398,4 @@ The web shares each of these defects; the desktop answers differently on purpose
 ### Fixtures edited by hand after a web change
 Not re-recorded: the maintainer chose hand edits for 1.0.11 (2026-12-03), so the maintainer's web instance was not called. Each edit names the web commit that changed the shape; re-recording on a web at or after that commit gives the same result.
 - **`rest/orderbook/after_cleanup.json`** (web 1573abdb0, 2026-12-01): the sandbox's Cancel All matched `trigger_pending`, which it never stores, so the final cleanup left two stop-loss orders (26100363343152 SL-M, 26100356024725 SL) working (server bug (1) above). The web now cancels them: both read `cancelled` and `total_trigger_pending_orders` 0. The recorded `cancelallorder/*` and `cancelorder/trigger_pending_*` pairs still show the old Cancel All; `tests/it/api_v1_contract.rs` runs the two single cancels first.
+- **`rest/orderbook/{default,populated,after_cleanup}.json` and `rest/orderstatus/{sl_buy_mis_reliance,slm_sell_mis_sbin}.json`** (web 37a0b0cdc, 2026-12-01): the sandbox's order book and order status report an SL or SL-M order waiting for its trigger as `open`, as Zerodha's book does, where they said `trigger pending`; the sandbox still holds it as `trigger pending` and the order-update stream (`websocket/*`) still says so. The statistics count it in `total_open_orders` and no longer carry `total_trigger_pending_orders`. Edited: that key removed from all three order books; in `populated` the two waiting orders (26100356024725 SL, 26100363343152 SL-M) read `open` and `total_open_orders` 3 becomes 5; both order status replies read `open`.

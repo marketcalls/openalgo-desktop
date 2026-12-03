@@ -108,7 +108,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderstatus \
 | pricetype | string | Live mode: MARKET, LIMIT, SL or SL-M |
 | price_type | string | Analyzer mode: the same, under this key |
 | product | string | MIS, CNC or NRML |
-| order_status | string | `open`, `trigger pending`, `complete`, `cancelled` or `rejected` |
+| order_status | string | `open`, `trigger pending`, `complete`, `cancelled` or `rejected`. An SL or SL-M order waiting for its trigger price is `open` in analyzer mode and on brokers such as Zerodha, Upstox and Kotak; some brokers report it as `trigger pending`. Treat both as working: it can be modified or cancelled |
 | average_price | number | Fill price. Live: from the trade book, for a `complete` order; 0 otherwise |
 | timestamp | string | Order time; `YYYY-MM-DD HH:MM:SS` IST in analyzer mode |
 | filled_quantity, pending_quantity, strategy | | Analyzer mode only |
@@ -116,6 +116,11 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderstatus \
 ## Analyzer Mode
 
 The sandbox answers for its own orders with `"mode": "analyze"`. The price-type key is `price_type` here, while the order book uses `pricetype`, as on the web. A cancelled order keeps its `pending_quantity`.
+
+A strategy that waits for an order to finish should treat both `open` and
+`trigger pending` as still working. The order-update stream over WebSocket
+reports an untriggered SL or SL-M order as `trigger pending`, in analyzer mode
+as well.
 
 ## Errors
 

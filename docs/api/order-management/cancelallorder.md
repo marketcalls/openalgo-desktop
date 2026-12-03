@@ -150,7 +150,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## In the desktop
 
-- In the desktop, analyzer mode cancels trigger-pending SL and SL-M orders too. The web's sandbox looks for the status `trigger_pending` while orders are stored as `trigger pending`, so it leaves them working.
+- Analyzer mode cancels SL and SL-M orders waiting for their trigger too. The web's sandbox left them working until OpenAlgo web 1573abdb0 (it looked for the status `trigger_pending`); the desktop always cancelled them.
 - In the desktop, when the broker's order book cannot be read, the answer is an error that says nothing was cancelled. For several brokers the web answers success with nothing cancelled.
 - In the desktop, if the order mode (Auto or Semi-Auto) cannot be read, a live cancel all is refused with 500 and nothing is sent; the web treats an unreadable mode as Auto.
 

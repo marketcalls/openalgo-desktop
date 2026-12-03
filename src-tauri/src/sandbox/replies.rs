@@ -136,7 +136,6 @@ pub struct OrderStatistics {
     pub total_completed_orders: i64,
     pub total_open_orders: i64,
     pub total_rejected_orders: i64,
-    pub total_trigger_pending_orders: i64,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]

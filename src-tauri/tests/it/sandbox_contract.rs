@@ -275,16 +275,8 @@ async fn orderstatus_modify_cancel_fixtures() {
             &lim,
             "open",
         ),
-        (
-            "orderstatus/sl_buy_mis_reliance.json",
-            &sl,
-            "trigger pending",
-        ),
-        (
-            "orderstatus/slm_sell_mis_sbin.json",
-            &slm,
-            "trigger pending",
-        ),
+        ("orderstatus/sl_buy_mis_reliance.json", &sl, "open"),
+        ("orderstatus/slm_sell_mis_sbin.json", &slm, "open"),
         (
             "orderstatus/market_buy_nrml_nifty_option.json",
             &opt,

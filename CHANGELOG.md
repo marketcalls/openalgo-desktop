@@ -43,6 +43,16 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   open (OpenAlgo web 1573abdb0). The sandbox's Cancel All always
   cancelled such orders on the desktop; OpenAlgo web's now does too.
 
+### Sandbox
+
+- The order book and order status report a stop-loss order waiting for its
+  trigger as `open`, as Zerodha's order book does, where they said
+  `trigger pending`; the order-update stream still says `trigger pending`
+  (OpenAlgo web 37a0b0cdc). The order book statistics count it in
+  `total_open_orders` and no longer carry `total_trigger_pending_orders`.
+  A strategy tested in analyzer mode now sees the status it sees live on
+  Zerodha; treat both `open` and `trigger pending` as working.
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage
