@@ -1,0 +1,11 @@
+{
+  "name": "openalgo-desktop-react-doctor",
+  "private": true,
+  "description": "React Doctor, pinned with its whole dependency tree for the frontend-react-doctor CI job and the react-audit skill. Bump it deliberately: see .claude/skills/react-audit/SKILL.md.",
+  "dependencies": {
+    "react-doctor": "0.9.23"
+  },
+  "overrides": {
+    "cross-spawn": "^7.1.2"
+  }
+}

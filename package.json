@@ -24,7 +24,8 @@
     "e2e:codegen": "playwright codegen http://localhost:5173",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "doctor": "node tools/react-doctor/node_modules/react-doctor/bin/react-doctor.js --yes --no-score --no-supply-chain --no-telemetry"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://react.doctor/schema/config.json",
+  "ignore": {
+    "files": [
+      ".claude/**",
+      ".github/**",
+      "docs/**",
+      "dist/**",
+      "e2e/**",
+      "public/**",
+      "scripts/**",
+      "src-tauri/**",
+      "tests/**",
+      "tools/**",
+      "src/lib/trading/chromeIcons.ts",
+      "src/lib/trading/drawingToolMetadata.ts"
+    ]
+  },
+  "surfaces": {
+    "ciFailure": {
+      "excludeCategories": ["Performance", "Accessibility", "Maintainability"]
+    }
+  }
+}

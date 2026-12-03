@@ -36,6 +36,7 @@ on:
     paths:
       - package.json
       - package-lock.json
+      - tools/react-doctor/package-lock.json
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
       - .github/deny.toml
@@ -47,6 +48,7 @@ on:
     paths:
       - package.json
       - package-lock.json
+      - tools/react-doctor/package-lock.json
       - src-tauri/Cargo.toml
       - src-tauri/Cargo.lock
       - .github/deny.toml

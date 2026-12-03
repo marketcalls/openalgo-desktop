@@ -6,6 +6,7 @@ name: CI
 #             \-> rust-coverage (line-coverage ratchet, a gate)           |
 #   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (5 targets)
 #   frontend-test (node 20/22/24, coverage thresholds) ------------------+
+#   frontend-react-doctor (React Doctor: errors, Bugs and Security in src/)
 #   tauri-build --> install-smoke (install, start, sign in: Linux x64 and
 #               |   arm64, Windows Server 2022 and 2025, macOS)
 #               \-> native-e2e (the installed app's window by WebDriver)
@@ -349,6 +350,35 @@ jobs:
           name: frontend-dist
           path: dist/
           retention-days: 7
+
+  # React Doctor (OpenAlgo web d65432608): React code that compiles and passes
+  # its tests but misbehaves at runtime, such as a ref written during render,
+  # an effect that leaves a socket or timer behind, or a failed reply read as
+  # a success. Fails on any error and on any Bugs or Security finding in src/;
+  # Performance, Accessibility and Maintainability stay advisory
+  # (doctor.config.json). The tool and its whole dependency tree come from
+  # tools/react-doctor's own lockfile, not npx, and the scan sends nothing
+  # (--no-score --no-supply-chain --no-telemetry, in the `doctor` script). A
+  # false positive is marked in the code with its reason: see the react-audit
+  # skill.
+  frontend-react-doctor:
+    name: frontend-react-doctor
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          check-latest: true
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            tools/react-doctor/package-lock.json
+      - run: npm ci
+      - run: npm ci --prefix tools/react-doctor --ignore-scripts
+      - name: React Doctor (errors, Bugs and Security block)
+        run: npm run doctor -- --blocking warning --verbose
 
   frontend-test:
     name: frontend-test (node ${{ matrix.node-version }})
@@ -699,6 +729,7 @@ jobs:
       - rust-coverage
       - frontend
       - frontend-test
+      - frontend-react-doctor
       - e2e
       - e2e-flow
       - secret-scan
