@@ -1,5 +1,5 @@
 //! A master contract refresh that fails keeps the symbols the trader had
-//! (web openalgo#2515).
+//! (web openalgo#2515, #2516).
 //!
 //! The web emptied `symtoken` in one commit and inserted the new contract
 //! in another, so a failed insert left the table empty, and the failure was
@@ -18,9 +18,11 @@ use crate::events::{Lane, Subscriber, Topic};
 use crate::state::testing::TestCtx;
 use chrono::TimeZone;
 
-/// The brokers whose web tests these are; the desktop refreshes every
-/// broker's master through this one service.
-const BROKERS: [&str; 1] = ["angel"];
+/// The brokers whose web tests these are (Angel's and Zerodha's swap
+/// tests are the same four cases; Fyers' refresh, openalgo#2516, takes the
+/// same path); the desktop refreshes every broker's master through this
+/// one service.
+const BROKERS: [&str; 3] = ["angel", "zerodha", "fyers"];
 
 fn ist(day: u32, hour: u32) -> DateTime<Utc> {
     chrono_tz::Asia::Kolkata
@@ -169,7 +171,8 @@ impl Refresh {
     }
 }
 
-/// Web test/test_angel_master_contract_swap.py::test_a_failed_insert_rolls_back_to_the_old_symbols
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py::test_a_failed_insert_rolls_back_to_the_old_symbols
 /// (a failure while the new master is swapped in).
 #[tokio::test]
 async fn a_failed_insert_rolls_back_to_the_old_symbols() {
@@ -190,7 +193,8 @@ async fn a_failed_insert_rolls_back_to_the_old_symbols() {
     }
 }
 
-/// Web test/test_angel_master_contract_swap.py::test_a_file_with_no_rows_keeps_them
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py::test_a_file_with_no_rows_keeps_them
 #[tokio::test]
 async fn a_file_with_no_rows_keeps_them() {
     for id in BROKERS {
@@ -202,7 +206,8 @@ async fn a_file_with_no_rows_keeps_them() {
     }
 }
 
-/// Web test/test_angel_master_contract_swap.py::test_a_failed_download_keeps_them
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py::test_a_failed_download_keeps_them
 #[tokio::test]
 async fn a_failed_download_keeps_them() {
     for id in BROKERS {
@@ -215,7 +220,8 @@ async fn a_failed_download_keeps_them() {
     }
 }
 
-/// Web test/test_angel_master_contract_swap.py::test_a_good_refresh_replaces_every_row:
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py::test_a_good_refresh_replaces_every_row:
 /// rows sharing a token across exchanges are all kept.
 #[tokio::test]
 async fn a_good_refresh_replaces_every_row() {

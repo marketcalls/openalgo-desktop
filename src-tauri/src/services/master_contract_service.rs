@@ -390,7 +390,7 @@ async fn download_claimed(
     };
     // Nothing is stored or loaded until the whole list is in hand and has
     // rows: a refresh that fails keeps the stored master and the symbols in
-    // memory (web openalgo#2515; `run_claimed` records the error).
+    // memory (web openalgo#2515, #2516; `run_claimed` records the error).
     let master = match downloaded {
         Ok(m) if !m.rows.is_empty() => m,
         Ok(_) => {
@@ -704,7 +704,8 @@ pub(crate) mod test_hooks {
     }
 }
 
-/// Web test/test_angel_master_contract_swap.py (openalgo#2515).
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py (openalgo#2515, #2516).
 #[cfg(test)]
 mod refresh_tests;
 

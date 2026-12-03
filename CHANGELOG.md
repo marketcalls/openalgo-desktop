@@ -24,6 +24,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   (marketcalls/openalgo#2515). As before, a download that fails on any
   broker keeps the symbols you had and shows an error status; OpenAlgo web
   now does the same.
+- Fyers: a master contract download in which one segment's file came back
+  empty or unreadable is refused and your existing symbols are kept; it
+  used to install a master without that segment (NSE stocks, say)
+  (marketcalls/openalgo#2516). A token an earlier segment already listed is
+  no longer listed twice.
 
 ## 1.0.10
 

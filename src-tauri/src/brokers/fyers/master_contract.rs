@@ -19,7 +19,7 @@ use crate::brokers::common::symbols::SymToken;
 use crate::error::{AppError, Result};
 use serde::Deserialize;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// CSV column positions (web `headers`).
 pub mod col {
@@ -239,6 +239,9 @@ pub fn parse_cash_csv(
             exchange: exchange.to_string(),
             brexchange: cash.to_string(),
             token: get(col::FYTOKEN).to_string(),
+            // Cash and index rows never expire. "Expiry date" is not read:
+            // Fyers fills it with a single space for some older indices
+            // (NIFTY200, ...), which the web stored as an expiry (MC-05).
             expiry: String::new(),
             strike: parse_num(get(col::STRIKE)).unwrap_or(0.0),
             lot_size: lot(get(col::LOT_SIZE)),
@@ -413,19 +416,55 @@ pub const FILES: &[(&str, &str)] = &[
 
 /// Parse the downloaded files (keyed as in `FILES`) in the web's insert
 /// order: NSE cash, BSE cash, BFO, NFO, CDS, MCX.
+///
+/// A segment with no usable rows refuses the whole master (web
+/// openalgo#2516), so the existing symbols are kept rather than replaced
+/// by a master without, say, every NSE stock. A file that came back empty
+/// or unreadable is refused the same way.
 pub fn parse_all(
     files: &HashMap<&str, String>,
     index_names: &HashMap<String, String>,
 ) -> Result<Vec<SymToken>> {
     let get = |k: &str| files.get(k).map(String::as_str).unwrap_or("");
-    let mut all = Vec::new();
-    all.extend(parse_cash_csv(get("NSE_CM"), "NSE", index_names));
-    all.extend(parse_cash_csv(get("BSE_CM"), "BSE", index_names));
-    all.extend(parse_fo_csv(get("BSE_FO"), "BFO"));
-    all.extend(parse_fo_csv(get("NSE_FO"), "NFO"));
-    all.extend(parse_json_master(get("NSE_CD"), "CDS")?);
-    all.extend(parse_json_master(get("MCX_COM"), "MCX")?);
-    Ok(all)
+    let segments = [
+        ("NSE", parse_cash_csv(get("NSE_CM"), "NSE", index_names)),
+        ("BSE", parse_cash_csv(get("BSE_CM"), "BSE", index_names)),
+        ("BFO", parse_fo_csv(get("BSE_FO"), "BFO")),
+        ("NFO", parse_fo_csv(get("NSE_FO"), "NFO")),
+        ("CDS", parse_json_master(get("NSE_CD"), "CDS")?),
+        ("MCX", parse_json_master(get("MCX_COM"), "MCX")?),
+    ];
+    let empty: Vec<&str> = segments
+        .iter()
+        .filter(|(_, rows)| rows.is_empty())
+        .map(|(name, _)| *name)
+        .collect();
+    if !empty.is_empty() {
+        let names = empty.join(", ");
+        tracing::warn!("Fyers master contract: no usable rows for {}", names);
+        return Err(AppError::Broker(format!(
+            "The Fyers symbol file for {} had no usable rows. Your existing symbols were kept; try the download again.",
+            names
+        )));
+    }
+    Ok(merge_segments(segments.map(|(_, rows)| rows)))
+}
+
+/// The segments' rows in order, less any row whose token an earlier
+/// segment already took (web `replace_symtoken_table`, as its per-segment
+/// inserts did); rows within one segment are all kept.
+fn merge_segments<const N: usize>(segments: [Vec<SymToken>; N]) -> Vec<SymToken> {
+    let mut taken: HashSet<String> = HashSet::new();
+    let mut all = Vec::with_capacity(segments.iter().map(Vec::len).sum());
+    for rows in segments {
+        let fresh: Vec<SymToken> = rows
+            .into_iter()
+            .filter(|r| !taken.contains(&r.token))
+            .collect();
+        taken.extend(fresh.iter().map(|r| r.token.clone()));
+        all.extend(fresh);
+    }
+    all
 }
 
 async fn fetch(b: &FyersBroker, file: &str) -> Result<String> {
