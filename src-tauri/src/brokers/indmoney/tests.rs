@@ -24,6 +24,7 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod master_contract;
 mod order_ids;
 mod quote_feed;
 
@@ -41,6 +42,7 @@ fn rows() -> Vec<SymbolData> {
     let mut r = parse_csv("equity", fixture!("equity.csv"));
     r.extend(parse_csv("fno", fixture!("fno.csv")));
     r.extend(parse_csv("index", fixture!("index.csv")));
+    r.extend(parse_csv("mcx", fixture!("mcx.csv")));
     r
 }
 
@@ -61,8 +63,8 @@ fn d(y: i32, m: u32, day: u32) -> NaiveDate {
 #[test]
 fn master_contract_symbols_and_columns() {
     let all = rows();
-    // 5 equity + 5 F&O (MCX row dropped) + 5 indices.
-    assert_eq!(all.len(), 15);
+    // 11 equity + 5 F&O + 7 indices + 2 MCX.
+    assert_eq!(all.len(), 25);
     let r = master();
     let fut = r.by_symbol("NFO", "NIFTY27OCT26FUT").unwrap();
     assert_eq!(fut.brsymbol, "NIFTY-Oct2026-FUT");
@@ -96,28 +98,41 @@ fn master_contract_symbols_and_columns() {
         ("", "EQ")
     );
     assert_eq!(r.by_symbol("BSE", "SBIN").unwrap().token, "500112");
-    // Indices: SEGMENT carries the name, renamed to OpenAlgo symbols.
+    // Indices: SEGMENT carries the name, made an OpenAlgo index symbol; an
+    // index is EQ on its index exchange (QA MC-04).
     let n = r.by_symbol("NSE_INDEX", "NIFTY").unwrap();
     assert_eq!((n.brsymbol.as_str(), n.token.as_str()), ("NIFTY 50", "13"));
-    assert_eq!(n.instrument_type, "INDEX");
+    assert_eq!(n.instrument_type, "EQ");
     assert!(r.by_symbol("NSE_INDEX", "BANKNIFTY").is_some());
     assert!(r.by_symbol("NSE_INDEX", "INDIAVIX").is_some());
     assert!(r.by_symbol("BSE_INDEX", "SENSEX").is_some());
     assert!(r.by_symbol("BSE_INDEX", "SENSEX50").is_some());
-    assert!(r.by_symbol("MCX", "CRUDEOIL19OCT26FUT").is_none());
+    assert_eq!(
+        r.by_symbol("NSE_INDEX", "NIFTYPVTBANK").unwrap().brsymbol,
+        "Nifty Private Bank"
+    );
+    assert!(r.by_symbol("BSE_INDEX", "BSE500").is_some());
+    assert!(r.by_symbol("MCX", "CRUDEOIL18DEC26FUT").is_some());
 }
 
 #[test]
 fn venue_assignment_matches_web() {
-    assert_eq!(assign("NSE", "E", "EQUITY", "", false).unwrap().0, "NSE");
-    assert_eq!(assign("BSE", "D", "OPTIDX", "PE", false).unwrap().2, "PE");
-    assert_eq!(assign("NSE", "FNO", "FUTSTK", "", false).unwrap().2, "FUT");
+    assert_eq!(assign("NSE", "E", "EQUITY", "", "equity").unwrap().0, "NSE");
+    assert_eq!(assign("BSE", "D", "OPTIDX", "PE", "fno").unwrap().2, "PE");
+    assert_eq!(assign("NSE", "FNO", "FUTSTK", "", "fno").unwrap().2, "FUT");
     assert_eq!(
-        assign("NSE", "X", "INDEX", "", false).unwrap().0,
-        "NSE_INDEX"
+        assign("NSE", "X", "INDEX", "", "equity").unwrap(),
+        ("NSE_INDEX", "NSE", "EQ".to_string())
     );
-    assert_eq!(assign("BSE", "", "", "", true).unwrap().0, "BSE_INDEX");
-    assert!(assign("MCX", "D", "FUTCOM", "", false).is_none());
+    assert_eq!(assign("BSE", "", "", "", "index").unwrap().0, "BSE_INDEX");
+    // MCX commodity futures and options (the mcx file).
+    assert_eq!(
+        assign("MCX", "D", "FUTCOM", "", "mcx").unwrap(),
+        ("MCX", "MCX", "FUT".to_string())
+    );
+    assert_eq!(assign("MCX", "C", "OPTFUT", "CE", "fno").unwrap().2, "CE");
+    assert_eq!(assign("", "X", "OPTFUT", "PE", "mcx").unwrap().0, "MCX");
+    assert!(assign("NSE", "X", "EQUITY", "", "equity").is_none());
 }
 
 // ---------------------------------------------------------------------------

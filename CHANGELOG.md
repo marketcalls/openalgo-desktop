@@ -3,6 +3,24 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Brokers
+
+- **IndMoney index symbols, shares that share a name with a debenture, and
+  tick sizes** (marketcalls/openalgo#2529, OpenAlgo web c4d0642e3). After
+  the next master contract download every IndMoney index has its OpenAlgo
+  symbol (all 43 NSE and 47 of 49 BSE indices are on the canonical list):
+  "Nifty Private Bank" is now NIFTYPVTBANK, "S&P BSE 500" BSE500, and an
+  index is EQ on NSE_INDEX or BSE_INDEX. A watchlist, alert, chart or
+  strategy saved under an old index name needs the new one. MOTHERSON and
+  ELECTCAST resolve to the share again (they quoted and ordered a debenture
+  and a warrant listed under the same name, which are now MOTHERSON-D1 and
+  ELECTCAST-W1). Tick sizes were stored 100 times too large, so a stop-loss
+  market order's protective limit rounded to the wrong step. The MCX
+  instrument list is downloaded too (CRUDEOIL18DEC26FUT,
+  CRUDEOIL15JAN2711850PE).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

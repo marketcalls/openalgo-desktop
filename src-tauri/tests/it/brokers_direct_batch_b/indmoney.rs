@@ -167,6 +167,7 @@ fn route(fake: &Fake, s: &Seen) -> Response {
             let csv = match s.query.get("source").map(String::as_str) {
                 Some("equity") => fixture!("equity.csv"),
                 Some("fno") => fixture!("fno.csv"),
+                Some("mcx") => fixture!("mcx.csv"),
                 _ => fixture!("index.csv"),
             };
             (StatusCode::OK, csv).into_response()
@@ -216,6 +217,7 @@ fn master() -> SymbolResolver {
     let mut rows = parse_csv("equity", fixture!("equity.csv"));
     rows.extend(parse_csv("fno", fixture!("fno.csv")));
     rows.extend(parse_csv("index", fixture!("index.csv")));
+    rows.extend(parse_csv("mcx", fixture!("mcx.csv")));
     let r = SymbolResolver::new();
     r.load(rows);
     r
@@ -586,13 +588,16 @@ async fn history_is_chunked_and_deduplicated() {
 }
 
 #[tokio::test]
-async fn master_contract_downloads_three_sources() {
+async fn master_contract_downloads_four_sources() {
     let (b, fake, auth) = broker().await;
     let rows = b.download_master_contract(&auth).await.unwrap();
-    assert_eq!(rows.len(), 15);
+    assert_eq!(rows.len(), 25);
     let calls = fake.calls("/market/instruments");
     let sources: Vec<&str> = calls.iter().map(|c| c.query["source"].as_str()).collect();
-    assert_eq!(sources, ["equity", "fno", "index"]);
+    assert_eq!(sources, ["equity", "fno", "index", "mcx"]);
+    assert!(rows
+        .iter()
+        .any(|r| r.symbol == "CRUDEOIL18DEC26FUT" && r.exchange == "MCX"));
     assert!(calls.iter().all(|c| c.authorization == "ind-tok-123"));
     let e = b
         .download_master_contract(&AuthToken::new(""))
