@@ -445,6 +445,7 @@ async fn indmoney_never_leaks_credentials() {
         let b = IndmoneyBroker::with_endpoints(
             symbols(),
             Endpoints {
+                token: base.clone(),
                 api: base,
                 prices_ws: closed_ws(),
                 orders_ws: closed_ws(),

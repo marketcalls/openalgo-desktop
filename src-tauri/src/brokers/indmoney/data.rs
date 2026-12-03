@@ -380,13 +380,10 @@ pub async fn get_multiquotes(
                             &["ltp", "live_price", "day_open", "day_high", "day_low"],
                         ) =>
                     {
-                        // web: multiquotes carry no bid/ask.
-                        let mut quote = quote_from_full(k, q, &code);
-                        quote.bid = 0.0;
-                        quote.ask = 0.0;
-                        quote.bid_qty = 0;
-                        quote.ask_qty = 0;
-                        (Some(quote), None)
+                        // The full quote's first book level is the best
+                        // bid and ask (web openalgo#2529: the option chain
+                        // showed 0 bid/ask on every strike).
+                        (Some(quote_from_full(k, q, &code)), None)
                     }
                     _ => (None, Some("No data received".to_string())),
                 },

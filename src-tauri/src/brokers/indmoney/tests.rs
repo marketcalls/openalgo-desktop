@@ -10,7 +10,7 @@ use super::mapping::*;
 use super::master_contract::{assign, parse_csv};
 use super::orders::{
     cancel_body, extract_order_id, is_smart, modify_body, place_body, place_outcome,
-    says_no_positions,
+    says_no_positions, write_route,
 };
 use super::streaming::{
     decode, map_stream_status, normalize_order, IndmoneyFeed, IndmoneyOrderFeed,
@@ -24,6 +24,8 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod commodity;
+mod history_chunks;
 mod master_contract;
 mod order_ids;
 mod quote_feed;
@@ -476,7 +478,7 @@ fn place_bodies_match_web_transform() {
     )
     .is_ok());
     let e = place_body(&order("SBIN", "BSE", "BUY", "SL", 800.0, 801.0), None).unwrap_err();
-    assert!(e.client_message().contains("NSE only"));
+    assert!(e.client_message().contains("NSE, NFO and MCX only"));
     let e = place_body(&order("SBIN", "NSE", "BUY", "SL", 800.0, 0.0), None).unwrap_err();
     assert!(e.client_message().contains("trigger price is required"));
     let mut ioc = order("SBIN", "NSE", "BUY", "LIMIT", 812.5, 0.0);
@@ -487,9 +489,10 @@ fn place_bodies_match_web_transform() {
         (b["validity"].as_str(), b["is_amo"].as_bool()),
         (Some("IOC"), Some(true))
     );
+    // MCX is placeable (openalgo#2529); its bodies are in tests/commodity.rs.
     let mut mcx = order("SBIN", "NSE", "BUY", "LIMIT", 1.0, 0.0);
     mcx.exchange = crate::brokers::common::mapping::Exchange::Mcx;
-    assert!(place_body(&mcx, None).is_err());
+    assert!(place_body(&mcx, None).is_ok());
 }
 
 #[test]
@@ -555,16 +558,18 @@ fn placement_answers_and_write_bodies() {
         &master(),
     )
     .unwrap();
+    let smart = json!([{"id": "EQ-777", "order_type": "GTT_LIMIT"}]);
+    let smart = smart.as_array().unwrap().as_slice();
     assert_eq!(
-        modify_body(&m, true),
+        modify_body(&m, &write_route("EQ-777", Some(smart))),
         json!({"segment":"EQUITY","order_id":"EQ-777","qty":5,"algo_id":"99999","trigger_price":1419.0,"trigger_limit_price":1417.0})
     );
     assert_eq!(
-        modify_body(&m, false),
+        modify_body(&m, &write_route("EQ-777", Some(&[][..]))),
         json!({"segment":"EQUITY","order_id":"EQ-777","qty":5,"limit_price":1417.0})
     );
     assert_eq!(
-        cancel_body("DRV-5"),
+        cancel_body("DRV-5", &write_route("DRV-5", None)),
         json!({"segment":"DERIVATIVE","order_id":"DRV-5"})
     );
 }
@@ -984,7 +989,11 @@ fn auth_helpers() {
 fn identity_and_capabilities() {
     let b = IndmoneyBroker::new(master());
     assert_eq!((b.id(), b.name()), ("indmoney", "INDmoney"));
-    assert_eq!(b.supported_exchanges().len(), 6);
+    // web plugin.json, MCX included (openalgo#2529).
+    assert_eq!(b.supported_exchanges().len(), 7);
+    assert!(b
+        .supported_exchanges()
+        .contains(&crate::brokers::common::mapping::Exchange::Mcx));
     assert_eq!(b.timeframe_map().len(), 15);
     assert!(!b.requires_totp());
     let c = b.capabilities();

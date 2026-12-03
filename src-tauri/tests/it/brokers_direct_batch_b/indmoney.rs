@@ -128,6 +128,7 @@ fn route(fake: &Fake, s: &Seen) -> Response {
         ("GET", "/order-book") => pick("order_book"),
         ("GET", "/trade-book") => match s.query.get("segment").map(String::as_str) {
             Some("EQUITY") => pick("trade_book_equity"),
+            Some("COMMODITY") => pick("trade_book_commodity"),
             _ => pick("trade_book_derivative"),
         },
         ("GET", "/portfolio/positions")
@@ -229,6 +230,7 @@ async fn broker() -> (IndmoneyBroker, Arc<Fake>, AuthToken) {
     let b = IndmoneyBroker::with_endpoints(
         master(),
         Endpoints {
+            token: host.clone(),
             api: host,
             prices_ws: "ws://127.0.0.1:1".into(),
             orders_ws: "ws://127.0.0.1:1".into(),
@@ -411,12 +413,32 @@ async fn books_are_normalised() {
         ("NIFTY27OCT2625000CE", "NFO")
     );
     let t = b.get_trade_book(&auth).await.unwrap();
-    assert_eq!(t.len(), 2);
+    assert_eq!(t.len(), 3);
     assert_eq!((t[0].symbol.as_str(), t[0].side.as_str()), ("SBIN", "BUY"));
-    assert_eq!(fake.calls("/trade-book").len(), 2);
+    // EQUITY, DERIVATIVE and COMMODITY (openalgo#2529).
+    let segments: Vec<String> = fake
+        .calls("/trade-book")
+        .iter()
+        .map(|c| c.query["segment"].clone())
+        .collect();
+    assert_eq!(segments, ["EQUITY", "DERIVATIVE", "COMMODITY"]);
+    assert_eq!(
+        (t[2].symbol.as_str(), t[2].exchange.as_str()),
+        ("CRUDEOIL18DEC26FUT", "MCX")
+    );
     let p = b.get_positions(&auth).await.unwrap();
-    assert_eq!(p.len(), 3);
-    assert_eq!(fake.calls("/portfolio/positions").len(), 4);
+    assert_eq!(p.len(), 4);
+    // Six reads (web test/test_position_read_failure.py: 4 -> 6).
+    assert_eq!(fake.calls("/portfolio/positions").len(), 6);
+    let crude = p.iter().find(|x| x.exchange == "MCX").unwrap();
+    assert_eq!(
+        (
+            crude.symbol.as_str(),
+            crude.quantity,
+            crude.product.as_str()
+        ),
+        ("CRUDEOIL18DEC26FUT", 100, "NRML")
+    );
     let nifty = p.iter().find(|x| x.exchange == "NFO").unwrap();
     assert_eq!(
         (nifty.ltp, nifty.pnl, nifty.product.as_str()),
@@ -429,7 +451,7 @@ async fn books_are_normalised() {
         (815.0, 110.0, "MIS")
     );
     let ltp = &fake.calls("/market/quotes/ltp")[0];
-    assert_eq!(ltp.query["scrip-codes"], "NFO_51012,NSE_3045");
+    assert_eq!(ltp.query["scrip-codes"], "MCX_447552,NFO_51012,NSE_3045");
     let h = b.get_holdings(&auth).await.unwrap();
     assert_eq!(
         (h[0].symbol.as_str(), h[0].exchange.as_str()),
@@ -449,8 +471,8 @@ async fn books_are_normalised() {
     // Close all: one MARKET exit per non-zero row.
     let before = fake.calls("/order").len();
     let r = b.close_all_positions(&auth).await.unwrap();
-    assert_eq!(r.placed.len(), 2);
-    assert_eq!(fake.calls("/order").len(), before + 2);
+    assert_eq!(r.placed.len(), 3);
+    assert_eq!(fake.calls("/order").len(), before + 3);
     let exits: Vec<Seen> = fake.calls("/order")[before..].to_vec();
     assert!(exits.iter().any(|e| e.body["txn_type"] == "BUY"
         && e.body["segment"] == "DERIVATIVE"
@@ -458,6 +480,17 @@ async fn books_are_normalised() {
     assert!(exits
         .iter()
         .any(|e| e.body["txn_type"] == "SELL" && e.body["security_id"] == "3045"));
+    // The MCX exit: native MARKET on exchange MCX, segment COMMODITY, no
+    // is_amo, and no quote read to price it.
+    let crude = exits
+        .iter()
+        .find(|e| e.body["security_id"] == "447552")
+        .unwrap();
+    assert_eq!(
+        crude.body,
+        json!({"txn_type":"SELL","exchange":"MCX","segment":"COMMODITY","product":"MARGIN",
+               "security_id":"447552","qty":100,"algo_id":"99999","order_type":"MARKET","validity":"DAY"})
+    );
 }
 
 /// BR-03: with the derivative positions unread, close all exits the equity
@@ -470,10 +503,14 @@ async fn close_all_keeps_an_unread_segment_unresolved() {
     let r = b.close_all_positions(&auth).await.unwrap();
     assert_eq!(r.failed.len(), 1, "{:?}", r);
     assert!(r.failed[0].starts_with("F&O positions"), "{:?}", r);
-    assert_eq!(r.placed.len(), 1, "{:?}", r);
+    assert_eq!(r.placed.len(), 2, "{:?}", r);
     let exits = fake.calls("/order");
-    assert_eq!(exits.len(), 1);
-    assert_eq!(exits[0].body["security_id"], "3045");
+    assert_eq!(exits.len(), 2);
+    let ids: Vec<&str> = exits
+        .iter()
+        .map(|e| e.body["security_id"].as_str().unwrap())
+        .collect();
+    assert_eq!(ids, ["3045", "447552"]);
     assert!(b
         .get_open_position(&auth, "NIFTY27OCT2625000CE", Exchange::Nfo, Product::Mis)
         .await
@@ -531,7 +568,10 @@ async fn quotes_bisect_a_poisoned_batch() {
     ];
     let r = b.get_multiquotes(&auth, &keys).await.unwrap();
     assert_eq!(r[0].data.as_ref().unwrap().ltp, 812.4);
-    assert_eq!(r[0].data.as_ref().unwrap().bid, 0.0);
+    // The full quote's first book level (openalgo#2529; was 0).
+    let sbin = r[0].data.as_ref().unwrap();
+    assert_eq!((sbin.bid, sbin.ask), (q.bid, q.ask));
+    assert!(sbin.bid > 0.0 && sbin.bid_qty > 0);
     assert_eq!(r[1].error.as_deref(), Some("No data received"));
     assert_eq!(r[2].data.as_ref().unwrap().oi, 123450);
     assert_eq!(r[3].data.as_ref().unwrap().ltp, 25010.5);

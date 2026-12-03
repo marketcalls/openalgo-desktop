@@ -20,6 +20,16 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   market order's protective limit rounded to the wrong step. The MCX
   instrument list is downloaded too (CRUDEOIL18DEC26FUT,
   CRUDEOIL15JAN2711850PE).
+- **IndMoney trades MCX** (marketcalls/openalgo#2529, OpenAlgo web
+  c4d0642e3). Orders, the order, trade and position books, margin and
+  quotes cover MCX futures and options: an MCX market order goes to
+  INDstocks as a market order (it prices it to the tick), commodity orders
+  are DAY only, and stop-loss orders are taken on NSE, NFO and MCX. A
+  stop-loss or target leg (an order number starting GTT-) of a derivative
+  or commodity order is now modified and cancelled in its own segment; it
+  was sent as equity and refused. The option chain shows bid and ask from
+  IndMoney's full quote; it showed 0 on every strike. Sign-in with TOTP
+  uses INDstocks' new token address, api.indmoney.com.
 
 ## 1.0.10
 

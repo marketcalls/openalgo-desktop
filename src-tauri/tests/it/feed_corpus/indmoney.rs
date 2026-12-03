@@ -26,6 +26,7 @@ fn feeds(env: &Env) -> Feeds {
         env.symbols(),
         Endpoints {
             api: env.http_url(),
+            token: env.http_url(),
             prices_ws: env.url("main"),
             orders_ws: env.url("orders"),
         },

@@ -37,6 +37,14 @@
      "average_price": "1250.5", "realized_profit": 0}
   ]},
   "positions_derivative_intraday": {"status": "error", "message": "No positions found"},
+  "trade_book_commodity": {"status": "success", "data": [
+    {"fill_id": "F3", "exch_order_id": "3300000077", "quantity": 100, "price": "7806", "trade_date": "2026-10-03 10:02:11", "trade_serial_no": "3", "scrip_code": "447552"}
+  ]},
+  "positions_commodity_margin": {"status": "success", "data": [
+    {"security_id": "447552", "symbol": "CRUDEOIL 18 Dec Fut", "exchange": "MCX", "segment": "COMMODITY", "net_qty": 100,
+     "average_price": "7806", "realized_profit": 0}
+  ]},
+  "positions_commodity_intraday": {"status": "success", "data": []},
   "positions_equity_cnc": {"status": "success", "data": []},
   "positions_equity_intraday": {"status": "success", "data": [
     {"security_id": "3045", "symbol": "SBIN", "exchange": "NSE", "segment": "EQUITY", "net_qty": 4,
