@@ -100,7 +100,7 @@ prost = "0.14"
 # Gzip master contracts (Upstox).
 flate2 = "1"
 # NATS nkey signatures for the Groww feed.
-ed25519-dalek = "2"
+ed25519-dalek = "3"
 # MQTT 3.1.1 market and order feeds (IIFL Capital). Pure Rust; built with
 # no bundled crypto provider and handed a ring-backed rustls config, so it
 # adds no C toolchain needs beyond what reqwest already has (Linux aarch64).

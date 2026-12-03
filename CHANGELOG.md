@@ -12,6 +12,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   OpenAlgo web 4ea7139a3). The app never ran the affected code: the first
   two are in server-side rendering, which the app's pages do not use, and ws
   runs only under Node.js in the test tools, never in the app's window.
+- curve25519-dalek is updated to 5.1.0 and ed25519-dalek to 3.0.0 for
+  RUSTSEC-2026-0620, a wrong result in the AVX-512 arithmetic of
+  curve25519-dalek, which the Groww live feed's sign-in and WhatsApp alerts
+  use. The app was never built with that code switched on. pin-project-lite
+  moves to 0.2.19, since every earlier 0.2 release was withdrawn.
 
 ## 1.0.10
 
