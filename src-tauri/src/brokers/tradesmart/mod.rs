@@ -89,7 +89,13 @@ pub static CONFIG: NorenConfig = NorenConfig {
     // A bar sent without a price is dropped, not charted at 0 (web
     // tradesmart `_candle_price`).
     strict_candles: true,
-    pre_open_from_calendar: false,
+    // TPSeries sends bars the market calendar puts outside the session (the
+    // Muhurat pre-open minutes, a BSE 15m and 1h bar at 14:15 on a 14:20
+    // open, a CDS bar at the 15:30 close, BFO 1m at 09:09 and 15:41), and
+    // /trading refuses a whole history it derives 2m, 45m, 3h or 4h from
+    // over one such bar (web tradesmart `_fit_to_session`).
+    pre_open_from_calendar: true,
+    fold_after_close: true,
     today_bar_utc: true,
     quote_identity_retries: 0,
     multiquote_batch: 10,

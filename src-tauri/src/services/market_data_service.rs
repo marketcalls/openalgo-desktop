@@ -183,7 +183,9 @@ pub fn candle_json(c: &Candle) -> Value {
 /// The broker's candles for `req`, each session opening at the pre-open
 /// discovered price where the broker's bars include the pre-open
 /// (`pre_open`, web flattrade openalgo#2482), on the session grid where
-/// the broker's are not (`session_grid`), without the bars a broker
+/// the broker's are not (`session_grid`), with bars stamped at or after
+/// the close folded into the session (`session_close`, web tradesmart
+/// `_fit_to_session`), without the bars a broker
 /// appends after the session close (web dhan `_drop_bars_after_close`,
 /// openalgo#2308): session opens and closes come from the market
 /// calendar, which only a service reads. Every history read
@@ -200,6 +202,9 @@ pub async fn broker_candles(
     }
     if h.broker.history_on_session_grid(req) {
         candles = super::session_grid::align(ctx, h, req, candles).await?;
+    }
+    if h.broker.history_folds_after_close(req) {
+        candles = super::session_close::fold_sessions(ctx, req, candles).await;
     }
     if !h.broker.history_trims_after_close(req) {
         return Ok(candles);

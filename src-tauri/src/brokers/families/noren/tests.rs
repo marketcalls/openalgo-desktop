@@ -1116,26 +1116,34 @@ fn intraday_clean_up_floors_negative_volume_and_keeps_the_pre_open_bar() {
 
 /// Web #2482: Flattrade's intraday bars include the pre-open, so the
 /// history service is told each interval's bar length (its `intrv`, as the
-/// web reads `int(self.timeframe_map[interval])`); daily bars and the
+/// web reads `int(self.timeframe_map[interval])`); TradeSmart too (web
+/// `_fit_to_session`). Daily bars and the
 /// other members' bars are left alone.
 #[test]
-fn only_flattrade_intraday_history_carries_the_pre_open() {
-    let f = flattrade::config();
-    for (interval, minutes) in [
-        ("1m", 1),
-        ("3m", 3),
-        ("5m", 5),
-        ("10m", 10),
-        ("15m", 15),
-        ("30m", 30),
-        ("1h", 60),
-        ("2h", 120),
-    ] {
-        assert_eq!(pre_open_minutes(f, interval), Some(minutes), "{}", interval);
+fn flattrade_and_tradesmart_intraday_history_carries_the_pre_open() {
+    for f in [flattrade::config(), tradesmart::config()] {
+        for (interval, minutes) in [
+            ("1m", 1),
+            ("3m", 3),
+            ("5m", 5),
+            ("10m", 10),
+            ("15m", 15),
+            ("30m", 30),
+            ("1h", 60),
+            ("2h", 120),
+        ] {
+            assert_eq!(
+                pre_open_minutes(f, interval),
+                Some(minutes),
+                "{} {}",
+                f.id,
+                interval
+            );
+        }
+        assert_eq!(pre_open_minutes(f, "D"), None);
+        assert_eq!(pre_open_minutes(f, "4h"), None, "not a {} interval", f.id);
     }
-    assert_eq!(pre_open_minutes(f, "D"), None);
-    assert_eq!(pre_open_minutes(f, "4h"), None, "not a Flattrade interval");
-    for cfg in [shoonya::config(), zebu::config(), tradesmart::config()] {
+    for cfg in [shoonya::config(), zebu::config()] {
         for (interval, _) in cfg.timeframes {
             assert_eq!(
                 pre_open_minutes(cfg, interval),

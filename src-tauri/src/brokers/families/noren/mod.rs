@@ -341,6 +341,11 @@ pub struct NorenConfig {
     /// (flattrade, web #2482; `Broker::history_pre_open_minutes`): a flat
     /// 09:14 bar on a normal day, 14:05 to 14:19 on Muhurat 2026.
     pub pre_open_from_calendar: bool,
+    /// TPSeries stamps bars at or after the session close (a CDS bar at
+    /// 15:30, a BFO 1m bar at 15:41), which the history service folds into
+    /// the session's last bar from the market calendar (tradesmart, web
+    /// `_fit_to_session`; `Broker::history_folds_after_close`).
+    pub fold_after_close: bool,
     /// Today's synthetic daily bar at UTC midnight of the IST date (true)
     /// or at IST midnight (zebu).
     pub today_bar_utc: bool,
@@ -834,6 +839,10 @@ impl Broker for NorenBroker {
 
     fn history_pre_open_minutes(&self, req: &HistoryRequest) -> Option<i64> {
         data::pre_open_minutes(self.cfg, &req.interval)
+    }
+
+    fn history_folds_after_close(&self, req: &HistoryRequest) -> bool {
+        data::folds_after_close(self.cfg, &req.interval)
     }
 
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {

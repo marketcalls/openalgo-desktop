@@ -335,6 +335,17 @@ pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64>
         .and_then(|(_, intrv)| intrv.parse().ok())
 }
 
+/// Whether `interval`'s bars go through the history service's fold of the
+/// bars after the session close (`NorenConfig::fold_after_close`): intraday
+/// only.
+pub(crate) fn folds_after_close(cfg: &NorenConfig, interval: &str) -> bool {
+    cfg.fold_after_close
+        && cfg
+            .timeframes
+            .iter()
+            .any(|(k, intrv)| *k == interval && *intrv != "D")
+}
+
 /// Are open, high, low and close all real numbers (no NaN or infinity)?
 pub fn has_finite_prices(c: &Candle) -> bool {
     [c.open, c.high, c.low, c.close]
