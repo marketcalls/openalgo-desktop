@@ -507,6 +507,57 @@ async fn other_noren_members_keep_the_bars_tpseries_sends() {
     }
 }
 
+/// TPSeries sends the NSE 15:20 closing-session bar with negative volume
+/// (BHEL 1m 30-11-2026: intv=-6,740,114), and /trading refused the whole
+/// series as holding an invalid candle. As on the web, a negative volume is
+/// zeroed with the bar's prices kept, and high/low are widened to cover
+/// open and close.
+#[tokio::test]
+async fn intraday_history_repairs_negative_volume_and_broken_wicks() {
+    let fake = Arc::new(Fake::default());
+    let b = adapter(config(), &fake).await;
+    *fake.tpseries.lock() = tpseries(&[
+        ("2026-11-18 15:19", 431.5, 432.0, 431.4, 431.8, 1_200),
+        ("2026-11-18 15:20", 431.8, 431.8, 431.8, 431.8, -6_740_114),
+        ("2026-11-18 15:22", 431.5, 431.6, 431.7, 432.1, -707),
+    ]);
+    let bars = b
+        .get_history(&auth(), &history("NSE", "RELIANCE", "1m"))
+        .await
+        .unwrap();
+    let volumes: Vec<i64> = bars.iter().map(|c| c.volume).collect();
+    assert_eq!(volumes, vec![1_200, 0, 0]);
+    assert_eq!(bars[1].close, 431.8);
+    assert_eq!((bars[2].high, bars[2].low), (432.1, 431.5));
+}
+
+/// A bar TPSeries sends without a price, or with a price that is not a
+/// number, is dropped rather than charted at 0; a volume that is not a
+/// number reads as 0 (web tradesmart `_candle_price`, `_candle_count`).
+#[tokio::test]
+async fn intraday_history_drops_bars_without_a_usable_price() {
+    let fake = Arc::new(Fake::default());
+    let b = adapter(config(), &fake).await;
+    let bar = |t: &str| json!({"stat":"Ok","ssboe": ist(t).to_string(), "into": "100",
+                              "inth": "101", "intl": "99", "intc": "100.5", "intv": "10"});
+    let mut no_open = bar("2026-11-18 09:16");
+    no_open.as_object_mut().unwrap().remove("into");
+    let mut inf_open = bar("2026-11-18 09:17");
+    inf_open["into"] = json!("inf");
+    let mut inf_volume = bar("2026-11-18 09:18");
+    inf_volume["intv"] = json!("inf");
+    *fake.tpseries.lock() = vec![bar("2026-11-18 09:15"), no_open, inf_open, inf_volume];
+    let bars = b
+        .get_history(&auth(), &history("NSE", "RELIANCE", "1m"))
+        .await
+        .unwrap();
+    let kept: Vec<(i64, i64)> = bars.iter().map(|c| (c.timestamp, c.volume)).collect();
+    assert_eq!(
+        kept,
+        vec![(ist("2026-11-18 09:15"), 10), (ist("2026-11-18 09:18"), 0)]
+    );
+}
+
 /// Daily rows as EODChartData sends them, from `(YYYY-MM-DD, o, h, l, c)`.
 fn eod_rows(days: &[(&str, f64, f64, f64, f64)]) -> Vec<Value> {
     days.iter()

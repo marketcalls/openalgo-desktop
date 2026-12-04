@@ -79,11 +79,16 @@ pub static CONFIG: NorenConfig = NorenConfig {
     history_window_secs: None,
     eod_index_names: &[],
     eod_index_lookup: true,
-    history_repair: false,
+    // TPSeries sends the NSE 15:20 closing-session bar with negative volume
+    // (BHEL 1m 30-11-2026 intv=-6,740,114), which /trading refuses as an
+    // invalid candle; the web repairs it as for Shoonya.
+    history_repair: true,
     day_end_repair: false,
     drop_flat_open_bar: true,
     eod_widen: false,
-    strict_candles: false,
+    // A bar sent without a price is dropped, not charted at 0 (web
+    // tradesmart `_candle_price`).
+    strict_candles: true,
     pre_open_from_calendar: false,
     today_bar_utc: true,
     quote_identity_retries: 0,

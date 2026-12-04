@@ -331,7 +331,7 @@ pub struct NorenConfig {
     /// day's range, and a chart refuses the whole history on one such
     /// candle; web #2196).
     pub eod_widen: bool,
-    /// Hardened candle parsing (flattrade, web #2198): a candle with a
+    /// Hardened candle parsing (flattrade, web #2198; tradesmart): a candle with a
     /// price that is missing, null, empty, NaN or infinite is skipped
     /// instead of charted as 0; intraday volume is floored at 0 (the
     /// cumulative volume switches counters in the closing session).
