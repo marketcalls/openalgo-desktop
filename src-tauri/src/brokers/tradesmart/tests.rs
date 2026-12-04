@@ -538,8 +538,10 @@ async fn intraday_history_repairs_negative_volume_and_broken_wicks() {
 async fn intraday_history_drops_bars_without_a_usable_price() {
     let fake = Arc::new(Fake::default());
     let b = adapter(config(), &fake).await;
-    let bar = |t: &str| json!({"stat":"Ok","ssboe": ist(t).to_string(), "into": "100",
-                              "inth": "101", "intl": "99", "intc": "100.5", "intv": "10"});
+    let bar = |t: &str| {
+        json!({"stat":"Ok","ssboe": ist(t).to_string(), "into": "100",
+                              "inth": "101", "intl": "99", "intc": "100.5", "intv": "10"})
+    };
     let mut no_open = bar("2026-11-18 09:16");
     no_open.as_object_mut().unwrap().remove("into");
     let mut inf_open = bar("2026-11-18 09:17");

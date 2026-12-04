@@ -5,7 +5,7 @@
 use super::auth::{exchange_request, sha256_hex, split_api_key};
 use super::data::{
     candle_number, clean_intraday, has_finite_prices, parse_candle, parse_candle_strict,
-    pre_open_minutes, quote_matches, repair, sort_dedupe_last, to_depth, to_quote,
+    pre_open_minutes, quote_matches, repair, sort_dedupe_last, to_depth, to_quote, today_quote_bar,
 };
 use super::funds::{basket_body, funds_from, limits_margin_used, own_basket_margin};
 use super::mapping::*;
@@ -1347,4 +1347,40 @@ fn feed_parses_acks_ticks_depth_and_orders() {
     f.parse_text(&frame("index_tick"));
     f.on_connected();
     assert_eq!(f.cached(), 0);
+}
+
+/// Today's daily bar comes from GetQuotes. Under `strict_candles` a quote
+/// missing a price, or carrying 0, leaves the bar out (web tradesmart
+/// `_today_candle`): a 0 is finite, so `repair_bars` would keep it and the
+/// chart would draw a drop to zero. Other members keep the web's 0.
+#[test]
+fn todays_quote_bar_needs_full_ohlc_under_strict_candles() {
+    let full = json!({"o":"100","h":"101","l":"99","lp":"100.5","v":"1200"});
+    let bar = today_quote_bar(tradesmart::config(), &full, 7).unwrap();
+    assert_eq!(
+        (bar.open, bar.high, bar.low, bar.close, bar.volume),
+        (100.0, 101.0, 99.0, 100.5, 1200)
+    );
+    for k in ["o", "h", "l", "lp"] {
+        let mut missing = full.clone();
+        missing.as_object_mut().unwrap().remove(k);
+        assert!(
+            today_quote_bar(tradesmart::config(), &missing, 7).is_none(),
+            "{k}"
+        );
+        let mut zero = full.clone();
+        zero[k] = json!("0");
+        assert!(
+            today_quote_bar(tradesmart::config(), &zero, 7).is_none(),
+            "{k}"
+        );
+    }
+    let mut no_open = full.clone();
+    no_open.as_object_mut().unwrap().remove("o");
+    assert_eq!(
+        today_quote_bar(shoonya::config(), &no_open, 7)
+            .unwrap()
+            .open,
+        0.0
+    );
 }

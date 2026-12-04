@@ -420,15 +420,7 @@ pub async fn get_history(
         let max = candles.iter().map(|c| c.timestamp).max();
         if today_ts >= start_ts && today_ts <= end_ts && max.is_none_or(|m| m < today_ts) {
             match quote_response(b, &s, &exch, &row.token).await {
-                Ok(q) => candles.push(Candle {
-                    timestamp: today_ts,
-                    open: f(&q, "o"),
-                    high: f(&q, "h"),
-                    low: f(&q, "l"),
-                    close: f(&q, "lp"),
-                    volume: i(&q, "v"),
-                    oi: i(&q, "oi"),
-                }),
+                Ok(q) => candles.extend(today_quote_bar(b.cfg, &q, today_ts)),
                 Err(e) => tracing::info!("Today's daily bar from quotes failed: {}", e.code()),
             }
         }
@@ -556,6 +548,45 @@ fn parse_history(cfg: &NorenConfig, raw: &[Value], daily: bool) -> Vec<Candle> {
         candles.iter_mut().for_each(widen_to_open_close);
     }
     candles
+}
+
+/// Today's daily bar from a GetQuotes reply. With `strict_candles` it is
+/// left out unless open, high, low and LTP are all positive and finite (web
+/// tradesmart `_today_candle`): an absent price read as 0 is finite, so
+/// `repair_bars` keeps it and the chart draws a drop to zero. Other members
+/// keep the web's 0 for an absent field.
+pub(crate) fn today_quote_bar(cfg: &NorenConfig, q: &Value, timestamp: i64) -> Option<Candle> {
+    if !cfg.strict_candles {
+        return Some(Candle {
+            timestamp,
+            open: f(q, "o"),
+            high: f(q, "h"),
+            low: f(q, "l"),
+            close: f(q, "lp"),
+            volume: i(q, "v"),
+            oi: i(q, "oi"),
+        });
+    }
+    let price = |k: &str| candle_number(q, k).filter(|v| *v > 0.0);
+    let whole = |k: &str| candle_number(q, k).map_or(0, |v| v as i64);
+    let bar = (|| {
+        Some(Candle {
+            timestamp,
+            open: price("o")?,
+            high: price("h")?,
+            low: price("l")?,
+            close: price("lp")?,
+            volume: whole("v"),
+            oi: whole("oi"),
+        })
+    })();
+    if bar.is_none() {
+        tracing::info!(
+            broker = cfg.id,
+            "Left out today's daily bar: the quote has no full OHLC"
+        );
+    }
+    bar
 }
 
 /// Today's daily bar timestamp: midnight UTC where the broker stamps bars
