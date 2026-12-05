@@ -509,7 +509,10 @@ describe('the first run', () => {
     expect(server.bodies[1]).toMatchObject({ mode: 'first_run', store_id: STORE, base_revision: 1 })
     expect(ackDuringFirstPart).toBeNull()
     expect(JSON.parse(localStorage.getItem(`oa-chart-sync:${ACCOUNT}:ack`)!).revision).toBe(2)
-  })
+    // Desktop: 1,500 stored drawings take 1.3 s alone and 3.7 s beside other
+    // test files; past the 5 s default its unfinished first run failed the 36
+    // tests after it (2026-12-06, a loaded Mac running other builds).
+  }, 20000)
 
   it('splits a first run over 768 KiB by size', async () => {
     for (let index = 0; index < 30; index++)
