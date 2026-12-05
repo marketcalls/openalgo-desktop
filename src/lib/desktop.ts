@@ -210,9 +210,9 @@ export function installDesktopShellHandlers(): () => void {
 /**
  * Pages inside the app layout that a signed-in trader can open before
  * logging in to a broker: Profile, Server Settings, which may be needed
- * to free a port first, and Connected devices, which lists the phones and
- * TVs signed in with a code: they belong to the OpenAlgo account rather
- * than to the day's broker session (web `PRE_BROKER_PATHS`, 2d9f2fc1a).
+ * to free a port first, and Connected devices, which lists the phones
+ * signed in with a code: they belong to the OpenAlgo account rather than to
+ * the day's broker session (web `PRE_BROKER_PATHS`, 2d9f2fc1a).
  * The broker pages themselves (Select Broker, Broker Configuration, the
  * broker login forms) sit outside the layout.
  */
