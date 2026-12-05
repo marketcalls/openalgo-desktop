@@ -680,3 +680,6 @@ async fn other_noren_members_never_ask_for_the_index_name() {
         assert_eq!(eod_names(&fake)[0], name, "{}", cfg.id);
     }
 }
+
+/// Web test/test_tradesmart_history_candles.py (openalgo#2568).
+mod history_candles;

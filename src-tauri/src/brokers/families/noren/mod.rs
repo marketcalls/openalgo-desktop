@@ -315,7 +315,8 @@ pub struct NorenConfig {
     /// web #2475: the master's `NIFTY INDEX` is not the `Nifty 50` the
     /// endpoint takes; `data::index_eod_name`).
     pub eod_index_lookup: bool,
-    /// Widen high/low to cover open/close and zero negative volume.
+    /// Widen high/low to cover open/close and zero negative volume (web
+    /// shoonya `_repair_candles`, #2154; tradesmart, #2568).
     pub history_repair: bool,
     /// Rebuild each day's last intraday bar (3m to 4h) from 1m bars: a
     /// TPSeries reply spanning several days folds the next day's first 1m
@@ -331,10 +332,11 @@ pub struct NorenConfig {
     /// day's range, and a chart refuses the whole history on one such
     /// candle; web #2196).
     pub eod_widen: bool,
-    /// Hardened candle parsing (flattrade, web #2198): a candle with a
-    /// price that is missing, null, empty, NaN or infinite is skipped
-    /// instead of charted as 0; intraday volume is floored at 0 (the
-    /// cumulative volume switches counters in the closing session).
+    /// Hardened candle parsing (flattrade, web #2198; tradesmart, web
+    /// #2568): a candle with a price that is missing, null, empty, NaN or
+    /// infinite is skipped instead of charted as 0; intraday volume is
+    /// floored at 0 (the cumulative volume switches counters in the closing
+    /// session).
     pub strict_candles: bool,
     /// TPSeries bars include the pre-open, which the history service
     /// folds into each session's opening price from the market calendar

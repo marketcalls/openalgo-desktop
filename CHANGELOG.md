@@ -30,6 +30,12 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   it drops as an order blocks margin and comes back when the margin is
   released. OpenAlgo showed the day's opening cash plus pay-in, which never
   moved with margin use (marketcalls/openalgo#2548, OpenAlgo web dfe685ecb).
+- TradeSmart charts load on `/trading` at every interval again. TradeSmart
+  sends some bars of the closing session with a negative volume, and a bar
+  can come without a price; the chart refused the whole history over one
+  such bar. A negative volume now reads 0, a bar without a price is left
+  out, and a bar's high and low always cover its open and close
+  (marketcalls/openalgo#2568, OpenAlgo web e3488c2a2).
 
 ## 1.0.10
 

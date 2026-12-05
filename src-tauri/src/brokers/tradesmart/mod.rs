@@ -8,7 +8,10 @@
 //! underlying from the trading symbol's stem, and stores every tick size
 //! as the files give it, in rupees. Intraday history leaves out the flat
 //! pre-open bar opening each session, and daily index history asks
-//! `/GetSecurityInfo` for the name `/EODChartData` takes.
+//! `/GetSecurityInfo` for the name `/EODChartData` takes. History is
+//! repaired as Shoonya's is (web #2568): a bar without a finite price is
+//! left out, a wick is widened to its open and close, and a negative
+//! volume (TPSeries' closing-session counter switch) reads 0.
 
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
@@ -79,11 +82,11 @@ pub static CONFIG: NorenConfig = NorenConfig {
     history_window_secs: None,
     eod_index_names: &[],
     eod_index_lookup: true,
-    history_repair: false,
+    history_repair: true,
     day_end_repair: false,
     drop_flat_open_bar: true,
     eod_widen: false,
-    strict_candles: false,
+    strict_candles: true,
     pre_open_from_calendar: false,
     today_bar_utc: true,
     quote_identity_retries: 0,
