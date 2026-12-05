@@ -683,3 +683,7 @@ async fn other_noren_members_never_ask_for_the_index_name() {
 
 /// Web test/test_tradesmart_history_candles.py (openalgo#2568).
 mod history_candles;
+
+/// Web test/test_tradesmart_history_candles.py, the cases of openalgo#2570
+/// that need the adapter.
+mod session_fit;

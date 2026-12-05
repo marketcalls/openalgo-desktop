@@ -36,6 +36,15 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   such bar. A negative volume now reads 0, a bar without a price is left
   out, and a bar's high and low always cover its open and close
   (marketcalls/openalgo#2568, OpenAlgo web e3488c2a2).
+- TradeSmart 2m, 45m, 3h and 4h charts load for NSE, BSE, BFO and CDS.
+  TradeSmart sends bars outside the session (pre-open minutes on Muhurat, a
+  BSE bar before the open, a CDS bar at 15:30, BFO minutes at 09:09 and
+  15:41), and the chart refused the whole history over one of them. Bars
+  before the open are left out and the day's first bar opens at their last
+  price, a bar running past the open moves to it, and a bar at or after the
+  close joins the session's last bar. Today's daily candle is left out until
+  TradeSmart's quote carries all its prices, instead of drawing a drop to
+  zero (marketcalls/openalgo#2570, OpenAlgo web acc859d1e).
 
 ## 1.0.10
 

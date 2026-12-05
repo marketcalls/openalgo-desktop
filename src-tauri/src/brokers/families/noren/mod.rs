@@ -340,12 +340,24 @@ pub struct NorenConfig {
     pub strict_candles: bool,
     /// TPSeries bars include the pre-open, which the history service
     /// folds into each session's opening price from the market calendar
-    /// (flattrade, web #2482; `Broker::history_pre_open_minutes`): a flat
-    /// 09:14 bar on a normal day, 14:05 to 14:19 on Muhurat 2026.
+    /// (flattrade, web #2482; tradesmart, web #2570;
+    /// `Broker::history_pre_open_minutes`): a flat 09:14 bar on a normal
+    /// day, 14:05 to 14:19 on Muhurat 2026.
     pub pre_open_from_calendar: bool,
+    /// TPSeries bars can start at or after the session close (a CDS bar at
+    /// 15:30, BFO minutes at 15:41), which the history service folds into
+    /// the day's last session bar from the market calendar (tradesmart, web
+    /// #2570; `Broker::history_folds_after_close`).
+    pub fold_after_close: bool,
     /// Today's synthetic daily bar at UTC midnight of the IST date (true)
     /// or at IST midnight (zebu).
     pub today_bar_utc: bool,
+    /// Today's synthetic daily bar only when the quote carries an open,
+    /// high, low and last price, all positive and finite (tradesmart, web
+    /// #2570): the quote reads an absent price as 0, which the chart drew
+    /// as a drop to zero. Off, the bar is built from whatever the quote
+    /// gives, as the other members' web code does.
+    pub today_bar_full_quote: bool,
     /// Re-ask a `GetQuotes` answered for another instrument (shoonya).
     pub quote_identity_retries: u8,
     pub multiquote_batch: usize,
@@ -836,6 +848,10 @@ impl Broker for NorenBroker {
 
     fn history_pre_open_minutes(&self, req: &HistoryRequest) -> Option<i64> {
         data::pre_open_minutes(self.cfg, &req.interval)
+    }
+
+    fn history_folds_after_close(&self, req: &HistoryRequest) -> bool {
+        data::folds_after_close(self.cfg, &req.interval)
     }
 
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {

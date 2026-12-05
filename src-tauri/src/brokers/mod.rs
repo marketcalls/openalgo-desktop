@@ -499,6 +499,16 @@ pub trait Broker: Send + Sync {
         false
     }
 
+    /// Whether this broker's intraday bars for `req` can start at or after
+    /// the session close and hold trades the calendar does not show
+    /// (TradeSmart's CDS bar at 15:30, BFO minutes at 15:41; web openalgo
+    /// #2570). The history service then folds them into the day's last
+    /// session bar against the market calendar, which an adapter cannot
+    /// read, or leaves them out on a day with no session bar. Default: no.
+    fn history_folds_after_close(&self, _req: &HistoryRequest) -> bool {
+        false
+    }
+
     /// Whether this broker's intraday bars for `req` sit on a clock grid
     /// the history service must move onto the exchange session's (Nuvama's
     /// 1h bars start 09:00 while NSE opens 09:15; web nuvama

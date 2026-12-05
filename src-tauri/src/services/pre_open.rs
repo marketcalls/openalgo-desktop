@@ -1,7 +1,8 @@
 //! Each session's history opening at the pre-open discovered price, for a
 //! broker whose intraday bars include the pre-open
 //! (`Broker::history_pre_open_minutes`; web flattrade
-//! `_open_at_discovered_price`, openalgo#2482).
+//! `_open_at_discovered_price`, openalgo#2482, and the same rule in web
+//! tradesmart `_fit_to_session`, openalgo#2570).
 //!
 //! Flattrade's TPSeries returns bars from before the session opens: a flat
 //! 09:14 bar on a normal day, and on Muhurat 2026 (session 14:20) 14:05 to
@@ -131,3 +132,8 @@ fn open_at(bars: &mut [Candle], discovered: &HashMap<NaiveDate, (i64, f64)>) {
 
 #[cfg(test)]
 mod tests;
+
+/// Web test/test_tradesmart_history_candles.py's session-fit cases
+/// (openalgo#2570).
+#[cfg(test)]
+mod session_fit_tests;

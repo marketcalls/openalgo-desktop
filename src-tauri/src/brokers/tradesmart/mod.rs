@@ -11,7 +11,10 @@
 //! `/GetSecurityInfo` for the name `/EODChartData` takes. History is
 //! repaired as Shoonya's is (web #2568): a bar without a finite price is
 //! left out, a wick is widened to its open and close, and a negative
-//! volume (TPSeries' closing-session counter switch) reads 0.
+//! volume (TPSeries' closing-session counter switch) reads 0. Intraday bars
+//! outside the calendar session are fitted into it by the history service
+//! (pre-open bars set the first open, bars at the close fold into the last
+//! session bar), and today's daily bar needs a full quote (web #2570).
 
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
@@ -87,8 +90,10 @@ pub static CONFIG: NorenConfig = NorenConfig {
     drop_flat_open_bar: true,
     eod_widen: false,
     strict_candles: true,
-    pre_open_from_calendar: false,
+    pre_open_from_calendar: true,
+    fold_after_close: true,
     today_bar_utc: true,
+    today_bar_full_quote: true,
     quote_identity_retries: 0,
     multiquote_batch: 10,
     multiquote_delay_ms: 0,

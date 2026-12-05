@@ -329,10 +329,51 @@ pub(crate) fn pre_open_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64>
     if !cfg.pre_open_from_calendar {
         return None;
     }
+    bar_minutes(cfg, interval)
+}
+
+/// Whether the history service folds `interval`'s bars at or after the
+/// session close into the day's last session bar
+/// (`NorenConfig::fold_after_close`): intraday bars only.
+pub(crate) fn folds_after_close(cfg: &NorenConfig, interval: &str) -> bool {
+    cfg.fold_after_close && bar_minutes(cfg, interval).is_some()
+}
+
+/// The member's `intrv` for `interval` in minutes; `None` for daily bars
+/// (`D`) and an interval it does not offer.
+fn bar_minutes(cfg: &NorenConfig, interval: &str) -> Option<i64> {
     cfg.timeframes
         .iter()
         .find(|(k, _)| *k == interval)
         .and_then(|(_, intrv)| intrv.parse().ok())
+}
+
+/// Today's daily bar at `ts` from a `GetQuotes` answer. `None` where the
+/// member needs a full quote (`NorenConfig::today_bar_full_quote`, web
+/// tradesmart `_today_candle`, #2570) and the open, high, low or last price
+/// is absent, not positive or not finite: an absent price reads as 0,
+/// which passes the repair and is charted as a drop to zero.
+pub(crate) fn today_candle(cfg: &NorenConfig, q: &Value, ts: i64) -> Option<Candle> {
+    let c = Candle {
+        timestamp: ts,
+        open: f(q, "o"),
+        high: f(q, "h"),
+        low: f(q, "l"),
+        close: f(q, "lp"),
+        volume: i(q, "v"),
+        oi: i(q, "oi"),
+    };
+    let priced = [c.open, c.high, c.low, c.close]
+        .iter()
+        .all(|p| p.is_finite() && *p > 0.0);
+    if cfg.today_bar_full_quote && !priced {
+        tracing::info!(
+            broker = cfg.id,
+            "Today's daily bar is left out: the quote has no full price"
+        );
+        return None;
+    }
+    Some(c)
 }
 
 /// Are open, high, low and close all real numbers (no NaN or infinity)?
@@ -420,15 +461,7 @@ pub async fn get_history(
         let max = candles.iter().map(|c| c.timestamp).max();
         if today_ts >= start_ts && today_ts <= end_ts && max.is_none_or(|m| m < today_ts) {
             match quote_response(b, &s, &exch, &row.token).await {
-                Ok(q) => candles.push(Candle {
-                    timestamp: today_ts,
-                    open: f(&q, "o"),
-                    high: f(&q, "h"),
-                    low: f(&q, "l"),
-                    close: f(&q, "lp"),
-                    volume: i(&q, "v"),
-                    oi: i(&q, "oi"),
-                }),
+                Ok(q) => candles.extend(today_candle(b.cfg, &q, today_ts)),
                 Err(e) => tracing::info!("Today's daily bar from quotes failed: {}", e.code()),
             }
         }
