@@ -1,3 +1,4 @@
+/** Web frontend/src/lib/jsonReply.test.ts (d65432608); the cases are the web's, unchanged. */
 import { describe, expect, it } from 'vitest'
 import { readJsonReply } from './jsonReply'
 
