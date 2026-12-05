@@ -268,6 +268,22 @@ mod tests {
         assert!(!is_spa_route("/sandbox/calculator/api/estimate"));
     }
 
+    /// The device sign-in pages are pages, as on the web (2d9f2fc1a,
+    /// `blueprints/react_app.py`, `strict_slashes=False`): the approval page
+    /// a device's link opens, Connected devices and Admin, Device sign-in.
+    /// Their session and settings APIs stay the server's.
+    #[test]
+    fn device_sign_in_pages_are_served() {
+        assert!(is_spa_route("/device"));
+        assert!(is_spa_route("/device/"));
+        assert!(is_spa_route("/devices"));
+        assert!(is_spa_route("/devices/"));
+        assert!(is_spa_route("/admin/device-sign-in"));
+        assert!(!is_spa_route("/devices/api/list"));
+        assert!(!is_spa_route("/devices/api/gid-1/sign-out"));
+        assert!(!is_spa_route("/admin/api/device-sign-in"));
+    }
+
     /// Every page the frontend router knows is served here, and nothing
     /// else (CLAUDE.md "Adding a page"; UI-08: `/settings/server` was a
     /// route only the router knew, so a reload of it answered 404).
