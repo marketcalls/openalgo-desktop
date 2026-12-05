@@ -26,6 +26,10 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   cancelled through OpenAlgo in the last 18 hours, as Zerodha reports them
   (`deleted`); they leave the list when you log out or the session ends
   (marketcalls/openalgo#2511, OpenAlgo web c60b2f21b).
+- Zerodha funds show Kite's available cash, the figure on Kite's Funds page:
+  it drops as an order blocks margin and comes back when the margin is
+  released. OpenAlgo showed the day's opening cash plus pay-in, which never
+  moved with margin use (marketcalls/openalgo#2548, OpenAlgo web dfe685ecb).
 
 ## 1.0.10
 

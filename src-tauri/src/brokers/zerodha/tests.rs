@@ -51,6 +51,9 @@ mod order_fills;
 /// Web test/test_zerodha_gtt_book.py (openalgo#2511).
 mod gtt_book;
 
+/// Web test/test_zerodha_funds_live_balance.py (openalgo#2548).
+mod funds_live_balance;
+
 /// Web test/test_zerodha_index_packets.py (openalgo#2347).
 mod index_packets;
 
@@ -279,7 +282,8 @@ fn holdings_tolerate_nulls_and_force_cnc() {
 fn funds_derive_cash_and_m2m_like_web() {
     let m: KiteMargins = data(fixture!("margins.json"));
     let f = funds_from_margins(&m);
-    assert!((f.available_cash - 341_093.3).abs() < 1e-6);
+    // Both segments' live balance (web #2548): 99725.05 + 100661.7.
+    assert!((f.available_cash - 200_386.75).abs() < 1e-6);
     assert_eq!(f.collateral, 5000.0);
     assert_eq!(f.utilised_debits, 145_706.55);
     let raw: KitePositions = data(fixture!("positions.json"));

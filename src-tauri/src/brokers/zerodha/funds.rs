@@ -24,6 +24,10 @@ pub struct KiteAvailable {
     pub opening_balance: f64,
     #[serde(deserialize_with = "f64_lenient")]
     pub intraday_payin: f64,
+    /// "Current available balance" in Kite's docs, "Available cash" on its
+    /// Funds page.
+    #[serde(deserialize_with = "f64_lenient")]
+    pub live_balance: f64,
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -56,16 +60,20 @@ pub struct KiteMargins {
 }
 
 /// Funds from `/user/margins` (web `get_margin_data`): debits and
-/// collateral summed over both segments; available cash derived from the
-/// always-reliable `net + debits - collateral` (Kite's `available.cash` has
-/// been seen reporting 0 for funded accounts, web issue #1582).
+/// collateral summed over both segments. Available cash is the cash free
+/// right now, `available.live_balance` summed over both segments, which
+/// drops as margin is blocked from cash and comes back when it is released
+/// (web #2137, #2548). It was `net + debits - collateral` (#1582), which,
+/// with Kite's `net = cash + collateral - debits`, is always
+/// `available.cash`, the start-of-day balance plus the day's pay-in: 594.90
+/// against Kite's 583.50 with 11.40 blocked. `live_balance` is a different
+/// field from `available.cash`, which #1582 saw reading 0.
 pub fn funds_from_margins(m: &KiteMargins) -> Funds {
     let debits = m.commodity.utilised.debits + m.equity.utilised.debits;
     let collateral = m.commodity.available.collateral + m.equity.available.collateral;
     let net = m.commodity.net + m.equity.net;
-    let available = net + debits - collateral;
     Funds {
-        available_cash: available,
+        available_cash: m.commodity.available.live_balance + m.equity.available.live_balance,
         used_margin: debits,
         total_margin: net,
         opening_balance: m.equity.available.opening_balance + m.commodity.available.opening_balance,
@@ -120,11 +128,7 @@ pub async fn get_funds(b: &ZerodhaBroker, auth: &AuthToken) -> Result<Funds> {
             Category::Other,
         )
         .await?;
-    // BR-03: margins without the equity segment are not a zero balance.
-    let unread = || book_read::unreadable("zerodha", book_read::Book::Funds);
-    book_read::object(data.get("equity"), "zerodha", book_read::Book::Funds)?;
-    let margins: KiteMargins = serde_json::from_value(data).map_err(|_| unread())?;
-    let mut funds = funds_from_margins(&margins);
+    let mut funds = funds_from_margins(&readable_margins(data)?);
     // P&L is best effort, as on the web: a failure here leaves it at zero.
     match pnl(b, auth).await {
         Ok((r, u)) => {
@@ -134,6 +138,18 @@ pub async fn get_funds(b: &ZerodhaBroker, auth: &AuthToken) -> Result<Funds> {
         Err(e) => tracing::warn!("Zerodha position P&L for funds failed: {}", e.code()),
     }
     Ok(funds)
+}
+
+/// The margins of a success reply. BR-03: margins without the equity
+/// segment, or without its live balance (the cash figure, web #2548), are
+/// not a zero balance.
+pub(crate) fn readable_margins(data: Value) -> Result<KiteMargins> {
+    let unread = || book_read::unreadable("zerodha", book_read::Book::Funds);
+    book_read::object(data.get("equity"), "zerodha", book_read::Book::Funds)?;
+    if data["equity"]["available"]["live_balance"].is_null() {
+        return Err(unread());
+    }
+    serde_json::from_value(data).map_err(|_| unread())
 }
 
 async fn pnl(b: &ZerodhaBroker, auth: &AuthToken) -> Result<(f64, f64)> {
