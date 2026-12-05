@@ -234,7 +234,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## Notes
 
-- Live GTT works with Zerodha, Upstox, Angel One, Fyers, Dhan, Pocketful and Rupeezy, as on the web. With any other broker, live GTT answers 501; analyzer mode works with every broker.
+- Live GTT works with Zerodha, Upstox, Angel One, Fyers, Dhan, IndMoney, Pocketful and Rupeezy, as on the web. With any other broker, live GTT answers 501; analyzer mode works with every broker.
 - You do not send the last price: OpenAlgo reads it from your broker where the broker's GTT needs it.
 - Some brokers take only LIMIT orders in a GTT. There a MARKET request is sent as a LIMIT with a price protection band around the last price (SINGLE) or each trigger (OCO), so MARKET works the same everywhere.
 - A GTT's order, once placed, is an ordinary order: it appears in the [order book](../account-services/orderbook.md). A trigger that fires does not mean its order fills, above all when a MARKET request was sent as a protected LIMIT.
@@ -250,6 +250,17 @@ Angel One has no OCO rule. OpenAlgo places an OCO as two independent rules, the 
 - If the second rule cannot be created, OpenAlgo cancels the first, so no half OCO is left. After any error, check the [GTT order book](./gttorderbook.md): a connection that drops during that cancel can still leave the first rule active.
 - A modify or a cancel changes the two rules one after the other. If it fails after the first, the error names the leg that failed (modify) or the rule already cancelled (cancel); check both rules in the GTT order book before trying again.
 - The GTT order book shows the two rules as two SINGLE rows, because Angel One does not keep them as a pair.
+
+### IndMoney: single rules on NSE, NFO and MCX
+
+IndMoney has no GTT of its own: OpenAlgo places a SINGLE GTT as a standalone trigger smart order, which gets a `GTT-` id and stays active until it fires, is cancelled or its contract expires.
+
+- `trigger_type=OCO` is refused before anything is sent: IndMoney creates a stop-loss and target pair only together with an entry order. Such pairs, and their one-sided legs, are listed in the [GTT order book](./gttorderbook.md) and can be modified and cancelled like any GTT.
+- Only NSE, NFO and MCX are accepted; any other exchange is refused before anything is sent.
+- A `MARKET` request goes out with the protective limit off its trigger price that an SL-M order gets, since IndMoney has no market order on a trigger.
+- The `strategy` you send is carried onto the GTT (its first 100 characters).
+- A modify reads today's order book first: a GTT it does not list answers 404. A stop-loss and target pair needs all four prices (`triggerprice_sl`, `stoploss`, `triggerprice_tg`, `target`); one leg of a pair needs its trigger and limit price.
+- A create, modify or cancel that gets no clear answer is never sent again: the answer is 502 and says to check the [GTT order book](./gttorderbook.md) before trying again. The book is read from today's order book, so with `"status": "all"` it shows the GTTs that fired, were cancelled, lapsed or were rejected today.
 
 ### Pocketful: single rules only
 

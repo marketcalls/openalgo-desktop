@@ -171,6 +171,7 @@ Any other field is refused as `Unknown field.`
 | created_at | string | When the GTT was created, as the broker gives it; in analyzer mode an IST date-time with microseconds (`2026-10-03T09:44:03.824776`) |
 | updated_at | string | When it last changed; empty where the broker does not say |
 | expires_at | string | When it lapses; empty where the broker does not say. In analyzer mode one year after placement unless `expires_at` was sent |
+| parent_order_id | string | IndMoney only: the entry order a stop-loss or target leg belongs to; empty for a standalone GTT |
 | strategy | string | Analyzer mode only: the strategy sent with the GTT |
 | margin_blocked | number | Analyzer mode only: the margin the GTT holds while active; `0` once it fired, was cancelled or lapsed |
 
@@ -215,7 +216,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## Notes
 
 - Active only by default: without `status`, or with `"status": "active"`, no fired, cancelled, lapsed or rejected GTT appears.
-- With `"status": "all"`, the sandbox, Zerodha, Pocketful and Rupeezy return the history. Upstox, Angel One, Fyers and Dhan return active GTTs only, as on the web.
+- With `"status": "all"`, the sandbox, Zerodha, Pocketful and Rupeezy return the history, and IndMoney today's (its GTT book is read from today's order book). Upstox, Angel One, Fyers and Dhan return active GTTs only, as on the web.
 - Pocketful gives no last price, so its rows carry `last_price` 0; an account with no rules at all is an empty book, not an error.
 - A fired GTT's order is an ordinary order: it appears in the [order book](../account-services/orderbook.md) in both modes.
 - On Angel One an OCO is two independent rules: the book shows two SINGLE rows, not one OCO, and one firing does not cancel the other. See [Angel One](./placegttorder.md#angel-one-an-oco-is-two-separate-rules).
