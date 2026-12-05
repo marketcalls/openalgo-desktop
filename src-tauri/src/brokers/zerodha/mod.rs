@@ -77,6 +77,8 @@ pub struct ZerodhaBroker {
     /// How long an order whose answer was lost is looked for in the order
     /// book by its tag ([`orders::RECOVERY_WINDOW`]).
     recovery_window: std::time::Duration,
+    /// GTTs cancelled through OpenAlgo, for the history book (web #2511).
+    cancelled_gtts: gtt::CancelledGtts,
 }
 
 impl ZerodhaBroker {
@@ -95,6 +97,7 @@ impl ZerodhaBroker {
             history_pacer: Pacer::per_second(3.0),
             other_pacer: Pacer::per_second(10.0),
             recovery_window: orders::RECOVERY_WINDOW,
+            cancelled_gtts: gtt::CancelledGtts::default(),
         }
     }
 
@@ -263,6 +266,12 @@ impl Broker for ZerodhaBroker {
 
     async fn authenticate(&self, credentials: BrokerCredentials) -> Result<AuthResponse> {
         auth::authenticate(self, credentials).await
+    }
+
+    /// The cancelled GTTs are the trader's own: forgotten when the session
+    /// ends (`gtt::CancelledGtts`).
+    async fn on_logout(&self) {
+        self.cancelled_gtts.clear();
     }
 
     async fn place_order(&self, auth: &AuthToken, order: &ResolvedOrder) -> Result<OrderResponse> {

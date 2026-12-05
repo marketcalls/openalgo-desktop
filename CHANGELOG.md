@@ -18,6 +18,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   are in units, as everywhere else in OpenAlgo; a row Zerodha sends without
   a usable count leaves the field out rather than showing 0
   (marketcalls/openalgo#2506, OpenAlgo web c97b60188).
+- Zerodha's GTT book ties a GTT to what it did. Each leg of a GTT that fired
+  carries `triggered_order_id`, the order Zerodha placed for it, so you can
+  follow its fill; a leg whose order Zerodha could not place carries
+  Zerodha's `rejection_reason` instead, and the position it protected is no
+  longer protected. With `"status": "all"`, the book also lists the GTTs you
+  cancelled through OpenAlgo in the last 18 hours, as Zerodha reports them
+  (`deleted`); they leave the list when you log out or the session ends
+  (marketcalls/openalgo#2511, OpenAlgo web c60b2f21b).
 
 ## 1.0.10
 

@@ -897,6 +897,23 @@ pub struct GttLeg {
     pub price: f64,
     pub pricetype: String,
     pub product: String,
+    /// The order this leg placed when the GTT fired, on brokers that report
+    /// it (Zerodha, web #2511); `None` for the others, whose web legs have
+    /// no `triggered_order_id` key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_order: Option<GttChildOrder>,
+}
+
+/// What a broker reports of the order a GTT leg placed when it fired.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct GttChildOrder {
+    /// The order to follow; `None` (`null` in the book) until the leg
+    /// fires, and when the broker could not place the order.
+    pub triggered_order_id: Option<String>,
+    /// The broker's reason, only on a leg that fired but whose order the
+    /// broker could not place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejection_reason: Option<String>,
 }
 
 /// GTT book row (web `map_gtt_book`).

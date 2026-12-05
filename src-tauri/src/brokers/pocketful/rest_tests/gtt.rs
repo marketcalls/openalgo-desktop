@@ -791,6 +791,7 @@ async fn the_book_maps_the_documented_rule() {
                 price: 3611.5,
                 pricetype: "LIMIT".into(),
                 product: "CNC".into(),
+                child_order: None,
             }],
             created_at: "2021-10-17 18:14:01".into(),
             updated_at: "2021-10-17 18:18:12".into(),

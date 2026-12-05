@@ -183,7 +183,8 @@ Any other field is refused as `Unknown field.`
 | price | number | The leg's limit price (`0` for a MARKET leg) |
 | pricetype | string | `LIMIT` or `MARKET` |
 | product | string | `CNC` or `NRML` |
-| triggered_order_id | string or null | Analyzer mode only: the sandbox order this leg placed when it fired; `null` until then. Brokers do not give this link, so live entries have no such field |
+| triggered_order_id | string or null | The order this leg placed when it fired; `null` until then. In analyzer mode the sandbox order, and on Zerodha the order Zerodha placed. Other brokers do not give this link, so their live entries have no such field |
+| rejection_reason | string | Zerodha only, and only on a leg that fired but whose order Zerodha could not place: Zerodha's reason. The GTT itself still shows `triggered`, and the position it protected is no longer protected |
 
 ## Analyzer Mode
 
@@ -216,8 +217,9 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 - Active only by default: without `status`, or with `"status": "active"`, no fired, cancelled, lapsed or rejected GTT appears.
 - With `"status": "all"`, the sandbox, Zerodha, Pocketful and Rupeezy return the history. Upstox, Angel One, Fyers and Dhan return active GTTs only, as on the web.
+- Zerodha keeps a cancelled GTT (status `deleted`) but leaves it out of its GTT list. With `"status": "all"` the GTTs cancelled through OpenAlgo in the last 18 hours are added, read back from Zerodha once, with Zerodha's status `deleted`. A GTT cancelled in Kite itself does not appear; one cancelled before OpenAlgo restarted appears again when its cancel is repeated (Zerodha refuses the repeat, and the refusal is returned unchanged).
 - Pocketful gives no last price, so its rows carry `last_price` 0; an account with no rules at all is an empty book, not an error.
-- A fired GTT's order is an ordinary order: it appears in the [order book](../account-services/orderbook.md) in both modes.
+- A fired GTT's order is an ordinary order: it appears in the [order book](../account-services/orderbook.md) in both modes. A leg's `triggered_order_id` (analyzer mode and Zerodha) names it.
 - On Angel One an OCO is two independent rules: the book shows two SINGLE rows, not one OCO, and one firing does not cancel the other. See [Angel One](./placegttorder.md#angel-one-an-oco-is-two-separate-rules).
 - A broker keeps its own history for a limited time, so `"status": "all"` can show less than a GTT's whole life.
 - `last_price`, `created_at`, `updated_at` and `expires_at` depend on what the broker gives; they may be `0` or empty.
@@ -225,6 +227,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## In the desktop
 
+- In the desktop, the Zerodha GTTs cancelled through OpenAlgo also leave the history when you log out, log in to another broker or the session ends at 03:00 IST; the web keeps them for 18 hours until it restarts. Cancel such a GTT again to list it once more.
 - In the desktop, a Pocketful GTT book that Pocketful refuses, or that cannot be reached or read, answers 400 with the reason; the web answers with Pocketful's own status (for example 401), and 502 when Pocketful cannot be reached or read.
 - In the desktop, a Pocketful GTT book whose `data` is missing, or is neither a list nor a rule, answers 400 `Pocketful sent the GTT list in a form OpenAlgo could not read. Try again in a moment.`, never an empty book; the web reads it as no GTTs.
 - In the desktop, a session Pocketful refuses answers 400 `Pocketful did not accept your session for the GTT list. Log in to Pocketful again from OpenAlgo, then try again.`; the web answers 401 `Pocketful refused to list the GTT: Request Unauthorised`.

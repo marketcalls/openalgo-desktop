@@ -429,6 +429,7 @@ pub fn map_gtt_book(data: &Value, b: &UpstoxBroker) -> Vec<GttOrder> {
                     price: f(r, "trigger_price"),
                     pricetype: "LIMIT".into(),
                     product: product.clone(),
+                    child_order: None,
                 })
                 .collect(),
             created_at: iso_timestamp(g.get("created_at").unwrap_or(&Value::Null)),

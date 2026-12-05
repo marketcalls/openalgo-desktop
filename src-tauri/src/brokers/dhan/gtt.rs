@@ -178,6 +178,7 @@ pub fn map_gtt_book(rows: &[Value], symbols: &SymbolResolver) -> Vec<GttOrder> {
                             product: reverse_product(&sv(l, "productType"))
                                 .unwrap_or("CNC")
                                 .into(),
+                            child_order: None,
                         }
                     })
                     .collect(),

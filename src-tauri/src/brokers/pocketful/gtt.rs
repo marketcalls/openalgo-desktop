@@ -612,6 +612,7 @@ fn book_row(rule: &Value, status: String, symbols: &SymbolResolver) -> GttOrder 
             price: num(order, "price"),
             pricetype: text(order, "order_type").to_uppercase(),
             product: text_any(order, &["prod_type", "product"]),
+            child_order: None,
         }],
         created_at: text(rule, "created_at"),
         updated_at: match text(order, "updated_at") {

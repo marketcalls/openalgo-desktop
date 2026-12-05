@@ -48,6 +48,9 @@ fn broker() -> ZerodhaBroker {
 /// Web test/test_zerodha_order_status_mapping.py (openalgo#2506).
 mod order_fills;
 
+/// Web test/test_zerodha_gtt_book.py (openalgo#2511).
+mod gtt_book;
+
 /// Web test/test_zerodha_index_packets.py (openalgo#2347).
 mod index_packets;
 

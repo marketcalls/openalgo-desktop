@@ -292,6 +292,7 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
                 price: float(o, price),
                 pricetype: "LIMIT".into(),
                 product: product.clone(),
+                child_order: None,
             };
             let oco = int(o, "gtt_oco_ind") == 2;
             let mut legs = vec![mk("price_limit", "qty")];
