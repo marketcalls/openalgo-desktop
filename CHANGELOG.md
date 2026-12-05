@@ -3,6 +3,16 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Brokers
+
+- Kotak funds show the cash you can trade with as available cash: a deposit
+  made today counts at once, and the figure drops when an order blocks margin
+  and comes back when it is released, as the Kotak app's Available does.
+  Pledged-share margin stays under collateral (marketcalls/openalgo#2557,
+  OpenAlgo web 81ca004a3).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

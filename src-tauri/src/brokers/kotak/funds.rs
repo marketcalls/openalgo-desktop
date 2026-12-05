@@ -2,9 +2,9 @@
 //! `mapping/margin_data.py`).
 //!
 //! Funds: `POST {base}/quick/user/limits` with the literal
-//! `{"seg":"ALL","exch":"ALL","prod":"ALL"}`. `CollateralValue` is the cash
-//! balance (misnamed by Kotak, verified live by the web); `Collateral` is
-//! the pledged-shares margin.
+//! `{"seg":"ALL","exch":"ALL","prod":"ALL"}`. `Net` is the Kotak app's
+//! "Available"; `Collateral` is the pledged-shares margin, so
+//! `availablecash` is `Net - Collateral` (web #2557).
 //!
 //! Margin: `POST {base}/quick/user/check-margin`, one order per request;
 //! several legs are requested one by one and each order's own margin
@@ -23,14 +23,27 @@ pub const LIMITS_BODY: &str =
     "jData=%7B%22seg%22%3A%22ALL%22%2C%22exch%22%3A%22ALL%22%2C%22prod%22%3A%22ALL%22%7D";
 
 /// web `get_margin_data` mapping.
+///
+/// `availablecash` is the cash free for new orders: it drops when an order
+/// blocks margin and comes back when the margin is released (web
+/// docs/api/account-services/funds.md, QA FN-03), and it is cash only, the
+/// pledged-share margin staying in `collateral` (web #1582, #1955). Kotak's
+/// `Net`, the app's "Available", is
+/// `CollateralValue + RmsPayInAmt - RmsPayOutAmt + Collateral - MarginUsed`
+/// on every reply the web measured (`CollateralValue` is the cash balance
+/// despite its name; the pay-in and pay-out are the day's deposits and
+/// withdrawals until they settle), so `Net - Collateral` is the cash after
+/// the margin in use with the day's deposits counted. `CollateralValue`
+/// alone left a same-day deposit out and never moved with margin (web
+/// #2224, #2424, #2557).
 pub fn funds_from_limits(v: &Value) -> Funds {
-    let cash = n(v, "CollateralValue");
     let collateral = n(v, "Collateral");
     let used = n(v, "MarginUsed");
+    let net = n(v, "Net");
     Funds {
-        available_cash: cash,
+        available_cash: net - collateral,
         used_margin: used,
-        total_margin: n(v, "Net"),
+        total_margin: net,
         opening_balance: 0.0,
         payin: n(v, "RmsPayInAmt"),
         payout: n(v, "RmsPayOutAmt"),
@@ -66,15 +79,20 @@ pub async fn get_funds(b: &KotakBroker, auth: &AuthToken) -> Result<Funds> {
             "Kotak did not return your funds. Try again shortly.",
         ));
     }
-    // BR-03: an Ok without the cash figure is not a zero balance.
-    if v.get("CollateralValue").is_none_or(Value::is_null) {
+    readable_limits(&v)
+}
+
+/// The funds of an `Ok` limits reply. BR-03: an `Ok` without `Net`, the
+/// figure the cash is read from, is not a zero balance.
+pub(crate) fn readable_limits(v: &Value) -> Result<Funds> {
+    if v.get("Net").is_none_or(Value::is_null) {
         tracing::warn!("Kotak answered the limits without its figures");
         return Err(crate::brokers::common::book_read::unreadable(
             "kotak",
             crate::brokers::common::book_read::Book::Funds,
         ));
     }
-    Ok(funds_from_limits(&v))
+    Ok(funds_from_limits(v))
 }
 
 /// One leg's check-margin jData (web `transform_margin_position`); `None`
