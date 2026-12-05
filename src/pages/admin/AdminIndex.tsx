@@ -115,10 +115,11 @@ export default function AdminIndex() {
     },
     {
       title: 'Device sign-in',
-      description: 'Turn sign-in with a code on or off for the mobile and TV apps, and trading',
+      // Desktop: the mobile app only, the one client Desktop signs in (docs/mobile.md).
+      description: 'Turn sign-in with a code on or off for the mobile app, and trading',
       icon: MonitorSmartphone,
       href: '/admin/device-sign-in',
-      countLabel: 'mobile and TV',
+      countLabel: 'mobile app',
       color: 'bg-sky-500',
     },
   ]

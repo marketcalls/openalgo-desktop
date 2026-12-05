@@ -268,6 +268,13 @@ describe('Admin, Device sign-in on the desktop', () => {
     expect(document.body.textContent).not.toMatch(/\bTV\b/)
   })
 
+  it('names the mobile app only on its Admin card', () => {
+    expect(adminIndexSource).toContain(
+      "description: 'Turn sign-in with a code on or off for the mobile app, and trading'"
+    )
+    expect(adminIndexSource).not.toMatch(/\bTV\b/)
+  })
+
   it('saves only the switch that changed', async () => {
     api.getDeviceSignIn.mockResolvedValue(desktopAnswer())
     api.updateDeviceSignIn.mockResolvedValue({
