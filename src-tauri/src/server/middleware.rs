@@ -100,6 +100,15 @@ pub fn limiter_key(ip: IpAddr, scope: &str, credential: &str) -> IpAddr {
     if ip != PROXIED_CALLER {
         return ip;
     }
+    window_key(scope, credential)
+}
+
+/// A request window of its own for one signed-in identity (a browser
+/// session), whatever address it calls from: the keyed digest
+/// [`limiter_key`] gives a credential behind a tunnel. Only for identities
+/// a guard has already checked, so no caller mints windows at will, and no
+/// caller can spend another's.
+pub(crate) fn window_key(scope: &str, credential: &str) -> IpAddr {
     use hmac::{Hmac, Mac};
     let Ok(mut mac) = <Hmac<sha2::Sha256> as Mac>::new_from_slice(limiter_secret()) else {
         return PROXIED_CALLER;
