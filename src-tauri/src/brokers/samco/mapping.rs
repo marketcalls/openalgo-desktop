@@ -318,6 +318,7 @@ pub fn order_book(v: &Value, symbols: &SymbolResolver) -> Vec<Order> {
             let reason = clean_text(o.get("rejectionReason"));
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: text(o.get("orderNumber")),
                 exchange_order_id: None,
                 symbol,

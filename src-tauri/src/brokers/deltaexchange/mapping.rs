@@ -297,6 +297,7 @@ pub fn map_order(o: &DeltaOrder, symbols: &SymbolResolver) -> Order {
     };
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: o.composite_id(),
         exchange_order_id: None,
         symbol: oa_symbol_by_token(symbols, &o.product_id, &o.product_symbol),

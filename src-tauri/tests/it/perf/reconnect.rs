@@ -57,6 +57,7 @@ fn exit_row(order_id: &str, symbol: &str, filled: bool, at: &str) -> Order {
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

@@ -489,6 +489,7 @@ impl Broker for MockBroker {
                 exchange_timestamp: None,
                 rejection_reason: None,
                 order_tag: None,
+                reported_filled_quantity: None,
             };
             {
                 let mut book = self.order_book.lock();

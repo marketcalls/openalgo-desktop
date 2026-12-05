@@ -394,6 +394,7 @@ fn books_carry_the_order_tag() {
     assert_eq!(order_row(&untagged[0])["order_tag"], "");
     let other = crate::brokers::types::Order {
         order_tag: None,
+        reported_filled_quantity: None,
         ..o[0].clone()
     };
     assert!(order_row(&other).get("order_tag").is_none());

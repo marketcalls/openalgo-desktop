@@ -12,6 +12,12 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   and comes back when it is released, as the Kotak app's Available does.
   Pledged-share margin stays under collateral (marketcalls/openalgo#2557,
   OpenAlgo web 81ca004a3).
+- Zerodha order book and order status rows carry `filled_quantity`, the
+  quantity Zerodha confirms as filled, so a cancelled order that filled in
+  part shows how much filled without reading your positions. MCX quantities
+  are in units, as everywhere else in OpenAlgo; a row Zerodha sends without
+  a usable count leaves the field out rather than showing 0
+  (marketcalls/openalgo#2506, OpenAlgo web c97b60188).
 
 ## 1.0.10
 

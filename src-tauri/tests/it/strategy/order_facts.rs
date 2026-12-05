@@ -32,6 +32,7 @@ fn broker_order(id: &str, action: &str, qty: i32, status: &str, price: f64) -> O
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

@@ -121,6 +121,7 @@ pub fn map_order(o: &Value, symbols: &SymbolResolver) -> Order {
     let trig = f(o, "triggerPrice");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: text(o, "orderNumber"),
         exchange_order_id: None,
         symbol: oa_symbol(symbols, &exch, &text(o, "token"), &text(o, "tradingSymbol")),

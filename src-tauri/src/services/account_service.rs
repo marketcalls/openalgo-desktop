@@ -57,6 +57,11 @@ pub fn order_row(o: &Order) -> Value {
         "timestamp": o.order_timestamp,
     });
     with_order_tag(&mut row, o.order_tag.as_deref());
+    // The fill the broker confirmed, where its web book rows carry one
+    // (Zerodha, web #2506); other rows have no such key.
+    if let Some(filled) = o.reported_filled_quantity {
+        row["filled_quantity"] = json!(filled);
+    }
     row
 }
 
@@ -530,6 +535,7 @@ mod tests {
     fn order(side: &str, status: &str, pricetype: &str) -> Order {
         Order {
             order_tag: None,
+            reported_filled_quantity: None,
             order_id: "1".into(),
             exchange_order_id: None,
             symbol: "SBIN".into(),

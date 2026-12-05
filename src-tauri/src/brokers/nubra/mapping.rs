@@ -552,6 +552,7 @@ pub fn order_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Order> {
             let eoid = exchange_order_id(&o);
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: s(&o, "intentOrderId"),
                 exchange_order_id: (!eoid.is_empty()).then_some(eoid),
                 symbol,

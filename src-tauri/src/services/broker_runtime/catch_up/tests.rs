@@ -34,6 +34,7 @@ fn order(id: &str, status: &str, filled: i32) -> Order {
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

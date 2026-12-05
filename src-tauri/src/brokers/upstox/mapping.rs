@@ -406,6 +406,7 @@ pub fn map_orders(rows: Vec<UpstoxOrder>, symbols: &SymbolResolver) -> Vec<Order
             let status = normalize_status(&o.status);
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 symbol: oa_symbol(
                     symbols,
                     &o.instrument_token,

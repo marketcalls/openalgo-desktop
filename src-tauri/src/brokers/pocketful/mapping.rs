@@ -297,6 +297,7 @@ fn map_order(o: &Value, list: OrderList, symbols: &SymbolResolver) -> Order {
         order_timestamp: timestamp,
         exchange_timestamp: (!exchange_time.is_empty()).then_some(exchange_time),
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

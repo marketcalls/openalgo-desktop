@@ -398,6 +398,7 @@ pub fn orders(result: &Value, symbols: &SymbolResolver, hooks: &XtsHooks) -> Vec
             let reason = s(o, "CancelRejectReason");
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: order_id(o.get("AppOrderID")),
                 exchange_order_id: (!exchange_order_id.is_empty()).then_some(exchange_order_id),
                 symbol: oa_symbol(symbols, &exchange, &token, s(o, "TradingSymbol")),

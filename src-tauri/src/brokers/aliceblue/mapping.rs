@@ -228,6 +228,7 @@ pub fn order_from(r: &Value, symbols: &SymbolResolver) -> Order {
     let exch_id = s(r, "exchangeOrderId");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: s(r, "brokerOrderId"),
         exchange_order_id: (!exch_id.is_empty()).then_some(exch_id),
         symbol: oa_symbol(symbols, &exchange, &cand_refs, &s(r, "instrumentId")),

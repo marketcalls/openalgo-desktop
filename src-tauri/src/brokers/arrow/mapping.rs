@@ -301,6 +301,7 @@ pub fn map_orders(rows: Vec<ArrowOrder>, symbols: &SymbolResolver) -> Vec<Order>
             };
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: o.order_id().to_string(),
                 exchange_order_id: (!o.exchange_order_no.is_empty())
                     .then(|| o.exchange_order_no.clone()),

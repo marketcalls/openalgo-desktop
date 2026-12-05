@@ -577,6 +577,7 @@ async fn not_placed_is_refused_while_the_books_show_the_order() {
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }]));
     let (s, v) = a.post(path, confirm.clone()).await;
     assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);

@@ -155,6 +155,7 @@ pub fn order_row(row: &Value, symbols: &SymbolResolver) -> Order {
         rejection_reason: (status == "rejected" && !reason.is_empty()).then_some(reason),
         status,
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

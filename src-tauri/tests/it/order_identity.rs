@@ -54,6 +54,7 @@ fn order(id: &str, side: &str, quantity: i32, filled: i32, status: &str) -> Orde
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

@@ -168,6 +168,7 @@ pub(crate) fn map_orders(rows: &[VortexOrder], symbols: &SymbolResolver) -> Vec<
                 },
                 status,
                 order_tag: None,
+                reported_filled_quantity: None,
                 symbol: k.symbol,
                 exchange: k.exchange,
                 product: k.product,

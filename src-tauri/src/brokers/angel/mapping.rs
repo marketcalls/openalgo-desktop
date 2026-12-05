@@ -343,6 +343,7 @@ pub fn map_orders(rows: Vec<AngelOrder>, symbols: &SymbolResolver) -> Vec<Order>
             };
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 symbol: oa_symbol(symbols, &o.symboltoken, &o.tradingsymbol, &o.exchange),
                 order_type: oa_pricetype(&o.ordertype),
                 product: oa_product(&o.exchange, &o.producttype),

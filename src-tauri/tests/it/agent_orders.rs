@@ -668,6 +668,7 @@ fn working_order(h: &H, id: &str) {
             exchange_timestamp: None,
             rejection_reason: None,
             order_tag: None,
+            reported_filled_quantity: None,
         }]));
 }
 

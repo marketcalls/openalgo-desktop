@@ -561,6 +561,7 @@ pub fn map_order(o: &Value, symbols: &SymbolResolver) -> Order {
     let status = map_status(&status_raw);
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: s(o, "oms_order_id"),
         exchange_order_id: (!exch_oid.is_empty()).then_some(exch_oid),
         symbol: oa_symbol(symbols, &s(o, "trading_symbol"), &exchange),

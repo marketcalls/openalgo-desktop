@@ -392,6 +392,7 @@ pub fn map_orders(rows: &[Value], symbols: &SymbolResolver) -> Vec<Order> {
             let filled = n(o, "fldQty");
             Order {
                 order_tag: Some(s(o, "GuiOrdId")),
+                reported_filled_quantity: None,
                 order_id: s(o, "nOrdNo"),
                 exchange_order_id: Some(s(o, "exOrdId")).filter(|x| !x.is_empty()),
                 symbol: openalgo_symbol(symbols, o, &exchange),
