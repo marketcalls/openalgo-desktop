@@ -28,6 +28,7 @@ use crate::agent::reply::Refusal;
 use crate::server::envelope::{json_response, EarlyReply};
 use crate::server::middleware::{source_of, AuthedUser};
 use crate::server::ratelimit::{Admission, Bucket};
+use crate::server::silent_json::{BODY_NOT_AN_OBJECT, BODY_REQUIRED};
 use crate::state::AppState;
 use axum::{
     body::Bytes,
@@ -202,10 +203,8 @@ impl FromRequest<Arc<AppState>> for AgentBody {
             .map_err(|_| too_large())?;
         match serde_json::from_slice::<Value>(&bytes) {
             Ok(Value::Object(m)) => Ok(AgentBody(m)),
-            Ok(_) => Err(refused(Refusal::bad_request(
-                "The request body must be a JSON object",
-            ))),
-            Err(_) => Err(refused(Refusal::bad_request("A JSON body is required"))),
+            Ok(_) => Err(refused(Refusal::bad_request(BODY_NOT_AN_OBJECT))),
+            Err(_) => Err(refused(Refusal::bad_request(BODY_REQUIRED))),
         }
     }
 }

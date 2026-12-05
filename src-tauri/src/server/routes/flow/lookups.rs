@@ -6,10 +6,10 @@
 use super::super::{Access, RouteSpec};
 use crate::flow::lookups::{self as svc, StrikeQuery};
 use crate::server::envelope::json_response;
+use crate::server::silent_json::SilentJson;
 use crate::services::core::Reply;
 use crate::state::AppState;
 use axum::{
-    body::Bytes,
     extract::{Query, State},
     http::{Method, StatusCode},
     response::Response,
@@ -61,9 +61,8 @@ pub async fn index_symbols(State(ctx): Ctx) -> Response {
 
 /// The body read as the web's `get_json(silent=True)`: anything that is not
 /// JSON is no body.
-pub async fn symbol_lot_sizes(State(ctx): Ctx, body: Bytes) -> Response {
-    let parsed = serde_json::from_slice::<serde_json::Value>(&body).ok();
-    send(svc::symbol_lot_sizes(&ctx, parsed.as_ref()))
+pub async fn symbol_lot_sizes(State(ctx): Ctx, body: SilentJson) -> Response {
+    send(svc::symbol_lot_sizes(&ctx, body.value()))
 }
 
 pub async fn option_strikes(State(ctx): Ctx, Query(q): Query<HashMap<String, String>>) -> Response {

@@ -23,7 +23,10 @@ use crate::services::core::Reply;
 use crate::state::AppState;
 use axum::{
     body::Bytes,
-    extract::{DefaultBodyLimit, OriginalUri, Path, Query, State},
+    extract::{
+        rejection::BytesRejection, DefaultBodyLimit, FromRequest, OriginalUri, Path, Query,
+        Request, State,
+    },
     http::{Method, StatusCode},
     response::Response,
     routing::{delete, get, post, put, MethodRouter},
@@ -36,6 +39,20 @@ type Ctx = State<Arc<AppState>>;
 /// The largest workflow body read: well above a 500-node, 1,000-edge graph
 /// (the validator's caps; parity IE-08).
 pub const MAX_WORKFLOW_BYTES: usize = 8 * 1024 * 1024;
+
+/// A Flow route's body, read within the route's limit (`MAX_WORKFLOW_BYTES`
+/// where a workflow arrives, the app's limit elsewhere) and parsed here,
+/// before the handler sees it. Over the limit it is refused as a route
+/// that takes `Bytes` refuses it.
+impl<S: Send + Sync> FromRequest<S> for Body {
+    type Rejection = BytesRejection;
+
+    async fn from_request(req: Request, state: &S) -> Result<Self, Self::Rejection> {
+        Bytes::from_request(req, state)
+            .await
+            .map(|bytes| Body::parse(&bytes))
+    }
+}
 
 fn spec(
     path: &'static str,
@@ -97,8 +114,8 @@ pub async fn list(State(ctx): Ctx) -> Response {
     send(svc::list(&ctx).await)
 }
 
-pub async fn create(State(ctx): Ctx, body: Bytes) -> Response {
-    send(svc::create(&ctx, Body::parse(&body)).await)
+pub async fn create(State(ctx): Ctx, body: Body) -> Response {
+    send(svc::create(&ctx, body).await)
 }
 
 pub async fn one(State(ctx): Ctx, Path(id): Path<String>, uri: OriginalUri) -> Response {
@@ -112,10 +129,10 @@ pub async fn update(
     State(ctx): Ctx,
     Path(id): Path<String>,
     uri: OriginalUri,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     match int_id(&id) {
-        Some(id) => send(svc::update(&ctx, id, Body::parse(&body)).await),
+        Some(id) => send(svc::update(&ctx, id, body).await),
         None => not_found(uri.path()),
     }
 }
@@ -153,18 +170,18 @@ pub async fn export(State(ctx): Ctx, Path(id): Path<String>, uri: OriginalUri) -
     }
 }
 
-pub async fn import(State(ctx): Ctx, body: Bytes) -> Response {
-    send(transfer::import(&ctx, Body::parse(&body)).await)
+pub async fn import(State(ctx): Ctx, body: Body) -> Response {
+    send(transfer::import(&ctx, body).await)
 }
 
 pub async fn replace(
     State(ctx): Ctx,
     Path(id): Path<String>,
     uri: OriginalUri,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     match int_id(&id) {
-        Some(id) => send(transfer::replace(&ctx, id, Body::parse(&body)).await),
+        Some(id) => send(transfer::replace(&ctx, id, body).await),
         None => not_found(uri.path()),
     }
 }

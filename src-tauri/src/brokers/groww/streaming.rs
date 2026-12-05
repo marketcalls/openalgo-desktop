@@ -172,9 +172,12 @@ pub fn connect_frame(jwt: &str, nkey: Option<&str>, sig: Option<&str>) -> String
 /// with the key pair's public key and its signature over the server's
 /// nonce when there are both, unsigned otherwise.
 pub(super) fn signed_connect(jwt: &str, key: Option<&KeyPair>, info: &Value) -> String {
-    let nonce = info.get("nonce").and_then(Value::as_str).unwrap_or("");
-    let (nkey, sig) = match (key, nonce.is_empty()) {
-        (Some(k), false) => (Some(k.public_key()), Some(k.sign_nonce(nonce))),
+    let nonce = info
+        .get("nonce")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty());
+    let (nkey, sig) = match (key, nonce) {
+        (Some(k), Some(nonce)) => (Some(k.public_key()), Some(k.sign_nonce(nonce))),
         _ => (None, None),
     };
     connect_frame(jwt, nkey.as_deref(), sig.as_deref())

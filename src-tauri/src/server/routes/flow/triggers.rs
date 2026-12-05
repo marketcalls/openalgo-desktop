@@ -114,10 +114,10 @@ pub async fn webhook_auth_type(
     State(ctx): Ctx,
     Path(id): Path<String>,
     uri: OriginalUri,
-    body: Bytes,
+    body: Body,
 ) -> Response {
     match int_id(&id) {
-        Some(id) => send(webhooks::set_auth_type(&ctx, id, Body::parse(&body)).await),
+        Some(id) => send(webhooks::set_auth_type(&ctx, id, body).await),
         None => not_found(uri.path()),
     }
 }
