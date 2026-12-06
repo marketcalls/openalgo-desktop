@@ -617,3 +617,70 @@ async fn a_phone_refreshing_while_off_is_never_banned() {
     h.ctx().monitor.drain_now(h.ctx());
     assert!(h.ctx().monitor.is_banned(phone, h.ctx().now()));
 }
+
+/// Availability guarantees G2 and G4 for the app's own sign-out: strangers
+/// who spend the revoke window through the built-in tunnel (one identity)
+/// or the aggregate of this machine's own IPv6 network (link-local here)
+/// get a 429 on their next revoke, and a phone's real refresh token still
+/// signs it out from either (a known token is charged to its own window).
+#[tokio::test]
+async fn strangers_cannot_keep_a_phone_from_signing_itself_out() {
+    use crate::device_auth::service::devices::live_grant;
+    use crate::device_auth::Scope;
+    let h = H::new();
+    on(&h);
+    let revoke = |token: &str| {
+        machine(
+            &h,
+            "/oauth/device/revoke",
+            &[("token", token), ("client_id", MOBILE)],
+        )
+    };
+    let junk = |n: usize| format!("oadr_{}", "q".repeat(40 + n));
+    let ours = |mut r: Request<Body>| {
+        r.extensions_mut()
+            .insert(crate::server::source::ThroughBuiltInTunnel);
+        r
+    };
+    let rotated = |n: usize| format!("fe80::7:{:x}", n + 1);
+    let limit = crate::device_auth::limits::DeviceLimit::Revoke.limit().0;
+    let aggregate = limit * crate::server::ratelimit::AGGREGATE_FACTOR;
+    // How a source's n-th request is sent, and how many revokes spend it.
+    type Via<'a> = Box<dyn Fn(Request<Body>, usize) -> Request<Body> + 'a>;
+    let sources: [(&str, Via<'_>, usize); 2] = [
+        ("the built-in tunnel", Box::new(|r, _| ours(r)), limit),
+        (
+            "this machine's own network",
+            Box::new(|r, n| from_device(&h, r, &rotated(n))),
+            aggregate,
+        ),
+    ];
+    for (name, via, spend) in &sources {
+        let phone =
+            crate::device_auth::testing::signed_in_device(h.ctx(), &[Scope::ReadMarket]).unwrap();
+        for n in 0..*spend {
+            let (s, v) = h.json(via(revoke(&junk(n)), n)).await;
+            assert_eq!(
+                (s, v),
+                (StatusCode::OK, json!({})),
+                "{} stranger {}",
+                name,
+                n
+            );
+        }
+        let (s, _) = h.json(via(revoke(&junk(*spend)), *spend)).await;
+        assert_eq!(
+            s,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}: the next stranger",
+            name
+        );
+        let (s, v) = h.json(via(revoke(&phone.refresh_token), 9_999)).await;
+        assert_eq!((s, v), (StatusCode::OK, json!({})), "{}: the phone", name);
+        assert!(
+            live_grant(h.ctx(), &phone.device_id).unwrap().is_none(),
+            "{}: the phone is signed out",
+            name
+        );
+    }
+}

@@ -7,6 +7,7 @@
 //! (`TtlCache` generations), so no request after the commit sees the
 //! device signed in.
 
+use crate::device_auth::service::CredentialWindow;
 use crate::device_auth::{audit, codes, signing_key, store};
 use crate::error::Result;
 use crate::state::AppState;
@@ -131,12 +132,23 @@ pub enum Revoked {
     /// OpenAlgo is locked: the digest cannot be computed (404
     /// `server_not_ready`).
     Locked,
+    /// A known token whose own request window is spent: nothing changed
+    /// (429; the app tries again).
+    Busy,
 }
 
 /// The app's own sign-out with its refresh token (web
 /// `sign_out_by_refresh`): signs that device out, whether the token is the
-/// current one or already rotated. Never fails its caller. Blocking.
-pub fn sign_out_by_refresh(ctx: &AppState, refresh_token: &str, client_id: &str) -> Revoked {
+/// current one or already rotated. A known token is charged to its own
+/// request window (`admit`, kind `revoke`) only once it was found, so
+/// strangers sharing the caller's address can never spend it. Never fails
+/// its caller. Blocking.
+pub fn sign_out_by_refresh(
+    ctx: &AppState,
+    refresh_token: &str,
+    client_id: &str,
+    admit: &mut dyn FnMut(CredentialWindow<'_>) -> bool,
+) -> Revoked {
     if refresh_token.is_empty() || refresh_token.len() > codes::MAX_PRESENTED_LENGTH {
         return Revoked::Ignored;
     }
@@ -165,6 +177,14 @@ pub fn sign_out_by_refresh(ctx: &AppState, refresh_token: &str, client_id: &str)
             return Revoked::Ignored;
         }
     };
+    // Found: charged to this token's own window, nobody else's.
+    let window = CredentialWindow {
+        kind: "revoke",
+        digest: &digest,
+    };
+    if !admit(window) {
+        return Revoked::Busy;
+    }
     if let Some(g) = grant.filter(|g| g.client_id == client_id) {
         if let Err(e) = sign_out(ctx, &g.public_id, "device_signed_out") {
             tracing::error!(

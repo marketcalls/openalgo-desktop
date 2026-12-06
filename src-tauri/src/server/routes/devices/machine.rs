@@ -211,17 +211,30 @@ pub async fn code(State(ctx): Ctx, m: Machine, body: Body) -> Response {
     }
 }
 
-/// A credential this server does not know: counted on the caller's failure
-/// budget (unless already spent); in the full overflow window it is a 429.
-fn unknown_credential(ctx: &AppState, m: &Machine, refusal: DeviceFlowError) -> DeviceFlowError {
+/// Count a credential this server does not know on the caller's failure
+/// budget (unless already spent).
+fn count_unknown(ctx: &AppState, m: &Machine) {
     let ip = m.peer.source.ip();
     if !failures_exhausted(ctx, ip, Bucket::ApiKeyFail) {
         count_failure(ctx, ip, Bucket::ApiKeyFail);
     }
+}
+
+/// A credential this server does not know: counted; in the full overflow
+/// window it is a 429.
+fn unknown_credential(ctx: &AppState, m: &Machine, refusal: DeviceFlowError) -> DeviceFlowError {
+    count_unknown(ctx, m);
     if m.deferred {
         return too_many();
     }
     refusal
+}
+
+/// A known credential's own window, under its keyed digest: nobody else's
+/// traffic spends it (availability guarantee G2).
+fn credential_within(ctx: &AppState, w: CredentialWindow<'_>) -> bool {
+    let key = keyed_limiter_key(w.kind, w.digest);
+    within(ctx, key, &[DeviceLimit::for_credential(w.kind)], true)
 }
 
 /// The token endpoint's steps after the origin check (design 6.3). A known
@@ -237,10 +250,7 @@ fn grant(ctx: &AppState, m: &Machine, body: Body) -> Result<Value, DeviceFlowErr
         refresh_token: form.get("refresh_token"),
         scope: form.get("scope"),
     };
-    let mut admit = |w: CredentialWindow<'_>| {
-        let key = keyed_limiter_key(w.kind, w.digest);
-        within(ctx, key, &[DeviceLimit::for_credential(w.kind)], true)
-    };
+    let mut admit = |w: CredentialWindow<'_>| credential_within(ctx, w);
     match service::token(ctx, &req, &m.peer, &mut admit) {
         Ok(tokens) => Ok(serde_json::to_value(tokens).unwrap_or(Value::Null)),
         Err(e) if e.unknown_credential => Err(unknown_credential(ctx, m, e)),
@@ -263,31 +273,43 @@ pub async fn token(State(ctx): Ctx, m: Machine, body: Body) -> Response {
 
 /// The revoke endpoint's steps after the origin check (design 6.4): works
 /// while turned off, never refused for plain HTTP (the token has crossed
-/// already; refusing would leave it working), always `{}` for a form.
+/// already; refusing would leave it working), always `{}` for a form. A
+/// known token is charged to its own window only, after it was found, so
+/// strangers through the tunnel (one identity) cannot keep a phone from
+/// signing itself out; anything else is charged to the caller's address,
+/// and an unknown token to its failure budget too.
 fn revoke_token(ctx: &AppState, m: &Machine, body: Body) -> Result<(), DeviceFlowError> {
     if let Readiness::NotReady(why) = readiness(ctx) {
         return Err(DeviceFlowError::not_ready(why));
     }
-    if !within(ctx, m.peer.source.ip(), &[DeviceLimit::Revoke], false) {
-        return Err(too_many());
-    }
-    let form = DeviceForm::read(m, body)?;
+    // Anything but a known token: the caller's own window, and over the
+    // resource guard a 429 (G4).
+    let stranger = || {
+        if m.deferred || !within(ctx, m.peer.source.ip(), &[DeviceLimit::Revoke], false) {
+            return Err(too_many());
+        }
+        Ok(())
+    };
+    let form = match DeviceForm::read(m, body) {
+        Ok(form) => form,
+        Err(e) => return stranger().and(Err(e)),
+    };
     let Some(token) = form.get("token").filter(|t| !t.is_empty()) else {
-        return Ok(());
+        return stranger();
     };
     let client = form.get("client_id").unwrap_or("");
-    match service::sign_out::sign_out_by_refresh(ctx, token, client) {
+    let mut admit = |w: CredentialWindow<'_>| credential_within(ctx, w);
+    match service::sign_out::sign_out_by_refresh(ctx, token, client, &mut admit) {
         Revoked::Locked => Err(DeviceFlowError::not_ready(
             crate::device_auth::NotReady::Locked,
         )),
+        Revoked::Busy => Err(too_many()),
         Revoked::Unknown => {
-            let ip = m.peer.source.ip();
-            if !failures_exhausted(ctx, ip, Bucket::ApiKeyFail) {
-                count_failure(ctx, ip, Bucket::ApiKeyFail);
-            }
-            Ok(())
+            count_unknown(ctx, m);
+            stranger()
         }
-        Revoked::Known | Revoked::Ignored => Ok(()),
+        Revoked::Known => Ok(()),
+        Revoked::Ignored => stranger(),
     }
 }
 

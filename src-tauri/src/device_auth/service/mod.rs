@@ -159,11 +159,12 @@ pub struct TokenResponse {
 }
 
 /// A known credential's own request window: the handler charges it (20 a
-/// minute a device code, 10 a refresh token) only after the credential was
-/// found, so an invented one never gets a limiter entry.
+/// minute a device code, 10 a refresh token, 20 a token's revocation) only
+/// after the credential was found, so an invented one never gets a limiter
+/// entry.
 #[derive(Clone, Copy, Debug)]
 pub struct CredentialWindow<'a> {
-    /// `device_code` or `refresh`.
+    /// `device_code`, `refresh` or `revoke`.
     pub kind: &'static str,
     pub digest: &'a str,
 }

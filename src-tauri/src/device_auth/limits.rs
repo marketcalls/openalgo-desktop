@@ -5,9 +5,9 @@
 //! Every window here counts requests, never failures: unknown device codes
 //! and refresh tokens are counted on the caller's `ApiKeyFail` budget
 //! instead, and a known credential's own window (`DeviceCodePoll`,
-//! `Refresh`) is charged only after it was found, under a keyed digest
-//! (`middleware::keyed_limiter_key`), so a stranger can never spend a valid
-//! credential's window.
+//! `Refresh`, `Revoke`) is charged only after it was found, under a keyed
+//! digest (`middleware::keyed_limiter_key`), so a stranger can never spend
+//! a valid credential's window.
 
 use std::time::Duration;
 
@@ -28,7 +28,8 @@ pub enum DeviceLimit {
     DeviceCodePoll,
     /// One refresh token's refreshes, once the token is known.
     Refresh,
-    /// The app's own sign-outs, per address.
+    /// The app's own sign-outs: a known refresh token's, once it is found
+    /// (keyed by its digest); anything else per address.
     Revoke,
     /// The session API, per signed-in user.
     Catalogue,
@@ -67,10 +68,10 @@ impl DeviceLimit {
     /// The window a known credential's request is charged to (`kind` of
     /// `service::CredentialWindow`).
     pub fn for_credential(kind: &str) -> DeviceLimit {
-        if kind == "refresh" {
-            DeviceLimit::Refresh
-        } else {
-            DeviceLimit::DeviceCodePoll
+        match kind {
+            "refresh" => DeviceLimit::Refresh,
+            "revoke" => DeviceLimit::Revoke,
+            _ => DeviceLimit::DeviceCodePoll,
         }
     }
 }

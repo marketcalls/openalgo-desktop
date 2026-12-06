@@ -154,7 +154,7 @@ async fn sign_out_by_refresh_token() {
     let fx = Fx::new();
     let a = fx.device(&["read:market"]);
     assert_eq!(
-        sign_out_by_refresh(fx.ctx(), &a.refresh_token, "openalgo-tv"),
+        sign_out_by_refresh(fx.ctx(), &a.refresh_token, "openalgo-tv", &mut |_| true),
         Revoked::Known
     );
     assert!(
@@ -164,7 +164,7 @@ async fn sign_out_by_refresh_token() {
     // A rotated token still names its device.
     fx.refresh(&a.refresh_token, None).unwrap();
     assert_eq!(
-        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE),
+        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE, &mut |_| true),
         Revoked::Known
     );
     assert_eq!(
@@ -172,15 +172,49 @@ async fn sign_out_by_refresh_token() {
         Some("device_signed_out")
     );
     assert_eq!(
-        sign_out_by_refresh(fx.ctx(), "oadr_nothing", MOBILE),
+        sign_out_by_refresh(fx.ctx(), "oadr_nothing", MOBILE, &mut |_| true),
         Revoked::Unknown
     );
-    assert_eq!(sign_out_by_refresh(fx.ctx(), "", MOBILE), Revoked::Ignored);
+    assert_eq!(
+        sign_out_by_refresh(fx.ctx(), "", MOBILE, &mut |_| true),
+        Revoked::Ignored
+    );
     fx.ctx().security.lock();
     assert_eq!(
-        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE),
+        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE, &mut |_| true),
         Revoked::Locked
     );
+}
+
+/// A known token is charged to its own window, keyed by its digest, only
+/// once it was found: a spent window changes nothing, and an unknown token
+/// never touches a window (the route charges those to the caller).
+#[tokio::test]
+async fn a_revoke_is_charged_to_its_own_tokens_window() {
+    let fx = Fx::new();
+    let a = fx.device(&["read:market"]);
+    let mut asked = Vec::new();
+    let mut spent = |w: CredentialWindow<'_>| {
+        asked.push((w.kind.to_string(), w.digest.to_string()));
+        false
+    };
+    assert_eq!(
+        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE, &mut spent),
+        Revoked::Busy
+    );
+    let digest = codes::digest(fx.ctx(), &a.refresh_token).unwrap();
+    assert_eq!(asked, vec![("revoke".to_string(), digest)]);
+    assert!(fx.grant(&a.device_id).revoked_at.is_none());
+    let mut never = |_: CredentialWindow<'_>| -> bool { panic!("an unknown token has no window") };
+    assert_eq!(
+        sign_out_by_refresh(fx.ctx(), "oadr_nothing", MOBILE, &mut never),
+        Revoked::Unknown
+    );
+    assert_eq!(
+        sign_out_by_refresh(fx.ctx(), &a.refresh_token, MOBILE, &mut |_| true),
+        Revoked::Known
+    );
+    assert!(fx.grant(&a.device_id).revoked_at.is_some());
 }
 
 /// Web test/test_device_auth_password_signout.py::test_storing_a_new_password_signs_every_device_out
