@@ -233,9 +233,9 @@ export default function ConnectedDevices() {
             <MonitorSmartphone className="h-6 w-6" aria-hidden="true" />
             Connected devices
           </h1>
-          {/* Desktop: phones only; Desktop signs in the mobile app alone (docs/mobile.md). */}
           <p className="text-muted-foreground mt-1">
-            Phones signed in to this OpenAlgo with a code. Signing one out takes effect at once.
+            Phones and TVs signed in to this OpenAlgo with a code. Signing one out takes effect at
+            once.
           </p>
         </div>
         {catalogue.isSuccess && (

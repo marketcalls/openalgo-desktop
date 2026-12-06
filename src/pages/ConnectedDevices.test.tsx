@@ -515,13 +515,4 @@ describe('Connected devices on the desktop', () => {
       '/device'
     )
   })
-
-  it('says it lists phones, the one kind of device Desktop signs in', async () => {
-    serve()
-    renderPage()
-    const intro = await screen.findByText(/signed in to this OpenAlgo with a code/)
-    expect(intro.textContent).toBe(
-      'Phones signed in to this OpenAlgo with a code. Signing one out takes effect at once.'
-    )
-  })
 })

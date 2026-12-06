@@ -29,7 +29,7 @@ export function DeviceSignInDesktopNote() {
         <div className="space-y-2">
           {lanOff && (
             <p>
-              A phone on your network cannot reach OpenAlgo Desktop yet. Turn on{' '}
+              A phone or TV on your network cannot reach OpenAlgo Desktop yet. Turn on{' '}
               <strong>Allow access from other devices</strong> in{' '}
               <Link to="/settings/server" className="font-medium underline">
                 Server Settings

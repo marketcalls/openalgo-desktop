@@ -98,9 +98,8 @@ describe('Admin, Device sign-in', () => {
 
     await waitFor(() => expect(api.updateDeviceSignIn).toHaveBeenCalledWith({ enabled: true }))
     expect(await screen.findByText('On')).toBeInTheDocument()
-    // Desktop: the mobile app only; Desktop signs in no TV app (docs/mobile.md).
     expect(screen.getByTestId('device-sign-in-status').textContent).toBe(
-      'On. The OpenAlgo mobile app can sign in with a code. 2 devices of yours are signed in now.'
+      'On. The OpenAlgo mobile and TV apps can sign in with a code. 2 devices of yours are signed in now.'
     )
     expect(toast.success).toHaveBeenCalledWith(SAVED, 'admin')
     expect(SAVED).toContain('nothing needs a restart')
@@ -258,21 +257,6 @@ describe('Admin, Device sign-in on the desktop', () => {
     expect(screen.queryByLabelText('Trusted proxies')).not.toBeInTheDocument()
     expect(document.body.textContent).not.toContain('.env')
     expect(document.body.textContent).not.toContain('this web')
-  })
-
-  it('names the mobile app only, the one client Desktop signs in', async () => {
-    api.getDeviceSignIn.mockResolvedValue(desktopAnswer())
-    renderPage()
-    await master()
-    expect(document.body.textContent).toContain('The OpenAlgo mobile app signs in to this OpenAlgo')
-    expect(document.body.textContent).not.toMatch(/\bTV\b/)
-  })
-
-  it('names the mobile app only on its Admin card', () => {
-    expect(adminIndexSource).toContain(
-      "description: 'Turn sign-in with a code on or off for the mobile app, and trading'"
-    )
-    expect(adminIndexSource).not.toMatch(/\bTV\b/)
   })
 
   it('saves only the switch that changed', async () => {
