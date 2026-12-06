@@ -53,6 +53,9 @@ skill instead of improvising the procedure:
   or an OpenScript study for the `/trading` terminal.
 - **`flow-builder`**: writing, editing or debugging a Flow workflow JSON; it
   checks the result against the desktop's own validator.
+- **`react-audit`**: after any change under `src/`: React Doctor (`npm run
+  doctor`, pinned in `tools/react-doctor`; CI fails on any error or Bugs or
+  Security finding), the fixes this codebase uses, marking a false positive.
 
 ## The compatibility contract
 
@@ -615,7 +618,7 @@ are in the same commit.
   the pages, axe accessibility tests, Playwright end-to-end.
 - **CI** runs all of it on Linux x64, Linux ARM64, macOS and Windows, with
   coverage reported. `cargo fmt --check`, `cargo clippy -D warnings`,
-  `biome check` and the code-health gate must be clean.
+  `biome check`, React Doctor and the code-health gate must be clean.
 
 The maintainer's live OpenAlgo web instance can be used to record new fixtures.
 Never commit an API key, account id or email into a fixture; use the
@@ -1642,8 +1645,8 @@ differences with their reasons):
 
 - Each agent works in its own worktree and pushes only after `cargo fmt
   --check`, `cargo clippy --all-targets --locked -- -D warnings`, the full
-  `cargo test --locked`, `npx tsc -b`, vitest, gitleaks and
-  `python3 scripts/ci/code_health.py` pass on the tree being pushed. One
+  `cargo test --locked`, `npx tsc -b`, vitest, `npm run doctor`, gitleaks
+  and `python3 scripts/ci/code_health.py` pass on the tree being pushed. One
   unverified push once broke the build on master.
 - Merge a feature branch through a temporary worktree on current master and
   rerun the full gates there; the registration files (`state.rs`, `lib.rs`,

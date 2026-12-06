@@ -99,8 +99,9 @@ export default function VolSurface() {
   )
 
   // Fetch underlyings when exchange changes
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -126,7 +127,7 @@ export default function VolSurface() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes. Desktop: every outcome is a
   // state the page shows, with Retry (TOOLS-02).

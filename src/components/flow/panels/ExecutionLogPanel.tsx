@@ -127,6 +127,7 @@ export function ExecutionLogPanel({ logs, status, onClose }: ExecutionLogPanelPr
           ) : (
             // Desktop: a Log node's `warn` shows as a warning (parity F-643).
             logs.map(withPanelLevel).map((log, index) => (
+              // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the log is replaced whole for each run and drawn in server order, rows hold no state, and two entries can share time and message, so position is the only identity
               <div
                 key={index}
                 className={cn(

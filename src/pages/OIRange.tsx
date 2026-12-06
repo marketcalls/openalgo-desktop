@@ -93,9 +93,11 @@ export default function OIRange() {
     )
   }, [defaultFnoExchange, fnoExchanges])
 
-  // Fetch underlyings when exchange changes
+  // Fetch underlyings when exchange changes. Keyed on this exchange's own
+  // default list, so a list that arrives later refills the picker.
+  const exchangeDefaults = defaultUnderlyings[selectedExchange]
   useEffect(() => {
-    const defaults = defaultUnderlyings[selectedExchange] || []
+    const defaults = exchangeDefaults || []
     setUnderlyings(defaults)
     setSelectedUnderlying(defaults[0] || '')
     setExpiries([])
@@ -123,7 +125,7 @@ export default function OIRange() {
     return () => {
       cancelled = true
     }
-  }, [selectedExchange, defaultUnderlyings[selectedExchange]])
+  }, [selectedExchange, exchangeDefaults])
 
   // Fetch expiries when underlying changes. Desktop: every outcome is a
   // state the page shows, with Retry (TOOLS-02).
@@ -184,6 +186,7 @@ export default function OIRange() {
     if (selectedExpiry) {
       fetchOIData()
     }
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- each run calls this render's fetchOIData, which already holds the current underlying and exchange; re-running on its identity would fetch mid-switch with the new underlying and the old expiry
   }, [selectedExpiry])
 
   // Auto-refresh every 1 minute while enabled. The interval is rebound whenever

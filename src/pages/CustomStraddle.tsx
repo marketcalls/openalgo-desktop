@@ -25,7 +25,7 @@
 
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import {
   type CustomStraddleData,
   customStraddleApi,
@@ -247,9 +247,13 @@ export default function CustomStraddle() {
   // Read on every crosshair move and on every data load, so they are read from
   // refs rather than closed over.
   const lookRef = useRef<PnlLook>(look)
-  lookRef.current = look
   const visibleRef = useRef({ showPnL, showSpot, showSynthetic })
-  visibleRef.current = { showPnL, showSpot, showSynthetic }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lookRef.current = look
+    visibleRef.current = { showPnL, showSpot, showSynthetic }
+  })
 
   /** Push the current look, toggles and last P&L into the chart's theme. */
   const applyTheme = useCallback(() => {
@@ -290,6 +294,9 @@ export default function CustomStraddle() {
   useEffect(() => {
     const host = chartContainerRef.current
     if (!host) return
+    // The tooltip this chart drew into, held for the cleanup: the ref may point
+    // elsewhere, or nowhere, by the time it runs.
+    const tooltip = tooltipRef.current
 
     const shown = visibleRef.current
     const chart = createChart(host, {
@@ -424,7 +431,7 @@ export default function CustomStraddle() {
       // `destroy` releases the engine's listeners; clearing the host is what
       // guarantees a remount starts on an empty div.
       host.innerHTML = ''
-      if (tooltipRef.current) tooltipRef.current.style.display = ''
+      if (tooltip) tooltip.style.display = ''
       chartRef.current = null
       pnlSeriesRef.current = null
       spotSeriesRef.current = null
@@ -446,7 +453,9 @@ export default function CustomStraddle() {
 
   // ── Data fetching ────────────────────────────────────────────
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: one-time fetch of available intervals on mount; selectedInterval is only read to seed the initial default and must not retrigger the network call when the user changes the interval.
+  // One-time fetch of the available intervals on mount. The current interval is
+  // read in the update, not captured, so a choice made while the list loads is
+  // kept when the list has it.
   useEffect(() => {
     const fetchIntervals = async () => {
       try {
@@ -458,8 +467,10 @@ export default function CustomStraddle() {
             ...(res.data.hours || []),
           ]
           setIntervals(all.length > 0 ? all : ['1m', '3m', '5m', '10m', '15m', '30m', '1h'])
-          if (all.length > 0 && !all.includes(selectedInterval)) {
-            setSelectedInterval(all.includes('1m') ? '1m' : all[0])
+          if (all.length > 0) {
+            setSelectedInterval((current) =>
+              all.includes(current) ? current : all.includes('1m') ? '1m' : all[0]
+            )
           }
         }
       } catch {
@@ -580,6 +591,7 @@ export default function CustomStraddle() {
       const msg = axiosErr?.response?.data?.message || 'Failed to fetch simulation data'
       showToast.error(msg, 'positions')
     } finally {
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current request; a request a newer one superseded leaves the flag to that one (it set it and its own finally clears it), and every requests.invalidate() clears it itself, so it never sticks
       if (requests.isCurrent(request)) setIsLoading(false)
     }
   }, [
@@ -601,6 +613,7 @@ export default function CustomStraddle() {
   useEffect(() => {
     requests.invalidate()
     setIsLoading(false)
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- loadData's identity is the set of simulation inputs, so any input change drops the request still running for the old ones; the body never calls it
   }, [loadData, requests])
 
   // ── Display helpers ──────────────────────────────────────────
@@ -882,6 +895,7 @@ export default function CustomStraddle() {
                 </thead>
                 <tbody>
                   {chartData.trades.map((trade, idx) => (
+                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- one run's trades in time order, replaced whole by the next run and never reordered, filtered or edited; time and type can repeat, so the place in the log is the identity
                     <TradeRow key={idx} trade={trade} />
                   ))}
                 </tbody>

@@ -24,7 +24,7 @@
 
 import { Check, ChevronsUpDown } from 'lucide-react'
 import { type Chart, createChart, type SeriesApi } from 'openalgo-charts'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { oiProfileApi } from '@/api/oi-profile'
 import {
   type StraddleChartData,
@@ -196,12 +196,16 @@ export default function StraddleChart() {
   // The tooltip reads the colours on every crosshair move, so it reads them
   // from a ref rather than closing over the look it was created with.
   const lookRef = useRef<StraddleLook>(look)
-  lookRef.current = look
 
   // The toggles as they stand when the chart is built, so a chart built after a
   // toggle starts with the reader's choice rather than the defaults.
   const visibleRef = useRef({ showStraddle, showSpot, showSynthetic })
-  visibleRef.current = { showStraddle, showSpot, showSynthetic }
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    lookRef.current = look
+    visibleRef.current = { showStraddle, showSpot, showSynthetic }
+  })
 
   const applyDataToChart = useCallback((data: StraddleChartData) => {
     if (!data.series || data.series.length === 0) return
@@ -233,6 +237,9 @@ export default function StraddleChart() {
   useEffect(() => {
     const host = chartContainerRef.current
     if (!host) return
+    // Rendered beside the host, so it is attached by now; taken once so the
+    // cleanup restores this element rather than whatever the ref holds then.
+    const tooltip = tooltipRef.current
 
     const initial = lookRef.current
     const shown = visibleRef.current
@@ -367,7 +374,7 @@ export default function StraddleChart() {
       // `destroy` releases the engine's listeners; clearing the host is what
       // guarantees a remount starts on an empty div.
       host.innerHTML = ''
-      if (tooltipRef.current) tooltipRef.current.style.display = ''
+      if (tooltip) tooltip.style.display = ''
       chartRef.current = null
       spotSeriesRef.current = null
       straddleSeriesRef.current = null
@@ -412,6 +419,7 @@ export default function StraddleChart() {
       }
     }
     fetchIntervals()
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- a one-time load of the intervals; selectedInterval is read only to seed the default and must not fetch them again when the trader picks another
   }, [])
 
   // Fetch underlyings when exchange changes
@@ -496,6 +504,7 @@ export default function StraddleChart() {
       if (!requests.isCurrent(request)) return
       showToast.error(serverSentence(error, 'Failed to fetch straddle data'), 'positions')
     } finally {
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current request; a request a newer one superseded leaves the flag to that one (it set it and its own finally clears it), and every requests.invalidate() clears it itself, so it never sticks
       if (requests.isCurrent(request)) setIsLoading(false)
     }
   }, [

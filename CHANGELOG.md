@@ -3,6 +3,31 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Security
+
+- react-router is updated to 8.5.3 and ws to 8.23.1 for three high-severity
+  advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, GHSA-37g9-w4hg-h9qr;
+  OpenAlgo web 4ea7139a3). The app never ran the affected code: the first
+  two are in server-side rendering, which the app's pages do not use, and ws
+  runs only under Node.js in the test tools, never in the app's window.
+- curve25519-dalek is updated to 5.1.0 and ed25519-dalek to 3.0.0 for
+  RUSTSEC-2026-0620, a wrong result in the AVX-512 arithmetic of
+  curve25519-dalek, which the Groww live feed's sign-in and WhatsApp alerts
+  use. The app was never built with that code switched on. pin-project-lite
+  moves to 0.2.19, since every earlier 0.2 release was withdrawn.
+
+### Fixed
+
+- A failed reply from OpenAlgo no longer reads as a success on any page,
+  and a broker that signs in on its own card logs in only when OpenAlgo
+  says it did. The order, modify, basket, stop-loss, save-strategy and
+  add-model dialogs no longer show the previous values for a moment when
+  they open, order, trade and position rows keep their own state when the
+  list changes, and the WebSocket test pages no longer reconnect after you
+  leave them (OpenAlgo web d65432608).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

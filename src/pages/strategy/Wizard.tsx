@@ -3,12 +3,13 @@
 // visible at once so the shape of the whole strategy is readable while any part
 // of it is being changed.
 
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import {
   createStrategy,
   type ExpiryResolution,
+  strategyQueryKeys,
   updateStrategy,
   useExpiryResolution,
   useLotSize,
@@ -1076,6 +1077,7 @@ interface StrategyWizardProps {
 
 export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   const navigate = useNavigate()
+  const queryClient = useQueryClient()
   const isEdit = editing != null
   // Desktop: the webhook address uses the Host Server URL (or the tunnel's).
   const hostServer = useHostServer()
@@ -1217,11 +1219,11 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   }
 
   const allowedProducts = useMemo(() => allowedProductsForLegs(legs), [legs])
-  useEffect(() => {
-    // Snap the product back into range when the leg composition changes: a
-    // basket that gains a cash leg can no longer carry NRML.
-    if (!allowedProducts.includes(product)) setProduct(allowedProducts[0])
-  }, [allowedProducts, product])
+  // Snap the product back into range when the leg composition changes: a
+  // basket that gains a cash leg can no longer carry NRML. During render, so
+  // the out-of-range product is never shown; the list is never empty and holds
+  // its own first entry, so one correction settles it.
+  if (!allowedProducts.includes(product)) setProduct(allowedProducts[0])
 
   const freshLegFor = (id: number, forTab: UniverseTab, forKind: StrategyKind): Leg =>
     forKind === 'signal' ? freshSignalLeg(id, forTab) : freshBatchLeg(id, forTab)
@@ -1288,6 +1290,8 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   const createMutation = useMutation({
     mutationFn: (payload: StrategyConfigPayload) => createStrategy(payload),
     onSuccess: (created) => {
+      // A new strategy belongs in every cached list of them.
+      queryClient.invalidateQueries({ queryKey: strategyQueryKeys.strategies() })
       setRevealedToken({ token: created.webhook_token, strategyId: created.strategy.id })
     },
     onError: (err: Error) => showToast.error(err.message || 'Failed to create strategy'),
@@ -1296,6 +1300,9 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
   const updateMutation = useMutation({
     mutationFn: (payload: StrategyUpdatePayload) => updateStrategy(editing?.id ?? 0, payload),
     onSuccess: (updated) => {
+      // The page this navigates to, and the lists, must show the saved setup.
+      queryClient.invalidateQueries({ queryKey: strategyQueryKeys.strategy(updated.id) })
+      queryClient.invalidateQueries({ queryKey: strategyQueryKeys.strategies() })
       showToast.success('Strategy updated')
       navigate(`/strategy/${updated.id}`)
     },

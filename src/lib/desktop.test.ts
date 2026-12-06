@@ -207,6 +207,23 @@ describe('installDesktopShellHandlers', () => {
     expect(tauri.open).toHaveBeenCalledTimes(1)
   })
 
+  // Web d65432608 opens the Health and Latency CSV exports with
+  // 'noopener,noreferrer'; in the app window they must still download.
+  it('downloads a same-origin export opened with noopener in place', () => {
+    tauri.inShell = true
+    uninstall = installDesktopShellHandlers()
+    const clicks: string[] = []
+    const spy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (
+      this: HTMLAnchorElement
+    ) {
+      clicks.push(this.getAttribute('href') ?? '')
+    })
+    expect(window.open('/health/export?hours=24', '_blank', 'noopener,noreferrer')).toBeNull()
+    spy.mockRestore()
+    expect(clicks).toEqual(['/health/export?hours=24'])
+    expect(tauri.open).not.toHaveBeenCalled()
+  })
+
   it('restores window.open when removed', () => {
     tauri.inShell = true
     uninstall = installDesktopShellHandlers()

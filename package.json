@@ -24,7 +24,8 @@
     "e2e:codegen": "playwright codegen http://localhost:5173",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
-    "tauri:build": "tauri build"
+    "tauri:build": "tauri build",
+    "doctor": "node tools/react-doctor/node_modules/react-doctor/bin/react-doctor.js --yes --no-score --no-supply-chain --no-telemetry"
   },
   "dependencies": {
     "@codemirror/lang-json": "^6.0.2",
@@ -69,7 +70,7 @@
     "react-markdown": "^10.1.0",
     "react-plotly.js": "^2.6.0",
     "react-resizable-panels": "^4.14.8",
-    "react-router": "^8.5.0",
+    "react-router": "^8.5.1",
     "react-syntax-highlighter": "^16.1.2",
     "remark-gfm": "^4.0.1",
     "socket.io-client": "^4.8.4",
@@ -85,7 +86,7 @@
     "rollup": ">=4.59.0",
     "protocol-buffers-schema": ">=3.6.1",
     "postcss": ">=8.5.18",
-    "ws": ">=8.20.1",
+    "ws": ">=8.23.0",
     "browserslist": "^4.28.7",
     "nanoid": "^3.3.18",
     "postcss-selector-parser": "^7.1.6",

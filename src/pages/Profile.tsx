@@ -18,7 +18,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type BrokerList, brokerConfigApi } from '@/api/broker-config'
 import { webClient } from '@/api/client'
@@ -399,10 +399,14 @@ export default function ProfilePage() {
   const meetsAllRequirements = Object.values(passwordRequirements).every(Boolean)
   const canSubmitPassword = passwordsMatch && meetsAllRequirements && oldPassword !== ''
 
+  // Set before the first await, so a second Enter pressed before the page has
+  // re-rendered cannot send the change twice.
+  const changingPassword = useRef(false)
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!canSubmitPassword) return
+    if (!canSubmitPassword || changingPassword.current) return
 
+    changingPassword.current = true
     setIsChangingPassword(true)
     try {
       const formData = new FormData()
@@ -427,6 +431,7 @@ export default function ProfilePage() {
       const err = error as { response?: { data?: { message?: string } } }
       showToast.error(err.response?.data?.message || 'Failed to change password', 'system')
     } finally {
+      changingPassword.current = false
       setIsChangingPassword(false)
     }
   }

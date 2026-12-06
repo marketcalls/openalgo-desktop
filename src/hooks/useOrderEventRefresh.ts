@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useInsertionEffect, useRef, useState } from 'react'
 import type { Socket } from 'socket.io-client'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 
@@ -75,7 +75,11 @@ export function useOrderEventRefresh(
 
   const refreshFnRef = useRef(refreshFn)
   const eventsRef = useRef(events)
-  eventsRef.current = events
+  // Updated after each commit, ahead of every effect, rather than during render,
+  // which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    eventsRef.current = events
+  })
 
   // Reuse the ONE app-wide Socket.IO connection (SocketProvider) instead of opening
   // our own. Each Socket.IO long-poll holds an HTTP connection, and the browser's
@@ -92,7 +96,7 @@ export function useOrderEventRefresh(
   // shared socket — re-attach listeners only when the socket or the set changes.
   const eventsKey = events.join('|')
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: events read via ref; eventsKey tracks content
+  // biome-ignore lint/correctness/useExhaustiveDependencies: events read via ref; eventsKey tracks content // react-doctor-disable-next-line react-doctor/effect-needs-cleanup -- the one pending refresh timer lives in `timer`, and the cleanup below clears it with the listeners, so none fires after unmount or a socket change
   useEffect(() => {
     if (!enabled || !socket) return
 

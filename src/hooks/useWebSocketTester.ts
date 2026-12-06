@@ -1,12 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
+import { fetchCSRFToken } from '@/api/client'
+import { readJsonReply } from '@/lib/jsonReply'
 import type { LatencySample, WebSocketMessage } from '@/types/websocket'
-
-// Fetch CSRF token for authenticated requests
-async function fetchCSRFToken(): Promise<string> {
-  const response = await fetch('/auth/csrf-token', { credentials: 'include' })
-  const data = await response.json()
-  return data.csrf_token
-}
 
 const MAX_MESSAGES = 1000
 const MAX_LATENCY_SAMPLES = 100
@@ -106,6 +101,10 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
   // an epoch, so a failed or abandoned attempt never leaves Connect latched
   // and a late completion of an old one is ignored.
   const attemptRef = useRef(0)
+  // False once the tester has unmounted, so a connect still waiting on its
+  // config request does not open a socket that nothing would ever close, and a
+  // close does not schedule a reconnect for a page that has gone.
+  const mountedRef = useRef(false)
 
   const getCsrfToken = useCallback(async () => fetchCSRFToken(), [])
 
@@ -192,7 +191,7 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
     }
 
     const attempt = ++attemptRef.current
-    const current = () => attempt === attemptRef.current
+    const current = () => mountedRef.current && attempt === attemptRef.current
     isReconnectingRef.current = true
     userInitiatedCloseRef.current = false
     setIsConnecting(true)
@@ -206,8 +205,8 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
         headers: { 'X-CSRFToken': csrfToken },
         credentials: 'include',
       })
-      const configData = await configResponse.json()
-      // Disconnected, or superseded, while the config was on its way.
+      const configData = await readJsonReply(configResponse)
+      // Disconnected, superseded or unmounted while the config was on its way.
       if (!current()) return
 
       if (configData.status !== 'success') {
@@ -217,7 +216,9 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
       const url = configData.websocket_url
       setWsUrl(url)
 
-      const socket = new WebSocket(url)
+      // Stored the moment it exists, so the unmount cleanup can always close it.
+      socketRef.current = new WebSocket(url)
+      const socket = socketRef.current
 
       socket.onopen = async () => {
         if (!current()) {
@@ -236,7 +237,7 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
             headers: { 'X-CSRFToken': authCsrfToken },
             credentials: 'include',
           })
-          const apiKeyData = await apiKeyResponse.json()
+          const apiKeyData = await readJsonReply(apiKeyResponse)
           if (!current()) return
 
           if (apiKeyData.status === 'success' && apiKeyData.api_key) {
@@ -269,7 +270,7 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
         }
 
         // Only reconnect if NOT user-initiated AND autoReconnect is enabled
-        if (autoReconnect && !userInitiatedCloseRef.current) {
+        if (mountedRef.current && autoReconnect && !userInitiatedCloseRef.current) {
           reconnectTimeoutRef.current = setTimeout(() => {
             userInitiatedCloseRef.current = false // Reset for next attempt
             connect()
@@ -290,8 +291,6 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
       socket.onmessage = (event) => {
         if (current()) handleMessage(event)
       }
-
-      socketRef.current = socket
     } catch (err) {
       // A failure before the socket exists must not leave Connect latched.
       if (!current()) return
@@ -397,9 +396,11 @@ export function useWebSocketTester(_apiKey?: string): UseWebSocketTesterReturn {
   // page ends every attempt, so an address still on its way opens no socket
   // and the close below schedules no reconnect.
   useEffect(() => {
+    mountedRef.current = true
     return () => {
       userInitiatedCloseRef.current = true
       attemptRef.current += 1
+      mountedRef.current = false
       if (reconnectTimeoutRef.current) {
         clearTimeout(reconnectTimeoutRef.current)
       }

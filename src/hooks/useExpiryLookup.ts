@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { refusalSentence } from '@/lib/serverSentence'
 
 /**
@@ -170,16 +170,22 @@ export function useExpiryLookup(
   // restart the lookup on every render.
   const fetchRef = useRef(fetchExpiries)
   const optionsRef = useRef(options)
-  fetchRef.current = fetchExpiries
-  optionsRef.current = options
+  // Updated after each commit, ahead of the lookup's effect, rather than during
+  // render, which React may throw away before it reaches the screen.
+  useInsertionEffect(() => {
+    fetchRef.current = fetchExpiries
+    optionsRef.current = options
+  })
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger; the callbacks are read through refs on purpose
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `attempt` is the retry trigger; the callbacks are read through refs on purpose // react-doctor-disable-next-line react-doctor/no-derived-state-effect -- the state is the progress of the lookup this effect starts (idle, loading, then its answer), tagged with what it asked for; deriving loading during render would show an earlier answer for the same underlying again after a switch away and back (TOOLS-07)
   useEffect(() => {
     if (!underlying) {
+      // react-doctor-disable-next-line react-doctor/no-derived-state -- the state is the lookup's outcome tagged with the exchange and underlying it answers, not a copy of them; the one render before this runs is guarded by expiriesFor(), which compares those tags with the page's
       setState({ phase: 'idle', exchange, underlying, expiries: [], message: '' })
       return
     }
     optionsRef.current.onReset?.()
+    // react-doctor-disable-next-line react-doctor/no-derived-state -- marks the lookup this effect starts as loading, tagged with what it asks for; the answer replaces it below, and expiriesFor() guards the render before
     setState({ phase: 'loading', exchange, underlying, expiries: [], message: '' })
 
     let cancelled = false

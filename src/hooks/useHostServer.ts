@@ -11,6 +11,7 @@ import { useEffect, useState } from 'react'
  */
 export function useHostServer(): string {
   const [host, setHost] = useState(() => window.location.origin)
+  // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- runs once on mount (no dependencies, so no stale reply can land), drops the reply after unmount through `current`, and reads the body only for an OK status
   useEffect(() => {
     let current = true
     fetch('/api/config/host', { credentials: 'include' })

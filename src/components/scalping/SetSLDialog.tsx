@@ -2,7 +2,7 @@
  * SetSLDialog — configure a leg's stop-loss and optional auto-trailing.
  * Configure a leg's stop-loss: initial stop-loss + trailing step + enable toggle + target.
  */
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import {
@@ -53,21 +53,23 @@ export function SetSLDialog({
   const [targetPrice, setTargetPrice] = useState('')
   const [saving, setSaving] = useState(false)
 
-  // Seed fields when the dialog opens.
-  useEffect(() => {
-    if (!open) return
-    if (existing) {
-      setStoploss(String(existing.initialSl))
-      setTrailingEnabled(existing.trailingEnabled)
-      setTrailingStep(existing.trailingStep ? String(existing.trailingStep) : '')
-      setTargetPrice(existing.target ? String(existing.target) : '')
-    } else {
-      setStoploss('')
-      setTrailingEnabled(false)
-      setTrailingStep('')
-      setTargetPrice('')
+  // Seed fields when the dialog opens, and again if the stop it was opened
+  // for changes while it is open. Done during render, against the inputs the
+  // fields were last seeded from, so the dialog never paints one frame of the
+  // previous leg's values the way an effect would.
+  const [seededFrom, setSeededFrom] = useState<{ open: boolean; existing?: SLState }>({
+    open: false,
+    existing,
+  })
+  if (open !== seededFrom.open || existing !== seededFrom.existing) {
+    setSeededFrom({ open, existing })
+    if (open) {
+      setStoploss(existing ? String(existing.initialSl) : '')
+      setTrailingEnabled(existing ? existing.trailingEnabled : false)
+      setTrailingStep(existing?.trailingStep ? String(existing.trailingStep) : '')
+      setTargetPrice(existing?.target ? String(existing.target) : '')
     }
-  }, [open, existing])
+  }
 
   // Currency derivatives (CDS/BCD) display to 4 decimals; everything else to 2.
   const decimals = priceDecimals(leg?.exchange)
@@ -113,23 +115,28 @@ export function SetSLDialog({
     const tgt = Number(targetPrice)
     const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
     setSaving(true)
-    const saved = await onSave({
-      symbol: leg.symbol,
-      exchange: leg.exchange,
-      product,
-      side,
-      entry,
-      quantity,
-      initialSl: sl,
-      trailingEnabled,
-      trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
-      highestPrice: entry,
-      lowestPrice: entry,
-      currentSl: sl,
-      target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
-      active: true,
-    })
-    setSaving(false)
+    // Reset in finally: a save that throws must not leave Save disabled.
+    let saved = false
+    try {
+      saved = await onSave({
+        symbol: leg.symbol,
+        exchange: leg.exchange,
+        product,
+        side,
+        entry,
+        quantity,
+        initialSl: sl,
+        trailingEnabled,
+        trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
+        highestPrice: entry,
+        lowestPrice: entry,
+        currentSl: sl,
+        target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
+        active: true,
+      })
+    } finally {
+      setSaving(false)
+    }
     if (saved) onOpenChange(false)
   }
 
@@ -227,8 +234,12 @@ export function SetSLDialog({
               disabled={saving}
               onClick={async () => {
                 setSaving(true)
-                const cleared = await onClear()
-                setSaving(false)
+                let cleared = false
+                try {
+                  cleared = await onClear()
+                } finally {
+                  setSaving(false)
+                }
                 if (cleared) onOpenChange(false)
               }}
             >

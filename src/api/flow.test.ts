@@ -81,7 +81,9 @@ beforeEach(() => {
   webClient.defaults.adapter = recorder
   vi.stubGlobal(
     'fetch',
-    vi.fn(async () => ({ json: async () => ({ csrf_token: CSRF }) }) as unknown as Response)
+    vi.fn(
+      async () => ({ ok: true, json: async () => ({ csrf_token: CSRF }) }) as unknown as Response
+    )
   )
 })
 
