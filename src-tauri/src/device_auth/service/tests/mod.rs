@@ -58,7 +58,7 @@ async fn the_token_endpoint_checks_in_the_designs_order() {
     assert_eq!(e.error, "unsupported_grant_type");
     let e = token(
         fx.ctx(),
-        &token_request(REFRESH_GRANT, "openalgo-tv"),
+        &token_request(REFRESH_GRANT, "openalgo-desktop"),
         &local(),
         &mut admit_all,
     )

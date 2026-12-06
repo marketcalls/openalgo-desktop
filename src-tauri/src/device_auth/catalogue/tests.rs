@@ -165,17 +165,23 @@ fn parse_dedupes_and_keeps_catalogue_order() {
     );
 }
 
-/// Web test/test_device_auth_catalogue.py::test_first_party_clients (Desktop:
-/// OpenAlgo Mobile only, decision 2026-12-03).
+/// Web test/test_device_auth_catalogue.py::test_first_party_clients
 #[test]
-fn openalgo_mobile_is_the_only_client() {
+fn first_party_clients() {
+    let ids: Vec<_> = CLIENTS.iter().map(|c| c.client_id).collect();
+    assert_eq!(ids, ["openalgo-mobile", "openalgo-tv"]);
     let mobile = client("openalgo-mobile").unwrap();
+    let tv = client("openalgo-tv").unwrap();
     assert_eq!(mobile.display_name, "OpenAlgo Mobile");
+    assert_eq!(tv.display_name, "OpenAlgo TV");
     assert_eq!(
         names(mobile.default_scopes),
         ["read:market", "read:account", "write:orders", "read:charts"]
     );
-    assert_eq!(client("openalgo-tv"), None);
+    assert_eq!(
+        names(tv.default_scopes),
+        ["read:market", "read:account", "read:charts"]
+    );
     assert_eq!(client("openalgo-desktop"), None);
     assert_eq!(client(""), None);
 }

@@ -200,7 +200,10 @@ async fn discovery_lists_every_field() {
         doc["token_endpoint_auth_methods_supported"],
         json!(["none"])
     );
-    assert_eq!(doc["clients_supported"], json!(["openalgo-mobile"]));
+    assert_eq!(
+        doc["clients_supported"],
+        json!(["openalgo-mobile", "openalgo-tv"])
+    );
     assert_eq!(
         doc["scopes_supported"],
         json!(["read:market", "read:account", "write:orders", "read:charts"]),

@@ -189,7 +189,7 @@ pub fn document(ctx: &AppState, peer: &Peer, host: Option<&str>) -> Result<Value
         "verification_uri": format!("{}/device", base),
         "grant_types_supported": [super::service::DEVICE_CODE_GRANT, super::service::REFRESH_GRANT],
         "token_endpoint_auth_methods_supported": ["none"],
-        "clients_supported": [catalogue::MOBILE.client_id],
+        "clients_supported": catalogue::CLIENTS.map(|c| c.client_id),
         "scopes_supported": grantable,
         "scopes_reserved": [],
         "api_bearer": true,

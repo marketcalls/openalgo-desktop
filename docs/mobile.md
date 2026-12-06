@@ -95,7 +95,7 @@ While device sign-in is on:
     "refresh_token"
   ],
   "token_endpoint_auth_methods_supported": ["none"],
-  "clients_supported": ["openalgo-mobile"],
+  "clients_supported": ["openalgo-mobile", "openalgo-tv"],
   "scopes_supported": ["read:market", "read:account", "write:orders", "read:charts"],
   "scopes_reserved": [],
   "api_bearer": true,
@@ -121,7 +121,10 @@ key or table that could not be prepared).
 What the app checks (anything else makes it refuse to sign in there):
 
 - `device_auth_version` is `1`, and `api_bearer` is `true`.
-- `clients_supported`, if present, contains `openalgo-mobile`.
+- `clients_supported`, if present, contains the app's own client id:
+  `openalgo-mobile` for OpenAlgo Mobile, `openalgo-tv` for OpenAlgo TV. Desktop
+  signs in both, as the web does; the TV app asks for no trading unless it
+  names `write:orders`.
 - Each of the four URLs is the phone's own origin (scheme, host, port) plus
   exactly `/oauth/device/code`, `/oauth/device/token`, `/oauth/device/revoke`
   and `/device`, with no query or fragment. The app never sends a token

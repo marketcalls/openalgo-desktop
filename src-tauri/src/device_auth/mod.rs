@@ -15,7 +15,7 @@
 //! - this file: [`DeviceAuth`] (the caches and the change notifier held by
 //!   `AppState`) and [`readiness`];
 //! - `api_gate`: Bearer device tokens on `/api/v1`, beside the API key;
-//! - `catalogue`: the scopes ([`Scope`]) and the one client, OpenAlgo Mobile;
+//! - `catalogue`: the scopes ([`Scope`]) and the two clients, OpenAlgo Mobile and TV;
 //! - `charts`: the seam chart sync fills (one switch for `read:charts`);
 //! - `codes`: user codes, device codes, refresh tokens and their digest;
 //! - `discovery`: what `/.well-known/openalgo-device` answers;

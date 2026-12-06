@@ -1,12 +1,14 @@
-//! The one scope catalogue for device sign-in, and the one client that may
+//! The one scope catalogue for device sign-in, and the two clients that may
 //! sign in (web `utils/device_auth/scopes.py` and `clients.py`).
 //!
 //! It drives the token endpoint, the `/api/v1` gate, the feed, the approval
 //! page and the Connected devices page; the pages render their checkboxes
 //! from it, never from a list of their own.
 //!
-//! Desktop differences (`docs/mobile.md`, design revision): one client,
-//! `openalgo-mobile` (no `openalgo-tv`); no `write:charts` (the web keeps
+//! The clients are the web's two, `openalgo-mobile` and `openalgo-tv`
+//! (maintainer, 2026-12-06: 1.0.11 is tested with either app).
+//!
+//! Desktop differences (`docs/mobile.md`, design revision): no `write:charts` (the web keeps
 //! it reserved; Desktop's `scopes_reserved` is empty); `read:charts` is
 //! grantable only while chart sync serves devices ([`super::charts::offered`]),
 //! and its description names this computer instead of the web.
@@ -177,16 +179,26 @@ pub struct Client {
     pub default_scopes: &'static [Scope],
 }
 
-/// OpenAlgo Mobile, the only client Desktop knows (decision 2026-12-03).
+/// OpenAlgo Mobile.
 pub const MOBILE: Client = Client {
     client_id: "openalgo-mobile",
     display_name: "OpenAlgo Mobile",
     default_scopes: &Scope::ALL,
 };
 
+/// OpenAlgo TV: it asks for no trading unless it names it.
+pub const TV: Client = Client {
+    client_id: "openalgo-tv",
+    display_name: "OpenAlgo TV",
+    default_scopes: &[Scope::ReadMarket, Scope::ReadAccount, Scope::ReadCharts],
+};
+
+/// Every first-party client, in the order discovery lists them.
+pub const CLIENTS: [&Client; 2] = [&MOBILE, &TV];
+
 /// The client with this id.
 pub fn client(client_id: &str) -> Option<&'static Client> {
-    (client_id == MOBILE.client_id).then_some(&MOBILE)
+    CLIENTS.into_iter().find(|c| c.client_id == client_id)
 }
 
 /// Longest device name kept.

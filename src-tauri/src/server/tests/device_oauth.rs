@@ -153,7 +153,7 @@ async fn incomplete_or_foreign_requests_are_refused_in_the_rfc_shape() {
         ("/oauth/device/code", &[], "invalid_request", INCOMPLETE),
         (
             "/oauth/device/code",
-            &[("client_id", "openalgo-tv")],
+            &[("client_id", "openalgo-desktop")],
             "invalid_client",
             NOT_A_CLIENT,
         ),
@@ -730,4 +730,121 @@ async fn the_tunnel_shares_the_per_address_cap_on_waiting_requests() {
     let r = machine(&h, "/oauth/device/code", &[("client_id", MOBILE)]);
     let (s, v) = h.json(from_device(&h, r, "192.168.1.30")).await;
     assert_eq!(s, StatusCode::OK, "a device on the network: {}", v);
+}
+
+const TV: &str = "openalgo-tv";
+
+/// A token endpoint form naming `client_id`.
+fn token_as(h: &H, client_id: &str, fields: &[(&str, &str)]) -> Request<Body> {
+    let mut all = fields.to_vec();
+    all.push(("client_id", client_id));
+    machine(h, "/oauth/device/token", &all)
+}
+
+/// Web test_device_auth_catalogue.py::test_first_party_clients,
+/// test_device_auth_grants.py::test_revoked_grant_and_client_mismatch_are_invalid_grant
+/// and ::test_another_client_cannot_use_the_grace, over the router: the TV
+/// app signs in with its own defaults (no trading unless it asks), the
+/// approval page names it, and neither app can use the other's tokens.
+#[tokio::test]
+async fn the_tv_app_signs_in_with_its_own_defaults_and_not_with_a_phones_tokens() {
+    let h = H::new();
+    on(&h);
+    let (s, v) = h
+        .json(machine(&h, "/oauth/device/code", &[("client_id", TV)]))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let code = v["user_code"].as_str().unwrap().to_string();
+    let device_code = v["device_code"].as_str().unwrap().to_string();
+
+    let (cookie, csrf) = fresh_session(&h);
+    let lookup = with_session(
+        post_json("/devices/api/request/lookup", json!({ "user_code": code })),
+        &cookie,
+        Some(&csrf),
+    );
+    let (s, v) = h.json(lookup).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["request"]["client_id"], TV);
+    assert_eq!(v["request"]["client_name"], "OpenAlgo TV");
+    let asked: Vec<&str> = v["request"]["scopes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["name"].as_str().unwrap())
+        .collect();
+    assert!(!asked.contains(&"write:orders"), "{}", v);
+    assert!(asked.starts_with(&["read:market", "read:account"]), "{}", v);
+
+    // Trading was not asked for, so it cannot be granted.
+    let approve = |scopes: &[&str]| {
+        with_session(
+            post_json(
+                "/devices/api/request/approve",
+                json!({"user_code": code, "scopes": scopes}),
+            ),
+            &cookie,
+            Some(&csrf),
+        )
+    };
+    let (s, v) = h.json(approve(&["read:market", "write:orders"])).await;
+    assert_ne!(s, StatusCode::OK, "{}", v);
+    let (s, v) = h.json(approve(&["read:market", "read:account"])).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+
+    let grant = [
+        ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
+        ("device_code", device_code.as_str()),
+    ];
+    let (s, v) = h.json(token_as(&h, MOBILE, &grant)).await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_grant")),
+        "{}",
+        v
+    );
+    let (s, tv) = h.json(token_as(&h, TV, &grant)).await;
+    assert_eq!(s, StatusCode::OK, "{}", tv);
+    assert_eq!(tv["scope"], "read:market read:account");
+
+    // Each app's refresh token is its own.
+    let phone = signed_in(&h, &["read:market"]).await;
+    for (token, other) in [(&tv, MOBILE), (&phone, TV)] {
+        let rt = token["refresh_token"].as_str().unwrap();
+        let (s, v) = h
+            .json(token_as(
+                &h,
+                other,
+                &[("grant_type", "refresh_token"), ("refresh_token", rt)],
+            ))
+            .await;
+        assert_eq!(
+            (s, v["error"].as_str()),
+            (StatusCode::BAD_REQUEST, Some("invalid_grant")),
+            "{}",
+            v
+        );
+    }
+    let rt = tv["refresh_token"].as_str().unwrap();
+    let (s, v) = h
+        .json(token_as(
+            &h,
+            TV,
+            &[("grant_type", "refresh_token"), ("refresh_token", rt)],
+        ))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let (s, v) = h
+        .json(token_as(
+            &h,
+            "nobody",
+            &[("grant_type", "refresh_token"), ("refresh_token", rt)],
+        ))
+        .await;
+    assert_eq!(
+        (s, v["error"].as_str()),
+        (StatusCode::BAD_REQUEST, Some("invalid_client")),
+        "{}",
+        v
+    );
 }
