@@ -208,6 +208,7 @@ mod brokers_direct_batch_b;
 mod brokers_noren;
 mod brokers_oauth_batch;
 mod brokers_xts;
+mod chart_sync_bounds;
 mod chartink;
 mod data_upgrade;
 mod e2e_scripted_broker;
