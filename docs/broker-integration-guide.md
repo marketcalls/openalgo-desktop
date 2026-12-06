@@ -124,7 +124,7 @@ Defaults you override only when the broker differs:
 | `create_order_feed(&auth)` | Unsupported | Order updates come from a socket, or a poller you own (`common::order_poll`). Leave it unsupported when the market feed already carries them (Zerodha) |
 | `create_depth_feed(&auth, levels)` | Unsupported | A separate socket serves books deeper than 5 (Fyers 50, Dhan 20) |
 | `feed_depth_levels(exchange)` | `capabilities().depth_levels` | The depth differs by exchange |
-| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha and Angel |
+| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha, Angel and Kotak |
 | `get_holdings_with_totals` | Holdings; the service computes totals | The broker reports its own portfolio totals (Angel) |
 | `get_multiquotes` | One `get_quote` per symbol | The broker has a batch endpoint; set `multiquotes_batch`. The options tools ask for 180 or more symbols at once |
 | `cancel_all_orders`, `close_all_positions`, `get_open_position` | Built from the books | The broker has a native call |
@@ -273,7 +273,10 @@ book". Rate-limit answers (429) on an order are refusals.
 
 If the broker reports every order's client tag in its order book, return
 `true` from `reports_order_tags` and tag orders (`outcome::with_client_tag`):
-the reconciler then finds an unconfirmed order by tag. Otherwise it matches
+the reconciler then finds an unconfirmed order by tag. A placement whose reply
+was lost after sending (`outcome::unanswered`) can look its tag up in the
+order book for a moment first (`outcome::recover_by_tag`, as Zerodha and
+Kotak do). Otherwise it matches
 by symbol, exchange, side, quantity, product and shape among orders nobody
 owns, and never from a row whose time cannot be read.
 

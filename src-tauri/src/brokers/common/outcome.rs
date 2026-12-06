@@ -43,12 +43,17 @@
 //! scalping, OpenScript, MCP).
 //!
 //! Adapters that tag orders attach the tag to an uncertain answer with
-//! [`with_client_tag`], so the reconciler can find the order by it.
+//! [`with_client_tag`], so the reconciler can find the order by it. One
+//! whose reply was lost looks the order up by its tag first, for a moment
+//! ([`recover_by_tag`]).
 
 use crate::brokers::types::OrderResponse;
 use crate::error::{AppError, Result, UncertainOrder};
 use std::cell::Cell;
 use std::future::Future;
+
+mod recover;
+pub(crate) use recover::recover_by_tag;
 
 /// What a placement did.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -207,3 +207,89 @@ async fn loading_the_stored_master_moves_what_the_download_missed() {
         .unwrap();
     assert_eq!(legs[0]["symbol"], "HFCL", "{legs:?}");
 }
+
+/// Angel's master as the strike text leaves it now (web openalgo#2515):
+/// EURUSD 1.05 and SAIL 100.05 carry the strike as written.
+fn angel_master() -> Vec<crate::brokers::types::SymbolData> {
+    let row = |token: &str, symbol: &str, name: &str, exch: &str, itype: &str, strike: &str| {
+        serde_json::json!({
+            "token": token, "symbol": symbol, "name": name, "expiry": "29DEC2026",
+            "strike": strike, "lotsize": "1", "instrumenttype": itype, "exch_seg": exch,
+            "tick_size": "25.000000",
+        })
+    };
+    let rows = [
+        row(
+            "1",
+            "EURUSD26DEC1.05CE",
+            "EURUSD",
+            "CDS",
+            "OPTCUR",
+            "10500000.000000",
+        ),
+        row(
+            "7",
+            "SAIL26DEC100.05CE",
+            "SAIL",
+            "BFO",
+            "OPTSTK",
+            "10005.000000",
+        ),
+    ];
+    crate::brokers::angel::master_contract::parse_master(&serde_json::to_vec(&rows).unwrap())
+        .unwrap()
+}
+
+/// The download moves a sandbox position, a sandbox GTT and the strategy
+/// book's leg saved under Angel's old strike text (EURUSD29DEC2615CE,
+/// SAIL29DEC261005CE) to the symbol as written, where an order can close
+/// and net them. A desktop deviation: the web moves nothing.
+#[tokio::test]
+async fn held_quantities_follow_an_option_to_its_strike_as_written() {
+    let angel = Arc::new(MockBroker::new("angel"));
+    *angel.master.lock() = Some(Ok(angel_master()));
+    let now = chrono_tz::Asia::Kolkata
+        .with_ymd_and_hms(2026, 12, 5, 10, 0, 0)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let angel: Arc<dyn Broker> = angel;
+    let t = build(BrokerRegistry::with(vec![angel.clone()]), now);
+    let user = t.ctx.sandbox.user_id().to_string();
+    let at = "2026-12-01 10:00:00";
+    t.ctx
+        .sandbox
+        .db()
+        .with_tx(|tx| {
+            tx.execute(
+                "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                   average_price, created_at, updated_at)
+                 VALUES (?1, 'EURUSD29DEC2615CE', 'CDS', 'NRML', 1, '0.01', ?2, ?2)",
+                params![user, at],
+            )?;
+            tx.execute(
+                "INSERT INTO sandbox_gtt (gtt_id, user_id, trigger_type, symbol, exchange,
+                   created_at, updated_at)
+                 VALUES ('G1', ?1, 'single', 'SAIL29DEC261005CE', 'BFO', ?2, ?2)",
+                params![user, at],
+            )?;
+            Ok::<_, rusqlite::Error>(())
+        })
+        .unwrap();
+    let book = &t.ctx.strategy.book;
+    assert!(book
+        .record_order_tag("K1", "u", "sail", "SAIL29DEC261005CE", "BFO", "NRML")
+        .unwrap());
+    book.apply_fill("K1", 100.0, 2.5, "BUY").unwrap().unwrap();
+
+    download(&t.ctx, &angel, &AuthToken::new("t"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sandbox_symbols(&t, "sandbox_positions"),
+        ["EURUSD29DEC261.05CE"]
+    );
+    assert_eq!(sandbox_symbols(&t, "sandbox_gtt"), ["SAIL29DEC26100.05CE"]);
+    let legs = book.get_strategy_legs(Some("u"), Some("sail")).unwrap();
+    assert_eq!(legs[0]["symbol"], "SAIL29DEC26100.05CE", "{legs:?}");
+}

@@ -99,10 +99,9 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
     "statistics": {
       "total_buy_orders": 25,
       "total_completed_orders": 28,
-      "total_open_orders": 3,
+      "total_open_orders": 5,
       "total_rejected_orders": 0,
-      "total_sell_orders": 9,
-      "total_trigger_pending_orders": 2
+      "total_sell_orders": 9
     }
   },
   "mode": "analyze",
@@ -138,7 +137,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | trigger_price | number | Trigger price, two decimals |
 | pricetype | string | MARKET, LIMIT, SL or SL-M |
 | product | string | MIS, CNC or NRML |
-| order_status | string | `open`, `trigger pending`, `complete`, `cancelled`, `rejected` (other broker states in lowercase) |
+| order_status | string | `open`, `trigger pending`, `complete`, `cancelled`, `rejected` (other broker states in lowercase). An SL or SL-M order waiting for its trigger price is `open` in analyzer mode and on brokers such as Zerodha, Upstox and Kotak; some brokers report it as `trigger pending`. Treat both as working |
 | timestamp | string | Order time as your broker reports it; `YYYY-MM-DD HH:MM:SS` IST in analyzer mode |
 | order_tag | string | Kotak only: the broker's order tag |
 | average_price, filled_quantity, pending_quantity, rejection_reason, strategy | | Analyzer mode only |
@@ -150,13 +149,12 @@ curl -X POST http://127.0.0.1:5000/api/v1/orderbook \
 | total_buy_orders | number | BUY orders |
 | total_sell_orders | number | SELL orders |
 | total_completed_orders | number | Orders with status `complete` |
-| total_open_orders | number | Orders with status `open` |
+| total_open_orders | number | Orders with status `open` (in analyzer mode, an SL or SL-M order waiting for its trigger too) |
 | total_rejected_orders | number | Orders with status `rejected` |
-| total_trigger_pending_orders | number | Analyzer mode only: orders with status `trigger pending` |
 
 ## Analyzer Mode
 
-The sandbox lists its own orders, newest first, with the extra fields above and `"mode": "analyze"`. SL and SL-M orders wait as `trigger pending` until their trigger trades. See [Sandbox mode](../../user/sandbox.md).
+The sandbox lists its own orders, newest first, with the extra fields above and `"mode": "analyze"`. An SL or SL-M order waiting for its trigger price is reported as `open`, as Zerodha's order book reports it; the sandbox holds it apart until its trigger trades, and the order-update stream over WebSocket reports it as `trigger pending`. See [Sandbox mode](../../user/sandbox.md).
 
 ## Errors
 

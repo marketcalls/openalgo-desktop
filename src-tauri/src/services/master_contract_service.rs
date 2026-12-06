@@ -17,7 +17,12 @@
 //! * After a master is installed, rows saved under a symbol it renamed
 //!   (Zerodha's HFCL-BE, now HFCL) move to the current symbol
 //!   (`renamed_symbols`).
+//! * A sign-in that finds the current stored master already loaded keeps
+//!   it, and a master downloaded before the cutoff is downloaded again at
+//!   the cutoff while the session lives (`cutoff_refresh`; web
+//!   openalgo#2533, b6217a0d8).
 
+use crate::brokers::common::symbols::MasterStamp;
 use crate::brokers::setup_guide::display_name;
 use crate::brokers::types::{AuthToken, SymbolData};
 use crate::brokers::Broker;
@@ -32,6 +37,7 @@ use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+pub(crate) mod cutoff_refresh;
 mod renamed_symbols;
 
 /// Trader-facing refusal while a download runs (web
@@ -260,6 +266,44 @@ fn emit_cache_loaded(ctx: &AppState, broker: &str, started: std::time::Instant) 
     });
 }
 
+fn stamp_of(owner: symbol::MasterOwner) -> MasterStamp {
+    MasterStamp {
+        broker: owner.broker,
+        stored_at: owner.stored_at,
+    }
+}
+
+/// Whether memory already holds `broker`'s current stored master (web
+/// `symbols_already_loaded`): no download for it is running, the loaded
+/// generation came from the stored master as its owner row stands now,
+/// and the status row says ready. A read that fails is `false`, so the
+/// stored master is loaded again.
+pub(crate) fn symbols_already_loaded(ctx: &AppState, broker: &str) -> bool {
+    if ctx.runtime.claims.is_running(broker) {
+        return false;
+    }
+    let Some(loaded) = ctx.symbols.stamp().filter(|s| s.broker == broker) else {
+        return false;
+    };
+    let stored = ctx.sqlite.conn().and_then(|c| {
+        let owner = symbol::owner(&c)?;
+        let ready = mcs::get(&c, broker, ctx.now())?.is_some_and(|r| r.is_ready);
+        Ok(owner.filter(|_| ready))
+    });
+    match stored {
+        Ok(Some(owner)) => stamp_of(owner) == loaded,
+        Ok(None) => false,
+        Err(e) => {
+            tracing::warn!(
+                "Could not tell whether {}'s symbols are loaded: {}",
+                broker,
+                e
+            );
+            false
+        }
+    }
+}
+
 /// Load the stored master into memory (start-up, resume, cache reload).
 /// Returns the number of instruments loaded. Refused with
 /// `AppError::Validation` (the trader-facing reason) when the stored master
@@ -287,17 +331,17 @@ async fn load_stored(ctx: &Arc<AppState>, broker: &str) -> Result<usize> {
     let read = tokio::task::spawn_blocking(move || -> Result<_> {
         let conn = db.conn()?;
         let tx = conn.unchecked_transaction()?;
-        let owner = symbol::owner(&tx)?;
-        if owner.as_ref().map(|o| o.broker.as_str()) != Some(want.as_str()) {
-            return Ok(Err(owner.map(|o| o.broker)));
-        }
+        let owner = match symbol::owner(&tx)? {
+            Some(o) if o.broker == want => o,
+            other => return Ok(Err(other.map(|o| o.broker))),
+        };
         let master = symbol::load_master(&tx)?;
         tx.finish()?;
-        Ok(Ok(master))
+        Ok(Ok((master, stamp_of(owner))))
     })
     .await
     .map_err(|e| AppError::Internal(format!("symbol load task failed: {}", e)))??;
-    let master = match read {
+    let (master, stamp) = match read {
         Ok(m) => m,
         Err(owner) => {
             tracing::warn!(
@@ -313,7 +357,7 @@ async fn load_stored(ctx: &Arc<AppState>, broker: &str) -> Result<usize> {
     };
     #[cfg(test)]
     test_hooks::before_load(ctx);
-    let Some(n) = ctx.symbols.load_master_if(master, cleared) else {
+    let Some(n) = ctx.symbols.load_master_if(master, cleared, stamp) else {
         return Ok(0);
     };
     if n > 0 {
@@ -388,12 +432,16 @@ async fn download_claimed(
         }
         None => broker.download_master(auth).await,
     };
+    // Nothing is stored or loaded until the whole list is in hand and has
+    // rows: a refresh that fails keeps the stored master and the symbols in
+    // memory (web openalgo#2515, #2516; `run_claimed` records the error).
     let master = match downloaded {
         Ok(m) if !m.rows.is_empty() => m,
         Ok(_) => {
-            return Err(AppError::Broker(
-                "The broker sent an empty instrument list. Try the download again shortly.".into(),
-            ))
+            return Err(AppError::Broker(format!(
+                "The {} instrument list had no usable rows. Your existing symbols were kept; try the download again.",
+                display_name(id)
+            )))
         }
         Err(e) => return Err(e),
     };
@@ -402,11 +450,13 @@ async fn download_claimed(
     // The rows and their owner commit together on the blocking thread, which
     // finishes even when this task is aborted (logout): the owner then still
     // says whose rows they are.
-    let (master, stats) = tokio::task::spawn_blocking(move || -> Result<_> {
+    let (master, stats, stamp) = tokio::task::spawn_blocking(move || -> Result<_> {
         let mut conn = db.conn()?;
         symbol::store_master(&mut conn, id, stored_at, &master)?;
         let stats = symbol::exchange_counts(&conn)?;
-        Ok((master, stats))
+        // The owner as stored, so a later sign-in compares like with like.
+        let stamp = symbol::owner(&conn)?.map(stamp_of);
+        Ok((master, stats, stamp))
     })
     .await
     .map_err(|e| AppError::Internal(format!("symbol store task failed: {}", e)))??;
@@ -429,7 +479,11 @@ async fn download_claimed(
     }
     // Stored either way; loaded into memory only if the session that asked
     // for it is still the one (a logout meanwhile cleared the master).
-    let Some(total) = ctx.symbols.load_master_if(master, cleared) else {
+    let stamp = stamp.unwrap_or(MasterStamp {
+        broker: id.to_string(),
+        stored_at,
+    });
+    let Some(total) = ctx.symbols.load_master_if(master, cleared, stamp) else {
         return Err(AppError::Broker(
             "The broker session ended during the master contract download. Sign in to your broker again."
                 .into(),
@@ -471,6 +525,14 @@ fn record_success(
         total,
         started.elapsed().as_secs_f64()
     );
+    let now = ctx.now();
+    if let Some(at) = cutoff_refresh::due_at(id, Some(now), now) {
+        tracing::info!(
+            "Master contract for {} was downloaded before the cutoff; refreshing it at {}",
+            id,
+            cutoff_refresh::cutoff_label(id, at)
+        );
+    }
     Ok(())
 }
 
@@ -582,6 +644,18 @@ pub async fn ensure(
         needed,
         reason
     );
+    if !needed && symbols_already_loaded(ctx, id) {
+        // A second sign-in the same day rebuilt the whole symbol cache it
+        // already held, seconds on the blocking pool (web openalgo#2533).
+        // Rows saved under a renamed symbol still move, as after a load.
+        tracing::info!(
+            "Skipping download for {}: {}; its symbols are already loaded",
+            id,
+            reason
+        );
+        renamed_symbols::carry_over(ctx).await;
+        return Ok(ctx.symbol_count());
+    }
     if !needed {
         // The stored copy is loaded under the download claim (web #2133
         // `try_start_cached_master_contract_load`): a running download owns
@@ -699,6 +773,16 @@ pub(crate) mod test_hooks {
         }
     }
 }
+
+/// Web test/test_angel_master_contract_swap.py and
+/// test/test_zerodha_master_contract_swap.py (openalgo#2515, #2516).
+#[cfg(test)]
+mod refresh_tests;
+
+/// Web test/test_master_contract_cutoff_refresh.py (the kept cache, "Fix
+/// 1") and test/test_gthread_foundation_db.py's login case (openalgo#2533).
+#[cfg(test)]
+mod kept_cache_tests;
 
 #[cfg(test)]
 mod tests {

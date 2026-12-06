@@ -1,11 +1,10 @@
 //! Master contract status and the symbol cache (web
 //! `blueprints/master_contract_status.py`), same paths and shapes.
 
-use crate::brokers::types::AuthToken;
 use crate::error::AppError;
 use crate::server::envelope::json_response;
 use crate::services::master_contract_service::{self, BUSY_MESSAGE};
-use crate::state::{AppState, BrokerSession};
+use crate::state::AppState;
 use axum::{extract::State, http::StatusCode, response::Response};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -85,12 +84,6 @@ pub async fn smart_status(State(ctx): Ctx) -> Response {
     json_response(StatusCode::OK, v)
 }
 
-fn auth_of(s: &BrokerSession) -> AuthToken {
-    AuthToken::new(s.auth_token.expose())
-        .with_feed(s.feed_token.as_ref().map(|t| t.expose().to_string()))
-        .with_user_id(s.user_id.clone())
-}
-
 /// POST /api/master-contract/download (json `force`): the smart rule
 /// unless forced; a download already running is refused with 409.
 pub async fn download(State(ctx): Ctx, body: Option<axum::Json<Value>>) -> Response {
@@ -124,7 +117,7 @@ pub async fn download(State(ctx): Ctx, body: Option<axum::Json<Value>>) -> Respo
             json!({"status": "error", "message": BUSY_MESSAGE, "started": false}),
         );
     };
-    let auth = auth_of(&s);
+    let auth = s.auth();
     let task_ctx = Arc::downgrade(&ctx);
     // The claim travels with the task and is released when it ends, even
     // when the task is aborted before it runs.

@@ -25,7 +25,7 @@
         "average_price": 0.0,
         "exchange": "NSE",
         "filled_quantity": 0,
-        "order_status": "trigger pending",
+        "order_status": "open",
         "orderid": "26100356024725",
         "pending_quantity": 1,
         "price": 1237.8,

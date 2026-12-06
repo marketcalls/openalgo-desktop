@@ -10,6 +10,7 @@
 //! Lookups are keyed on the OpenAlgo exchange, like the web's
 //! `get_br_symbol(symbol, exchange)` / `get_oa_symbol(brsymbol, exchange)`.
 
+use chrono::{DateTime, Utc};
 use parking_lot::RwLock;
 use serde::Serialize;
 use std::collections::HashMap;
@@ -82,6 +83,15 @@ pub struct ContractQuery<'a> {
     pub instrument_type: Option<&'a str>,
 }
 
+/// Which stored master a generation was built from: the broker and the time
+/// the `symtoken_owner` row records (web openalgo#2533: a sign-in keeps
+/// symbols already loaded from the current stored master).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MasterStamp {
+    pub broker: String,
+    pub stored_at: DateTime<Utc>,
+}
+
 /// One immutable snapshot of the master.
 #[derive(Debug, Default)]
 pub struct SymbolGeneration {
@@ -98,6 +108,9 @@ pub struct SymbolGeneration {
     /// Exact lot size by `exchange:token` where it is not a whole number
     /// (crypto spot minimum order, 0.0001 BTC). Empty for Indian masters.
     lot_sizes: HashMap<String, f64>,
+    /// The stored master it was loaded from; `None` for a load that did
+    /// not come from one (tests, an empty generation after a clear).
+    stamp: Option<MasterStamp>,
     id: u64,
 }
 
@@ -170,6 +183,7 @@ impl SymbolGeneration {
             sorted,
             contract_values: HashMap::new(),
             lot_sizes: HashMap::new(),
+            stamp: None,
             id,
         }
     }
@@ -427,11 +441,12 @@ impl SymbolResolver {
     /// `load_master`, unless the master was cleared since `cleared` was
     /// read: then nothing is loaded and `None` comes back. A reload that
     /// read the stored master before a logout cannot bring it back after
-    /// the logout cleared it.
+    /// the logout cleared it. `stamp` names the stored master it is.
     pub fn load_master_if(
         &self,
         master: crate::brokers::types::MasterContract,
         cleared: u64,
+        stamp: MasterStamp,
     ) -> Option<usize> {
         // Built outside the lock, so readers are never held up by it; with
         // the exact lot sizes, as `load_master` (MC-04: Delta's 0.0001).
@@ -444,6 +459,7 @@ impl SymbolResolver {
             return None;
         }
         generation.id = current.id + 1;
+        generation.stamp = Some(stamp);
         let n = generation.len();
         *current = Arc::new(generation);
         tracing::info!("Symbol master loaded: {} instruments", n);
@@ -456,6 +472,12 @@ impl SymbolResolver {
         let g = self.snapshot();
         let row = g.by_symbol(exchange, symbol)?;
         g.contract_value(exchange, &row.token)
+    }
+
+    /// The stored master the loaded generation came from, if it came from
+    /// one.
+    pub(crate) fn stamp(&self) -> Option<MasterStamp> {
+        self.current.read().stamp.clone()
     }
 
     /// Drop the master (broker logout).

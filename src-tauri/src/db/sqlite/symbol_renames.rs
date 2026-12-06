@@ -17,6 +17,13 @@
 //! never touched, and moving is idempotent: a second pass finds nothing
 //! left under an old symbol, so a row written under one after the first
 //! pass (an order in flight across the download) moves at the next.
+//!
+//! Option symbols whose strike text changed are renamed the same way
+//! ([`strike_text_renames`], web openalgo#2515).
+
+mod strike_text;
+
+pub use strike_text::strike_text_renames;
 
 use crate::brokers::common::master_contract::series_base;
 use crate::error::Result;

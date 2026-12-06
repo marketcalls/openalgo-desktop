@@ -6,7 +6,6 @@ pub mod sign_in_failures;
 pub mod web;
 
 use crate::brokers::catalog;
-use crate::brokers::types::AuthToken;
 use crate::services::broker_auth_service::BrokerAuthService;
 use crate::services::master_contract_service;
 use crate::state::AppState;
@@ -90,9 +89,7 @@ pub fn refresh_master_if_day_turned(ctx: &AppState, last_check: DateTime<Utc>) -
     let (Some(broker), Some(me)) = (ctx.brokers.get(&s.broker_id), ctx.arc()) else {
         return false;
     };
-    let auth = AuthToken::new(s.auth_token.expose())
-        .with_feed(s.feed_token.as_ref().map(|t| t.expose().to_string()))
-        .with_user_id(s.user_id.clone());
+    let auth = s.auth();
     let weak = Arc::downgrade(&me);
     drop(me);
     tracing::info!(
@@ -118,7 +115,8 @@ pub fn refresh_master_if_day_turned(ctx: &AppState, last_check: DateTime<Utc>) -
 /// write failed earlier (`BrokerAuthService::retry_pending_revoke`), forget
 /// sign-ins left waiting for their authenticator code, then enforce the
 /// daily boundary, then refresh a crypto session's master when the UTC day
-/// turned. Returns whether the boundary fired.
+/// turned and any other session's master downloaded before the 08:00 IST
+/// cutoff once it passes. Returns whether the boundary fired.
 pub async fn poll_tick(ctx: &AppState, last_check: DateTime<Utc>) -> bool {
     if let Err(e) = BrokerAuthService::retry_pending_revoke(ctx) {
         tracing::warn!("The ended broker session is still to be revoked: {}", e);
@@ -127,6 +125,7 @@ pub async fn poll_tick(ctx: &AppState, last_check: DateTime<Utc>) -> bool {
     ctx.sessions.drop_stale_sign_ins(ctx.now());
     let fired = expire_if_crossed(ctx, last_check).await;
     refresh_master_if_day_turned(ctx, last_check);
+    master_contract_service::cutoff_refresh::poll(ctx, last_check, ctx.now());
     fired
 }
 

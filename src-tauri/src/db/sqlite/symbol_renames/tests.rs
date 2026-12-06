@@ -111,3 +111,77 @@ fn rows_move_to_the_current_symbol_and_a_clash_stays() {
         RenameTally::default()
     );
 }
+
+/// The old strike text is Python's `str(float)` with every ".0" removed
+/// (the text Angel's master wrote until web openalgo#2515).
+#[test]
+fn the_old_strike_text_lost_every_interior_zero() {
+    use super::strike_text::old_strike_text;
+    assert_eq!(old_strike_text(1.05), "15");
+    assert_eq!(old_strike_text(1.075), "175");
+    assert_eq!(old_strike_text(100.05), "1005");
+    assert_eq!(old_strike_text(90.25), "90.25");
+    assert_eq!(old_strike_text(1302.5), "1302.5");
+    assert_eq!(old_strike_text(25000.0), "25000");
+    assert_eq!(old_strike_text(83.0), "83");
+}
+
+fn options(rows: &[(&str, &str, f64)]) -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::db::sqlite::symbol::CREATE_TABLE)
+        .unwrap();
+    for (symbol, exchange, strike) in rows {
+        conn.execute(
+            "INSERT INTO symtoken (symbol, brsymbol, exchange, strike, instrumenttype)
+             VALUES (?1, ?1, ?2, ?3, 'CE')",
+            params![symbol, exchange, strike],
+        )
+        .unwrap();
+    }
+    conn
+}
+
+fn renamed(exchange: &str, from: &str, to: &str) -> SymbolRename {
+    SymbolRename {
+        exchange: exchange.into(),
+        from: from.into(),
+        to: to.into(),
+    }
+}
+
+/// An option whose strike text lost an interior ".0" is a rename on the
+/// exchanges whose symbols were rebuilt (CDS, MCX, BFO), once, and only
+/// where the old text names nothing now and only one symbol claims it.
+#[test]
+fn a_strike_text_rename_is_an_option_whose_old_text_lost_a_zero() {
+    let conn = options(&[
+        ("EURUSD29DEC261.05CE", "CDS", 1.05),
+        ("EURUSD29DEC261.05CE", "CDS", 1.05),
+        ("EURUSD29DEC261.075PE", "CDS", 1.075),
+        ("SAIL29DEC26100.05CE", "BFO", 100.05),
+        ("GOLDM29DEC26100.05PE", "MCX", 100.05),
+        // The old text never differed.
+        ("USDINR29DEC2690.25PE", "CDS", 90.25),
+        ("RELIANCE29DEC261302.5PE", "BFO", 1302.5),
+        ("SENSEX29DEC2675000CE", "BFO", 75000.0),
+        // NFO kept the broker's own symbol.
+        ("ABC29DEC26100.05CE", "NFO", 100.05),
+        // The old text is another contract's symbol now: never moved off it.
+        ("XYZ29DEC261.05CE", "CDS", 1.05),
+        ("XYZ29DEC2615CE", "CDS", 15.0),
+        // Two strikes that wrote the same old text: neither is taken.
+        ("TWIN29DEC261.005CE", "CDS", 1.005),
+        ("TWIN29DEC2610.05CE", "CDS", 10.05),
+        // A symbol that does not end with its strike as written.
+        ("ODD29DEC2610005CE", "BFO", 100.05),
+    ]);
+    assert_eq!(
+        strike_text_renames(&conn).unwrap(),
+        [
+            renamed("BFO", "SAIL29DEC261005CE", "SAIL29DEC26100.05CE"),
+            renamed("CDS", "EURUSD29DEC2615CE", "EURUSD29DEC261.05CE"),
+            renamed("CDS", "EURUSD29DEC26175PE", "EURUSD29DEC261.075PE"),
+            renamed("MCX", "GOLDM29DEC261005PE", "GOLDM29DEC26100.05PE"),
+        ]
+    );
+}

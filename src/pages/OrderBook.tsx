@@ -128,6 +128,25 @@ const statusConfig: Record<string, { icon: typeof CheckCircle2; color: string; l
   rejected: { icon: XCircle, color: 'text-red-500', label: 'rejected' },
   cancelled: { icon: XCircle, color: 'text-gray-500', label: 'cancelled' },
   open: { icon: Clock, color: 'text-blue-500', label: 'open' },
+  'trigger pending': { icon: Clock, color: 'text-amber-500', label: 'trigger pending' },
+}
+
+/** One spelling per status: some brokers write "trigger_pending". */
+function normaliseOrderStatus(status: unknown): string {
+  return String(status ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/_/g, ' ')
+}
+
+/**
+ * Orders still working at the exchange, which can be modified or cancelled.
+ * An SL or SL-M order waits in "trigger pending" until its trigger price is
+ * touched; it is as much a working order as an "open" one.
+ */
+function isWorkingOrder(status: unknown): boolean {
+  const s = normaliseOrderStatus(status)
+  return s === 'open' || s === 'trigger pending'
 }
 
 export default function OrderBook() {
@@ -169,7 +188,7 @@ export default function OrderBook() {
     const filtered =
       statusFilter.length === 0
         ? orders
-        : orders.filter((order) => statusFilter.includes(order.order_status))
+        : orders.filter((order) => statusFilter.includes(normaliseOrderStatus(order.order_status)))
 
     // 2. Sort Logic
     return [...filtered].sort((a, b) => {
@@ -413,7 +432,7 @@ export default function OrderBook() {
     }
   }
 
-  const openOrders = orders.filter((o) => o.order_status === 'open')
+  const openOrders = orders.filter((o) => isWorkingOrder(o.order_status))
 
   const FilterChip = ({ status, label }: { status: string; label: string }) => (
     <Button
@@ -480,6 +499,7 @@ export default function OrderBook() {
                     <div className="flex flex-wrap gap-2">
                       <FilterChip status="complete" label="Complete" />
                       <FilterChip status="open" label="Open" />
+                      <FilterChip status="trigger pending" label="Trigger Pending" />
                       <FilterChip status="rejected" label="Rejected" />
                       <FilterChip status="cancelled" label="Cancelled" />
                     </div>
@@ -712,9 +732,14 @@ export default function OrderBook() {
                     </TableHeader>
                     <TableBody>
                       {sortedAndFilteredOrders.map((order, index) => {
-                        const status = statusConfig[order.order_status] || statusConfig.open
+                        // A status this page has no style for keeps its own
+                        // words; it is never shown as "open" when it is not.
+                        const status = statusConfig[normaliseOrderStatus(order.order_status)] ?? {
+                          ...statusConfig.open,
+                          label: String(order.order_status ?? ''),
+                        }
                         const StatusIcon = status.icon
-                        const canCancel = order.order_status === 'open'
+                        const canCancel = isWorkingOrder(order.order_status)
 
                         return (
                           <TableRow key={`${order.orderid}-${index}`}>

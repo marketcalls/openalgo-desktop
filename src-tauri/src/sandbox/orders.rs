@@ -500,8 +500,9 @@ pub(crate) async fn cancel(core: &Arc<Core>, orderid: &str) -> SbResult<OrderMes
 }
 
 /// Cancel every resting order of the current session: `open` and
-/// `trigger pending`. (The web looked for `"trigger_pending"` and so never
-/// cancelled a resting SL or SL-M order.)
+/// `trigger pending`, by the status the sandbox holds, not the one the
+/// order book reports. (The web looked for `"trigger_pending"` and so never
+/// cancelled a resting SL or SL-M order until openalgo 1573abdb0.)
 pub(crate) async fn cancel_all(core: &Arc<Core>) -> SbResult<CancelAllReply> {
     let ids = blocking(core, |c| {
         let since = ts(c.session_start());
@@ -551,6 +552,22 @@ pub(crate) async fn cancel_all(core: &Arc<Core>) -> SbResult<CancelAllReply> {
 // Books
 // ---------------------------------------------------------------------------
 
+/// The `order_status` the order book and order status report (web
+/// `api_order_status`, 37a0b0cdc). An SL or SL-M order waiting for its
+/// trigger is held as `trigger pending`, which the engine needs and the
+/// order-update stream reports; over REST it is `open`, as Zerodha's book
+/// reports it, because strategies built on the API treat `open` as the
+/// working state and are tested in analyzer mode before going live.
+fn api_order_status(status: OrderStatus) -> &'static str {
+    match status {
+        OrderStatus::TriggerPending => OrderStatus::Open.as_str(),
+        other => other.as_str(),
+    }
+}
+
+/// Counts by the status the book reports, so an order waiting for its
+/// trigger counts as open (web 37a0b0cdc dropped
+/// `total_trigger_pending_orders`).
 fn statistics(orders: &[OrderRow]) -> OrderStatistics {
     let mut s = OrderStatistics::default();
     for o in orders {
@@ -560,9 +577,8 @@ fn statistics(orders: &[OrderRow]) -> OrderStatistics {
         }
         match o.order_status {
             OrderStatus::Complete => s.total_completed_orders += 1,
-            OrderStatus::Open => s.total_open_orders += 1,
+            OrderStatus::Open | OrderStatus::TriggerPending => s.total_open_orders += 1,
             OrderStatus::Rejected => s.total_rejected_orders += 1,
-            OrderStatus::TriggerPending => s.total_trigger_pending_orders += 1,
             OrderStatus::Cancelled => {}
         }
     }
@@ -582,7 +598,7 @@ pub fn orderbook_reply(orders: &[OrderRow]) -> OrderbookReply {
             trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
             pricetype: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
-            order_status: o.order_status.as_str().to_string(),
+            order_status: api_order_status(o.order_status).to_string(),
             average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,
@@ -614,7 +630,7 @@ pub fn order_status_reply(o: &OrderRow) -> OrderStatusReply {
             trigger_price: money(o.trigger_price.unwrap_or(Decimal::ZERO)),
             price_type: o.price_type.as_str().to_string(),
             product: o.product.as_str().to_string(),
-            order_status: o.order_status.as_str().to_string(),
+            order_status: api_order_status(o.order_status).to_string(),
             average_price: money(o.average_price.unwrap_or(Decimal::ZERO)),
             filled_quantity: o.filled_quantity,
             pending_quantity: o.pending_quantity,

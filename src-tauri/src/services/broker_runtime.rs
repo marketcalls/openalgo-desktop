@@ -34,6 +34,7 @@ use crate::error::AppError;
 use crate::events::{self, Event, EventBus};
 use crate::feed::bridge;
 use crate::feed::{InstrumentKey, Mode};
+use crate::services::master_contract_service::cutoff_refresh::PendingCutoff;
 use crate::services::master_contract_service::{self, DownloadClaims};
 use crate::state::{AppState, BrokerSession};
 use crate::websocket::{FeedFactory, WebSocketManager};
@@ -77,6 +78,9 @@ pub struct BrokerRuntime {
     pub depth_ws: Arc<WebSocketManager>,
     /// Master contract download claims (one per broker).
     pub claims: DownloadClaims,
+    /// A refresh at the master contract cutoff waiting out a running
+    /// download; dropped with the session.
+    pub(crate) cutoff: Mutex<Option<PendingCutoff>>,
     tasks: Arc<Mutex<JoinSet<()>>>,
     active: Mutex<Option<Arc<dyn Broker>>>,
     /// When the session last activated was authenticated (the daily
@@ -101,6 +105,7 @@ impl BrokerRuntime {
             order_ws: Arc::new(WebSocketManager::new()),
             depth_ws: Arc::new(WebSocketManager::new()),
             claims: DownloadClaims::default(),
+            cutoff: Mutex::new(None),
             tasks: Arc::new(Mutex::new(JoinSet::new())),
             active: Mutex::new(None),
             started: Mutex::new(None),
@@ -181,9 +186,7 @@ impl BrokerRuntime {
             tracing::warn!("No adapter for {}; nothing to start", session.broker_id);
             return;
         };
-        let auth = AuthToken::new(session.auth_token.expose())
-            .with_feed(session.feed_token.as_ref().map(|s| s.expose().to_string()))
-            .with_user_id(session.user_id.clone());
+        let auth = session.auth();
         *self.active.lock() = Some(broker.clone());
         *self.started.lock() = Some(session.authenticated_at);
         // Every order update this session relays carries its generation; one
@@ -271,6 +274,8 @@ impl BrokerRuntime {
     async fn teardown_locked(&self, ctx: &AppState) -> Option<&'static str> {
         // Updates still queued from the ending session are stale from here.
         ctx.bus.begin_session();
+        // A new session never inherits this one's refresh at the cutoff.
+        *self.cutoff.lock() = None;
         let mut tasks = std::mem::take(&mut *self.tasks.lock());
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}

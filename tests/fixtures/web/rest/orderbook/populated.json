@@ -511,7 +511,7 @@
             "average_price": 0.0,
             "exchange": "NSE",
             "filled_quantity": 0,
-            "order_status": "trigger pending",
+            "order_status": "open",
             "orderid": "26100363343152",
             "pending_quantity": 1,
             "price": 0.0,
@@ -529,7 +529,7 @@
             "average_price": 0.0,
             "exchange": "NSE",
             "filled_quantity": 0,
-            "order_status": "trigger pending",
+            "order_status": "open",
             "orderid": "26100356024725",
             "pending_quantity": 1,
             "price": 1261.1,
@@ -636,10 +636,9 @@
         "statistics": {
           "total_buy_orders": 25,
           "total_completed_orders": 28,
-          "total_open_orders": 3,
+          "total_open_orders": 5,
           "total_rejected_orders": 0,
-          "total_sell_orders": 9,
-          "total_trigger_pending_orders": 2
+          "total_sell_orders": 9
         }
       },
       "mode": "analyze",

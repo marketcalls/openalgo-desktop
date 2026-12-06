@@ -153,7 +153,7 @@ NOTES2 = {
     ("analyzer", "toggle_to_live_false"): "data:{analyze_mode:false, message:'Analyzer mode switched to live', mode:'live', total_logs}",
     ("analyzer", "toggle_back_to_analyze_true"): "message 'Analyzer mode switched to analyze'",
     ("analyzer", "toggle_error_invalid_mode"): "400 stringified dict, no mode key",
-    ("orderbook", "populated"): "orders newest first; statistics {total_buy_orders,total_completed_orders,total_open_orders,total_rejected_orders,total_sell_orders,total_trigger_pending_orders}",
+    ("orderbook", "populated"): "orders newest first; statistics {total_buy_orders,total_completed_orders,total_open_orders,total_rejected_orders,total_sell_orders} (hand-edited for web 37a0b0cdc, see the end)",
     ("tradebook", "populated"): "rows {action, average_price, exchange, orderid, price, product, quantity, strategy, symbol, timestamp, trade_value, tradeid:'TRADE-YYYYMMDD-HHMMSS-<8hex>'}",
     ("positionbook", "populated"): "rows {average_price, exchange, lot_size (float), ltp, pnl, pnlpercent, product, quantity, symbol, today_realized_pnl, total_pnl_today, unrealized_pnl}",
     ("positionbook", "after_closeposition"): "closed (qty 0) positions are NOT listed",

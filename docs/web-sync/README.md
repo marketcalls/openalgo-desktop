@@ -1,6 +1,6 @@
 # Web sync checkpoints
 
-Next sync starts after f83592a0b230459f3cb0ce845fe16c9c011f2043 (OpenAlgo web main, 2026-11-26 14:40 IST)
+Next sync starts after 1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4 (OpenAlgo web main, 2026-12-02 15:32 IST)
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
@@ -13,6 +13,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-03 | `f83592a0b..1c88438ec` | 1.0.11 | [sync-2026-12-03.md](sync-2026-12-03.md) |
 | 2026-11-26 | `b53816a76..f83592a0b` | 1.0.10 | [sync-2026-11-26.md](sync-2026-11-26.md) |
 | 2026-11-17 | `a1b9e3250..b53816a76` | 1.0.8 and 1.0.9 | [sync-2026-11-17.md](sync-2026-11-17.md) |
 | 2026-11-08 | `a9370edf8..a1b9e3250` | 1.0.6 | message of desktop commit `e8d91272` |

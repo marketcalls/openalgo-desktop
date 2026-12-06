@@ -41,6 +41,15 @@ pub struct BrokerSession {
     pub authenticated_at: DateTime<Utc>,
 }
 
+impl BrokerSession {
+    /// The credentials an adapter call takes for this session.
+    pub(crate) fn auth(&self) -> crate::brokers::types::AuthToken {
+        crate::brokers::types::AuthToken::new(self.auth_token.expose())
+            .with_feed(self.feed_token.as_ref().map(|t| t.expose().to_string()))
+            .with_user_id(self.user_id.clone())
+    }
+}
+
 /// Symbol master row (every web `SymToken` column).
 pub use crate::brokers::common::symbols::SymToken as SymbolInfo;
 use crate::brokers::common::symbols::SymbolResolver;

@@ -29,6 +29,9 @@ macro_rules! fixture {
 
 /// Web test/test_fyers_hsm_update_merge.py (openalgo#2318, #2323).
 mod hsm_update_merge;
+/// Web test/test_fyers_master_contract_guard.py and
+/// test/test_fyers_cash_expiry.py (openalgo#2516).
+mod master_guard;
 /// Web test/test_fyers_quote_feed.py (openalgo#2376).
 mod quote_feed;
 

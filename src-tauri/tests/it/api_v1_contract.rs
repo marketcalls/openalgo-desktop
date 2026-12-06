@@ -41,9 +41,11 @@ const SKIP: &[(&str, &str)] = &[
 
 /// Session 2 in recorded order (ANALYZER_SESSION.md). One deliberate
 /// change: the two trigger-pending cancels run before `cancelallorder`,
-/// because the web's cancel-all skipped trigger-pending orders (the first
-/// web defect) and the desktop cancels them, so the recorded order would
-/// make the two single cancels meet already-cancelled orders.
+/// because the recording's cancel-all skipped trigger-pending orders (the
+/// first web defect, fixed in web 1573abdb0; `orderbook/after_cleanup.json`
+/// was edited by hand to match) and the desktop cancels them, so the
+/// recorded order would make the two single cancels meet already-cancelled
+/// orders.
 const SESSION2: &[&str] = &[
     "analyzer/status_before_mutations",
     "expiry/nifty_nfo_futures_session2",
@@ -837,20 +839,6 @@ const VARIABLE: &[(&str, &str, Allow, &str)] = &[
         ".data[].orderid",
         Allow::Any,
         "unmapped ids",
-    ),
-    // Web defect 1: the web's cancel-all skipped trigger-pending orders;
-    // the desktop cancels them (the two single cancels run first, above).
-    (
-        "orderbook/after_cleanup.json",
-        ".data.orders[].order_status",
-        Allow::Pair("\"trigger pending\"", "\"cancelled\""),
-        "web defect 1",
-    ),
-    (
-        "orderbook/after_cleanup.json",
-        ".data.statistics.total_trigger_pending_orders",
-        Allow::Pair("2", "0"),
-        "web defect 1",
     ),
     // Web defect 3: the web could not cancel its OCO, which stayed active
     // with its margin; the desktop cancels it and ends with nothing

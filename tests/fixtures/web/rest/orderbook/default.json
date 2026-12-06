@@ -25,8 +25,7 @@
           "total_completed_orders": 0,
           "total_open_orders": 0,
           "total_rejected_orders": 0,
-          "total_sell_orders": 0,
-          "total_trigger_pending_orders": 0
+          "total_sell_orders": 0
         }
       },
       "mode": "analyze",

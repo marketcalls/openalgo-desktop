@@ -28,6 +28,73 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   list changes, and the WebSocket test pages no longer reconnect after you
   leave them (OpenAlgo web d65432608).
 
+### Brokers
+
+- **Angel One: options whose strike has a decimal part carry the strike as
+  written** (marketcalls/openalgo#2515, OpenAlgo web 00cc90076). EURUSD
+  1.05 is EURUSD29DEC261.05CE, where it read EURUSD29DEC2615CE, so an order
+  for the right name found nothing; a currency, MCX or BSE option with a
+  strike such as 1.025 or 100.05 changes the same way, and no other symbol
+  does. At the next master contract download the sandbox's orders,
+  trades, positions, holdings and GTTs and the strategy book's legs saved
+  under the old form move to the new symbol, so they can still be closed
+  (OpenAlgo web moves nothing). Replace the old form yourself in scalping
+  stops, Strategy module legs and OpenScript deployments, Action Center
+  queued orders, Chartink mappings, the `/trading` watchlists, chart
+  alerts, Flow nodes and Historify.
+- Angel One currency (CDS) contracts have their real tick size: 0.0025 for
+  the rupee pairs and the interest-rate contracts, 0.0001 for EURUSD and
+  GBPUSD and 0.01 for USDJPY, where they read 250, 10 and 1000
+  (marketcalls/openalgo#2515), in symbol search and `/api/v1/symbol` too.
+- A master contract download that brings no usable rows says that your
+  existing symbols were kept and asks you to try again
+  (marketcalls/openalgo#2515). As before, a download that fails on any
+  broker keeps the symbols you had and shows an error status; OpenAlgo web
+  now does the same.
+- Fyers: a master contract download in which one segment's file came back
+  empty or unreadable is refused and your existing symbols are kept; it
+  used to install a master without that segment (NSE stocks, say)
+  (marketcalls/openalgo#2516). A token an earlier segment already listed is
+  no longer listed twice.
+- Kotak: an order whose reply was lost on the way back (the connection
+  dropped after it was sent) is looked up in Kotak's order book by its own
+  tag for two seconds (marketcalls/openalgo#2552). When Kotak shows it, it
+  is reported placed with Kotak's order number; otherwise it stays
+  unconfirmed, is never sent again, and is settled from the order book by
+  that tag. A square-off goes on with the other positions after such an
+  order, as before.
+
+### Master contract
+
+- A master contract downloaded before the 08:00 IST cutoff is downloaded
+  again at 08:00 while that broker's session is live, or as soon as the
+  computer wakes after it, so a session signed in early in the morning no
+  longer trades the whole day on the list from before the cutoff (OpenAlgo
+  web b6217a0d8, marketcalls/openalgo#2533). A download already running is
+  waited out for about 15 minutes.
+- Signing in again to the same broker on the same day keeps the symbols
+  already loaded instead of reading the whole stored master contract
+  again.
+
+### Order Book
+
+- A stop-loss (SL or SL-M) order waiting for its trigger can be modified
+  and cancelled from the Order Book, counts in Cancel All (and, in analyzer
+  mode, in the Open card), has its own Trigger Pending filter, and a
+  status the page has no style for shows in its own words rather than as
+  open (OpenAlgo web 1573abdb0). The sandbox's Cancel All always
+  cancelled such orders on the desktop; OpenAlgo web's now does too.
+
+### Sandbox
+
+- The order book and order status report a stop-loss order waiting for its
+  trigger as `open`, as Zerodha's order book does, where they said
+  `trigger pending`; the order-update stream still says `trigger pending`
+  (OpenAlgo web 37a0b0cdc). The order book statistics count it in
+  `total_open_orders` and no longer carry `total_trigger_pending_orders`.
+  A strategy tested in analyzer mode now sees the status it sees live on
+  Zerodha; treat both `open` and `trigger pending` as working.
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

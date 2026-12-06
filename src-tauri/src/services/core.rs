@@ -146,11 +146,7 @@ pub fn broker_handle(ctx: &AppState) -> Result<BrokerHandle, Reply> {
     let Some(broker) = ctx.brokers.get(&session.broker_id) else {
         return Err(Reply::error(404, BROKER_MODULE_NOT_FOUND));
     };
-    let mut auth =
-        AuthToken::new(session.auth_token.expose()).with_user_id(session.user_id.clone());
-    if let Some(f) = session.feed_token.as_ref() {
-        auth = auth.with_feed(Some(f.expose().to_string()));
-    }
+    let auth = session.auth();
     Ok(BrokerHandle {
         id: session.broker_id,
         broker,
