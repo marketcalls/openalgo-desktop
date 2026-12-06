@@ -519,6 +519,16 @@ pub trait Broker: Send + Sync {
         None
     }
 
+    /// Whether this broker's intraday bars for `req` can be stamped at or
+    /// after the session close while holding the session's last trades
+    /// (TradeSmart's TPSeries: a CDS bar at 15:30, a BFO 1m bar at 15:41).
+    /// The history service then folds them into the session's last bar,
+    /// from the market calendar an adapter cannot read (web tradesmart
+    /// `_fit_to_session`). Default: no.
+    fn history_folds_after_close(&self, _req: &HistoryRequest) -> bool {
+        false
+    }
+
     // ---- GTT (optional) ----
 
     async fn place_gtt(&self, _auth: &AuthToken, _req: &GttRequest) -> Result<GttResponse> {

@@ -88,6 +88,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     drop_flat_open_bar: false,
     eod_widen: false,
     strict_candles: false,
+    fold_after_close: false,
     pre_open_from_calendar: false,
     today_bar_utc: false,
     quote_identity_retries: 0,

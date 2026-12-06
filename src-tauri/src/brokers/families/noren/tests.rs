@@ -5,7 +5,7 @@
 use super::auth::{exchange_request, sha256_hex, split_api_key};
 use super::data::{
     candle_number, clean_intraday, has_finite_prices, parse_candle, parse_candle_strict,
-    pre_open_minutes, quote_matches, repair, sort_dedupe_last, to_depth, to_quote,
+    pre_open_minutes, quote_matches, repair, sort_dedupe_last, to_depth, to_quote, today_quote_bar,
 };
 use super::funds::{basket_body, funds_from, limits_margin_used, own_basket_margin};
 use super::mapping::*;
@@ -1116,26 +1116,34 @@ fn intraday_clean_up_floors_negative_volume_and_keeps_the_pre_open_bar() {
 
 /// Web #2482: Flattrade's intraday bars include the pre-open, so the
 /// history service is told each interval's bar length (its `intrv`, as the
-/// web reads `int(self.timeframe_map[interval])`); daily bars and the
+/// web reads `int(self.timeframe_map[interval])`); TradeSmart too (web
+/// `_fit_to_session`). Daily bars and the
 /// other members' bars are left alone.
 #[test]
-fn only_flattrade_intraday_history_carries_the_pre_open() {
-    let f = flattrade::config();
-    for (interval, minutes) in [
-        ("1m", 1),
-        ("3m", 3),
-        ("5m", 5),
-        ("10m", 10),
-        ("15m", 15),
-        ("30m", 30),
-        ("1h", 60),
-        ("2h", 120),
-    ] {
-        assert_eq!(pre_open_minutes(f, interval), Some(minutes), "{}", interval);
+fn flattrade_and_tradesmart_intraday_history_carries_the_pre_open() {
+    for f in [flattrade::config(), tradesmart::config()] {
+        for (interval, minutes) in [
+            ("1m", 1),
+            ("3m", 3),
+            ("5m", 5),
+            ("10m", 10),
+            ("15m", 15),
+            ("30m", 30),
+            ("1h", 60),
+            ("2h", 120),
+        ] {
+            assert_eq!(
+                pre_open_minutes(f, interval),
+                Some(minutes),
+                "{} {}",
+                f.id,
+                interval
+            );
+        }
+        assert_eq!(pre_open_minutes(f, "D"), None);
+        assert_eq!(pre_open_minutes(f, "4h"), None, "not a {} interval", f.id);
     }
-    assert_eq!(pre_open_minutes(f, "D"), None);
-    assert_eq!(pre_open_minutes(f, "4h"), None, "not a Flattrade interval");
-    for cfg in [shoonya::config(), zebu::config(), tradesmart::config()] {
+    for cfg in [shoonya::config(), zebu::config()] {
         for (interval, _) in cfg.timeframes {
             assert_eq!(
                 pre_open_minutes(cfg, interval),
@@ -1347,4 +1355,40 @@ fn feed_parses_acks_ticks_depth_and_orders() {
     f.parse_text(&frame("index_tick"));
     f.on_connected();
     assert_eq!(f.cached(), 0);
+}
+
+/// Today's daily bar comes from GetQuotes. Under `strict_candles` a quote
+/// missing a price, or carrying 0, leaves the bar out (web tradesmart
+/// `_today_candle`): a 0 is finite, so `repair_bars` would keep it and the
+/// chart would draw a drop to zero. Other members keep the web's 0.
+#[test]
+fn todays_quote_bar_needs_full_ohlc_under_strict_candles() {
+    let full = json!({"o":"100","h":"101","l":"99","lp":"100.5","v":"1200"});
+    let bar = today_quote_bar(tradesmart::config(), &full, 7).unwrap();
+    assert_eq!(
+        (bar.open, bar.high, bar.low, bar.close, bar.volume),
+        (100.0, 101.0, 99.0, 100.5, 1200)
+    );
+    for k in ["o", "h", "l", "lp"] {
+        let mut missing = full.clone();
+        missing.as_object_mut().unwrap().remove(k);
+        assert!(
+            today_quote_bar(tradesmart::config(), &missing, 7).is_none(),
+            "{k}"
+        );
+        let mut zero = full.clone();
+        zero[k] = json!("0");
+        assert!(
+            today_quote_bar(tradesmart::config(), &zero, 7).is_none(),
+            "{k}"
+        );
+    }
+    let mut no_open = full.clone();
+    no_open.as_object_mut().unwrap().remove("o");
+    assert_eq!(
+        today_quote_bar(shoonya::config(), &no_open, 7)
+            .unwrap()
+            .open,
+        0.0
+    );
 }
