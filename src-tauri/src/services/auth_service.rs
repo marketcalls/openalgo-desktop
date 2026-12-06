@@ -307,13 +307,28 @@ impl AuthService {
     /// Every browser session ends and every cache is cleared after the
     /// commit; the keys do not change, so they stay in memory.
     pub(crate) fn set_password(state: &AppState, id: i64, old_hash: &str, new: &str) -> Result<()> {
-        state
-            .security
-            .change_password(&state.sqlite, id, old_hash, new, || {
-                AppError::Validation(PASSWORD_CHANGED_MEANWHILE.into())
-            })?;
+        // Every device is signed out in the password's own transaction
+        // (device sign-in design revision R4 M3; the web signs them out
+        // after its commit, best effort).
+        let mut devices = Default::default();
+        state.security.change_password(
+            &state.sqlite,
+            id,
+            old_hash,
+            new,
+            || AppError::Validation(PASSWORD_CHANGED_MEANWHILE.into()),
+            |conn| {
+                devices = crate::device_auth::service::sign_out::password_changed_in(state, conn)?;
+                Ok(())
+            },
+        )?;
         state.sessions.clear();
         Self::clear_caches(state);
+        crate::device_auth::service::sign_out::after_account_event(
+            state,
+            &devices,
+            "password_changed",
+        );
         // No copy of the old password hash or vault may outlive the change
         // (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Password changed");
@@ -327,6 +342,9 @@ impl AuthService {
         state.api_keys.clear();
         state.trading.facts.clear();
         crate::messaging::channels::settings::clear_cache(state);
+        // Device sign-in's caches and signing key; open device sockets are
+        // told to check their standing again.
+        state.device_auth.clear();
     }
 
     /// A new password without the old one, which starts fresh: new keys
@@ -355,6 +373,9 @@ impl AuthService {
         })?;
         let secret = totp::generate_secret();
         let key = api_keys::generate_api_key();
+        // The devices the fresh start signs out (`drop_encrypted_values`
+        // does, in its transaction), for the audit log.
+        let devices = crate::device_auth::service::sign_out::signed_in_now(state);
         state
             .security
             .replace_keys(&state.sqlite, new, |conn, with| {
@@ -375,6 +396,11 @@ impl AuthService {
         state.sessions.clear();
         state.set_broker_session(None);
         Self::clear_caches(state);
+        crate::device_auth::service::sign_out::after_account_event(
+            state,
+            &devices,
+            "password_changed",
+        );
         tracing::info!("Started fresh with a new password; the old encrypted values were dropped");
         Ok(())
     }
@@ -503,6 +529,7 @@ impl AuthService {
     /// Only the desktop window calls this (the `reset_account` command,
     /// after a native confirmation); no HTTP route reaches it.
     pub fn reset_account(state: &AppState) -> Result<()> {
+        let devices = crate::device_auth::service::sign_out::signed_in_now(state);
         {
             let conn = state.sqlite.conn()?;
             conn.execute_batch("BEGIN IMMEDIATE")?;
@@ -526,6 +553,9 @@ impl AuthService {
                 crate::db::sqlite::tunnel::forget_authtoken(&conn)?;
                 crate::agent::models::secrets::wipe(&conn)?;
                 crate::messaging::channels::store::drop_secrets(&conn)?;
+                // Every device, request and signing key goes; device
+                // sign-in is off again.
+                crate::device_auth::store::wipe(&conn)?;
                 // The keys go with the account; the next setup makes new
                 // ones (KEY-01).
                 crate::db::sqlite::key_vault::delete(&conn)?;
@@ -550,6 +580,11 @@ impl AuthService {
         Self::clear_caches(state);
         state.sessions.clear();
         state.set_broker_session(None);
+        crate::device_auth::service::sign_out::after_account_event(
+            state,
+            &devices,
+            "account_reset",
+        );
         Ok(())
     }
 

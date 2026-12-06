@@ -777,6 +777,68 @@ async fn app_info_says_this_is_desktop() {
     );
 }
 
+/// Web test/test_device_auth_freshness.py::test_a_password_login_stamps_the_session,
+/// test_the_password_step_of_a_two_factor_login_does_not_stamp and
+/// test_a_login_completed_with_the_authenticator_stamps_the_session: device
+/// approvals need a password check within ten minutes, and a completed
+/// sign-in is one.
+#[tokio::test]
+async fn a_completed_sign_in_stamps_the_password_check() {
+    let h = H::new();
+    h.setup();
+    let login = || multipart("/auth/login", &[("username", USER), ("password", PASSWORD)]);
+    let stamp = |cookie: &str| {
+        h.ctx()
+            .sessions
+            .get(cookie.trim_start_matches("session="), h.ctx().now())
+            .unwrap()
+            .password_verified_at
+    };
+    let (s, headers, _) = h.send(login()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
+
+    let id = AuthService::user_id(h.ctx(), USER).unwrap().unwrap();
+    AuthService::set_two_factor(
+        h.ctx(),
+        id,
+        crate::db::sqlite::user::TwoFactorFlags {
+            enabled: true,
+            login: true,
+            password_reset: false,
+            mcp: false,
+        },
+    )
+    .unwrap();
+    let (s, headers, b) = h.send(login()).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let cookie = cookie_from(&headers).unwrap();
+    assert_eq!(
+        stamp(&cookie),
+        None,
+        "the password step of a two-factor sign-in"
+    );
+    let (_, secret) = AuthService::profile(h.ctx(), USER).unwrap().unwrap();
+    let code =
+        crate::security::totp::generate(secret.unwrap().expose(), h.ctx().now().timestamp() as u64)
+            .unwrap();
+    let csrf = h
+        .ctx()
+        .sessions
+        .get(cookie.trim_start_matches("session="), h.ctx().now())
+        .unwrap()
+        .csrf_token;
+    let (s, headers, b) = h
+        .send(with_session(
+            post_json("/auth/login/totp", json!({"totp_code": code})),
+            &cookie,
+            Some(&csrf),
+        ))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
+}
+
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
     let public: Vec<String> = routes::table()

@@ -119,6 +119,7 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "102_alert_channels",
         crate::messaging::channels::store::migrate,
     ),
+    ("103_device_auth", crate::device_auth::store::migrate),
 ];
 
 /// Run all database migrations

@@ -75,8 +75,11 @@ impl SecurityManager {
     /// transaction, so no state exists in which one changed and the other
     /// did not. Applies only while the stored hash is still `old_hash`, the
     /// one the request was checked against (SEC-02b); otherwise
-    /// `stale` is returned as the error. The keys must be unlocked (the
-    /// trader is signed in) and stay installed.
+    /// `stale` is returned as the error. `also` runs inside the same
+    /// transaction, after both writes (every device signed out), so a
+    /// change made to cut off a lost phone never commits while the phone
+    /// stays signed in. The keys must be unlocked (the trader is signed in)
+    /// and stay installed.
     pub fn change_password(
         &self,
         db: &SqliteDb,
@@ -84,6 +87,7 @@ impl SecurityManager {
         old_hash: &str,
         new_password: &str,
         stale: impl FnOnce() -> AppError,
+        also: impl FnOnce(&Connection) -> Result<()>,
     ) -> Result<()> {
         let _change = self.vault_lock.lock();
         let keys = self.keys()?;
@@ -104,7 +108,8 @@ impl SecurityManager {
                 if self.fail_rewrap.load(std::sync::atomic::Ordering::SeqCst) {
                     return Err(AppError::Io(std::io::Error::other("test fault")));
                 }
-                key_vault::rewrap(&conn, &wrapped)
+                key_vault::rewrap(&conn, &wrapped)?;
+                also(&conn)
             })
         })?;
         self.bump_credentials_epoch();

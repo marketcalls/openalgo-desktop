@@ -339,7 +339,8 @@ pub struct Witness {
 /// The first encrypted value in the database: the account's TOTP secret,
 /// else the API key, else saved broker keys, else a stored broker session,
 /// else the tunnel's ngrok authtoken, else an Agent key, else a Flow
-/// webhook secret, else a Slack or Discord alert webhook.
+/// webhook secret, else a Slack or Discord alert webhook, else the device
+/// sign-in signing key.
 /// `None` when nothing is encrypted yet (then any key will do).
 pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
     let first = |sql: &str| -> Result<Option<(String, String, String)>> {
@@ -397,7 +398,10 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
     if let Some(w) = crate::flow::store::witness(conn)? {
         return Ok(Some(w));
     }
-    crate::messaging::channels::store::witness(conn)
+    if let Some(w) = crate::messaging::channels::store::witness(conn)? {
+        return Ok(Some(w));
+    }
+    crate::device_auth::store::signing_keys::witness(conn)
 }
 
 /// Every value the data key encrypts, dropped for a fresh start (a
@@ -417,7 +421,9 @@ pub fn witness(conn: &Connection) -> Result<Option<Witness>> {
 /// they needed one: `agent::models::secrets::wipe`), and every Flow
 /// webhook secret, with its webhook turned off (`flow::store::drop_secrets`),
 /// and the Slack and Discord alert webhooks, with their channels switched
-/// off (`messaging::channels::store::drop_secrets`).
+/// off (`messaging::channels::store::drop_secrets`), and device sign-in's
+/// signing key, with every device signed out and every request not yet
+/// collected denied (`device_auth::store::drop_secrets`).
 ///
 /// A new encrypted column must be added here and to `witness` (and the
 /// test that fills every one of them).
@@ -442,6 +448,7 @@ pub fn drop_encrypted_values(conn: &Connection) -> Result<()> {
     crate::agent::models::secrets::wipe(conn)?;
     crate::flow::store::drop_secrets(conn)?;
     crate::messaging::channels::store::drop_secrets(conn)?;
+    crate::device_auth::store::drop_secrets(conn)?;
     Ok(())
 }
 
@@ -521,7 +528,18 @@ mod tests {
              VALUES ('Gap fade', '[]', '[]', 'tok', 'c', 'n', 1, 't', 't');
              INSERT INTO alert_channels (channel, enabled, categories, webhook_url, updated_at)
              VALUES ('slack', 1, 'orders_placed', 'v1:n:c', 't'),
-                    ('telegram', 0, 'gtt_orders', NULL, 't');",
+                    ('telegram', 0, 'gtt_orders', NULL, 't');
+             INSERT INTO device_signing_keys (kid, algorithm, private_key_encrypted,
+                 private_key_nonce, created_at)
+             VALUES ('k1', 'EdDSA', 'c', 'n', 1);
+             INSERT INTO device_grants (public_id, username, client_id, device_name, scopes,
+                 created_at, expires_at)
+             VALUES ('dev1', 'trader', 'openalgo-mobile', 'Pixel', 'read:market', 1, 9999999999);
+             INSERT INTO device_refresh_tokens (grant_id, token_digest, created_at, expires_at)
+             VALUES (1, 'd1', 1, 9999999999);
+             INSERT INTO device_authorizations (device_code_digest, user_code_digest, client_id,
+                 device_name, requested_scopes, created_at, expires_at)
+             VALUES ('dc', 'uc', 'openalgo-mobile', 'Pixel', 'read:market', 1, 9999999999);",
         )
         .unwrap();
         conn.execute_batch("BEGIN IMMEDIATE").unwrap();
@@ -587,6 +605,20 @@ mod tests {
             0,
             "a model whose key went is tested again before it runs"
         );
+        assert_eq!(n("SELECT COUNT(*) FROM device_signing_keys"), 0);
+        assert_eq!(
+            one("SELECT revoke_reason FROM device_grants").as_deref(),
+            Some("password_changed"),
+            "every device is signed out"
+        );
+        assert_eq!(
+            n("SELECT COUNT(*) FROM device_refresh_tokens WHERE revoked_at IS NULL"),
+            0
+        );
+        assert_eq!(
+            one("SELECT deny_reason FROM device_authorizations").as_deref(),
+            Some("password_changed")
+        );
         assert!(
             witness(&conn).unwrap().is_none(),
             "nothing encrypted is left"
@@ -628,7 +660,17 @@ mod tests {
         let (_d, db) = db();
         let conn = db.conn().unwrap();
         assert!(witness(&conn).unwrap().is_none());
-        // An Agent key, when it is the only encrypted value.
+        // Device sign-in's signing key comes last, and is a witness alone.
+        conn.execute_batch(
+            "INSERT INTO device_signing_keys (kid, algorithm, private_key_encrypted,
+                 private_key_nonce, created_at)
+             VALUES ('k1', 'EdDSA', 'dc', 'dn', 1);",
+        )
+        .unwrap();
+        let w = witness(&conn).unwrap().unwrap();
+        assert_eq!((w.ciphertext.as_str(), w.nonce.as_str()), ("dc", "dn"));
+        assert_eq!(w.aad, Aad::new("device_signing_keys", "private_key", "k1"));
+        // An Agent key, when it is the only encrypted value besides it.
         conn.execute_batch(
             "INSERT INTO ag_secret (name, ciphertext) VALUES ('provider:openai', 'v1:an:ac')",
         )

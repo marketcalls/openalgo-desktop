@@ -358,6 +358,12 @@ impl SecurityManager {
         Ok(hashing::lookup_hmac(self.keys()?.pepper.expose(), api_key))
     }
 
+    /// The digest a device sign-in code or token is stored under
+    /// ([`hashing::device_digest`]); `Err(Locked)` while the keys are locked.
+    pub fn device_digest(&self, value: &str) -> Result<String> {
+        Ok(hashing::device_digest(self.keys()?.pepper.expose(), value))
+    }
+
     /// The identity of a broker's saved keys ([`hashing::broker_keys_hmac`]).
     pub fn broker_keys_identity(&self, parts: &[&str]) -> Result<String> {
         Ok(hashing::broker_keys_hmac(

@@ -29,6 +29,7 @@ pub mod clock;
 pub mod commands;
 pub mod config;
 pub mod db;
+pub mod device_auth;
 // CI's native E2E test build only; see src/e2e.rs. Its features do not
 // build outside a debug build unless build.rs saw OPENALGO_E2E_BUILD=1.
 #[cfg(all(

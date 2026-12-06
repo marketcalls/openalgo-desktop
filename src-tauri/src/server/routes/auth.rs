@@ -136,6 +136,9 @@ async fn finish_sign_in(
         ctx.sessions.update(&s.id, |x| {
             x.user = Some(username.to_string());
             x.authenticated_at = Some(now);
+            // A completed sign-in proved the password now: device approvals
+            // need that within ten minutes (web `_stamp_password_check`).
+            x.password_verified_at = Some(now);
             x.forget_pending_sign_in();
         });
         s
