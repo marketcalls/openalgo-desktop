@@ -72,6 +72,7 @@ describe('the method list matches what the server protects', () => {
   })
 })
 
+// Web frontend/src/api/client.csrf.test.ts (d65432608), carried verbatim.
 describe('fetchCSRFToken', () => {
   it('refuses a failed token reply rather than sending a request without one', async () => {
     vi.stubGlobal(
