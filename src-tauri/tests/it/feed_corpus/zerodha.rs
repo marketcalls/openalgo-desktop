@@ -29,6 +29,7 @@ corpus_cases!(
         quote_mode,
         quote_packet_without_time,
         ltp_copy_of_full_carries_ltt,
+        quote_and_depth_share_full,
         ltp_mode,
         full_depth_future,
         index_quote,

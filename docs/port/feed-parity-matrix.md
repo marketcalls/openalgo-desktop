@@ -9,7 +9,7 @@ approved when it names the rule it follows (`approvals.json`). 1.0.7 ships when
 `scripts/feed_corpus/release_gate.py --check` passes: every cell "matches web",
 "approved deviation" or "not offered by the web", and every module builds its broker.
 
-Cases: 479. Open gaps: 0. Deviations pending approval: 0.
+Cases: 480. Open gaps: 0. Deviations pending approval: 0.
 
 | Broker | LTP | Quote | Depth 5 | Depth 20 | Depth 30 | Depth 50 | Order updates |
 | --- | --- | --- | --- | --- | --- | --- | --- |
@@ -51,7 +51,7 @@ Cases: 479. Open gaps: 0. Deviations pending approval: 0.
 | upstox | approved deviation: `ltpc_ltp_and_index_quote` | approved deviation: `auction_cas_fields`, `auction_fields_expire`, `full_incremental_merge`, `ltpc_ltp_and_index_quote`, `reconnect_fresh_authorize` | approved deviation: `book_clear`, `full_incremental_merge` | not offered by the web | not offered by the web | not offered by the web | matches web: `order_lifecycle` |
 | wisdom | approved deviation: `ltp_equity_and_index`, `text_1105` | approved deviation: `index_quote_root`, `index_quote_touchline`, `quote_partial_keeps_the_quote`, `quote_root`, `quote_touchline`, `reconnect_replays`, `server_disconnect_reconnects`, `text_1105`, `unsubscribe_keeps_the_others` | approved deviation: `depth_five_and_clear`, `depth_five_beside_twenty`, `depth_zero_slots_kept`, `future_depth_oi` | approved deviation: `depth_five_beside_twenty`, `depth_twenty` | not offered by the web (asked in: `depth_thirty_and_fifty_refused`) | not offered by the web (asked in: `depth_thirty_and_fifty_refused`) | not offered by the web |
 | zebu | approved deviation: `index_ltp_and_quote`, `new_price_without_times` | approved deviation: `frame_without_exchange`, `index_ltp_and_quote`, `new_price_without_times`, `quote_snapshot_and_update`, `quote_without_order_flow`, `reconnect_replays`, `reconnect_starts_afresh` | approved deviation: `depth_future_oi` | not offered by the web | not offered by the web | not offered by the web | matches web: `order_updates` |
-| zerodha | approved deviation: `ltp_copy_of_full_carries_ltt`, `ltp_mode`, `two_clients_mode_change` | approved deviation: `cds_quote_currency_unit`, `index_quote`, `pool_second_connection`, `quote_mode`, `quote_packet_without_time`, `reconnect_replays`, `refused_reconnect`, `two_clients_mode_change` | approved deviation: `full_depth_future`, `index_full`, `ltp_copy_of_full_carries_ltt` | not offered by the web | not offered by the web | not offered by the web | matches web: `order_postbacks` |
+| zerodha | approved deviation: `ltp_copy_of_full_carries_ltt`, `ltp_mode`, `two_clients_mode_change` | approved deviation: `cds_quote_currency_unit`, `index_quote`, `pool_second_connection`, `quote_and_depth_share_full`, `quote_mode`, `quote_packet_without_time`, `reconnect_replays`, `refused_reconnect`, `two_clients_mode_change` | approved deviation: `full_depth_future`, `index_full`, `ltp_copy_of_full_carries_ltt`, `quote_and_depth_share_full` | not offered by the web | not offered by the web | not offered by the web | matches web: `order_postbacks` |
 
 ## Scenarios covered
 
@@ -1760,4 +1760,5 @@ Cases: 479. Open gaps: 0. Deviations pending approval: 0.
 | zerodha | `index_full` | `price_change_percent` | web-defect | `zerodha-dhan-web-defects` | Kite's index packet carries the change but not the percent; the web sends 0 (zerodha_adapter.py:626, tick.get('price_change_percent', 0)), the desktop works it out from the change and the previous close (200.10 / 24300 = 0.82%). |
 | zerodha | `index_quote` | `price_change_percent` | web-defect | `zerodha-dhan-web-defects` | Kite's index packet carries the change but not the percent; the web sends 0 (zerodha_adapter.py:626, tick.get('price_change_percent', 0)), the desktop works it out from the change and the previous close (200.10 / 24300 = 0.82%). |
 | zerodha | `ltp_copy_of_full_carries_ltt` | `fan-out` | desktop-decision | `one-frame-per-held-mode` | The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode. |
+| zerodha | `quote_and_depth_share_full` | `fan-out` | desktop-decision | `one-frame-per-held-mode` | The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode. |
 | zerodha | `two_clients_mode_change` | `fan-out` | desktop-decision | `one-frame-per-held-mode` | The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode. |

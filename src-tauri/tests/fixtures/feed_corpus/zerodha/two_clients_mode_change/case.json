@@ -1,6 +1,6 @@
 {
   "broker": "zerodha",
-  "summary": "Two clients on one instrument: an LTP holder, then a Quote holder moves Kite's mode to quote; one quote packet serves both, each at its mode; the Quote holder leaving moves Kite back to ltp, and the last one leaving unsubscribes.",
+  "summary": "Two clients on one instrument: an LTP holder, then a Quote holder moves Kite's mode to full (web 33ef372bf); one packet serves both, each at its mode (a 44-byte quote packet, which has no time, so neither frame carries ltt); the Quote holder leaving moves Kite back to ltp, and the last one leaving unsubscribes.",
   "scenarios": [
     "subscription-lifecycle",
     "mode-change"
