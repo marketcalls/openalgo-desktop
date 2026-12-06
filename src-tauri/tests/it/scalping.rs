@@ -2196,6 +2196,7 @@ async fn an_unconfirmed_scalping_order_survives_a_restart() {
         exchange_timestamp: None,
         rejection_reason: None,
         order_tag: None,
+        reported_filled_quantity: None,
     }]));
     h.ctx.reconciler.pass().await;
     let (_, b) = call(

@@ -399,6 +399,7 @@ pub fn map_orders(rows: &[PaytmOrder], symbols: &SymbolResolver) -> Vec<Order> {
             let status = map_status(&o.display_status);
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: o.order_no.clone(),
                 exchange_order_id: non_empty(&o.exch_order_no),
                 symbol: oa_symbol(symbols, &o.security_id, &exchange),

@@ -32,6 +32,7 @@ fn row(symbol: &str, exchange: &str, token: &str) -> SymToken {
 fn order(id: &str, status: &str) -> Order {
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: id.into(),
         exchange_order_id: None,
         symbol: "SBIN".into(),

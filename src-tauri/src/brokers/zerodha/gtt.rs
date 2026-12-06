@@ -1,7 +1,12 @@
 //! GTT triggers (web `api/gtt_api.py`, `mapping/gtt_data.py`).
 //!
 //! Kite GTT orders are LIMIT only, so a MARKET request is converted to a
-//! Market-Price-Protected LIMIT, as on the web.
+//! Market-Price-Protected LIMIT, as on the web. Each leg of the book names
+//! the order it placed when it fired, and the history book lists the GTTs
+//! cancelled through OpenAlgo (`cancelled`, web #2511).
+
+mod cancelled;
+pub(crate) use cancelled::CancelledGtts;
 
 use super::mapping;
 use super::{Body, Category, ZerodhaBroker};
@@ -174,6 +179,9 @@ pub async fn modify_gtt(
     Ok(r)
 }
 
+/// Cancel a GTT and keep it for the history book: an accepted cancel, or a
+/// refused one of a GTT Kite says is already cancelled (`cancelled`, web
+/// #2511). The cancel's own answer is returned unchanged.
 pub async fn cancel_gtt(
     b: &ZerodhaBroker,
     auth: &AuthToken,
@@ -182,7 +190,8 @@ pub async fn cancel_gtt(
     if trigger_id.is_empty() {
         return Err(AppError::Validation("trigger_id is required".into()));
     }
-    let data: Value = b
+    let generation = b.cancelled_gtts.generation();
+    let sent: Result<Value> = b
         .call(
             Method::DELETE,
             &format!("/gtt/triggers/{}", urlencoding::encode(trigger_id)),
@@ -190,7 +199,9 @@ pub async fn cancel_gtt(
             Body::None,
             Category::Order,
         )
-        .await?;
+        .await;
+    cancelled::remember(b, auth, trigger_id, sent.is_ok(), generation).await;
+    let data = sent?;
     let id = super::gtt::trigger_id(&data);
     Ok(GttResponse {
         trigger_id: if id.is_empty() {
@@ -214,6 +225,42 @@ pub struct KiteGttOrder {
     pub order_type: String,
     #[serde(deserialize_with = "string_lenient")]
     pub product: String,
+    /// Kite's report of the order the leg placed when the GTT fired, on the
+    /// leg that fired only; read loosely (`order_result`), since a shape
+    /// Kite did not document must not cost the whole book.
+    pub result: Value,
+}
+
+impl KiteGttOrder {
+    /// `result.order_result`, or nothing (web `_order_result`).
+    fn order_result(&self) -> Option<&serde_json::Map<String, Value>> {
+        self.result.get("order_result")?.as_object()
+    }
+
+    /// The order a fired leg placed and Kite's reason when it could not
+    /// place one (web `_child_order_id`, `_rejection_reason`): an id only
+    /// when Kite placed the order, and a reason only when it says `failed`.
+    fn child_order(&self) -> GttChildOrder {
+        let field = |k: &str| match self.order_result().and_then(|r| r.get(k)) {
+            Some(Value::String(s)) => s.clone(),
+            Some(Value::Number(n)) => n.to_string(),
+            _ => String::new(),
+        };
+        let status = field("status").to_ascii_lowercase();
+        let order_id = field("order_id");
+        let placed = status.is_empty() || status == "success";
+        let reason = field("rejection_reason");
+        GttChildOrder {
+            triggered_order_id: (placed && !order_id.is_empty()).then_some(order_id),
+            rejection_reason: (status == "failed").then(|| {
+                if reason.is_empty() {
+                    "The broker could not place this order.".to_string()
+                } else {
+                    reason
+                }
+            }),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
@@ -271,6 +318,8 @@ pub fn map_gtt_book(rows: Vec<KiteGtt>, b: &ZerodhaBroker, include_history: bool
                     .orders
                     .into_iter()
                     .map(|o| GttLeg {
+                        // Read before the fields below move out of `o`.
+                        child_order: Some(o.child_order()),
                         action: o.transaction_type,
                         quantity: mapping::from_kite_quantity(o.quantity, &br, &ex, lot),
                         price: o.price,
@@ -291,6 +340,9 @@ pub fn map_gtt_book(rows: Vec<KiteGtt>, b: &ZerodhaBroker, include_history: bool
         .collect()
 }
 
+/// Kite's GTT list; with the history, also the GTTs cancelled through
+/// OpenAlgo that the list leaves out (`cancelled`, web #2511). The active
+/// book is Kite's list alone.
 pub async fn get_gtt_book(
     b: &ZerodhaBroker,
     auth: &AuthToken,
@@ -305,9 +357,9 @@ pub async fn get_gtt_book(
             Category::Other,
         )
         .await?;
-    Ok(map_gtt_book(
-        env.data.unwrap_or_default(),
-        b,
-        include_history,
-    ))
+    let mut rows = env.data.unwrap_or_default();
+    if include_history {
+        b.cancelled_gtts.add_unlisted(&mut rows);
+    }
+    Ok(map_gtt_book(rows, b, include_history))
 }

@@ -383,6 +383,7 @@ pub fn map_order(symbols: &SymbolResolver, o: &Value) -> Order {
     let reason = text(o, "error_message");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: text(o, "id"),
         exchange_order_id: Some(text(o, "exch_order_id")).filter(|s| !s.is_empty()),
         symbol: symbol_for(symbols, &token, &exchange, &text(o, "name")),

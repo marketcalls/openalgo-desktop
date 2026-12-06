@@ -62,6 +62,9 @@ fn master() -> SymbolResolver {
 /// Web test/test_kotak_quote_feed.py (openalgo#2376).
 mod quote_feed;
 
+/// Web test/test_kotak_funds_2424.py (openalgo#2557).
+mod funds_2424;
+
 fn session() -> AuthToken {
     AuthToken::new("tok:::sid-1:::https://cis.kotaksecurities.com/:::acc-1:::E43")
 }
@@ -391,6 +394,7 @@ fn books_carry_the_order_tag() {
     assert_eq!(order_row(&untagged[0])["order_tag"], "");
     let other = crate::brokers::types::Order {
         order_tag: None,
+        reported_filled_quantity: None,
         ..o[0].clone()
     };
     assert!(order_row(&other).get("order_tag").is_none());
@@ -455,12 +459,18 @@ fn holdings_use_master_symbols() {
 // Funds and margin
 // ---------------------------------------------------------------------------
 
+/// The pledged account of web #1955: `Net - Collateral` is the cash after
+/// the 0.2 of margin in use (web #2557).
 #[test]
-fn funds_read_collateral_value_as_cash() {
+fn funds_read_net_less_collateral_as_cash() {
     let f = funds_from_limits(&j(fixture!("limits.json")));
     assert_eq!(
-        (f.available_cash, f.collateral, f.utilised_debits),
-        (179542.8, 222565.5, 0.2)
+        (
+            format!("{:.2}", f.available_cash),
+            f.collateral,
+            f.utilised_debits
+        ),
+        ("179542.60".to_string(), 222565.5, 0.2)
     );
     assert_eq!((f.m2m_unrealized, f.m2m_realized), (-1250.75, 320.0));
     assert_eq!(f.total_margin, 402108.1);

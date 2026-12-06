@@ -196,6 +196,7 @@ pub fn map_order(o: &Value, symbols: &SymbolResolver) -> Order {
     let reason = text(o, "message");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: text(o, "order_id"),
         exchange_order_id: Some(text(o, "exchange_orderid")).filter(|s| !s.is_empty()),
         symbol: oa_symbol(symbols, &text(o, "tradingsymbol"), &exchange),

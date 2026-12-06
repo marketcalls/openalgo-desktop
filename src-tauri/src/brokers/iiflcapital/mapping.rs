@@ -547,6 +547,7 @@ pub fn order_row(row: &Value, symbols: &SymbolResolver) -> Order {
     let validity = text(row.get("validity"));
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: row_order_id(row),
         exchange_order_id: Some(text(row.get("exchangeOrderId"))).filter(|s| !s.is_empty()),
         symbol: resolve_symbol(row, &exchange, symbols),

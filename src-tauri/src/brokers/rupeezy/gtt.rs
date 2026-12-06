@@ -268,6 +268,7 @@ fn gtt_row(
                 }
                 .into(),
                 product: product.clone(),
+                child_order: None,
             })
             .collect(),
         created_at,

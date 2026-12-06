@@ -373,6 +373,7 @@ fn position(symbol: &str, qty: i32, avg: f64, pnl: f64) -> Position {
 fn order_row(id: &str, status: &str) -> Order {
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: id.into(),
         exchange_order_id: None,
         symbol: "SBIN".into(),

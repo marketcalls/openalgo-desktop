@@ -255,6 +255,7 @@ pub fn map_orders(rows: &[Value], symbols: &SymbolResolver) -> Vec<Order> {
                 .unwrap_or_else(|| (quantity - filled).max(0));
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: vs(r, "uniqueorderid").unwrap_or_default(),
                 exchange_order_id: vs(r, "exchorderid"),
                 symbol: oa_symbol(symbols, r, &exchange, "symbol"),

@@ -338,6 +338,7 @@ pub fn to_order(symbols: &SymbolResolver, row: &Value) -> Order {
     let reason = text(row, "Reason");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: text(row, "BrokerOrderId"),
         exchange_order_id: (!exch_id.is_empty() && exch_id != "0").then_some(exch_id),
         symbol,

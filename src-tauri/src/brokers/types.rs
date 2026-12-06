@@ -496,6 +496,15 @@ pub struct Order {
     /// then the row has no such key.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub order_tag: Option<String>,
+    /// The fill the broker confirmed, on brokers whose web book rows carry
+    /// it as `filled_quantity` (Zerodha, web #2506), so a cancelled partial
+    /// fill can be reconciled without inferring it from a position. `None`
+    /// when the broker sent no valid count (a missing or malformed count is
+    /// not a zero) and on every other broker; the row then has no such key.
+    /// `filled_quantity` is the adapter's own reading, which the order paths
+    /// use.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reported_filled_quantity: Option<i32>,
 }
 
 /// An order-book row with the client tag it was placed with, when the
@@ -547,6 +556,7 @@ impl From<Trade> for Order {
             exchange_timestamp: None,
             rejection_reason: None,
             order_tag: t.order_tag,
+            reported_filled_quantity: None,
         }
     }
 }
@@ -890,6 +900,23 @@ pub struct GttLeg {
     pub price: f64,
     pub pricetype: String,
     pub product: String,
+    /// The order this leg placed when the GTT fired, on brokers that report
+    /// it (Zerodha, web #2511); `None` for the others, whose web legs have
+    /// no `triggered_order_id` key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub child_order: Option<GttChildOrder>,
+}
+
+/// What a broker reports of the order a GTT leg placed when it fired.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct GttChildOrder {
+    /// The order to follow; `None` (`null` in the book) until the leg
+    /// fires, and when the broker could not place the order.
+    pub triggered_order_id: Option<String>,
+    /// The broker's reason, only on a leg that fired but whose order the
+    /// broker could not place.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub rejection_reason: Option<String>,
 }
 
 /// GTT book row (web `map_gtt_book`).

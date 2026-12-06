@@ -414,6 +414,7 @@ pub fn map_orders(rows: Vec<DhanOrder>, symbols: &SymbolResolver) -> Vec<Order> 
             let status = map_status(&o.order_status);
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: o.order_id.clone(),
                 exchange_order_id: non_empty(&o.exchange_order_id),
                 symbol: resolve_symbol(symbols, &o.security_id, &exchange, &o.trading_symbol),

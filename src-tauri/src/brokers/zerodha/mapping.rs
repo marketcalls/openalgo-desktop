@@ -264,6 +264,28 @@ pub struct KiteEnvelope<T> {
     pub error_type: String,
 }
 
+/// A Kite count kept as sent: `value` read leniently, as every other Kite
+/// number, and `exact` only when Kite sent a JSON integer, which is what
+/// Kite reports (web #2506 checks `type(x) is int`, so a fraction, a text
+/// or a boolean is not a count).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct KiteCount {
+    pub value: i64,
+    pub exact: Option<i64>,
+}
+
+impl<'de> Deserialize<'de> for KiteCount {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let v = serde_json::Value::deserialize(d)?;
+        let exact = match &v {
+            serde_json::Value::Number(n) => n.as_i64(),
+            _ => None,
+        };
+        let value = i64_lenient(v).map_err(serde::de::Error::custom)?;
+        Ok(Self { value, exact })
+    }
+}
+
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct KiteOrder {
@@ -291,16 +313,14 @@ pub struct KiteOrder {
     pub validity: String,
     #[serde(deserialize_with = "string_lenient")]
     pub product: String,
-    #[serde(deserialize_with = "i64_lenient")]
-    pub quantity: i64,
+    pub quantity: KiteCount,
     #[serde(deserialize_with = "f64_lenient")]
     pub price: f64,
     #[serde(deserialize_with = "f64_lenient")]
     pub trigger_price: f64,
     #[serde(deserialize_with = "f64_lenient")]
     pub average_price: f64,
-    #[serde(deserialize_with = "i64_lenient")]
-    pub filled_quantity: i64,
+    pub filled_quantity: KiteCount,
     #[serde(deserialize_with = "i64_lenient")]
     pub pending_quantity: i64,
     /// The tag the order was placed with (the reconciler's lookup).
@@ -420,6 +440,16 @@ fn non_empty(s: &str) -> Option<String> {
     (!s.is_empty()).then(|| s.to_string())
 }
 
+/// The fill Kite confirmed for an order row, in contracts on MCX (web
+/// `map_order_data`, #2506): integer counts with
+/// `0 <= filled_quantity <= quantity`, checked before the MCX conversion
+/// can hide a malformed fraction. A missing or malformed count is not a
+/// zero, so it gives none.
+fn confirmed_fill(o: &KiteOrder) -> Option<i64> {
+    let (filled, total) = (o.filled_quantity.exact?, o.quantity.exact?);
+    (0..=total).contains(&filled).then_some(filled)
+}
+
 /// `map_order_data` + `transform_order_data`.
 pub fn map_orders(rows: Vec<KiteOrder>, symbols: &SymbolResolver) -> Vec<Order> {
     rows.into_iter()
@@ -427,13 +457,14 @@ pub fn map_orders(rows: Vec<KiteOrder>, symbols: &SymbolResolver) -> Vec<Order> 
             let units = |q| qty_units(symbols, q, &o.tradingsymbol, &o.exchange);
             Order {
                 order_tag: None,
+                reported_filled_quantity: confirmed_fill(&o).map(units),
                 order_id: o.order_id.clone(),
                 exchange_order_id: non_empty(&o.exchange_order_id),
                 symbol: symbols.oa_symbol_or_raw(&o.tradingsymbol, &o.exchange),
                 exchange: o.exchange.clone(),
                 side: o.transaction_type.clone(),
-                quantity: units(o.quantity),
-                filled_quantity: units(o.filled_quantity),
+                quantity: units(o.quantity.value),
+                filled_quantity: units(o.filled_quantity.value),
                 pending_quantity: units(o.pending_quantity),
                 price: o.price,
                 trigger_price: o.trigger_price,

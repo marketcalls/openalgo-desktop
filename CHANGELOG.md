@@ -146,6 +146,47 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   Order updates read IndMoney's documented status codes, a partial fill
   among them (filled quantity worked out from the lots filled).
 
+### Brokers
+
+- Kotak funds show the cash you can trade with as available cash: a deposit
+  made today counts at once, and the figure drops when an order blocks margin
+  and comes back when it is released, as the Kotak app's Available does.
+  Pledged-share margin stays under collateral (marketcalls/openalgo#2557,
+  OpenAlgo web 81ca004a3).
+- Zerodha order book and order status rows carry `filled_quantity`, the
+  quantity Zerodha confirms as filled, so a cancelled order that filled in
+  part shows how much filled without reading your positions. MCX quantities
+  are in units, as everywhere else in OpenAlgo; a row Zerodha sends without
+  a usable count leaves the field out rather than showing 0
+  (marketcalls/openalgo#2506, OpenAlgo web c97b60188).
+- Zerodha's GTT book ties a GTT to what it did. Each leg of a GTT that fired
+  carries `triggered_order_id`, the order Zerodha placed for it, so you can
+  follow its fill; a leg whose order Zerodha could not place carries
+  Zerodha's `rejection_reason` instead, and the position it protected is no
+  longer protected. With `"status": "all"`, the book also lists the GTTs you
+  cancelled through OpenAlgo in the last 18 hours, as Zerodha reports them
+  (`deleted`); they leave the list when you log out or the session ends
+  (marketcalls/openalgo#2511, OpenAlgo web c60b2f21b).
+- Zerodha funds show Kite's available cash, the figure on Kite's Funds page:
+  it drops as an order blocks margin and comes back when the margin is
+  released. OpenAlgo showed the day's opening cash plus pay-in, which never
+  moved with margin use (marketcalls/openalgo#2548, OpenAlgo web dfe685ecb).
+- TradeSmart charts load on `/trading` at every interval again. TradeSmart
+  sends some bars of the closing session with a negative volume, and a bar
+  can come without a price; the chart refused the whole history over one
+  such bar. A negative volume now reads 0, a bar without a price is left
+  out, and a bar's high and low always cover its open and close
+  (marketcalls/openalgo#2568, OpenAlgo web e3488c2a2).
+- TradeSmart 2m, 45m, 3h and 4h charts load for NSE, BSE, BFO and CDS.
+  TradeSmart sends bars outside the session (pre-open minutes on Muhurat, a
+  BSE bar before the open, a CDS bar at 15:30, BFO minutes at 09:09 and
+  15:41), and the chart refused the whole history over one of them. Bars
+  before the open are left out and the day's first bar opens at their last
+  price, a bar running past the open moves to it, and a bar at or after the
+  close joins the session's last bar. Today's daily candle is left out until
+  TradeSmart's quote carries all its prices, instead of drawing a drop to
+  zero (marketcalls/openalgo#2570, OpenAlgo web acc859d1e).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

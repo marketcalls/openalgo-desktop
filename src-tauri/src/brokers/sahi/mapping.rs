@@ -282,6 +282,7 @@ pub fn map_order(row: &Value, symbols: &SymbolResolver) -> Order {
         exchange_timestamp: Some(ist_timestamp(row.get("placed_at"))).filter(|x| !x.is_empty()),
         rejection_reason: Some(rejection).filter(|x| !x.is_empty()),
         order_tag: None,
+        reported_filled_quantity: None,
     }
 }
 

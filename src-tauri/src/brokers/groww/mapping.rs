@@ -252,6 +252,7 @@ pub fn map_order(o: &GrowwOrder, symbols: &SymbolResolver) -> Order {
     };
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: o.groww_order_id.clone(),
         exchange_order_id: (!o.exchange_order_id.is_empty()).then(|| o.exchange_order_id.clone()),
         symbol: oa_symbol(symbols, &o.trading_symbol, &exchange),

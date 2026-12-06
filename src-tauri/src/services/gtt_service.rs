@@ -13,7 +13,7 @@ use super::core::{
 use super::order_service::{fractional_refusal, route_to_pending, Route};
 use super::schemas::{GTT_QUANTITY_NOT_POSITIVE, MAX_BROKER_QUANTITY, QUANTITY_TOO_LARGE};
 use crate::brokers::common::outcome::PlaceOutcome;
-use crate::brokers::types::{GttOrder, GttRequest, GttResponse, GttTriggerType, QuoteKey};
+use crate::brokers::types::{GttLeg, GttOrder, GttRequest, GttResponse, GttTriggerType, QuoteKey};
 use crate::error::AppError;
 use crate::events::{Event, GttKind};
 use crate::sandbox::types::dec_from_f64;
@@ -449,6 +449,24 @@ pub async fn cancel_gtt_with(ctx: &AppState, req: &Value, route: Route) -> Reply
     reply
 }
 
+/// A live GTT leg. `triggered_order_id` (`null` until the leg fires) and,
+/// on a leg whose order the broker could not place, `rejection_reason` are
+/// there only where the broker reports the order a leg placed (Zerodha, web
+/// openalgo#2511); other brokers' legs have neither key.
+fn leg_row(l: &GttLeg) -> Value {
+    let mut leg = json!({
+        "action": l.action, "quantity": l.quantity, "price": l.price,
+        "pricetype": l.pricetype, "product": l.product,
+    });
+    if let Some(child) = &l.child_order {
+        leg["triggered_order_id"] = json!(child.triggered_order_id);
+        if let Some(reason) = &child.rejection_reason {
+            leg["rejection_reason"] = json!(reason);
+        }
+    }
+    leg
+}
+
 fn live_row(g: &GttOrder) -> Value {
     let mut row = json!({
         "trigger_id": g.trigger_id,
@@ -458,10 +476,7 @@ fn live_row(g: &GttOrder) -> Value {
         "exchange": g.exchange,
         "trigger_prices": g.trigger_prices,
         "last_price": g.last_price,
-        "legs": g.legs.iter().map(|l| json!({
-            "action": l.action, "quantity": l.quantity, "price": l.price,
-            "pricetype": l.pricetype, "product": l.product,
-        })).collect::<Vec<_>>(),
+        "legs": g.legs.iter().map(leg_row).collect::<Vec<_>>(),
         "created_at": g.created_at,
         "updated_at": g.updated_at,
         "expires_at": g.expires_at,

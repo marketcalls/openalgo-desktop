@@ -240,6 +240,7 @@ pub fn order_row(o: &Value, symbols: &SymbolResolver) -> Order {
     let validity = s(o, "validity").to_ascii_uppercase();
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: s(o, "orderId"),
         exchange_order_id: Some(s(o, "exchOrderId")).filter(|x| !x.is_empty()),
         symbol,

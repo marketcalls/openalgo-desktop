@@ -232,6 +232,7 @@ pub fn map_gtt_book(rules: Vec<AngelRule>, symbols: &SymbolResolver) -> Vec<GttO
                     price: r.price,
                     pricetype: "LIMIT".into(),
                     product: reverse_gtt_product(&r.producttype),
+                    child_order: None,
                 }],
                 created_at: r.createddate,
                 updated_at: r.updateddate,

@@ -389,6 +389,7 @@ pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Vec<Order>
             };
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: o.id,
                 exchange_order_id: non_empty(&o.exch_ord_id),
                 symbol,

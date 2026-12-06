@@ -292,6 +292,7 @@ pub fn map_order(o: &Value, symbols: &SymbolResolver) -> Order {
     let reason = s(o, "text");
     Order {
         order_tag: None,
+        reported_filled_quantity: None,
         order_id: s(o, "orderid"),
         exchange_order_id: Some(s(o, "exchangeorderid")).filter(|x| !x.is_empty()),
         symbol,

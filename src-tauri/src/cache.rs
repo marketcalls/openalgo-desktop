@@ -165,6 +165,21 @@ impl<K: Eq + Hash + Clone, V: Clone> TtlCache<K, V> {
         }
     }
 
+    /// Every live entry at `now`, the one closest to expiry first (with one
+    /// TTL for all, the oldest fill first): a cache read as a list (the GTTs
+    /// cancelled through OpenAlgo). Expired entries are dropped.
+    pub fn live_entries(&self, now: Instant) -> Vec<(K, V)> {
+        let mut g = self.inner.lock();
+        g.map.retain(|_, (_, exp)| *exp > now);
+        let mut entries: Vec<(&K, &V, Instant)> =
+            g.map.iter().map(|(k, (v, exp))| (k, v, *exp)).collect();
+        entries.sort_by_key(|(_, _, exp)| *exp);
+        entries
+            .into_iter()
+            .map(|(k, v, _)| (k.clone(), v.clone()))
+            .collect()
+    }
+
     /// Drop `key` and stop any read in flight from storing it again. Call
     /// after the writer's commit, never before.
     pub fn invalidate(&self, key: &K) {
@@ -220,6 +235,23 @@ mod tests {
         assert_eq!(c.get(&"k0".into(), t0), None);
         assert_eq!(c.get(&"k9".into(), t0 + Duration::from_secs(70)), None);
         assert_eq!(c.len(), 2, "an expired entry is dropped when read");
+    }
+
+    /// `live_entries` lists what is live, in the order the entries expire.
+    #[test]
+    fn live_entries_in_expiry_order_without_the_expired() {
+        let c: TtlCache<&str, u32> = TtlCache::new(8, Duration::from_secs(60));
+        let t0 = Instant::now();
+        for (i, k) in ["b", "a", "c"].into_iter().enumerate() {
+            let g = c.generation();
+            c.fill(k, i as u32, g, t0 + Duration::from_secs(10 * i as u64));
+        }
+        assert_eq!(c.live_entries(t0), vec![("b", 0), ("a", 1), ("c", 2)]);
+        assert_eq!(
+            c.live_entries(t0 + Duration::from_secs(65)),
+            vec![("a", 1), ("c", 2)]
+        );
+        assert_eq!(c.len(), 2, "the expired entry is dropped");
     }
 
     /// A read that loaded before a writer's invalidation cannot store the

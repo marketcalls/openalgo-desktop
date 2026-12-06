@@ -144,6 +144,69 @@ pub fn drop_bars_after_close(
     kept
 }
 
+/// Fold intraday candles (oldest first) that start at or after the session
+/// close of their IST day into the day's last bar before it (web tradesmart
+/// `_fit_to_session`, openalgo#2570): such a bar holds trades the calendar
+/// does not show, so its high, low, close, volume and OI join that bar, in
+/// the order they traded, rather than being thrown away. On a day with no
+/// bar before the close they are left out, since stamping them at the open
+/// would show after-hours trades as the day's opening. `close_of` answers
+/// a day's close in epoch milliseconds, or `None` when the calendar has no
+/// session that day, which leaves the day as it is; it is asked once per
+/// day.
+pub(crate) fn fold_bars_after_close(
+    candles: Vec<Candle>,
+    mut close_of: impl FnMut(NaiveDate) -> Option<i64>,
+) -> Vec<Candle> {
+    let mut closes: Vec<(NaiveDate, Option<i64>)> = Vec::new();
+    // Each day's last bar before its close, by its place in `out`.
+    let mut last_in_session: Vec<(NaiveDate, usize)> = Vec::new();
+    let mut out: Vec<Candle> = Vec::with_capacity(candles.len());
+    let mut outside = 0usize;
+    for c in candles {
+        let Some(day) = ist_day(c.timestamp) else {
+            out.push(c);
+            continue;
+        };
+        let close = match closes.iter().find(|(d, _)| *d == day) {
+            Some((_, close)) => *close,
+            None => {
+                let close = close_of(day);
+                closes.push((day, close));
+                close
+            }
+        };
+        let Some(close_ms) = close else {
+            out.push(c);
+            continue;
+        };
+        if c.timestamp.saturating_mul(1000) < close_ms {
+            out.push(c);
+            match last_in_session.iter_mut().find(|(d, _)| *d == day) {
+                Some(last) => last.1 = out.len() - 1,
+                None => last_in_session.push((day, out.len() - 1)),
+            }
+            continue;
+        }
+        outside += 1;
+        if let Some(&(_, at)) = last_in_session.iter().find(|(d, _)| *d == day) {
+            let bar = &mut out[at];
+            bar.high = bar.high.max(c.high);
+            bar.low = bar.low.min(c.low);
+            bar.close = c.close;
+            bar.volume = bar.volume.saturating_add(c.volume);
+            bar.oi = c.oi;
+        }
+    }
+    if outside > 0 {
+        tracing::debug!(
+            "Fitted {} history bar(s) at or after the session close into the session",
+            outside
+        );
+    }
+    out
+}
+
 /// The IST calendar day of an epoch-seconds timestamp.
 pub(crate) fn ist_day(ts: i64) -> Option<NaiveDate> {
     chrono::DateTime::from_timestamp(ts, 0)

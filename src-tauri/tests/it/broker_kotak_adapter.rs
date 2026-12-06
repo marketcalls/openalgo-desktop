@@ -603,7 +603,11 @@ async fn funds_and_per_leg_margin() {
     let s = serve(&m).await;
     let b = broker(&s);
     let f = b.get_funds(&auth(&s)).await.unwrap();
-    assert_eq!((f.available_cash, f.collateral), (179542.8, 222565.5));
+    // `Net - Collateral` (web openalgo#2557).
+    assert_eq!(
+        (format!("{:.2}", f.available_cash), f.collateral),
+        ("179542.60".to_string(), 222565.5)
+    );
     assert_eq!(
         m.calls("POST", "/quick/user/limits")[0].body,
         "jData=%7B%22seg%22%3A%22ALL%22%2C%22exch%22%3A%22ALL%22%2C%22prod%22%3A%22ALL%22%7D"

@@ -571,6 +571,7 @@ pub fn map_orders(rows: &[Value], symbols: &SymbolResolver) -> Vec<Order> {
             let eoid = s(r, "exchange_order_id");
             Order {
                 order_tag: None,
+                reported_filled_quantity: None,
                 order_id: s(r, "order_id"),
                 exchange_order_id: (!eoid.is_empty()).then_some(eoid),
                 symbol: oa_symbol(r, &exchange, symbols),
