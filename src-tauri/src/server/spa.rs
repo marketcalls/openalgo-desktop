@@ -27,7 +27,8 @@ struct Assets;
 /// backtesters, and minus the Python Strategy Host (`/python`), which is not
 /// part of this version (maintainer, 2026-10-12): its paths get the app's 404
 /// page. The Agent (`/agent`, `/agent/config`) is back in 1.0.4; Flow
-/// (`/flow`, `/flow/shortcuts`, `/flow/editor/:id`) comes in 1.0.5. `:x`
+/// (`/flow`, `/flow/shortcuts`, `/flow/editor/:id`) comes in 1.0.5; device
+/// sign-in (`/device`, `/devices`, `/admin/device-sign-in`) in 1.0.11. `:x`
 /// matches one path segment; in a route of [`WHOLE_NUMBER_ROUTES`], only
 /// one of digits.
 pub const SPA_ROUTES: &[&str] = &[
@@ -35,6 +36,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/:broker/auth",
     "/action-center",
     "/admin",
+    "/admin/device-sign-in",
     "/admin/diagnostics",
     "/admin/freeze",
     "/admin/holidays",
@@ -56,6 +58,8 @@ pub const SPA_ROUTES: &[&str] = &[
     "/chartink/:strategyId/configure",
     "/chartink/new",
     "/dashboard",
+    "/device",
+    "/devices",
     "/discord",
     "/download",
     "/error",
@@ -262,6 +266,22 @@ mod tests {
         assert!(!is_spa_route("/sandbox/commissions/api/settings"));
         assert!(!is_spa_route("/sandbox/commissions/export"));
         assert!(!is_spa_route("/sandbox/calculator/api/estimate"));
+    }
+
+    /// The device sign-in pages are pages, as on the web (2d9f2fc1a,
+    /// `blueprints/react_app.py`, `strict_slashes=False`): the approval page
+    /// a device's link opens, Connected devices and Admin, Device sign-in.
+    /// Their session and settings APIs stay the server's.
+    #[test]
+    fn device_sign_in_pages_are_served() {
+        assert!(is_spa_route("/device"));
+        assert!(is_spa_route("/device/"));
+        assert!(is_spa_route("/devices"));
+        assert!(is_spa_route("/devices/"));
+        assert!(is_spa_route("/admin/device-sign-in"));
+        assert!(!is_spa_route("/devices/api/list"));
+        assert!(!is_spa_route("/devices/api/gid-1/sign-out"));
+        assert!(!is_spa_route("/admin/api/device-sign-in"));
     }
 
     /// Every page the frontend router knows is served here, and nothing

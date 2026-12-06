@@ -29,6 +29,7 @@ const SHARED_PREFIXES = [
   '/pnltracker',
   '/watchlist',
   '/alerts',
+  // A prefix, so it also sends chart sync's /chart-sync/api data on.
   '/chart',
   '/openscript',
   '/scalping',
@@ -56,6 +57,8 @@ const SHARED_PREFIXES = [
   '/cancel_gtt_order',
   // Flow: the /flow pages and their /flow/api data.
   '/flow',
+  // Device sign-in: the Connected devices page and its /devices/api data.
+  '/devices',
 ]
 
 const pageOrApi = {
@@ -121,6 +124,11 @@ export default defineConfig({
       },
       // Desktop: the in-app Server Settings page's endpoint.
       '/settings/api': {
+        target: BACKEND,
+        changeOrigin: true,
+      },
+      // Desktop: the device sign-in discovery the approval page reads.
+      '/.well-known': {
         target: BACKEND,
         changeOrigin: true,
       },
