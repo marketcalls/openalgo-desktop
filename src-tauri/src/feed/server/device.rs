@@ -192,14 +192,16 @@ impl Session {
             refusal.grant_id.as_deref().unwrap_or("unknown"),
             self.address
         );
-        let mut close_now = false;
+        // Over a spent resource guard only a valid token keeps the socket:
+        // any refusal closes it, not only junk.
+        let mut close_now = !within_guard;
         if refusal.junk {
             let auth = &self.shared.auth;
             let spent = auth.spent(self.caller);
             if !spent {
                 auth.failed(self.caller);
             }
-            close_now = spent || !within_guard;
+            close_now |= spent;
         }
         self.error(code::AUTHENTICATION_ERROR, refusal.message, None);
         self.device_failures = self.device_failures.saturating_add(1);

@@ -794,7 +794,8 @@ fn credential_route(path: &str, headers: &HeaderMap) -> bool {
         || path.starts_with("/flow/webhook/")
         || path == "/oauth/device/token"
         || path == "/oauth/device/revoke"
-        || (device_read_route(path) && crate::device_auth::guard::bearer_token(headers).is_some())
+        || (device_read_route(path)
+            && crate::device_auth::guard::bearer_token(headers).is_some_and(|t| !t.is_empty()))
 }
 
 /// The routes outside `/api/v1` a device reads with its access token

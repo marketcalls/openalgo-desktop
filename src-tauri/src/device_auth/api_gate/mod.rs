@@ -190,18 +190,18 @@ fn decide(ctx: &AppState, call: DeviceCall) -> Result<Admitted, DeviceRefusal> {
 }
 
 /// Refuse a device request. A junk token counts on the caller's failure
-/// budget (unless already spent), and in the full overflow window it is
-/// answered as over the limit, as an invalid API key is
-/// (`api_v1::authorize`).
+/// budget (unless already spent). In the full overflow window every
+/// refusal is answered as over the limit, as an invalid API key is
+/// (`api_v1::authorize`): only a valid token passes a spent guard.
 fn refuse(ctx: &AppState, parts: &Parts, refusal: &DeviceRefusal) -> Response {
     if refusal.junk {
         guard::count_junk(ctx, source_of(&parts.extensions).ip());
-        let _ = API_CALL.try_with(|c| {
-            if c.deferred {
-                c.over.set(true)
-            }
-        });
     }
+    let _ = API_CALL.try_with(|c| {
+        if c.deferred {
+            c.over.set(true)
+        }
+    });
     guard::refusal_response(refusal)
 }
 

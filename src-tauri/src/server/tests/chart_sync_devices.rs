@@ -775,7 +775,7 @@ async fn a_failed_read_is_a_500_and_the_61st_read_a_429() {
 /// Review finding (availability guarantee G2): strangers through the tunnel
 /// spent the resource guard every tunnel caller shares. A device's read
 /// with a valid token is still served, as an `/api/v1` call with a valid
-/// key is; a junk token, or no token at all, is answered 429, so invalid
+/// key is; a junk, empty or locked-out token, or none, is answered 429, so invalid
 /// traffic stays bounded (G4).
 #[tokio::test]
 async fn a_device_read_passes_a_resource_guard_strangers_spent() {
@@ -816,6 +816,21 @@ async fn a_device_read_passes_a_resource_guard_strangers_spent() {
         );
         let (s, _, _) = d.h.send(tunnelled(read(path))).await;
         assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{} with no token", path);
+        let empty = with_header(read(path), header::AUTHORIZATION, "Bearer");
+        let (s, _, _) = d.h.send(tunnelled(empty)).await;
+        assert_eq!(
+            s,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{} with an empty Bearer",
+            path
+        );
+    }
+    // A refusal that needs no genuine token (OpenAlgo locked) is answered
+    // as over the limit too: only a valid token passes a spent guard.
+    d.h.ctx().security.lock();
+    for path in [STATE, LISTS] {
+        let (s, _, _) = d.h.send(tunnelled(d.device(path))).await;
+        assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{} while locked", path);
     }
 }
 

@@ -126,12 +126,15 @@ async fn device_request(
     };
     if refusal.junk {
         count_junk(&ctx, source.ip());
-        // Over the resource guard (`middleware::credential_route`), only a
-        // valid token passes: junk is answered as over the limit, as an
-        // invalid key is on `/api/v1`, so invalid traffic stays bounded.
-        if deferred {
-            return too_many_requests(req.uri().path());
-        }
+    }
+    // Over the resource guard (`middleware::credential_route`), only a valid
+    // token passes. Every refusal is answered as over the limit, as an
+    // invalid key is on `/api/v1`, so invalid traffic stays bounded: not
+    // only junk, but also what needs no genuine token (OpenAlgo locked, a
+    // key that cannot be read). A device whose token lapsed refreshes on
+    // `/oauth/device/token`, which the guard lets through.
+    if deferred {
+        return too_many_requests(req.uri().path());
     }
     refusal_response(&refusal)
 }
