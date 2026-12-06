@@ -474,6 +474,7 @@ fn gtt_entry(b: &IndmoneyBroker, o: &Value, status: String) -> GttOrder {
                     .unwrap_or_else(|| num(o, "requested_price")),
                 pricetype: "LIMIT".into(),
                 product: product.clone(),
+                child_order: None,
             })
             .collect(),
         created_at: text(o, "created_at"),
