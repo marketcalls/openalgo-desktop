@@ -100,13 +100,20 @@ pub fn limiter_key(ip: IpAddr, scope: &str, credential: &str) -> IpAddr {
     if ip != PROXIED_CALLER {
         return ip;
     }
+    keyed_limiter_key(scope, credential)
+}
+
+/// The keyed part of [`limiter_key`], for a window that belongs to
+/// something other than a caller whatever the source (a device credential's
+/// digest, a signed-in user, the whole install).
+pub(crate) fn keyed_limiter_key(scope: &str, value: &str) -> IpAddr {
     use hmac::{Hmac, Mac};
     let Ok(mut mac) = <Hmac<sha2::Sha256> as Mac>::new_from_slice(limiter_secret()) else {
         return PROXIED_CALLER;
     };
     mac.update(scope.as_bytes());
     mac.update(&[0u8]);
-    mac.update(credential.as_bytes());
+    mac.update(value.as_bytes());
     let d = mac.finalize().into_bytes();
     let w = |i: usize| u16::from_be_bytes([d[i], d[i + 1]]);
     IpAddr::V6(std::net::Ipv6Addr::new(
@@ -180,11 +187,14 @@ pub async fn peer_layer(
     };
     // A resource guard on every request, well above legitimate use: the
     // per-surface limits come after the credential is checked.
-    let too_many = || {
-        error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests. Please slow down and try again.",
-        )
+    let too_many = |path: &str| {
+        crate::device_auth::reply::machine_refusal(path, StatusCode::TOO_MANY_REQUESTS)
+            .unwrap_or_else(|| {
+                error(
+                    StatusCode::TOO_MANY_REQUESTS,
+                    "Too many requests. Please slow down and try again.",
+                )
+            })
     };
     // It applies to every caller, this computer included. Over it (the
     // caller's own window, the tunnel's shared one or the overflow
@@ -196,7 +206,7 @@ pub async fn peer_layer(
         if credential_route(req.uri().path()) {
             req.extensions_mut().insert(OverflowDeferred);
         } else if !signed_in_cookie(&ctx, req.headers()) {
-            return too_many();
+            return too_many(req.uri().path());
         }
     }
     let https = served_over_https(&cfg, req.headers());
@@ -432,7 +442,11 @@ pub async fn host_check(State(ctx): State<Arc<AppState>>, req: Request, next: Ne
         None if req.extensions().get::<ConnectInfo<SocketAddr>>().is_none() => {}
         _ => {
             tracing::warn!("Rejected request with a missing or unexpected Host header");
-            return error(StatusCode::BAD_REQUEST, "Request blocked.");
+            return crate::device_auth::reply::machine_refusal(
+                req.uri().path(),
+                StatusCode::BAD_REQUEST,
+            )
+            .unwrap_or_else(|| error(StatusCode::BAD_REQUEST, "Request blocked."));
         }
     }
     next.run(req).await
@@ -464,6 +478,9 @@ fn csrf_exempt(path: &str) -> bool {
         || path.starts_with("/flow/webhook/")
         // MCP: bearer token, never the browser session.
         || path == "/mcp"
+        // Device sign-in's machine endpoints: the device code or refresh
+        // token, never the browser session.
+        || path.starts_with("/oauth/device/")
         // Broker form-POST redirects (state-verified in the handler).
         || path
             .strip_suffix("/callback")
@@ -756,6 +773,8 @@ fn credential_route(path: &str) -> bool {
         || path.starts_with("/strategy/webhook/")
         || path.starts_with("/chartink/webhook/")
         || path.starts_with("/flow/webhook/")
+        || path == "/oauth/device/token"
+        || path == "/oauth/device/revoke"
 }
 
 /// Whether the request's session cookie names a signed-in session.

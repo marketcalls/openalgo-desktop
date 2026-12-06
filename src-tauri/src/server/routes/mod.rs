@@ -33,6 +33,7 @@ pub mod broker_config;
 pub mod chartink;
 pub mod charts;
 pub mod custom_indicators;
+pub mod devices;
 pub mod e2e;
 pub mod flow;
 pub mod health;
@@ -125,6 +126,9 @@ pub fn table() -> Vec<RouteSpec> {
         e2e::table(),
         agent::table(),
         flow::table(),
+        // Device sign-in (OpenAlgo Mobile): discovery, the machine
+        // endpoints, the approval and Connected devices API, the admin.
+        devices::table(),
     ]
     .into_iter()
     .flatten()

@@ -14,10 +14,16 @@
 //!
 //! - this file: [`DeviceAuth`] (the caches and the change notifier held by
 //!   `AppState`) and [`readiness`];
+//! - `api_gate`: Bearer device tokens on `/api/v1`, beside the API key;
 //! - `catalogue`: the scopes ([`Scope`]) and the one client, OpenAlgo Mobile;
 //! - `charts`: the seam chart sync fills (one switch for `read:charts`);
 //! - `codes`: user codes, device codes, refresh tokens and their digest;
+//! - `discovery`: what `/.well-known/openalgo-device` answers;
+//! - `guard`: the Bearer check of a device request (switch, token, scope,
+//!   live grant) and its RFC 6750 refusals;
+//! - `limits`: the request windows of the endpoints and the session API;
 //! - `network`: which network a caller is on ([`network::Peer`]);
+//! - `reply`: the OAuth error shape every machine endpoint answers in;
 //! - `audit`: the `device_auth_audit` table in `logs.db`;
 //! - `settings`: the admin's two switches;
 //! - `signing_key` and `tokens`: the Ed25519 key and the access tokens;
@@ -32,11 +38,16 @@
 //! The service API is `pub`: the HTTP handlers, the feed and the
 //! integration tests (`tests/it`, chart sync's device cases) call it.
 
+pub mod api_gate;
 pub mod audit;
 pub mod catalogue;
 pub(crate) mod charts;
 pub mod codes;
+pub mod discovery;
+pub mod guard;
+pub mod limits;
 pub mod network;
+pub mod reply;
 pub mod service;
 pub mod settings;
 pub mod signing_key;

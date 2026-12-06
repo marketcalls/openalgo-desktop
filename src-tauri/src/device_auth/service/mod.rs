@@ -14,6 +14,7 @@
 pub mod approval;
 pub mod devices;
 pub mod freshness;
+pub mod pages;
 pub mod poll;
 pub mod refresh;
 pub mod sign_out;

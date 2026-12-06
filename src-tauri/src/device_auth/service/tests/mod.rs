@@ -181,4 +181,13 @@ async fn every_answer_serializes_with_sorted_keys() {
     let list = devices::list_devices(fx.ctx(), "trader").unwrap();
     assert!(!list.active.is_empty() && !list.recent.is_empty());
     sorted("Connected devices", &list);
+    let catalogue = pages::catalogue_page(
+        fx.ctx(),
+        "trader",
+        false,
+        crate::server::source::Source::Local,
+    )
+    .unwrap();
+    sorted("the catalogue", &catalogue);
+    sorted("a catalogue scope", &catalogue.scopes[0]);
 }

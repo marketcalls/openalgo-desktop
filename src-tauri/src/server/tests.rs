@@ -275,6 +275,13 @@ mod flow_reads;
 mod flow_rules_w6;
 // The /alerts page API and the Slack and Discord notify endpoints (web #2435).
 mod alert_channels;
+// Device sign-in: discovery and the machine endpoints (routes::devices).
+mod device_oauth;
+// Device sign-in: the approval page and Connected devices API.
+mod devices_api;
+// Device sign-in: Admin, Device sign-in.
+mod device_admin;
+mod device_api_gate;
 
 // ------------------------------------------------------------------ fixtures
 
@@ -882,6 +889,16 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",
             "POST /flow/webhook/{token}/{symbol}",
+            // Device sign-in (routes::devices). Discovery: read-only, no
+            // credential, says what is offered and where.
+            "GET /.well-known/openalgo-device",
+            // A new sign-in request: no credential; bounded by its caps
+            // (20 pending, 3 per address) and windows.
+            "POST /oauth/device/code",
+            // The device code or the refresh token is the credential.
+            "POST /oauth/device/token",
+            // The refresh token is the credential; it only takes access away.
+            "POST /oauth/device/revoke",
         ]
     );
 }

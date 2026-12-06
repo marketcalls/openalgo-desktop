@@ -64,6 +64,7 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::AgentStream
                     | Bucket::AgentTest
                     | Bucket::AlertTest
+                    | Bucket::Device(_)
             ))
 }
 
@@ -131,6 +132,8 @@ pub enum Bucket {
     /// `blueprints/alert_channels.py`, 5 per minute): a real send to a real
     /// account.
     AlertTest,
+    /// Device sign-in's request windows (`device_auth::limits`).
+    Device(crate::device_auth::limits::DeviceLimit),
 }
 
 impl Bucket {
@@ -152,6 +155,7 @@ impl Bucket {
             Bucket::AgentStream => (30, Duration::from_secs(60)),
             Bucket::AgentTest => (12, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
+            Bucket::Device(limit) => limit.limit(),
         }
     }
 
