@@ -12,7 +12,9 @@ use crate::device_auth::network::Peer;
 use crate::device_auth::service::devices::touch;
 use crate::device_auth::Scope;
 use crate::server::envelope::not_authenticated;
-use crate::server::middleware::{require_user, source_of, AuthedUser};
+use crate::server::middleware::{
+    overflow_deferred, require_user, source_of, too_many_requests, AuthedUser,
+};
 use crate::server::source::{Source, ThroughBuiltInTunnel};
 use crate::services::monitor::NotAnInvalidKey;
 use crate::state::AppState;
@@ -98,6 +100,7 @@ async fn device_request(
 ) -> Response {
     let token = bearer_token(req.headers()).map(str::to_string);
     let source = source_of(req.extensions());
+    let deferred = overflow_deferred(req.extensions());
     let tunnel = req.extensions().get::<ThroughBuiltInTunnel>().is_some();
     let peer = Peer::new(source, tunnel);
     let endpoint = req.uri().path().to_string();
@@ -123,6 +126,12 @@ async fn device_request(
     };
     if refusal.junk {
         count_junk(&ctx, source.ip());
+        // Over the resource guard (`middleware::credential_route`), only a
+        // valid token passes: junk is answered as over the limit, as an
+        // invalid key is on `/api/v1`, so invalid traffic stays bounded.
+        if deferred {
+            return too_many_requests(req.uri().path());
+        }
     }
     refusal_response(&refusal)
 }

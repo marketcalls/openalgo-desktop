@@ -189,15 +189,6 @@ pub async fn peer_layer(
     };
     // A resource guard on every request, well above legitimate use: the
     // per-surface limits come after the credential is checked.
-    let too_many = |path: &str| {
-        crate::device_auth::reply::machine_refusal(path, StatusCode::TOO_MANY_REQUESTS)
-            .unwrap_or_else(|| {
-                error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "Too many requests. Please slow down and try again.",
-                )
-            })
-    };
     // It applies to every caller, this computer included. Over it (the
     // caller's own window, the tunnel's shared one or the overflow
     // window), a route that checks a credential refuses only an invalid
@@ -205,10 +196,10 @@ pub async fn peer_layer(
     // caller is never refused (availability guarantees G1, G2) and invalid
     // traffic stays bounded (G4).
     if !within_guard(&ctx, source.ip()) {
-        if credential_route(req.uri().path()) {
+        if credential_route(req.uri().path(), req.headers()) {
             req.extensions_mut().insert(OverflowDeferred);
         } else if !signed_in_cookie(&ctx, req.headers()) {
-            return too_many(req.uri().path());
+            return too_many_requests(req.uri().path());
         }
     }
     let https = served_over_https(&cfg, req.headers());
@@ -218,6 +209,19 @@ pub async fn peer_layer(
         mark_cookies_secure(&mut resp);
     }
     resp
+}
+
+/// The resource guard's 429 (the OAuth shape on device sign-in's machine
+/// endpoints).
+pub(crate) fn too_many_requests(path: &str) -> Response {
+    crate::device_auth::reply::machine_refusal(path, StatusCode::TOO_MANY_REQUESTS).unwrap_or_else(
+        || {
+            error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests. Please slow down and try again.",
+            )
+        },
+    )
 }
 
 /// The page was served to the browser over HTTPS by the configured tunnel
@@ -780,8 +784,9 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Deferred {
 }
 
 /// Routes that check a credential of their own (API key, MCP token,
-/// webhook address) and so decide an overflowed caller themselves.
-fn credential_route(path: &str) -> bool {
+/// webhook address, a device's token) and so decide an overflowed caller
+/// themselves: a valid one passes, an invalid one is refused (G2, G4).
+fn credential_route(path: &str, headers: &HeaderMap) -> bool {
     path.starts_with("/api/v1/")
         || path == "/mcp"
         || path.starts_with("/strategy/webhook/")
@@ -789,6 +794,19 @@ fn credential_route(path: &str) -> bool {
         || path.starts_with("/flow/webhook/")
         || path == "/oauth/device/token"
         || path == "/oauth/device/revoke"
+        || (device_read_route(path) && crate::device_auth::guard::bearer_token(headers).is_some())
+}
+
+/// The routes outside `/api/v1` a device reads with its access token
+/// (`Access::SessionOrDevice`, `Access::DeviceOnly`: chart sync and the
+/// watchlists). With a Bearer header the token alone decides them, so a
+/// device never sends a cookie and a window strangers share must not refuse
+/// it (a test pins this list against the route table).
+pub(crate) fn device_read_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/chart-sync/api/state" | "/chart-sync/api/instrument" | "/watchlist/api/device/lists"
+    ) || path.starts_with("/chart-sync/api/modules/")
 }
 
 /// Whether the request's session cookie names a signed-in session.

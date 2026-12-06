@@ -769,3 +769,74 @@ async fn a_failed_read_is_a_500_and_the_61st_read_a_429() {
         json!({"status": "error", "message": DEVICE_RATE_LIMITED_MESSAGE, "reason": "rate_limited"})
     );
 }
+
+// ------------------------------------------------------ the resource guard
+
+/// Review finding (availability guarantee G2): strangers through the tunnel
+/// spent the resource guard every tunnel caller shares. A device's read
+/// with a valid token is still served, as an `/api/v1` call with a valid
+/// key is; a junk token, or no token at all, is answered 429, so invalid
+/// traffic stays bounded (G4).
+#[tokio::test]
+async fn a_device_read_passes_a_resource_guard_strangers_spent() {
+    let d = D::new(CHARTS);
+    d.save_setup().await;
+    d.modules();
+    let proxied = crate::server::source::PROXIED_CALLER;
+    let mut spent = false;
+    for _ in 0..5000 {
+        if !crate::server::middleware::within_guard(d.h.ctx(), proxied) {
+            spent = true;
+            break;
+        }
+    }
+    assert!(spent, "the tunnel's resource guard was not spent");
+    let script = format!("{}{}", MODULES, sha256_hex(SCRIPT));
+    let instrument = format!("{}?symbol=INFY&exchange=NSE", INSTRUMENT);
+    for path in [STATE, script.as_str(), instrument.as_str(), LISTS] {
+        let (s, _, b) = d.h.send(tunnelled(d.device(path))).await;
+        assert!(
+            !matches!(
+                s,
+                StatusCode::TOO_MANY_REQUESTS | StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN
+            ),
+            "{} with a valid token: {} {}",
+            path,
+            s,
+            String::from_utf8_lossy(&b)
+        );
+        let (s, _, _) =
+            d.h.send(tunnelled(bearer(read(path), "e30.e30.stranger")))
+                .await;
+        assert_eq!(
+            s,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{} with a junk token",
+            path
+        );
+        let (s, _, _) = d.h.send(tunnelled(read(path))).await;
+        assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{} with no token", path);
+    }
+}
+
+/// The resource guard's credential routes name every route a device reads
+/// with its token (`middleware::device_read_route`), so a device read added
+/// later cannot be refused by a window strangers share.
+#[test]
+fn every_device_read_is_a_credential_route_with_a_bearer_header() {
+    let devices: Vec<String> = crate::server::routes::table()
+        .into_iter()
+        .filter(|r| matches!(r.access, Access::SessionOrDevice(_) | Access::DeviceOnly(_)))
+        .map(|r| r.path.replace("{sha256}", "0123abcd"))
+        .collect();
+    if crate::device_auth::charts::offered() {
+        assert_eq!(devices.len(), 4, "{:?}", devices);
+    }
+    for path in devices {
+        assert!(
+            crate::server::middleware::device_read_route(&path),
+            "{} is not a credential route",
+            path
+        );
+    }
+}
