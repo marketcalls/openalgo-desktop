@@ -371,37 +371,29 @@ async fn the_expiry_timer_closes_the_device_4401() {
 /// Security review of the guard fix (6b9b5efdd): over a spent resource
 /// guard only a valid token keeps a socket. A genuine token's refusal (here
 /// a signed-out device's) closes it at once, as junk does, not after the
-/// third. A thread keeps the loopback caller's guard spent meanwhile, so the
-/// one-second window cannot roll over under the test.
+/// third. The limiter's clock is pinned and the loopback caller's guard
+/// spent before the sign-in is sent, so the window cannot roll over under
+/// the test.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn over_a_spent_guard_any_refused_sign_in_closes_the_socket() {
-    use std::sync::atomic::{AtomicBool, Ordering};
     let (h, _key, feed, url) = feed().await;
     let phone = device(&h, &[Scope::ReadMarket]);
     crate::device_auth::service::sign_out::sign_out(h.ctx(), &phone.device_id, "signed_out")
         .unwrap();
     let mut ws = connect(&url).await;
-    let stop = std::sync::Arc::new(AtomicBool::new(false));
-    let spender = {
-        let (ctx, stop) = (h.ctx().clone(), stop.clone());
-        std::thread::spawn(move || {
-            let me: std::net::IpAddr = "127.0.0.1".parse().unwrap();
-            while !stop.load(Ordering::Relaxed) {
-                for _ in 0..2000 {
-                    crate::server::middleware::within_guard(&ctx, me);
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-        })
-    };
+    let limiter = &h.ctx().limiter;
+    limiter.freeze(Some(limiter.now()));
+    let me: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let spent = (0..5000).any(|_| !crate::server::middleware::within_guard(h.ctx(), me));
+    assert!(spent, "the resource guard was not spent");
     ws.send(Message::Text(
         json!({"action": "authenticate", "access_token": phone.access_token}).to_string(),
     ))
     .await
     .unwrap();
-    let close = closed(&mut ws, Duration::from_secs(5)).await;
-    stop.store(true, Ordering::Relaxed);
-    spender.join().unwrap();
-    assert_eq!(close, close_of(ds::CLOSE_FAILED));
+    assert_eq!(
+        closed(&mut ws, Duration::from_secs(5)).await,
+        close_of(ds::CLOSE_FAILED)
+    );
     feed.stop().await;
 }

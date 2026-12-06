@@ -452,9 +452,10 @@ async fn the_key_never_reaches_a_response_or_an_order_log() {
 
 /// Security review of the guard fix (6b9b5efdd): over a spent resource
 /// guard only a valid token passes `/api/v1`. A refusal that is not junk (a
-/// signed-out device's genuine token, or any token while OpenAlgo is
-/// locked) is answered as over the limit too, as an invalid key is, so a
-/// stranger cannot keep the server answering past the guard.
+/// signed-out device's genuine token) is answered as over the limit too, as
+/// an invalid key is, so a stranger cannot keep the server answering past
+/// the guard. (While OpenAlgo is locked the lock gate answers 503 first,
+/// before any token is read.)
 #[tokio::test]
 async fn over_a_spent_guard_every_refused_token_is_429() {
     let h = H::new();
@@ -466,6 +467,8 @@ async fn over_a_spent_guard_every_refused_token_is_429() {
         .unwrap();
     let lan = "192.168.1.51";
     let ip: std::net::IpAddr = lan.parse().unwrap();
+    let limiter = &h.ctx().limiter;
+    limiter.freeze(Some(limiter.now()));
     let spend = || {
         let mut spent = false;
         for _ in 0..5000 {
@@ -489,8 +492,4 @@ async fn over_a_spent_guard_every_refused_token_is_429() {
         "a signed-out token: {}",
         v
     );
-    h.ctx().security.lock();
-    spend();
-    let (s, _, _, v) = refused(&h, ping(&valid.access_token)).await;
-    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "while locked: {}", v);
 }

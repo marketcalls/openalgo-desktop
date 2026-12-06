@@ -783,6 +783,10 @@ async fn a_device_read_passes_a_resource_guard_strangers_spent() {
     d.save_setup().await;
     d.modules();
     let proxied = crate::server::source::PROXIED_CALLER;
+    // The clock pinned, so the one-second window cannot roll over before
+    // the last request.
+    let limiter = &d.h.ctx().limiter;
+    limiter.freeze(Some(limiter.now()));
     let mut spent = false;
     for _ in 0..5000 {
         if !crate::server::middleware::within_guard(d.h.ctx(), proxied) {
