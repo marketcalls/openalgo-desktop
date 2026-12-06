@@ -1,15 +1,18 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
-  "inputs_sha256": "cba5e712c94ac19a5383a7bb7ccf6232245988bd67cc7f33a78f0ec3abb31174",
+  "inputs_sha256": "534c5b565c06c83f16b8d130ef713deebf77d0bce190f4a792ead7d46b5f122f",
   "instruments": [
     {
-      "symbol": "INFY",
-      "exchange": "NSE",
-      "token": "408065",
-      "brsymbol": "INFY",
-      "brexchange": "NSE"
+      "symbol": "NIFTY24NOV26FUT",
+      "exchange": "NFO",
+      "token": "13238786",
+      "brsymbol": "NIFTY26NOVFUT",
+      "brexchange": "NFO",
+      "expiry": "24-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
     }
   ],
   "uncompared": [],
@@ -22,8 +25,8 @@
           "status": "success",
           "subscriptions": [
             {
-              "symbol": "INFY",
-              "exchange": "NSE",
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
               "status": "success",
               "mode": "Quote",
               "depth": 5,
@@ -45,8 +48,8 @@
           "message": "Unsubscription processing complete",
           "successful": [
             {
-              "symbol": "INFY",
-              "exchange": "NSE",
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
               "mode": "Quote",
               "status": "success",
               "broker": "zerodha"
@@ -65,26 +68,29 @@
       "published": [
         {
           "kind": "market",
-          "topic": "NSE_INFY_QUOTE",
-          "exchange": "NSE",
-          "symbol": "INFY",
+          "topic": "NFO_NIFTY24NOV26FUT_QUOTE",
+          "exchange": "NFO",
+          "symbol": "NIFTY24NOV26FUT",
           "mode": 2,
           "data": {
-            "symbol": "INFY",
-            "exchange": "NSE",
+            "symbol": "NIFTY24NOV26FUT",
+            "exchange": "NFO",
             "mode": "quote",
-            "ltp": 1500.0,
-            "ltt": "<receipt_ms>",
+            "ltp": 24450.3,
             "timestamp": "<receipt_ms>",
-            "volume": 5000,
-            "last_quantity": 10,
-            "average_price": 1499.5,
-            "total_buy_quantity": 1,
-            "total_sell_quantity": 2,
-            "open": 1490.0,
-            "high": 1510.0,
-            "low": 1480.0,
-            "close": 1495.0
+            "volume": 1234500,
+            "last_quantity": 75,
+            "average_price": 24435.15,
+            "total_buy_quantity": 456000,
+            "total_sell_quantity": 398250,
+            "open": 24400.0,
+            "high": 24520.0,
+            "low": 24360.5,
+            "close": 24380.0,
+            "oi": 13456725,
+            "open_interest": 13456725,
+            "ltt": 1794302700000,
+            "exchange_timestamp": 1794302701000
           }
         }
       ],

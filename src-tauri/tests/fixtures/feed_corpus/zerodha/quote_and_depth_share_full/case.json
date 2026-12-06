@@ -1,0 +1,55 @@
+{
+  "broker": "zerodha",
+  "summary": "Quote (client a) then Depth (client b) on one future share Kite's full mode (web 33ef372bf, openalgo#2534): Depth joining and leaving sends Kite nothing, one full packet gives b its Depth frame and a a Quote frame without a book, and the last one leaving unsubscribes.",
+  "scenarios": [
+    "first-full-packet",
+    "depth-update",
+    "subscription-lifecycle",
+    "mode-change"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY24NOV26FUT",
+      "exchange": "NFO",
+      "token": "13238786",
+      "brsymbol": "NIFTY26NOVFUT",
+      "brexchange": "NFO",
+      "expiry": "24-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "by-hand",
+    "sources": [
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter.subscribe",
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter.unsubscribe",
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter._handle_ticks"
+    ],
+    "notes": [
+      "The full packet of quote_mode.",
+      "Desktop decision on what Kite is sent: the web queues subscribe and mode full again for the Depth subscribe (its subscribe asks for the highest mode held on every call); the desktop sends nothing, because the token already streams full mode and the frames provably change nothing at Kite (CLAUDE.md, what the desktop sends the broker). Neither side sends anything when Depth leaves while Quote holds the token."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "fan-out",
+      "kind": "desktop-decision",
+      "reason": "The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode.",
+      "ref": "websocket_proxy/server.py zmq_listener (for m in range(1, mode + 1))",
+      "approval": "one-frame-per-held-mode",
+      "allows": [
+        [
+          {
+            "symbol": "NIFTY24NOV26FUT",
+            "exchange": "NFO",
+            "mode": 3,
+            "client": "a"
+          },
+          "<absent>"
+        ]
+      ]
+    }
+  ]
+}

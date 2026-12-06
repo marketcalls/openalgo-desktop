@@ -8,7 +8,6 @@
     "symbol": "NIFTY",
     "exchange": "NSE_INDEX",
     "mode": "quote",
-    "ltt": "<receipt_ms>",
     "ltp": 24500.1,
     "timestamp": "<receipt_ms>",
     "volume": 0,

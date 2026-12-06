@@ -557,6 +557,7 @@ async fn indmoney() {
         symbols(),
         Endpoints {
             api: f.base.clone(),
+            token: f.base.clone(),
             prices_ws: "ws://127.0.0.1:1".into(),
             orders_ws: "ws://127.0.0.1:1".into(),
         },

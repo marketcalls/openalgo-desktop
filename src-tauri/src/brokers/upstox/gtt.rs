@@ -434,6 +434,7 @@ pub fn map_gtt_book(data: &Value, b: &UpstoxBroker) -> Vec<GttOrder> {
             created_at: iso_timestamp(g.get("created_at").unwrap_or(&Value::Null)),
             updated_at: String::new(),
             expires_at: iso_timestamp(g.get("expires_at").unwrap_or(&Value::Null)),
+            parent_order_id: None,
         });
     }
     out

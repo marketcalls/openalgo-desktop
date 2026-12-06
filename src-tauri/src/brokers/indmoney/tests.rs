@@ -10,7 +10,7 @@ use super::mapping::*;
 use super::master_contract::{assign, parse_csv};
 use super::orders::{
     cancel_body, extract_order_id, is_smart, modify_body, place_body, place_outcome,
-    says_no_positions,
+    says_no_positions, write_route,
 };
 use super::streaming::{
     decode, map_stream_status, normalize_order, IndmoneyFeed, IndmoneyOrderFeed,
@@ -24,8 +24,13 @@ use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
+mod commodity;
+mod gtt;
+mod history_chunks;
+mod master_contract;
 mod order_ids;
 mod quote_feed;
+mod stream_modes;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -41,6 +46,7 @@ fn rows() -> Vec<SymbolData> {
     let mut r = parse_csv("equity", fixture!("equity.csv"));
     r.extend(parse_csv("fno", fixture!("fno.csv")));
     r.extend(parse_csv("index", fixture!("index.csv")));
+    r.extend(parse_csv("mcx", fixture!("mcx.csv")));
     r
 }
 
@@ -61,8 +67,8 @@ fn d(y: i32, m: u32, day: u32) -> NaiveDate {
 #[test]
 fn master_contract_symbols_and_columns() {
     let all = rows();
-    // 5 equity + 5 F&O (MCX row dropped) + 5 indices.
-    assert_eq!(all.len(), 15);
+    // 11 equity + 5 F&O + 7 indices + 2 MCX.
+    assert_eq!(all.len(), 25);
     let r = master();
     let fut = r.by_symbol("NFO", "NIFTY27OCT26FUT").unwrap();
     assert_eq!(fut.brsymbol, "NIFTY-Oct2026-FUT");
@@ -96,28 +102,41 @@ fn master_contract_symbols_and_columns() {
         ("", "EQ")
     );
     assert_eq!(r.by_symbol("BSE", "SBIN").unwrap().token, "500112");
-    // Indices: SEGMENT carries the name, renamed to OpenAlgo symbols.
+    // Indices: SEGMENT carries the name, made an OpenAlgo index symbol; an
+    // index is EQ on its index exchange (QA MC-04).
     let n = r.by_symbol("NSE_INDEX", "NIFTY").unwrap();
     assert_eq!((n.brsymbol.as_str(), n.token.as_str()), ("NIFTY 50", "13"));
-    assert_eq!(n.instrument_type, "INDEX");
+    assert_eq!(n.instrument_type, "EQ");
     assert!(r.by_symbol("NSE_INDEX", "BANKNIFTY").is_some());
     assert!(r.by_symbol("NSE_INDEX", "INDIAVIX").is_some());
     assert!(r.by_symbol("BSE_INDEX", "SENSEX").is_some());
     assert!(r.by_symbol("BSE_INDEX", "SENSEX50").is_some());
-    assert!(r.by_symbol("MCX", "CRUDEOIL19OCT26FUT").is_none());
+    assert_eq!(
+        r.by_symbol("NSE_INDEX", "NIFTYPVTBANK").unwrap().brsymbol,
+        "Nifty Private Bank"
+    );
+    assert!(r.by_symbol("BSE_INDEX", "BSE500").is_some());
+    assert!(r.by_symbol("MCX", "CRUDEOIL18DEC26FUT").is_some());
 }
 
 #[test]
 fn venue_assignment_matches_web() {
-    assert_eq!(assign("NSE", "E", "EQUITY", "", false).unwrap().0, "NSE");
-    assert_eq!(assign("BSE", "D", "OPTIDX", "PE", false).unwrap().2, "PE");
-    assert_eq!(assign("NSE", "FNO", "FUTSTK", "", false).unwrap().2, "FUT");
+    assert_eq!(assign("NSE", "E", "EQUITY", "", "equity").unwrap().0, "NSE");
+    assert_eq!(assign("BSE", "D", "OPTIDX", "PE", "fno").unwrap().2, "PE");
+    assert_eq!(assign("NSE", "FNO", "FUTSTK", "", "fno").unwrap().2, "FUT");
     assert_eq!(
-        assign("NSE", "X", "INDEX", "", false).unwrap().0,
-        "NSE_INDEX"
+        assign("NSE", "X", "INDEX", "", "equity").unwrap(),
+        ("NSE_INDEX", "NSE", "EQ".to_string())
     );
-    assert_eq!(assign("BSE", "", "", "", true).unwrap().0, "BSE_INDEX");
-    assert!(assign("MCX", "D", "FUTCOM", "", false).is_none());
+    assert_eq!(assign("BSE", "", "", "", "index").unwrap().0, "BSE_INDEX");
+    // MCX commodity futures and options (the mcx file).
+    assert_eq!(
+        assign("MCX", "D", "FUTCOM", "", "mcx").unwrap(),
+        ("MCX", "MCX", "FUT".to_string())
+    );
+    assert_eq!(assign("MCX", "C", "OPTFUT", "CE", "fno").unwrap().2, "CE");
+    assert_eq!(assign("", "X", "OPTFUT", "PE", "mcx").unwrap().0, "MCX");
+    assert!(assign("NSE", "X", "EQUITY", "", "equity").is_none());
 }
 
 // ---------------------------------------------------------------------------
@@ -219,7 +238,9 @@ fn statuses_types_products() {
     assert_eq!(segment_from_order_id("GTT-1"), "EQUITY");
     assert_eq!(scrip_segment("NSE_INDEX"), Some("NIDX"));
     assert_eq!(ws_segment("BSE_INDEX"), Some("BIDX"));
-    assert_eq!(ws_segment("MCX"), None);
+    // MCX streams, undocumented (openalgo#2529); currency does not.
+    assert_eq!(ws_segment("MCX"), Some("MCX"));
+    assert_eq!(ws_segment("CDS"), None);
 }
 
 #[test]
@@ -461,7 +482,7 @@ fn place_bodies_match_web_transform() {
     )
     .is_ok());
     let e = place_body(&order("SBIN", "BSE", "BUY", "SL", 800.0, 801.0), None).unwrap_err();
-    assert!(e.client_message().contains("NSE only"));
+    assert!(e.client_message().contains("NSE, NFO and MCX only"));
     let e = place_body(&order("SBIN", "NSE", "BUY", "SL", 800.0, 0.0), None).unwrap_err();
     assert!(e.client_message().contains("trigger price is required"));
     let mut ioc = order("SBIN", "NSE", "BUY", "LIMIT", 812.5, 0.0);
@@ -472,9 +493,10 @@ fn place_bodies_match_web_transform() {
         (b["validity"].as_str(), b["is_amo"].as_bool()),
         (Some("IOC"), Some(true))
     );
+    // MCX is placeable (openalgo#2529); its bodies are in tests/commodity.rs.
     let mut mcx = order("SBIN", "NSE", "BUY", "LIMIT", 1.0, 0.0);
     mcx.exchange = crate::brokers::common::mapping::Exchange::Mcx;
-    assert!(place_body(&mcx, None).is_err());
+    assert!(place_body(&mcx, None).is_ok());
 }
 
 #[test]
@@ -540,16 +562,18 @@ fn placement_answers_and_write_bodies() {
         &master(),
     )
     .unwrap();
+    let smart = json!([{"id": "EQ-777", "order_type": "GTT_LIMIT"}]);
+    let smart = smart.as_array().unwrap().as_slice();
     assert_eq!(
-        modify_body(&m, true),
+        modify_body(&m, &write_route("EQ-777", Some(smart))),
         json!({"segment":"EQUITY","order_id":"EQ-777","qty":5,"algo_id":"99999","trigger_price":1419.0,"trigger_limit_price":1417.0})
     );
     assert_eq!(
-        modify_body(&m, false),
+        modify_body(&m, &write_route("EQ-777", Some(&[][..]))),
         json!({"segment":"EQUITY","order_id":"EQ-777","qty":5,"limit_price":1417.0})
     );
     assert_eq!(
-        cancel_body("DRV-5"),
+        cancel_body("DRV-5", &write_route("DRV-5", None)),
         json!({"segment":"DERIVATIVE","order_id":"DRV-5"})
     );
 }
@@ -707,12 +731,13 @@ fn subscribe_frames_split_by_mode_and_segment() {
         sub("CRUDE", "MCX", "9", FeedMode::Ltp),
     ]);
     let v: Vec<Value> = frames.iter().map(text).collect();
-    assert_eq!(v.len(), 4);
+    assert_eq!(v.len(), 5);
     assert!(v.contains(&json!({"action":"subscribe","mode":"ltp","instruments":["NSE:2885"]})));
+    assert!(v.contains(&json!({"action":"subscribe","mode":"ltp","instruments":["MCX:9"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NSE:3045"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NIDX:13"]})));
     assert!(v.contains(&json!({"action":"subscribe","mode":"quote","instruments":["NFO:2885"]})));
-    assert_eq!(f.subscription_count(), 4);
+    assert_eq!(f.subscription_count(), 5);
     let many: Vec<FeedSubscription> = (0..2500)
         .map(|i| sub(&format!("S{}", i), "NSE", &i.to_string(), FeedMode::Ltp))
         .collect();
@@ -724,7 +749,7 @@ fn subscribe_frames_split_by_mode_and_segment() {
     );
     let un = f.unsubscribe_frames(&many);
     assert_eq!(text(&un[0])["action"], "unsubscribe");
-    assert_eq!(f.subscription_count(), 4);
+    assert_eq!(f.subscription_count(), 5);
 }
 
 #[test]
@@ -735,8 +760,10 @@ fn ticks_resolve_and_keep_the_last_price() {
         sub("RELIANCE", "NSE", "2885", FeedMode::Ltp),
         sub("RELIANCE27OCT26FUT", "NFO", "2885", FeedMode::Depth),
     ]);
+    // The live quote packet: `close` is the last price, `prev_close` the
+    // previous close (openalgo#2529).
     let q = json!({"mode":"quote","instrument":"3045","timestamp":1750138351089_i64,
-        "data":{"ltp":1426,"open":1410,"high":1430,"low":1400,"close":1418,"volume":5000,
+        "data":{"open":1410,"high":1430,"low":1400,"close":1426,"prev_close":1418,"volume":5000,
                 "bid_price":1425.9,"bid_qty":10,"ask_price":1426.1,"ask_qty":20,"average_price":1420.5,"oi":0}});
     let ev = f.parse(&Message::Text(q.to_string()));
     let FeedEvent::Tick(t) = &ev[0] else {
@@ -764,7 +791,8 @@ fn ticks_resolve_and_keep_the_last_price() {
     let amb = json!({"mode":"ltp","instrument":"2885","data":{"ltp":1}});
     assert!(f.parse(&Message::Text(amb.to_string())).is_empty());
     // Qualified instrument resolves; no book is made of the best bid and
-    // ask (audit RB-13): they go out as the quote's own fields.
+    // ask (audit RB-13): they go out as the quote's own fields, and an
+    // instrument held at Depth gets a Depth frame without a book.
     let nfo = json!({"mode":"quote","instrument":"NFO:2885","data":{"ltp":1450,"bid_price":1449.5,"bid_qty":500,"ask_price":1450.5,"ask_qty":250}});
     let ev = f.parse(&Message::Text(nfo.to_string()));
     let [FeedEvent::Tick(t)] = &ev[..] else {
@@ -774,6 +802,7 @@ fn ticks_resolve_and_keep_the_last_price() {
         (t.symbol.as_str(), t.extras.bid_price, t.extras.ask_quantity),
         ("RELIANCE27OCT26FUT", Some(1449.5), Some(250))
     );
+    assert_eq!((t.mode, t.book_absent), (3, true));
     let ltp = json!({"mode":"ltp","instrument":"NSE:2885","data":{"ltp":1427}});
     let ev = f.parse(&Message::Text(ltp.to_string()));
     let FeedEvent::Tick(t) = &ev[0] else { panic!() };
@@ -823,8 +852,9 @@ fn mode_changes_are_gapless_and_keep_the_last_values() {
     let partial = json!({"mode":"quote","instrument":"NSE:3045","data":{"ltp":1427}});
     let ev = f.parse(&Message::Text(partial.to_string()));
     match &ev[..] {
+        // Held at Depth now: a Depth frame without a book (openalgo#2529).
         [FeedEvent::Tick(t)] => {
-            assert_eq!((t.ltp, t.mode), (1427.0, 2));
+            assert_eq!((t.ltp, t.mode, t.book_absent), (1427.0, 3, true));
             assert!(!t.knows(QuoteField::Open));
         }
         other => panic!("unexpected {:?}", other),
@@ -938,6 +968,90 @@ fn order_updates_map_letters_and_canonical_ids() {
     assert!(decode("[1,2]").is_none());
 }
 
+/// The documented status codes (web indmoney_order_adapter.py
+/// `_CONFIRMED_STATUS_CODES`, openalgo#2529) and a partial fill worked
+/// out from the lots: `lot` lots filled of `requested_lot`, units per lot
+/// `req_quantity / requested_lot`; a `PFC` has nothing left working.
+#[test]
+fn order_updates_map_the_documented_codes_and_partial_fills() {
+    for (code, status) in [
+        ("R", "open"),
+        ("P", "open"),
+        ("S", "complete"),
+        ("F", "rejected"),
+        ("C", "cancelled"),
+        ("RJ", "rejected"),
+        ("PF", "open"),
+        ("pfc", "cancelled"),
+    ] {
+        assert_eq!(map_stream_status(code), status, "{}", code);
+    }
+    let ids = OrderIdMap::default();
+    let update = |data: Value| normalize_order(&json!({ "data": data }), &ids).unwrap();
+    let pf = update(
+        json!({"order_id":"7","order_status":"PF","order_type":"BUY",
+        "req_quantity":150,"requested_lot":2,"lot":1}),
+    );
+    assert_eq!(
+        (
+            pf.order_status.as_str(),
+            pf.quantity,
+            pf.filled_quantity,
+            pf.pending_quantity
+        ),
+        ("open", 150, 75, 75)
+    );
+    let pfc = update(
+        json!({"order_id":"7","order_status":"PFC","order_type":"BUY",
+        "req_quantity":150,"requested_lot":2,"lot":"1"}),
+    );
+    assert_eq!(
+        (
+            pfc.order_status.as_str(),
+            pfc.filled_quantity,
+            pfc.pending_quantity
+        ),
+        ("cancelled", 75, 0)
+    );
+    // No lot, or a quantity that is not a whole number of lots: nothing
+    // is known to have filled, the whole quantity is pending.
+    for data in [
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,"requested_lot":2}),
+        json!({"order_id":"7","order_status":"PF","req_quantity":151,"requested_lot":2,"lot":1}),
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,"requested_lot":0,"lot":1}),
+        json!({"order_id":"7","order_status":"P","req_quantity":150,"requested_lot":2,"lot":1}),
+    ] {
+        let u = update(data.clone());
+        assert_eq!(
+            (u.filled_quantity, u.pending_quantity),
+            (0, u.quantity),
+            "{}",
+            data
+        );
+        assert_eq!(Some(u.quantity), data["req_quantity"].as_i64(), "{}", data);
+    }
+    // More lots than asked for fill the order, never more.
+    let over = update(
+        json!({"order_id":"7","order_status":"PF","req_quantity":150,
+        "requested_lot":2,"lot":5}),
+    );
+    assert_eq!((over.filled_quantity, over.pending_quantity), (150, 0));
+    // A code with spaces around it reads its lots too: `as_text` strips it,
+    // as the web's `status_code`.
+    let spaced = update(
+        json!({"order_id":"7","order_status":" pfc ","req_quantity":150,
+        "requested_lot":2,"lot":1}),
+    );
+    assert_eq!(
+        (
+            spaced.order_status.as_str(),
+            spaced.filled_quantity,
+            spaced.pending_quantity
+        ),
+        ("cancelled", 75, 0)
+    );
+}
+
 // ---------------------------------------------------------------------------
 // Auth helpers and identity
 // ---------------------------------------------------------------------------
@@ -969,11 +1083,16 @@ fn auth_helpers() {
 fn identity_and_capabilities() {
     let b = IndmoneyBroker::new(master());
     assert_eq!((b.id(), b.name()), ("indmoney", "INDmoney"));
-    assert_eq!(b.supported_exchanges().len(), 6);
+    // web plugin.json, MCX included (openalgo#2529).
+    assert_eq!(b.supported_exchanges().len(), 7);
+    assert!(b
+        .supported_exchanges()
+        .contains(&crate::brokers::common::mapping::Exchange::Mcx));
     assert_eq!(b.timeframe_map().len(), 15);
     assert!(!b.requires_totp());
     let c = b.capabilities();
-    assert!(c.history && c.margin && c.streaming && c.order_feed && c.multiquotes_batch && !c.gtt);
+    // GTT on smart orders (openalgo#2529).
+    assert!(c.history && c.margin && c.streaming && c.order_feed && c.multiquotes_batch && c.gtt);
     assert!(b.create_feed(&AuthToken::new("tok")).is_ok());
     assert!(b.order_socket(&AuthToken::new("tok")).is_ok());
     assert!(b.create_feed(&AuthToken::new(" ")).is_err());

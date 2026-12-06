@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "indmoney",
-  "inputs_sha256": "17823dcb255dea28beb84bcdb02e986a953676fb211bbcf9f38cb8640820d8a0",
+  "inputs_sha256": "789e0706810c7d89665472142e3ec79f7a1713357f6e97aa865420d77749b9e4",
   "instruments": [
     {
       "symbol": "RELIANCE",
@@ -60,8 +60,6 @@
             "ask_price": 1426.6,
             "ask_qty": 20,
             "average_price": 1420.5,
-            "oi": 0,
-            "oi_change": 0,
             "symbol": "RELIANCE",
             "exchange": "NSE",
             "mode": 2,
@@ -102,10 +100,6 @@
             "bid_price": 1427.2,
             "bid_qty": 15,
             "ask_price": 1427.3,
-            "ask_qty": 20,
-            "average_price": 1420.5,
-            "oi": 0,
-            "oi_change": 0,
             "symbol": "RELIANCE",
             "exchange": "NSE",
             "mode": 2,

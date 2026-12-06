@@ -1,0 +1,11 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO", "status": "success", "mode": "LTP", "depth": 5, "broker": "zerodha"}], "message": "Subscription processing complete", "broker": "zerodha"}}
+{"step": "upstream_receives", "frames": [{"json": {"a": "subscribe", "v": [13238786]}}, {"json": {"a": "mode", "v": ["ltp", [13238786]]}}]}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO", "status": "success", "mode": "Depth", "depth": 5, "broker": "zerodha"}], "message": "Subscription processing complete", "broker": "zerodha"}}
+{"step": "upstream_receives", "frames": [{"json": {"a": "mode", "v": ["full", [13238786]]}}]}
+{"step": "push", "frame": "frames/full.hex"}
+{"step": "receive", "client": "b", "frame": "expected/depth.json"}
+{"step": "receive", "client": "a", "frame": "expected/ltp.json"}
+{"step": "send", "client": "b", "message": {"action": "unsubscribe", "symbols": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO", "mode": "Depth", "status": "success", "broker": "zerodha"}], "failed": [], "broker": "zerodha"}}
+{"step": "upstream_receives", "frames": [{"json": {"a": "mode", "v": ["ltp", [13238786]]}}]}
+{"step": "send", "client": "a", "message": {"action": "unsubscribe", "symbols": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO"}], "mode": 1}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "NIFTY24NOV26FUT", "exchange": "NFO", "mode": "LTP", "status": "success", "broker": "zerodha"}], "failed": [], "broker": "zerodha"}}
+{"step": "upstream_receives", "frames": [{"json": {"a": "unsubscribe", "v": [13238786]}}]}

@@ -9,7 +9,6 @@
     "exchange": "NSE",
     "mode": "ltp",
     "ltp": 1501.25,
-    "ltt": "<receipt_ms>",
     "timestamp": "<receipt_ms>"
   }
 }

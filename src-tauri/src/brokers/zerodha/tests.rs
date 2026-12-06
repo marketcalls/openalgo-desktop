@@ -57,6 +57,9 @@ mod full_packet_oi;
 /// Web test/test_zerodha_pledged_holdings.py (openalgo#2503).
 mod pledged_holdings;
 
+/// Web test/test_zerodha_tick_time_2143.py (openalgo#2534).
+mod tick_time;
+
 // ---------------------------------------------------------------------------
 // Master contract
 // ---------------------------------------------------------------------------
@@ -523,6 +526,7 @@ fn gtt(kind: GttTriggerType, pricetype: PriceType) -> GttRequest {
         target: 991.0,
         last_price: Some(954.1),
         expires_at: None,
+        strategy: None,
     }
 }
 

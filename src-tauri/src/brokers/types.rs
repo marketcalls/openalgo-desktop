@@ -871,6 +871,9 @@ pub struct GttRequest {
     /// (Pocketful, web openalgo#2467); every other broker ignores it, as on
     /// the web.
     pub expires_at: Option<String>,
+    /// The request's `strategy`. Only IndMoney sends it, as the order's
+    /// `remarks` (web openalgo#2529); every other broker ignores it.
+    pub strategy: Option<String>,
 }
 
 /// GTT acknowledgement.
@@ -903,6 +906,11 @@ pub struct GttOrder {
     pub created_at: String,
     pub updated_at: String,
     pub expires_at: String,
+    /// The entry order a stop-loss or target leg belongs to: IndMoney's
+    /// book carries it (web openalgo#2529), `""` for a standalone GTT;
+    /// `None` for every other broker, whose web book has no such key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub parent_order_id: Option<String>,
 }
 
 #[cfg(test)]

@@ -1,13 +1,18 @@
 //! Orders and books (web `api/order_api.py`, `mapping/transform_data.py`).
 //!
 //! * MARKET is sent as a LIMIT at LTP +0.1% (BUY) / -0.1% (SELL) when a
-//!   quote is available, else as a native MARKET order.
+//!   quote is available, else as a native MARKET order. On MCX it stays a
+//!   native MARKET order: INDstocks prices it to the tick itself and
+//!   refuses one with a `limit_price`.
+//! * MCX goes as exchange MCX, segment COMMODITY: DAY only, no `is_amo`.
 //! * SL / SL-M have no stop type on `/order`; they go to `/smart/order` as
-//!   `order_type: TRIGGER` (NSE only, validity DAY) with a trigger-limit:
-//!   SL uses its limit price (or the MPP-protected trigger when none), SL-M
-//!   always the MPP-protected trigger.
+//!   `order_type: TRIGGER` (NSE, NFO and MCX, validity DAY) with a
+//!   trigger-limit: SL uses its limit price (or the MPP-protected trigger
+//!   when none), SL-M always the MPP-protected trigger.
 //! * Cancel / modify of a smart order (a `GTT-` id, or a book row whose type
-//!   is TRIGGER / OCO / GTT_*) use the `/smart/order/*` endpoints.
+//!   is TRIGGER / OCO / GTT_*) use the `/smart/order/*` endpoints. The
+//!   segment comes from the id's prefix (`EQ-`, `DRV-`, `COM-`); a `GTT-` id
+//!   names none, so its row in the order book says it.
 
 use super::mapping::{self, text};
 use super::{data, token, unwrap_account, IndmoneyBroker};
@@ -59,35 +64,13 @@ pub fn place_body(o: &ResolvedOrder, ltp: Option<f64>) -> Result<(&'static str, 
     m.insert("algo_id".into(), json!(mapping::algo_id(api_ex)));
 
     if matches!(o.pricetype, PriceType::Sl | PriceType::SlM) {
-        let trigger = o.trigger_price;
-        if trigger <= 0.0 {
-            return Err(AppError::Validation(format!(
-                "A trigger price is required for an {} order ({}).",
-                o.pricetype, o.symbol
-            )));
-        }
-        if api_ex != "NSE" {
-            return Err(AppError::Validation(format!(
-                "INDmoney supports stop orders (SL/SL-M) on NSE only; {} was requested for {}.",
-                o.exchange, o.symbol
-            )));
-        }
-        let tick = o.instrument.tick_size;
-        let limit = if o.pricetype == PriceType::Sl && o.price > 0.0 {
-            o.price
-        } else {
-            protective_limit(trigger, o.action, &o.symbol, tick)?
-        };
-        m.insert("order_type".into(), json!("TRIGGER"));
-        m.insert("validity".into(), json!("DAY"));
-        m.insert("trigger_price".into(), json!(trigger));
-        m.insert("trigger_limit_price".into(), json!(limit));
-        return Ok(("/smart/order", Value::Object(m)));
+        return stop_body(o, api_ex, m);
     }
 
     let mut order_type = mapping::order_type(o.pricetype);
     let mut limit = o.price;
-    if o.pricetype == PriceType::Market {
+    let commodity = o.exchange == Exchange::Mcx;
+    if o.pricetype == PriceType::Market && !commodity {
         match ltp.filter(|p| *p > 0.0) {
             Some(l) => {
                 let factor = match o.action {
@@ -106,17 +89,56 @@ pub fn place_body(o: &ResolvedOrder, ltp: Option<f64>) -> Result<(&'static str, 
     m.insert("order_type".into(), json!(order_type));
     m.insert(
         "validity".into(),
-        json!(if o.validity == Validity::Ioc {
+        json!(if o.validity == Validity::Ioc && !commodity {
             "IOC"
         } else {
             "DAY"
         }),
     );
-    m.insert("is_amo".into(), json!(o.amo));
+    // Commodity orders are DAY only and take no is_amo: INDstocks queues
+    // an order placed while MCX is shut as O-PENDING.
+    if !commodity {
+        m.insert("is_amo".into(), json!(o.amo));
+    }
     if order_type == "LIMIT" {
         m.insert("limit_price".into(), json!(limit));
     }
     Ok(("/order", Value::Object(m)))
+}
+
+/// An SL / SL-M order: a `TRIGGER` smart order with its trigger-limit,
+/// on top of the fields `place_body` filled in `m`.
+fn stop_body(
+    o: &ResolvedOrder,
+    api_ex: &str,
+    mut m: Map<String, Value>,
+) -> Result<(&'static str, Value)> {
+    let trigger = o.trigger_price;
+    if trigger <= 0.0 {
+        return Err(AppError::Validation(format!(
+            "A trigger price is required for an {} order ({}).",
+            o.pricetype, o.symbol
+        )));
+    }
+    // Smart orders are documented for NSE and MCX (web
+    // `SMART_ORDER_EXCHANGES`); NFO rides NSE.
+    if !matches!(api_ex, "NSE" | "MCX") {
+        return Err(AppError::Validation(format!(
+            "INDmoney supports stop orders (SL/SL-M) on NSE, NFO and MCX only; {} was requested for {}.",
+            o.exchange, o.symbol
+        )));
+    }
+    let tick = o.instrument.tick_size;
+    let limit = if o.pricetype == PriceType::Sl && o.price > 0.0 {
+        o.price
+    } else {
+        protective_limit(trigger, o.action, &o.symbol, tick)?
+    };
+    m.insert("order_type".into(), json!("TRIGGER"));
+    m.insert("validity".into(), json!("DAY"));
+    m.insert("trigger_price".into(), json!(trigger));
+    m.insert("trigger_limit_price".into(), json!(limit));
+    Ok(("/smart/order", Value::Object(m)))
 }
 
 /// Order id of a placement answer: `/order` -> `data.order_id`,
@@ -201,7 +223,11 @@ pub async fn place_order(
     o: &ResolvedOrder,
 ) -> Result<OrderResponse> {
     let tok = token(auth)?;
-    let ltp = if o.pricetype == PriceType::Market && mapping::exchange_is_placeable(o.exchange) {
+    // An MCX MARKET order stays native MARKET, so it spends no quote call.
+    let ltp = if o.pricetype == PriceType::Market
+        && mapping::exchange_is_placeable(o.exchange)
+        && o.exchange != Exchange::Mcx
+    {
         // Before the order is sent: never counts against its answer.
         match outcome::before_send(data::get_quote(
             b,
@@ -289,30 +315,83 @@ pub fn is_smart(order_id: &str, book: &[Value]) -> bool {
         .unwrap_or(false)
 }
 
-async fn smart(b: &IndmoneyBroker, auth: &AuthToken, order_id: &str) -> bool {
-    if order_id.starts_with("GTT-") {
-        return true;
+/// How a modify or cancel of an order goes out: which endpoint, the
+/// segment to send and, for a smart order, its `algo_id`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WriteRoute {
+    pub smart: bool,
+    pub segment: &'static str,
+    pub algo_id: &'static str,
+}
+
+/// The route of a write on `order_id` (web `_is_smart_order`,
+/// `_order_segment`, `_smart_algo_id`), `book` the order book when it
+/// could be read. A `GTT-` id's segment comes from its row there (a
+/// derivative or commodity GTT leg sent as EQUITY is refused), and its
+/// `algo_id` from the row's exchange; any other id's segment from its
+/// prefix, with `99999` as the web sends it.
+pub fn write_route(order_id: &str, book: Option<&[Value]>) -> WriteRoute {
+    let smart = book.map_or(order_id.starts_with("GTT-"), |b| is_smart(order_id, b));
+    if !order_id.starts_with("GTT-") {
+        return WriteRoute {
+            smart,
+            segment: mapping::segment_from_order_id(order_id),
+            algo_id: "99999",
+        };
     }
+    let row = book.and_then(|b| b.iter().find(|o| text(o, "id") == order_id));
+    let segment = match row.map(|r| text(r, "segment").to_ascii_uppercase()) {
+        Some(s) if s == "EQUITY" => "EQUITY",
+        Some(s) if s == "DERIVATIVE" => "DERIVATIVE",
+        Some(s) if s == "COMMODITY" => "COMMODITY",
+        _ => {
+            tracing::warn!(
+                "Segment of {} not found in the INDmoney order book; sending EQUITY",
+                order_id
+            );
+            "EQUITY"
+        }
+    };
+    let bse = row.is_some_and(|r| text(r, "exchange").eq_ignore_ascii_case("BSE"));
+    WriteRoute {
+        smart,
+        segment,
+        algo_id: mapping::algo_id(if bse { "BSE" } else { "NSE" }),
+    }
+}
+
+/// Read the order book to route a write on `order_id`: always for a
+/// `GTT-` id (its segment), else to tell a smart order. For a `GTT-` id a
+/// read refused before it was sent (`AppError::Busy`) is the answer, never
+/// "not found" (web `_find_order`); any other failure routes as the id
+/// alone says, as the web does.
+pub(crate) async fn route_write(
+    b: &IndmoneyBroker,
+    auth: &AuthToken,
+    order_id: &str,
+) -> Result<WriteRoute> {
     match raw_order_book(b, auth).await {
-        Ok(book) => is_smart(order_id, &book),
+        Ok(book) => Ok(write_route(order_id, Some(&book))),
+        Err(e @ AppError::Busy(_)) if order_id.starts_with("GTT-") => Err(e),
         Err(e) => {
-            tracing::warn!("Could not classify order {}: {}", order_id, e.code());
-            false
+            tracing::warn!(
+                "Could not read order {} from the order book: {}",
+                order_id,
+                e.code()
+            );
+            Ok(write_route(order_id, None))
         }
     }
 }
 
 /// web `transform_modify_order_data` (+ the smart-order extras).
-pub fn modify_body(m: &ResolvedModify, smart: bool) -> Value {
+pub fn modify_body(m: &ResolvedModify, route: &WriteRoute) -> Value {
     let mut body = Map::new();
-    body.insert(
-        "segment".into(),
-        json!(mapping::segment_from_order_id(&m.order_id)),
-    );
+    body.insert("segment".into(), json!(route.segment));
     body.insert("order_id".into(), json!(m.order_id));
     body.insert("qty".into(), json!(m.quantity));
-    if smart {
-        body.insert("algo_id".into(), json!("99999"));
+    if route.smart {
+        body.insert("algo_id".into(), json!(route.algo_id));
         if m.trigger_price != 0.0 {
             body.insert("trigger_price".into(), json!(m.trigger_price));
             body.insert("trigger_limit_price".into(), json!(m.price));
@@ -344,9 +423,9 @@ pub async fn modify_order(
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
     let tok = token(auth)?;
-    let is_smart = smart(b, auth, &m.order_id).await;
-    let body = modify_body(m, is_smart);
-    let path = if is_smart {
+    let route = route_write(b, auth, &m.order_id).await?;
+    let body = modify_body(m, &route);
+    let path = if route.smart {
         "/smart/order/modify"
     } else {
         "/order/modify"
@@ -355,23 +434,29 @@ pub async fn modify_order(
     write_outcome(r.status, &r.json, &m.order_id, "modify")
 }
 
-pub fn cancel_body(order_id: &str) -> Value {
-    json!({"segment": mapping::segment_from_order_id(order_id), "order_id": order_id})
+pub fn cancel_body(order_id: &str, route: &WriteRoute) -> Value {
+    json!({"segment": route.segment, "order_id": order_id})
 }
 
 async fn cancel_with(
     b: &IndmoneyBroker,
     tok: &str,
     order_id: &str,
-    is_smart: bool,
+    route: &WriteRoute,
 ) -> Result<OrderResponse> {
-    let path = if is_smart {
+    let path = if route.smart {
         "/smart/order/cancel"
     } else {
         "/order/cancel"
     };
     let r = b
-        .send(Method::POST, path, &[], Some(&cancel_body(order_id)), tok)
+        .send(
+            Method::POST,
+            path,
+            &[],
+            Some(&cancel_body(order_id, route)),
+            tok,
+        )
         .await?;
     write_outcome(r.status, &r.json, order_id, "cancel")
 }
@@ -382,8 +467,8 @@ pub async fn cancel_order(
     order_id: &str,
 ) -> Result<OrderResponse> {
     let tok = token(auth)?;
-    let is_smart = smart(b, auth, order_id).await;
-    cancel_with(b, tok, order_id, is_smart).await
+    let route = route_write(b, auth, order_id).await?;
+    cancel_with(b, tok, order_id, &route).await
 }
 
 /// Cancel every open / trigger-pending order, classifying each from the one
@@ -400,8 +485,8 @@ pub async fn cancel_all_orders(b: &IndmoneyBroker, auth: &AuthToken) -> Result<C
         if id.is_empty() {
             continue;
         }
-        let is_smart = is_smart(&id, &book);
-        match cancel_with(b, tok, &id, is_smart).await {
+        let route = write_route(&id, Some(&book));
+        match cancel_with(b, tok, &id, &route).await {
             Ok(_) => out.cancelled.push(id),
             Err(e) => {
                 tracing::warn!("Cancel of INDmoney order {} failed: {}", id, e.code());
@@ -423,7 +508,8 @@ pub async fn get_order_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<
 pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let mut raw: Vec<(Value, &'static str)> = Vec::new();
     let mut read = 0;
-    for seg in ["EQUITY", "DERIVATIVE"] {
+    // /trade-book takes one segment per call (docs 09-order-management).
+    for seg in ["EQUITY", "DERIVATIVE", "COMMODITY"] {
         match b
             .account_call(
                 Method::GET,
@@ -461,13 +547,19 @@ pub async fn get_trade_book(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<
         .collect())
 }
 
-/// The four position queries (web `position_queries`).
+/// The six position queries (web `position_queries`).
 pub const POSITION_QUERIES: &[(&str, &str)] = &[
     ("derivative", "margin"),
     ("derivative", "intraday"),
     ("equity", "cnc"),
     ("equity", "intraday"),
+    ("commodity", "margin"),
+    ("commodity", "intraday"),
 ];
+
+/// The segments `POSITION_QUERIES` reads: when none of them could be read
+/// and nothing came back, the position book was not read at all.
+const POSITION_SEGMENTS: usize = 3;
 
 const EMPTY_BOOK_MARKERS: &[&str] = &[
     "no data",
@@ -571,7 +663,7 @@ async fn enrich_ltp(b: &IndmoneyBroker, auth: &AuthToken, rows: &mut [Value]) {
             None
         } else {
             let ex = mapping::position_exchange(b.resolver(), p);
-            matches!(ex.as_str(), "NSE" | "BSE" | "NFO" | "BFO")
+            matches!(ex.as_str(), "NSE" | "BSE" | "NFO" | "BFO" | "MCX")
                 .then(|| format!("{}_{}", ex, token))
         };
         codes.push(code);
@@ -603,7 +695,7 @@ async fn enrich_ltp(b: &IndmoneyBroker, auth: &AuthToken, rows: &mut [Value]) {
 
 pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<Position>> {
     let (mut rows, failed) = fetch_positions(b, auth).await?;
-    if failed.len() == 2 && rows.is_empty() {
+    if failed.len() == POSITION_SEGMENTS && rows.is_empty() {
         return Err(AppError::Broker(
             "INDmoney did not return the position book. Try again shortly.".into(),
         ));
@@ -617,10 +709,10 @@ pub async fn get_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<Vec<P
 
 /// A position segment as a trader names it.
 fn segment_name(segment: &str) -> &'static str {
-    if segment == "derivative" {
-        "F&O"
-    } else {
-        "Equity"
+    match segment {
+        "derivative" => "F&O",
+        "commodity" => "Commodity",
+        _ => "Equity",
     }
 }
 
@@ -631,7 +723,7 @@ fn segment_name(segment: &str) -> &'static str {
 /// segment alone and reported success).
 pub async fn close_all_positions(b: &IndmoneyBroker, auth: &AuthToken) -> Result<CloseAllResult> {
     let (rows, failed) = fetch_positions(b, auth).await?;
-    if failed.len() == 2 && rows.is_empty() {
+    if failed.len() == POSITION_SEGMENTS && rows.is_empty() {
         return Err(AppError::Broker(
             "INDmoney did not return the position book. Try again shortly.".into(),
         ));
@@ -678,6 +770,7 @@ fn segment_of(exchange: Exchange) -> Option<&'static str> {
     match exchange {
         Exchange::Nse | Exchange::Bse => Some("equity"),
         Exchange::Nfo | Exchange::Bfo => Some("derivative"),
+        Exchange::Mcx => Some("commodity"),
         _ => None,
     }
 }

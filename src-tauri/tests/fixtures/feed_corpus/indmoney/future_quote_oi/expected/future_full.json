@@ -21,7 +21,6 @@
     "bid_price": 24510.25,
     "bid_qty": 75,
     "ask_price": 24511.5,
-    "ask_qty": 150,
-    "oi_change": -12500
+    "ask_qty": 150
   }
 }

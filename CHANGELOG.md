@@ -95,6 +95,57 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   A strategy tested in analyzer mode now sees the status it sees live on
   Zerodha; treat both `open` and `trigger pending` as working.
 
+### Brokers
+
+- **Zerodha quotes carry the exchange's trade time and open interest**
+  (marketcalls/openalgo#2534, OpenAlgo web 33ef372bf). A Quote
+  subscription streams Kite's full packet, so its frames carry the last
+  trade time as `ltt`, the open interest and `exchange_timestamp`; Kite's
+  quote packet carries none of them. `exchange_timestamp` is in epoch
+  milliseconds (it was seconds), an LTP frame cut from a Quote or Depth
+  tick carries its `ltt`, and a packet without a time (Kite's LTP packet,
+  an index quote) no longer gets the time it arrived as its `ltt`.
+- **IndMoney index symbols, shares that share a name with a debenture, and
+  tick sizes** (marketcalls/openalgo#2529, OpenAlgo web c4d0642e3). After
+  the next master contract download every IndMoney index has its OpenAlgo
+  symbol (all 43 NSE and 47 of 49 BSE indices are on the canonical list):
+  "Nifty Private Bank" is now NIFTYPVTBANK, "S&P BSE 500" BSE500, and an
+  index is EQ on NSE_INDEX or BSE_INDEX. A watchlist, alert, chart or
+  strategy saved under an old index name needs the new one. MOTHERSON and
+  ELECTCAST resolve to the share again (they quoted and ordered a debenture
+  and a warrant listed under the same name, which are now MOTHERSON-D1 and
+  ELECTCAST-W1). Tick sizes were stored 100 times too large, so a stop-loss
+  market order's protective limit rounded to the wrong step. The MCX
+  instrument list is downloaded too (CRUDEOIL18DEC26FUT,
+  CRUDEOIL15JAN2711850PE).
+- **IndMoney trades MCX** (marketcalls/openalgo#2529, OpenAlgo web
+  c4d0642e3). Orders, the order, trade and position books, margin and
+  quotes cover MCX futures and options: an MCX market order goes to
+  INDstocks as a market order (it prices it to the tick), commodity orders
+  are DAY only, and stop-loss orders are taken on NSE, NFO and MCX. A
+  stop-loss or target leg (an order number starting GTT-) of a derivative
+  or commodity order is now modified and cancelled in its own segment; it
+  was sent as equity and refused. The option chain shows bid and ask from
+  IndMoney's full quote; it showed 0 on every strike. Sign-in with TOTP
+  uses INDstocks' new token address, api.indmoney.com.
+- **IndMoney GTT orders** (marketcalls/openalgo#2529, OpenAlgo web
+  c4d0642e3). A single GTT on NSE, NFO or MCX is placed as an INDstocks
+  trigger order and listed, modified and cancelled from the GTT page and
+  `/api/v1`, together with the stop-loss and target legs of your entry
+  orders. IndMoney has no stand-alone two-leg GTT, so an OCO GTT is
+  refused with that reason.
+- **IndMoney streams the option chain, MCX and quotes again**
+  (marketcalls/openalgo#2529, OpenAlgo web c4d0642e3). A Depth
+  subscription is served from IndMoney's quote stream, with the quote's
+  prices and no order book (IndMoney streams none), so the option chain
+  streams instead of waiting for its 30-second refresh; it was refused.
+  Quote subscribers get a price again: IndMoney's live quote packet names
+  the last price `close` and the previous close `prev_close`, and the
+  desktop published nothing for it. MCX streams. The WebSocket feed no
+  longer sends IndMoney's `oi_change`, as OpenAlgo web stopped sending it.
+  Order updates read IndMoney's documented status codes, a partial fill
+  among them (filled quantity worked out from the lots filled).
+
 ## 1.0.10
 
 OpenAlgo web's work of 17 to 26 November. Sandbox trades now pay brokerage

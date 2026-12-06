@@ -1,6 +1,6 @@
 {
   "broker": "zerodha",
-  "summary": "Two clients on one instrument: an LTP holder, then a Quote holder moves Kite's mode to quote; one quote packet serves both, each at its mode; the Quote holder leaving moves Kite back to ltp, and the last one leaving unsubscribes.",
+  "summary": "Two clients on one instrument: an LTP holder, then a Quote holder moves Kite's mode to full (web 33ef372bf); one packet serves both, each at its mode (a 44-byte quote packet, which has no time, so neither frame carries ltt); the Quote holder leaving moves Kite back to ltp, and the last one leaving unsubscribes.",
   "scenarios": [
     "subscription-lifecycle",
     "mode-change"
@@ -15,7 +15,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "by-hand",
     "sources": [
       "broker/zerodha/streaming/zerodha_websocket.py::ZerodhaWebSocket._parse_packet",

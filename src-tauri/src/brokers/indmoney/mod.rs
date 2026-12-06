@@ -15,6 +15,7 @@
 mod auth;
 mod data;
 mod funds;
+mod gtt;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -39,6 +40,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub const BASE_URL: &str = "https://api.indstocks.com";
+/// Where TOTP sign-in generates its token (web `_TOKEN_URL`): INDstocks
+/// moved `POST /generate/token` to api.indmoney.com; api.indstocks.com
+/// still answers it but will be retired.
+pub const TOKEN_HOST: &str = "https://api.indmoney.com";
 pub const PRICES_WS_URL: &str = "wss://ws-prices.indstocks.com/api/v1/ws/prices";
 pub const ORDERS_WS_URL: &str = "wss://ws-order-updates.indstocks.com/api/v1/ws/trades";
 
@@ -48,6 +53,7 @@ pub const SUPPORTED_EXCHANGES: &[Exchange] = &[
     Exchange::Bse,
     Exchange::Nfo,
     Exchange::Bfo,
+    Exchange::Mcx,
     Exchange::NseIndex,
     Exchange::BseIndex,
 ];
@@ -201,6 +207,8 @@ impl OrderIdMap {
 #[derive(Debug, Clone)]
 pub struct Endpoints {
     pub api: String,
+    /// The TOTP token host (`TOKEN_HOST`).
+    pub token: String,
     pub prices_ws: String,
     pub orders_ws: String,
 }
@@ -209,6 +217,7 @@ impl Default for Endpoints {
     fn default() -> Self {
         Self {
             api: BASE_URL.to_string(),
+            token: TOKEN_HOST.to_string(),
             prices_ws: PRICES_WS_URL.to_string(),
             orders_ws: ORDERS_WS_URL.to_string(),
         }
@@ -259,6 +268,11 @@ impl IndmoneyBroker {
 
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{}", self.urls.api, path)
+    }
+
+    /// The address of TOTP sign-in's `POST /generate/token`.
+    pub(crate) fn token_url(&self) -> String {
+        format!("{}/generate/token", self.urls.token)
     }
 
     pub(crate) fn remember_order_ids<'a>(&self, ids: impl IntoIterator<Item = &'a str>) {
@@ -489,12 +503,14 @@ impl Broker for IndmoneyBroker {
             history: true,
             multiquotes_batch: true,
             margin: true,
-            gtt: false,
+            // Single GTTs as smart orders (web openalgo#2529, gtt.rs).
+            gtt: true,
             streaming: true,
             // Offered by `IndmoneyBroker::order_socket` through `Broker::create_order_feed`; the trait had no
             // order-feed factory yet.
             order_feed: true,
-            // The web registry's one level; Depth itself is refused.
+            // The web registry's one level; Depth is served from the quote
+            // stream, without a book (openalgo#2529).
             depth_levels: &[1],
         }
     }
@@ -605,6 +621,33 @@ impl Broker for IndmoneyBroker {
 
     async fn download_master_contract(&self, auth: &AuthToken) -> Result<Vec<SymbolData>> {
         master_contract::download(self, auth).await.map_err(redact)
+    }
+
+    async fn place_gtt(&self, auth: &AuthToken, req: &GttRequest) -> Result<GttResponse> {
+        gtt::place_gtt(self, auth, req).await.map_err(redact)
+    }
+
+    async fn modify_gtt(
+        &self,
+        auth: &AuthToken,
+        trigger_id: &str,
+        req: &GttRequest,
+    ) -> Result<GttResponse> {
+        gtt::modify_gtt(self, auth, trigger_id, req)
+            .await
+            .map_err(redact)
+    }
+
+    async fn cancel_gtt(&self, auth: &AuthToken, trigger_id: &str) -> Result<GttResponse> {
+        gtt::cancel_gtt(self, auth, trigger_id)
+            .await
+            .map_err(redact)
+    }
+
+    async fn get_gtt_book(&self, auth: &AuthToken, include_history: bool) -> Result<Vec<GttOrder>> {
+        gtt::get_gtt_book(self, auth, include_history)
+            .await
+            .map_err(redact)
     }
 
     fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {

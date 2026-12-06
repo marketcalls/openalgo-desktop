@@ -1,0 +1,38 @@
+{
+  "broker": "indmoney",
+  "summary": "An MCX future streams on the price socket as MCX:<token> (undocumented, verified live by the web, openalgo#2529): LTP and Quote holders, a quote packet's close is its last price.",
+  "scenarios": [
+    "first-full-packet",
+    "derivative-oi",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "CRUDEOIL18DEC26FUT",
+      "exchange": "MCX",
+      "token": "447552",
+      "brsymbol": "CRUDEOIL 18 Dec Fut",
+      "brexchange": "MCX",
+      "instrumenttype": "FUT",
+      "expiry": "18-DEC-26",
+      "lotsize": 100,
+      "tick_size": 1.0,
+      "name": "CRUDEOIL"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-script",
+    "sources": [
+      "broker/indmoney/streaming/indmoney_mapping.py::IndmoneyExchangeMapper",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter.subscribe",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter._on_data",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter._normalize_market_data"
+    ],
+    "notes": [
+      "The web streams MCX as MCX:<token> (indmoney_mapping.py EXCHANGE_SEGMENTS, verified live 2026-11-30 on CRUDEOIL18DEC26FUT). Prices are the CRUDEOIL quotes the web's commit message quotes (7806 x 9 / 7809 x 11); the packets are in the live shape (no ltp in quote mode; close is the last price, prev_close the previous close) and name the bare token.",
+      "The quote packet carries OI, which the web forwards when a frame has it (indmoney_adapter.py:714-718)."
+    ]
+  },
+  "deviations": []
+}

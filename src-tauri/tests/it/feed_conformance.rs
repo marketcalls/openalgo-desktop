@@ -11,8 +11,11 @@
 //! received them, an update built from the recorded frame. The desktop
 //! frame must then have the same keys (top level, `data`, depth levels) and
 //! the same JSON value types, and the same `data.mode` label; prices are not
-//! compared. The desktop leaves `ltt` out of an LTP copy of a richer
-//! Zerodha tick as the web's adapter does, so there is no tolerance.
+//! compared. A frame carries `ltt` where the recording does: since web
+//! 33ef372bf (openalgo#2534) Zerodha's LTP copy of a richer tick carries
+//! it and a packet without a time has none, and transcripts 01 and 05 were
+//! edited by hand to that shape (`tests/fixtures/web/INDEX.md`), so there
+//! is no tolerance.
 
 use crate::feed_support;
 
@@ -241,7 +244,7 @@ fn update_from(frame: &Value) -> MarketUpdate {
         ),
         mode,
         ltp: num(&d["ltp"]).unwrap_or(0.0),
-        ltt: int(&d["ltt"]).or(Some(ts)),
+        ltt: int(&d["ltt"]),
         timestamp: ts,
         quote,
         depth,

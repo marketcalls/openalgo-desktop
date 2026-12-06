@@ -68,6 +68,7 @@ class Indmoney(Glue):
     sources = [
         Source("broker/indmoney/streaming/indmoney_mapping.py", "IndmoneyExchangeMapper"),
         Source("broker/indmoney/streaming/indmoney_mapping.py", "IndmoneyModeMapper"),
+        Source("broker/indmoney/streaming/indmoney_mapping.py", "IndmoneyCapabilityRegistry"),
         Source(
             "websocket_proxy/base_adapter.py",
             "BaseBrokerWebSocketAdapter",

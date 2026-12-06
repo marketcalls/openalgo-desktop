@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "indmoney",
-  "inputs_sha256": "8218340401fa6fae20ad68b0514e546a1596b493cb95e985b38c30af3747d059",
+  "inputs_sha256": "8c779bd13a0377ea5d7192143c73924b247020cbf37a0105fd67b610ce924c31",
   "instruments": [
     {
       "symbol": "NIFTY",
@@ -78,13 +78,6 @@
             "low": 24400.75,
             "close": 24300.5,
             "volume": 0,
-            "bid_price": 0,
-            "bid_qty": 0,
-            "ask_price": 0,
-            "ask_qty": 0,
-            "average_price": 0,
-            "oi": 0,
-            "oi_change": 0,
             "symbol": "NIFTY",
             "exchange": "NSE_INDEX",
             "mode": 2,

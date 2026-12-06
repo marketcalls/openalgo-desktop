@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "indmoney",
-  "inputs_sha256": "e7a16f328287423fbc6e2f6d77cb3f7cf16c325f4307c5d350b4186aad80c42e",
+  "inputs_sha256": "5522c494ed685641f40b0aeebffb5e3b47b1d126812d616c94a80f8f30927837",
   "instruments": [
     {
       "symbol": "NIFTY24NOV26FUT",
@@ -87,7 +87,6 @@
             "ask_qty": 150,
             "average_price": 24470.25,
             "oi": 13456725,
-            "oi_change": -12500,
             "symbol": "NIFTY24NOV26FUT",
             "exchange": "NFO",
             "mode": 2,
@@ -125,13 +124,6 @@
             "low": 24380.75,
             "close": 24390.5,
             "volume": 125150,
-            "bid_price": 24510.25,
-            "bid_qty": 75,
-            "ask_price": 24511.5,
-            "ask_qty": 150,
-            "average_price": 24470.25,
-            "oi": 13456725,
-            "oi_change": -12500,
             "symbol": "NIFTY24NOV26FUT",
             "exchange": "NFO",
             "mode": 2,

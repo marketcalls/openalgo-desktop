@@ -12,21 +12,30 @@
 //! `instrument` may be a bare token, resolved against the subscriptions and
 //! dropped when two segments share it. A field sent as 0 or not sent says
 //! nothing new: the web keeps its last value (`get_value`), and so does the
-//! bridge's snapshot, for one connection. Each packet is published at its
-//! own mode (an `ltp` packet as LTP, a `quote` packet as Quote, with OI,
-//! the best bid and ask and the OI change) and stamped with its own
-//! millisecond time, as `ltt` and `timestamp` (web `_on_data`). The stream
-//! has no last traded quantity and no book totals. INDmoney streams no
-//! book: its quote carries the best bid and ask, which is the one level the
-//! web's capability registry reports, and Depth (mode 3) is refused as the
-//! web refuses it (`feed::server::refusals`, audit RB-13). An LTP <-> Quote
-//! change subscribes the new stream before it drops the old one. Heartbeat:
-//! a `ping` every 30 s.
+//! bridge's snapshot, for one connection. Each packet is stamped with its
+//! own millisecond time, as `ltt` and `timestamp` (web `_on_data`).
+//!
+//! The live `quote` packet carries open, high, low, close, prev_close and
+//! volume (observed by the web, openalgo#2529): its `close` is the last
+//! price and `prev_close` the previous close, so the last price is `ltp`,
+//! else `close`, and the published close is `prev_close`. A best bid and
+//! ask, average price or OI goes out when a packet carries it. The stream
+//! has no last traded quantity, no book totals and no book.
+//!
+//! Modes: an `ltp` packet is published as LTP. Quote and Depth (mode 3)
+//! share the `quote` stream (web openalgo#2529, so the option chain
+//! streams): an instrument held at Depth publishes its quote packets as a
+//! Depth frame without a book (`book_absent`), one held at Quote as Quote.
+//! A move between Quote and Depth sends nothing; LTP <-> Quote subscribes
+//! the new stream before it drops the old one. MCX streams as `MCX:<token>`
+//! (undocumented, verified live by the web). Heartbeat: a `ping` every
+//! 30 s.
 //!
 //! Orders: `wss://ws-order-updates.indstocks.com/api/v1/ws/trades`, then
 //! `{"action":"subscribe","mode":"order_update"}`. Frames carry
-//! `data.{order_id, order_status (R/P/S/...), order_type (the side),
-//! req_quantity, executed_price, error_message}`.
+//! `data.{order_id, order_status (R/P/S/F/C/RJ/PF/PFC), order_type (the
+//! side), req_quantity, requested_lot, lot (lots filled), executed_price,
+//! error_message}`.
 
 use super::mapping::{map_status, num_value, ws_segment};
 use super::OrderIdMap;
@@ -84,6 +93,9 @@ struct SubInfo {
     symbol: String,
     exchange: String,
     token: String,
+    /// The mode the instrument is held at: a quote packet is published as
+    /// Depth while it is held at Depth.
+    mode: FeedMode,
 }
 
 impl SubInfo {
@@ -92,6 +104,7 @@ impl SubInfo {
             symbol: s.symbol.clone(),
             exchange: s.exchange.clone(),
             token: s.token.clone(),
+            mode: s.mode,
         }
     }
 }
@@ -129,9 +142,11 @@ fn stamp(msg: &Value, t: &mut NormalizedTick) {
 }
 
 /// What a quote packet carries (web `_normalize_market_data`, quote mode):
-/// the day's prices, volume and average price, open interest beyond the
-/// Quote mode, and the best bid and ask and the OI change under the web's
-/// names. The stream has no last traded quantity and no book totals.
+/// the day's prices, the previous close (its `prev_close`: its `close` is
+/// the last price), volume, and, when the packet has them, the average
+/// price, open interest beyond the Quote mode and the best bid and ask
+/// under the web's names. The stream has no last traded quantity and no
+/// book totals; the web stopped publishing an OI change (openalgo#2529).
 fn quote_fields(data: &Value, t: &mut NormalizedTick) {
     use QuoteField as F;
     t.mark_absent(F::LastQuantity);
@@ -141,7 +156,7 @@ fn quote_fields(data: &Value, t: &mut NormalizedTick) {
         ("open", F::Open),
         ("high", F::High),
         ("low", F::Low),
-        ("close", F::Close),
+        ("prev_close", F::Close),
         ("average_price", F::AveragePrice),
         ("volume", F::Volume),
     ] {
@@ -158,19 +173,34 @@ fn quote_fields(data: &Value, t: &mut NormalizedTick) {
             _ => t.volume = v as i64,
         }
     }
-    if let Some(oi) = sent(data, "oi") {
-        t.oi = oi as i64;
-        t.mark_carried(F::OpenInterest);
+    // The live quote packet has no OI: left out, never a 0 (the web keeps
+    // `oi` only when a frame has it). A packet published at Depth would
+    // otherwise claim it, as a Depth packet's mode does.
+    match sent(data, "oi") {
+        Some(oi) => {
+            t.oi = oi as i64;
+            t.mark_carried(F::OpenInterest);
+        }
+        None => t.mark_absent(F::OpenInterest),
     }
     let quantity = |key: &str| sent(data, key).map(|q| q as i64);
     t.extras.bid_price = sent(data, "bid_price");
     t.extras.bid_quantity = quantity("bid_qty");
     t.extras.ask_price = sent(data, "ask_price");
     t.extras.ask_quantity = quantity("ask_qty");
-    t.extras.oi_change = quantity("oi_change");
     // INDstocks sends no change: worked out from this packet's previous
     // close, else by the bridge from the last one.
     t.derive_change();
+}
+
+/// A packet's last price: `ltp`, else, in a quote packet, its `close`, which
+/// is the last price there (web `_normalize_market_data`).
+fn last_price(data: &Value, mode: FeedMode) -> Option<f64> {
+    sent(data, "ltp").or_else(|| {
+        (mode == FeedMode::Quote)
+            .then(|| sent(data, "close"))
+            .flatten()
+    })
 }
 
 pub struct IndmoneyFeed {
@@ -291,13 +321,6 @@ impl IndmoneyFeed {
         };
         let data = msg.get("data").cloned().unwrap_or(Value::Null);
         let cache = self.cache.entry(key).or_default();
-        let mut held = |k: &str| match sent(&data, k) {
-            Some(v) => {
-                cache.insert(k.to_string(), v);
-                Some(v)
-            }
-            None => cache.get(k).copied(),
-        };
         let mut t = NormalizedTick {
             symbol: sub.symbol.clone(),
             exchange: sub.exchange.clone(),
@@ -306,13 +329,24 @@ impl IndmoneyFeed {
         };
         // The last price is published again with a packet that has none
         // (the web's held `ltp`); before any price, nothing is.
-        match held("ltp") {
-            Some(ltp) => t.ltp = ltp,
-            None => t.mark_absent(QuoteField::Ltp),
+        match last_price(&data, packet_mode) {
+            Some(ltp) => {
+                cache.insert("ltp".into(), ltp);
+                t.ltp = ltp;
+            }
+            None => match cache.get("ltp") {
+                Some(ltp) => t.ltp = *ltp,
+                None => t.mark_absent(QuoteField::Ltp),
+            },
         }
         stamp(msg, &mut t);
         if packet_mode == FeedMode::Quote {
             quote_fields(&data, &mut t);
+            if sub.mode == FeedMode::Depth {
+                // Served from the quote stream: no book (web openalgo#2529).
+                t.mode = FeedMode::Depth.code();
+                t.book_absent = true;
+            }
         }
         vec![FeedEvent::Tick(t)]
     }
@@ -358,8 +392,9 @@ impl BrokerFeed for IndmoneyFeed {
             return Vec::new();
         };
         let inst = format!("{}:{}", seg, new.token);
-        if !self.subs.contains_key(&inst) {
-            self.add(inst.clone(), SubInfo::of(new));
+        match self.subs.get_mut(&inst) {
+            Some(held) => held.mode = new.mode,
+            None => self.add(inst.clone(), SubInfo::of(new)),
         }
         let (from, to) = (ws_mode(old.mode), ws_mode(new.mode));
         if from == to {
@@ -398,8 +433,8 @@ impl BrokerFeed for IndmoneyFeed {
         Some((HEARTBEAT, Message::Ping(b"ping".to_vec())))
     }
 
-    /// The web registry's one level (`IndmoneyCapabilityRegistry`): the
-    /// quote's best bid and ask; no Depth subscription reaches the feed.
+    /// The web registry's one level (`IndmoneyCapabilityRegistry`): a Depth
+    /// subscription is served from the quote stream, without a book.
     fn supported_depth_levels(&self) -> &'static [u8] {
         &[1]
     }
@@ -409,18 +444,23 @@ impl BrokerFeed for IndmoneyFeed {
 // Order updates
 // ---------------------------------------------------------------------------
 
-/// Stream status code -> OpenAlgo status (R/P/S confirmed live by the web;
-/// C/X/F/E/J inferred), else the REST vocabulary.
+/// Stream status code -> OpenAlgo status (documented: R, P, S, F, C, RJ,
+/// PF, PFC; X, E and J kept from before, inferred), else the REST
+/// vocabulary (web `_map_status`, openalgo#2529).
 pub fn map_stream_status(raw: &str) -> String {
     let code = raw.trim().to_ascii_uppercase();
     match code.as_str() {
-        "R" | "P" => "open".into(),
+        "R" | "P" | "PF" => "open".into(),
         "S" => "complete".into(),
-        "C" | "X" => "cancelled".into(),
-        "F" | "E" | "J" => "rejected".into(),
+        "C" | "X" | "PFC" => "cancelled".into(),
+        "F" | "RJ" | "E" | "J" => "rejected".into(),
         _ => map_status(&code.replace('_', " ")),
     }
 }
+
+/// Status codes after which part of the order may have filled; such a
+/// frame carries `lot`, the lots filled.
+const PARTIAL_CODES: &[&str] = &["PF", "PFC"];
 
 fn field<'a>(d: &'a Value, keys: &[&str]) -> Option<&'a Value> {
     keys.iter().find_map(|k| match d.get(*k) {
@@ -437,24 +477,19 @@ fn as_text(v: &Value) -> String {
     }
 }
 
-/// An order-update frame as an OpenAlgo update (web `normalize`).
-pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
-    let data = match frame.get("data") {
-        Some(d) if d.is_object() => d,
-        _ => frame,
-    };
-    let orderid = field(
-        data,
-        &[
-            "order_id", "orderId", "orderid", "id", "order_no", "orderNo",
-        ],
-    )?;
-    let raw_status = field(data, &["order_status", "orderStatus", "status"])?;
-    let status = map_stream_status(&as_text(raw_status));
-    let mut quantity = num_value(field(
-        data,
-        &["req_quantity", "quantity", "qty", "requested_qty"],
-    )) as i64;
+/// How much of an order filled, in units.
+struct Fill {
+    quantity: i64,
+    filled: i64,
+    pending: i64,
+}
+
+/// The fill of an update (web `normalize`): the explicit filled and
+/// remaining fields when the frame has either (they fill in a quantity the
+/// frame does not name), else worked out from the status, and for a
+/// partial fill (`PF`, `PFC`) from the lots: the stream gives a fill in
+/// lots only, and units per lot are `req_quantity / requested_lot`.
+fn fill_split(data: &Value, status: &str, code: &str, quantity: i64) -> Fill {
     let filled = field(
         data,
         &[
@@ -475,20 +510,73 @@ pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
             "remaining_qty",
         ],
     );
-    let (filled, pending) = if filled.is_none() && remaining.is_none() {
-        if status == "complete" {
+    if filled.is_none() && remaining.is_none() {
+        let (filled, pending) = if status == "complete" {
             (quantity, 0)
+        } else if let Some(filled) = lots_filled(data, code, quantity) {
+            (filled, if code == "PFC" { 0 } else { quantity - filled })
         } else {
             (0, quantity)
-        }
-    } else {
-        let f = num_value(filled) as i64;
-        let r = num_value(remaining) as i64;
-        if quantity == 0 {
-            quantity = f + r;
-        }
-        (f, r)
+        };
+        return Fill {
+            quantity,
+            filled,
+            pending,
+        };
+    }
+    let filled = num_value(filled) as i64;
+    let pending = num_value(remaining) as i64;
+    Fill {
+        quantity: if quantity == 0 {
+            filled + pending
+        } else {
+            quantity
+        },
+        filled,
+        pending,
+    }
+}
+
+/// The units a partial fill filled, from `lot` (lots filled) and
+/// `requested_lot`, when the frame has both and the quantity is a whole
+/// number of lots.
+fn lots_filled(data: &Value, code: &str, quantity: i64) -> Option<i64> {
+    if !PARTIAL_CODES.contains(&code) {
+        return None;
+    }
+    let lots = num_value(Some(field(data, &["lot"])?)) as i64;
+    let requested = num_value(field(data, &["requested_lot"])) as i64;
+    if requested <= 0 || quantity.rem_euclid(requested) != 0 {
+        return None;
+    }
+    let per_lot = quantity.div_euclid(requested);
+    Some(quantity.min(lots.saturating_mul(per_lot)))
+}
+
+/// An order-update frame as an OpenAlgo update (web `normalize`).
+pub fn normalize_order(frame: &Value, ids: &OrderIdMap) -> Option<OrderUpdate> {
+    let data = match frame.get("data") {
+        Some(d) if d.is_object() => d,
+        _ => frame,
     };
+    let orderid = field(
+        data,
+        &[
+            "order_id", "orderId", "orderid", "id", "order_no", "orderNo",
+        ],
+    )?;
+    let raw_status = field(data, &["order_status", "orderStatus", "status"])?;
+    let code = as_text(raw_status).to_ascii_uppercase();
+    let status = map_stream_status(&code);
+    let quantity = num_value(field(
+        data,
+        &["req_quantity", "quantity", "qty", "requested_qty"],
+    )) as i64;
+    let Fill {
+        quantity,
+        filled,
+        pending,
+    } = fill_split(data, &status, &code, quantity);
     let average_price = num_value(field(
         data,
         &[

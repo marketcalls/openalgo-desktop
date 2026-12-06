@@ -1,0 +1,244 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "adapter": "zerodha",
+  "inputs_sha256": "0fb1aa083bbf3b70d8a611d1a02baba506959c5888ecd80da0cf24ae0b01ea55",
+  "instruments": [
+    {
+      "symbol": "NIFTY24NOV26FUT",
+      "exchange": "NFO",
+      "token": "13238786",
+      "brsymbol": "NIFTY26NOVFUT",
+      "brexchange": "NFO",
+      "expiry": "24-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "LTP",
+              "depth": 5,
+              "broker": "zerodha"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "zerodha"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 3,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 5,
+              "broker": "zerodha"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "zerodha"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 8,
+      "frames": [
+        {
+          "type": "unsubscribe",
+          "status": "success",
+          "message": "Unsubscription processing complete",
+          "successful": [
+            {
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
+              "mode": "Depth",
+              "status": "success",
+              "broker": "zerodha"
+            }
+          ],
+          "failed": [],
+          "broker": "zerodha"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 10,
+      "frames": [
+        {
+          "type": "unsubscribe",
+          "status": "success",
+          "message": "Unsubscription processing complete",
+          "successful": [
+            {
+              "symbol": "NIFTY24NOV26FUT",
+              "exchange": "NFO",
+              "mode": "LTP",
+              "status": "success",
+              "broker": "zerodha"
+            }
+          ],
+          "failed": [],
+          "broker": "zerodha"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 5,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY24NOV26FUT_DEPTH",
+          "exchange": "NFO",
+          "symbol": "NIFTY24NOV26FUT",
+          "mode": 3,
+          "data": {
+            "symbol": "NIFTY24NOV26FUT",
+            "exchange": "NFO",
+            "mode": "full",
+            "ltp": 24450.3,
+            "timestamp": "<receipt_ms>",
+            "volume": 1234500,
+            "last_quantity": 75,
+            "average_price": 24435.15,
+            "total_buy_quantity": 456000,
+            "total_sell_quantity": 398250,
+            "open": 24400.0,
+            "high": 24520.0,
+            "low": 24360.5,
+            "close": 24380.0,
+            "oi": 13456725,
+            "open_interest": 13456725,
+            "depth": {
+              "buy": [
+                {
+                  "price": 24450.0,
+                  "quantity": 150,
+                  "orders": 3
+                },
+                {
+                  "price": 24449.5,
+                  "quantity": 300,
+                  "orders": 5
+                },
+                {
+                  "price": 24449.0,
+                  "quantity": 450,
+                  "orders": 6
+                },
+                {
+                  "price": 24448.5,
+                  "quantity": 600,
+                  "orders": 8
+                },
+                {
+                  "price": 24448.0,
+                  "quantity": 750,
+                  "orders": 9
+                }
+              ],
+              "sell": [
+                {
+                  "price": 24450.5,
+                  "quantity": 75,
+                  "orders": 1
+                },
+                {
+                  "price": 24451.0,
+                  "quantity": 225,
+                  "orders": 2
+                },
+                {
+                  "price": 24451.5,
+                  "quantity": 375,
+                  "orders": 4
+                },
+                {
+                  "price": 24452.0,
+                  "quantity": 525,
+                  "orders": 5
+                },
+                {
+                  "price": 24452.5,
+                  "quantity": 675,
+                  "orders": 7
+                }
+              ]
+            },
+            "ltt": 1794302700000,
+            "exchange_timestamp": 1794302701000
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY24NOV26FUT_LTP",
+          "exchange": "NFO",
+          "symbol": "NIFTY24NOV26FUT",
+          "mode": 1,
+          "data": {
+            "symbol": "NIFTY24NOV26FUT",
+            "exchange": "NFO",
+            "mode": "ltp",
+            "ltp": 24450.3,
+            "timestamp": "<receipt_ms>",
+            "ltt": 1794302700000
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 1,
+          "topic_mode": 3,
+          "broker": "zerodha",
+          "serves": []
+        },
+        {
+          "client": "b",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "zerodha",
+          "serves": [
+            3
+          ]
+        },
+        {
+          "client": "a",
+          "publication": 1,
+          "mode": 1,
+          "topic_mode": 1,
+          "broker": "zerodha",
+          "serves": [
+            1
+          ]
+        }
+      ]
+    }
+  ]
+}

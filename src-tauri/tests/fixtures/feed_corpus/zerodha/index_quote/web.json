@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "zerodha",
-  "inputs_sha256": "83f1f66783fd41690d4c713d602243cd7881240a2a0b5fb9fe9bbcd55373fc7b",
+  "inputs_sha256": "3b49d364473bdb52f7b90dd1b8eb8d77a240bdfc5c4447e2a1051224286fd878",
   "instruments": [
     {
       "symbol": "NIFTY",
@@ -53,7 +53,6 @@
             "exchange": "NSE_INDEX",
             "mode": "quote",
             "ltp": 24500.1,
-            "ltt": "<receipt_ms>",
             "timestamp": "<receipt_ms>",
             "volume": 0,
             "price_change": 200.1,

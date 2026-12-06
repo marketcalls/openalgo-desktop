@@ -556,14 +556,13 @@ fn canonical<'a>(
         |name: &str, n: Number, v: Option<Value>| v.map(|v| shaped(v, Some(n), name, qf, dia));
     let i = |v: Option<i64>| v.map(Value::from);
     let f = |v: Option<f64>| v.map(Value::from);
-    let ltp_copy = mode == Mode::Ltp && update.mode > Mode::Ltp;
     // `data.mode`: the dict's own mode, or the holder's where the web
     // adapter writes each subscription's mode into the dict it publishes.
     let written = if dia.mode_of_holder { mode } else { content };
     let on = |k: Key| dia.keys.has(k, key.is_index(), content);
-    let ltt = update
-        .ltt
-        .filter(|_| on(Key::Ltt) && (dia.ltt_on_ltp_copies || !ltp_copy));
+    // An LTP frame cut from a richer packet carries its `ltt` too (Zerodha
+    // left it out until web 33ef372bf, `_ltp_fanout_tick`).
+    let ltt = update.ltt.filter(|_| on(Key::Ltt));
     DataOut {
         symbol: on(Key::Symbol).then_some(key.symbol.as_str()),
         exchange: on(Key::Exchange).then_some(key.exchange.as_str()),

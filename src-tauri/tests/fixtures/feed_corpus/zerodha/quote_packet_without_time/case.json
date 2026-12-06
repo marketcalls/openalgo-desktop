@@ -1,0 +1,31 @@
+{
+  "broker": "zerodha",
+  "summary": "A Quote subscription on an NSE equity fed Kite's 44-byte quote packet (Kite sends it to a token in its quote mode): a Quote frame with every quote field and no trade or exchange time, which the packet does not carry; after the unsubscribe a packet still in flight reaches nobody.",
+  "scenarios": [
+    "first-full-packet",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "INFY",
+      "exchange": "NSE",
+      "token": "408065",
+      "brsymbol": "INFY",
+      "brexchange": "NSE"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-test",
+    "sources": [
+      "broker/zerodha/streaming/zerodha_websocket.py::ZerodhaWebSocket._parse_packet",
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter._handle_ticks",
+      "broker/zerodha/streaming/zerodha_adapter.py::ZerodhaWebSocketAdapter._transform_regular_tick",
+      "test/test_zerodha_index_packets.py::test_regular_quote_packet_still_uses_quote_layout",
+      "test/test_zerodha_tick_time_2143.py::test_packet_without_time_has_no_ltt"
+    ],
+    "notes": [
+      "A quote packet carries no time: since web 33ef372bf (openalgo#2534) the web leaves ltt and exchange_timestamp out instead of stamping the clock, and so does the desktop; timestamp is the receipt time. OpenAlgo's Quote subscribes Kite's full mode now, so a 44-byte packet reaches a Quote holder only while Kite has not yet switched the token."
+    ]
+  }
+}

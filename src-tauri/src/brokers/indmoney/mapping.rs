@@ -23,21 +23,32 @@ pub fn api_exchange(exchange: &str) -> &'static str {
     }
 }
 
-/// `segment` field of an order / margin leg.
+/// `segment` field of an order / margin leg: MCX is `COMMODITY`, the only
+/// segment INDstocks pairs with it (web `map_segment`).
 pub fn segment(exchange: &str) -> &'static str {
     match exchange {
-        "NFO" | "BFO" | "CDS" | "BCD" | "MCX" => "DERIVATIVE",
+        "NFO" | "BFO" | "CDS" | "BCD" => "DERIVATIVE",
+        "MCX" => "COMMODITY",
         _ => "EQUITY",
     }
 }
 
-/// Segment of an order id (`DRV-` derivative, else equity).
+/// Order id prefix -> segment (web `SEGMENT_BY_ORDER_PREFIX`, docs
+/// 16-glossary). A `GTT-` id names none; the order path reads it from the
+/// order book.
+const SEGMENT_BY_ORDER_PREFIX: &[(&str, &str)] = &[
+    ("EQ-", "EQUITY"),
+    ("DRV-", "DERIVATIVE"),
+    ("COM-", "COMMODITY"),
+];
+
+/// Segment of an order id by its prefix, else equity (web
+/// `map_segment_from_orderid`).
 pub fn segment_from_order_id(order_id: &str) -> &'static str {
-    if order_id.starts_with("DRV-") {
-        "DERIVATIVE"
-    } else {
-        "EQUITY"
-    }
+    SEGMENT_BY_ORDER_PREFIX
+        .iter()
+        .find(|(prefix, _)| order_id.starts_with(prefix))
+        .map_or("EQUITY", |(_, segment)| segment)
 }
 
 pub fn product(p: Product) -> &'static str {
@@ -58,7 +69,7 @@ pub fn order_type(p: PriceType) -> &'static str {
     }
 }
 
-/// `algo_id`: `99999` on NSE, `9999999999999999` on BSE.
+/// `algo_id`: `99999` on NSE and MCX, `9999999999999999` on BSE.
 pub fn algo_id(api_exchange: &str) -> &'static str {
     if api_exchange == "BSE" {
         "9999999999999999"
@@ -83,13 +94,16 @@ pub fn scrip_segment(exchange: &str) -> Option<&'static str> {
     })
 }
 
-/// Segment prefix on the price WebSocket (`SEGMENT:TOKEN`).
+/// Segment prefix on the price WebSocket (`SEGMENT:TOKEN`). The docs list
+/// no MCX prefix, but `MCX:<token>` streams (verified live by the web,
+/// openalgo#2529).
 pub fn ws_segment(exchange: &str) -> Option<&'static str> {
     Some(match exchange {
         "NSE" => "NSE",
         "NFO" => "NFO",
         "BSE" => "BSE",
         "BFO" => "BFO",
+        "MCX" => "MCX",
         "NSE_INDEX" => "NIDX",
         "BSE_INDEX" => "BIDX",
         _ => return None,
@@ -98,7 +112,7 @@ pub fn ws_segment(exchange: &str) -> Option<&'static str> {
 
 /// The exchanges `ws_segment` streams, as the web's refusal lists them
 /// (`IndmoneyExchangeMapper.EXCHANGE_SEGMENTS`, in its order).
-const STREAMED: &str = "NSE, NFO, BSE, BFO, NSE_INDEX, BSE_INDEX";
+const STREAMED: &str = "NSE, NFO, BSE, BFO, MCX, NSE_INDEX, BSE_INDEX";
 
 /// Why the price socket does not stream `exchange`, in the web adapter's
 /// words (its `UNSUPPORTED_EXCHANGE` answer, indmoney_adapter.py:328-333;
@@ -219,6 +233,8 @@ pub fn resolve_exchange(
         ("BSE", "EQUITY") => return "BSE".into(),
         ("NSE", "DERIVATIVE") => return "NFO".into(),
         ("BSE", "DERIVATIVE") => return "BFO".into(),
+        // COMMODITY is valid only with MCX (docs 16-glossary).
+        ("MCX", "COMMODITY") | ("", "COMMODITY") | ("MCX", "") => return "MCX".into(),
         _ => {}
     }
     let token = token.trim();
@@ -226,7 +242,8 @@ pub fn resolve_exchange(
         let mut candidates: Vec<&str> = match seg.as_str() {
             "DERIVATIVE" => vec!["NFO", "BFO"],
             "EQUITY" => vec!["NSE", "BSE"],
-            _ => vec!["NFO", "BFO", "NSE", "BSE"],
+            "COMMODITY" => vec!["MCX"],
+            _ => vec!["NFO", "BFO", "NSE", "BSE", "MCX"],
         };
         if exch == "NSE" {
             candidates.retain(|c| matches!(*c, "NSE" | "NFO"));
@@ -565,5 +582,6 @@ pub fn exchange_is_placeable(exchange: Exchange) -> bool {
             | Exchange::Bfo
             | Exchange::Cds
             | Exchange::Bcd
+            | Exchange::Mcx
     )
 }

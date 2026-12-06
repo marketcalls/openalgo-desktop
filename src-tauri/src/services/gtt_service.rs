@@ -104,6 +104,7 @@ pub fn broker_gtt(req: &Value) -> Result<GttRequest, AppError> {
         target: f(req, "target"),
         last_price: None,
         expires_at: expires_at(req),
+        strategy: Some(s(req, "strategy")).filter(|v| !v.is_empty()),
     })
 }
 
@@ -148,6 +149,9 @@ fn gtt_event(
 /// The brokers whose web GTT plugin answers a GTT call it could not
 /// confirm with 502 and its own "check the GTT list" sentence (web
 /// pocketful gtt_api, openalgo#2467), which their adapters write too.
+/// IndMoney's adapter writes such a sentence (web openalgo#2529 answers a
+/// 5xx with its status and "IndMoney did not accept the GTT.", which reads
+/// as "not placed"), so it answers the same way.
 /// Another GTT broker's unknown answer (Zerodha's or Upstox's 2xx with
 /// neither its success nor its failure marker, `outcome::not_accepted`)
 /// reaches the web's GTT services as a failure and keeps the desktop's 500
@@ -155,7 +159,7 @@ fn gtt_event(
 /// a 502 would contradict. Either way the placement's uncertain outcome
 /// travels beside the answer (`live_place_reply`), as an order's does
 /// (`docs/port/order-outcomes.md`).
-const UNKNOWN_GTT_ANSWERED_502: &[&str] = &["pocketful"];
+const UNKNOWN_GTT_ANSWERED_502: &[&str] = &["indmoney", "pocketful"];
 
 fn live_error(e: &AppError, internal: &str, broker: &str) -> Reply {
     match e {
@@ -446,7 +450,7 @@ pub async fn cancel_gtt_with(ctx: &AppState, req: &Value, route: Route) -> Reply
 }
 
 fn live_row(g: &GttOrder) -> Value {
-    json!({
+    let mut row = json!({
         "trigger_id": g.trigger_id,
         "trigger_type": g.trigger_type,
         "status": g.status,
@@ -461,7 +465,13 @@ fn live_row(g: &GttOrder) -> Value {
         "created_at": g.created_at,
         "updated_at": g.updated_at,
         "expires_at": g.expires_at,
-    })
+    });
+    // IndMoney's web book carries the entry order of a leg (openalgo#2529);
+    // no other broker's has the key.
+    if let Some(parent) = &g.parent_order_id {
+        row["parent_order_id"] = json!(parent);
+    }
+    row
 }
 
 /// Active entries first, otherwise in the order given (web `_active_first`).
@@ -558,6 +568,12 @@ mod tests {
 Check the GTT list before placing it again.";
         let reply = live_error(&AppError::uncertain(check, None), "internal", "pocketful");
         assert_eq!((reply.status, reply.message()), (502, check.to_string()));
+        // IndMoney's adapter says the same (openalgo#2529, gtt.rs `MAYBE`).
+        let maybe = "IndMoney did not confirm the GTT, so it may have been placed. \
+Check the GTT list before placing it again.";
+        let reply = live_place_reply(Err(AppError::uncertain(maybe, None)), "indmoney");
+        assert_eq!((reply.status, reply.message()), (502, maybe.to_string()));
+        assert!(reply.is_uncertain());
 
         let internal = AppError::Uncertain(Box::new(crate::error::UncertainOrder {
             message: "unreadable".into(),
@@ -606,7 +622,7 @@ Check the GTT list before placing it again.";
         assert!(!placed.is_uncertain());
     }
 
-    /// Only Pocketful's GTT answers an unknown outcome with 502: Zerodha's
+    /// Only Pocketful's and IndMoney's GTTs answer an unknown outcome with 502: Zerodha's
     /// and Upstox's adapters return the error `outcome::not_accepted` builds
     /// for a 2xx with neither marker (zerodha/mod.rs `call_raw`, upstox
     /// `envelope_data`), whose text is their refusal wording. Their place,
@@ -671,7 +687,9 @@ Check the GTT list before placing it again.";
     /// Web test_pending_order_execution_service.py::test_only_pilot_brokers_ship_gtt_modules:
     /// the set is exhaustive on purpose, so a broker that gains GTT by
     /// accident fails here instead of silently routing live GTTs. Pocketful
-    /// joined with its single-trigger GTT (web openalgo#2467).
+    /// joined with its single-trigger GTT (web openalgo#2467), IndMoney with
+    /// its smart-order GTT (web openalgo#2529, which left the web test's own
+    /// list unchanged, so that test fails on web main: a web test defect).
     #[test]
     fn only_the_webs_gtt_brokers_route_live_gtts() {
         let reg = crate::brokers::BrokerRegistry::new();
@@ -686,12 +704,38 @@ Check the GTT list before placing it again.";
                 "angel",
                 "dhan",
                 "fyers",
+                "indmoney",
                 "pocketful",
                 "rupeezy",
                 "upstox",
                 "zerodha"
             ]
         );
+    }
+
+    /// `parent_order_id` is IndMoney's key (web openalgo#2529): a book row
+    /// carries it only when the adapter set it, `""` included.
+    #[test]
+    fn a_book_row_names_its_parent_order_only_when_the_broker_does() {
+        let mut g = crate::brokers::types::GttOrder {
+            trigger_id: "GTT-1".into(),
+            trigger_type: "single".into(),
+            status: "active".into(),
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            trigger_prices: vec![810.0],
+            last_price: 0.0,
+            legs: Vec::new(),
+            created_at: String::new(),
+            updated_at: String::new(),
+            expires_at: String::new(),
+            parent_order_id: None,
+        };
+        assert!(live_row(&g).get("parent_order_id").is_none());
+        g.parent_order_id = Some(String::new());
+        assert_eq!(live_row(&g)["parent_order_id"], json!(""));
+        g.parent_order_id = Some("DRV-7".into());
+        assert_eq!(live_row(&g)["parent_order_id"], json!("DRV-7"));
     }
 
     /// A fractional CRYPTO quantity is refused by both conversions, never

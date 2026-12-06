@@ -5,7 +5,8 @@
 //!   else (network, 429, 5xx) cannot decide and the token is used anyway.
 //!   A rejected token falls through to the TOTP flow when the form carries
 //!   an MPIN and a TOTP.
-//! * TOTP: `POST /generate/token` with `x-api-key: <client id>` and
+//! * TOTP: `POST /generate/token` on api.indmoney.com (`TOKEN_HOST`, web
+//!   `_TOKEN_URL`) with `x-api-key: <client id>` and
 //!   `{"mpin", "totp"}` (TOTP kept as a string so leading zeros survive) ->
 //!   `data.token` (also `data.access_token`, top-level `token` /
 //!   `access_token`). Throttled to 1 per 60 s with lockouts after wrong
@@ -103,7 +104,7 @@ async fn generate_token(
 ) -> Result<String> {
     let resp = b
         .http
-        .post(b.url("/generate/token"))
+        .post(b.token_url())
         .header("x-api-key", client_id)
         .header("Content-Type", "application/json")
         .header("Accept", "application/json")

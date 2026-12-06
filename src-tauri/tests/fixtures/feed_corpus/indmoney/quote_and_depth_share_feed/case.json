@@ -1,0 +1,50 @@
+{
+  "broker": "indmoney",
+  "summary": "Depth (client a) and Quote (client b) on one option share one broker subscription of the quote stream: one subscribe, a quote packet to both, a Depth frame without a book and a Quote frame; Depth leaving keeps the stream for Quote; the last holder leaving unsubscribes once.",
+  "scenarios": [
+    "subscription-lifecycle",
+    "mode-change"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY01DEC2625900CE",
+      "exchange": "NFO",
+      "token": "47855",
+      "brsymbol": "NIFTY01DEC2625900CE",
+      "brexchange": "NSE",
+      "instrumenttype": "CE",
+      "expiry": "01-DEC-26",
+      "strike": 25900.0,
+      "lotsize": 65,
+      "name": "NIFTY"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-script",
+    "sources": [
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter.subscribe",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter.unsubscribe",
+      "broker/indmoney/streaming/indmoney_adapter.py::IndmoneyWebSocketAdapter._on_data",
+      "websocket_proxy/server.py::WebSocketProxy.zmq_listener"
+    ],
+    "notes": [
+      "The web's test/test_indmoney_stream_modes.py end to end: test_quote_and_depth_share_one_broker_subscription, test_quote_frame_is_published_once_at_the_highest_mode and test_unsubscribing_depth_keeps_the_quote_feed_quote_still_uses, with the test's QUOTE packet."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "mode",
+      "kind": "web-defect",
+      "reason": "The web publishes a quote packet once, at the highest mode held (indmoney_adapter.py:626-640, openalgo#2529), and its proxy hands that Depth dict to the Quote holder too, so client b's Quote frame says mode 3 in its data. The desktop sends one frame per held mode (C08), each labelled with the holder's own mode (data-mode-per-holder); the prices are the same.",
+      "ref": "indmoney_adapter.py:626-640; websocket_proxy/server.py zmq_listener",
+      "approval": "data-mode-per-holder",
+      "allows": [
+        [
+          3,
+          2
+        ]
+      ]
+    }
+  ]
+}

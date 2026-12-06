@@ -1,0 +1,8 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY01DEC2625900CE", "exchange": "NFO"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY01DEC2625900CE", "exchange": "NFO", "status": "success", "mode": "Depth", "depth": 5, "broker": "indmoney"}], "message": "Subscription processing complete", "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "subscribe", "mode": "quote", "instruments": ["NFO:47855"]}}]}
+{"step": "push", "frame": "frames/quote.json"}
+{"step": "receive", "client": "a", "frame": "expected/depth.json"}
+{"step": "push", "frame": "frames/quote_partial.json", "note": "high, low and prev_close missing, volume 0: each keeps its last value."}
+{"step": "receive", "client": "a", "frame": "expected/depth_partial.json"}
+{"step": "send", "client": "a", "message": {"action": "unsubscribe", "symbols": [{"symbol": "NIFTY01DEC2625900CE", "exchange": "NFO"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "NIFTY01DEC2625900CE", "exchange": "NFO", "mode": "Depth", "status": "success", "broker": "indmoney"}], "failed": [], "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "unsubscribe", "mode": "quote", "instruments": ["NFO:47855"]}}]}

@@ -4,7 +4,7 @@
 //! strategies) hears the same answer:
 //!
 //! * its refusal (`set_refusal`): a mode, depth or exchange the broker's
-//!   web adapter refuses, in its words (IndMoney refuses Depth);
+//!   web adapter refuses, in its words (Nubra refuses Depth on an index);
 //! * its step before a new instrument (`set_presubscribe`): Samco streams
 //!   an index under a listing id its master does not carry, and the web
 //!   looks it up over REST as it subscribes (bk-c RB-05). The manager

@@ -1,0 +1,20 @@
+{
+  "type": "order_update",
+  "user_id": "<USER_ID>",
+  "mode": "live",
+  "broker": "indmoney",
+  "orderid": "EQ-96057850",
+  "symbol": "",
+  "exchange": "",
+  "action": "BUY",
+  "quantity": 130,
+  "price": 0.0,
+  "trigger_price": 0.0,
+  "pricetype": "",
+  "product": "",
+  "order_status": "cancelled",
+  "filled_quantity": 65,
+  "pending_quantity": 0,
+  "average_price": 108.4,
+  "rejection_reason": ""
+}

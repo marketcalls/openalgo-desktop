@@ -67,13 +67,16 @@ import web_expected as we  # noqa: E402
 import web_offers  # noqa: E402
 import shadow  # noqa: E402
 
-QUOTE_MODE = we.CORPUS / "zerodha" / "quote_mode"
+# A Kite quote packet for INFY: the 44-byte packet (Quote streams Kite's full
+# mode since web 33ef372bf; this case keeps the quote packet).
+QUOTE_PACKET = we.CORPUS / "zerodha" / "quote_packet_without_time"
 
 
 def kite_frame(*ltps: int) -> str:
     """A Kite frame of quote packets for INFY, one per LTP in paise, as a
-    `.hex` file (the quote_mode case's packet with its LTP changed)."""
-    lines = (QUOTE_MODE / "frames" / "quote.hex").read_text().splitlines()
+    `.hex` file (the quote_packet_without_time case's packet with its LTP
+    changed)."""
+    lines = (QUOTE_PACKET / "frames" / "quote.hex").read_text().splitlines()
     packet = "".join(
         line.split("#", 1)[0].strip() for line in lines if line.strip() and not line.startswith("#")
     )[8:]  # past the count and length words of the one-packet frame
@@ -86,7 +89,7 @@ def kite_frame(*ltps: int) -> str:
 
 def make_case(tmp: Path, ltps: tuple, receives: int) -> Path:
     case = tmp / "zerodha" / "probe"
-    shutil.copytree(QUOTE_MODE, case)
+    shutil.copytree(QUOTE_PACKET, case)
     (case / "web.json").unlink(missing_ok=True)
     (case / "frames" / "two.hex").write_text(kite_frame(*ltps))
     steps = [json.loads(line) for line in (case / "script.jsonl").read_text().splitlines()[:2]]
@@ -196,7 +199,7 @@ def probe_no_reply_is_not_a_success(web: Path) -> list[str]:
     shadow.ShadowAdapter.subscribe = lambda *_args: None
     shadow.ShadowAdapter.unsubscribe = lambda *_args: None
     try:
-        out = we.compute(QUOTE_MODE, web, "probe")
+        out = we.compute(QUOTE_PACKET, web, "probe")
     finally:
         shadow.ShadowAdapter.subscribe, shadow.ShadowAdapter.unsubscribe = subscribe, unsubscribe
     replies = out.get("replies", [])

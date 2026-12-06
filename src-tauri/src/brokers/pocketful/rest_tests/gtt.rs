@@ -118,6 +118,7 @@ fn single() -> GttRequest {
         target: 0.0,
         last_price: None,
         expires_at: None,
+        strategy: None,
     }
 }
 
@@ -795,6 +796,7 @@ async fn the_book_maps_the_documented_rule() {
             created_at: "2021-10-17 18:14:01".into(),
             updated_at: "2021-10-17 18:18:12".into(),
             expires_at: "2022-10-17".into(),
+            parent_order_id: None,
         }]
     );
 }

@@ -1,0 +1,12 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "status": "success", "mode": "Quote", "depth": 5, "broker": "indmoney"}], "message": "Subscription processing complete", "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "subscribe", "mode": "quote", "instruments": ["MCX:447552"]}}]}
+{"step": "push", "frame": "frames/quote.json"}
+{"step": "receive", "client": "a", "frame": "expected/quote.json"}
+{"step": "send", "client": "a", "message": {"action": "unsubscribe", "symbols": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX"}], "mode": 2}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "mode": "Quote", "status": "success", "broker": "indmoney"}], "failed": [], "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "unsubscribe", "mode": "quote", "instruments": ["MCX:447552"]}}]}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "status": "success", "mode": "LTP", "depth": 5, "broker": "indmoney"}], "message": "Subscription processing complete", "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "subscribe", "mode": "ltp", "instruments": ["MCX:447552"]}}]}
+{"step": "push", "frame": "frames/ltp.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp.json"}
+{"step": "send", "client": "b", "message": {"action": "unsubscribe", "symbols": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX"}], "mode": 1}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "mode": "LTP", "status": "success", "broker": "indmoney"}], "failed": [], "broker": "indmoney"}}
+{"step": "upstream_receives", "frames": [{"json": {"action": "unsubscribe", "mode": "ltp", "instruments": ["MCX:447552"]}}]}

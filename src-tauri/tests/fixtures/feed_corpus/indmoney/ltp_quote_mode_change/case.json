@@ -16,7 +16,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "f83592a0b230459f3cb0ce845fe16c9c011f2043",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "web-script",
     "sources": [
       "broker/indmoney/streaming/indWebSocket.py::IndWebSocket._on_message",
@@ -31,26 +31,5 @@
       "desktop-decision (lead 2026-11-09): one effective stream per instrument, not one per held mode. The web subscribes each held mode on its own: b adds Quote -> subscribe quote; a leaves LTP -> unsubscribe ltp; a takes LTP again -> subscribe ltp; b leaves Quote -> unsubscribe quote. The desktop sends subscribe quote then unsubscribe ltp when Quote becomes the effective mode, nothing while it stays, and subscribe ltp then unsubscribe quote when it falls back. The client frames are the same, and the desktop holds fewer broker subscriptions, which is safer near INDstocks' per-connection limit."
     ]
   },
-  "deviations": [
-    {
-      "key": "oi",
-      "kind": "web-defect",
-      "reason": "INDstocks sends OI as 0 when it has none (an equity's OI); the web's own get_value reads a 0 as 'nothing new' and keeps the last value, but with none to keep it sends the 0 (indmoney_adapter.py:651-665). The desktop leaves out a field with no value: a field the stream did not give a value is left out, never sent as 0 (docs; openalgo#2376; lead approval 2026-11-09).",
-      "ref": "indmoney_adapter.py:651-687; docs/api/websocket-streaming/quote.md",
-      "approval": "indmoney-equity-oi-zero",
-      "allows": [
-        "zero-left-out"
-      ]
-    },
-    {
-      "key": "oi_change",
-      "kind": "web-defect",
-      "reason": "INDstocks sends the OI change as 0 when it has none (an equity's OI); the web's own get_value reads a 0 as 'nothing new' and keeps the last value, but with none to keep it sends the 0 (indmoney_adapter.py:651-665). The desktop leaves out a field with no value: a field the stream did not give a value is left out, never sent as 0 (docs; openalgo#2376; lead approval 2026-11-09).",
-      "ref": "indmoney_adapter.py:651-687; docs/api/websocket-streaming/quote.md",
-      "approval": "indmoney-equity-oi-zero",
-      "allows": [
-        "zero-left-out"
-      ]
-    }
-  ]
+  "deviations": []
 }

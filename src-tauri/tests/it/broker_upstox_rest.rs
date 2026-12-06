@@ -554,6 +554,7 @@ async fn gtt_place_cancel_and_book() {
         target: 0.0,
         last_price: None,
         expires_at: None,
+        strategy: None,
     };
     let r = b.place_gtt(&auth(), &req).await.unwrap();
     assert_eq!(r.trigger_id, "GTT-C26210900009");

@@ -285,6 +285,7 @@ pub fn map_gtt_book(rows: Vec<KiteGtt>, b: &ZerodhaBroker, include_history: bool
                 created_at: g.created_at,
                 updated_at: g.updated_at,
                 expires_at: g.expires_at,
+                parent_order_id: None,
             }
         })
         .collect()
