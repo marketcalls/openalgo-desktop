@@ -1,6 +1,7 @@
 # Web sync checkpoints
 
 Next sync starts after 1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4 (OpenAlgo web main, 2026-12-02 15:32 IST)
+Six later broker fixes (#2557, #2506, #2511, #2548, #2568, #2570) are already carried; see [sync-2026-12-03.md](sync-2026-12-03.md).
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
