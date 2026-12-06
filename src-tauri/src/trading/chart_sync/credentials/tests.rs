@@ -132,6 +132,25 @@ fn seed_every_store(ctx: &AppState) {
         [value("strategyid")],
     )
     .unwrap();
+    drop(conn);
+    seed_device_sign_in(ctx);
+}
+
+/// Device sign-in's rows: its signing key, a signed-in device (its grant
+/// and refresh token) and a request still waiting for approval.
+fn seed_device_sign_in(ctx: &AppState) {
+    use crate::device_auth::{catalogue, network::Peer, service::start, Scope};
+    crate::device_auth::testing::signed_in_device(ctx, &[Scope::ReadMarket]).unwrap();
+    let peer = Peer::new(crate::server::source::Source::Local, false);
+    let waiting = start::StartRequest {
+        client_id: Some(catalogue::MOBILE.client_id),
+        scope: None,
+        device_name: Some("Waiting phone"),
+        peer: &peer,
+        host: "127.0.0.1:5000",
+        user_agent: None,
+    };
+    start::start_authorization(ctx, &waiting).unwrap();
 }
 
 /// Web test_every_kind_is_found_from_its_table_or_the_environment
@@ -352,6 +371,34 @@ const NOT_CREDENTIALS: &[(&str, &str, &str)] = &[
     ("ag_provider_model", "last_test_ok", "a switch"),
     ("whatsapp_config", "is_paired", "a switch"),
     ("whatsapp_config", "is_active", "a switch"),
+    // Device sign-in (`device_auth::store::drop_secrets`): its signing key
+    // row goes, every device and its tokens are signed out, and every
+    // request not collected is denied.
+    ("device_signing_keys", "id", "a row id"),
+    ("device_signing_keys", "kid", "the key's public id"),
+    ("device_signing_keys", "algorithm", "the algorithm's name"),
+    ("device_signing_keys", "private_key_nonce", "a nonce"),
+    ("device_signing_keys", "created_at", "a time"),
+    ("device_signing_keys", "is_active", "a switch"),
+    ("device_grants", "revoked_at", "a time"),
+    (
+        "device_grants",
+        "revoke_reason",
+        "why a device was signed out",
+    ),
+    ("device_refresh_tokens", "revoked_at", "a time"),
+    (
+        "device_refresh_tokens",
+        "revoke_reason",
+        "why a token ended",
+    ),
+    ("device_authorizations", "status", "a request's state"),
+    (
+        "device_authorizations",
+        "deny_reason",
+        "why a request was denied",
+    ),
+    ("device_authorizations", "decided_at", "a time"),
 ];
 
 /// What the reader leaves out on purpose, each with why.
@@ -365,6 +412,11 @@ const NOT_SEARCHED: &[(&str, &str, &str)] = &[
         "whatsapp_config",
         "session_blob",
         "a binary session snapshot, never text in a setup",
+    ),
+    (
+        "device_signing_keys",
+        "private_key_encrypted",
+        "a random 32-byte signing seed made here, never shown to a trader or pasted into a setup",
     ),
 ];
 
