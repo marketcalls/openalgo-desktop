@@ -36,6 +36,17 @@ fn write(dir: &Path, name: &str, data: &[u8]) -> Vec<u8> {
     data.to_vec()
 }
 
+/// Let the clock pass the file's times before an edit that keeps its size.
+/// A filesystem keeps times coarsely (ext4 to a kernel tick of a few
+/// milliseconds), so an edit inside the same tick leaves the hash cache's
+/// key unchanged; the listing then names the old hash until a read
+/// disagrees with it and drops it
+/// (`a_stale_hash_the_read_disagrees_with_is_dropped`). CI failed this way
+/// on Linux (run 47696261799).
+fn past_a_clock_tick() {
+    std::thread::sleep(std::time::Duration::from_millis(20));
+}
+
 fn none() -> Held {
     Held::default()
 }
@@ -337,7 +348,7 @@ async fn an_unchanged_file_is_hashed_once_and_an_edit_is_hashed_again() {
     assert_eq!(manifest(&t.ctx, &none()), first);
     assert_eq!(t.ctx.trading.chart_sync.module_hashes.len(), 1);
 
-    std::thread::sleep(std::time::Duration::from_millis(20));
+    past_a_clock_tick();
     let edited = write(&indicators(&t), "a.js", b"export default 2;\n");
     let second = manifest(&t.ctx, &none());
     assert_eq!(second.indicators[0].sha256, sha256_hex(&edited));
@@ -957,8 +968,10 @@ async fn editing_an_indicator_leaves_the_device_digest_and_a_script_moves_it() {
     write(&scripts(&t), "rsi_div.oscript", b"// rsi\n");
     let before = manifest(&t.ctx, &none());
 
+    past_a_clock_tick();
     write(&indicators(&t), "vwap_bands.js", b"export default 2;\n");
     let edited = manifest(&t.ctx, &none());
+    past_a_clock_tick();
     write(&scripts(&t), "rsi_div.oscript", b"// rsi, tuned\n");
     let script_edited = manifest(&t.ctx, &none());
 
