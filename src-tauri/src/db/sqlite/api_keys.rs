@@ -84,6 +84,16 @@ pub fn get_plaintext(conn: &Connection, security: &SecurityManager) -> Result<Op
     }
 }
 
+/// Whether the account has an API key (the one signed-in devices use on
+/// the server).
+pub fn has_key(conn: &Connection) -> Result<bool> {
+    Ok(conn.query_row(
+        "SELECT EXISTS(SELECT 1 FROM api_keys WHERE encrypted_key <> '')",
+        [],
+        |r| r.get(0),
+    )?)
+}
+
 pub fn get_order_mode(conn: &Connection) -> Result<Option<String>> {
     Ok(conn
         .query_row(

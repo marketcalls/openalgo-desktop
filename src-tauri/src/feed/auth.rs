@@ -1,10 +1,13 @@
-//! API-key authentication for feed clients.
+//! Authentication for feed clients: the API key, and a signed-in device's
+//! access token (`crate::device_auth::socket`, design 9.2).
 //!
 //! Production goes through `ApiKeyService::check` (HMAC index, Argon2,
 //! bounded caches), run on the blocking pool because Argon2 is CPU-bound.
 //! While OpenAlgo is locked no key is checked (`AuthOutcome::Locked`).
 
 use crate::db::sqlite::user;
+use crate::device_auth::guard::NOT_VALID;
+use crate::device_auth::socket::{self, DeviceSocket, SocketRefusal, Standing, Verified};
 use crate::services::apikey_service::{ApiKeyService, KeyCheck};
 use crate::state::AppState;
 use std::sync::Arc;
@@ -73,6 +76,34 @@ pub trait FeedAuth: Send + Sync + 'static {
     /// API key was regenerated. `None`: it never moves.
     fn credentials_changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         None
+    }
+
+    /// Check a device access token for a socket from `address` (device
+    /// sign-in's name for the caller). Without device sign-in (test fakes,
+    /// the soak harness) every token is refused as not valid.
+    async fn authenticate_device(&self, _token: Option<&str>, _address: &str) -> Verified {
+        Verified::Refused(SocketRefusal::new(NOT_VALID, "malformed"))
+    }
+
+    /// Moves after every change that may take access away from a device (a
+    /// sign-out, the switch turned off, a lock, a wake). `None`: never.
+    fn device_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        None
+    }
+
+    /// Whether an open device socket may stay.
+    async fn device_standing(&self, socket: &DeviceSocket) -> Standing {
+        Standing::Live(socket.scopes.clone())
+    }
+
+    /// The broker of the session streaming now, if one is logged in.
+    fn broker(&self) -> Option<String> {
+        None
+    }
+
+    /// Now, in epoch seconds, on the clock device tokens are issued by.
+    fn epoch_now(&self) -> i64 {
+        chrono::Utc::now().timestamp()
     }
 }
 
@@ -163,6 +194,42 @@ impl FeedAuth for AppAuth {
     /// switch, account reset) or started.
     fn credentials_changed(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
         Some(self.ctx.api_keys.subscribe())
+    }
+
+    /// On the blocking pool: the check reads SQLite.
+    async fn authenticate_device(&self, token: Option<&str>, address: &str) -> Verified {
+        let ctx = self.ctx.clone();
+        let (token, address) = (token.map(str::to_string), address.to_string());
+        let checked = tokio::task::spawn_blocking(move || {
+            socket::verify_for_socket(&ctx, token.as_deref(), &address)
+        })
+        .await;
+        checked.unwrap_or_else(|e| {
+            tracing::error!("Feed device sign-in check did not complete: {}", e);
+            Verified::Fault
+        })
+    }
+
+    fn device_changes(&self) -> Option<tokio::sync::watch::Receiver<u64>> {
+        Some(self.ctx.device_auth.changes())
+    }
+
+    /// On the blocking pool: the grant may be read from SQLite. A check
+    /// that did not complete keeps the socket.
+    async fn device_standing(&self, device: &DeviceSocket) -> Standing {
+        let (ctx, owned) = (self.ctx.clone(), device.clone());
+        let now = self.epoch_now();
+        tokio::task::spawn_blocking(move || socket::standing(&ctx, &owned, now))
+            .await
+            .unwrap_or_else(|_| Standing::Live(device.scopes.clone()))
+    }
+
+    fn broker(&self) -> Option<String> {
+        self.ctx.get_broker_session().map(|s| s.broker_id)
+    }
+
+    fn epoch_now(&self) -> i64 {
+        self.ctx.now().timestamp()
     }
 }
 

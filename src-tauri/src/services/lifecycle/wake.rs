@@ -17,8 +17,9 @@
 //! sleep leaves stale is redone here: the broker feeds reconnect at once
 //! (their stall watchdog runs on the monotonic clock, so a socket that died
 //! in the sleep would otherwise be noticed only after up to 90 s awake), the
-//! order reconciler settles what changed at the broker meanwhile, and the
-//! sandbox catches up across a session boundary.
+//! order reconciler settles what changed at the broker meanwhile, the
+//! sandbox catches up across a session boundary, and the signed-in devices
+//! on the live feed check whether their sign-in lapsed in the sleep.
 
 use crate::state::AppState;
 use chrono::{DateTime, Utc};
@@ -93,6 +94,9 @@ pub async fn woke(ctx: &AppState, slept: Duration) {
     ctx.runtime.order_ws.reconnect();
     ctx.runtime.depth_ws.reconnect();
     ctx.reconciler.request_pass();
+    // A device socket's expiry timer runs on the monotonic clock, which a
+    // sleep held back: each one checks its token against the wall clock.
+    ctx.device_auth.announce();
     match ctx.sandbox.catch_up().await {
         Ok(Some(r)) if r != Default::default() => {
             tracing::info!("Sandbox caught up after the sleep: {:?}", r)

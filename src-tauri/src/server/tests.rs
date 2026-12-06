@@ -275,6 +275,19 @@ mod flow_reads;
 mod flow_rules_w6;
 // The /alerts page API and the Slack and Discord notify endpoints (web #2435).
 mod alert_channels;
+// Chart sync's session routes (web blueprints/chart_sync.py).
+mod chart_sync;
+// Chart sync's and the watchlists' device reads (read:charts).
+mod chart_sync_devices;
+// Device sign-in: discovery and the machine endpoints (routes::devices).
+mod device_oauth;
+// Device sign-in: the approval page and Connected devices API.
+mod devices_api;
+// Device sign-in: Admin, Device sign-in.
+mod device_admin;
+mod device_api_gate;
+// Device sign-in on the live market data feed (8765).
+mod device_feed;
 
 // ------------------------------------------------------------------ fixtures
 
@@ -577,6 +590,7 @@ fn concrete(path: &str) -> String {
         .replace("{alert_id}", "1")
         .replace("{exchange}", "NSE")
         .replace("{*rest}", "status")
+        .replace("{sha256}", &"a".repeat(64))
 }
 
 #[tokio::test]
@@ -758,11 +772,92 @@ fn api_namespaces_are_told_apart_from_pages() {
     }
 }
 
+/// `docs/mobile.md` build item 1: OpenAlgo Mobile reads `product` to tell
+/// Desktop from the web; every other key is the web's
+/// (`blueprints/auth.py::get_app_info`).
+#[tokio::test]
+async fn app_info_says_this_is_desktop() {
+    let h = H::new();
+    let (status, body) = h.json(get("/auth/app-info")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        body,
+        json!({
+            "status": "success",
+            "version": env!("CARGO_PKG_VERSION"),
+            "name": "OpenAlgo",
+            "product": "desktop",
+        })
+    );
+}
+
+/// Web test/test_device_auth_freshness.py::test_a_password_login_stamps_the_session,
+/// test_the_password_step_of_a_two_factor_login_does_not_stamp and
+/// test_a_login_completed_with_the_authenticator_stamps_the_session: device
+/// approvals need a password check within ten minutes, and a completed
+/// sign-in is one.
+#[tokio::test]
+async fn a_completed_sign_in_stamps_the_password_check() {
+    let h = H::new();
+    h.setup();
+    let login = || multipart("/auth/login", &[("username", USER), ("password", PASSWORD)]);
+    let stamp = |cookie: &str| {
+        h.ctx()
+            .sessions
+            .get(cookie.trim_start_matches("session="), h.ctx().now())
+            .unwrap()
+            .password_verified_at
+    };
+    let (s, headers, _) = h.send(login()).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
+
+    let id = AuthService::user_id(h.ctx(), USER).unwrap().unwrap();
+    AuthService::set_two_factor(
+        h.ctx(),
+        id,
+        crate::db::sqlite::user::TwoFactorFlags {
+            enabled: true,
+            login: true,
+            password_reset: false,
+            mcp: false,
+        },
+    )
+    .unwrap();
+    let (s, headers, b) = h.send(login()).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let cookie = cookie_from(&headers).unwrap();
+    assert_eq!(
+        stamp(&cookie),
+        None,
+        "the password step of a two-factor sign-in"
+    );
+    let (_, secret) = AuthService::profile(h.ctx(), USER).unwrap().unwrap();
+    let code =
+        crate::security::totp::generate(secret.unwrap().expose(), h.ctx().now().timestamp() as u64)
+            .unwrap();
+    let csrf = h
+        .ctx()
+        .sessions
+        .get(cookie.trim_start_matches("session="), h.ctx().now())
+        .unwrap()
+        .csrf_token;
+    let (s, headers, b) = h
+        .send(with_session(
+            post_json("/auth/login/totp", json!({"totp_code": code})),
+            &cookie,
+            Some(&csrf),
+        ))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    assert_eq!(stamp(&cookie_from(&headers).unwrap()), Some(h.ctx().now()));
+}
+
 #[tokio::test]
 async fn public_route_list_is_exactly_the_reviewed_one() {
     let public: Vec<String> = routes::table()
         .into_iter()
-        .filter(|s| matches!(s.access, Access::Public | Access::BrokerCallback))
+        .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
     assert_eq!(
@@ -787,6 +882,9 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /mcp/healthz",
             "GET /{broker}/callback",
             "POST /{broker}/callback",
+            // device token (read:charts): a signed-in device with Charts,
+            // through device sign-in's guard (device_auth::guard).
+            "GET /watchlist/api/device/lists",
             // The OpenScript runner page's channel: each call carries its
             // run's secret (handed to that page only, in its URL fragment).
             "GET /openscript/runner/host/{run}/spec",
@@ -795,12 +893,27 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "POST /openscript/runner/host/{run}/intents",
             "POST /openscript/runner/host/{run}/log",
             "POST /openscript/runner/host/{run}/ended",
+            // device token (read:charts), or the signed-in session for the
+            // two reads /trading takes too (Access::SessionOrDevice).
+            "GET /chart-sync/api/state",
+            "GET /chart-sync/api/modules/{sha256}",
+            "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
             // Secret-verified Flow webhook (the URL token is the credential,
             // plus the secret when the workflow's auth type asks for it).
             "POST /flow/webhook/{token}",
             "POST /flow/webhook/{token}/{symbol}",
+            // Device sign-in (routes::devices). Discovery: read-only, no
+            // credential, says what is offered and where.
+            "GET /.well-known/openalgo-device",
+            // A new sign-in request: no credential; bounded by its caps
+            // (20 pending, 3 per address) and windows.
+            "POST /oauth/device/code",
+            // The device code or the refresh token is the credential.
+            "POST /oauth/device/token",
+            // The refresh token is the credential; it only takes access away.
+            "POST /oauth/device/revoke",
         ]
     );
 }

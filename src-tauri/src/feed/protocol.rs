@@ -25,6 +25,8 @@ pub mod code {
     pub const INVALID_ACTION: &str = "INVALID_ACTION";
     pub const INVALID_JSON: &str = "INVALID_JSON";
     pub const SERVER_ERROR: &str = "SERVER_ERROR";
+    /// A signed-in device asked for what its scopes do not allow.
+    pub const NOT_PERMITTED: &str = "NOT_PERMITTED";
 }
 
 pub const NOT_AUTHENTICATED_MSG: &str = "You must authenticate first";
@@ -228,6 +230,81 @@ pub fn auth_ack(broker: &str, user_id: &str) -> String {
     })
 }
 
+/// A device's sign-in on the live feed (web `_authenticate_device`): the
+/// API-key answer plus how it signed in, its scopes and its token's expiry.
+#[derive(Serialize)]
+pub struct DeviceAuthAck<'a> {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub status: &'static str,
+    pub message: &'static str,
+    pub broker: &'a str,
+    pub user_id: &'a str,
+    pub auth_method: &'static str,
+    pub scopes: &'a [&'static str],
+    pub expires_at: i64,
+    pub supported_features: SupportedFeatures,
+}
+
+pub fn device_auth_ack(
+    broker: &str,
+    user_id: &str,
+    scopes: &[&'static str],
+    expires_at: i64,
+) -> String {
+    to_json(&DeviceAuthAck {
+        kind: "auth",
+        status: "success",
+        message: "Authentication successful",
+        broker,
+        user_id,
+        auth_method: "device",
+        scopes,
+        expires_at,
+        supported_features: SupportedFeatures {
+            ltp: true,
+            quote: true,
+            depth: true,
+        },
+    })
+}
+
+/// A device socket's renewed sign-in (web `_reauthenticate_device`):
+/// `dropped` names the scopes whose subscriptions went, only when some did.
+#[derive(Serialize)]
+pub struct DeviceRenewed<'a> {
+    #[serde(rename = "type")]
+    pub kind: &'static str,
+    pub status: &'static str,
+    pub message: &'static str,
+    pub reauthenticated: bool,
+    pub auth_method: &'static str,
+    pub user_id: &'a str,
+    pub scopes: &'a [&'static str],
+    pub expires_at: i64,
+    #[serde(skip_serializing_if = "<[_]>::is_empty")]
+    pub dropped: &'a [&'static str],
+}
+
+pub fn device_renewed(
+    user_id: &str,
+    scopes: &[&'static str],
+    expires_at: i64,
+    dropped: &[&'static str],
+) -> String {
+    to_json(&DeviceRenewed {
+        kind: "auth",
+        status: "success",
+        message: "Sign-in renewed",
+        reauthenticated: true,
+        auth_method: "device",
+        user_id,
+        scopes,
+        expires_at,
+        dropped,
+    })
+}
+
 #[derive(Serialize)]
 pub struct Pong<'a> {
     #[serde(rename = "type")]
@@ -344,6 +421,20 @@ pub struct SimpleAck<'a> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// Web `_reauthenticate_device`: the renewal frame in the web's key
+    /// order, `dropped` only when something went.
+    #[test]
+    fn a_renewal_frame_is_the_webs() {
+        assert_eq!(
+            device_renewed("trader", &["read:market"], 1_700_000_000, &[]),
+            "{\"type\":\"auth\",\"status\":\"success\",\"message\":\"Sign-in renewed\",\
+             \"reauthenticated\":true,\"auth_method\":\"device\",\"user_id\":\"trader\",\
+             \"scopes\":[\"read:market\"],\"expires_at\":1700000000}"
+        );
+        assert!(device_renewed("trader", &[], 1, &["read:account"])
+            .ends_with(",\"expires_at\":1,\"dropped\":[\"read:account\"]}"));
+    }
 
     #[test]
     fn python_renderings_match_the_web_texts() {

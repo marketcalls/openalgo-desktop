@@ -185,11 +185,13 @@ pub fn mode_of(analyze: bool) -> Mode {
     }
 }
 
-/// The request as logged and published: `apikey` removed.
+/// The request as logged and published: `apikey` and `api_key` removed
+/// (web M-2: a key a client sends under either name never reaches a log).
 pub fn safe_request(request: &Value) -> Value {
     let mut v = request.clone();
     if let Some(m) = v.as_object_mut() {
         m.remove("apikey");
+        m.remove("api_key");
     }
     v
 }

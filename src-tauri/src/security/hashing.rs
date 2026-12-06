@@ -235,6 +235,22 @@ pub fn broker_keys_hmac(pepper: &[u8], parts: &[&str]) -> String {
     hex::encode(mac.finalize().into_bytes())
 }
 
+/// The keyed digest a device sign-in code or token is stored and looked up
+/// by (web `utils/device_auth/codes.py::digest`): HMAC-SHA256 keyed with the
+/// pepper, in a namespace of its own. Under the pepper, a writer of the
+/// database alone cannot plant the digest of a token it chose (web I-7),
+/// and a fresh start (new pepper) leaves every stored digest dead.
+pub fn device_digest(pepper: &[u8], value: &str) -> String {
+    // HMAC accepts any key length, so this cannot fail.
+    let mut mac = match <Hmac<Sha256> as Mac>::new_from_slice(pepper) {
+        Ok(m) => m,
+        Err(_) => return String::new(),
+    };
+    mac.update(b"openalgo-device-auth:");
+    mac.update(value.as_bytes());
+    hex::encode(mac.finalize().into_bytes())
+}
+
 /// Raw 32-byte key derived from a password, used to wrap the key vault
 /// (KEY-01).
 pub fn derive_kek(password: &str, salt: &[u8]) -> Result<[u8; 32]> {

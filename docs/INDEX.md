@@ -133,6 +133,7 @@ desktop counterpart.
 | What a `market_data` frame carries per broker and mode, and what a client holding several modes receives | [port/market-data-frames.md](port/market-data-frames.md) |
 | The key vault in `openalgo.db`, lock and unlock, caches (KEY-01) | [port/no-keychain.md](port/no-keychain.md) |
 | Data-folder upgrades: backup, restore, downgrade refusal (REL-02) | [port/data-upgrades.md](port/data-upgrades.md) |
+| Chart sync: the chart setup `/trading` saves and reads back, and where the desktop differs from the web | [port/chart-sync.md](port/chart-sync.md) |
 | Golden fixtures recorded from OpenAlgo web, and the web defects not reproduced | `tests/fixtures/web/INDEX.md` |
 | Security residuals: what is reduced but not closed | [security/known-residuals.md](security/known-residuals.md) |
 | Audits: the baseline audit of 2026-10-03, performance, soak and fault drills | [audit/2026-10-03/README.md](audit/2026-10-03/README.md) · [audit/perf.md](audit/perf.md) · [audit/soak.md](audit/soak.md) · [audit/fault-drill.md](audit/fault-drill.md) |

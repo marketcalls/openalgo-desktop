@@ -1,9 +1,12 @@
 //! One client's protocol state and its handlers (web
 //! `websocket_proxy/server.py`): authenticate, subscribe, unsubscribe, the
 //! order-update stream and broker info, with the web's Python-shaped
-//! validation.
+//! validation. A signed-in device's part (its token, scopes and renewal)
+//! is `device`.
 
+use super::device::AuthKind;
 use super::{Shared, AUTH_TIMEOUT_CODE};
+use crate::device_auth::socket::{DeviceSocket, OTHER_WAY};
 use crate::feed::auth::{AuthOutcome, FEED_LOCKED};
 use crate::feed::dialect::subscribe_depth;
 use crate::feed::outbox::Outbox;
@@ -51,6 +54,19 @@ pub(super) struct Session {
     pub(super) outbox: Arc<Outbox>,
     pub(super) user_id: Option<String>,
     pub(super) broker: Option<String>,
+    /// The caller as device sign-in names it (`unknown` through a tunnel).
+    pub(super) address: String,
+    /// How a signed-in socket signed in; recorded with `user_id` (and
+    /// `device`), so a signed-in socket of no known kind is refused
+    /// everything (web I-6).
+    pub(super) kind: Option<AuthKind>,
+    /// A device socket's device, scopes and token expiry.
+    pub(super) device: Option<DeviceSocket>,
+    /// When a device socket is closed for its token's expiry (its `exp`
+    /// plus the grace), re-armed on every renewal.
+    pub(super) device_deadline: Option<tokio::time::Instant>,
+    /// Refused device sign-ins on this socket; the third closes it.
+    pub(super) device_failures: u8,
     /// What the client may still send before it is closed (RATE-01).
     pub(super) meter: super::budget::Meter,
     /// Releases answered after their reply deadline: each settles the
@@ -175,7 +191,7 @@ fn py_iter(v: &Value) -> Result<Vec<Value>, String> {
 }
 
 impl Session {
-    fn send(&self, frame: String) {
+    pub(super) fn send(&self, frame: String) {
         self.outbox.push_control(frame);
     }
 
@@ -192,6 +208,11 @@ impl Session {
             return self.error(code::SERVER_ERROR, &not_a_dict(&data), None);
         }
         let action = or_field(&data, "action", "type");
+        // One check, on the derived action, so the `type` alias cannot step
+        // around it (web `device_auth.refusal`).
+        if let Some((code, sentence)) = self.device_refusal(action.as_str()) {
+            return self.refuse_action(action, code, sentence, request_id(&data));
+        }
         let result = match action.as_str() {
             Some("authenticate") | Some("auth") => {
                 self.authenticate(&data).await;
@@ -237,6 +258,15 @@ impl Session {
 
     async fn authenticate(&mut self, data: &Value) {
         let key = or_field(data, "api_key", "apikey");
+        // A message with only an access token is a signed-in device's; one
+        // with an API key takes this path whatever else it carries.
+        if !py_truthy(key) && data.get("access_token").is_some() {
+            return self.authenticate_device(data).await;
+        }
+        if py_truthy(key) && self.signed_in_as() == Some(AuthKind::Device) {
+            // An open socket never switches method (web I-6).
+            return self.error(code::AUTHENTICATION_ERROR, OTHER_WAY, None);
+        }
         if !py_truthy(key) {
             return self.error(code::AUTHENTICATION_ERROR, "API key is required", None);
         }
@@ -278,6 +308,7 @@ impl Session {
                 // The web records the user before the broker check, so the
                 // socket counts as authenticated from here on.
                 self.user_id = Some(user_id);
+                self.kind = Some(AuthKind::ApiKey);
                 self.broker = None;
                 self.error(
                     code::BROKER_ERROR,
@@ -292,6 +323,7 @@ impl Session {
                 self.shared.registry.source().resume();
                 self.send(p::auth_ack(&broker, &user_id));
                 self.user_id = Some(user_id);
+                self.kind = Some(AuthKind::ApiKey);
                 self.broker = Some(broker);
             }
         }
@@ -620,7 +652,7 @@ impl Session {
         });
     }
 
-    async fn unsubscribe(&mut self, data: &Value) -> Result<(), String> {
+    pub(super) async fn unsubscribe(&mut self, data: &Value) -> Result<(), String> {
         let rid = request_id(data);
         if self.user_id.is_none() {
             self.error(code::NOT_AUTHENTICATED, p::NOT_AUTHENTICATED_MSG, rid);

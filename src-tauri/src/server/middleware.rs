@@ -100,13 +100,22 @@ pub fn limiter_key(ip: IpAddr, scope: &str, credential: &str) -> IpAddr {
     if ip != PROXIED_CALLER {
         return ip;
     }
+    keyed_limiter_key(scope, credential)
+}
+
+/// The keyed part of [`limiter_key`], for a window that belongs to
+/// something other than a caller whatever the source (a device credential's
+/// digest, a signed-in user or browser session, the whole install). Only
+/// for identities a guard has already checked, so no caller mints windows
+/// at will, and no caller can spend another's.
+pub(crate) fn keyed_limiter_key(scope: &str, value: &str) -> IpAddr {
     use hmac::{Hmac, Mac};
     let Ok(mut mac) = <Hmac<sha2::Sha256> as Mac>::new_from_slice(limiter_secret()) else {
         return PROXIED_CALLER;
     };
     mac.update(scope.as_bytes());
     mac.update(&[0u8]);
-    mac.update(credential.as_bytes());
+    mac.update(value.as_bytes());
     let d = mac.finalize().into_bytes();
     let w = |i: usize| u16::from_be_bytes([d[i], d[i + 1]]);
     IpAddr::V6(std::net::Ipv6Addr::new(
@@ -180,12 +189,6 @@ pub async fn peer_layer(
     };
     // A resource guard on every request, well above legitimate use: the
     // per-surface limits come after the credential is checked.
-    let too_many = || {
-        error(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many requests. Please slow down and try again.",
-        )
-    };
     // It applies to every caller, this computer included. Over it (the
     // caller's own window, the tunnel's shared one or the overflow
     // window), a route that checks a credential refuses only an invalid
@@ -193,10 +196,10 @@ pub async fn peer_layer(
     // caller is never refused (availability guarantees G1, G2) and invalid
     // traffic stays bounded (G4).
     if !within_guard(&ctx, source.ip()) {
-        if credential_route(req.uri().path()) {
+        if credential_route(req.uri().path(), req.headers()) {
             req.extensions_mut().insert(OverflowDeferred);
         } else if !signed_in_cookie(&ctx, req.headers()) {
-            return too_many();
+            return too_many_requests(req.uri().path());
         }
     }
     let https = served_over_https(&cfg, req.headers());
@@ -206,6 +209,19 @@ pub async fn peer_layer(
         mark_cookies_secure(&mut resp);
     }
     resp
+}
+
+/// The resource guard's 429 (the OAuth shape on device sign-in's machine
+/// endpoints).
+pub(crate) fn too_many_requests(path: &str) -> Response {
+    crate::device_auth::reply::machine_refusal(path, StatusCode::TOO_MANY_REQUESTS).unwrap_or_else(
+        || {
+            error(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests. Please slow down and try again.",
+            )
+        },
+    )
 }
 
 /// The page was served to the browser over HTTPS by the configured tunnel
@@ -432,7 +448,11 @@ pub async fn host_check(State(ctx): State<Arc<AppState>>, req: Request, next: Ne
         None if req.extensions().get::<ConnectInfo<SocketAddr>>().is_none() => {}
         _ => {
             tracing::warn!("Rejected request with a missing or unexpected Host header");
-            return error(StatusCode::BAD_REQUEST, "Request blocked.");
+            return crate::device_auth::reply::machine_refusal(
+                req.uri().path(),
+                StatusCode::BAD_REQUEST,
+            )
+            .unwrap_or_else(|| error(StatusCode::BAD_REQUEST, "Request blocked."));
         }
     }
     next.run(req).await
@@ -464,6 +484,9 @@ fn csrf_exempt(path: &str) -> bool {
         || path.starts_with("/flow/webhook/")
         // MCP: bearer token, never the browser session.
         || path == "/mcp"
+        // Device sign-in's machine endpoints: the device code or refresh
+        // token, never the browser session.
+        || path.starts_with("/oauth/device/")
         // Broker form-POST redirects (state-verified in the handler).
         || path
             .strip_suffix("/callback")
@@ -558,8 +581,19 @@ pub async fn session_layer(
         if foreign_origin(&ctx, req.headers()) {
             return error(StatusCode::FORBIDDEN, "Request blocked.");
         }
+        // Chart sync's page resends a save once on its own refusal (web
+        // `blueprints/chart_sync.py` answers CSRF errors with `reason: csrf`)
+        // and never carries the token in a form field.
+        let chart_sync = path.starts_with(crate::server::routes::chart_sync::API_PREFIX);
+        let refuse = || {
+            if chart_sync {
+                crate::server::routes::chart_sync::csrf_refused()
+            } else {
+                csrf_rejected()
+            }
+        };
         let Some(s) = session.as_ref() else {
-            return csrf_rejected();
+            return refuse();
         };
         let header_token = req
             .headers()
@@ -570,9 +604,10 @@ pub async fn session_layer(
         match header_token {
             Some(t) => {
                 if !tokens_match(&t, &s.csrf_token) {
-                    return csrf_rejected();
+                    return refuse();
                 }
             }
+            None if chart_sync => return refuse(),
             None => {
                 // Look for the `csrf_token` form field, then hand the body on.
                 let (parts, body) = req.into_parts();
@@ -589,7 +624,7 @@ pub async fn session_layer(
                     Err(_) => false,
                 };
                 if !ok {
-                    return csrf_rejected();
+                    return refuse();
                 }
                 req = Request::from_parts(parts, Body::from(bytes));
             }
@@ -749,13 +784,29 @@ impl<S: Send + Sync> axum::extract::FromRequestParts<S> for Deferred {
 }
 
 /// Routes that check a credential of their own (API key, MCP token,
-/// webhook address) and so decide an overflowed caller themselves.
-fn credential_route(path: &str) -> bool {
+/// webhook address, a device's token) and so decide an overflowed caller
+/// themselves: a valid one passes, an invalid one is refused (G2, G4).
+fn credential_route(path: &str, headers: &HeaderMap) -> bool {
     path.starts_with("/api/v1/")
         || path == "/mcp"
         || path.starts_with("/strategy/webhook/")
         || path.starts_with("/chartink/webhook/")
         || path.starts_with("/flow/webhook/")
+        || path == "/oauth/device/token"
+        || path == "/oauth/device/revoke"
+        || (device_read_route(path) && crate::device_auth::guard::bearer_token(headers).is_some())
+}
+
+/// The routes outside `/api/v1` a device reads with its access token
+/// (`Access::SessionOrDevice`, `Access::DeviceOnly`: chart sync and the
+/// watchlists). With a Bearer header the token alone decides them, so a
+/// device never sends a cookie and a window strangers share must not refuse
+/// it (a test pins this list against the route table).
+pub(crate) fn device_read_route(path: &str) -> bool {
+    matches!(
+        path,
+        "/chart-sync/api/state" | "/chart-sync/api/instrument" | "/watchlist/api/device/lists"
+    ) || path.starts_with("/chart-sync/api/modules/")
 }
 
 /// Whether the request's session cookie names a signed-in session.

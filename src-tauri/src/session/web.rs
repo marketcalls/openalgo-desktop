@@ -31,6 +31,11 @@ pub struct WebSession {
     /// waiting for its code (`SecurityManager::credentials_epoch`).
     pub pending_epoch: Option<u64>,
     pub totp_verified_at: Option<DateTime<Utc>>,
+    /// When this session's password was last checked: by the sign-in that
+    /// completed it (not the password step of a two-factor sign-in) or by
+    /// the device approval page's "Confirm your password". Device approvals
+    /// need it within ten minutes (`device_auth::service::freshness`).
+    pub password_verified_at: Option<DateTime<Utc>>,
     /// The keys a sign-in's password opened while it waits for the
     /// authenticator code: used only to check the code, installed only with
     /// the signed-in session, dropped (and zeroed) when this session ends

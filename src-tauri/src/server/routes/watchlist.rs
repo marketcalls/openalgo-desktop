@@ -1,15 +1,29 @@
 //! Web `blueprints/watchlist.py` and `blueprints/alerts.py`: the charting
 //! terminal's watchlists and its alert firing log, per signed-in user.
+//!
+//! Devices read, on a table of their own ([`device_table`]): `GET
+//! /watchlist/api/device/lists` gives a signed-in device the account's
+//! lists, read only, with a device token holding Charts (`read:charts`) and
+//! nothing else (`Access::DeviceOnly`, as chart sync's instrument read): no
+//! Bearer header is the guard's 401 whatever session cookie or API key
+//! comes with it. Every other watchlist route keeps the session alone, so a
+//! device token reaches none of them.
 
+use super::chart_sync::{Counted, Window};
+use super::RouteSpec;
 use crate::db::sqlite::alert_log;
 use crate::server::envelope::{error, json_response, not_found};
 use crate::server::middleware::User;
+use crate::server::ratelimit::Bucket;
 use crate::server::routes::webui::{failed, int_id, ok, JsonBody};
+use crate::services::watchlist_service::DeviceListsReply;
 use crate::services::{alert_log_service, watchlist_service};
 use crate::state::AppState;
+use crate::trading::chart_sync::READ_HEADERS;
 use axum::{
+    body::Body,
     extract::{Path, Query, State},
-    http::StatusCode,
+    http::{header, HeaderMap, HeaderName, HeaderValue, StatusCode},
     response::Response,
 };
 use serde_json::{json, Value};
@@ -256,4 +270,96 @@ pub async fn alert_log_clear(
         0
     });
     ok(json!({"status": "success", "removed": removed}))
+}
+
+// ---------------------------------------------------------------------------
+// Devices: the lists, read only
+// ---------------------------------------------------------------------------
+
+pub const DEVICE_READ_FAILED_MESSAGE: &str =
+    "Your watchlists could not be read. Try again in a minute.";
+pub const DEVICE_RATE_LIMITED_MESSAGE: &str = "Too many watchlist requests. Try again in a minute.";
+
+/// The one watchlist route a device token reaches (web
+/// `watchlist_device_bp`).
+pub fn device_table() -> Vec<RouteSpec> {
+    vec![r!(
+        GET,
+        "/watchlist/api/device/lists",
+        DeviceOnly(ReadCharts),
+        device_lists
+    )]
+}
+
+/// A device's lists window: chart sync's state read rate, per device.
+pub(crate) struct DeviceListsWindow;
+
+impl Window for DeviceListsWindow {
+    const BUCKET: Bucket = Bucket::DeviceWatchlists;
+
+    fn over() -> Response {
+        let mut r = json_response(
+            StatusCode::TOO_MANY_REQUESTS,
+            json!({"status": "error", "message": DEVICE_RATE_LIMITED_MESSAGE,
+                   "reason": "rate_limited"}),
+        );
+        r.headers_mut()
+            .insert(header::RETRY_AFTER, HeaderValue::from_static("60"));
+        r
+    }
+}
+
+/// The reply's bytes as they are, with chart sync's read headers; a 304
+/// carries the ETag and no body or content type.
+fn device_reply(reply: DeviceListsReply) -> Response {
+    let mut response = match reply.body {
+        Some(body) => {
+            let mut r = Response::new(Body::from(body));
+            r.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/json"),
+            );
+            r
+        }
+        None => {
+            let mut r = Response::new(Body::empty());
+            *r.status_mut() = StatusCode::NOT_MODIFIED;
+            r
+        }
+    };
+    let headers = response.headers_mut();
+    if let Ok(etag) = HeaderValue::from_str(&reply.etag) {
+        headers.insert(header::ETAG, etag);
+    }
+    for (name, value) in READ_HEADERS {
+        if let Ok(name) = HeaderName::try_from(name) {
+            headers.insert(name, HeaderValue::from_static(value));
+        }
+    }
+    response
+}
+
+/// GET /watchlist/api/device/lists (a device with Charts only): the
+/// account's lists in display order, each with its instruments in order,
+/// with a strong ETag. The account is the token's; the session is never
+/// read.
+pub(crate) async fn device_lists(
+    State(ctx): Ctx,
+    Counted(caller, _): Counted<DeviceListsWindow>,
+    headers: HeaderMap,
+) -> Response {
+    let if_none_match = headers
+        .get(header::IF_NONE_MATCH)
+        .and_then(|v| v.to_str().ok())
+        .map(String::from);
+    match watchlist_service::device_lists(&ctx, caller.username(), if_none_match).await {
+        Ok(reply) => device_reply(reply),
+        Err(e) => {
+            tracing::error!("Watchlists could not be read for a device: {}", e);
+            json_response(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"status": "error", "message": DEVICE_READ_FAILED_MESSAGE}),
+            )
+        }
+    }
 }

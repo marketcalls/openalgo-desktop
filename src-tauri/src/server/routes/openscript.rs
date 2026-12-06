@@ -12,7 +12,7 @@ use crate::server::envelope::json_response;
 use crate::server::middleware::User;
 use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
-use crate::trading::names::{is_exchange_code, is_script_name, script_name_refusal};
+use crate::trading::names::{instrument_query, is_script_name, script_name_refusal};
 use crate::trading::scripts::{Refused, Replace, StoredScript};
 use axum::{
     body::Body,
@@ -31,7 +31,6 @@ type Ctx = State<Arc<AppState>>;
 /// A save carries a source and a program, each escaped as a JSON string:
 /// room for both at their limits.
 pub const SAVE_BODY_LIMIT: usize = 4 * 1024 * 1024;
-const MAX_SYMBOL_LENGTH: usize = 64;
 
 fn save_route() -> MethodRouter<Arc<AppState>> {
     post(save).layer(DefaultBodyLimit::max(SAVE_BODY_LIMIT))
@@ -93,28 +92,16 @@ pub async fn index(State(ctx): Ctx) -> Response {
 
 /// The instrument record the engine reads, for `?symbol=&exchange=`.
 pub async fn instrument(State(ctx): Ctx, Query(q): Query<HashMap<String, String>>) -> Response {
-    let symbol = q.get("symbol").map(|s| s.trim()).unwrap_or_default();
-    let exchange = q
-        .get("exchange")
-        .map(|s| s.trim().to_ascii_uppercase())
-        .unwrap_or_default();
-    if symbol.is_empty()
-        || symbol.chars().count() > MAX_SYMBOL_LENGTH
-        || symbol.chars().any(char::is_control)
-    {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "Pick a symbol from the search to read its details.",
-        );
-    }
-    if !is_exchange_code(&exchange) {
-        return err(
-            StatusCode::BAD_REQUEST,
-            "Pick the symbol again from the search, so its exchange comes with it.",
-        );
-    }
+    let query = instrument_query(
+        q.get("symbol").map(String::as_str),
+        q.get("exchange").map(String::as_str),
+    );
+    let (symbol, exchange) = match query {
+        Ok(checked) => checked,
+        Err(why) => return err(StatusCode::BAD_REQUEST, why.message()),
+    };
     let today = ctx.now().with_timezone(&Kolkata).date_naive();
-    let mut facts = ctx.trading.facts.get(&ctx, symbol, &exchange, today);
+    let mut facts = ctx.trading.facts.get(&ctx, &symbol, &exchange, today);
     if let Some(m) = facts.as_object_mut() {
         m.insert("status".into(), json!("success"));
     }

@@ -666,7 +666,11 @@ Never commit an API key, account id or email into a fixture; use the
   skill's prose from the upstream changelog (SKILL.md's recent changes and
   the pin in its desktop section, the table in `reference/api.md`), and run
   `npx tsc -b` so the desktop-only chart code is checked against the new
-  build. Never edit the two generated files by hand and never run a
+  build. A version the new library writes (chart state, drawings,
+  timeframes) goes into `src-tauri/tests/fixtures/chart_sync/versions.json`
+  and the constants in `trading/chart_sync/mod.rs` in the same change: the
+  page's Vitest pins the file to the library, a Rust test pins the server
+  to the file. Never edit the two generated files by hand and never run a
   formatter over them: `biome.json` leaves them out, because `--check`
   compares the generator's exact output and a reformatted file fails it.
 
@@ -1049,6 +1053,13 @@ Every flaky test found so far was a race, not a slow machine:
 
 ### Data and migrations
 
+- **serde_json refuses a lone surrogate escape** (`\ud83d`, half an emoji a
+  browser cut in a label), which `JSON.stringify` writes and Python reads.
+  A body from the page that may hold one is repaired before it is parsed
+  (`trading::chart_sync::tree::repair_lone_surrogates`, to `\ufffd`), or one
+  label refuses the whole request. serde_json also reads at most 127 levels
+  of nesting and, without `float_roundtrip`, may store a float one unit in
+  the last place off.
 - Migration names are recorded in the `migrations` table. Branches built in
   parallel pick the same next number (074 happened twice). The later merge
   renumbers its migration and the doc comment in its `store.rs`. Never rename
@@ -1603,8 +1614,9 @@ differences with their reasons):
   every browser session (`SecurityManager::lock_with`), so no session
   issued just before it outlives its keys; the bots end as at an app exit
   and come back at the next sign-in. A new encrypted column is added to
-  `key_vault::drop_encrypted_values` and `key_vault::witness` in the same
-  change.
+  `key_vault::drop_encrypted_values`, `key_vault::witness` and the chart
+  sync credential reader (`trading::chart_sync::credentials`, or named in
+  its tests with why it is not searched) in the same change.
 - **Every cache follows the web's rules** (`crate::cache::TtlCache`, the
   Rust `LockedTTLCache`): bounded, with a TTL; readers fill through the
   generation they read before their query; writers clear after their

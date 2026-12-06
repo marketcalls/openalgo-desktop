@@ -19,6 +19,12 @@ const ALLOWED: &[(&str, usize, &str)] = &[
         "read-only: the master's owner and its rows are read in one snapshot, nothing is written",
     ),
     (
+        "trading/chart_sync/service/reply.rs",
+        1,
+        "read-only: the chart sync state reply reads its view and texts in one snapshot, \
+         nothing is written in it (a rescrub writes in its own immediate transaction)",
+    ),
+    (
         "db/duckdb/mod.rs",
         1,
         "DuckDB, not SQLite: no busy handler; its writers take the in-process write lock first",

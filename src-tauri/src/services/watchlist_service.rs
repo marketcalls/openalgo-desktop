@@ -3,11 +3,65 @@
 //! and a list of another user reads as missing.
 
 use crate::db::sqlite::watchlist as store;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::state::AppState;
+use crate::trading::chart_sync::canonical::{etag_matches, sha256_hex};
+use crate::trading::chart_sync::tree::canonical;
+use serde::Serialize;
 use serde_json::Value;
+use std::sync::Arc;
 
 pub use store::MAX_ITEMS_PER_LIST;
+
+/// The version of a device's lists reply, named in discovery's
+/// `watchlists` block too.
+pub const DEVICE_LISTS_VERSION: u32 = 1;
+
+/// A device's read of the account's watchlists: the strong ETag, and the
+/// reply's bytes unless the device already has them (a 304).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DeviceListsReply {
+    pub etag: String,
+    pub body: Option<Vec<u8>>,
+}
+
+#[derive(Serialize)]
+struct DeviceListsBody<'a> {
+    version: u32,
+    lists: &'a [store::DeviceList],
+}
+
+/// The account's lists as a signed-in device reads them (web
+/// `blueprints/watchlist.py::device_lists`), read once on the blocking
+/// pool: `{"version": 1, "lists": [{"id", "name", "items": [{"symbol",
+/// "exchange"}]}]}` as the web's `json.dumps(ensure_ascii=True,
+/// separators=(",", ":"))` writes it, with the strong ETag `"wl1-"` and
+/// the first 32 hex characters of its SHA-256, so the tag names the exact
+/// reply. When `if_none_match` names it (compared as chart sync compares,
+/// `*` included) the body is left out. Lists and symbols only: nothing in
+/// it can hold a credential, so, as on the web, it is not searched for
+/// one. A read that fails is an error, never no lists.
+pub async fn device_lists(
+    ctx: &Arc<AppState>,
+    user: &str,
+    if_none_match: Option<String>,
+) -> Result<DeviceListsReply> {
+    let (ctx, user) = (ctx.clone(), user.to_string());
+    tokio::task::spawn_blocking(move || {
+        let conn = ctx.sqlite.conn()?;
+        let lists = store::device_lists(&conn, &user)?;
+        drop(conn);
+        let body = canonical(&DeviceListsBody {
+            version: DEVICE_LISTS_VERSION,
+            lists: &lists,
+        });
+        let etag = format!("\"wl1-{}\"", &sha256_hex(&body)[..32]);
+        let body = (!etag_matches(if_none_match.as_deref(), &etag)).then(|| body.into_bytes());
+        Ok(DeviceListsReply { etag, body })
+    })
+    .await
+    .map_err(|e| AppError::Internal(format!("device watchlists task: {}", e)))?
+}
 
 /// The user's lists with their instruments.
 pub fn lists(ctx: &AppState, user: &str) -> Result<Vec<Value>> {

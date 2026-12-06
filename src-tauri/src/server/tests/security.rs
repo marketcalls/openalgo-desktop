@@ -2484,9 +2484,57 @@ async fn feed_burst(mut ws: FeedSocket, key: &str, n: usize) -> (usize, Option<S
     (answered, None)
 }
 
+/// A device's refresh at the token endpoint (device sign-in).
+fn device_refresh(token: &str) -> Request<Body> {
+    form(
+        "/oauth/device/token",
+        &[
+            ("grant_type", "refresh_token"),
+            ("refresh_token", token),
+            ("client_id", "openalgo-mobile"),
+        ],
+    )
+}
+
+/// A device's `/api/v1/ping` with its access token (device sign-in).
+fn device_ping(token: &str) -> Request<Body> {
+    let mut r = post_json("/api/v1/ping", json!({}));
+    r.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", token).parse().unwrap(),
+    );
+    r
+}
+
+/// Chart sync's and the watchlists' device reads (`read:charts`).
+const DEVICE_READS: [&str; 3] = [
+    "/chart-sync/api/state",
+    "/watchlist/api/device/lists",
+    "/chart-sync/api/instrument?symbol=INFY&exchange=NSE",
+];
+
+/// A device's GET with its access token (chart sync, the watchlists).
+fn device_get(path: &str, token: &str) -> Request<Body> {
+    let mut r = get(path);
+    r.headers_mut().insert(
+        header::AUTHORIZATION,
+        format!("Bearer {}", token).parse().unwrap(),
+    );
+    r
+}
+
+/// The request as the built-in tunnel hands it over (TLS, a tunnel caller).
+fn through_ours(mut r: Request<Body>) -> Request<Body> {
+    r.extensions_mut()
+        .insert(crate::server::source::ThroughBuiltInTunnel);
+    r
+}
+
 /// Availability guarantees (security review S-02, S-03), one table across
 /// every surface: `/api/v1`, the strategy and Chartink webhooks, `/mcp`,
-/// Socket.IO, the feed's `authenticate` and `/auth/login`. After hostile
+/// Socket.IO, the feed's `authenticate`, `/auth/login`, device sign-in's
+/// refresh, a device's Bearer token on `/api/v1` and on chart sync's and
+/// the watchlists' device reads. After hostile
 /// traffic from strangers on the network (IPv4 devices, and an IPv6 device
 /// rotating addresses in its /64), through the tunnel, from this machine's
 /// own addresses, and a flood that fills the limiter:
@@ -2542,6 +2590,16 @@ async fn availability_guarantees_hold_on_every_surface() {
         .unwrap();
     }
     let (cookie, csrf) = h.session(true);
+    // A phone signed in with a code (device sign-in, design 8), with
+    // Charts for chart sync's and the watchlists' device reads.
+    let device = crate::device_auth::testing::signed_in_device(
+        h.ctx(),
+        &[
+            crate::device_auth::Scope::ReadMarket,
+            crate::device_auth::Scope::ReadCharts,
+        ],
+    )
+    .unwrap();
     // The feed on an ephemeral port; the HTTP port stays the one these
     // in-process requests name (nothing binds it).
     h.ctx().pin_listener_ports(app_port(), 0);
@@ -2603,6 +2661,41 @@ async fn availability_guarantees_hold_on_every_surface() {
                 json!({}),
             )))
             .await;
+        // Invented device refresh tokens through the built-in tunnel and
+        // from a stranger on the network.
+        let _ = h
+            .send(through_ours(device_refresh(&format!(
+                "oadr_guess{:0>40}",
+                i
+            ))))
+            .await;
+        let _ = h
+            .send(from_peer(
+                device_refresh(&format!("oadr_stranger{:0>40}", i)),
+                strangers_v4[0],
+            ))
+            .await;
+        // Invented device access tokens on /api/v1, through the tunnel
+        // and from a stranger on the network.
+        let _ = h
+            .send(tunnelled(device_ping(&format!("e30.e30.guess{}", i))))
+            .await;
+        let _ = h
+            .send(from_peer(
+                device_ping(&format!("e30.e30.stranger{}", i)),
+                strangers_v4[1],
+            ))
+            .await;
+        // Invented device tokens on chart sync's and the watchlists' device
+        // reads, through both tunnels and from a stranger on the network.
+        for path in DEVICE_READS {
+            let junk = format!("e30.e30.reader{}", i);
+            let _ = h.send(tunnelled(device_get(path, &junk))).await;
+            let _ = h.send(through_ours(device_get(path, &junk))).await;
+            let _ = h
+                .send(from_peer(device_get(path, &junk), strangers_v4[2]))
+                .await;
+        }
         // From this machine's own addresses, as a stranger would.
         for a in &own {
             step();
@@ -2668,8 +2761,12 @@ async fn availability_guarantees_hold_on_every_surface() {
     }
     for (name, via, this_computer) in &sources {
         step();
-        let surfaces: Vec<(&str, Request<Body>)> = vec![
+        let mut surfaces: Vec<(&str, Request<Body>)> = vec![
             ("/api/v1", post_json("/api/v1/ping", json!({"apikey": key}))),
+            (
+                "/api/v1 with a device token",
+                device_ping(&device.access_token),
+            ),
             (
                 "strategy webhook",
                 post_json(&format!("/strategy/webhook/{}", hook), json!({})),
@@ -2683,7 +2780,45 @@ async fn availability_guarantees_hold_on_every_surface() {
                 "socket.io",
                 with_session(get("/socket.io/?EIO=4&transport=polling"), &cookie, None),
             ),
+            // Chart sync's windows are the browser session's own, under a
+            // keyed digest: nobody else's traffic spends them.
+            (
+                "chart sync",
+                with_session(get("/chart-sync/api/summary"), &cookie, None),
+            ),
+            (
+                "chart sync save",
+                with_session(
+                    Request::builder()
+                        .method(Method::PUT)
+                        .uri("/chart-sync/api/state")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({"mode": "replace", "writer": "q2Jx0bE1n9wYxk3a", "library": "2.7.5"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                    &cookie,
+                    Some(&csrf),
+                ),
+            ),
         ];
+        // A session's state read: never through a tunnel, where a device's
+        // token is the only way in (`Access::SessionOrDevice`).
+        if name != "the tunnel" {
+            surfaces.push((
+                "chart sync state",
+                with_session(get("/chart-sync/api/state"), &cookie, None),
+            ));
+        }
+        // A device's reads with Charts: its window is its own grant's.
+        for (surface, path) in [
+            ("chart sync state with a device token", DEVICE_READS[0]),
+            ("watchlists with a device token", DEVICE_READS[1]),
+            ("instrument facts with a device token", DEVICE_READS[2]),
+        ] {
+            surfaces.push((surface, device_get(path, &device.access_token)));
+        }
         for (surface, r) in surfaces {
             let (s, _, b) = h.send(via(r)).await;
             assert!(
@@ -2694,7 +2829,10 @@ async fn availability_guarantees_hold_on_every_surface() {
                 s,
                 String::from_utf8_lossy(&b)
             );
-            if surface == "/api/v1" || surface == "/mcp" {
+            if surface.starts_with("/api/v1")
+                || surface == "/mcp"
+                || surface.ends_with("with a device token")
+            {
                 assert_eq!(s, StatusCode::OK, "{} on {}", name, surface);
             }
         }
@@ -2708,6 +2846,47 @@ async fn availability_guarantees_hold_on_every_surface() {
                 )))
                 .await;
             assert_eq!(s, StatusCode::OK, "{} signing in: {}", name, v);
+        }
+    }
+    // Device sign-in: the phone's own refresh token from this computer,
+    // through the built-in tunnel and from a new device on the network,
+    // after strangers spent the tunnel's and the network's budgets (a
+    // known credential is charged to its own window only). Each refresh
+    // rotates the token.
+    let mut refresh_token = device.refresh_token.clone();
+    let device_sources: Vec<(&str, Via)> = vec![
+        ("this computer", Box::new(|r: Request<Body>| r)),
+        ("the built-in tunnel", Box::new(through_ours)),
+        (
+            "a new device",
+            Box::new(|r: Request<Body>| from_peer(r, "10.250.0.2")),
+        ),
+    ];
+    for (name, via) in &device_sources {
+        step();
+        let (s, _, b) = h.send(via(device_refresh(&refresh_token))).await;
+        assert_eq!(
+            s,
+            StatusCode::OK,
+            "{} refreshing a device: {}",
+            name,
+            String::from_utf8_lossy(&b)
+        );
+        let v: Value = serde_json::from_slice(&b).unwrap();
+        refresh_token = v["refresh_token"].as_str().unwrap().to_string();
+        let access_token = v["access_token"].as_str().unwrap();
+        // The device's reads with Charts, the built-in tunnel included
+        // (`server::tunnel::reach`: these four GETs reach the app).
+        for path in DEVICE_READS {
+            let (s, _, b) = h.send(via(device_get(path, access_token))).await;
+            assert_eq!(
+                s,
+                StatusCode::OK,
+                "{} reading {}: {}",
+                name,
+                path,
+                String::from_utf8_lossy(&b)
+            );
         }
     }
     // The feed: this computer and the tunnel authenticate with the key.
