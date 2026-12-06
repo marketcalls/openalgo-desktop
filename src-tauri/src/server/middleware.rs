@@ -567,8 +567,19 @@ pub async fn session_layer(
         if foreign_origin(&ctx, req.headers()) {
             return error(StatusCode::FORBIDDEN, "Request blocked.");
         }
+        // Chart sync's page resends a save once on its own refusal (web
+        // `blueprints/chart_sync.py` answers CSRF errors with `reason: csrf`)
+        // and never carries the token in a form field.
+        let chart_sync = path.starts_with(crate::server::routes::chart_sync::API_PREFIX);
+        let refuse = || {
+            if chart_sync {
+                crate::server::routes::chart_sync::csrf_refused()
+            } else {
+                csrf_rejected()
+            }
+        };
         let Some(s) = session.as_ref() else {
-            return csrf_rejected();
+            return refuse();
         };
         let header_token = req
             .headers()
@@ -579,9 +590,10 @@ pub async fn session_layer(
         match header_token {
             Some(t) => {
                 if !tokens_match(&t, &s.csrf_token) {
-                    return csrf_rejected();
+                    return refuse();
                 }
             }
+            None if chart_sync => return refuse(),
             None => {
                 // Look for the `csrf_token` form field, then hand the body on.
                 let (parts, body) = req.into_parts();
@@ -598,7 +610,7 @@ pub async fn session_layer(
                     Err(_) => false,
                 };
                 if !ok {
-                    return csrf_rejected();
+                    return refuse();
                 }
                 req = Request::from_parts(parts, Body::from(bytes));
             }

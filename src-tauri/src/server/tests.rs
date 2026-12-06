@@ -275,6 +275,8 @@ mod flow_reads;
 mod flow_rules_w6;
 // The /alerts page API and the Slack and Discord notify endpoints (web #2435).
 mod alert_channels;
+// Chart sync's session routes (web blueprints/chart_sync.py).
+mod chart_sync;
 
 // ------------------------------------------------------------------ fixtures
 
@@ -577,6 +579,7 @@ fn concrete(path: &str) -> String {
         .replace("{alert_id}", "1")
         .replace("{exchange}", "NSE")
         .replace("{*rest}", "status")
+        .replace("{sha256}", &"a".repeat(64))
 }
 
 #[tokio::test]

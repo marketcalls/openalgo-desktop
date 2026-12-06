@@ -64,6 +64,10 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::AgentStream
                     | Bucket::AgentTest
                     | Bucket::AlertTest
+                    | Bucket::ChartSyncSave
+                    | Bucket::ChartSyncSummary
+                    | Bucket::ChartSyncState
+                    | Bucket::ChartSyncModule
             ))
 }
 
@@ -131,6 +135,15 @@ pub enum Bucket {
     /// `blueprints/alert_channels.py`, 5 per minute): a real send to a real
     /// account.
     AlertTest,
+    /// Chart sync's routes (web `blueprints/chart_sync.py`): a save and a
+    /// state read 60 per minute, the summary 30, a module 300. Counted per
+    /// browser session under a keyed digest (`middleware::window_key`), so
+    /// no other caller can spend the desktop window's (the web counts per
+    /// account).
+    ChartSyncSave,
+    ChartSyncSummary,
+    ChartSyncState,
+    ChartSyncModule,
 }
 
 impl Bucket {
@@ -152,6 +165,9 @@ impl Bucket {
             Bucket::AgentStream => (30, Duration::from_secs(60)),
             Bucket::AgentTest => (12, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
+            Bucket::ChartSyncSave | Bucket::ChartSyncState => (60, Duration::from_secs(60)),
+            Bucket::ChartSyncSummary => (30, Duration::from_secs(60)),
+            Bucket::ChartSyncModule => (300, Duration::from_secs(60)),
         }
     }
 

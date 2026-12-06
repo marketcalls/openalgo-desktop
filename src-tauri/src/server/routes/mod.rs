@@ -30,6 +30,7 @@ pub mod app_config;
 pub mod auth;
 pub mod broker;
 pub mod broker_config;
+pub mod chart_sync;
 pub mod chartink;
 pub mod charts;
 pub mod custom_indicators;
@@ -118,6 +119,7 @@ pub fn table() -> Vec<RouteSpec> {
         custom_indicators::table(),
         openscript::table(),
         openscript_runner::table(),
+        chart_sync::table(),
         scalping::table(),
         chartink::table(),
         update::table(),

@@ -524,7 +524,7 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
     if status == StatusCode::FORBIDDEN && path.starts_with("/api/v1/") {
         ctx.monitor.send(Record::InvalidKey { ip: ip.clone() });
     }
-    if status == StatusCode::NOT_FOUND {
+    if status == StatusCode::NOT_FOUND && resp.extensions().get::<HandledNotFound>().is_none() {
         ctx.monitor.send(Record::NotFound {
             ip: ip.clone(),
             path: path.clone(),
@@ -542,6 +542,14 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
     }));
     resp
 }
+
+/// Marks a 404 a route answered on purpose (a chart module hash that is
+/// stale or withheld): it is no sign of a scanner, so it never counts
+/// toward the 404 auto-ban (web `blueprints/chart_sync.py`: its views never
+/// `abort()`, so their 404s never reach the app's 404 tracker). Routing
+/// 404s from the fallback keep counting.
+#[derive(Debug, Clone, Copy)]
+pub struct HandledNotFound;
 
 /// Why a reply of 400 or above refused the request, for the traffic log's
 /// Error column: the message of a small JSON reply (`message`, or `error`

@@ -87,6 +87,9 @@ async fn method_not_allowed(method: Method, req: Request) -> Response {
         // Web contract: wrong method on an API route is 404.
         return envelope::not_found(&path);
     }
+    if path.starts_with(routes::chart_sync::API_PREFIX) {
+        return routes::chart_sync::method_not_allowed();
+    }
     envelope::error(StatusCode::METHOD_NOT_ALLOWED, "Method not allowed")
 }
 

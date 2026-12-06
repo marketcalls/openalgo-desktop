@@ -2683,6 +2683,32 @@ async fn availability_guarantees_hold_on_every_surface() {
                 "socket.io",
                 with_session(get("/socket.io/?EIO=4&transport=polling"), &cookie, None),
             ),
+            // Chart sync's windows are the browser session's own, under a
+            // keyed digest: nobody else's traffic spends them.
+            (
+                "chart sync",
+                with_session(get("/chart-sync/api/summary"), &cookie, None),
+            ),
+            (
+                "chart sync state",
+                with_session(get("/chart-sync/api/state"), &cookie, None),
+            ),
+            (
+                "chart sync save",
+                with_session(
+                    Request::builder()
+                        .method(Method::PUT)
+                        .uri("/chart-sync/api/state")
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(Body::from(
+                            json!({"mode": "replace", "writer": "q2Jx0bE1n9wYxk3a", "library": "2.7.5"})
+                                .to_string(),
+                        ))
+                        .unwrap(),
+                    &cookie,
+                    Some(&csrf),
+                ),
+            ),
         ];
         for (surface, r) in surfaces {
             let (s, _, b) = h.send(via(r)).await;
