@@ -52,6 +52,9 @@ struct Fake {
     fno_down: std::sync::atomic::AtomicBool,
     /// Answer the derivative position reads with 500.
     fno_positions_down: std::sync::atomic::AtomicBool,
+    /// Break off the answer to a GTT cancel after its headers: the request
+    /// reached INDstocks and its answer was lost.
+    lose_gtt_cancel_answers: std::sync::atomic::AtomicBool,
 }
 
 impl Fake {
@@ -79,6 +82,21 @@ fn status(code: u16, v: Value) -> Response {
         StatusCode::from_u16(code).unwrap(),
         [("content-type", "application/json")],
         v.to_string(),
+    )
+        .into_response()
+}
+
+/// A 200 whose body breaks off after its first bytes: the connection
+/// drops while the answer is on its way.
+fn lost_answer() -> Response {
+    let pieces: [std::result::Result<Bytes, std::io::Error>; 2] = [
+        Ok(Bytes::from_static(b"{\"status\":")),
+        Err(std::io::Error::other("connection lost")),
+    ];
+    (
+        StatusCode::OK,
+        [("content-type", "application/json")],
+        axum::body::Body::from_stream(futures_util::stream::iter(pieces)),
     )
         .into_response()
 }
@@ -114,6 +132,9 @@ fn route(fake: &Fake, s: &Seen) -> Response {
             } else {
                 ok(json!({"status":"success","data":{"order_id":"EQ-96057848"}}))
             }
+        }
+        ("POST", "/smart/order/cancel") if fake.lose_gtt_cancel_answers.load(Ordering::SeqCst) => {
+            lost_answer()
         }
         ("POST", "/order/cancel") | ("POST", "/smart/order/cancel") => {
             if s.body["order_id"] == "EQ-888" {
@@ -704,4 +725,22 @@ async fn a_single_gtt_is_a_trigger_smart_order() {
     let e = b.modify_gtt(&auth, "GTT-42", &req).await.unwrap_err();
     assert_eq!(e.code(), "NOT_FOUND");
     assert!(fake.calls("/smart/order/modify").is_empty());
+}
+
+/// A GTT cancel that reached INDstocks and lost its answer is uncertain,
+/// never sent again, and says the GTT may have changed: it was answered
+/// "may have been placed", a create's words.
+#[tokio::test]
+async fn a_gtt_cancel_without_an_answer_may_have_changed() {
+    let (b, fake, auth) = broker().await;
+    fake.lose_gtt_cancel_answers.store(true, Ordering::SeqCst);
+    let e = b.cancel_gtt(&auth, "GTT-42").await.unwrap_err();
+    assert_eq!(fake.calls("/smart/order/cancel").len(), 1, "sent once");
+    let msg = e.client_message();
+    assert!(
+        matches!(e, openalgo_desktop_lib::error::AppError::Uncertain(_)),
+        "{e:?}"
+    );
+    assert!(msg.contains("the GTT may have changed"), "{msg}");
+    assert!(!msg.contains("placed"), "{msg}");
 }

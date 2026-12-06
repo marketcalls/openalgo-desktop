@@ -45,6 +45,8 @@ const PLACE_REFUSED: &str = "IndMoney did not accept the GTT.";
 const MODIFY_REFUSED: &str = "IndMoney did not accept the change to the GTT.";
 const CANCEL_REFUSED: &str = "IndMoney did not cancel the GTT.";
 const MAYBE: &str = "IndMoney did not confirm the GTT, so it may have been placed. Check the GTT list before placing it again.";
+const MAYBE_CHANGED: &str =
+    "IndMoney did not answer, so the GTT may have changed. Check the GTT list before trying again.";
 
 /// Order-book status -> OpenAlgo GTT status (web `_STATUS_MAP`).
 const STATUS_MAP: &[(&str, &str)] = &[
@@ -158,19 +160,22 @@ pub(crate) fn place_body(b: &IndmoneyBroker, r: &GttRequest) -> Result<Value> {
 }
 
 /// One write to `/smart/order*`. A request that never left is refused; one
-/// whose reply was lost is uncertain and never sent again.
+/// whose reply was lost is uncertain, in the words of `maybe` (a create may
+/// have been placed, a modify or cancel may have changed the GTT), and never
+/// sent again.
 async fn send_write(
     b: &IndmoneyBroker,
     auth: &AuthToken,
     path: &str,
     body: &Value,
+    maybe: &str,
 ) -> Result<Reply> {
     let tok = token(auth).map_err(|e| outcome::refusal(e.client_message()))?;
     match b.send(Method::POST, path, &[], Some(body), tok).await {
         Err(AppError::Http(e)) if outcome::after_send(&e) => {
             tracing::warn!("INDmoney GTT write {} got no answer", path);
             Err(AppError::Uncertain(Box::new(crate::error::UncertainOrder {
-                message: MAYBE.into(),
+                message: maybe.into(),
                 client_tag: None,
                 internal: false,
                 unanswered: true,
@@ -252,7 +257,7 @@ pub async fn place_gtt(
     r: &GttRequest,
 ) -> Result<GttResponse> {
     let body = place_body(b, r)?;
-    let reply = send_write(b, auth, "/smart/order", &body).await?;
+    let reply = send_write(b, auth, "/smart/order", &body, MAYBE).await?;
     place_outcome(&reply)
 }
 
@@ -386,7 +391,7 @@ pub async fn modify_gtt(
             ))
         })?;
     let body = modify_body(b, row, r)?;
-    let reply = send_write(b, auth, "/smart/order/modify", &body).await?;
+    let reply = send_write(b, auth, "/smart/order/modify", &body, MAYBE_CHANGED).await?;
     settled(&reply, trigger_id, MODIFY_REFUSED)
 }
 
@@ -397,7 +402,7 @@ pub async fn cancel_gtt(
 ) -> Result<GttResponse> {
     let route = orders::route_write(b, auth, trigger_id).await?;
     let body = json!({"order_id": trigger_id, "segment": route.segment});
-    let reply = send_write(b, auth, "/smart/order/cancel", &body).await?;
+    let reply = send_write(b, auth, "/smart/order/cancel", &body, MAYBE_CHANGED).await?;
     settled(&reply, trigger_id, CANCEL_REFUSED)
 }
 
