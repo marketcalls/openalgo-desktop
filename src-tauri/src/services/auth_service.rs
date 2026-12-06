@@ -326,6 +326,7 @@ impl AuthService {
     pub fn clear_caches(state: &AppState) {
         state.api_keys.clear();
         state.trading.facts.clear();
+        state.trading.chart_sync.clear();
         crate::messaging::channels::settings::clear_cache(state);
     }
 

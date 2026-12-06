@@ -1,12 +1,14 @@
 //! The /trading terminal's server side: the trader's custom chart indicators,
-//! their OpenScript files, the instrument facts the engine reads, and the
-//! OpenScript live runner.
+//! their OpenScript files, the instrument facts the engine reads, the
+//! OpenScript live runner, and chart sync (the setup /trading saves for
+//! itself and for devices that read charts).
 //!
 //! Everything the trader writes lives in the app data directory:
 //! `indicators/` (chart modules, served at runtime, never bundled),
 //! `openscript/` (sources and the compiled program beside each) and
 //! `openscript_logs/` (one log per run).
 
+pub(crate) mod chart_sync;
 pub mod indicators;
 pub mod instrument;
 pub mod names;
@@ -27,6 +29,8 @@ pub struct Trading {
     pub scripts: Arc<ScriptStore>,
     pub facts: instrument::FactsCache,
     pub runner: Arc<Runner>,
+    /// Chart sync's caches (compressed replies, module hashes and checks).
+    pub(crate) chart_sync: chart_sync::Caches,
 }
 
 impl Trading {
@@ -48,6 +52,7 @@ impl Trading {
             ),
             scripts,
             facts: instrument::FactsCache::default(),
+            chart_sync: chart_sync::Caches::default(),
         }
     }
 
