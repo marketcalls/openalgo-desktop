@@ -85,6 +85,7 @@ Docker, use [OpenAlgo web](https://github.com/marketcalls/openalgo)
 | Starting, quitting, and what stops when the app is closed or the computer sleeps | README, [Running the app](../README.md#running-the-app) · [user/troubleshooting.md](user/troubleshooting.md#quitting-openalgo-and-when-the-computer-sleeps) |
 | Ports 5000 and 8765, changing them, a port already in use | README, [Ports](../README.md#ports) · [user/troubleshooting.md](user/troubleshooting.md#the-app-says-a-port-is-already-in-use) |
 | Another device on your network, a firewall, a tunnel for webhooks | [user/troubleshooting.md](user/troubleshooting.md#another-device-a-firewall-or-a-tunnel) · [user/moving-from-openalgo-web.md](user/moving-from-openalgo-web.md#webhooks-from-the-internet) |
+| The OpenAlgo mobile and TV apps: device sign-in, approving a device, Connected devices | [user/device-sign-in.md](user/device-sign-in.md) |
 | The data folder, backups, and the keys locked with your password | README, [Where your data lives, and backups](../README.md#where-your-data-lives-and-backups) |
 | Signing in after a start, a forgotten password, two-factor login (the web's SMTP reset has no desktop counterpart) | [user/troubleshooting.md](user/troubleshooting.md#signing-in-and-a-forgotten-password) |
 | Updates: the in-app notice, installing, going back | [user/updating.md](user/updating.md) |

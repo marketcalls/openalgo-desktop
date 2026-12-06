@@ -2,8 +2,9 @@
 
 What OpenAlgo Desktop needs so the OpenAlgo Mobile app (0.2.0 and later)
 can sign in to it and use it as it uses OpenAlgo web. Written 30 November 2026,
-against OpenAlgo web 2.0.3.8 and OpenAlgo Desktop 1.0.11. It is a build list
-for a coming Desktop release, not a description of today's Desktop.
+against OpenAlgo web 2.0.3.8 and OpenAlgo Desktop 1.0.11. It started as a
+build list; Desktop 1.0.11 builds every item in it, and the notes below say
+where Desktop differs from the web.
 
 ## Where things stand
 
@@ -12,11 +13,16 @@ for a coming Desktop release, not a description of today's Desktop.
   the OpenAlgo web pages (`/device`) and ticks what the phone may do; the
   phone then holds short-lived tokens, never the API key. OpenAlgo web has had
   this since 2.0.3.7 (hardened in 2.0.3.8).
-- **Desktop 1.0.11 has no device sign-in.** The app recognises Desktop and
-  shows its own "OpenAlgo Desktop does not offer device sign-in yet" screen,
-  with a button that opens the Desktop's address in the phone's browser and a
-  **Check again** button. Nothing else is possible until Desktop builds the
-  items below.
+- **Desktop 1.0.11 has device sign-in**, for OpenAlgo Mobile and OpenAlgo TV
+  (`clients_supported` lists both). It is off until the trader turns it on in
+  **Admin, Device sign-in** (`/admin/device-sign-in`). A phone reaches
+  Desktop on the local network with **Allow access from other devices** on;
+  through Desktop's built-in ngrok tunnel it can sign in and use `/api/v1`,
+  but not the live feed (`reachable_from_network` is `false` there). While
+  Desktop is locked (after it starts and after every logout, until the trader
+  signs in on the computer) devices get `404 server_not_ready` and 4403
+  "OpenAlgo is locked"; nobody is signed out. Desktops before 1.0.11 still
+  get the app's "does not offer device sign-in yet" screen.
 - **Everything else the app uses, Desktop already serves**: `/api/v1` and the
   market data WebSocket, with the same requests and replies as OpenAlgo web.
   Device sign-in adds a second way to authenticate those same calls.
@@ -285,9 +291,8 @@ restart, with nothing in `.env`. Build the same for Desktop:
 - Web also has **Trusted proxies** and **Client IP header** for nginx, Docker
   and tunnels. Desktop needs at most its ngrok tunnel case (see 8).
 
-**Tell the app team where the page lives.** The app's "turned off" screen has
-a button that opens the admin page. For Desktop it opens `/admin` for now; if
-Desktop uses `/admin/device-sign-in` as web does, the app changes one line.
+**Where the page lives:** Desktop 1.0.11 uses `/admin/device-sign-in`, as web
+does, so the app's "turned off" button can open that path on Desktop too.
 
 ## 7. Chart sync (optional)
 
@@ -318,10 +323,10 @@ OpenAlgo web `docs/prd/chart-sync.md`.
 ## What the app assumes Desktop does
 
 The app switches some behaviour on by server version. OpenAlgo web's floors
-are 2.0.x numbers, so the app has a separate table for Desktop, today with
-every entry at `1.0.0` (any Desktop that can sign in). Before the release,
-check each against Desktop and tell the app team which Desktop version has it,
-so the table can carry real numbers:
+are 2.0.x numbers, so the app has a separate table for Desktop. Device sign-in
+first ships in Desktop 1.0.11, so `1.0.11` is the floor for every entry (any
+Desktop that can sign in has each of them, except the pandas backtesters noted
+below):
 
 | Feature | What the app expects |
 | --- | --- |
