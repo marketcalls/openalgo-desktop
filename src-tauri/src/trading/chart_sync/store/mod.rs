@@ -1,7 +1,7 @@
 //! The chart setup store (web `database/chart_sync_db.py`): what /trading
 //! last saved, for the session's own read and for devices.
 //!
-//! Two tables in `openalgo.db`, migration `103_chart_sync`:
+//! Two tables in `openalgo.db`, migration `104_chart_sync`:
 //!
 //! - `chart_sync_state`, one row per account (the head): the on-screen
 //!   workspace as canonical text with its fingerprint, the on-screen context
@@ -42,7 +42,7 @@ use std::collections::{BTreeMap, HashMap};
 /// Keys per `IN` list, well under every SQLite build's variable limit.
 const CHUNK: usize = 500;
 
-/// Migration `103_chart_sync`. Idempotent; nothing to backfill (a browser
+/// Migration `104_chart_sync`. Idempotent; nothing to backfill (a browser
 /// uploads its setup the next time /trading opens).
 pub(crate) fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(

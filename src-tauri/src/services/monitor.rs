@@ -489,7 +489,9 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
         .network_address()
         .is_some_and(|a| ctx.monitor.is_banned_peer(a, now));
     if banned {
-        return banned_reply();
+        // A machine endpoint of device sign-in answers in its OAuth shape.
+        return crate::device_auth::reply::banned(req.uri().path(), BANNED)
+            .unwrap_or_else(banned_reply);
     }
     let path = loggable_path(req.uri().path());
     if skip_traffic(&path) {
@@ -521,7 +523,7 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
     let elapsed_ms = ms_since(started);
     let (resp, error) = refusal_reason(resp).await;
 
-    if status == StatusCode::FORBIDDEN && path.starts_with("/api/v1/") {
+    if counts_as_invalid_key(&resp, &path) {
         ctx.monitor.send(Record::InvalidKey { ip: ip.clone() });
     }
     if status == StatusCode::NOT_FOUND && resp.extensions().get::<HandledNotFound>().is_none() {
@@ -551,6 +553,29 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
 #[derive(Debug, Clone, Copy)]
 pub struct HandledNotFound;
 
+/// A 403 under /api/v1 that is not an invalid API key: never counted as one
+/// (a device token without the scope, a device whose account has no API key).
+#[derive(Clone, Copy, Debug)]
+pub struct NotAnInvalidKey;
+
+/// A junk device token: counted as an invalid key (the ban path), whatever
+/// its status (the device guard answers 401).
+#[derive(Clone, Copy, Debug)]
+pub struct InvalidCredential;
+
+/// Whether `resp` counts toward the invalid-key auto-ban: a 403 under
+/// /api/v1 not marked [`NotAnInvalidKey`], or any answer marked
+/// [`InvalidCredential`].
+fn counts_as_invalid_key(resp: &Response, path: &str) -> bool {
+    let ext = resp.extensions();
+    if ext.get::<InvalidCredential>().is_some() {
+        return true;
+    }
+    resp.status() == StatusCode::FORBIDDEN
+        && path.starts_with("/api/v1/")
+        && ext.get::<NotAnInvalidKey>().is_none()
+}
+
 /// Why a reply of 400 or above refused the request, for the traffic log's
 /// Error column: the message of a small JSON reply (`message`, or `error`
 /// on the pages' replies; field errors as their JSON text). The web fills
@@ -575,13 +600,12 @@ fn ms_since(t: Instant) -> f64 {
     t.elapsed().as_secs_f64() * 1000.0
 }
 
+/// What a banned address is told (the web's text).
+const BANNED: &str = "Access Denied: Your IP has been banned";
+
 /// The plain-text 403 a banned address gets.
 fn banned_reply() -> Response {
-    let mut r = (
-        StatusCode::FORBIDDEN,
-        "Access Denied: Your IP has been banned",
-    )
-        .into_response();
+    let mut r = (StatusCode::FORBIDDEN, BANNED).into_response();
     r.headers_mut().insert(
         header::CONTENT_TYPE,
         HeaderValue::from_static("text/plain; charset=utf-8"),

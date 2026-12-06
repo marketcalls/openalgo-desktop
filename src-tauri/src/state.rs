@@ -151,6 +151,9 @@ pub struct AppState {
     pub agent: crate::agent::AgentModule,
     /// Flow: the node registry, the runs in flight, the trigger hooks.
     pub flow: crate::flow::FlowModule,
+    /// Device sign-in: its caches, its signing key while unlocked, the
+    /// approval lock and the change notifier (`device_auth`).
+    pub device_auth: crate::device_auth::DeviceAuth,
 }
 
 /// Health alert type raised when Historify had to drop an unreplayable WAL.
@@ -460,6 +463,7 @@ impl AppState {
             tunnel: Default::default(),
             agent: crate::agent::AgentModule::configured(),
             flow: crate::flow::FlowModule::new(),
+            device_auth: Default::default(),
         }
     }
 

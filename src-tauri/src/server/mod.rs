@@ -124,12 +124,19 @@ fn cors(ctx: Arc<AppState>) -> CorsLayer {
 /// The router with every layer, without trailing-slash normalisation.
 pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
     let (sio_layer, io) = socketio::layer(&ctx);
-    let api = api_v1::router().route_layer(mw::from_fn_with_state(
-        ctx.clone(),
-        middleware::api_rate_limit,
-    ));
+    // The device gate runs inside the rate layer (the window, the lock and
+    // the foreign-origin refusal come first).
+    let api = api_v1::router()
+        .route_layer(mw::from_fn_with_state(
+            ctx.clone(),
+            crate::device_auth::api_gate::gate,
+        ))
+        .route_layer(mw::from_fn_with_state(
+            ctx.clone(),
+            middleware::api_rate_limit,
+        ));
     let app = Router::new()
-        .merge(routes::router())
+        .merge(routes::router(&ctx))
         .merge(api)
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)

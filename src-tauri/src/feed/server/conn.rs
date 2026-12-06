@@ -359,8 +359,100 @@ pub(super) async fn serve_conn(
     }
     let (sink, mut stream) = ws.split();
     let mut writer = AbortOnDrop(tokio::spawn(write_loop(sink, outbox.clone())));
+    // The session outlives the wind-down: its late releases are aborted
+    // with it, after the writer has finished.
     let mut session = new_session(id, source, &shared, &outbox);
+    let end = run_session(&mut session, &mut stream, &mut writer, &token).await;
+    wind_down(writer, end.writer_done, end.closing, &mut stream).await;
+}
 
+/// How the session loop ended.
+struct LoopEnd {
+    /// The writer task had already finished.
+    writer_done: bool,
+    /// We sent a close frame and should wait for the peer's reply.
+    closing: bool,
+}
+
+/// What one turn of the session loop decided.
+enum Turn {
+    Continue,
+    /// Stop; `closing` when a close frame was queued for the peer.
+    End {
+        closing: bool,
+    },
+}
+
+/// Queue a close frame now and end the loop.
+fn close_now(outbox: &Outbox, code: u16, reason: &'static str) -> Turn {
+    outbox.close(code, reason);
+    Turn::End { closing: true }
+}
+
+/// The credentials moved under an authenticated client: what the API key
+/// reaches changed, so it must connect and authenticate again.
+fn on_credentials_moved(moved: bool, session: &Session, outbox: &Outbox) -> Turn {
+    if !moved {
+        return Turn::Continue;
+    }
+    tracing::info!(
+        "Feed client {}: its authentication no longer holds; closing",
+        session.id
+    );
+    session.error(code::AUTHENTICATION_ERROR, CREDENTIALS_CHANGED_MSG, None);
+    outbox.close_after_control(AUTH_TIMEOUT_CODE, "authentication expired");
+    Turn::End { closing: true }
+}
+
+/// The ping timer: a client silent past the ping timeout is dropped,
+/// otherwise it is pinged.
+fn on_ping_tick(last_seen: Instant, shared: &Shared, session: &Session, outbox: &Outbox) -> Turn {
+    if last_seen.elapsed() > shared.cfg.ping_interval + shared.cfg.ping_timeout {
+        tracing::info!("Feed client {} stopped answering pings", session.id);
+        outbox.finish();
+        return Turn::End { closing: false };
+    }
+    outbox.push_ping();
+    Turn::Continue
+}
+
+/// What the client sent, or the end of its stream.
+async fn on_read(
+    msg: Option<Result<Message, WsError>>,
+    session: &mut Session,
+    credentials: &mut Option<tokio::sync::watch::Receiver<u64>>,
+    outbox: &Outbox,
+    last_seen: &mut Instant,
+) -> Turn {
+    let msg = match msg {
+        Some(Ok(m)) => m,
+        // Over the message size limit: close 1009 as the web does.
+        Some(Err(WsError::Capacity(_))) => return close_now(outbox, 1009, "message too big"),
+        _ => {
+            outbox.finish();
+            return Turn::End { closing: false };
+        }
+    };
+    let max = session.shared.cfg.max_message_bytes;
+    if on_frame(session, msg, credentials, outbox, max).await {
+        return Turn::End { closing: true };
+    }
+    // Heard from it now: a slow subscribe was not its silence.
+    *last_seen = Instant::now();
+    Turn::Continue
+}
+
+/// The session loop of one connection: frames in, timers, the server's
+/// shutdown and the credentials changing, until one of them ends it.
+async fn run_session(
+    session: &mut Session,
+    stream: &mut WsStream,
+    writer: &mut AbortOnDrop,
+    token: &CancellationToken,
+) -> LoopEnd {
+    let shared = session.shared.clone();
+    let outbox = session.outbox.clone();
+    let id = session.id;
     let auth_deadline = sleep_until(Instant::now() + shared.cfg.auth_timeout);
     tokio::pin!(auth_deadline);
     let ping_every = shared.cfg.ping_interval;
@@ -368,76 +460,38 @@ pub(super) async fn serve_conn(
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     let mut last_seen = Instant::now();
     let mut writer_done = false;
-    // Whether we sent a close frame and should wait for the peer's reply.
-    let mut closing = false;
     // Moves when what the API key reaches changes: an authenticated client
     // is then closed and must connect and authenticate again.
     let mut credentials = shared.auth.credentials_changed();
 
     loop {
-        tokio::select! {
-            _ = token.cancelled() => {
-                outbox.close(1001, "server shutting down");
-                closing = true;
-                break;
-            }
+        let turn = tokio::select! {
+            _ = token.cancelled() => close_now(&outbox, 1001, "server shutting down"),
             moved = credentials_moved(&mut credentials), if session.user_id.is_some() => {
-                if moved {
-                    tracing::info!("Feed client {}: its authentication no longer holds; closing", id);
-                    session.error(code::AUTHENTICATION_ERROR, CREDENTIALS_CHANGED_MSG, None);
-                    outbox.close_after_control(AUTH_TIMEOUT_CODE, "authentication expired");
-                    closing = true;
-                    break;
-                }
+                on_credentials_moved(moved, session, &outbox)
             }
             _ = outbox.overflowed() => {
                 tracing::warn!("Feed client {} stopped reading; disconnecting it", id);
-                outbox.close(1008, "client too slow");
-                closing = true;
-                break;
+                close_now(&outbox, 1008, "client too slow")
             }
             _ = &mut auth_deadline, if session.user_id.is_none() => {
                 tracing::info!("Feed client {} did not authenticate in time; closing", id);
-                outbox.close(AUTH_TIMEOUT_CODE, "auth timeout");
-                closing = true;
-                break;
+                close_now(&outbox, AUTH_TIMEOUT_CODE, "auth timeout")
             }
-            _ = ping.tick() => {
-                if last_seen.elapsed() > ping_every + shared.cfg.ping_timeout {
-                    tracing::info!("Feed client {} stopped answering pings", id);
-                    outbox.finish();
-                    break;
-                }
-                outbox.push_ping();
-            }
+            _ = ping.tick() => on_ping_tick(last_seen, &shared, session, &outbox),
             _ = &mut writer.0, if !writer_done => {
                 writer_done = true;
-                break;
+                Turn::End { closing: false }
             }
             msg = stream.next() => {
-                let msg = match msg {
-                    Some(Ok(m)) => m,
-                    Some(Err(WsError::Capacity(_))) => {
-                        // Over the message size limit: close 1009 as the web does.
-                        outbox.close(1009, "message too big");
-                        closing = true;
-                        break;
-                    }
-                    _ => {
-                        outbox.finish();
-                        break;
-                    }
-                };
-                let max = shared.cfg.max_message_bytes;
-                if on_frame(&mut session, msg, &mut credentials, &outbox, max).await {
-                    closing = true;
-                    break;
-                }
-                // Heard from it now: a slow subscribe was not its silence.
-                last_seen = Instant::now();
+                on_read(msg, session, &mut credentials, &outbox, &mut last_seen).await
             }
+        };
+        if let Turn::End { closing } = turn {
+            return LoopEnd {
+                writer_done,
+                closing,
+            };
         }
     }
-
-    wind_down(writer, writer_done, closing, &mut stream).await;
 }

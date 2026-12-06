@@ -12,8 +12,8 @@ therefore talks to the desktop unchanged.
 
 Code: `src-tauri/src/trading/chart_sync/` (start at its `mod.rs`), routes in
 `src-tauri/src/server/routes/chart_sync.rs`, tables `chart_sync_state` and
-`chart_sync_drawings` in `openalgo.db` (migration `103_chart_sync`; the
-number may change when the device sign-in lane merges). Fixtures shared with
+`chart_sync_drawings` in `openalgo.db` (migration `104_chart_sync`, after
+device sign-in's `103_device_auth`). Fixtures shared with
 the page's own Vitest tests: `src-tauri/tests/fixtures/chart_sync/`.
 
 ## Routes in this build

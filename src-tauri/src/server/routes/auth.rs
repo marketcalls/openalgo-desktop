@@ -49,9 +49,17 @@ pub async fn check_setup(State(ctx): Ctx) -> Response {
     }
 }
 
-/// GET /auth/app-info
+/// GET /auth/app-info. `product` is how OpenAlgo Mobile tells Desktop from
+/// the web (`docs/mobile.md`, "How the app tells Desktop from web"):
+/// `"desktop"` is the only value it reads as Desktop; `name` stays
+/// `"OpenAlgo"` as on the web.
 pub async fn app_info() -> Response {
-    ok(json!({"status": "success", "version": env!("CARGO_PKG_VERSION"), "name": "OpenAlgo"}))
+    ok(json!({
+        "status": "success",
+        "version": env!("CARGO_PKG_VERSION"),
+        "name": "OpenAlgo",
+        "product": "desktop",
+    }))
 }
 
 /// POST /setup (form: username, email, password[, confirm_password]).
@@ -128,6 +136,9 @@ async fn finish_sign_in(
         ctx.sessions.update(&s.id, |x| {
             x.user = Some(username.to_string());
             x.authenticated_at = Some(now);
+            // A completed sign-in proved the password now: device approvals
+            // need that within ten minutes (web `_stamp_password_check`).
+            x.password_verified_at = Some(now);
             x.forget_pending_sign_in();
         });
         s

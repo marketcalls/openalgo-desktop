@@ -68,6 +68,7 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::ChartSyncSummary
                     | Bucket::ChartSyncState
                     | Bucket::ChartSyncModule
+                    | Bucket::Device(_)
             ))
 }
 
@@ -137,13 +138,15 @@ pub enum Bucket {
     AlertTest,
     /// Chart sync's routes (web `blueprints/chart_sync.py`): a save and a
     /// state read 60 per minute, the summary 30, a module 300. Counted per
-    /// browser session under a keyed digest (`middleware::window_key`), so
+    /// browser session under a keyed digest (`middleware::keyed_limiter_key`), so
     /// no other caller can spend the desktop window's (the web counts per
     /// account).
     ChartSyncSave,
     ChartSyncSummary,
     ChartSyncState,
     ChartSyncModule,
+    /// Device sign-in's request windows (`device_auth::limits`).
+    Device(crate::device_auth::limits::DeviceLimit),
 }
 
 impl Bucket {
@@ -168,6 +171,7 @@ impl Bucket {
             Bucket::ChartSyncSave | Bucket::ChartSyncState => (60, Duration::from_secs(60)),
             Bucket::ChartSyncSummary => (30, Duration::from_secs(60)),
             Bucket::ChartSyncModule => (300, Duration::from_secs(60)),
+            Bucket::Device(limit) => limit.limit(),
         }
     }
 

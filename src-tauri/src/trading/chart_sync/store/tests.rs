@@ -955,7 +955,7 @@ fn the_migration_creates_every_part() {
     );
     let applied: i64 = conn
         .query_row(
-            "SELECT COUNT(*) FROM migrations WHERE name = '103_chart_sync'",
+            "SELECT COUNT(*) FROM migrations WHERE name = '104_chart_sync'",
             [],
             |r| r.get(0),
         )

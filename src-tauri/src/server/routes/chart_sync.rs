@@ -18,7 +18,7 @@
 //! (design review M1): a reader asking for a stale hash is not a scanner.
 
 use crate::server::envelope::{json_response, not_authenticated};
-use crate::server::middleware::{window_key, AuthedUser};
+use crate::server::middleware::{keyed_limiter_key, AuthedUser};
 use crate::server::ratelimit::{Admission, Bucket};
 use crate::server::routes::RouteSpec;
 use crate::services::monitor::HandledNotFound;
@@ -159,7 +159,7 @@ impl<const BUCKET: u8> FromRequestParts<Arc<AppState>> for Caller<BUCKET> {
             STATE => Bucket::ChartSyncState,
             _ => Bucket::ChartSyncModule,
         };
-        let key = window_key("chart-sync", &user.session_id);
+        let key = keyed_limiter_key("chart-sync", &user.session_id);
         match ctx.limiter.admit(bucket, key, ctx.limiter.now()) {
             Admission::Allowed => Ok(Caller(user)),
             Admission::Over(_) | Admission::OverflowOver(_) => Err(rate_limited()),

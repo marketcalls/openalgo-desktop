@@ -13,10 +13,13 @@
 //! - Only the public routes are reachable through it ([`reach`]): `/api/v1`
 //!   (its API key), the strategy and Chartink webhooks (the address is the
 //!   credential), Flow's webhooks (the token, and the secret its auth type
-//!   asks for) and `/mcp` (its bearer token, behind the Remote MCP
-//!   switch). The app's pages, its sign-in and every session route stay on
-//!   this computer. A broker's sign-in redirect is sent on to this
-//!   computer's address, where the browser session that started it is.
+//!   asks for), `/mcp` (its bearer token, behind the Remote MCP switch) and
+//!   device sign-in's discovery and machine endpoints (the device code or
+//!   refresh token). The app's pages, its sign-in and every session route
+//!   stay on this computer: `/device`, the approval page, is a fixed page
+//!   saying where to approve. A broker's sign-in redirect is sent on to
+//!   this computer's address, where the browser session that started it
+//!   is.
 //!
 //! Every phase of a request through it is bounded ([`Limits`]): its
 //! headers, its body, the wait for the answer and the connection's whole
@@ -32,7 +35,7 @@ use crate::services::tunnel::ServeConnection;
 use crate::state::AppState;
 use axum::body::Body;
 use axum::extract::ConnectInfo;
-use axum::http::{header, HeaderValue, Request, StatusCode, Uri};
+use axum::http::{header, HeaderValue, Method, Request, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use futures_util::future::BoxFuture;
 use hyper::body::Incoming;
@@ -61,13 +64,17 @@ pub(crate) enum Reach {
     App,
     /// A broker's sign-in redirect: sent on to this computer's address.
     ThisComputer,
+    /// Device sign-in's approval page: a fixed page saying to approve on
+    /// this computer (the approval needs the trader's signed-in session).
+    DeviceApproval,
     /// Not served through the tunnel.
     Refused,
 }
 
-/// The routes a tunnel caller may reach, by exact shape. A path with an
-/// empty, `.` or `..` segment reaches nothing.
-pub(crate) fn reach(path: &str) -> Reach {
+/// The routes a tunnel caller may reach, by exact shape; device sign-in's
+/// by method too. A path with an empty, `.` or `..` segment reaches
+/// nothing.
+pub(crate) fn reach(method: &Method, path: &str) -> Reach {
     let trimmed = match path.strip_suffix('/') {
         Some(p) if !p.is_empty() => p,
         _ => path,
@@ -88,6 +95,9 @@ pub(crate) fn reach(path: &str) -> Reach {
         ["flow", "webhook", _] | ["flow", "webhook", _, _] => Reach::App,
         ["mcp"] | ["mcp", "healthz"] => Reach::App,
         [broker, "callback"] if catalog::ALL_BROKERS.contains(broker) => Reach::ThisComputer,
+        [".well-known", "openalgo-device"] if method == Method::GET => Reach::App,
+        ["oauth", "device", "code" | "token" | "revoke"] if method == Method::POST => Reach::App,
+        ["device"] if method == Method::GET => Reach::DeviceApproval,
         _ => Reach::Refused,
     }
 }
@@ -101,9 +111,13 @@ async fn handle(
     limits: Limits,
     req: Request<Body>,
 ) -> Response {
-    match reach(req.uri().path()) {
+    match reach(req.method(), req.uri().path()) {
         Reach::Refused => envelope::error(StatusCode::NOT_FOUND, NOT_THROUGH_THE_TUNNEL),
         Reach::ThisComputer => back_to_this_computer(ctx, req.uri()),
+        Reach::DeviceApproval => {
+            let port = ctx.upgrade().map(|c| c.live_port()).unwrap_or(0);
+            crate::server::routes::devices::tunnel_page::page(port)
+        }
         Reach::App => {
             let Some(ctx) = ctx.upgrade() else {
                 return serve::stopping();

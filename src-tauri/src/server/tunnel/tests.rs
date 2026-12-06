@@ -32,6 +32,8 @@ struct Answer {
     status: u16,
     head: String,
     body: Value,
+    /// The body as sent, for a page that is not JSON.
+    text: String,
 }
 
 /// Send `raw` (one HTTP/1.1 request) through a tunnel connection.
@@ -60,6 +62,7 @@ async fn send(ctx: &Arc<AppState>, raw: String) -> Answer {
         status,
         head: head.to_string(),
         body: json,
+        text: body.to_string(),
     }
 }
 
@@ -95,14 +98,18 @@ fn only_the_public_routes_are_reachable_by_their_exact_shape() {
         "/flow/webhook/abc/SBIN",
         "/flow/webhook/abc/RELIANCE/",
     ] {
-        assert_eq!(reach(p), Reach::App, "{}", p);
+        for m in [Method::GET, Method::POST] {
+            assert_eq!(reach(&m, p), Reach::App, "{} {}", m, p);
+        }
     }
     for p in [
         "/zerodha/callback",
         "/fyers/callback/",
         "/compositedge/callback",
     ] {
-        assert_eq!(reach(p), Reach::ThisComputer, "{}", p);
+        for m in [Method::GET, Method::POST] {
+            assert_eq!(reach(&m, p), Reach::ThisComputer, "{} {}", m, p);
+        }
     }
     for p in [
         "/",
@@ -145,8 +152,114 @@ fn only_the_public_routes_are_reachable_by_their_exact_shape() {
         "/sandbox/commissions/export",
         "/sandbox/calculator/api/estimate",
     ] {
-        assert_eq!(reach(p), Reach::Refused, "{}", p);
+        for m in [Method::GET, Method::POST] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
     }
+}
+
+/// Design 11 and revision R2.8: device sign-in's discovery (GET) and
+/// machine endpoints (POST) are reachable, `/device` is the fixed page, and
+/// nothing else of device sign-in is: no other method, not Connected
+/// devices, the session API or the admin page.
+#[test]
+fn device_sign_in_reaches_its_machine_endpoints_by_method() {
+    assert_eq!(
+        reach(&Method::GET, "/.well-known/openalgo-device"),
+        Reach::App
+    );
+    for p in [
+        "/oauth/device/code",
+        "/oauth/device/token",
+        "/oauth/device/revoke",
+        "/oauth/device/token/",
+    ] {
+        assert_eq!(reach(&Method::POST, p), Reach::App, "{}", p);
+        assert_eq!(reach(&Method::GET, p), Reach::Refused, "{}", p);
+    }
+    assert_eq!(reach(&Method::GET, "/device"), Reach::DeviceApproval);
+    for (m, p) in [
+        (Method::POST, "/device"),
+        (Method::POST, "/.well-known/openalgo-device"),
+        (Method::PUT, "/oauth/device/token"),
+    ] {
+        assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+    }
+    for p in [
+        "/devices",
+        "/devices/api/catalogue",
+        "/devices/api/list",
+        "/devices/api/request/approve",
+        "/devices/api/abc/sign-out",
+        "/admin/device-sign-in",
+        "/admin/api/device-sign-in",
+        "/oauth/device",
+        "/oauth/device/other",
+        "/oauth/device/../../dashboard",
+        "/device/extra",
+        "/.well-known/other",
+    ] {
+        for m in [Method::GET, Method::POST, Method::PUT] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
+    }
+}
+
+/// Design 12: the tunnel's `/device` is a fixed page with no script and
+/// nothing of the request in it, and the approval stays on this computer.
+#[tokio::test]
+async fn the_device_page_through_the_tunnel_says_where_to_approve() {
+    let t = ctx();
+    let a = send(
+        &t.ctx,
+        via_ngrok(
+            "GET",
+            "/device?user_code=%3Cscript%3Ealert(1)%3C%2Fscript%3E",
+            "",
+        ),
+    )
+    .await;
+    assert_eq!(a.status, 200, "{}", a.head);
+    let head = a.head.to_ascii_lowercase();
+    assert!(head.contains("content-type: text/html"), "{}", a.head);
+    assert!(head.contains("cache-control: no-store"), "{}", a.head);
+    assert!(head.contains("x-frame-options: deny"), "{}", a.head);
+    assert!(
+        head.contains("content-security-policy: default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'"),
+        "{}",
+        a.head
+    );
+    assert!(!head.contains("set-cookie"), "{}", a.head);
+    assert!(a
+        .text
+        .contains("Approve this sign-in on the computer where OpenAlgo Desktop runs."));
+    assert!(!a.text.contains("<script"), "{}", a.text);
+    assert!(!a.text.contains("alert(1)"), "{}", a.text);
+}
+
+/// Web test/test_device_auth_public_base.py::test_https_base_gives_wss_on_another_host,
+/// through the built-in tunnel: https links, and the live feed is not
+/// offered through it (design revision m5).
+#[tokio::test]
+async fn discovery_through_the_tunnel_gives_https_links_and_no_feed() {
+    let t = ctx();
+    crate::services::auth_service::AuthService::setup(
+        &t.ctx,
+        "trader",
+        "trader@example.com",
+        "Secret@123",
+    )
+    .unwrap();
+    crate::device_auth::settings::change(&t.ctx, &serde_json::json!({"enabled": true}), "trader")
+        .unwrap();
+    let a = send(&t.ctx, via_ngrok("GET", "/.well-known/openalgo-device", "")).await;
+    assert_eq!(a.status, 200, "{}", a.head);
+    assert_eq!(a.body["device_sign_in"], true, "{}", a.body);
+    assert_eq!(
+        a.body["token_endpoint"],
+        format!("https://{}/oauth/device/token", TUNNEL_HOST)
+    );
+    assert_eq!(a.body["websocket"]["reachable_from_network"], false);
 }
 
 #[tokio::test]
