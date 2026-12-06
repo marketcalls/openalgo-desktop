@@ -18,7 +18,7 @@ use super::super::tree::{canonical, parse_stored, text, Node};
 use super::super::Caches;
 use super::super::{
     ChartSyncError, Key, CHECK_UNAVAILABLE_MESSAGE, ENVELOPE_VERSIONS, FORMAT, MIN_SECRET_LENGTH,
-    SCRUB_VERSION,
+    READ_HEADERS, SCRUB_VERSION,
 };
 use super::{LogGate, Reply};
 use crate::error::AppError;
@@ -38,14 +38,8 @@ const GZIP_LEVEL: u32 = 5;
 /// Reads of the store before a reply gives up on rows a save keeps rewriting.
 const VIEW_ATTEMPTS: usize = 4;
 
-/// The headers every read reply carries, 200 and 304 alike.
-const HEADERS: [(&str, &str); 3] = [
-    ("Cache-Control", "private, no-cache"),
-    ("Vary", "Authorization, Cookie, Accept-Encoding"),
-    ("X-Content-Type-Options", "nosniff"),
-];
-
 const REFUSED_HELD: &str = "Chart setup was not sent to a device: a saved key or token is still in it after it was checked again. Look for a custom indicator file name or a setting that holds one.";
+const REFUSED_FACTS: &str = "Instrument details were not sent to a device: a saved key or token was in them. Look for a symbol or a setting that holds one.";
 const REFUSED_BUSY: &str = "Chart setup was not sent to a device: it changed on every read while its saved keys were being checked. The device will ask again when it next opens.";
 
 static CHECK_FAILURE_LOG: LogGate = LogGate::new();
@@ -482,7 +476,7 @@ fn rescrub(
 fn headers(extra: impl IntoIterator<Item = (&'static str, String)>) -> Vec<(&'static str, String)> {
     extra
         .into_iter()
-        .chain(HEADERS.iter().map(|(k, v)| (*k, v.to_string())))
+        .chain(READ_HEADERS.iter().map(|(k, v)| (*k, v.to_string())))
         .collect()
 }
 
@@ -497,6 +491,26 @@ fn refused(reason: &str) -> Reply {
     );
     Reply {
         status: 503,
+        headers: headers([("Content-Type", "application/json".to_string())]),
+        body: body.into_bytes(),
+    }
+}
+
+/// Any other JSON reply to a device (its instrument facts), searched for
+/// every credential, raw and as JSON writes it inside a string, before it
+/// leaves (web `checked_reply`): 200 with the read headers, or 503
+/// `check_unavailable` when it holds one, so a symbol that is a credential
+/// is never echoed back.
+pub(super) fn checked_reply(payload: &Value, credentials: &[&str]) -> Reply {
+    let body = canonical(payload);
+    if patterns(credentials)
+        .iter()
+        .any(|p| body.contains(p.as_str()))
+    {
+        return refused(REFUSED_FACTS);
+    }
+    Reply {
+        status: 200,
         headers: headers([("Content-Type", "application/json".to_string())]),
         body: body.into_bytes(),
     }

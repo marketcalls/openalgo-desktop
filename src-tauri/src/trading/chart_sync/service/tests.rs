@@ -1173,9 +1173,11 @@ fn the_summary_after_a_save() {
     );
 }
 
-/// Web test_no_device_reads_charts_until_device_sign_in_wires_it
+/// Web test/test_chart_sync_devices_reading.py::test_no_device_is_false and
+/// ::test_device_sign_in_off_is_false_without_a_read: device sign-in's own
+/// reader answers (the route tests sign a device in and out).
 #[tokio::test]
-async fn no_device_reads_charts_until_device_sign_in_wires_it() {
+async fn no_device_signed_in_reads_charts() {
     let t = crate::state::testing::build(crate::brokers::BrokerRegistry::default(), t0());
     assert!(!super::devices_reading(&t.ctx, USER));
 }

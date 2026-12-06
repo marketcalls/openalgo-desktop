@@ -119,6 +119,7 @@ pub fn table() -> Vec<RouteSpec> {
         sandbox_and_charts(),
         sandbox_charges::table(),
         watchlists(),
+        watchlist::device_table(),
         oi_and_iv_tools(),
         straddle_and_builder_tools(),
         strike_profile_tool(),

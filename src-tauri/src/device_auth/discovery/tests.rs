@@ -155,8 +155,9 @@ async fn a_configured_feed_address_is_used_for_its_own_host_only() {
     assert_eq!(tunnelled["websocket"]["reachable_from_network"], false);
 }
 
-/// Web test/test_device_oauth_endpoints.py::test_discovery_lists_every_field_with_urls_from_the_request_host
-/// and ::test_discovery_with_writes_off_leaves_trading_out
+/// Web test/test_device_oauth_endpoints.py::test_discovery_lists_every_field_with_urls_from_the_request_host,
+/// ::test_discovery_with_writes_off_leaves_trading_out and
+/// test_device_watchlists.py::test_discovery_names_the_watchlists_endpoint_from_the_address_used
 #[tokio::test]
 async fn discovery_lists_every_field() {
     let fx = Fx::new();
@@ -202,18 +203,28 @@ async fn discovery_lists_every_field() {
     assert_eq!(doc["clients_supported"], json!(["openalgo-mobile"]));
     assert_eq!(
         doc["scopes_supported"],
-        json!(["read:market", "read:account", "write:orders"]),
-        "read:charts only once chart sync serves devices"
+        json!(["read:market", "read:account", "write:orders", "read:charts"]),
+        "read:charts, since chart sync serves devices"
     );
     assert_eq!(doc["scopes_reserved"], json!([]));
     assert_eq!(doc["api_bearer"], true);
-    assert!(doc.get("chart_sync").is_none() && doc.get("watchlists").is_none());
+    assert_eq!(
+        doc["chart_sync"],
+        json!({"version": 1,
+               "state_endpoint": format!("{}/chart-sync/api/state", base),
+               "module_endpoint": format!("{}/chart-sync/api/modules/", base),
+               "instrument_endpoint": format!("{}/chart-sync/api/instrument", base)})
+    );
+    assert_eq!(
+        doc["watchlists"],
+        json!({"version": 1, "lists_endpoint": format!("{}/watchlist/api/device/lists", base)})
+    );
     crate::device_auth::settings::change(fx.ctx(), &json!({"write_enabled": false}), "trader")
         .unwrap();
     let doc = document(fx.ctx(), &local(), Some("127.0.0.1:5000")).unwrap();
     assert_eq!(
         doc["scopes_supported"],
-        json!(["read:market", "read:account"])
+        json!(["read:market", "read:account", "read:charts"])
     );
 }
 

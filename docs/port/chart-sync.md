@@ -22,12 +22,47 @@ the page's own Vitest tests: `src-tauri/tests/fixtures/chart_sync/`.
 | --- | --- | --- | --- |
 | PUT | `/chart-sync/api/state` | signed-in session and the CSRF token | 60 a minute |
 | GET | `/chart-sync/api/summary` | signed-in session | 30 a minute |
-| GET | `/chart-sync/api/state?v=&budget=` | signed-in session | 60 a minute |
-| GET | `/chart-sync/api/modules/{sha256}` | signed-in session | 300 a minute |
+| GET | `/chart-sync/api/state?v=&budget=` | signed-in session, or a device with Charts | 60 a minute |
+| GET | `/chart-sync/api/modules/{sha256}` | signed-in session, or a device with Charts | 300 a minute |
+| GET | `/chart-sync/api/instrument?symbol=&exchange=` | a device with Charts only | 120 a minute |
+| GET | `/watchlist/api/device/lists` | a device with Charts only | 60 a minute |
 
-Devices (OpenAlgo Mobile with Charts) read the two GET routes once device
-sign-in lands, with `/chart-sync/api/instrument` and the device watchlist
-read; until then no device reads charts (`devices_reading` is false).
+A device signed in with Charts (`read:charts`, device sign-in) reads on its
+access token alone (`Access::SessionOrDevice` and `Access::DeviceOnly`,
+`device_auth::guard`): with a Bearer header the token decides and the
+cookie beside it is ignored; without one the two shared reads are the
+session's, and the two device reads are the guard's 401 whatever cookie or
+API key comes with them. Every device refusal is the guard's (401
+`invalid_request` or `invalid_token`, 403 `insufficient_scope` naming
+`read:charts`, `WWW-Authenticate`, `no-store`). A device's window is its
+grant's; a session's is its own (both under a keyed digest).
+
+What a device gets differs from the session's read in one way, as on the
+web (OpenAlgo 2.0.3.7 with app 0.2.0): its manifest lists no custom
+JavaScript indicator (each is skipped as `not_on_devices`, after any
+other skip of the same file, sorted by file), its digest and so its ETag
+are those of that listing (editing an indicator leaves a device's ETag
+alone), and its module read serves OpenScript sources as plain text and
+answers an indicator's hash with a 404 `not_on_devices`, never its bytes.
+Instrument facts are `/openscript/instrument`'s (one rule for the query,
+`trading::names::instrument_query`) and, like every chart sync reply to a
+device, searched for every credential before they leave (503
+`check_unavailable` otherwise). The watchlists reply (web `66c9fb502`) is
+`{"version": 1, "lists": [...]}` in display order with the strong ETag
+`"wl1-"` and 32 hex characters of its SHA-256, and chart sync's read
+headers; it holds lists and symbols only and, as on the web, is not
+searched.
+
+Discovery's `chart_sync` and `watchlists` blocks, `read:charts` in
+`scopes_supported` and in OpenAlgo Mobile's defaults, and Charts on the
+approval page all follow one switch, `trading::chart_sync::discovery::OFFERED`;
+a test pins it to these routes' access levels
+(`server/tests/chart_sync_devices.rs`). `devices_reading` in the summary
+and the save reply is device sign-in's own read of live grants holding
+Charts, uncached, so a sign-out, a narrowing refresh or a password change
+counts at once. Through the built-in ngrok tunnel only the four GETs above
+reach the app (`server::tunnel::reach`); there a session cookie alone is
+refused, so only a device's token reads.
 
 ## Where the desktop differs, and why
 
@@ -50,4 +85,6 @@ read; until then no device reads charts (`devices_reading` is false).
 | `writer.openalgo` is the desktop's version | - |
 | The compressed-reply and module caches are cleared at logout with every other cache | KEY-01 cache rules (`docs/port/no-keychain.md`). |
 | No separate startup table creation | The desktop runs its numbered migrations at every open. |
+| A device's `not_on_devices` sentence says the indicators "run in OpenAlgo Desktop" (web: "on the OpenAlgo web") | It names the app the trader has. The reason code is the web's. |
+| An instrument symbol is held to Python's `isprintable` without Unicode's tables: control, format, separator (but the ASCII space), private-use and noncharacter code points are refused, unassigned ones pass | Rust has no general-category table in `std`, and no dependency is worth it for a symbol that then matches no instrument (design review m13). `/openscript/instrument` takes the same rule, which was `is_control` alone before. |
 | The state reply reads in a deferred read-only snapshot (on `db::sqlite::transaction_guard`'s allowlist); a save opens `BEGIN IMMEDIATE` before its first read | The desktop's SQLite rules. |

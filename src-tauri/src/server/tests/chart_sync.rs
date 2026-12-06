@@ -5,6 +5,7 @@
 //! windows, and every error in the API's shape.
 
 use super::*;
+use crate::device_auth::Scope;
 
 const STATE: &str = "/chart-sync/api/state";
 const SUMMARY: &str = "/chart-sync/api/summary";
@@ -138,8 +139,9 @@ async fn a_signed_in_save_stores_and_answers_per_part() {
     );
 }
 
-/// Web test_the_routes_are_the_designs. The device-only instrument route
-/// comes with device sign-in; until then every route takes the session.
+/// Web test_the_routes_are_the_designs, with each route's access: the
+/// save and the summary take the session alone, the two reads the session
+/// or a device with Charts, the instrument facts a device alone.
 #[test]
 fn the_routes_are_the_designs() {
     let mut rules: Vec<(String, &str, Access)> = routes::table()
@@ -153,10 +155,19 @@ fn the_routes_are_the_designs() {
         [
             (
                 "GET".to_string(),
-                "/chart-sync/api/modules/{sha256}",
-                Access::User
+                "/chart-sync/api/instrument",
+                Access::DeviceOnly(Scope::ReadCharts)
             ),
-            ("GET".to_string(), STATE, Access::User),
+            (
+                "GET".to_string(),
+                "/chart-sync/api/modules/{sha256}",
+                Access::SessionOrDevice(Scope::ReadCharts)
+            ),
+            (
+                "GET".to_string(),
+                STATE,
+                Access::SessionOrDevice(Scope::ReadCharts)
+            ),
             ("PUT".to_string(), STATE, Access::User),
             ("GET".to_string(), SUMMARY, Access::User),
         ]

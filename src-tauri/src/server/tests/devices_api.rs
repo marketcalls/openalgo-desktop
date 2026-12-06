@@ -77,8 +77,9 @@ async fn the_catalogue_lists_the_scopes_and_what_the_page_must_ask() {
     );
     assert_eq!(v["scopes"][2]["default_ticked"], false);
     assert_eq!(
-        v["scopes"][3]["grantable"], false,
-        "until chart sync serves devices"
+        v["scopes"][3]["grantable"].as_bool(),
+        Some(crate::device_auth::charts::offered()),
+        "Charts follows chart sync's one switch"
     );
     assert_eq!(v["has_api_key"], true);
     assert_eq!(v["password_fresh"], false);

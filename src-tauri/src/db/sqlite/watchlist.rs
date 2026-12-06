@@ -3,6 +3,7 @@
 
 use crate::error::Result;
 use rusqlite::{params, Connection, OptionalExtension};
+use serde::Serialize;
 use serde_json::{json, Value};
 
 /// Instruments in one list.
@@ -84,6 +85,60 @@ pub fn lists(conn: &Connection, user: &str) -> Result<Vec<Value>> {
     rows.iter()
         .map(|(id, name, pos)| serialize(conn, *id, name, *pos))
         .collect()
+}
+
+/// One list as a signed-in device reads it: its id and name, and its
+/// instruments in order. Fields in the web's key order, which is the
+/// order they are written in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeviceList {
+    pub id: i64,
+    pub name: String,
+    pub items: Vec<DeviceItem>,
+}
+
+/// An instrument of a list, as a device reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeviceItem {
+    pub symbol: String,
+    pub exchange: String,
+}
+
+/// Every list of a user as a signed-in device reads it (web
+/// `device_watchlists`): the lists in display order (`position`, then
+/// `id`), each with its instruments in their order (`position`, then `id`,
+/// so two at one position keep the order they were added in). One query,
+/// so a change made while it runs is all in or all out; bounded by the
+/// store's own limits even if more rows were ever written. A failed read
+/// is an error, never no lists: a device would show an empty account.
+pub fn device_lists(conn: &Connection, user: &str) -> Result<Vec<DeviceList>> {
+    let mut stmt = conn.prepare_cached(
+        "SELECT w.id, w.name, i.symbol, i.exchange FROM watchlists w
+         LEFT JOIN watchlist_items i ON i.watchlist_id = w.id
+         WHERE w.user_id = ?1 ORDER BY w.position, w.id, i.position, i.id",
+    )?;
+    let mut rows = stmt.query(params![user])?;
+    let mut lists: Vec<DeviceList> = Vec::new();
+    while let Some(row) = rows.next()? {
+        let id: i64 = row.get(0)?;
+        if lists.last().map(|l| l.id) != Some(id) {
+            if lists.len() as i64 >= MAX_LISTS_PER_USER {
+                break;
+            }
+            lists.push(DeviceList {
+                id,
+                name: row.get(1)?,
+                items: Vec::new(),
+            });
+        }
+        let item: (Option<String>, Option<String>) = (row.get(2)?, row.get(3)?);
+        if let (Some(list), (Some(symbol), Some(exchange))) = (lists.last_mut(), item) {
+            if list.items.len() < MAX_ITEMS_PER_LIST {
+                list.items.push(DeviceItem { symbol, exchange });
+            }
+        }
+    }
+    Ok(lists)
 }
 
 /// Create a list, optionally pre-filled. `None` when the name is taken or
@@ -310,6 +365,121 @@ mod tests {
             assert!(create(&c, "u", &format!("L{i}"), &[]).unwrap().is_some());
         }
         assert!(create(&c, "u", "one more", &[]).unwrap().is_none());
+    }
+
+    fn device_view(c: &Connection, user: &str) -> Vec<(String, Vec<String>)> {
+        device_lists(c, user)
+            .unwrap()
+            .into_iter()
+            .map(|l| {
+                let items = l
+                    .items
+                    .into_iter()
+                    .map(|i| format!("{}:{}", i.exchange, i.symbol))
+                    .collect();
+                (l.name, items)
+            })
+            .collect()
+    }
+
+    /// Web test/test_device_watchlists.py::test_a_device_with_charts_reads_its_lists_in_display_order,
+    /// ::test_another_accounts_lists_never_reach_the_device,
+    /// ::test_an_account_with_no_lists_gets_an_empty_list and
+    /// ::test_an_empty_list_is_listed_with_no_items.
+    #[test]
+    fn a_device_reads_its_own_lists_in_display_order() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        assert!(device_lists(&c, "u").unwrap().is_empty());
+        let banks = create(
+            &c,
+            "u",
+            "Banks",
+            &[
+                ("HDFCBANK".into(), "NSE".into()),
+                ("BANKNIFTY".into(), "NSE_INDEX".into()),
+            ],
+        )
+        .unwrap()
+        .unwrap();
+        let nifty = create(&c, "u", "Nifty 50", &[]).unwrap().unwrap();
+        create(&c, "other", "Theirs", &[("TCS".into(), "NSE".into())])
+            .unwrap()
+            .unwrap();
+        c.execute(
+            "UPDATE watchlists SET position = CASE id WHEN ?1 THEN 0 ELSE 1 END WHERE user_id = 'u'",
+            [nifty["id"].as_i64().unwrap()],
+        )
+        .unwrap();
+        assert_eq!(
+            device_view(&c, "u"),
+            vec![
+                ("Nifty 50".to_string(), vec![]),
+                (
+                    "Banks".to_string(),
+                    vec![
+                        "NSE:HDFCBANK".to_string(),
+                        "NSE_INDEX:BANKNIFTY".to_string()
+                    ]
+                ),
+            ]
+        );
+        assert_eq!(
+            device_lists(&c, "u").unwrap()[1].id,
+            banks["id"].as_i64().unwrap()
+        );
+        assert_eq!(device_view(&c, "other").len(), 1);
+    }
+
+    /// Web ::test_instruments_at_the_same_position_keep_the_order_they_were_added_in
+    /// and ::test_the_reply_stays_within_the_stores_limits.
+    #[test]
+    fn ties_keep_their_order_and_the_limits_hold_whatever_was_written() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        let l = create(&c, "u", "Main", &[]).unwrap().unwrap();
+        let id = l["id"].as_i64().unwrap();
+        for (n, symbol) in ["ZEEL", "ACC", "MRF"].iter().enumerate() {
+            c.execute(
+                "INSERT INTO watchlist_items (watchlist_id, symbol, exchange, position)
+                 VALUES (?1, ?2, 'NSE', ?3)",
+                params![id, symbol, if n == 2 { 0 } else { 1 }],
+            )
+            .unwrap();
+        }
+        assert_eq!(
+            device_view(&c, "u")[0].1,
+            vec!["NSE:MRF", "NSE:ZEEL", "NSE:ACC"]
+        );
+        // Rows past the store's limits, written by something else.
+        for i in 0..(MAX_ITEMS_PER_LIST + 5) {
+            c.execute(
+                "INSERT INTO watchlist_items (watchlist_id, symbol, exchange, position)
+                 VALUES (?1, ?2, 'NSE', 9)",
+                params![id, format!("S{}", i)],
+            )
+            .unwrap();
+        }
+        for i in 0..(MAX_LISTS_PER_USER + 3) {
+            c.execute(
+                "INSERT INTO watchlists (user_id, name, position) VALUES ('u', ?1, 5)",
+                [format!("L{}", i)],
+            )
+            .unwrap();
+        }
+        let read = device_lists(&c, "u").unwrap();
+        assert_eq!(read.len() as i64, MAX_LISTS_PER_USER);
+        assert_eq!(read[0].items.len(), MAX_ITEMS_PER_LIST);
+    }
+
+    /// Web ::test_the_store_raises_when_it_cannot_read_rather_than_answering_no_lists.
+    #[test]
+    fn a_read_that_fails_is_an_error_never_no_lists() {
+        let c = Connection::open_in_memory().unwrap();
+        migrate(&c).unwrap();
+        create(&c, "u", "Main", &[]).unwrap().unwrap();
+        c.execute_batch("DROP TABLE watchlist_items").unwrap();
+        assert!(device_lists(&c, "u").is_err());
     }
 
     /// A list created while another writer holds the database waits for

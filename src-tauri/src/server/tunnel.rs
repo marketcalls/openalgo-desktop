@@ -13,13 +13,15 @@
 //! - Only the public routes are reachable through it ([`reach`]): `/api/v1`
 //!   (its API key), the strategy and Chartink webhooks (the address is the
 //!   credential), Flow's webhooks (the token, and the secret its auth type
-//!   asks for), `/mcp` (its bearer token, behind the Remote MCP switch) and
+//!   asks for), `/mcp` (its bearer token, behind the Remote MCP switch),
 //!   device sign-in's discovery and machine endpoints (the device code or
-//!   refresh token). The app's pages, its sign-in and every session route
-//!   stay on this computer: `/device`, the approval page, is a fixed page
-//!   saying where to approve. A broker's sign-in redirect is sent on to
-//!   this computer's address, where the browser session that started it
-//!   is.
+//!   refresh token), and a device's reads of the chart setup and the
+//!   watchlists (GET only, its access token: through a tunnel they have no
+//!   session path). The app's pages, its sign-in and every session route
+//!   stay on this computer (chart sync's save and summary included):
+//!   `/device`, the approval page, is a fixed page saying where to
+//!   approve. A broker's sign-in redirect is sent on to this computer's
+//!   address, where the browser session that started it is.
 //!
 //! Every phase of a request through it is bounded ([`Limits`]): its
 //! headers, its body, the wait for the answer and the connection's whole
@@ -98,6 +100,14 @@ pub(crate) fn reach(method: &Method, path: &str) -> Reach {
         [".well-known", "openalgo-device"] if method == Method::GET => Reach::App,
         ["oauth", "device", "code" | "token" | "revoke"] if method == Method::POST => Reach::App,
         ["device"] if method == Method::GET => Reach::DeviceApproval,
+        // A device's reads (chart sync design 7.8): GET only, so the save
+        // (a PUT on the same path) and the summary stay on this computer.
+        ["chart-sync", "api", "state" | "instrument"] | ["chart-sync", "api", "modules", _]
+            if method == Method::GET =>
+        {
+            Reach::App
+        }
+        ["watchlist", "api", "device", "lists"] if method == Method::GET => Reach::App,
         _ => Reach::Refused,
     }
 }

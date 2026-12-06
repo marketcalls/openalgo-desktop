@@ -1,5 +1,5 @@
 //! Chart sync: the store /trading saves its chart setup to, and the read a
-//! signed-in browser (and, once device sign-in lands, a phone with Charts)
+//! signed-in browser or a signed-in device with Charts (`read:charts`)
 //! takes of it. A port of the web's `utils/chart_sync/`,
 //! `services/chart_sync_service.py`, `services/chart_sync_modules.py` and
 //! `database/chart_sync_db.py`, byte-compatible on the wire: same routes,
@@ -18,12 +18,16 @@
 //! * [`document`]: a save's body checked and scrubbed (`parse_save_request`).
 //! * [`credentials`]: every credential the desktop holds, read strictly.
 //! * [`store`]: the two tables and every statement on them.
-//! * [`service`]: the save, the summary and the state reply.
+//! * [`service`]: the save, the summary, the state reply, a module and a
+//!   device's instrument facts.
 //! * [`modules`]: the trader's indicator and OpenScript files listed by
 //!   content hash, and one served by its hash.
+//! * [`discovery`]: the one switch for devices, and the blocks device
+//!   sign-in's discovery document carries.
 
 pub(crate) mod canonical;
 pub(crate) mod credentials;
+pub(crate) mod discovery;
 pub(crate) mod document;
 pub(crate) mod modules;
 pub(crate) mod service;
@@ -103,6 +107,16 @@ impl Caches {
         self.module_checks.clear();
     }
 }
+
+/// The headers every read reply to a reader carries, 200 and 304 alike: the
+/// state reply, a device's instrument facts and its watchlists (web
+/// `chart_sync_service._HEADERS`, which `blueprints/watchlist.py` pins
+/// equal).
+pub(crate) const READ_HEADERS: [(&str, &str); 3] = [
+    ("Cache-Control", "private, no-cache"),
+    ("Vary", "Authorization, Cookie, Accept-Encoding"),
+    ("X-Content-Type-Options", "nosniff"),
+];
 
 /// A credential shorter than this is not looked for: it cannot be told from
 /// ordinary text, and an empty one would blank every string in the setup.

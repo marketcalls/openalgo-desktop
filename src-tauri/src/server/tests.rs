@@ -277,6 +277,8 @@ mod flow_rules_w6;
 mod alert_channels;
 // Chart sync's session routes (web blueprints/chart_sync.py).
 mod chart_sync;
+// Chart sync's and the watchlists' device reads (read:charts).
+mod chart_sync_devices;
 // Device sign-in: discovery and the machine endpoints (routes::devices).
 mod device_oauth;
 // Device sign-in: the approval page and Connected devices API.
@@ -878,6 +880,9 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /mcp/healthz",
             "GET /{broker}/callback",
             "POST /{broker}/callback",
+            // device token (read:charts): a signed-in device with Charts,
+            // through device sign-in's guard (device_auth::guard).
+            "GET /watchlist/api/device/lists",
             // The OpenScript runner page's channel: each call carries its
             // run's secret (handed to that page only, in its URL fragment).
             "GET /openscript/runner/host/{run}/spec",
@@ -886,6 +891,11 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "POST /openscript/runner/host/{run}/intents",
             "POST /openscript/runner/host/{run}/log",
             "POST /openscript/runner/host/{run}/ended",
+            // device token (read:charts), or the signed-in session for the
+            // two reads /trading takes too (Access::SessionOrDevice).
+            "GET /chart-sync/api/state",
+            "GET /chart-sync/api/modules/{sha256}",
+            "GET /chart-sync/api/instrument",
             // Secret-verified Chartink webhook (the URL id is the credential).
             "POST /chartink/webhook/{webhook_id}",
             // Secret-verified Flow webhook (the URL token is the credential,

@@ -69,10 +69,11 @@ fn change_charts_is_not_a_scope_here() {
 /// Web test/test_device_auth_catalogue.py::test_writes_off_drops_trading_from_grantable_and_refuses_it
 #[test]
 fn writes_off_drops_trading_from_grantable_and_refuses_it() {
-    assert_eq!(
-        names(&grantable_now(&writes_off())),
-        ["read:market", "read:account"]
-    );
+    let mut want = vec!["read:market", "read:account"];
+    if crate::device_auth::charts::offered() {
+        want.push("read:charts");
+    }
+    assert_eq!(names(&grantable_now(&writes_off())), want);
     assert_eq!(
         parse_requested(
             Some("read:market write:orders"),
@@ -91,6 +92,10 @@ fn charts_follow_the_one_switch() {
     let asked = parse_requested(Some("read:charts"), &[Scope::ReadMarket], &on());
     if crate::device_auth::charts::offered() {
         assert_eq!(asked, Ok(vec![Scope::ReadCharts]));
+        assert_eq!(
+            parse_requested(Some("read:charts read:market"), &[], &on()),
+            Ok(vec![Scope::ReadMarket, Scope::ReadCharts])
+        );
         assert!(grantable_now(&on()).contains(&Scope::ReadCharts));
     } else {
         assert!(asked.is_err());

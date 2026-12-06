@@ -205,6 +205,61 @@ fn device_sign_in_reaches_its_machine_endpoints_by_method() {
     }
 }
 
+/// Chart sync design 7.8: a device's reads of the chart setup and the
+/// watchlists are reachable by GET only; the save (a PUT on the same path),
+/// the summary and every other watchlist route stay on this computer.
+#[test]
+fn a_devices_chart_reads_are_reachable_by_get_only() {
+    for p in [
+        "/chart-sync/api/state",
+        "/chart-sync/api/state/",
+        "/chart-sync/api/modules/abc",
+        "/chart-sync/api/instrument",
+        "/watchlist/api/device/lists",
+    ] {
+        assert_eq!(reach(&Method::GET, p), Reach::App, "{}", p);
+        for m in [Method::POST, Method::PUT, Method::DELETE, Method::PATCH] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
+    }
+    for p in [
+        "/chart-sync/api/summary",
+        "/chart-sync/api/modules",
+        "/chart-sync/api/modules/a/b",
+        "/chart-sync/api/modules/../state",
+        "/chart-sync/api/other",
+        "/chart-sync/state",
+        "/watchlist/api/lists",
+        "/watchlist/api/lists/1/items",
+        "/watchlist/api/device",
+        "/watchlist/api/device/lists/1",
+        "/openscript/instrument",
+    ] {
+        for m in [Method::GET, Method::PUT, Method::POST] {
+            assert_eq!(reach(&m, p), Reach::Refused, "{} {}", m, p);
+        }
+    }
+}
+
+/// Chart sync design 7.2 and 7.8: through the tunnel a read has no session
+/// path, so without a Bearer header it is the guard's 401, never the
+/// setup; the save and the summary are not there at all.
+#[tokio::test]
+async fn through_the_tunnel_a_chart_read_takes_a_device_token_only() {
+    let t = ctx();
+    let a = send(&t.ctx, via_ngrok("GET", "/chart-sync/api/state", "")).await;
+    assert_eq!(a.status, 401, "{}", a.head);
+    assert_eq!(a.body["error"], "invalid_request", "{}", a.body);
+    for (method, path) in [
+        ("PUT", "/chart-sync/api/state"),
+        ("GET", "/chart-sync/api/summary"),
+    ] {
+        let a = send(&t.ctx, via_ngrok(method, path, "{}")).await;
+        assert_eq!(a.status, 404, "{} {}: {}", method, path, a.head);
+        assert_eq!(a.body["message"], NOT_THROUGH_THE_TUNNEL, "{}", path);
+    }
+}
+
 /// Design 12: the tunnel's `/device` is a fixed page with no script and
 /// nothing of the request in it, and the approval stays on this computer.
 #[tokio::test]

@@ -68,6 +68,8 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
                     | Bucket::ChartSyncSummary
                     | Bucket::ChartSyncState
                     | Bucket::ChartSyncModule
+                    | Bucket::ChartSyncInstrument
+                    | Bucket::DeviceWatchlists
                     | Bucket::Device(_)
             ))
 }
@@ -138,13 +140,18 @@ pub enum Bucket {
     AlertTest,
     /// Chart sync's routes (web `blueprints/chart_sync.py`): a save and a
     /// state read 60 per minute, the summary 30, a module 300. Counted per
-    /// browser session under a keyed digest (`middleware::keyed_limiter_key`), so
-    /// no other caller can spend the desktop window's (the web counts per
-    /// account).
+    /// browser session, or per device (its grant), under a keyed digest
+    /// (`middleware::keyed_limiter_key`), so no other caller can spend the
+    /// desktop window's (the web counts a browser per account).
     ChartSyncSave,
     ChartSyncSummary,
     ChartSyncState,
     ChartSyncModule,
+    /// A device's instrument facts, 120 per minute per device (its grant).
+    ChartSyncInstrument,
+    /// A device's read of the watchlists (web `blueprints/watchlist.py`),
+    /// chart sync's state read rate, 60 per minute per device.
+    DeviceWatchlists,
     /// Device sign-in's request windows (`device_auth::limits`).
     Device(crate::device_auth::limits::DeviceLimit),
 }
@@ -168,9 +175,12 @@ impl Bucket {
             Bucket::AgentStream => (30, Duration::from_secs(60)),
             Bucket::AgentTest => (12, Duration::from_secs(60)),
             Bucket::AlertTest => (5, Duration::from_secs(60)),
-            Bucket::ChartSyncSave | Bucket::ChartSyncState => (60, Duration::from_secs(60)),
+            Bucket::ChartSyncSave | Bucket::ChartSyncState | Bucket::DeviceWatchlists => {
+                (60, Duration::from_secs(60))
+            }
             Bucket::ChartSyncSummary => (30, Duration::from_secs(60)),
             Bucket::ChartSyncModule => (300, Duration::from_secs(60)),
+            Bucket::ChartSyncInstrument => (120, Duration::from_secs(60)),
             Bucket::Device(limit) => limit.limit(),
         }
     }

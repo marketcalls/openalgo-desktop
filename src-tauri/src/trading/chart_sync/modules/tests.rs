@@ -912,3 +912,119 @@ async fn an_empty_set_serves_and_searches_nothing() {
     assert_eq!((r.status, r.body), (200, leaky));
     assert_eq!(t.ctx.trading.chart_sync.module_checks.len(), 0);
 }
+
+// ------------------------------------------------------------------ devices
+
+/// Web test/test_chart_sync_read_routes.py::test_a_device_gets_openscript_and_no_custom_javascript_indicator
+/// and ::test_a_skip_for_another_reason_keeps_its_reason_on_a_device
+/// (`chart_sync_service.device_manifest`).
+#[tokio::test]
+async fn a_devices_listing_offers_no_indicator_and_keeps_every_other_skip() {
+    let t = ctx();
+    write(&indicators(&t), "vwap_bands.js", b"export default 1;\n");
+    write(
+        &indicators(&t),
+        "keyed.js",
+        format!("const k = '{}';\n", api_key()).as_bytes(),
+    );
+    let script = write(&scripts(&t), "rsi_div.oscript", b"// rsi\n");
+    let m = manifest(&t.ctx, &creds());
+
+    let (view, digest) = m.for_device();
+
+    assert_eq!(
+        view,
+        json!({
+            "indicators": [],
+            "openscript": [{"file": "rsi_div.oscript", "id": "openscript:rsi_div",
+                            "sha256": sha256_hex(&script), "bytes": script.len()}],
+            "skipped": [
+                {"file": "keyed.js", "reason": "contains_credential", "credential": "api_key"},
+                {"file": "vwap_bands.js", "reason": "not_on_devices"},
+            ],
+        })
+    );
+    assert_eq!(digest, sha256_hex(canonical(&view)));
+    assert_ne!(digest, m.digest);
+}
+
+/// Web ::test_editing_an_indicator_leaves_a_devices_etag_and_moves_the_sessions:
+/// a device's digest follows what a device reads.
+#[tokio::test]
+async fn editing_an_indicator_leaves_the_device_digest_and_a_script_moves_it() {
+    let t = ctx();
+    write(&indicators(&t), "vwap_bands.js", b"export default 1;\n");
+    write(&scripts(&t), "rsi_div.oscript", b"// rsi\n");
+    let before = manifest(&t.ctx, &none());
+
+    write(&indicators(&t), "vwap_bands.js", b"export default 2;\n");
+    let edited = manifest(&t.ctx, &none());
+    write(&scripts(&t), "rsi_div.oscript", b"// rsi, tuned\n");
+    let script_edited = manifest(&t.ctx, &none());
+
+    assert_eq!(before.for_device().1, edited.for_device().1);
+    assert_ne!(before.digest, edited.digest);
+    assert_ne!(edited.for_device().1, script_edited.for_device().1);
+}
+
+/// Web ::test_a_device_gets_openscript_and_no_custom_javascript_indicator
+/// (`_device_module`): an OpenScript source's bytes as plain text, an
+/// indicator's hash the 404 that says why, never its bytes.
+#[tokio::test]
+async fn a_device_gets_a_script_as_text_and_an_indicator_never() {
+    let t = ctx();
+    let js = write(&indicators(&t), "vwap_bands.js", b"export default 1;\n");
+    let script = write(&scripts(&t), "rsi_div.oscript", b"// rsi\n");
+
+    let r = device_module_reply(&t.ctx, &sha256_hex(&script), &none());
+    assert_eq!(r.status, 200);
+    assert_eq!(r.body, script);
+    assert_eq!(
+        header(&r, "Content-Type"),
+        Some("text/plain; charset=utf-8")
+    );
+    assert_eq!(
+        header(&r, "Cache-Control"),
+        Some("private, max-age=31536000, immutable")
+    );
+
+    let r = device_module_reply(&t.ctx, &sha256_hex(&js), &none());
+    assert_eq!(r.status, 404);
+    assert_eq!(
+        body_text(&r),
+        json!({"status": "error", "message": NOT_ON_DEVICES_MESSAGE, "reason": "not_on_devices"})
+    );
+    assert_eq!(header(&r, "Cache-Control"), Some("no-store"));
+    assert!(!String::from_utf8_lossy(&r.body).contains("export default"));
+    // The session still gets the indicator.
+    let r = module_reply(&t.ctx, &sha256_hex(&js), &none());
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        header(&r, "Content-Type"),
+        Some("text/javascript; charset=utf-8")
+    );
+}
+
+/// Web `_device_module`: a hash an OpenScript file has is served to a
+/// device as OpenScript even when an indicator has the very same bytes
+/// (it would otherwise lend its content type); a stale or malformed hash
+/// keeps the session's sentences.
+#[tokio::test]
+async fn bytes_an_indicator_shares_with_a_script_reach_a_device_as_text() {
+    let t = ctx();
+    let same = b"// same bytes\n";
+    write(&indicators(&t), "a.js", same);
+    write(&scripts(&t), "b.oscript", same);
+
+    let r = device_module_reply(&t.ctx, &sha256_hex(same), &none());
+    assert_eq!(r.status, 200);
+    assert_eq!(
+        header(&r, "Content-Type"),
+        Some("text/plain; charset=utf-8")
+    );
+
+    let stale = device_module_reply(&t.ctx, &"ab".repeat(32), &none());
+    assert_eq!(body_text(&stale)["message"], CHANGED_MESSAGE);
+    let malformed = device_module_reply(&t.ctx, "NOT-A-HASH", &none());
+    assert_eq!(body_text(&malformed)["message"], NOT_ON_OPENALGO_MESSAGE);
+}

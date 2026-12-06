@@ -1,39 +1,51 @@
 //! Chart sync routes (web `blueprints/chart_sync.py`): /trading saves its
-//! chart setup and reads it back.
+//! chart setup, and the browser or a signed-in device reads it back.
 //!
 //! `PUT /chart-sync/api/state` is the page's save and `GET
-//! /chart-sync/api/summary` its own bookkeeping; `GET /chart-sync/api/state`
-//! (the document and the module manifest, with an ETag) and `GET
-//! /chart-sync/api/modules/{sha256}` (one module's bytes by content hash)
-//! are the reads. All four take the signed-in session; the save also takes
-//! the global CSRF check, whose refusal here carries `reason: "csrf"`
-//! (`middleware::session_layer`), the one the page resends on. None reads
-//! the `Authorization` header: a header there is neither read nor refused.
+//! /chart-sync/api/summary` its own bookkeeping: both take the signed-in
+//! session alone, and the save the global CSRF check, whose refusal here
+//! carries `reason: "csrf"` (`middleware::session_layer`), the one the page
+//! resends on. Neither reads the `Authorization` header: a header there is
+//! neither read nor refused.
 //!
-//! Each route counts the call against its own window before the body is
-//! read ([`Caller`] runs before [`SetupBody`]), keyed by the browser
-//! session. Errors are answered in the API's shape, `{"status": "error",
-//! "message", "reason"}`, with a sentence a trader can read. A module 404
-//! is marked handled, so it never counts toward the monitor's 404 ban
-//! (design review M1): a reader asking for a stale hash is not a scanner.
+//! `GET /chart-sync/api/state` (the document and the module manifest, with
+//! an ETag) and `GET /chart-sync/api/modules/{sha256}` (one module's bytes
+//! by content hash) take the session or a device token with Charts
+//! (`Access::SessionOrDevice`: a Bearer header is decided by the token
+//! alone, the cookie beside it ignored). `GET /chart-sync/api/instrument`
+//! (an OpenScript study's instrument facts) takes a device token alone
+//! (`Access::DeviceOnly`); the session keeps `/openscript/instrument`. The
+//! guard of device sign-in answers every device refusal
+//! (`device_auth::guard`).
+//!
+//! Each route counts the call against its own window before anything else
+//! is read ([`Counted`] runs before [`SetupBody`]): a browser session's
+//! window, or a device's (its grant), under a keyed digest. Errors are
+//! answered in the API's shape, `{"status": "error", "message",
+//! "reason"}`, with a sentence a trader can read. A module 404 is marked
+//! handled, so it never counts toward the monitor's 404 ban (design review
+//! M1): a reader asking for a stale hash is not a scanner.
 
-use crate::server::envelope::{json_response, not_authenticated};
-use crate::server::middleware::{keyed_limiter_key, AuthedUser};
+use crate::device_auth::guard::Caller;
+use crate::server::envelope::json_response;
+use crate::server::middleware::keyed_limiter_key;
 use crate::server::ratelimit::{Admission, Bucket};
 use crate::server::routes::RouteSpec;
 use crate::services::monitor::HandledNotFound;
 use crate::state::AppState;
 use crate::trading::chart_sync::document::{self, SaveBody};
-use crate::trading::chart_sync::service::{self, ReadQuery, Reply};
+use crate::trading::chart_sync::service::{self, ReadQuery, Reader, Reply};
 use crate::trading::chart_sync::{
     ChartSyncError, CHECK_UNAVAILABLE_MESSAGE, LOCKED_MESSAGE, SERVER_MESSAGE, UNAVAILABLE_MESSAGE,
 };
+use crate::trading::names::instrument_query;
 use axum::body::{Body, Bytes};
 use axum::extract::{FromRequest, FromRequestParts, Path, RawQuery, Request, State};
 use axum::http::{header, request::Parts, HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::Response;
 use serde::Deserialize;
 use serde_json::json;
+use std::marker::PhantomData;
 use std::sync::Arc;
 
 type Ctx = State<Arc<AppState>>;
@@ -49,9 +61,25 @@ pub const METHOD_MESSAGE: &str = "This chart setup address does not take that ki
 pub fn table() -> Vec<RouteSpec> {
     vec![
         r!(PUT, "/chart-sync/api/state", User, save),
-        r!(GET, "/chart-sync/api/state", User, state),
+        r!(
+            GET,
+            "/chart-sync/api/state",
+            SessionOrDevice(ReadCharts),
+            state
+        ),
         r!(GET, "/chart-sync/api/summary", User, summary),
-        r!(GET, "/chart-sync/api/modules/{sha256}", User, module),
+        r!(
+            GET,
+            "/chart-sync/api/modules/{sha256}",
+            SessionOrDevice(ReadCharts),
+            module
+        ),
+        r!(
+            GET,
+            "/chart-sync/api/instrument",
+            DeviceOnly(ReadCharts),
+            instrument
+        ),
     ]
 }
 
@@ -81,7 +109,7 @@ pub fn method_not_allowed() -> Response {
     )
 }
 
-fn rate_limited() -> Response {
+pub(crate) fn rate_limited() -> Response {
     let mut r = error(
         StatusCode::TOO_MANY_REQUESTS,
         RATE_LIMITED_MESSAGE,
@@ -137,33 +165,65 @@ fn reply(r: Reply) -> Response {
     response
 }
 
-/// The signed-in caller, counted against the route's window first (per
-/// browser session, so another browser of the account cannot spend it).
-pub struct Caller<const BUCKET: u8>(AuthedUser);
+/// A route's request window: its bucket, and the 429 past it.
+pub(crate) trait Window {
+    const BUCKET: Bucket;
 
-const SAVE: u8 = 0;
-const SUMMARY: u8 = 1;
-const STATE: u8 = 2;
-const MODULE: u8 = 3;
+    fn over() -> Response {
+        rate_limited()
+    }
+}
 
-impl<const BUCKET: u8> FromRequestParts<Arc<AppState>> for Caller<BUCKET> {
+pub(crate) struct SaveWindow;
+pub(crate) struct SummaryWindow;
+pub(crate) struct StateWindow;
+pub(crate) struct ModuleWindow;
+pub(crate) struct InstrumentWindow;
+
+impl Window for SaveWindow {
+    const BUCKET: Bucket = Bucket::ChartSyncSave;
+}
+impl Window for SummaryWindow {
+    const BUCKET: Bucket = Bucket::ChartSyncSummary;
+}
+impl Window for StateWindow {
+    const BUCKET: Bucket = Bucket::ChartSyncState;
+}
+impl Window for ModuleWindow {
+    const BUCKET: Bucket = Bucket::ChartSyncModule;
+}
+impl Window for InstrumentWindow {
+    const BUCKET: Bucket = Bucket::ChartSyncInstrument;
+}
+
+/// The caller the route's guard admitted (the browser session, or a device
+/// on its token), counted against the route's window `W` before anything
+/// else is read: per browser session, so another browser of the account
+/// cannot spend it, or per device (its grant), never reading the session
+/// (web `_read_rate_key`). Both under a keyed digest.
+pub(crate) struct Counted<W: Window>(pub(crate) Caller, pub(crate) PhantomData<W>);
+
+impl<W: Window> FromRequestParts<Arc<AppState>> for Counted<W> {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, ctx: &Arc<AppState>) -> Result<Self, Response> {
-        let Some(user) = parts.extensions.get::<AuthedUser>().cloned() else {
-            return Err(not_authenticated());
+        let caller = Caller::from_request_parts(parts, ctx).await?;
+        let key = match &caller {
+            Caller::Session(user) => keyed_limiter_key("chart-sync", &user.session_id),
+            Caller::Device(device) => keyed_limiter_key("chart-sync-device", &device.grant_id),
         };
-        let bucket = match BUCKET {
-            SAVE => Bucket::ChartSyncSave,
-            SUMMARY => Bucket::ChartSyncSummary,
-            STATE => Bucket::ChartSyncState,
-            _ => Bucket::ChartSyncModule,
-        };
-        let key = keyed_limiter_key("chart-sync", &user.session_id);
-        match ctx.limiter.admit(bucket, key, ctx.limiter.now()) {
-            Admission::Allowed => Ok(Caller(user)),
-            Admission::Over(_) | Admission::OverflowOver(_) => Err(rate_limited()),
+        match ctx.limiter.admit(W::BUCKET, key, ctx.limiter.now()) {
+            Admission::Allowed => Ok(Counted(caller, PhantomData)),
+            Admission::Over(_) | Admission::OverflowOver(_) => Err(W::over()),
         }
+    }
+}
+
+/// Who reads: the session's account, or the device's (the token's).
+fn reader(caller: &Caller) -> Reader {
+    match caller.device() {
+        Some(device) => Reader::Device(device.username.clone()),
+        None => Reader::Session(caller.username().to_string()),
     }
 }
 
@@ -202,12 +262,12 @@ impl FromRequest<Arc<AppState>> for SetupBody {
 }
 
 /// PUT /chart-sync/api/state
-pub async fn save(
+pub(crate) async fn save(
     State(ctx): Ctx,
-    Caller(u): Caller<SAVE>,
+    Counted(caller, _): Counted<SaveWindow>,
     SetupBody(body): SetupBody,
 ) -> Response {
-    match service::save(&ctx, &u.username, body).await {
+    match service::save(&ctx, caller.username(), body).await {
         Ok(data) => success(data),
         Err(e) => refused(e, "Saving the chart setup"),
     }
@@ -220,8 +280,11 @@ fn success(data: serde_json::Value) -> Response {
 }
 
 /// GET /chart-sync/api/summary
-pub async fn summary(State(ctx): Ctx, Caller(u): Caller<SUMMARY>) -> Response {
-    match service::summary(&ctx, &u.username).await {
+pub(crate) async fn summary(
+    State(ctx): Ctx,
+    Counted(caller, _): Counted<SummaryWindow>,
+) -> Response {
+    match service::summary(&ctx, caller.username()).await {
         Ok(data) => success(data),
         Err(e) => refused(e, "Reading the chart setup summary"),
     }
@@ -242,9 +305,9 @@ fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<String> 
 }
 
 /// GET /chart-sync/api/state?v=&budget=
-pub async fn state(
+pub(crate) async fn state(
     State(ctx): Ctx,
-    Caller(u): Caller<STATE>,
+    Counted(caller, _): Counted<StateWindow>,
     RawQuery(raw): RawQuery,
     headers: HeaderMap,
 ) -> Response {
@@ -257,20 +320,47 @@ pub async fn state(
         if_none_match: header_text(&headers, header::IF_NONE_MATCH),
         accept_encoding: header_text(&headers, header::ACCEPT_ENCODING),
     };
-    match service::state(&ctx, &u.username, query).await {
+    match service::state(&ctx, reader(&caller), query).await {
         Ok(r) => reply(r),
         Err(e) => refused(e, "Reading the chart setup"),
     }
 }
 
 /// GET /chart-sync/api/modules/{sha256}
-pub async fn module(
+pub(crate) async fn module(
     State(ctx): Ctx,
-    Caller(_): Caller<MODULE>,
+    Counted(caller, _): Counted<ModuleWindow>,
     Path(sha256): Path<String>,
 ) -> Response {
-    match service::module(&ctx, &sha256).await {
+    match service::module(&ctx, reader(&caller), &sha256).await {
         Ok(r) => reply(r),
         Err(e) => refused(e, "Reading a chart module"),
+    }
+}
+
+/// The first value of `name` in a query, as Flask's `request.args.get`
+/// reads it; a query that does not decode names nothing.
+fn first_param(raw: Option<&str>, name: &str) -> Option<String> {
+    serde_urlencoded::from_str::<Vec<(String, String)>>(raw.unwrap_or(""))
+        .ok()?
+        .into_iter()
+        .find_map(|(k, v)| (k == name).then_some(v))
+}
+
+/// GET /chart-sync/api/instrument?symbol=&exchange= (a device only)
+pub(crate) async fn instrument(
+    State(ctx): Ctx,
+    _: Counted<InstrumentWindow>,
+    RawQuery(raw): RawQuery,
+) -> Response {
+    let symbol = first_param(raw.as_deref(), "symbol");
+    let exchange = first_param(raw.as_deref(), "exchange");
+    let (symbol, exchange) = match instrument_query(symbol.as_deref(), exchange.as_deref()) {
+        Ok(checked) => checked,
+        Err(why) => return error(StatusCode::BAD_REQUEST, why.message(), Some("malformed")),
+    };
+    match service::instrument(&ctx, symbol, exchange).await {
+        Ok(r) => reply(r),
+        Err(e) => refused(e, "Reading instrument facts for a device"),
     }
 }

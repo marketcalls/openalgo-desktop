@@ -71,6 +71,7 @@ router runs:
 | `POST /chartink/webhook/{webhook_id}` | The secret address | |
 | `POST /flow/webhook/{token}`, `POST /flow/webhook/{token}/{symbol}` | The token address plus the workflow's secret (in the body, or `?secret=` for URL auth) | 100 a minute per workflow; ten wrong secrets in 10 minutes lock that workflow's webhook for 15 minutes; `/flow/api/*` and the Flow pages are not reachable |
 | `/mcp`, `/mcp/healthz` | MCP bearer token | Not there at all unless Remote MCP is on |
+| `GET /chart-sync/api/state`, `GET /chart-sync/api/modules/{sha256}`, `GET /chart-sync/api/instrument`, `GET /watchlist/api/device/lists` | A device's access token with Charts (`read:charts`) | GET only: chart sync's save (a `PUT` on the same path) and its summary stay on this computer. A session cookie alone is refused through any tunnel (401 `invalid_request`), so only a device reads there; its window is its grant's. Residual: a stranger with the address can send invented tokens; each is refused without a database read and counted on the tunnel's failure budget, which a valid token never meets |
 | `/{broker}/callback` (catalogue brokers) | none here | Answered with a 307 to the same path and query on `http://127.0.0.1:<port>`, where the browser session that started the sign-in is; nothing is processed through the tunnel |
 
 Not reachable through it: the app's pages and static files, `/auth/*`

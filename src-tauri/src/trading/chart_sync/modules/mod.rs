@@ -28,6 +28,12 @@
 //!   searched again as they leave, hold no credential. Every miss is a JSON
 //!   404; none is ever counted toward the monitor's 404 ban (the route marks
 //!   them, design review M1).
+//! - **Devices** ([`Manifest::for_device`], [`device_module_reply`]): no
+//!   custom JavaScript indicator reaches a device in this release (web
+//!   OpenAlgo 2.0.3.7 with app 0.2.0: a phone would need a worker the app
+//!   does not ship). A device's listing names none, and asking for one by
+//!   its hash is a JSON 404 that says why, never its bytes. OpenScript
+//!   sources are served to devices as plain text.
 
 mod files;
 
@@ -55,6 +61,11 @@ const OPENSCRIPT_ID_PREFIX: &str = "openscript:";
 pub(crate) const CHANGED_MESSAGE: &str =
     "This indicator changed on OpenAlgo. Open the chart again to fetch it.";
 pub(crate) const NOT_ON_OPENALGO_MESSAGE: &str = "This indicator is not on OpenAlgo.";
+/// The reason a device's listing gives each custom JavaScript indicator.
+pub(crate) const NOT_ON_DEVICES: &str = "not_on_devices";
+/// The web's sentence names the web; this one names this app.
+pub(crate) const NOT_ON_DEVICES_MESSAGE: &str =
+    "Custom JavaScript indicators are not sent to devices yet. They run in OpenAlgo Desktop.";
 
 const MODULE_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 
@@ -156,6 +167,30 @@ impl Manifest {
             })
             .collect();
         json!({"indicators": indicators, "openscript": openscript, "skipped": skipped})
+    }
+
+    /// The manifest a device reads, and its digest (web `device_manifest`):
+    /// `indicators` empty, each listed indicator moved to `skipped` as
+    /// `not_on_devices` beside the listing's own skips (kept as they are),
+    /// sorted by file; OpenScript as listed. The digest is the SHA-256 of
+    /// this view's canonical text, so it moves whenever what a device reads
+    /// does, and editing an indicator file leaves a device's ETag alone.
+    pub(crate) fn for_device(&self) -> (Value, String) {
+        let full = self.to_json();
+        let mut skipped: Vec<Value> = full["skipped"].as_array().cloned().unwrap_or_default();
+        skipped.extend(
+            self.indicators
+                .iter()
+                .map(|e| json!({"file": e.file, "reason": NOT_ON_DEVICES})),
+        );
+        skipped.sort_by(|a, b| a["file"].as_str().cmp(&b["file"].as_str()));
+        let view = json!({
+            "indicators": [],
+            "openscript": full["openscript"].clone(),
+            "skipped": skipped,
+        });
+        let digest = sha256_hex(canonical(&view));
+        (view, digest)
     }
 }
 
@@ -377,21 +412,50 @@ fn is_sha256(value: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// A module's bytes and content type, or the sentence that says why not.
-fn serve(ctx: &AppState, sha256: &str, held: &Held) -> Result<(Vec<u8>, ModuleKind), &'static str> {
+/// Why a module's bytes were not served.
+enum Miss {
+    /// The JSON 404 with this sentence.
+    Said(&'static str),
+    /// A device asked for a custom JavaScript indicator.
+    NotOnDevices,
+}
+
+/// The listed module a reader asks for by hash. A device may have the
+/// OpenScript sources only: a hash an OpenScript file has is served as
+/// OpenScript even when an indicator has the same bytes, and an
+/// indicator's hash is refused by name, from the one listing that is
+/// served from, so an indicator written meanwhile is never sent either.
+fn find<'m>(
+    listing: &'m Manifest,
+    sha256: &str,
+    device: bool,
+) -> Result<Option<&'m ModuleEntry>, Miss> {
+    let named = |entries: &'m [ModuleEntry]| entries.iter().find(|e| e.sha256 == sha256);
+    if !device {
+        return Ok(named(&listing.indicators).or_else(|| named(&listing.openscript)));
+    }
+    match named(&listing.openscript) {
+        Some(entry) => Ok(Some(entry)),
+        None if named(&listing.indicators).is_some() => Err(Miss::NotOnDevices),
+        None => Ok(None),
+    }
+}
+
+/// A module's bytes and content type, or why not.
+fn serve(
+    ctx: &AppState,
+    sha256: &str,
+    held: &Held,
+    device: bool,
+) -> Result<(Vec<u8>, ModuleKind), Miss> {
     let search = Search::of(held);
     let (listing, withheld) = build(ctx, &search);
-    let entry = listing
-        .indicators
-        .iter()
-        .chain(&listing.openscript)
-        .find(|e| e.sha256 == sha256);
-    let Some(entry) = entry else {
-        return Err(if withheld.contains(sha256) {
+    let Some(entry) = find(&listing, sha256, device)? else {
+        return Err(Miss::Said(if withheld.contains(sha256) {
             NOT_ON_OPENALGO_MESSAGE
         } else {
             CHANGED_MESSAGE
-        });
+        }));
     };
     let path = resolved(&entry.kind.folder(ctx))
         .unwrap_or_default()
@@ -399,11 +463,11 @@ fn serve(ctx: &AppState, sha256: &str, held: &Held) -> Result<(Vec<u8>, ModuleKi
     let caches = &ctx.trading.chart_sync;
     let data = files::read_bytes(&path).filter(|d| d.len() as u64 <= MAX_FILE_BYTES);
     let Some(data) = data else {
-        return Err(CHANGED_MESSAGE);
+        return Err(Miss::Said(CHANGED_MESSAGE));
     };
     if sha256_hex(&data) != sha256 {
         files::forget_hash(caches, &path);
-        return Err(CHANGED_MESSAGE);
+        return Err(Miss::Said(CHANGED_MESSAGE));
     }
     // These are the bytes that leave, so they are searched here, whatever
     // the check cache answered for the listing.
@@ -415,13 +479,13 @@ fn serve(ctx: &AppState, sha256: &str, held: &Held) -> Result<(Vec<u8>, ModuleKi
             "The chart module {} holds one of the saved keys or tokens, so it was not sent.",
             entry.file
         );
-        return Err(NOT_ON_OPENALGO_MESSAGE);
+        return Err(Miss::Said(NOT_ON_OPENALGO_MESSAGE));
     }
     Ok((data, entry.kind))
 }
 
-/// A 404 in the module route's shape (the web's `json.dumps` text).
-fn error_reply(message: &str) -> Reply {
+/// A 404 of the module route with this body: JSON, never stored.
+fn not_found(body: String) -> Reply {
     Reply {
         status: 404,
         headers: vec![
@@ -429,8 +493,26 @@ fn error_reply(message: &str) -> Reply {
             ("Cache-Control", "no-store".into()),
             ("X-Content-Type-Options", "nosniff".into()),
         ],
-        body: format!("{{\"status\": \"error\", \"message\": {}}}", text(message)).into_bytes(),
+        body: body.into_bytes(),
     }
+}
+
+/// A 404 in the module route's shape (the web's `json.dumps` text).
+fn error_reply(message: &str) -> Reply {
+    not_found(format!(
+        "{{\"status\": \"error\", \"message\": {}}}",
+        text(message)
+    ))
+}
+
+/// A device asking for a custom JavaScript indicator: the 404 that says
+/// why (web `_not_on_devices`, through `jsonify`: sorted keys).
+fn not_on_devices() -> Reply {
+    not_found(canonical(&json!({
+        "status": "error",
+        "message": NOT_ON_DEVICES_MESSAGE,
+        "reason": NOT_ON_DEVICES,
+    })))
 }
 
 /// The reply to a request for a module by its content hash: 200 with its
@@ -440,11 +522,23 @@ fn error_reply(message: &str) -> Reply {
 /// leave) or "changed on OpenAlgo" (a hash the listing does not name, a
 /// file edited since).
 pub(crate) fn module_reply(ctx: &AppState, sha256: &str, held: &Held) -> Reply {
+    reply_for(ctx, sha256, held, false)
+}
+
+/// [`module_reply`] for a device: an OpenScript source's bytes as plain
+/// text, and for a custom JavaScript indicator's hash the 404
+/// `not_on_devices` (web `_device_module`).
+pub(crate) fn device_module_reply(ctx: &AppState, sha256: &str, held: &Held) -> Reply {
+    reply_for(ctx, sha256, held, true)
+}
+
+fn reply_for(ctx: &AppState, sha256: &str, held: &Held, device: bool) -> Reply {
     if !is_sha256(sha256) {
         return error_reply(NOT_ON_OPENALGO_MESSAGE);
     }
-    match serve(ctx, sha256, held) {
-        Err(message) => error_reply(message),
+    match serve(ctx, sha256, held, device) {
+        Err(Miss::Said(message)) => error_reply(message),
+        Err(Miss::NotOnDevices) => not_on_devices(),
         Ok((data, kind)) => Reply {
             status: 200,
             headers: vec![
