@@ -3,30 +3,57 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.0.11
 
-### Security
+OpenAlgo web's work of 27 November to 2 December, and six broker fixes from
+the days after. **Device sign-in:** the OpenAlgo mobile and TV apps can sign
+in to OpenAlgo Desktop with a short code instead of your API key. It is off
+until you turn it on in Admin, Device sign-in; the guide is
+docs/user/device-sign-in.md. **Chart sync:** the chart setup you keep on
+`/trading` (studies and their settings, chart settings, drawings and
+OpenScript studies) is saved in OpenAlgo, and a signed-in app with the Charts
+permission reads it and your watchlists. **Angel One users:** options whose
+strike has a decimal part change symbol at the next master contract download;
+sandbox rows and strategy legs move to the new symbol by themselves, other
+saved places do not (see Brokers). Also: IndMoney trades MCX, places GTT
+orders and streams again; Zerodha quotes carry the exchange's trade time,
+fills are kept, the GTT book shows what each leg did, and funds show Kite's
+live cash; Kotak shows the cash you can trade with and finds an order whose
+reply was lost; a Fyers master download with an empty segment keeps your
+symbols; TradeSmart charts load at every interval; a stop-loss order waiting
+for its trigger can be modified and cancelled; and security fixes in the
+libraries the app uses. If you run 1.0.10, OpenAlgo offers this update in the
+app; choose Update when no live strategy or active workflow is running. The
+update adds the device sign-in and chart sync tables by itself, after its
+usual backup.
 
-- react-router is updated to 8.5.3 and ws to 8.23.1 for three high-severity
-  advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, GHSA-37g9-w4hg-h9qr;
-  OpenAlgo web 4ea7139a3). The app never ran the affected code: the first
-  two are in server-side rendering, which the app's pages do not use, and ws
-  runs only under Node.js in the test tools, never in the app's window.
-- curve25519-dalek is updated to 5.1.0 and ed25519-dalek to 3.0.0 for
-  RUSTSEC-2026-0620, a wrong result in the AVX-512 arithmetic of
-  curve25519-dalek, which the Groww live feed's sign-in and WhatsApp alerts
-  use. The app was never built with that code switched on. pin-project-lite
-  moves to 0.2.19, since every earlier 0.2 release was withdrawn.
+### Device sign-in: the mobile and TV apps
 
-### Fixed
+- **The OpenAlgo mobile and TV apps sign in with a code**
+  (marketcalls/openalgo#2526 and #2527, OpenAlgo web 2d9f2fc1a and
+  975270160). The app shows a code; you approve it on the `/device` page while
+  signed in to OpenAlgo and tick what the device may do: market data, account,
+  trading (never ticked for you) and charts. The device never sees your API
+  key, which keeps working as before for every other client.
+- Turn it on in **Admin, Device sign-in**; it is off after the update. **Allow
+  devices to trade** decides whether Trading can be offered at all.
+- **Connected devices** (`/devices`, in the profile menu) lists every signed-in
+  device and signs one or all of them out at once. A password change signs
+  every device out; the daily broker logout and a new API key do not.
+- A phone or TV on your network reaches OpenAlgo with **Allow access from
+  other devices** on in Server Settings. Through the built-in ngrok tunnel a
+  device can sign in and use the API, but not the live feed.
+- Signed-in devices use `/api/v1` and the live feed with their own token, held
+  to the permissions you ticked, with the same requests and replies as
+  OpenAlgo web.
 
-- A failed reply from OpenAlgo no longer reads as a success on any page,
-  and a broker that signs in on its own card logs in only when OpenAlgo
-  says it did. The order, modify, basket, stop-loss, save-strategy and
-  add-model dialogs no longer show the previous values for a moment when
-  they open, order, trade and position rows keep their own state when the
-  list changes, and the WebSocket test pages no longer reconnect after you
-  leave them (OpenAlgo web d65432608).
+### Chart sync
+
+- **`/trading` saves its chart setup in OpenAlgo** (marketcalls/openalgo#2526,
+  OpenAlgo web 2d9f2fc1a): studies and their settings, chart settings,
+  drawings and OpenScript studies, so they come back on the next start.
+- A signed-in app with the Charts permission reads that setup and your
+  watchlists, read only (marketcalls/openalgo#2531, OpenAlgo web 66c9fb502).
 
 ### Brokers
 
@@ -63,39 +90,6 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   unconfirmed, is never sent again, and is settled from the order book by
   that tag. A square-off goes on with the other positions after such an
   order, as before.
-
-### Master contract
-
-- A master contract downloaded before the 08:00 IST cutoff is downloaded
-  again at 08:00 while that broker's session is live, or as soon as the
-  computer wakes after it, so a session signed in early in the morning no
-  longer trades the whole day on the list from before the cutoff (OpenAlgo
-  web b6217a0d8, marketcalls/openalgo#2533). A download already running is
-  waited out for about 15 minutes.
-- Signing in again to the same broker on the same day keeps the symbols
-  already loaded instead of reading the whole stored master contract
-  again.
-
-### Order Book
-
-- A stop-loss (SL or SL-M) order waiting for its trigger can be modified
-  and cancelled from the Order Book, counts in Cancel All (and, in analyzer
-  mode, in the Open card), has its own Trigger Pending filter, and a
-  status the page has no style for shows in its own words rather than as
-  open (OpenAlgo web 1573abdb0). The sandbox's Cancel All always
-  cancelled such orders on the desktop; OpenAlgo web's now does too.
-
-### Sandbox
-
-- The order book and order status report a stop-loss order waiting for its
-  trigger as `open`, as Zerodha's order book does, where they said
-  `trigger pending`; the order-update stream still says `trigger pending`
-  (OpenAlgo web 37a0b0cdc). The order book statistics count it in
-  `total_open_orders` and no longer carry `total_trigger_pending_orders`.
-  A strategy tested in analyzer mode now sees the status it sees live on
-  Zerodha; treat both `open` and `trigger pending` as working.
-
-### Brokers
 
 - **Zerodha quotes carry the exchange's trade time and open interest**
   (marketcalls/openalgo#2534, OpenAlgo web 33ef372bf). A Quote
@@ -146,8 +140,6 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   Order updates read IndMoney's documented status codes, a partial fill
   among them (filled quantity worked out from the lots filled).
 
-### Brokers
-
 - Kotak funds show the cash you can trade with as available cash: a deposit
   made today counts at once, and the figure drops when an order blocks margin
   and comes back when it is released, as the Kotak app's Available does.
@@ -186,6 +178,92 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   close joins the session's last bar. Today's daily candle is left out until
   TradeSmart's quote carries all its prices, instead of drawing a drop to
   zero (marketcalls/openalgo#2570, OpenAlgo web acc859d1e).
+
+### Master contract
+
+- A master contract downloaded before the 08:00 IST cutoff is downloaded
+  again at 08:00 while that broker's session is live, or as soon as the
+  computer wakes after it, so a session signed in early in the morning no
+  longer trades the whole day on the list from before the cutoff (OpenAlgo
+  web b6217a0d8, marketcalls/openalgo#2533). A download already running is
+  waited out for about 15 minutes.
+- Signing in again to the same broker on the same day keeps the symbols
+  already loaded instead of reading the whole stored master contract
+  again.
+
+### Order Book
+
+- A stop-loss (SL or SL-M) order waiting for its trigger can be modified
+  and cancelled from the Order Book, counts in Cancel All (and, in analyzer
+  mode, in the Open card), has its own Trigger Pending filter, and a
+  status the page has no style for shows in its own words rather than as
+  open (OpenAlgo web 1573abdb0). The sandbox's Cancel All always
+  cancelled such orders on the desktop; OpenAlgo web's now does too.
+
+### Sandbox
+
+- The order book and order status report a stop-loss order waiting for its
+  trigger as `open`, as Zerodha's order book does, where they said
+  `trigger pending`; the order-update stream still says `trigger pending`
+  (OpenAlgo web 37a0b0cdc). The order book statistics count it in
+  `total_open_orders` and no longer carry `total_trigger_pending_orders`.
+  A strategy tested in analyzer mode now sees the status it sees live on
+  Zerodha; treat both `open` and `trigger pending` as working.
+
+### Fixed
+
+- A failed reply from OpenAlgo no longer reads as a success on any page,
+  and a broker that signs in on its own card logs in only when OpenAlgo
+  says it did. The order, modify, basket, stop-loss, save-strategy and
+  add-model dialogs no longer show the previous values for a moment when
+  they open, order, trade and position rows keep their own state when the
+  list changes, and the WebSocket test pages no longer reconnect after you
+  leave them (OpenAlgo web d65432608).
+
+### Security
+
+- react-router is updated to 8.5.3 and ws to 8.23.1 for three high-severity
+  advisories (GHSA-2rq8-3rm6-2w8f, GHSA-qhgm-jj2j-75wj, GHSA-37g9-w4hg-h9qr;
+  OpenAlgo web 4ea7139a3). The app never ran the affected code: the first
+  two are in server-side rendering, which the app's pages do not use, and ws
+  runs only under Node.js in the test tools, never in the app's window.
+- curve25519-dalek is updated to 5.1.0 and ed25519-dalek to 3.0.0 for
+  RUSTSEC-2026-0620, a wrong result in the AVX-512 arithmetic of
+  curve25519-dalek, which the Groww live feed's sign-in and WhatsApp alerts
+  use. The app was never built with that code switched on. pin-project-lite
+  moves to 0.2.19, since every earlier 0.2 release was withdrawn.
+- Every request body OpenAlgo reads as JSON is read through one path, after
+  the size limit is checked, and the Groww live feed no longer signs in with
+  an empty nonce. This closes the 15 findings code scanning raised; nothing
+  changes in what the app accepts or answers.
+
+### Not checked with a live account
+
+These follow OpenAlgo web and pass tests with recorded broker replies, but
+were not checked with a live account before the release:
+
+- IndMoney MCX orders, GTT orders and the live feed (marketcalls/openalgo#2529).
+- Kotak finding an order whose reply was lost by the tag it was sent with
+  (marketcalls/openalgo#2552).
+- Kotak's and Zerodha's available cash, Zerodha's kept fills and GTT book, and
+  TradeSmart's charts (marketcalls/openalgo#2557, #2548, #2506, #2511, #2568,
+  #2570).
+- Device sign-in and chart sync with the released mobile and TV apps; they are
+  covered by automated tests that follow the apps' documented requests.
+
+### Known limitations
+
+- The live feed does not go through the built-in ngrok tunnel, so a device
+  there gets REST only; live prices on a device need your local network.
+- Logging out of OpenAlgo locks it, as before, so signed-in devices wait
+  ("OpenAlgo is locked") until you sign in on the computer again; nobody is
+  signed out. On OpenAlgo web devices keep working after a logout.
+- Through the tunnel every device shares one limit on waiting sign-in
+  requests, so a stranger who knows the tunnel address can keep new sign-ins
+  through it from starting. Devices on your network and devices already
+  signed in are not affected (docs/security/known-residuals.md).
+- OpenAlgo web's newer Agent work (marketcalls/openalgo#2567 and the changes
+  after it) comes in 1.0.12.
 
 ## 1.0.10
 
