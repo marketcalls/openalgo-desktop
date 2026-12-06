@@ -286,6 +286,8 @@ mod devices_api;
 // Device sign-in: Admin, Device sign-in.
 mod device_admin;
 mod device_api_gate;
+// Device sign-in on the live market data feed (8765).
+mod device_feed;
 
 // ------------------------------------------------------------------ fixtures
 

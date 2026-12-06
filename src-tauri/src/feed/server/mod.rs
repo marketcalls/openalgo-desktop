@@ -35,6 +35,7 @@ use tokio_util::sync::CancellationToken;
 
 mod budget;
 mod conn;
+mod device;
 mod session;
 
 pub use budget::FrameBudget;

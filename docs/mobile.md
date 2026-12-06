@@ -254,7 +254,7 @@ phone stays signed in and works again when the switch comes back on.
   | Close | When | What the app does |
   | --- | --- | --- |
   | `4401` | The access token expired or is not valid yet | Refreshes and reconnects |
-  | `4403` | The device was signed out, or device sign-in was turned off | Stops the feed; one refresh tells it which |
+  | `4403` | The device was signed out, device sign-in was turned off, or (Desktop) OpenAlgo Desktop was locked | Stops the feed; one refresh tells it which |
   | `1012` | The server is restarting the feed (a broker re-login) | Reconnects at once |
 
   When device sign-in is turned off, close every device socket with `4403`

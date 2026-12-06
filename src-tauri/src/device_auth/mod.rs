@@ -27,6 +27,8 @@
 //! - `audit`: the `device_auth_audit` table in `logs.db`;
 //! - `settings`: the admin's two switches;
 //! - `signing_key` and `tokens`: the Ed25519 key and the access tokens;
+//! - `socket`: device tokens on the live feed (the action table, the close
+//!   codes, the check of a socket's token and of its standing);
 //! - `service`: the flow (request, approval, poll, refresh, sign-out);
 //! - `store`: the tables (migration `103_device_auth`).
 //!
@@ -51,6 +53,7 @@ pub mod reply;
 pub mod service;
 pub mod settings;
 pub mod signing_key;
+pub mod socket;
 pub mod store;
 #[cfg(any(test, feature = "test-support"))]
 pub mod testing;

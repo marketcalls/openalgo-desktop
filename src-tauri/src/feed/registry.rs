@@ -238,7 +238,33 @@ impl Registry {
         let Some(mut client) = inner.clients.remove(&id) else {
             return;
         };
-        let mut held: Vec<_> = client.subs.drain().collect();
+        let held: Vec<_> = client.subs.drain().collect();
+        self.drop_held(inner, id, held);
+        client.outbox.finish();
+    }
+
+    /// Stop every subscription of client `id` reaching it, whatever the
+    /// source answers, and keep the client (a device whose Market data was
+    /// taken away; web `_purge_client_subscription_ownership`). A key no
+    /// one else holds is released at the source.
+    pub fn drop_subscriptions(&self, id: ClientId) {
+        let mut guard = self.inner.lock();
+        let inner = &mut *guard;
+        let Some(client) = inner.clients.get_mut(&id) else {
+            return;
+        };
+        client.unacked.clear();
+        let held: Vec<_> = client.subs.drain().collect();
+        self.drop_held(inner, id, held);
+    }
+
+    /// Release what client `id` held, in subscription order.
+    fn drop_held(
+        &self,
+        inner: &mut Inner,
+        id: ClientId,
+        mut held: Vec<((InstrumentKey, Mode), Held)>,
+    ) {
         held.sort_by_key(|(_, h)| h.seq);
         for ((key, mode), h) in held {
             self.drop_owner(inner, id, &key, mode, h.depth);
@@ -247,7 +273,16 @@ impl Registry {
             }
             Self::set_slot(inner, id, &key, mode, None);
         }
-        client.outbox.finish();
+    }
+
+    /// Whether client `id` holds any subscription, and whether it takes
+    /// order updates.
+    pub fn holdings(&self, id: ClientId) -> (bool, bool) {
+        self.inner
+            .lock()
+            .clients
+            .get(&id)
+            .map_or((false, false), |c| (!c.subs.is_empty(), c.orders))
     }
 
     /// Fan an update out to every holder, one frame per held mode not above
