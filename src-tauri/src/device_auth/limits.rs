@@ -31,7 +31,8 @@ pub enum DeviceLimit {
     /// The app's own sign-outs: a known refresh token's, once it is found
     /// (keyed by its digest); anything else per address.
     Revoke,
-    /// The session API, per signed-in user.
+    /// The session API, per signed-in user; the approval steps (lookup,
+    /// confirmation, approve and deny) per user on each source.
     Catalogue,
     LookupMinute,
     LookupHour,

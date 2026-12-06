@@ -340,8 +340,8 @@ async fn sign_out_all_ends_every_device_and_replaces_the_key_only_when_asked() {
 
 /// Web ::test_the_confirmation_limit_is_five_a_minute and
 /// ::test_two_sessions_of_one_user_share_the_lookup_limit: the limits are
-/// per user, shared by the trader's sessions; over one the page reads
-/// `busy`.
+/// per user, shared by the trader's sessions on one source; over one the
+/// page reads `busy`.
 #[tokio::test]
 async fn the_lookup_limit_is_per_user_across_sessions() {
     let h = H::new();
@@ -374,4 +374,54 @@ async fn the_lookup_limit_is_per_user_across_sessions() {
         v["message"],
         "Too many requests in a short time. Wait a minute and try again."
     );
+}
+
+/// Design 2.9 and guarantee G5: the approval steps' windows are the
+/// user's on each source, as the approval lock is. A second session of the
+/// trader on a network device that spends the lookup, confirmation and
+/// decision windows is told `busy` itself, and this computer's lookup,
+/// confirmation and approval still go through.
+#[tokio::test]
+async fn another_source_never_makes_this_computers_approvals_busy() {
+    let h = H::new();
+    on(&h);
+    let started = start(&h).await;
+    let (cookie, csrf) = h.session(true);
+    let post = |path: &str, body: Value| call("POST", path, body, &cookie, &csrf);
+    let elsewhere =
+        |path: &str, body: Value| in_app(from_device(&h, post(path, body), "192.168.1.40"));
+    let lookup = json!({"user_code": "ZZZZ-ZZZZ"});
+    for (path, body, spend) in [
+        ("/devices/api/request/lookup", &lookup, 10),
+        (
+            "/devices/api/confirm-password",
+            &json!({"password": "nope"}),
+            5,
+        ),
+        ("/devices/api/request/deny", &lookup, 10),
+    ] {
+        for _ in 0..spend {
+            let (s, v) = h.json(elsewhere(path, body.clone())).await;
+            assert_ne!(s, StatusCode::TOO_MANY_REQUESTS, "{}: {}", path, v);
+        }
+        let (s, v) = h.json(elsewhere(path, body.clone())).await;
+        assert_eq!(
+            (s, v["reason"].as_str()),
+            (StatusCode::TOO_MANY_REQUESTS, Some("busy")),
+            "{} from the other source",
+            path
+        );
+    }
+    let (s, v) = h.json(post("/devices/api/request/lookup", lookup)).await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "this computer's lookup: {}", v);
+    let (s, v) = h
+        .json(post(
+            "/devices/api/confirm-password",
+            json!({ "password": PASSWORD }),
+        ))
+        .await;
+    assert_eq!(s, StatusCode::OK, "this computer's confirmation: {}", v);
+    let approve = json!({"user_code": started["user_code"], "scopes": ["read:market"]});
+    let (s, v) = h.json(post("/devices/api/request/approve", approve)).await;
+    assert_eq!(s, StatusCode::OK, "this computer's approval: {}", v);
 }

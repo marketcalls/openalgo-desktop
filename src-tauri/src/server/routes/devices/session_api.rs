@@ -3,15 +3,20 @@
 //! user and every POST the session's CSRF token (`middleware::
 //! session_layer`). The limits are the web's, keyed by the signed-in user,
 //! so the trader's own sessions share one budget and nobody else's traffic
-//! can spend it; over one the page is told `busy`. The answers are built in
-//! `device_auth::service::pages`.
+//! can spend it; over one the page is told `busy`. The approval steps
+//! (lookup, confirmation, approve and deny) are keyed by the user on each
+//! source, as the approval lock is (design 2.9, G5): a second session on a
+//! network device never makes this computer's `busy`. The answers are
+//! built in `device_auth::service::pages`.
 
 use super::{off_runtime, send, within};
 use crate::device_auth::limits::DeviceLimit;
 use crate::device_auth::network::Peer;
 use crate::device_auth::service::freshness::password_is_fresh;
 use crate::device_auth::service::pages::{self, Approving, Confirming};
-use crate::server::middleware::{keyed_limiter_key, sign_in_refused, AuthedUser, Sess, Src, User};
+use crate::server::middleware::{
+    keyed_limiter_key, sign_in_refused, sign_in_source, AuthedUser, Sess, Src, User,
+};
 use crate::server::silent_json::SilentJson;
 use crate::server::source::Source;
 use crate::services::core::Reply;
@@ -28,6 +33,14 @@ type Ctx = State<Arc<AppState>>;
 fn user_within(ctx: &AppState, user: &AuthedUser, limits: &[DeviceLimit]) -> bool {
     let key = keyed_limiter_key("devices-user", &user.username);
     within(ctx, key, limits, true)
+}
+
+/// Whether `user` on `src` is within an approval step's `limits`
+/// (counted): this computer, the tunnel and each network address (an IPv6
+/// /64) have their own window, as they have their own approval lock.
+fn step_within(ctx: &AppState, user: &AuthedUser, src: Source, limits: &[DeviceLimit]) -> bool {
+    let scope = format!("{}/{:?}", user.username, sign_in_source(src));
+    within(ctx, keyed_limiter_key("devices-user", &scope), limits, true)
 }
 
 /// Build the reply on the blocking pool and send it.
@@ -68,7 +81,7 @@ pub async fn catalogue(State(ctx): Ctx, User(u): User, Sess(s): Sess, Src(src): 
 /// POST /devices/api/request/lookup, 10 a minute and 50 an hour.
 pub async fn lookup(State(ctx): Ctx, User(u): User, Src(src): Src, body: SilentJson) -> Response {
     let limits = [DeviceLimit::LookupMinute, DeviceLimit::LookupHour];
-    if !user_within(&ctx, &u, &limits) {
+    if !step_within(&ctx, &u, src, &limits) {
         return send(pages::refuse("busy"));
     }
     let peer = viewer(src);
@@ -91,7 +104,7 @@ pub async fn confirm_password(
     if let Some(refused) = sign_in_refused(&ctx, &headers, src) {
         return refused;
     }
-    if !user_within(&ctx, &u, &[DeviceLimit::Confirm]) {
+    if !step_within(&ctx, &u, src, &[DeviceLimit::Confirm]) {
         return send(pages::refuse("busy"));
     }
     let peer = viewer(src);
@@ -115,7 +128,7 @@ pub async fn approve(
     Src(src): Src,
     body: SilentJson,
 ) -> Response {
-    if !user_within(&ctx, &u, &[DeviceLimit::Decide]) {
+    if !step_within(&ctx, &u, src, &[DeviceLimit::Decide]) {
         return send(pages::refuse("busy"));
     }
     let fresh = s.as_ref().is_some_and(|s| password_is_fresh(s, ctx.now()));
@@ -134,7 +147,7 @@ pub async fn approve(
 
 /// POST /devices/api/request/deny, shared with approve.
 pub async fn deny(State(ctx): Ctx, User(u): User, Src(src): Src, body: SilentJson) -> Response {
-    if !user_within(&ctx, &u, &[DeviceLimit::Decide]) {
+    if !step_within(&ctx, &u, src, &[DeviceLimit::Decide]) {
         return send(pages::refuse("busy"));
     }
     let peer = viewer(src);
