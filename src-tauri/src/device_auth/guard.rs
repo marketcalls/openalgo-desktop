@@ -8,6 +8,14 @@
 //! here reads the session cookie, so the 03:00 boundary and a logout never
 //! touch a device. Tokens are read from the header only, never from a query
 //! string or a body field.
+//!
+//! `routes`: the guards of a route a device may also call, or only a
+//! device ([`Caller`], `Access::SessionOrDevice` and `Access::DeviceOnly`;
+//! design 7.2 and revision R2.3 to R2.5, the seam chart sync uses).
+
+mod routes;
+
+pub use routes::{device_only, session_or_device, Caller};
 
 use super::api_gate::scope_map::Required;
 use super::catalogue::grantable;
@@ -16,6 +24,8 @@ use super::service::NOT_READY_LOCKED;
 use super::tokens::{verify, TokenError};
 use super::{audit, readiness, settings, NotReady, Readiness, Scope};
 use crate::server::envelope::json_response;
+use crate::server::middleware::{count_failure, failures_exhausted};
+use crate::server::ratelimit::Bucket;
 use crate::services::monitor::{InvalidCredential, NotAnInvalidKey};
 use crate::state::AppState;
 use axum::http::{header, HeaderMap, HeaderValue, StatusCode};
@@ -23,6 +33,7 @@ use axum::response::Response;
 use serde_json::{json, Value};
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::net::IpAddr;
 
 const REALM: &str = "openalgo";
 
@@ -95,6 +106,16 @@ impl DeviceRefusal {
 
     fn unauthorized(error: &'static str, message: &'static str) -> Self {
         Self::new(StatusCode::UNAUTHORIZED, error, message)
+    }
+
+    /// A check that could not be made (a read that failed, a panicked
+    /// worker): a server error, never "signed out", never counted.
+    pub fn server_trouble() -> Self {
+        Self::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "server_error",
+            CHECK_FAILED,
+        )
     }
 
     fn insufficient(message: Cow<'static, str>, device_id: &str, audited: &'static str) -> Self {
@@ -195,11 +216,7 @@ fn token_refusal(e: TokenError) -> DeviceRefusal {
     match e {
         TokenError::Expired => DeviceRefusal::unauthorized("invalid_token", EXPIRED),
         TokenError::Locked => DeviceRefusal::unauthorized("invalid_token", NOT_READY_LOCKED),
-        TokenError::Unavailable => DeviceRefusal::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            CHECK_FAILED,
-        ),
+        TokenError::Unavailable => DeviceRefusal::server_trouble(),
         TokenError::Malformed | TokenError::BadSignature | TokenError::WrongToken => {
             DeviceRefusal {
                 junk: e.is_junk(),
@@ -228,9 +245,19 @@ pub fn authenticate(
     token: Option<&str>,
 ) -> Result<DeviceIdentity, DeviceRefusal> {
     ready(ctx)?;
-    let token = token
-        .filter(|t| is_b64token(t))
-        .ok_or_else(|| DeviceRefusal::unauthorized("invalid_request", NO_SIGN_IN))?;
+    let no_sign_in = DeviceRefusal::unauthorized("invalid_request", NO_SIGN_IN);
+    let token = match token {
+        None | Some("") => return Err(no_sign_in),
+        // A header that is not an RFC 6750 token at all counts as junk
+        // (design revision R2.5; the web leaves it uncounted).
+        Some(t) if !is_b64token(t) => {
+            return Err(DeviceRefusal {
+                junk: true,
+                ..no_sign_in
+            })
+        }
+        Some(t) => t,
+    };
     let claims = verify(ctx, token).map_err(token_refusal)?;
     let device_id = claims.did.as_str();
     let current = settings::current(ctx);
@@ -243,11 +270,7 @@ pub fn authenticate(
     check_scope(required, &granted, current.write_enabled, device_id)?;
     let grant = live_grant(ctx, device_id).map_err(|e| {
         tracing::error!("Could not read a device's sign-in: {}", e);
-        DeviceRefusal::new(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "server_error",
-            CHECK_FAILED,
-        )
+        DeviceRefusal::server_trouble()
     })?;
     let grant = grant
         .filter(|g| g.username == claims.sub && g.client_id == claims.client_id)
@@ -267,6 +290,14 @@ pub fn authenticate(
         jti: claims.jti,
         exp: claims.exp,
     })
+}
+
+/// Count a junk token on `caller`'s failure budget, as an invalid API key
+/// is counted (unless the budget is already spent).
+pub fn count_junk(ctx: &AppState, caller: IpAddr) {
+    if !failures_exhausted(ctx, caller, Bucket::ApiKeyFail) {
+        count_failure(ctx, caller, Bucket::ApiKeyFail);
+    }
 }
 
 /// Audit a genuine token's refusal as `api.refused` (web `record_refusal`;

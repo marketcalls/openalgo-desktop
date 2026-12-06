@@ -133,7 +133,7 @@ pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
             middleware::api_rate_limit,
         ));
     let app = Router::new()
-        .merge(routes::router())
+        .merge(routes::router(&ctx))
         .merge(api)
         .fallback(fallback)
         .method_not_allowed_fallback(method_not_allowed)

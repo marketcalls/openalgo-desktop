@@ -14,6 +14,15 @@ macro_rules! r {
             make: || r!(@route $m, $f),
         }
     };
+    // A route a device may call: `SessionOrDevice(ReadCharts)`.
+    ($m:ident, $path:expr, $acc:ident($scope:ident), $f:path) => {
+        $crate::server::routes::RouteSpec {
+            path: $path,
+            method: axum::http::Method::$m,
+            access: $crate::server::routes::Access::$acc($crate::device_auth::Scope::$scope),
+            make: || r!(@route $m, $f),
+        }
+    };
     (@route GET, $f:path) => { axum::routing::get($f) };
     (@route POST, $f:path) => { axum::routing::post($f) };
     (@route PUT, $f:path) => { axum::routing::put($f) };
@@ -79,6 +88,12 @@ pub enum Access {
     UserJson,
     /// Broker redirect target: public, verified by the server-issued state.
     BrokerCallback,
+    /// A device may call it too: with a Bearer header the token alone
+    /// decides; without one exactly `User`, refused through a tunnel
+    /// (`device_auth::guard::session_or_device`).
+    SessionOrDevice(crate::device_auth::Scope),
+    /// Only a device's token (`device_auth::guard::device_only`).
+    DeviceOnly(crate::device_auth::Scope),
 }
 
 pub struct RouteSpec {
@@ -932,7 +947,8 @@ fn strategy_portfolio() -> Vec<RouteSpec> {
 }
 
 /// Build the session router from the table, applying the guard per access.
-pub fn router() -> Router<Arc<AppState>> {
+pub fn router(ctx: &Arc<AppState>) -> Router<Arc<AppState>> {
+    use crate::device_auth::guard::{device_only, session_or_device};
     let mut by_path: Vec<(&'static str, MethodRouter<Arc<AppState>>)> = Vec::new();
     for spec in table() {
         let mr = (spec.make)();
@@ -940,6 +956,14 @@ pub fn router() -> Router<Arc<AppState>> {
             Access::Public | Access::BrokerCallback => mr,
             Access::User => mr.route_layer(middleware::from_fn(require_user)),
             Access::UserJson => mr.route_layer(middleware::from_fn(require_user_for_json)),
+            Access::SessionOrDevice(scope) => mr.route_layer(middleware::from_fn_with_state(
+                (ctx.clone(), scope),
+                session_or_device,
+            )),
+            Access::DeviceOnly(scope) => mr.route_layer(middleware::from_fn_with_state(
+                (ctx.clone(), scope),
+                device_only,
+            )),
         };
         match by_path.iter_mut().find(|(p, _)| *p == spec.path) {
             Some((_, existing)) => {

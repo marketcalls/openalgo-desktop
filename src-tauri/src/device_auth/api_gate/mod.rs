@@ -25,13 +25,12 @@ pub mod substitute;
 
 use self::scope_map::{normalize_rule, required_scope, Required};
 use self::substitute::DeviceBody;
-use super::guard::{self, DeviceIdentity, DeviceRefusal, CHECK_FAILED};
+use super::guard::{self, DeviceIdentity, DeviceRefusal};
 use super::network::Peer;
 use super::{audit, service, Scope};
 use crate::security::secret::Secret;
 use crate::server::envelope::error;
-use crate::server::middleware::{count_failure, failures_exhausted, source_of, API_CALL};
-use crate::server::ratelimit::Bucket;
+use crate::server::middleware::{source_of, API_CALL};
 use crate::server::source::ThroughBuiltInTunnel;
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::monitor::NotAnInvalidKey;
@@ -120,7 +119,7 @@ pub async fn gate(State(ctx): State<Arc<AppState>>, req: Request, next: Next) ->
     let admitted = match decided {
         Ok(Ok(a)) => a,
         Ok(Err(refusal)) => return refuse(&ctx, &parts, &refusal),
-        Err(_) => return guard::refusal_response(&server_trouble()),
+        Err(_) => return guard::refusal_response(&DeviceRefusal::server_trouble()),
     };
     let audit_of = write.then(|| WriteAudit {
         device_id: admitted.identity.grant_id.clone(),
@@ -130,7 +129,7 @@ pub async fn gate(State(ctx): State<Arc<AppState>>, req: Request, next: Next) ->
         started,
     });
     let Some(req) = with_key(parts, admitted) else {
-        return guard::refusal_response(&server_trouble());
+        return guard::refusal_response(&DeviceRefusal::server_trouble());
     };
     let mut resp = next.run(req).await;
     resp.extensions_mut().insert(NotAnInvalidKey);
@@ -138,18 +137,6 @@ pub async fn gate(State(ctx): State<Arc<AppState>>, req: Request, next: Next) ->
         entry.write(&ctx, resp.status());
     }
     resp
-}
-
-fn server_trouble() -> DeviceRefusal {
-    DeviceRefusal {
-        status: StatusCode::INTERNAL_SERVER_ERROR,
-        error: "server_error",
-        message: CHECK_FAILED.into(),
-        scope: None,
-        junk: false,
-        device_id: None,
-        audited: None,
-    }
 }
 
 /// The device path's checks, on the blocking pool: the guard, the body, the
@@ -191,7 +178,7 @@ fn decide(ctx: &AppState, call: DeviceCall) -> Result<Admitted, DeviceRefusal> {
         }
         Err(e) => {
             tracing::error!("Could not read the API key for a signed-in device: {}", e);
-            return Err(server_trouble());
+            return Err(DeviceRefusal::server_trouble());
         }
     };
     service::devices::touch(ctx, &identity.grant_id, &call.peer.address, "api");
@@ -208,10 +195,7 @@ fn decide(ctx: &AppState, call: DeviceCall) -> Result<Admitted, DeviceRefusal> {
 /// (`api_v1::authorize`).
 fn refuse(ctx: &AppState, parts: &Parts, refusal: &DeviceRefusal) -> Response {
     if refusal.junk {
-        let ip = source_of(&parts.extensions).ip();
-        if !failures_exhausted(ctx, ip, Bucket::ApiKeyFail) {
-            count_failure(ctx, ip, Bucket::ApiKeyFail);
-        }
+        guard::count_junk(ctx, source_of(&parts.extensions).ip());
         let _ = API_CALL.try_with(|c| {
             if c.deferred {
                 c.over.set(true)

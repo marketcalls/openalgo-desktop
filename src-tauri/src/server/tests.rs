@@ -850,7 +850,7 @@ async fn a_completed_sign_in_stamps_the_password_check() {
 async fn public_route_list_is_exactly_the_reviewed_one() {
     let public: Vec<String> = routes::table()
         .into_iter()
-        .filter(|s| matches!(s.access, Access::Public | Access::BrokerCallback))
+        .filter(|s| !matches!(s.access, Access::User | Access::UserJson))
         .map(|s| format!("{} {}", s.method, s.path))
         .collect();
     assert_eq!(
