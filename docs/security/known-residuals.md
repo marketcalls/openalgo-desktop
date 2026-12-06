@@ -129,7 +129,8 @@ share one identity. A low limit on that identity would let any stranger
 who finds the tunnel address use it up and block the trader's own tunnel
 callers, TradingView alerts included. So every surface that takes a random
 credential (API keys, MCP tokens, feed keys, strategy webhook tokens,
-Chartink webhook ids, Flow webhook tokens) works in this order:
+Chartink webhook ids, Flow webhook tokens, device sign-in's access and
+refresh tokens) works in this order:
 
 1. A resource guard on every request, this computer's included, 1000
    a second per caller (`Bucket::Guard`), far above legitimate use. Over
@@ -232,6 +233,30 @@ Residual: an IPv4 device on the network is counted per address. Rotating
 IPv4 addresses on a LAN takes DHCP or ARP abuse, which the network itself
 would show; each address it takes still has its own budgets, and the
 limiter's table bound and overflow still cap the total.
+
+### Device sign-in's start caps behind the tunnel
+
+Device sign-in keeps the web's caps on starting a sign-in
+(`/oauth/device/code`): three requests waiting for approval per address
+and 20 on the install (`device_auth::service::start`), and 10 a minute and
+30 an hour per address (`DeviceLimit::CodeMinute`, `CodeHour`). Every
+caller through the built-in tunnel is one address (`unknown`, the tunnel
+identity), so tunnel phones share one address's caps.
+
+Residual: a stranger who finds the tunnel address can keep three requests
+waiting (one every few minutes; a code lasts ten), or spend the hour's 30,
+and no phone can start a sign-in through the tunnel while it lasts: it is
+told "Too many sign-in requests are waiting" (429). No credential is
+involved and nobody is signed out: a phone already signed in refreshes,
+calls `/api/v1` and signs itself out on its own credential's windows, and
+a phone on the trader's network still starts its sign-in there. The
+tunnel's share is kept small on purpose: lifting the per-address cap for
+tunnel callers would let the same stranger fill the install's 20 and keep
+every phone, on the network too, from starting. The web keys these caps by
+the real client address behind trusted proxies, which the built-in tunnel
+does not give Desktop. The test
+`server::tests::device_oauth::the_tunnel_shares_the_per_address_cap_on_waiting_requests`
+pins this.
 
 ## The Agent's external data (MCP) arguments
 

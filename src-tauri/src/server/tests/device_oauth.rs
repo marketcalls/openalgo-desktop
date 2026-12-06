@@ -307,7 +307,9 @@ fn get_with_host(h: &H, path: &str) -> Request<Body> {
 
 /// Web ::test_not_ready_refuses_the_sign_out_too; design revision R6.3:
 /// while OpenAlgo is locked every machine endpoint answers 404
-/// `server_not_ready` and discovery says so; nobody is signed out.
+/// `server_not_ready` and discovery says so; nobody is signed out. The app
+/// keeps its refresh token on that 404 (docs/mobile.md section 3): the same
+/// revoke sent again once the trader signed in signs the device out.
 #[tokio::test]
 async fn while_locked_every_machine_endpoint_is_not_ready() {
     let h = H::new();
@@ -339,12 +341,26 @@ async fn while_locked_every_machine_endpoint_is_not_ready() {
         .json(get_with_host(&h, "/.well-known/openalgo-device"))
         .await;
     assert_eq!(v["reason"], "server_not_ready");
-    assert!(crate::device_auth::service::devices::live_grant(
-        h.ctx(),
-        tokens["device_id"].as_str().unwrap()
-    )
-    .unwrap()
-    .is_some());
+    let live = || {
+        crate::device_auth::service::devices::live_grant(
+            h.ctx(),
+            tokens["device_id"].as_str().unwrap(),
+        )
+        .unwrap()
+        .is_some()
+    };
+    assert!(live());
+    let login = multipart("/auth/login", &[("username", USER), ("password", PASSWORD)]);
+    let (s, v) = h.json(from_the_app_window(h.ctx(), login)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let again = machine(
+        &h,
+        "/oauth/device/revoke",
+        &[("token", rt), ("client_id", MOBILE)],
+    );
+    let (s, v) = h.json(again).await;
+    assert_eq!((s, v), (StatusCode::OK, json!({})));
+    assert!(!live(), "the revoke sent again signed the device out");
 }
 
 /// Web ::test_revoke_with_an_unknown_token_is_200: 200 `{}`, and the unknown
@@ -683,4 +699,35 @@ async fn strangers_cannot_keep_a_phone_from_signing_itself_out() {
             name
         );
     }
+}
+
+/// Pins a known residual (docs/security/known-residuals.md, "Device
+/// sign-in's start caps behind the tunnel"): every caller through the
+/// built-in tunnel is one address, so they share the web's per-address cap
+/// of three requests waiting for approval; the fourth through the tunnel
+/// is told to wait, while a device on the network still starts. The
+/// install-wide cap (20) is not handed to the tunnel on purpose.
+#[tokio::test]
+async fn the_tunnel_shares_the_per_address_cap_on_waiting_requests() {
+    use crate::device_auth::service::{MAX_PENDING_PER_ADDRESS, TOO_MANY_PENDING};
+    let h = H::new();
+    on(&h);
+    let through_tunnel = || {
+        let mut r = machine(&h, "/oauth/device/code", &[("client_id", MOBILE)]);
+        r.extensions_mut()
+            .insert(crate::server::source::ThroughBuiltInTunnel);
+        r
+    };
+    for n in 0..MAX_PENDING_PER_ADDRESS {
+        let (s, v) = h.json(through_tunnel()).await;
+        assert_eq!(s, StatusCode::OK, "tunnel request {}: {}", n, v);
+    }
+    let (s, v) = h.json(through_tunnel()).await;
+    assert_eq!(
+        (s, v["error_description"].as_str()),
+        (StatusCode::TOO_MANY_REQUESTS, Some(TOO_MANY_PENDING))
+    );
+    let r = machine(&h, "/oauth/device/code", &[("client_id", MOBILE)]);
+    let (s, v) = h.json(from_device(&h, r, "192.168.1.30")).await;
+    assert_eq!(s, StatusCode::OK, "a device on the network: {}", v);
 }

@@ -201,6 +201,16 @@ Success, for both:
 or not. Sign the whole device out, also when the token presented was one
 already rotated. Keep it working while device sign-in is turned off.
 
+Desktop: while OpenAlgo Desktop is locked (after it starts, until the trader
+signs in on its computer, and after every logout), revoke answers **404**
+`server_not_ready` and signs nothing out: checking the token needs a key
+that only the trader's sign-in opens. On that 404 the app keeps its refresh
+token, reads discovery again and sends the revoke again once discovery says
+ready. An app that drops its tokens on that answer leaves the device signed
+in until the trader signs it out on Connected devices. A revoke the server
+is too busy to take (429 `temporarily_unavailable`) is also sent again,
+after `Retry-After`.
+
 **While device sign-in is off or not ready**, `code` and `token` answer
 **404** with `{"error": "turned_off", ...}` or `{"error": "server_not_ready",
 ...}`. The app reads a 404 as "read discovery again", which says why; the
