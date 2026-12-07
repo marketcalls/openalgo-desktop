@@ -153,7 +153,7 @@ impl SymbolGeneration {
             // which contracts belong to an underlying. Rows without a
             // dated symbol (cash, indices) keep `name`.
             // An undated crypto contract (a perpetual, spot) keeps `name`
-            // (`BTC`): its symbol (`BTCUSDFUT`) names no underlying.
+            // (`BTC`), the master's own record of its coin.
             let undated_crypto = row.exchange == "CRYPTO" && row.expiry.is_empty();
             let identity = (!undated_crypto)
                 .then(|| super::underlying::row_underlying(row))
