@@ -23,7 +23,7 @@
 use super::names::is_indicator_name;
 use std::fs;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The largest module served. A chart indicator is kilobytes; the bound only
 /// stops a stray large file being read into memory on every chart load.
@@ -45,11 +45,17 @@ pub enum Fetch {
     TooLarge,
 }
 
-/// Seconds since the epoch of a file's modification time, 0 when unknown.
-pub fn mtime_of(meta: &fs::Metadata) -> i64 {
+/// A file's modification time as time since the epoch, `None` when the
+/// platform cannot tell it or it predates the epoch.
+fn modified_since_epoch(meta: &fs::Metadata) -> Option<Duration> {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+}
+
+/// Seconds since the epoch of a file's modification time, 0 when unknown.
+pub fn mtime_of(meta: &fs::Metadata) -> i64 {
+    modified_since_epoch(meta)
         .map(|d| d.as_secs() as i64)
         .unwrap_or(0)
 }
@@ -60,9 +66,7 @@ pub fn mtime_of(meta: &fs::Metadata) -> i64 {
 /// its old URL. Microseconds stay below JavaScript's largest safe integer
 /// (2^53 of them is about the year 2255), so the chart reads it exactly.
 fn version_of(meta: &fs::Metadata) -> i64 {
-    meta.modified()
-        .ok()
-        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+    modified_since_epoch(meta)
         .and_then(|d| i64::try_from(d.as_micros()).ok())
         .unwrap_or(0)
 }
