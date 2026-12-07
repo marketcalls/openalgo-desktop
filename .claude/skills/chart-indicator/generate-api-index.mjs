@@ -55,21 +55,28 @@ const API_MD = join(SKILL, 'reference', 'api.md')
 const BEGIN = '<!-- BEGIN GENERATED EXPORT INDEX -->'
 const END = '<!-- END GENERATED EXPORT INDEX -->'
 
+/** The openalgo-charts version `package.json` pins, as validate.mjs reads it. */
+function pinnedVersion() {
+  try {
+    const pkg = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8'))
+    const spec = pkg.dependencies?.['openalgo-charts'] ?? pkg.devDependencies?.['openalgo-charts']
+    return typeof spec === 'string' ? spec.replace(/^[\^~]/, '') : null
+  } catch {
+    return null
+  }
+}
+
 /**
  * Where to find the library. Same order as validate.mjs: the dev copy if a
- * React developer has it, else the validator's own cache. This script is a
- * maintenance tool rather than the author-facing gate, so it does not fetch.
+ * React developer has it, else the validator's own cache for the pinned
+ * version. This script is a maintenance tool rather than the author-facing
+ * gate, so it does not fetch.
  */
 function chartsRoot() {
-  // The validator caches under .cache/v<version>/, keyed by the pin in
-  // package.json; the unversioned path is kept for an older cache.
-  let pinned = null
-  try {
-    pinned = JSON.parse(readFileSync(join(REPO, 'package.json'), 'utf8')).dependencies?.['openalgo-charts']
-  } catch {}
+  // The unversioned cache path is kept for an older cache.
   const candidates = [
     devPackage(REPO, 'openalgo-charts'),
-    join(SKILL, '.cache', `v${pinned ?? 'latest'}`, 'node_modules', 'openalgo-charts'),
+    join(SKILL, '.cache', `v${pinnedVersion() ?? 'latest'}`, 'node_modules', 'openalgo-charts'),
     join(SKILL, '.cache', 'node_modules', 'openalgo-charts'),
   ]
   for (const root of candidates) {
