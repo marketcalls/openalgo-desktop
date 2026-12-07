@@ -121,11 +121,10 @@ pub(crate) fn is_json(req: &Request) -> bool {
         .unwrap_or(false)
 }
 
-/// Read the body as a JSON object with the web's error behaviour.
-pub async fn read_json_object<S: Send + Sync>(
-    req: Request,
-    state: &S,
-) -> Result<Map<String, Value>, EarlyReply> {
+/// Read the body as JSON of any shape with the web's error behaviour (the
+/// web's `request.json`): a non-JSON content type, a malformed body and one
+/// too large are refused here, whatever the endpoint.
+pub async fn read_json_value<S: Send + Sync>(req: Request, state: &S) -> Result<Value, EarlyReply> {
     if !is_json(&req) {
         return Err(Box::new(unexpected()));
     }
@@ -138,7 +137,15 @@ pub async fn read_json_object<S: Send + Sync>(
     })?;
     let v: Value = serde_json::from_slice(&bytes)
         .map_err(|_| json_response(StatusCode::BAD_REQUEST, json!({"message": BAD_REQUEST_MSG})))?;
-    match v {
+    Ok(v)
+}
+
+/// Read the body as a JSON object with the web's error behaviour.
+pub async fn read_json_object<S: Send + Sync>(
+    req: Request,
+    state: &S,
+) -> Result<Map<String, Value>, EarlyReply> {
+    match read_json_value(req, state).await? {
         Value::Object(m) => Ok(m),
         _ => Err(Box::new(json_response(
             StatusCode::INTERNAL_SERVER_ERROR,
