@@ -242,6 +242,10 @@ class WindowsArm64Compiler(unittest.TestCase):
         build = ci[ci.index("\n  tauri-build:\n") : ci.index("\n  install-smoke:\n")]
         self.assertIn(f"if: matrix.target == 'aarch64-pc-windows-msvc'\n        {self.USES}", build)
         self.assertLess(build.index(self.USES), build.index("tauri-apps/tauri-action@"))
+        release = text(".github/workflows/release.yml")
+        rebuild = release[release.index("\n  build:\n") : release.index("\n  checksums:\n")]
+        self.assertIn(f"if: matrix.target == 'aarch64-pc-windows-msvc'\n        {self.USES}", rebuild)
+        self.assertLess(rebuild.index(self.USES), rebuild.index("tauri-apps/tauri-action@"))
 
     def test_no_workflow_sets_the_c_compiler(self):
         for name in sorted(os.listdir(WORKFLOWS)):

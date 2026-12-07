@@ -109,6 +109,7 @@ class Platform:
 # (`bundles` of its matrix) makes it.
 PLATFORMS = (
     Platform("windows-x86_64", (Shipped("nsis", "_x64-setup.exe", True),)),
+    Platform("windows-aarch64", (Shipped("nsis", "_arm64-setup.exe", True),)),
     Platform(
         "macos-aarch64",
         (Shipped("dmg", "_aarch64.dmg", False), Shipped("macos", ".app.tar.gz", True, "_aarch64.app.tar.gz")),

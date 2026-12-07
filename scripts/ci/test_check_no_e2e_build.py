@@ -119,6 +119,16 @@ class Modes(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertEqual(self.recorded(), check.code_digest(pe(b"\x90" * 64)))
 
+    def test_the_hook_finds_the_windows_arm64_binary_by_its_triple(self):
+        arm = os.path.join(self.root, "src-tauri", "target", "aarch64-pc-windows-msvc", "release")
+        os.makedirs(arm)
+        with open(os.path.join(arm, "openalgo-desktop.exe"), "wb") as f:
+            f.write(pe(b"\x91" * 64))
+        code, out = self.hook(TAURI_ENV_TARGET_TRIPLE="aarch64-pc-windows-msvc")
+        self.assertEqual(code, 0, out)
+        self.assertIn(os.path.join("aarch64-pc-windows-msvc", "release", "openalgo-desktop.exe"), out)
+        self.assertEqual(self.recorded(), check.code_digest(pe(b"\x91" * 64)))
+
     def test_the_hook_refuses_the_test_build_and_records_nothing(self):
         for marker in check.MARKERS:
             self.write(pe(b"\x90" * 64 + marker))

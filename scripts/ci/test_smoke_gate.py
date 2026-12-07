@@ -341,6 +341,36 @@ class Gate(unittest.TestCase):
         self.assertIn("  push:\n    branches: [master]\n", test_build)
         self.assertIn("  workflow_dispatch:\n", test_build)
 
+    def test_every_platform_a_release_ships_is_smoked_but_the_intel_mac(self):
+        # A release ships release_bundles.PLATFORMS and the gate waits for
+        # EXPECTED_JOBS; neither may name a platform the other lacks. The
+        # Windows jobs come from install-smoke.yml's matrix, each entry
+        # naming the build it installs (arch).
+        import release_bundles
+
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "..", "..", ".github", "workflows", "install-smoke.yml"), encoding="utf-8") as f:
+            smoke = f.read()
+        windows = smoke[smoke.index("\n  windows:\n") : smoke.index("\n  macos:\n")]
+        entries = re.findall(r"\n +- os: (\S+)\n +arch: (\S+)", windows)
+        self.assertEqual(len(entries), windows.count("- os: "))
+        shipped = {p.name for p in release_bundles.PLATFORMS}
+        self.assertEqual(
+            {f"install-smoke / windows ({runner})" for runner, _arch in entries},
+            {job for job in smoke_gate.EXPECTED_JOBS if job.startswith("install-smoke / windows (")},
+        )
+        self.assertEqual({f"windows-{arch}" for _runner, arch in entries}, {n for n in shipped if n.startswith("windows-")})
+        for name in sorted(shipped):
+            system, arch = name.split("-", 1)
+            if system == "windows":
+                continue  # above
+            if name == "macos-x86_64":
+                # The one exception: no Intel Mac runner, so only the oldest
+                # macOS its app declares is read (release-workflow.md).
+                self.assertNotIn("install-smoke / macos (x86_64)", smoke_gate.EXPECTED_JOBS)
+                continue
+            self.assertIn(f"install-smoke / {system} ({arch})", smoke_gate.EXPECTED_JOBS, name)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

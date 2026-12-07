@@ -164,6 +164,37 @@ class ReleaseBuild(unittest.TestCase):
         self.assertIn('"src-tauri/target/${TARGET}/release/openalgo-desktop${EXE}"', backstop)
         self.assertNotIn("\n        if:", backstop)
 
+    GUARD = "This tag ships this platform"
+
+    def guard(self, name: str) -> tuple[int, str]:
+        """Run the guard step for matrix entry `name` against this
+        checkout's release_bundles.py, as the tagged commit's."""
+        step = step_named(self.steps, self.GUARD)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.symlink(sys.executable, os.path.join(tmp, "python"))
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}", NAME=name, TAG="v1.2.3", PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run(["bash", "-c", script(step)], env=env, cwd=ROOT, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_platform_the_tagged_commit_does_not_ship_stops_before_compiling(self):
+        # The rebuild's matrix is master's; the build is of the tagged
+        # commit, which may predate a platform (Windows ARM64 before 1.0.12).
+        step = step_named(self.steps, self.GUARD)
+        at = self.steps.index(step)
+        self.assertLess(index(self.steps, lambda s: "actions/setup-python@" in s), at)
+        self.assertLess(at, self.action)
+        self.assertNotIn("\n        if:", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn("shell: bash", step)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import release_bundles
+
+        for platform in release_bundles.PLATFORMS:
+            self.assertEqual(self.guard(platform.name), (0, f"v1.2.3 ships {platform.name}.\n"))
+        code, log = self.guard("windows-riscv64")
+        self.assertEqual(code, 1, log)
+        self.assertIn("::error title=Release::v1.2.3 predates the windows-riscv64 build", log)
+
 
 class CiBuildsWhatShips(unittest.TestCase):
     """CI's tauri-build makes the files a release ships, so it builds them as
@@ -347,6 +378,27 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
                 if "secrets.TAURI_SIGNING" in step:
                     found.add((job, re.match(r"(?:name: |uses: )(.+)", step).group(1)))
         self.assertEqual(found, allowed)
+
+
+class SigningNotes(unittest.TestCase):
+    """The release notes say, per platform, what code signing the installer
+    carries. Both lists that name the platforms (the record for CI's
+    installers and the notes' rows) name every platform a release ships."""
+
+    def test_both_lists_name_every_shipped_platform(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import release_bundles
+
+        text = read(RELEASE)
+        shipped = sorted(p.name for p in release_bundles.PLATFORMS)
+        record = script(step_named(job_steps(text, "ci-bundles"), "Record that CI's installers carry no code signature"))
+        recorded = " ".join(re.findall(r"for name in ([^;]+); do", record)).split()
+        self.assertEqual(sorted(recorded), shipped)
+        notes = script(step_named(job_steps(text, "checksums"), "State the code signing of each installer in the release notes"))
+        rows = re.findall(r'"([a-z0-9_-]+)\|[^"]+"', notes)
+        self.assertEqual(sorted(rows), shipped)
+        # A signed Windows installer, of either processor, needs no warning.
+        self.assertIn("windows-*:signed | ", notes)
 
 
 class CreateRelease(unittest.TestCase):

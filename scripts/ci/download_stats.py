@@ -56,10 +56,10 @@ PLATFORMS = (("windows", "Windows"), ("macos", "macOS"), ("linux", "Linux"))
 
 # How a counted file's name ends (lower case), its platform and who downloads
 # it. Names as the release workflow publishes them (release.yml,
-# updater_manifest.py): OpenAlgo.Desktop_<v>_x64-setup.exe, _aarch64.dmg,
-# _x64.dmg, _aarch64.app.tar.gz, _x64.app.tar.gz, _amd64.AppImage,
-# _aarch64.AppImage, _amd64.deb, _arm64.deb. A .sig ends in .sig and so
-# matches none of them.
+# updater_manifest.py): OpenAlgo.Desktop_<v>_x64-setup.exe,
+# _arm64-setup.exe, _aarch64.dmg, _x64.dmg, _aarch64.app.tar.gz,
+# _x64.app.tar.gz, _amd64.AppImage, _aarch64.AppImage, _amd64.deb,
+# _arm64.deb. A .sig ends in .sig and so matches none of them.
 COUNTED: tuple[tuple[str, str, str], ...] = (
     # The NSIS setup is both the installer and the in-app update download.
     ("-setup.exe", "windows", INSTALL_OR_UPDATE),

@@ -18,6 +18,8 @@ name: Release
 # run's install smoke and native E2E did with each, on fresh runners:
 #   Windows setup .exe      installed, started, account created and signed
 #                           in (Windows Server 2022 and 2025)
+#   Windows ARM64 setup     the same on Windows 11 on ARM64; checked to be an
+#                           ARM64 executable
 #   Linux .deb              the same (x64 and arm64); the x64 one also driven
 #                           through its window (native E2E)
 #   Linux AppImage          started only, no sign-in (x64 and arm64)
@@ -41,8 +43,9 @@ name: Release
 # databases, as security.yml gates), the CI workflow's `ci-ok` check must have
 # succeeded on that exact commit, the newest CI run of a push of that commit
 # to master that was not cancelled must have passed its installed-app jobs
-# (install, start and first sign-in on Linux, Windows Server 2022 and 2025
-# and macOS; the native end-to-end run) on that commit's own bundles, the
+# (install, start and first sign-in on Linux, Windows Server 2022 and 2025,
+# Windows 11 ARM64 and macOS; the native end-to-end run) on that commit's
+# own bundles, the
 # newest native order journey run of that commit on master
 # (native-e2e-test-build.yml: a sandbox order through the app's window on
 # Linux and Windows, not part of ci-ok) must have passed, and
@@ -61,6 +64,8 @@ name: Release
 # Installers per platform (the rebuild's matrix `bundles` below; CI builds
 # every bundle type, and scripts/ci/release_bundles.py picks these):
 #   Windows x64            NSIS setup .exe (per-user install)
+#   Windows ARM64          NSIS setup .exe (per-user; Windows 11 on ARM, such
+#                          as Snapdragon and other Copilot+ PCs)
 #   macOS Apple Silicon    .dmg
 #   macOS Intel            .dmg
 #   Linux x64              AppImage and .deb
@@ -366,7 +371,7 @@ jobs:
               -f tag_name="$TAG" \
               -f name="OpenAlgo Desktop ${TAG}" \
               -f body="$(printf '%s\n\n%s\n%s\n%s\n' \
-                'Installers for Windows, macOS (Apple Silicon and Intel), Linux x64 and Linux arm64. SHA256SUMS.txt lists the checksum of every file. Installed copies of OpenAlgo Desktop offer this version as an in-app update once the release is published (latest.json).' \
+                'Installers for Windows (x64 and ARM64), macOS (Apple Silicon and Intel), Linux x64 and Linux arm64. SHA256SUMS.txt lists the checksum of every file. Installed copies of OpenAlgo Desktop offer this version as an in-app update once the release is published (latest.json).' \
                 '<!-- signing:start -->' \
                 'Code signing: not checked yet. This note is replaced once every installer is attached and its signature known.' \
                 '<!-- signing:end -->')" \
@@ -466,7 +471,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p signing
-          for name in windows-x86_64 macos-aarch64 macos-x86_64; do
+          for name in windows-x86_64 windows-aarch64 macos-aarch64 macos-x86_64; do
             echo "not code-signed (built by CI, which has no code-signing certificate)" > "signing/${name}.txt"
           done
           for name in linux-x86_64 linux-aarch64; do
@@ -561,6 +566,13 @@ jobs:
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+            bundles: nsis
+          - name: windows-aarch64
+            # Windows 11 on ARM64, on a native ARM64 runner as in CI. A tag
+            # whose commit predates this build stops at "This tag ships
+            # this platform" below.
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
             bundles: nsis
           - name: macos-aarch64
             os: macos-latest
@@ -685,6 +697,28 @@ jobs:
         # The check before bundling (below) runs as `python` on every system.
         with:
           python-version: "3.12"
+
+      - name: This tag ships this platform
+        # A rebuild runs master's copy of this workflow, so this matrix is
+        # master's, while the build is of the tagged commit. A platform that
+        # commit's release_bundles.py does not list (Windows ARM64 before
+        # 1.0.12) was never built or tested for the tag: its build stops
+        # here, before compiling, and the release with it.
+        shell: bash
+        env:
+          NAME: ${{ matrix.name }}
+          TAG: ${{ needs.verify.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if ! python -c 'import os, sys; sys.path.insert(0, "scripts/ci"); import release_bundles as r; sys.exit(0 if os.environ["NAME"] in {p.name for p in r.PLATFORMS} else 1)'; then
+            echo "::error title=Release::${TAG} predates the ${NAME} build: its commit's release_bundles.py does not list it, so it was never built or tested for this tag. Release a newer commit that ships ${NAME}."
+            exit 1
+          fi
+          echo "${TAG} ships ${NAME}."
+
+      - name: clang for ring (Windows ARM64)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        uses: ./.github/actions/clang-for-ring
 
       - name: The release is still a draft
         # A re-run of failed jobs reuses create-release's earlier answer
@@ -1001,6 +1035,7 @@ jobs:
           warn=false
           for row in \
             "windows-x86_64|Windows x64" \
+            "windows-aarch64|Windows ARM64" \
             "macos-aarch64|macOS Apple Silicon" \
             "macos-x86_64|macOS Intel" \
             "linux-x86_64|Linux x64" \
@@ -1014,7 +1049,7 @@ jobs:
             fi
             # Gatekeeper also blocks a signed app that is not notarized.
             case "$name:$result" in
-              "windows-x86_64:signed" | macos-*:"signed and notarized" | linux-*) ;;
+              windows-*:signed | macos-*:"signed and notarized" | linux-*) ;;
               *) warn=true ;;
             esac
             section="${section}"$'\n'"- ${label}: ${result}"
