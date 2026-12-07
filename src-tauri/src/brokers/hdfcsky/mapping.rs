@@ -285,17 +285,18 @@ pub fn place_body(
 }
 
 /// Modify body (web `transform_modify_order_data`): the place shape plus
-/// `oms_order_id`, no side.
-pub fn modify_body(m: &ResolvedModify, client_id: &str) -> Value {
+/// `oms_order_id`, no side; `order_type` and `price` as price protection
+/// sends them (`orders::protected_order`).
+pub fn modify_body(m: &ResolvedModify, client_id: &str, order_type: &str, price: f64) -> Value {
     json!({
         "exchange": to_rest_exchange(m.exchange.as_str()),
         "instrument_token": m.token(),
         "client_id": client_id,
         "oms_order_id": m.order_id,
-        "order_type": order_type(m.pricetype),
+        "order_type": order_type,
         "product": m.product.as_str(),
         "quantity": m.quantity,
-        "price": m.price,
+        "price": price,
         "trigger_price": m.trigger_price,
         "disclosed_quantity": m.disclosed_quantity,
         "validity": "DAY",

@@ -4,24 +4,65 @@ use super::data;
 use super::mapping::{self, s, to_oa_exchange, unwrap_rows};
 use super::{broker_error, message_of, HdfcSkyBroker};
 use crate::brokers::common::book_read::{self, Book};
-use crate::brokers::common::mapping::{Exchange, PriceType, Product};
+use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product};
 use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price};
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::common::streaming::now_ms;
+use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
 
+/// What price protection reads of an order: a placement's or a modify's.
+pub(crate) struct Priced<'a> {
+    pricetype: PriceType,
+    action: Action,
+    price: f64,
+    trigger_price: f64,
+    symbol: &'a str,
+    exchange: Exchange,
+    instrument: &'a SymToken,
+}
+
+impl<'a> From<&'a ResolvedOrder> for Priced<'a> {
+    fn from(o: &'a ResolvedOrder) -> Self {
+        Self {
+            pricetype: o.pricetype,
+            action: o.action,
+            price: o.price,
+            trigger_price: o.trigger_price,
+            symbol: &o.symbol,
+            exchange: o.exchange,
+            instrument: &o.instrument,
+        }
+    }
+}
+
+impl<'a> From<&'a ResolvedModify> for Priced<'a> {
+    fn from(m: &'a ResolvedModify) -> Self {
+        Self {
+            pricetype: m.pricetype,
+            action: m.action,
+            price: m.price,
+            trigger_price: m.trigger_price,
+            symbol: &m.symbol,
+            exchange: m.exchange,
+            instrument: &m.instrument,
+        }
+    }
+}
+
 /// The order type and price actually sent: merchant keys may only place
 /// LIMIT orders, so MARKET becomes LIMIT off the live LTP and SL-M becomes
-/// SL off the trigger, each with the MPP buffer. Without a reference price
-/// the original type goes out so the broker's own refusal surfaces.
+/// SL off the trigger, each with the MPP buffer, at placement and on a
+/// modify alike (web openalgo#2647). Without a reference price the
+/// original type goes out so the broker's own refusal surfaces.
 pub(crate) async fn protected_order(
     b: &HdfcSkyBroker,
     auth: &AuthToken,
-    o: &ResolvedOrder,
+    o: Priced<'_>,
 ) -> Result<(&'static str, f64)> {
     let limit_type = match o.pricetype {
         PriceType::Market => "LIMIT",
@@ -31,7 +72,7 @@ pub(crate) async fn protected_order(
     let base = if o.pricetype == PriceType::SlM {
         o.trigger_price
     } else {
-        data::ltp_of_row(b, auth, &o.instrument).await?.0
+        data::ltp_of_row(b, auth, o.instrument).await?.0
     };
     if base <= 0.0 {
         tracing::warn!(
@@ -42,7 +83,7 @@ pub(crate) async fn protected_order(
         return Ok((mapping::order_type(o.pricetype), o.price));
     }
     let tick = (o.instrument.tick_size > 0.0).then_some(o.instrument.tick_size);
-    let price = protected_price(base, o.action, instrument_type_from_symbol(&o.symbol), tick)?;
+    let price = protected_price(base, o.action, instrument_type_from_symbol(o.symbol), tick)?;
     Ok((limit_type, price))
 }
 
@@ -53,7 +94,7 @@ pub async fn place_order(
 ) -> Result<OrderResponse> {
     // The reference-price read comes before the order is sent: its failure
     // is "not placed" (LOG-08).
-    let (order_type, price) = outcome::before_send(protected_order(b, auth, o)).await?;
+    let (order_type, price) = outcome::before_send(protected_order(b, auth, o.into())).await?;
     let sess = HdfcSkyBroker::session(auth)?;
     let body = mapping::place_body(
         o,
@@ -119,7 +160,8 @@ pub async fn modify_order(
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
     let sess = HdfcSkyBroker::session(auth)?;
-    let body = mapping::modify_body(m, &sess.client_id);
+    let (order_type, price) = protected_order(b, auth, m.into()).await?;
+    let body = mapping::modify_body(m, &sess.client_id, order_type, price);
     b.order_pacer.acquire().await?;
     let v = b
         .call(

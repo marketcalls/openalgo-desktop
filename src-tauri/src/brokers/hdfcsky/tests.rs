@@ -350,9 +350,12 @@ fn place_and_modify_bodies() {
         &master(),
     )
     .unwrap();
-    let mb = modify_body(&m, "S1");
+    // The type and price are the protected ones the caller chose.
+    let mb = modify_body(&m, "S1", "SL", 1383.0);
     assert_eq!(mb["oms_order_id"], "OID9");
-    assert_eq!(mb["order_type"], "SLM");
+    assert_eq!(mb["order_type"], "SL");
+    assert_eq!(mb["price"], 1383.0);
+    assert_eq!(mb["trigger_price"], 1390.0);
     assert_eq!(mb["instrument_token"], "2885");
     assert_eq!(mb["execution_type"], "REGULAR");
     assert!(mb.get("order_side").is_none());
@@ -564,7 +567,7 @@ fn intraday_candles_sorted_and_resampled() {
     assert_eq!(c[0].open, 1400.0);
     assert!(c.windows(2).all(|w| w[0].timestamp < w[1].timestamp));
 
-    let five = resample(&c, interval_spec("5m").unwrap().1);
+    let five = resample(&c, interval_spec("5m").unwrap().1, "NSE");
     assert_eq!(five.len(), 2);
     assert_eq!(five[0].timestamp, epoch(2026, 10, 5, 3, 45));
     assert_eq!(
@@ -579,11 +582,110 @@ fn intraday_candles_sorted_and_resampled() {
     );
     assert_eq!(five[1].timestamp, epoch(2026, 10, 5, 4, 45));
 
-    // pandas 60min bins are aligned to the UTC hour.
-    let hour = resample(&c, interval_spec("1h").unwrap().1);
-    assert_eq!(hour[0].timestamp, epoch(2026, 10, 5, 3, 0));
-    assert_eq!(hour[1].timestamp, epoch(2026, 10, 5, 4, 0));
-    assert_eq!(resample(&c, Resample::None), c);
+    // Hourly bins run from the 09:15 IST open (03:45 UTC), not the UTC hour.
+    let hour = resample(&c, interval_spec("1h").unwrap().1, "NSE");
+    assert_eq!(hour[0].timestamp, epoch(2026, 10, 5, 3, 45));
+    assert_eq!(hour[1].timestamp, epoch(2026, 10, 5, 4, 45));
+    assert_eq!(resample(&c, Resample::None, "NSE"), c);
+}
+
+/// HDFC Sky's chart rows for `count` 1-minute candles from `start` (IST).
+fn minute_rows(day: &str, start: (u32, u32), count: u32) -> Vec<Vec<Value>> {
+    (0..count)
+        .map(|i| {
+            let m = start.0 * 60 + start.1 + i;
+            let stamp = format!("{} {:02}:{:02}", day, m / 60, m % 60);
+            let o = 100.0 + f64::from(i);
+            vec![
+                json!(o),
+                json!(o + 1.0),
+                json!(o - 1.0),
+                json!(o + 0.5),
+                json!(10),
+                json!(0),
+                json!(stamp),
+                json!(0),
+            ]
+        })
+        .collect()
+}
+
+/// The bars' IST open times, `HH:MM`.
+fn ist_opens(bars: &[Candle]) -> Vec<String> {
+    bars.iter()
+        .map(|b| {
+            let t = b.timestamp + crate::clock::IST_OFFSET_SECS;
+            format!(
+                "{:02}:{:02}",
+                t.rem_euclid(86_400) / 3600,
+                t.rem_euclid(3600) / 60
+            )
+        })
+        .collect()
+}
+
+/// Web `test_hdfcsky_history_bars.py` (openalgo#2647): bars resampled from
+/// 1-minute candles start at the session open in IST, 09:15 on NSE and
+/// 09:00 on MCX, never at the UTC hour (09:10, 09:00 and 08:30 IST for
+/// 10m, 30m and 1h on NSE before).
+#[test]
+fn resampled_bars_start_at_the_session_open() {
+    let nse = parse_candles(&minute_rows("30-11-2026", (9, 15), 90), false);
+    for (interval, first) in [
+        ("10m", vec!["09:15", "09:25", "09:35"]),
+        ("30m", vec!["09:15", "09:45", "10:15"]),
+        ("1h", vec!["09:15", "10:15"]),
+    ] {
+        let bars = resample(&nse, interval_spec(interval).unwrap().1, "NSE");
+        assert_eq!(ist_opens(&bars)[..first.len()], first, "{}", interval);
+    }
+    // The first NSE half hour holds the first thirty minutes.
+    let half = resample(&nse, interval_spec("30m").unwrap().1, "NSE");
+    assert_eq!(
+        (half[0].open, half[0].close, half[0].volume),
+        (100.0, 100.5 + 29.0, 300)
+    );
+    // An index and a derivative follow their cash session.
+    for ex in ["NSE_INDEX", "NFO", "BFO"] {
+        let bars = resample(&nse, interval_spec("1h").unwrap().1, ex);
+        assert_eq!(ist_opens(&bars), ["09:15", "10:15"], "{}", ex);
+    }
+
+    let mcx = parse_candles(&minute_rows("30-11-2026", (9, 0), 120), false);
+    for ex in ["MCX", "CDS", "BCD"] {
+        let bars = resample(&mcx, interval_spec("1h").unwrap().1, ex);
+        assert_eq!(ist_opens(&bars), ["09:00", "10:00"], "{}", ex);
+    }
+    let one = resample(&nse[..3], interval_spec("1m").unwrap().1, "NSE");
+    assert_eq!(ist_opens(&one), ["09:15", "09:16", "09:17"]);
+}
+
+/// Web `test_the_quote_uses_the_latest_day_across_a_month_boundary`: the
+/// quote's session OHLCV is the last of the parsed daily candles
+/// (`data::session_ohlcv`), ordered by date, never by the day-first text.
+#[test]
+fn the_latest_daily_candle_is_chosen_by_its_date() {
+    let rows: Vec<Vec<Value>> = [
+        (500.0, "31-10-2026"),
+        (520.0, "03-11-2026"),
+        (506.0, "30-10-2026"),
+    ]
+    .iter()
+    .map(|(o, d)| {
+        vec![
+            json!(o),
+            json!(o + 10.0),
+            json!(o - 5.0),
+            json!(o + 5.0),
+            json!(1000),
+            json!(0),
+            json!(d),
+            json!(0),
+        ]
+    })
+    .collect();
+    let last = parse_candles(&rows, true).pop().unwrap();
+    assert_eq!((last.open, last.high, last.close), (520.0, 530.0, 525.0));
 }
 
 #[test]
@@ -596,7 +698,7 @@ fn daily_weekly_monthly_candles() {
         NaiveDate::from_ymd_opt(2026, 9, 28).unwrap().weekday(),
         chrono::Weekday::Mon
     );
-    let w = resample(&d, interval_spec("W").unwrap().1);
+    let w = resample(&d, interval_spec("W").unwrap().1, "NSE");
     assert_eq!(w.len(), 2);
     assert_eq!(w[0].timestamp, epoch(2026, 9, 28, 0, 0));
     assert_eq!(
@@ -605,7 +707,7 @@ fn daily_weekly_monthly_candles() {
     );
     assert_eq!(w[1].timestamp, epoch(2026, 10, 5, 0, 0));
     assert_eq!((w[1].high, w[1].low), (1405.0, 1375.0));
-    let m = resample(&d, interval_spec("M").unwrap().1);
+    let m = resample(&d, interval_spec("M").unwrap().1, "NSE");
     assert_eq!(m.len(), 2);
     assert_eq!(m[0].timestamp, epoch(2026, 9, 1, 0, 0));
     assert_eq!(m[1].timestamp, epoch(2026, 10, 1, 0, 0));

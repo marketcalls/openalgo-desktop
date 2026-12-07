@@ -10,7 +10,7 @@
 use super::mapping::{self, is_index_exchange, s, series_type, to_ltp_exchange, to_rest_exchange};
 use super::streaming::{decode_frame, feed_request, subscribe_messages, RawTick};
 use super::{broker_error, message_of, HdfcSkyBroker, TIMEFRAME_MAP};
-use crate::brokers::common::history::{chunks, merge_bars, sort_dedupe};
+use crate::brokers::common::history::{self, chunks, merge_bars, sort_dedupe};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -275,7 +275,7 @@ pub fn parse_candles(rows: &[Vec<Value>], daily: bool) -> Vec<Candle> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resample {
     None,
-    /// Fixed bins of this many seconds, aligned to the epoch.
+    /// Bins of this many seconds, from the session open in IST.
     Secs(i64),
     /// pandas `W-MON`, labelled on the Monday.
     WeekMon,
@@ -302,8 +302,7 @@ pub fn interval_spec(interval: &str) -> Option<(&'static str, Resample)> {
 
 fn bucket(ts: i64, rule: Resample) -> i64 {
     match rule {
-        Resample::None => ts,
-        Resample::Secs(n) => ts - ts.rem_euclid(n),
+        Resample::None | Resample::Secs(_) => ts,
         Resample::WeekMon | Resample::MonthStart => {
             let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
                 return ts;
@@ -322,14 +321,31 @@ fn bucket(ts: i64, rule: Resample) -> i64 {
     }
 }
 
+/// Minutes past 09:00 IST at which `exchange`'s session opens (web
+/// `_SESSION_OPEN_MINUTE`): MCX and the currency segments at 09:00, NSE,
+/// BSE and their derivatives at 09:15.
+fn session_open_minute(exchange: &str) -> i64 {
+    match exchange {
+        "MCX" | "MCX_INDEX" | "CDS" | "BCD" => 0,
+        _ => 15,
+    }
+}
+
 /// pandas `resample(rule, label="left", closed="left")` with first / max /
 /// min / last / sum / last aggregation; empty bins are dropped. Input must
-/// be sorted.
-pub fn resample(candles: &[Candle], rule: Resample) -> Vec<Candle> {
-    if rule == Resample::None {
-        return candles.to_vec();
+/// be sorted. Intraday bins run in IST from `exchange`'s session open, so
+/// a 30m or 1h NSE bar starts at 09:15, never at the UTC hour (web
+/// openalgo#2647); weekly and monthly bins stay on the calendar.
+pub fn resample(candles: &[Candle], rule: Resample, exchange: &str) -> Vec<Candle> {
+    match rule {
+        Resample::None => candles.to_vec(),
+        Resample::Secs(n) => {
+            history::resample(candles.to_vec(), n / 60, session_open_minute(exchange))
+        }
+        Resample::WeekMon | Resample::MonthStart => {
+            merge_bars(candles.iter().copied(), |t| Some(bucket(t, rule)))
+        }
     }
-    merge_bars(candles.iter().copied(), |t| Some(bucket(t, rule)))
 }
 
 fn ist_today() -> NaiveDate {
@@ -685,5 +701,5 @@ pub async fn get_history(
         }));
     }
     let candles = parse_candles(&rows, daily);
-    Ok(resample(&candles, rule))
+    Ok(resample(&candles, rule, &row.exchange))
 }
