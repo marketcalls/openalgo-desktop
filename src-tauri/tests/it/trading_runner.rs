@@ -2832,4 +2832,44 @@ mod approvals {
         t.h.ctx.trading.runner.pump_once(&id).await;
         assert_eq!(t.row_status(row).0, "rejected");
     }
+
+    /// Web test/test_openscript_child.py::test_a_changed_setting_read_before_the_exit_stops_the_run_without_sending_it
+    /// and test/test_openscript_pause_and_stop.py::test_a_close_is_not_sent_once_the_analyzer_setting_has_changed
+    ///
+    /// openalgo#2650. Desktop already holds the point of both: a run's side
+    /// is decided when it starts, so with analyzer mode turned on while a
+    /// live run holds 3, the script's exit and Stop's close both go to the
+    /// live broker, where the position is, and nothing reaches the sandbox.
+    /// The web, whose orders follow the setting, stops the run instead.
+    #[tokio::test]
+    async fn an_exit_and_a_close_after_analyzer_mode_turns_on_stay_on_the_runs_side() {
+        let (t, mock) = setup_live(false).await;
+        let id = t.deploy("SBIN").await;
+        assert_eq!(t.start(&id).await["run"]["mode"], "live");
+        *mock.order_book.lock() = Some(Ok(vec![sbin_order("MOCK-1", "BUY", 3)]));
+        *mock.positions.lock() = Some(Ok(vec![sbin_long(3)]));
+        assert_eq!(t.buy(&id, 1, 3).await["sent"], 1);
+        t.h.ctx.trading.runner.pump_once(&id).await;
+
+        t.h.ctx.sqlite.set_analyze_mode(true).unwrap();
+        assert_eq!(t.order(&id, 2, "sell", 1).await["sent"], 1);
+        *mock.order_book.lock() = Some(Ok(vec![
+            sbin_order("MOCK-1", "BUY", 3),
+            sbin_order("MOCK-2", "SELL", 1),
+            sbin_order("MOCK-3", "SELL", 2),
+        ]));
+        *mock.positions.lock() = Some(Ok(vec![sbin_long(2)]));
+        t.h.ctx.trading.runner.pump_once(&id).await;
+        let (s, v) = t.close(&id).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        assert_eq!(v["message"], "t.oscript closed and stopped");
+        assert_eq!(
+            placed(&mock),
+            vec![
+                ("BUY".to_string(), 3),
+                ("SELL".to_string(), 1),
+                ("SELL".to_string(), 2)
+            ]
+        );
+    }
 }
