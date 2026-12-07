@@ -3,14 +3,13 @@
 use super::{check, load, send, Auth, Style};
 use crate::brokers::common::python::truthy;
 use crate::events::GttKind;
-use crate::server::envelope::{error, read_json_object, read_json_value, EarlyReply};
+use crate::server::envelope::{not_a_json_object, read_json_object, read_json_value, EarlyReply};
 use crate::server::middleware::ClientIp;
 use crate::services::gtt_service as gtt;
 use crate::services::schemas;
 use crate::state::AppState;
 use axum::{
     extract::{Request, State},
-    http::StatusCode,
     response::Response,
 };
 use serde_json::{Map, Value};
@@ -27,10 +26,7 @@ async fn read_gtt_body(req: Request) -> Result<Map<String, Value>, EarlyReply> {
     match read_json_value(req, &()).await? {
         Value::Object(m) => Ok(m),
         v if !truthy(Some(&v)) => Ok(Map::new()),
-        _ => Err(Box::new(error(
-            StatusCode::BAD_REQUEST,
-            "Send the request as a JSON object.",
-        ))),
+        _ => Err(not_a_json_object()),
     }
 }
 

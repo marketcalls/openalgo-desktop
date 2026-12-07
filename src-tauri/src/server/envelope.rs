@@ -8,6 +8,7 @@
 //! |------------------------------------|--------|-----------------------------------------------------------|
 //! | malformed or empty JSON body       | 400    | `{"message": "The browser (or proxy) sent a request..."}` (no `status`) |
 //! | JSON body that is not an object    | 500    | `{"message": "Internal Server Error"}` (no `status`)      |
+//! | the same, on Slack/Discord notify and GTT cancel/modify | 400 | `{"status":"error","message":"Send the request as a JSON object."}` ([`not_a_json_object`]) |
 //! | non-JSON content type              | 500    | `{"status":"error","message":"An unexpected error occurred"}` |
 //! | schema validation                  | 400    | `{"status":"error","message":{field:[msgs]}}`             |
 //! | invalid API key                    | 403    | `{"status":"error","message":"Invalid openalgo apikey"}`  |
@@ -85,6 +86,16 @@ pub fn unexpected() -> Response {
     error(StatusCode::INTERNAL_SERVER_ERROR, UNEXPECTED)
 }
 
+/// The web's 400 for a JSON body that is not an object, on the endpoints
+/// that check its shape themselves (Slack and Discord notify, GTT cancel and
+/// modify) instead of leaving it to [`read_json_object`]'s 500.
+pub(crate) fn not_a_json_object() -> EarlyReply {
+    Box::new(error(
+        StatusCode::BAD_REQUEST,
+        "Send the request as a JSON object.",
+    ))
+}
+
 /// Field errors in marshmallow's shape.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct FieldErrors(pub BTreeMap<String, Vec<String>>);
@@ -124,7 +135,10 @@ pub(crate) fn is_json(req: &Request) -> bool {
 /// Read the body as JSON of any shape with the web's error behaviour (the
 /// web's `request.json`): a non-JSON content type, a malformed body and one
 /// too large are refused here, whatever the endpoint.
-pub async fn read_json_value<S: Send + Sync>(req: Request, state: &S) -> Result<Value, EarlyReply> {
+pub(crate) async fn read_json_value<S: Send + Sync>(
+    req: Request,
+    state: &S,
+) -> Result<Value, EarlyReply> {
     if !is_json(&req) {
         return Err(Box::new(unexpected()));
     }
