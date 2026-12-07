@@ -164,7 +164,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        # arch: the build installed (the bundles-windows-<arch> artifact),
+        # which the processor check below expects.
+        include:
+          - os: windows-2022
+            arch: x86_64
+          - os: windows-2025
+            arch: x86_64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -176,7 +182,7 @@ jobs:
       - name: Download the bundles
         uses: actions/download-artifact@v8
         with:
-          name: bundles-windows-x86_64
+          name: bundles-windows-${{ matrix.arch }}
           path: bundles
       - name: Install silently, per user
         shell: pwsh
@@ -195,11 +201,15 @@ jobs:
         # debugging port and signs in to a scripted broker; a shipped binary
         # carries none of their strings.
         run: python scripts/ci/check_no_e2e_build.py "$APP_EXE"
-      - name: The installed app needs only DLLs that Windows ships
+      - name: The installed app is built for this processor and needs only DLLs that Windows ships
         # The runner has the Visual C++ runtime a trader's PC may lack, so
         # the start below cannot show it is not needed; the import tables
-        # can (scripts/ci/check_windows_dlls.py).
-        run: python scripts/ci/check_windows_dlls.py "$APP_EXE"
+        # can (scripts/ci/check_windows_dlls.py). Windows on ARM runs an x64
+        # app under emulation, so there only the processor type read here
+        # tells the ARM64 build from the x64 one.
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python scripts/ci/check_windows_dlls.py --machine "$ARCH" "$APP_EXE"
       - name: Windows version
         shell: pwsh
         run: |

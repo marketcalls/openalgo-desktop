@@ -734,11 +734,14 @@ jobs:
 
       - name: The Windows app needs only DLLs that Windows ships
         # A DLL missing on the trader's PC stops the app before its window
-        # opens (scripts/ci/check_windows_dlls.py).
+        # opens (scripts/ci/check_windows_dlls.py). The rebuild has no
+        # install smoke, so this is also its only check that the app is
+        # built for the processor its target names (the triple's first
+        # part): Windows on ARM would run an x64 app under emulation.
         if: runner.os == 'Windows'
         env:
           TARGET: ${{ matrix.target }}
-        run: python scripts/ci/check_windows_dlls.py "src-tauri/target/${TARGET}/release/openalgo-desktop.exe"
+        run: python scripts/ci/check_windows_dlls.py --machine "${TARGET%%-*}" "src-tauri/target/${TARGET}/release/openalgo-desktop.exe"
 
       - name: The update bundle is signed
         env:

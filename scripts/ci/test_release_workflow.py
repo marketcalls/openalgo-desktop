@@ -23,6 +23,9 @@
   tag, so a run by hand of it replaces no file and removes no latest.json.
 - The release header and docs say which shipped files CI never starts, and
   install-smoke.yml keeps that true.
+- Every Windows setup a release ships goes through the same install smoke
+  steps: the matrix picks only the runner, the bundle and the processor
+  the check expects, and no step is skipped or allowed to fail.
 
 Read as text, so no YAML library is needed.
 """
@@ -397,6 +400,38 @@ class WhatCiStarted(unittest.TestCase):
         appimage = script(step_named(job_steps(smoke, "linux"), "Launch the AppImage"))
         self.assertIn("launch_smoke.py", appimage)
         self.assertNotIn("--first-sign-in", appimage)
+
+
+class WindowsSmokeIsTheSameForEveryBuild(unittest.TestCase):
+    """The x64 and ARM64 setups are installed, started and signed in by one
+    job, so the ARM64 smoke cannot be weakened under its own job name: the
+    matrix chooses only the runner, the bundle and the processor the check
+    expects, no step runs for one build and not the other, and none may
+    fail while the job passes."""
+
+    MATRIX_USES = (
+        "name: windows (${{ matrix.os }})",
+        "runs-on: ${{ matrix.os }}",
+        "name: bundles-windows-${{ matrix.arch }}",
+        "ARCH: ${{ matrix.arch }}",
+    )
+    LAUNCH = 'python scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_EXE"'
+
+    def setUp(self):
+        self.text = read(SMOKE)
+        self.job = job_text(self.text, "windows")
+
+    def test_no_step_is_conditional_or_allowed_to_fail(self):
+        self.assertNotRegex(self.job, r"\n\s+if:")
+        self.assertNotIn("continue-on-error", self.job)
+
+    def test_the_matrix_chooses_only_the_runner_the_bundle_and_the_processor(self):
+        uses = [line.strip() for line in self.job.splitlines() if "matrix." in line and not line.strip().startswith("#")]
+        self.assertEqual(sorted(uses), sorted(self.MATRIX_USES))
+
+    def test_every_build_is_started_with_its_window_and_signed_in(self):
+        launch = step_named(job_steps(self.text, "windows"), "Launch the installed app, create the account and sign in")
+        self.assertEqual(run_line(launch), self.LAUNCH)
 
 
 class AdvisoryScans(unittest.TestCase):

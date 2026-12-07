@@ -327,7 +327,9 @@ class Gate(unittest.TestCase):
         smoke, native = read("install-smoke.yml"), read("native-e2e.yml")
         for os_name in ("ubuntu-22.04", "ubuntu-22.04-arm"):
             self.assertIn(f"os: {os_name}", smoke)
-        self.assertIn("os: [windows-2022, windows-2025]", smoke)
+        for os_name in ("windows-2022", "windows-2025"):
+            self.assertIn(f"os: {os_name}", smoke)
+        self.assertIn("name: bundles-windows-${{ matrix.arch }}", smoke)
         self.assertIn("name: linux (${{ matrix.name }})", smoke)
         self.assertIn("name: windows (${{ matrix.os }})", smoke)
         self.assertIn("name: macos (aarch64)", smoke)

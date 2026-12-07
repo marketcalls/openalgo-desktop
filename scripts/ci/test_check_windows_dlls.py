@@ -3,10 +3,11 @@
 
     python3 scripts/ci/test_check_windows_dlls.py
 
-The check runs on PE files built here with chosen import and delay-import
-tables. The workflow tests read the YAML as text: every Windows build that
-sets RUSTFLAGS keeps the static C runtime .cargo/config.toml asks for, and
-the shipped binary is checked where it is built and where it is installed.
+The check runs on PE files built here with a chosen processor type and
+import and delay-import tables. The workflow tests read the YAML as text:
+every Windows build that sets RUSTFLAGS keeps the static C runtime
+.cargo/config.toml asks for, and the shipped binary is checked, for the
+processor its target names, where it is built and where it is installed.
 """
 
 from __future__ import annotations
@@ -29,9 +30,13 @@ SECTION_RVA, SECTION_RAW = 0x1000, 0x400
 IMAGE_BASE, IMAGE_BASE_32 = 0x140000000, 0x400000
 
 
-def pe(imports=(), delayed=(), *, pe32=False, delay_by_va=False) -> bytes:
-    """A PE file with one section holding the import descriptors, the
-    delay-import descriptors and the DLL names they point to."""
+AMD64, ARM64 = 0x8664, 0xAA64
+
+
+def pe(imports=(), delayed=(), *, pe32=False, delay_by_va=False, machine=AMD64) -> bytes:
+    """A PE file built for `machine`, with one section holding the import
+    descriptors, the delay-import descriptors and the DLL names they point
+    to."""
     body = bytearray()
     names = {}
     for dll in (*imports, *delayed):
@@ -51,6 +56,7 @@ def pe(imports=(), delayed=(), *, pe32=False, delay_by_va=False) -> bytes:
     head[:2] = b"MZ"
     head[0x3C:0x40] = (0x80).to_bytes(4, "little")
     head[0x80:0x84] = b"PE\0\0"
+    head[0x84:0x86] = machine.to_bytes(2, "little")  # Machine
     head[0x86:0x88] = (1).to_bytes(2, "little")  # NumberOfSections
     opt = 0x80 + 24
     directories = opt + (96 if pe32 else 112)
@@ -74,14 +80,14 @@ def pe(imports=(), delayed=(), *, pe32=False, delay_by_va=False) -> bytes:
     return bytes(head) + bytes(body)
 
 
-def run(data: bytes) -> tuple[int, str]:
+def run(data: bytes, args=("--machine", "x86_64")) -> tuple[int, str]:
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "openalgo-desktop.exe")
         with open(path, "wb") as f:
             f.write(data)
         out = io.StringIO()
         with redirect_stdout(out):
-            code = check.main([path])
+            code = check.main([*args, path])
     return code, out.getvalue()
 
 
@@ -111,7 +117,7 @@ class Main(unittest.TestCase):
     def test_passes_windows_dlls_and_api_sets_in_any_case(self):
         code, out = run(pe(["KERNEL32.dll", "RstrtMgr.DLL", "api-ms-win-crt-heap-l1-1-0.dll"], ["ext-ms-win-ntuser-l1.dll"]))
         self.assertEqual(code, 0, out)
-        self.assertIn("OK: every DLL", out)
+        self.assertIn("OK: built for x86_64, and every DLL", out)
 
     def test_refuses_the_visual_cpp_runtime(self):
         code, out = run(pe(["KERNEL32.dll", "MSVCP140.dll"], ["VCRUNTIME140_1.dll"]))
@@ -123,6 +129,44 @@ class Main(unittest.TestCase):
         code, out = run(pe(["KERNEL32.dll", "libssl-3-x64.dll"]))
         self.assertEqual(code, 1)
         self.assertIn("needs libssl-3-x64.dll", out)
+
+
+class Machine(unittest.TestCase):
+    """Windows 11 on ARM runs an x64 app under emulation, so an x64 binary
+    in the ARM64 installer would install, start and sign in; only the
+    processor type in its header gives it away."""
+
+    def test_reads_the_processor_type(self):
+        self.assertEqual(check.machine(pe(["KERNEL32.dll"], machine=ARM64)), 0xAA64)
+        self.assertEqual(check.machine(pe(["KERNEL32.dll"])), 0x8664)
+
+    def test_passes_an_arm64_app_checked_as_aarch64(self):
+        code, out = run(pe(["KERNEL32.dll", "USER32.dll"], machine=ARM64), ("--machine", "aarch64"))
+        self.assertEqual(code, 0, out)
+        self.assertIn("OK: built for aarch64", out)
+
+    def test_refuses_an_x64_app_checked_as_aarch64_and_the_other_way_round(self):
+        code, out = run(pe(["KERNEL32.dll"]), ("--machine", "aarch64"))
+        self.assertEqual(code, 1)
+        self.assertIn("::error title=Windows machine::", out)
+        self.assertIn("is built for x86_64, not aarch64", out)
+        code, out = run(pe(["KERNEL32.dll"], machine=ARM64), ("--machine", "x86_64"))
+        self.assertEqual(code, 1)
+        self.assertIn("is built for aarch64, not x86_64", out)
+
+    def test_refuses_a_processor_it_does_not_know(self):
+        code, out = run(pe(["KERNEL32.dll"], machine=0x14C), ("--machine", "x86_64"))  # 32-bit x86
+        self.assertEqual(code, 1)
+        self.assertIn("is built for machine 0x014c, not x86_64", out)
+
+    def test_the_processor_is_mandatory_and_must_be_known(self):
+        for args in (("--machine", ""), ("--machine", "arm64"), ("--machine", "x64"), (), ("x86_64",)):
+            code, out = run(pe(["KERNEL32.dll"]), args)
+            self.assertEqual(code, 2, args)
+            self.assertIn("--machine x86_64|aarch64", out)
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(check.main(["--machine", "x86_64"]), 2)
 
 
 def text(name: str) -> str:
@@ -155,14 +199,23 @@ class Workflows(unittest.TestCase):
         self.assertNotIn("RUSTFLAGS", build)
         self.assertNotIn("RUSTFLAGS", ci[: ci.index("\njobs:\n")])
 
-    def test_the_shipped_and_the_installed_binary_are_checked(self):
+    def test_the_shipped_and_the_installed_binary_are_checked_for_their_processor(self):
+        # Each names the processor from what it builds or installs: the
+        # Rust target's first part, the smoke matrix's arch, the E2E
+        # build's own target. Never from the runner, which could be the
+        # other one.
         release = text(".github/workflows/release.yml")
-        self.assertIn('python scripts/ci/check_windows_dlls.py "src-tauri/target/${TARGET}/release/openalgo-desktop.exe"', release)
+        self.assertIn('python scripts/ci/check_windows_dlls.py --machine "${TARGET%%-*}" "src-tauri/target/${TARGET}/release/openalgo-desktop.exe"', release)
         smoke = text(".github/workflows/install-smoke.yml")
         windows = smoke[smoke.index("\n  windows:\n") : smoke.index("\n  macos:\n")]
-        self.assertIn('python scripts/ci/check_windows_dlls.py "$APP_EXE"', windows)
+        self.assertIn('python scripts/ci/check_windows_dlls.py --machine "$ARCH" "$APP_EXE"', windows)
+        self.assertIn("ARCH: ${{ matrix.arch }}", windows)
         e2e = text(".github/workflows/native-e2e-test-build.yml")
-        self.assertIn("python scripts/ci/check_windows_dlls.py src-tauri/target/x86_64-pc-windows-msvc/e2e/openalgo-desktop.exe", e2e)
+        self.assertIn("python scripts/ci/check_windows_dlls.py --machine x86_64 src-tauri/target/x86_64-pc-windows-msvc/e2e/openalgo-desktop.exe", e2e)
+        for name in ("release.yml", "install-smoke.yml", "native-e2e-test-build.yml"):
+            for line in text(f".github/workflows/{name}").splitlines():
+                if "check_windows_dlls.py" in line and line.strip().startswith("run:"):
+                    self.assertIn(" --machine ", line, name)
 
 
 if __name__ == "__main__":
