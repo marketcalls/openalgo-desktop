@@ -82,22 +82,24 @@ says what that run did with each. Times are estimates from the runs of
 | --- | --- | --- |
 | The gate: tag on master, `ci-ok`, install smoke and native order journey, CI's bundles, versions, advisory scans, the update key | `verify` | 2 to 3 min |
 | Create (or reuse) the draft release | `create-release` | under 1 min |
-| Download the bundles of the CI run the gate approved, check each against the sha256 GitHub recorded, pick the release files, sign the 7 update bundles, attach everything and compare each attached file with its source | `ci-bundles` | 4 to 7 min |
+| Download the bundles of the CI run the gate approved, check each against the sha256 GitHub recorded, pick the release files, sign the 8 update bundles, attach everything and compare each attached file with its source | `ci-bundles` | 4 to 7 min |
 | Download the draft's assets, verify every update signature against the app's key, attach `latest.json`, `SHA256SUMS.txt` and the code-signing notes | `checksums` | 2 to 4 min |
 
 From the tag to a draft ready for review: about 10 to 15 minutes. The
 rebuild took about 45 to 50 minutes for its build step alone, Windows being
 the slowest, plus the same gate and `checksums`.
 
-The files on the draft, per platform: the NSIS `-setup.exe` (Windows), the
-`.dmg` and the `.app.tar.gz` update bundle (macOS Apple Silicon and Intel),
+The files on the draft, per platform: the NSIS `-setup.exe` (Windows x64 and
+ARM64), the `.dmg` and the `.app.tar.gz` update bundle (macOS Apple Silicon
+and Intel),
 the AppImage and the `.deb` (Linux x64 and arm64), and a `.sig` beside each
 update bundle and `.deb`. What the CI run did with each, on fresh runners
 (`install-smoke.yml`, `native-e2e.yml`):
 
 | File | In CI |
 | --- | --- |
-| Windows `-setup.exe` (installer and update bundle) | Installed per user, started with its window, account created, signed in, on Windows Server 2022 and 2025 |
+| Windows `_x64-setup.exe` (installer and update bundle) | Installed per user, started with its window, account created, signed in, on Windows Server 2022 and 2025; checked to be an x64 executable |
+| Windows `_arm64-setup.exe` (installer and update bundle) | Installed per user, started with its window, account created, signed in, on Windows 11 on ARM64; checked to be an ARM64 executable (Windows on ARM would also run an x64 one, under emulation) |
 | Linux `.deb`, x64 and arm64 | Installed with apt, started with its window, account created, signed in; the x64 one also driven through its window (native E2E) |
 | Linux AppImage, x64 and arm64 (installer and update bundle) | Started only, until its HTTP API answered; no sign-in |
 | macOS Apple Silicon `.dmg` | Its app copied out, started with its window, account created, signed in |
@@ -162,7 +164,14 @@ before (the `build` job), then `checksums`. Use it when:
   installers while those secrets exist.
 
 The rebuilt installers are not the files the install smoke tested, as was
-the case for every release before this path existed. `build: ci-bundles`
+the case for every release before this path existed. The rebuild runs
+master's copy of `release.yml`, so its list of platforms is master's while
+it builds the tagged commit: a platform that commit's `release_bundles.py`
+does not list (Windows ARM64 for a tag before 1.0.12) stops its build at
+"This tag ships this platform", and the release with it. Such a tag cannot
+be rebuilt; release a newer commit. With no install smoke behind it, the
+rebuild's Windows legs check the processor type of the app they bundle
+(`check_windows_dlls.py --machine`). `build: ci-bundles`
 runs the default path by hand, for instance after a failed attempt; a draft
 an earlier run created is reused, and its files are replaced. A release
 already published is never changed: the run stops at `create-release`.
@@ -177,6 +186,7 @@ already published is never changed: the run stops at `create-release`.
 | `run <id> is at attempt <n>, not the gated attempt` | The CI run was re-run after the gate passed: run the release again (`build: ci-bundles`). |
 | `no bundles-<platform> of <run> was made by tauri-build (<platform>) of attempt <n>` | Something other than that build made the artifact: a later job of the run uploading the same name, or another attempt. Stop the job that overwrites it in `ci.yml`, then release from a new green CI run. |
 | `Apple or Windows code signing is configured` | Rebuild. |
+| `<tag> predates the <platform> build` (rebuild) | The tagged commit does not ship that platform, which master's rebuild builds. Release a newer commit. |
 | `Release <id> of <tag> is published` | That version has shipped; the workflow changes only a draft. Release a new version. |
 | `Release <id> is no longer a draft` | The release was published while this run, or a re-run of its failed jobs, was still writing to it; nothing more was changed. Release a new version. |
 | An advisory step failed | See "Advisories are scanned every day" above. |

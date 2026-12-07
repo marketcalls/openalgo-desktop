@@ -13,6 +13,8 @@ when OpenAlgo web is the better choice.
 | --- | --- | --- |
 | Windows 11, 64-bit (x64) | Supported | Nothing extra: WebView2, which draws the app's window, is part of Windows 11 |
 | Windows 10, 64-bit (x64) | Supported | WebView2. Most PCs have it; if not, the installer downloads it, which needs an internet connection |
+| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe` |
+| Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed |
 | Windows Server 2022 or 2025 with Desktop Experience | Supported | A user signed in at the desktop or over Remote Desktop. Trading stops when that user signs out |
 | Windows Server 2019 with Desktop Experience | Not tested | May work as on 2022 |
 | macOS 10.15 (Catalina) or later, Apple Silicon or Intel | Supported | The `.dmg` for your chip |
@@ -21,7 +23,7 @@ when OpenAlgo web is the better choice.
 | Other 64-bit Linux distributions (x64 or ARM64) | Not tested | The AppImage may run where WebKitGTK 4.1, GTK 3 and glibc 2.35 or newer are installed |
 | Raspberry Pi (any model) | Not supported | Use [OpenAlgo web](https://github.com/marketcalls/openalgo), which supports the Pi |
 | Windows Server Core, Nano Server, headless Linux, Docker | Not supported | The app opens a window and needs a desktop. Use OpenAlgo web for a server |
-| Windows on ARM, 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them |
+| 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them |
 | Running as a background service (Windows service, systemd unit, launchd daemon) | Not supported | The app runs as the signed-in user, and its keys stay locked until that user signs in to OpenAlgo |
 
 "Supported" means an installer is built for that system and a problem on it is
@@ -135,7 +137,7 @@ scripts, Amibroker and Excel on the same computer need nothing extra. See
 
 | | OpenAlgo Desktop |
 | --- | --- |
-| Systems | Windows 10/11 x64, macOS 10.15+ (Apple Silicon or Intel), Linux x64 and ARM64 |
+| Systems | Windows 10/11 x64, Windows 11 on ARM64, macOS 10.15+ (Apple Silicon or Intel), Linux x64 and ARM64 |
 | Not for | Raspberry Pi, headless servers, Docker, background services |
 | Extra software | None (WebView2 on Windows 10 if missing; WebKitGTK on Linux) |
 | Ports | 5000 and 8765 on `127.0.0.1`, changeable in Server Settings |

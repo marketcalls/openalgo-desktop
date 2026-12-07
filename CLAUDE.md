@@ -20,6 +20,7 @@ Target platforms, all first-class:
 | Platform | Notes |
 | --- | --- |
 | Windows 10/11 x64 | NSIS installer, per-user install |
+| Windows 11 ARM64 (aarch64-pc-windows-msvc) | NSIS installer, per-user. Every native dependency must compile for it; CI builds, tests and installs it on `windows-11-arm`. |
 | macOS Intel and Apple Silicon | `.dmg` |
 | Linux x64 | AppImage and `.deb` |
 | Linux ARM64 (aarch64) | AppImage and `.deb`. Every native dependency must compile on ARM64 Linux; CI builds it. |
@@ -28,8 +29,8 @@ Raspberry Pi is not supported (maintainer, 2026-10-16): it is not a tested or
 targeted device, and Pi users run OpenAlgo web, which supports the Pi. The
 Linux ARM64 build stays for ARM laptops, desktops and VMs.
 
-OpenAlgo Desktop users run on Windows PCs, Macs, and x64 and ARM64 Linux
-machines. A change that only works on the machine it was written on is not
+OpenAlgo Desktop users run on Windows PCs (x64, and ARM64 from 1.0.12),
+Macs, and x64 and ARM64 Linux machines. A change that only works on the machine it was written on is not
 done.
 
 ## Skills
@@ -616,8 +617,8 @@ are in the same commit.
   run against the desktop on the development port.
 - **Frontend**: Vitest unit and component tests carried over from the web with
   the pages, axe accessibility tests, Playwright end-to-end.
-- **CI** runs all of it on Linux x64, Linux ARM64, macOS and Windows, with
-  coverage reported. `cargo fmt --check`, `cargo clippy -D warnings`,
+- **CI** runs all of it on Linux x64, Linux ARM64, macOS and Windows x64,
+  and the Rust tests on Windows ARM64 too, with coverage reported. `cargo fmt --check`, `cargo clippy -D warnings`,
   `biome check`, React Doctor and the code-health gate must be clean.
 
 The maintainer's live OpenAlgo web instance can be used to record new fixtures.
@@ -855,6 +856,33 @@ worktree onto master. CI builds fresh and is unaffected.
   replaces it, so a Windows job that sets one repeats the flag; and
   `scripts/ci/check_windows_dlls.py` refuses a binary that needs a DLL
   Windows does not ship.
+- **Windows ARM64** (aarch64-pc-windows-msvc, from 1.0.12):
+  - ring compiles its C with plain `clang` on this target (its build.rs
+    switches any compiler that is not clang). The runner image lists LLVM,
+    and `.github/actions/clang-for-ring` fails an ARM64 build before it
+    compiles when clang is not on PATH. Never set `CC` or `CXX` to clang: libduckdb-sys passes MSVC's
+    `/EHsc` on every MSVC target, which clang refuses (a test pins that no
+    workflow sets them).
+  - Windows on ARM runs an x64 app under emulation, so an x64 binary in the
+    ARM64 setup would install, start and sign in.
+    `check_windows_dlls.py --machine` (mandatory) is the only check that
+    tells the two apart; each caller names the processor of what it built
+    or installed, never the runner's.
+  - `rust-test-windows-arm` sets RUSTFLAGS, so it repeats `+crt-static`
+    like every Windows job that sets one. Its cargo steps are rust-test's
+    copied word for word, the doc tests aside, and
+    `test_release_workflow.py` fails when they drift: change both.
+  - The update plugin's `{os}-{arch}` key is the architecture the app was
+    compiled for, so an x64 copy on an ARM PC keeps updating to x64. Only
+    the trader moves it, by running the `_arm64-setup.exe`.
+  - The ARM64 NSIS setup has no architecture check of its own, and it
+    shares the x64 one's uninstall entry and install folder, so on an x64
+    PC it replaces a working x64 app with one that cannot start (the data
+    stays). A check has to run in `.onInit` (a forked installer template,
+    passed to the ARM64 build only); `NSIS_HOOK_PREINSTALL` runs after the
+    reinstall page may already have uninstalled the x64 app.
+  - The ARM64 jobs save no Rust cache (the repository's 10 GB budget is
+    full), so every run is cold; their timeouts allow for that.
 - Windows: `sync_all` on a file opened read-only (`File::open(p)?.sync_all()`)
   fails with "Access is denied": the flush needs a handle opened for writing.
   The first REL-02 backup passed on macOS and Linux and failed every backup on

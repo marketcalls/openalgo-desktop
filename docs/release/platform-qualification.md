@@ -12,19 +12,21 @@ required by `ci-ok`, and by the release gate on the tagged commit):
 
 | Check | Systems | Where |
 | --- | --- | --- |
-| Rust tests, Rust coverage floors, frontend tests and coverage thresholds | Ubuntu 22.04 x64 and ARM64, macOS (Apple Silicon), Windows Server 2025 | `rust-test`, `rust-coverage`, `frontend-test` |
-| Installers built | Windows x64 NSIS, macOS Apple Silicon and Intel `.dmg`, Linux x64 and ARM64 `.deb` and AppImage | `tauri-build` |
-| Install on a fresh machine, first start, account created, signed in, a wrong password refused, keys locked until the sign-in (KEY-01), the app's own window loaded its page | `.deb` on Ubuntu 22.04 x64 and ARM64; setup program on Windows Server 2022 and 2025; `.dmg` on Apple Silicon macOS | `install-smoke` (`launch_smoke.py --first-sign-in --window`) |
+| Rust tests, Rust coverage floors, frontend tests and coverage thresholds | Ubuntu 22.04 x64 and ARM64, macOS (Apple Silicon), Windows Server 2025; Rust tests (without the doc tests) also on Windows 11 ARM64 | `rust-test`, `rust-test (windows-11-arm)`, `rust-coverage`, `frontend-test` |
+| Installers built | Windows x64 and ARM64 NSIS, macOS Apple Silicon and Intel `.dmg`, Linux x64 and ARM64 `.deb` and AppImage | `tauri-build` |
+| Install on a fresh machine, first start, account created, signed in, a wrong password refused, keys locked until the sign-in (KEY-01), the app's own window loaded its page | `.deb` on Ubuntu 22.04 x64 and ARM64; x64 setup program on Windows Server 2022 and 2025; ARM64 setup program on Windows 11 ARM64; `.dmg` on Apple Silicon macOS | `install-smoke` (`launch_smoke.py --first-sign-in --window`) |
+| Each Windows app is built for its setup's processor (Windows on ARM would run an x64 app under emulation) and needs no DLL that Windows does not ship | Windows Server 2022 and 2025 (x64), Windows 11 ARM64 | `install-smoke` (`check_windows_dlls.py --machine`) |
 | AppImage starts (FUSE absent: extract-and-run) | Ubuntu 22.04 x64 and ARM64 | `install-smoke` |
 | `.deb` depends on everything the binary links | Ubuntu 22.04 x64 and ARM64 | `install-smoke` (`check_deb.sh`) |
 | Both Mac apps ask for no newer macOS than claimed (10.15; Apple Silicon from 11.0) | Apple Silicon and Intel apps, checked on the Apple Silicon runner | `install-smoke` (`check_macos_min.py`) |
-| The data folder and every file in it are closed to Everyone, Users and the other broad groups | Windows Server 2022 and 2025 | `install-smoke` (`check_windows_acl.ps1`) |
+| The data folder and every file in it are closed to Everyone, Users and the other broad groups | Windows Server 2022 and 2025, Windows 11 ARM64 | `install-smoke` (`check_windows_acl.ps1`) |
 | Packaged `mcp` subcommand over piped stdio, alone and against the running app | every installed app above | `install-smoke` (`mcp_stdio_smoke.py`) |
 | The installed app driven through its window: account, wrong password, sign-in, signed-in shell, sign-out | `.deb` on Ubuntu 22.04 x64 (WebKitGTK) | `native-e2e` |
 
 What CI cannot show: a computer other than GitHub's build machines, an
-Intel Mac or the oldest macOS actually running the app, Windows 10 and 11,
-WebView2 provisioning without internet or under policy, other Linux
+Intel Mac or the oldest macOS actually running the app, Windows 10 and 11
+on a real PC (an x64 one or a Windows on ARM one), the ARM64 setup run over
+an x64 install, WebView2 provisioning without internet or under policy, other Linux
 distributions and desktops, a real broker sign-in in a browser, sleep and
 wake, and signed installers. That is this checklist.
 
@@ -72,6 +74,8 @@ against its `SHA256SUMS.txt`), in sandbox mode, never placing a live order:
 | System | Also check |
 | --- | --- |
 | Windows 11 x64 | Per-user install without administrator rights; the data folder's ACL (`icacls "%APPDATA%\com.openalgo.desktop"` lists only you, SYSTEM and Administrators; also on a redirected or roaming profile if you use one) |
+| Windows 11 on ARM64 | As Windows 11 x64, on a real ARM PC (such as a Snapdragon laptop). Then the move from x64: with the x64 app installed, signed in and holding a broker key, double-click the `_arm64-setup.exe` and take the setup's default on its "already installed" page, leaving **Delete the application data** unticked if it offers to uninstall: the account, broker keys and data are kept and the installed app is the ARM64 one (Task Manager's Architecture column says ARM64). The reverse: the ARM64 setup run on an x64 PC fails with "This app can't run on your PC", and the `_x64-setup.exe` run over it gives back a working app with the data kept. Expected from the installer, not yet tried on a device. In-app update of an ARM64 install from 1.0.13 |
+| Windows 10 on ARM | Stays "Not tested" until one full run of this checklist with the ARM64 setup |
 | Windows 10 x64 | As 11, plus WebView2 three ways: already present; missing with internet (the setup downloads it); missing offline (install Microsoft's Evergreen Standalone Installer first, as the README says) and under an enterprise policy that manages WebView2 |
 | Windows Server 2022 / 2025 with Desktop Experience | CI installs, starts and signs in; by hand: a Remote Desktop session, disconnect versus sign-out, a reboot |
 | Windows Server 2019 with Desktop Experience | Stays "Not tested" until one full run of this checklist |

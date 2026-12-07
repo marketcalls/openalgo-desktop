@@ -19,7 +19,8 @@ Download the installer for your computer from the
 
 | Computer | File to download |
 | --- | --- |
-| Windows 10 or 11 (64-bit) | ends in `_x64-setup.exe` |
+| Windows 10 or 11 (64-bit), Intel or AMD processor | ends in `_x64-setup.exe` |
+| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | ends in `_arm64-setup.exe` |
 | Mac with Apple Silicon (M1 and later) | ends in `_aarch64.dmg` |
 | Mac with an Intel processor | ends in `_x64.dmg` |
 | Linux, 64-bit PC (Ubuntu, Debian, Mint) | ends in `_amd64.deb` or `_amd64.AppImage` |
@@ -27,6 +28,12 @@ Download the installer for your computer from the
 
 Not sure which Mac you have? Open the Apple menu, then **About This Mac**.
 "Chip: Apple M..." means Apple Silicon; "Processor: Intel" means Intel.
+
+Not sure which Windows PC you have? Open **Settings**, **System**, **About**:
+"System type" ends in "x64-based processor" or "ARM-based processor". Take
+the `_arm64-setup.exe` only for an ARM-based processor: it does not run on an
+x64 PC. The `_x64-setup.exe` also runs on a Windows 11 ARM PC, under Windows'
+x64 emulation, but more slowly than the ARM64 app.
 
 There is no Raspberry Pi installer. On a Pi, use
 [OpenAlgo web](https://github.com/marketcalls/openalgo).
@@ -46,7 +53,7 @@ its line there:
 
 ### Windows
 
-1. Run the `_x64-setup.exe` file.
+1. Run the `_x64-setup.exe` file (`_arm64-setup.exe` on a Windows on ARM PC).
 2. It installs for your user only and does not need administrator rights.
 3. If WebView2 is missing (some Windows 10 PCs), the setup downloads and
    installs it, which needs an internet connection.
@@ -231,6 +238,13 @@ profile menu, **Check for Updates**. Nothing is downloaded until you choose
 old one. Your data is kept either way. See
 [Updating OpenAlgo Desktop](../../user/updating.md).
 
+An update keeps the Windows app you installed: a copy from the
+`_x64-setup.exe` on a Windows on ARM PC keeps updating to the x64 app. Only
+if **Settings**, **System**, **About** says "ARM-based processor" under
+System type, you can switch to the ARM64 app: quit OpenAlgo Desktop and run
+the `_arm64-setup.exe`; if it offers to uninstall the old copy first, leave
+**Delete the application data** unticked. Your account and data stay.
+
 ## Uninstalling
 
 | System | How |
@@ -248,6 +262,7 @@ the data folder above (back it up first if you may come back).
 | Problem | Fix |
 | --- | --- |
 | Windows: "Windows protected your PC" | **More info**, then **Run anyway** |
+| Windows: "This app can't run on your PC" after installing | The ARM64 app was installed on an x64 PC. Run the `_x64-setup.exe`; if it offers to uninstall the old copy first, leave **Delete the application data** unticked. Your account and data stay |
 | macOS: "cannot be opened" or "unidentified developer" | Right-click, **Open**, or **Privacy & Security**, **Open Anyway** |
 | macOS: "is damaged and can't be opened" | `xattr -dr com.apple.quarantine "/Applications/OpenAlgo Desktop.app"` |
 | Linux AppImage: FUSE missing | `sudo apt install libfuse2` (`libfuse2t64` on Ubuntu 24.04), or use the `.deb` |

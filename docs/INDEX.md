@@ -70,8 +70,8 @@ page per endpoint.
 
 ## Install and operate
 
-There is no server install in the desktop. The installers for Windows, macOS
-and Linux (x64 and ARM64) replace OpenAlgo web's Ubuntu server install, its
+There is no server install in the desktop. The installers for Windows and
+Linux (x64 and ARM64) and macOS (Apple Silicon and Intel) replace OpenAlgo web's Ubuntu server install, its
 Docker image and its optional gthread web server: one person installs the app
 on their own computer, signs in and connects a broker, and every setting is
 made inside the app. To run OpenAlgo on a server, a VPS, a Raspberry Pi or in

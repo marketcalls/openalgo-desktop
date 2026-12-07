@@ -53,9 +53,9 @@ shape almost every decision in the code:
 2. **A long-lived process.** The app stays open all trading day through
    reconnects and sleep; anything leaked per request, tick or reconnect
    accumulates until it dies.
-3. **Four platforms, all first-class.** Windows x64, macOS (Apple Silicon and
-   Intel), Linux x64 and Linux ARM64. A change that only works on the machine
-   it was written on is not done.
+3. **Every platform first-class.** Windows x64 and ARM64, macOS (Apple
+   Silicon and Intel), Linux x64 and Linux ARM64. A change that only works on
+   the machine it was written on is not done.
 
 ## 2. The one-page checklist
 

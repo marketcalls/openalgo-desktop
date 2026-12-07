@@ -25,8 +25,9 @@ broker is logged in at a time. How each one signs in:
 
 ### Which computers does it run on?
 
-Windows 10 and 11 (64-bit), macOS 10.15 or later (Apple Silicon and Intel),
-and 64-bit Linux on x64 or ARM64 (Ubuntu 22.04 or later, Debian 12 or later,
+Windows 10 and 11 (64-bit), Windows 11 on ARM (ARM64, such as Snapdragon
+PCs), macOS 10.15 or later (Apple Silicon and Intel), and 64-bit Linux on x64
+or ARM64 (Ubuntu 22.04 or later, Debian 12 or later,
 Linux Mint 21 or later). It needs a desktop session: it does not run on a
 headless server, in Docker or as a background service. It does not support
 Raspberry Pi: use OpenAlgo web on a Pi. The full table is in the
