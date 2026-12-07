@@ -554,14 +554,14 @@ describe('F-575: the option symbol Option Type label and strike offset choices',
     expect(pair.map((button) => button.textContent)).toEqual(['Call', 'Put'])
   })
 
-  it.each(['OTM12', 'ITM25', 'OTM40'])('shows a stored far offset %s', (offset) => {
+  it.each(['OTM12', 'ITM25', 'OTM40', 'OTM51'])('shows a stored far offset %s', (offset) => {
     openPanel('optionSymbol', { underlying: 'NIFTY', offset })
     expect(shownUnder('Strike Offset')).toBe(offset)
   })
 
   it('stores the offset picked', () => {
     openPanel('optionSymbol', { underlying: 'NIFTY', offset: 'ATM' })
-    // fireEvent, not userEvent: typing through 51 choices runs past the test timeout.
+    // fireEvent, not userEvent: typing through 101 choices runs past the test timeout.
     fireEvent.click(under('Strike Offset', 'button'))
     fireEvent.click(screen.getByRole('option', { name: 'ITM7' }))
     expect(stored().offset).toBe('ITM7')

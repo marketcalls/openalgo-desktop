@@ -273,6 +273,38 @@ async fn underlyings_and_lookups_have_the_web_shapes() {
     assert_eq!(list[0], "BANKNIFTY", "indices first, sorted: {:?}", list);
 }
 
+/// Web blueprints/scalping.py `strikes` (structure only unless
+/// `?quotes=true`, web db516b8477), needed before the terminal asks for 50
+/// strikes either side (openalgo#2654): the ladder costs one underlying
+/// quote, never a quote per leg.
+#[tokio::test]
+async fn the_strike_ladder_is_structure_only_unless_quotes_are_asked_for() {
+    let h = H::new().await;
+    let (cookie, _) = session(&h);
+    let leg_quotes = |h: &H| {
+        h.mock
+            .calls()
+            .iter()
+            .filter(|c| matches!(c, MockCall::MultiQuotes(_)))
+            .count()
+    };
+    let path = "/scalping/api/strikes?underlying=NIFTY&exchange=NFO&expiry=06OCT26&strike_count=50";
+    let (s, b) = call(&h, req(Method::GET, path, None, Some(&cookie), None)).await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(b["quotes_included"], false);
+    assert_eq!(b["fo_exchange"], "NFO");
+    let chain = b["chain"].as_array().unwrap();
+    assert!(chain.len() > 20, "{}", chain.len());
+    assert!(chain.iter().all(|r| r["ce"]["symbol"].is_string()));
+    assert_eq!(leg_quotes(&h), 0);
+
+    let quoted = format!("{}&quotes=TRUE", path);
+    let (s, b) = call(&h, req(Method::GET, &quoted, None, Some(&cookie), None)).await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(b["quotes_included"], true);
+    assert!(leg_quotes(&h) > 0);
+}
+
 #[tokio::test]
 async fn order_validation_matches_the_web() {
     let h = H::new().await;

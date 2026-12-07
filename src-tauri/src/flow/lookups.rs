@@ -30,8 +30,11 @@ const NSE_INDICES: [&str; 5] = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", 
 const BSE_INDICES: [&str; 3] = ["SENSEX", "BANKEX", "SENSEX50"];
 /// `MAX_LOT_SIZE_LOOKUP`: a margin basket holds at most 50 positions.
 pub const MAX_LOT_SIZE_LOOKUP: usize = 50;
-/// `OPTION_STRIKE_WINDOW`: strikes either side of ATM in the leg builder.
-pub const OPTION_STRIKE_WINDOW: i64 = 25;
+/// `OPTION_STRIKE_WINDOW`: strikes returned either side of ATM: the
+/// executor's full ITM50/OTM50 range, so every offset the editor offers has a
+/// strike row to confirm it. The chain is built without quotes, so the wider
+/// window costs no broker calls.
+pub const OPTION_STRIKE_WINDOW: i64 = 50;
 
 /// `GET /flow/api/index-symbols`: every options underlying with a usable
 /// lot size; one without is left out, never listed with null.

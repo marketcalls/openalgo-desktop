@@ -111,6 +111,8 @@ pub async fn strikes(State(ctx): Ctx, Query(q): Q) -> Response {
             arg(&q, "exchange"),
             arg(&q, "expiry"),
             q.get("strike_count").map(String::as_str),
+            q.get("quotes")
+                .is_some_and(|v| v.trim().eq_ignore_ascii_case("true")),
         )
         .await,
     )

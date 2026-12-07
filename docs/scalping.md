@@ -28,8 +28,8 @@ Open it from the profile menu, **Scalping** (`/scalping`).
   exchanges).
 - **Options**: pick the **Underlying** (indices first, then stocks; type to
   filter), the **Expiry** (the nearest is chosen for you) and the **Call
-  Strike** and **Put Strike** (at the money by default; for MCX and CDS from
-  the current-month future's price).
+  Strike** and **Put Strike** (at the money by default, with up to 50 strikes
+  either side; for MCX and CDS from the current-month future's price).
 - **Futures**: the nearest expiry is chosen for you. **Equity**: search the
   symbol.
 

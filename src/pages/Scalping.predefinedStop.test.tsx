@@ -127,6 +127,14 @@ describe('Scalping predefined stop-loss', () => {
     localStorage.clear()
   })
 
+  // Web 3024f59b63 (#2654): the Call and Put strike lists reach 50 strikes
+  // either side of ATM, the most the strikes endpoint returns.
+  it('asks for 50 strikes either side of ATM', async () => {
+    mountPage()
+    await waitFor(() => expect(scalping.getStrikes).toHaveBeenCalled())
+    expect(scalping.getStrikes.mock.calls[0][3]).toBe(50)
+  })
+
   it('uses a live tick that is fresh, without reading a quote', async () => {
     feed.data = new Map([[`NFO:${CE}`, { data: { ltp: 150 }, lastUpdate: Date.now() }]])
     mountPage()
