@@ -646,11 +646,16 @@ fn rebase(url: &str, host: &str) -> String {
 }
 
 /// The OAuth authorize URL for a member (`client_id` / `app_key` is the
-/// half after `:::` when the stored key is `userid:::key`).
-pub fn authorize_url(cfg: &NorenConfig, api_key: &str, state: &str) -> String {
+/// half after `:::` when the stored key is `userid:::key`); `None` when
+/// that half is empty, and the sign-in is then refused with the fix
+/// (`auth::begin_login`) instead of opening the broker's page.
+pub fn authorize_url(cfg: &NorenConfig, api_key: &str, state: &str) -> Option<String> {
     let key = auth::split_api_key(api_key, None).1;
+    if key.is_empty() {
+        return None;
+    }
     let enc = |s: &str| urlencoding::encode(s).into_owned();
-    match cfg.login {
+    Some(match cfg.login {
         Login::GenAcsTok { authorize_url } => format!(
             "{}?client_id={}&state={}",
             authorize_url,
@@ -665,7 +670,7 @@ pub fn authorize_url(cfg: &NorenConfig, api_key: &str, state: &str) -> String {
                 enc(state)
             )
         }
-    }
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -770,6 +775,10 @@ impl Broker for NorenBroker {
 
     fn symbols(&self) -> Option<&SymbolResolver> {
         Some(&self.symbols)
+    }
+
+    async fn begin_login(&self, credentials: &BrokerCredentials) -> Result<Option<String>> {
+        auth::begin_login(self.cfg.name, credentials)
     }
 
     async fn authenticate(&self, credentials: BrokerCredentials) -> Result<AuthResponse> {

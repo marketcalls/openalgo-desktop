@@ -294,9 +294,7 @@ fn noren_authorize_url(broker: &str, api_key: &str, state: &str) -> Option<Strin
         "flattrade" => flattrade::config(),
         _ => return None,
     };
-    Some(crate::brokers::families::noren::authorize_url(
-        config, api_key, state,
-    ))
+    crate::brokers::families::noren::authorize_url(config, api_key, state)
 }
 
 fn authorize_url_string(
@@ -810,6 +808,13 @@ mod tests {
             .unwrap()
             .url
             .starts_with("https://go.mynt.in/OAuthlogin/authorize/oauth?client_id=k"));
+        // A key with nothing after `:::` builds no address (web zebu,
+        // openalgo#2647): the adapter's `begin_login` refuses it instead.
+        for b in ["shoonya", "zebu", "tradesmart", "flattrade"] {
+            for key in ["U1:::", ":::", " ::: "] {
+                assert!(authorize_url(b, key, "r", "s").is_none(), "{} {:?}", b, key);
+            }
+        }
         assert_eq!(auth_type("firstock"), AuthType::Form);
         let f = login_fields("firstock");
         assert_eq!(

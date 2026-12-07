@@ -1564,6 +1564,57 @@ async fn tradesmart_a_not_ok_placement_is_refused_with_its_reason() {
     }
 }
 
+/// Web `test_noren_oauth_login_inputs.py::test_zebu_sign_in_reports_a_malformed_key`
+/// and `test_zebu_token_exchange_reports_a_malformed_key` (openalgo#2647):
+/// a key whose client id after `:::` is empty starts no sign-in at the
+/// broker and reaches no token exchange; both answer a login failure that
+/// says how to fix the key. A bare key stays the app key, with the user id
+/// from its own field (`auth::split_api_key`), a recorded Desktop form.
+#[tokio::test]
+async fn a_key_without_its_client_id_is_refused_before_the_broker() {
+    for cfg in [
+        zebu::config(),
+        shoonya::config(),
+        tradesmart::config(),
+        flattrade::config(),
+    ] {
+        let (b, fake, _) = noren(cfg).await;
+        for key in ["Z56004:::", ":::", ""] {
+            let creds = BrokerCredentials {
+                api_key: key.into(),
+                api_secret: Some("sec".into()),
+                ..Default::default()
+            };
+            let e = b.begin_login(&creds).await.unwrap_err();
+            assert!(
+                e.client_message().contains("API key is incomplete"),
+                "{} {:?}: {}",
+                cfg.id,
+                key,
+                e.client_message()
+            );
+            let e = b
+                .authenticate(BrokerCredentials {
+                    auth_code: Some("c".into()),
+                    ..creds
+                })
+                .await
+                .unwrap_err();
+            assert!(
+                e.client_message().contains("API key is missing"),
+                "{}",
+                cfg.id
+            );
+        }
+        assert!(fake.calls("/GenAcsTok").is_empty() && fake.calls("/apitoken").is_empty());
+        let full = BrokerCredentials {
+            api_key: "Z56004:::Z56004_U".into(),
+            ..Default::default()
+        };
+        assert_eq!(b.begin_login(&full).await.unwrap(), None, "{}", cfg.id);
+    }
+}
+
 #[tokio::test]
 async fn zebu_has_no_margin_and_keeps_sl_m() {
     let (b, fake, auth) = noren(zebu::config()).await;

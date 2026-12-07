@@ -35,6 +35,23 @@ pub fn split_api_key(api_key: &str, client_id: Option<&str>) -> (String, String)
     }
 }
 
+/// A sign-in the catalogue built no authorize URL for: the stored key has
+/// no app key (`userid:::`), which no broker page signs in with. Refused
+/// with the fix as a login failure (web zebu `authenticate_broker` and the
+/// brlogin redirect, openalgo#2647), never sent to the broker.
+pub(crate) fn begin_login(name: &str, creds: &BrokerCredentials) -> Result<Option<String>> {
+    if split_api_key(&creds.api_key, creds.client_id.as_deref())
+        .1
+        .is_empty()
+    {
+        return Err(AppError::Validation(format!(
+            "Your {} API key is incomplete: the part after ::: is empty. Enter the full key on the Broker Configuration page.",
+            name
+        )));
+    }
+    Ok(None)
+}
+
 /// The token-exchange request: (body, content type).
 pub fn exchange_request(
     login: Login,
