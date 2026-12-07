@@ -54,6 +54,19 @@ pub fn mtime_of(meta: &fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+/// A module's version: its modification time in microseconds since the
+/// epoch, 0 when unknown. A versioned module URL is cached for a year, so
+/// whole seconds would keep an indicator saved twice within one second on
+/// its old URL. Microseconds stay below JavaScript's largest safe integer
+/// (2^53 of them is about the year 2255), so the chart reads it exactly.
+fn version_of(meta: &fs::Metadata) -> i64 {
+    meta.modified()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+        .and_then(|d| i64::try_from(d.as_micros()).ok())
+        .unwrap_or(0)
+}
+
 /// A regular file directly inside `dir`, never a link to one elsewhere.
 pub fn plain_file(dir: &Path, name: &str) -> Option<fs::Metadata> {
     let meta = fs::symlink_metadata(dir.join(name)).ok()?;
@@ -79,7 +92,7 @@ pub fn list(dir: &Path) -> Vec<IndicatorModule> {
             // worth failing the picker over.
             let meta = plain_file(dir, &file)?;
             Some(IndicatorModule {
-                mtime: mtime_of(&meta),
+                mtime: version_of(&meta),
                 file,
             })
         })
@@ -136,6 +149,26 @@ mod tests {
             .unwrap();
         assert!(list(dir.path()).is_empty());
         assert!(matches!(read(dir.path(), "x.js"), Fetch::Missing));
+    }
+
+    /// Web test/test_custom_indicators_cache.py::test_a_save_within_the_same_second_changes_the_version
+    #[test]
+    fn a_save_within_the_same_second_changes_the_version() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let demo = dir.path().join("demo.js");
+        fs::write(&demo, "export default 1").unwrap();
+        let second = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let touch = |at: Duration| {
+            let f = fs::OpenOptions::new().write(true).open(&demo).unwrap();
+            f.set_modified(second + at).unwrap();
+        };
+        touch(Duration::from_millis(100));
+        let first = list(dir.path())[0].mtime;
+        touch(Duration::from_millis(600));
+        let again = list(dir.path())[0].mtime;
+        assert_ne!(first, again);
+        assert!(again < 1_i64 << 53);
     }
 
     #[test]
