@@ -9,7 +9,7 @@ which file answers it, plus the decisions each shape forces.
 | long only | `long-only.oscript` | when to be out, since there is no short to flip into |
 | short only | `short-only.oscript` | the same, mirrored, and the borrow is not modelled |
 | stop and reverse | `stop-and-reverse.oscript` | the size of the turning order |
-| a stop and a target | `stop-and-target.oscript` | distances, and the size that makes the stop cost what you meant |
+| a stop and a target | `stop-and-target.oscript` | distances, and the size that makes the stop cost what you meant (backtest only: see below) |
 | intraday, flat by the close | `intraday-session.oscript` | the window is not the session |
 | a study, no orders | `study-bands.oscript` | whether this should be placing orders at all |
 | another timeframe, labels on a crossing | `mtf-ema-crossover.oscript` | which bars the average runs on, and when a coarse bar counts |
@@ -36,9 +36,9 @@ strategy can plot.
 
 ## What `/trading` draws of a study
 
-Two things are drawn on `/trading` with openalgo-script 0.8.1 that were not
-with 0.5.0, because the platform now tells the chart adapter which chart
-version it draws on:
+From openalgo-script 0.8.0 (the pin is 0.9.0), `/trading` draws two things
+0.5.0 did not, because the platform tells the chart adapter which chart version
+it draws on:
 
 - **A band whose colour is computed per bar.** The band in
   `study-bands.oscript` is one (`shade ? aqua : none`), and so is a colour that
@@ -132,6 +132,12 @@ order.bracket("Break", loss = stopDistance, profit = targetDistance)
 `profit` and `loss` are **distances from the entry**, in the instrument's own
 price units. There is no `stop` or `target` argument on this call.
 
+This is a backtest shape. A live run on the desktop sends single orders and
+cancellations, so it cannot send a stop and a target as one order: the bar that
+calls `order.bracket` or `exit` is refused whole and the run stops (see the list
+below). A strategy meant to run live checks its stop and its target on each bar
+and calls `close(tag)` itself.
+
 Then size from the risk, rather than fixing the quantity and letting the loss be
 whatever the stop distance makes it:
 
@@ -185,6 +191,28 @@ should be there:
 
 The full marked list is in [`library.md`](./library.md), and it is generated
 from the compiler, so it is right for the version actually installed.
+
+## What a live run on the desktop will not send
+
+A strategy started from the Strategies panel runs live in the app's hidden
+runner window, on the same engine as the backtest, and the app turns each order
+it decides into a single order for the deployment's instrument. Two shapes that
+compile and backtest on `/trading` do not trade there. Neither is refused when
+the run starts; each is met on the bar that asks for it:
+
+- **`exit` and `order.bracket`.** The app cannot send a stop and a target as
+  one order. The bar that asks for one is refused whole: nothing that bar asked
+  for is sent, the entry beside the bracket included, the run's log says the
+  script asked for an order the runner cannot send as one piece, and the run
+  stops. A position the run already holds is left as it is, with no stop.
+- **A quantity counted in cash or as a share of equity** (`qtyType = "cash"`
+  or `"equityPercent"` on `strategy`). The app sends a count of units or lots.
+  Such an order is not sent: the run's log says a quantity counted in that unit
+  cannot be sent from this runner, the strategy is told the order was rejected,
+  and the run goes on without it.
+
+OpenAlgo web's server runner refuses both of these, and a few shapes more, when
+the strategy is started. Change the script, or keep it for backtests.
 
 ---
 

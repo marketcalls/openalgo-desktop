@@ -797,6 +797,44 @@ fn openscript_loads_with_its_references_and_examples() {
     assert!(set.find("openscript", Surface::Voice).is_none());
 }
 
+/// openalgo#2652 lists what the web's server runner refuses at start; the
+/// desktop's pages say what its own live runner does instead
+/// (`trading::runner::orders::plan`, `Runner::send_intents`): a bracket or
+/// `exit` stops the run on the bar that asks for it, and an order sized in
+/// cash or as a share of equity is not sent.
+#[test]
+fn the_openscript_pages_say_what_a_live_run_here_sends() {
+    use crate::trading::runner::orders::{plan, Planned};
+    let intent = |kind: &str, qty_type: &str| {
+        json!({"intentId": 1, "kind": kind, "side": "buy", "qty": 1.0,
+               "qtyType": qty_type, "type": "market"})
+    };
+    assert!(matches!(
+        plan(&intent("bracket", "units"), None),
+        Planned::Unroutable { .. }
+    ));
+    for qty_type in ["cash", "equityPercent"] {
+        assert!(matches!(
+            plan(&intent("place", qty_type), None),
+            Planned::Refuse { reason, .. } if reason.ends_with("cannot be sent from this runner")
+        ));
+    }
+    assert!(matches!(
+        plan(&intent("place", "lots"), Some(50)),
+        Planned::Place(_)
+    ));
+    let set = shipped();
+    let skill = set.find("openscript", Surface::Chart).unwrap().1.unwrap();
+    let page = |path: &str| normalise(&skill.read_reference(path).unwrap());
+    let strategies = page("reference/strategies.md");
+    assert!(strategies.contains("## What a live run on the desktop will not send"));
+    assert!(!strategies.contains("server runner will not start"));
+    assert!(page("examples/stop-and-target.oscript").contains("DOES NOT RUN LIVE ON THE DESKTOP"));
+    // `print` is a log effect: the backtest is not asked for the log and the
+    // runner's route keeps only order intents (src/runner/driver.ts).
+    assert!(page("reference/pitfalls.md").contains("On the desktop nothing shows that log yet"));
+}
+
 /// The web's `test_flow_builder_loads_with_its_node_reference`, with the
 /// desktop's second page: the import-format contract the Flow tools cite
 /// (lead decision 17). The scripts are never references.

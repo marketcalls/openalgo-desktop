@@ -11,10 +11,12 @@ version 1
 // session's.
 //
 // The spec is `"HHMM-HHMM"` with an optional day list, days 1 for Monday
-// through 7 for Sunday: `"0925-1500:12345"` is weekdays only. A malformed spec
-// written as a literal is OS3008 at compile time rather than a surprise at
-// runtime. A window whose end is before its start crosses midnight, which is
-// what an overnight commodity session needs.
+// through 7 for Sunday: `"0925-1500:12345"` is weekdays only. NOTHING CHECKS
+// THE SPELLING. A malformed spec ("925-1500", "2500-1500", "0925-1500:8")
+// compiles clean and is absent on every bar, so the strategy never enters and
+// nothing reports it. Check the spec by eye, then backtest it on /trading and
+// look for entries in the trade list. A window whose end is before its start
+// crosses midnight, which is what an overnight commodity session needs.
 //
 // SQUARING OFF ON `session.isLastBar` RATHER THAN ON A CLOCK. It is true on the
 // last bar of the SCHEDULED session even when trading stopped early, and it

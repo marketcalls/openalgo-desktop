@@ -96,6 +96,20 @@ On bar 0 there is no `[1]`, so a flip test can read as true whichever way the
 trend happened to start, and the run opens a position on the first bar of every
 backtest. It is invisible in a long test and dominant in a short one.
 
+### A malformed `session.isIn` window compiles and never holds
+
+```
+canEnter = session.isIn("925-1500")    // compiles, and is absent on every bar
+canEnter = session.isIn("0925-1500")   // HHMM-HHMM, then an optional :12345
+```
+
+Nothing checks the spelling of a window, whether it is written as a literal or
+read from an input. A spec that is not `HHMM-HHMM` with an optional `:` and day
+digits 1 to 7, or that names a time not on a clock (an end of `2400` is
+allowed), is absent on every bar, so a strategy gated on it never enters and
+nothing says why. Read the spec by eye, then backtest it and check that the
+trade list has entries.
+
 ---
 
 ### Any minute timeframe reads on a chart; a strategy run live still needs a multiple
@@ -281,9 +295,10 @@ so write that:
 units = max(1, floor(risk / stopDistance))
 ```
 
-Whole families are planned: all of `leg.*`, all of `book.*`, most of `pos.*`
-beyond size and side (`pos.equity`, `pos.netProfit`, `pos.winRate`,
-`pos.barsHeld`), and most of `order.*` beyond `place`, `bracket` and `reverse`.
+Whole families are planned: all of `leg.*`, all of `book.*`, all of `pos.*`
+except `pos.size`, `pos.avgPrice`, `pos.isFlat`, `pos.isLong` and `pos.isShort`
+(so `pos.equity`, `pos.netProfit`, `pos.winRate` and `pos.barsHeld` are
+planned), and most of `order.*` beyond `place`, `bracket` and `reverse`.
 A strategy that wants to read its own equity mid-run cannot, in this version.
 
 **Do not reach for the nearest name that compiles.** A neighbour computes
@@ -446,11 +461,15 @@ get to place orders. There is no third thing.
 
 ```
 log("entered long")     // OS3011: log's x is number; string was given
+print("entered long")   // writes to the script's log
 ```
 
-There is no logging call in this version. `alert(message, id, title, frequency)`
-is how a script says something, and it goes to the platform's alert delivery,
-not to a console.
+The logging call is `print(value)`, which writes a value to the script's log
+with the bar's time. `alert(message, id, title, frequency)` is for telling
+somebody something: it goes to the platform's alert delivery, not to a log.
+On the desktop nothing shows that log yet: a `/trading` backtest does not
+collect it, and a live run's log holds the app's own lines, not what a script
+prints. To watch a value there, plot it.
 
 ### There are nineteen colours, and `transparent` is not one of them
 

@@ -32,8 +32,8 @@ with no more said, it is probably `chart-indicator`.
 This skill is the web repository's `openscript` skill, carried over for
 OpenAlgo Desktop. The desktop pins the same `openalgo-script` (0.9.0, in
 `package.json` at the repository root) and compiles in the page exactly as the
-web does, so the library, pitfalls, strategies and examples apply unchanged.
-What differs:
+web does, so the library, pitfalls, strategies and examples apply as written,
+and say where a live run here differs from the web's. What differs:
 
 - **Install folder.** The web writes `strategies/openscript/` in its checkout.
   The desktop keeps scripts in the `openscript/` folder of its app data
@@ -76,8 +76,9 @@ That makes two silent failures possible, and both matter more than a compile
 error:
 
 - **A source with no program is a strategy that cannot run.** It saves, it opens
-  in the editor, it appears in the list, and starting it is refused a minute
-  later in a log nobody is reading.
+  in the editor and it appears in the list. A Start is refused with "has no
+  compiled program yet"; a scheduled start is skipped with only a warning in the
+  app's log, which is the case nobody sees.
 - **A program built from different text is worse.** A run executes one script
   while a trader reads another.
 
@@ -116,6 +117,14 @@ instrument and timeframe rather than changing the script.
 
 `reference/strategies.md` ends with the four steps between a compile and money,
 and they are not optional.
+
+**A backtest on `/trading` is not a live run.** A strategy started from the
+Strategies panel runs on the same engine, but the app sends each order it
+decides as a single order counted in units or lots: a bar that calls `exit` or
+`order.bracket` is refused whole and stops the run, and an order sized in cash
+or as a share of equity is not sent. `reference/strategies.md` lists both under
+"What a live run on the desktop will not send"; check a strategy meant to run
+live against that list before writing it.
 
 ## Run it on bars before installing
 
@@ -249,3 +258,6 @@ delete that bug's entry if the release carries the fix.
 **Bumping `openalgo-script` means updating this skill in the same change**, the
 way a chart bump does. Run the generator, run both checks, then update the prose
 by hand: the generator owns the name table and nothing generates the teaching.
+Nothing checks the measured numbers in `reference/porting-from-javascript.md`
+either, so re-read that page too and re-measure a row whose numbers a release
+could move.
