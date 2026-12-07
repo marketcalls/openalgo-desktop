@@ -249,7 +249,24 @@ async fn basket_margin(b: &NorenBroker, s: &Session, legs: &[MarginLeg]) -> Resu
         let in_use = margin_in_use(b, s).await?;
         return own_basket_margin(&v, in_use);
     }
-    Ok((b.cfg.hooks.margin_total)(&v))
+    margin_of(b, "/GetBasketMargin", &v)
+}
+
+/// The margin figure of an Ok margin answer; one that carries none fails
+/// the calculation by name (web tradesmart `calculate_margin_api`: "Failed
+/// to calculate margin", openalgo#2647), never a margin of 0.
+fn margin_of(b: &NorenBroker, endpoint: &str, v: &Value) -> Result<f64> {
+    (b.cfg.hooks.margin_total)(v).ok_or_else(|| {
+        tracing::warn!(
+            broker = b.cfg.id,
+            "{} answered Ok without a margin",
+            endpoint
+        );
+        AppError::Broker(format!(
+            "{} did not return the margin for this order. Try again.",
+            b.cfg.name
+        ))
+    })
 }
 
 /// `/GetOrderMargin` per leg, summed (no hedge benefit between legs).
@@ -266,7 +283,7 @@ async fn per_leg_margin(b: &NorenBroker, s: &Session, legs: &[MarginLeg]) -> Res
             .post_raw("/GetOrderMargin", body, s, Category::Data)
             .await?;
         let v = check(b.cfg.name, "/GetOrderMargin", v)?;
-        total += (b.cfg.hooks.margin_total)(&v);
+        total += margin_of(b, "/GetOrderMargin", &v)?;
     }
     Ok(total)
 }

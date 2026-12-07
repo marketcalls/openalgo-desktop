@@ -964,7 +964,7 @@ fn basket_margin_body_first_leg_flat() {
     assert_eq!(b["actid"], "U1");
     assert_eq!(b["basketlists"], json!([{"exch":"NFO","tsym":"B"}]));
     assert!(basket_body("U1", vec![]).is_none());
-    assert_eq!(hooks::order_margin(&json!({"marginused":"7"})), 7.0);
+    assert_eq!(hooks::order_margin(&json!({"marginused":"7"})), Some(7.0));
     assert_eq!(
         hooks::cancel_message(&json!({"emsg":"x"})).as_deref(),
         Some("x")

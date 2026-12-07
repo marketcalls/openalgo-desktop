@@ -249,8 +249,9 @@ pub struct NorenHooks {
     /// Collateral from a `/Limits` response.
     pub collateral: fn(&Value) -> f64,
     /// Total margin from a `GetBasketMargin` / `GetOrderMargin` response
-    /// (`MarginApi::Basket`, `PerLeg`).
-    pub margin_total: fn(&Value) -> f64,
+    /// (`MarginApi::Basket`, `PerLeg`); `None` when the answer carries no
+    /// margin, which fails the calculation rather than reading as 0.
+    pub margin_total: fn(&Value) -> Option<f64>,
     /// Message of a refused `/CancelOrder`.
     pub cancel_error: fn(&Value) -> Option<String>,
 }
@@ -544,17 +545,24 @@ pub mod hooks {
         }
     }
 
-    /// `marginused` (shoonya basket).
-    pub fn margin_used(r: &Value) -> f64 {
-        num_f64(r.get("marginused"))
+    /// `marginused`, 0 when left out (shoonya basket, web
+    /// `float(response_data.get("marginused", 0) or 0)`).
+    pub fn margin_used(r: &Value) -> Option<f64> {
+        Some(num_f64(r.get("marginused")))
     }
 
-    /// `ordermargin`, else `marginused` (tradesmart per leg).
-    pub fn order_margin(r: &Value) -> f64 {
-        match r.get("ordermargin") {
-            Some(v) if !v.is_null() => num_f64(Some(v)),
-            _ => num_f64(r.get("marginused")),
+    /// `ordermargin`, else `marginused` (tradesmart per leg). A missing,
+    /// empty or non-numeric figure is no margin, never 0 (web
+    /// `parse_order_margin`, openalgo#2647).
+    pub fn order_margin(r: &Value) -> Option<f64> {
+        let given = |k: &str| r.get(k).filter(|v| !v.is_null() && v.as_str() != Some(""));
+        let raw = given("ordermargin").or_else(|| given("marginused"))?;
+        match raw {
+            Value::Number(n) => n.as_f64(),
+            Value::String(t) => t.trim().parse::<f64>().ok(),
+            _ => None,
         }
+        .filter(|m| m.is_finite())
     }
 
     /// `message` (shoonya, flattrade, zebu read this, not `emsg`).
