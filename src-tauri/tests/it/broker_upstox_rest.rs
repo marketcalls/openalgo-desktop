@@ -421,6 +421,14 @@ async fn books_return_openalgo_symbols() {
     assert_eq!(p[0].average_price, 571.0);
     let h = b.get_holdings(&auth()).await.unwrap();
     assert_eq!(h[0].symbol, "NHPC");
+    // The totals come from the raw rows (openalgo#2642): RELIANCE, sent
+    // without an average price, adds its value but no cost or P&L.
+    let book = b.get_holdings_with_totals(&auth()).await.unwrap();
+    assert_eq!(book.holdings, h);
+    let t = book.totals.unwrap();
+    assert_eq!(t.totalholdingvalue, 36.0 * 80.0 + 10.0 * 1400.0);
+    assert_eq!(t.totalinvvalue, 36.0 * 77.13);
+    assert_eq!(t.totalprofitandloss, 103.3333);
 }
 
 #[tokio::test]

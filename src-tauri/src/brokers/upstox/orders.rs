@@ -213,11 +213,28 @@ pub async fn get_positions(b: &UpstoxBroker, auth: &AuthToken) -> Result<Vec<Pos
     ))
 }
 
-pub async fn get_holdings(b: &UpstoxBroker, auth: &AuthToken) -> Result<Vec<Holding>> {
+async fn raw_holdings(b: &UpstoxBroker, auth: &AuthToken) -> Result<Vec<UpstoxHolding>> {
     let path = "/v2/portfolio/long-term-holdings";
-    let rows: Vec<UpstoxHolding> =
-        read_list(b, auth, path, &[], unreadable(Book::Holdings)).await?;
-    Ok(mapping::map_holdings(rows, b.resolver()))
+    read_list(b, auth, path, &[], unreadable(Book::Holdings)).await
+}
+
+pub async fn get_holdings(b: &UpstoxBroker, auth: &AuthToken) -> Result<Vec<Holding>> {
+    Ok(mapping::map_holdings(
+        raw_holdings(b, auth).await?,
+        b.resolver(),
+    ))
+}
+
+/// Holdings with the totals the web computes on the raw rows
+/// (`mapping::portfolio_stats`): a holding without a cost is left out of
+/// the cost and P&L, which the mapped rows (cost 0) cannot tell.
+pub async fn get_holdings_book(b: &UpstoxBroker, auth: &AuthToken) -> Result<HoldingsBook> {
+    let rows = raw_holdings(b, auth).await?;
+    let totals = mapping::portfolio_stats(&rows);
+    Ok(HoldingsBook {
+        holdings: mapping::map_holdings(rows, b.resolver()),
+        totals: Some(totals),
+    })
 }
 
 /// Cancel every raw `open` / `trigger pending` order, one call each (Upstox
