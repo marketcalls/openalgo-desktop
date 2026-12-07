@@ -290,7 +290,7 @@ Dates and times:
 | 429 | `{"message": "100 per 1 second"}` | Rate limit (no `status`, no rate-limit headers). See [Rate limiting](./rate-limiting.md) |
 | 429 | `{"status": "error", "message": "OpenAlgo is pacing requests to stay within your broker's rate limit, ..."}` | The request would have waited too long for its turn at your broker, so it was not sent |
 | 500 | `{"status": "error", "message": "An unexpected error occurred"}` | The `Content-Type` is not JSON |
-| 500 | `{"message": "Internal Server Error"}` | The JSON body is not an object (for example an array) |
+| 500 | `{"message": "Internal Server Error"}` | The JSON body is not an object (for example an array). [`/cancelgttorder`](./order-management/cancelgttorder.md#errors), [`/modifygttorder`](./order-management/modifygttorder.md#errors), `/slack/notify` and `/discord/notify` answer 400 `{"status": "error", "message": "Send the request as a JSON object."}` instead |
 | 501 | `{"status": "error", "message": "..."}` | Your broker does not offer the operation (for example a live GTT with a broker that has none) |
 | 502 | `{"status": "error", "message": "The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again."}` | An order was sent and the broker's answer was lost (see below) |
 | 503 | `{"status": "error", "message": "Sign in to OpenAlgo to use the API. ..."}` | OpenAlgo is locked: nobody has signed in since it started, or you logged out |
