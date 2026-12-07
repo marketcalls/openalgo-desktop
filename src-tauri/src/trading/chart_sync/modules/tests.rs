@@ -51,8 +51,9 @@ fn none() -> Held {
     Held::default()
 }
 
+/// A plainly fake API key, distinct from the `ab` hashes and `new_key`.
 fn api_key() -> String {
-    ["6f1c0d3e9b8a7f6e5d4c3b2a", "19081726354433221100ffee"].concat()
+    "ef".repeat(24)
 }
 
 fn broker_token() -> String {
