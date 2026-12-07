@@ -121,6 +121,10 @@ If your broker is busy, a request may be refused for a moment; refresh again.
 - An empty tool usually means the underlying has no options at your broker,
   the expiry has passed, or the master contract has not loaded.
 - The tools follow your theme and accent colour.
+- The options tools write numbers the Indian way (1,23,456.78): prices to two
+  decimals, strikes as listed, and open interest and GEX totals in lakh (L) and
+  crore (Cr). A time is shown with its date on the Indian clock (07 Dec 2026,
+  10:15 IST).
 
 ## Related
 
