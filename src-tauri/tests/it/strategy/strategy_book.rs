@@ -215,3 +215,47 @@ async fn a_failed_pending_row_delete_rolls_the_fill_back_with_it() {
     assert_eq!(leg_of(&book), Some((5.0, 0.0)));
     assert_eq!(book.pending_fill_count().unwrap(), 0);
 }
+
+fn holds(c: &rusqlite::Connection, sql: &str) -> bool {
+    c.query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+/// Web test/test_strategy_book_owner_and_migration.py::test_a_column_migration_that_fails_leaves_the_book_uninitialized
+///
+/// openalgo#2641. Desktop already holds this: the book's tables, with
+/// `applied_notional` in its CREATE TABLE since the book was ported, are one
+/// migration step that rolls back and stays unrecorded when it fails, and the
+/// failure fails the database open, so the app never starts on a half-built
+/// book. The next open runs the step again.
+#[test]
+fn a_book_migration_that_fails_fails_the_open_and_runs_again_on_the_next() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("openalgo.db");
+    // A table in the book's way that its step cannot index.
+    rusqlite::Connection::open(&path)
+        .unwrap()
+        .execute_batch("CREATE TABLE strategy_positions (id INTEGER PRIMARY KEY);")
+        .unwrap();
+    assert!(SqliteDb::new(&path).is_err());
+    {
+        let c = rusqlite::Connection::open(&path).unwrap();
+        assert!(!holds(
+            &c,
+            "SELECT EXISTS(SELECT 1 FROM migrations WHERE name = '073_strategy_book')"
+        ));
+        assert!(
+            !holds(
+                &c,
+                "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name = 'strategy_order_tags')"
+            ),
+            "the failed step was not rolled back whole"
+        );
+        c.execute_batch("DROP TABLE strategy_positions;").unwrap();
+    }
+    let db = SqliteDb::new(&path).unwrap();
+    let c = db.conn().unwrap();
+    assert!(holds(
+        &c,
+        "SELECT EXISTS(SELECT 1 FROM pragma_table_info('strategy_order_tags') WHERE name = 'applied_notional')"
+    ));
+}
