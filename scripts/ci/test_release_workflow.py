@@ -26,6 +26,9 @@
 - Every Windows setup a release ships goes through the same install smoke
   steps: the matrix picks only the runner, the bundle and the processor
   the check expects, and no step is skipped or allowed to fail.
+- Windows ARM64: CI's build makes the NSIS setup alone and saves no cache,
+  and rust-test's copy on windows-11-arm runs rust-test's cargo steps word
+  for word, the doc tests aside.
 
 Read as text, so no YAML library is needed.
 """
@@ -94,6 +97,25 @@ def run_line(step: str) -> str:
     """A one-line `run:` command of a step."""
     m = re.search(r"\n\s+run: (.+)", step)
     return m.group(1).strip() if m else ""
+
+
+def run_command(step: str) -> str:
+    """A step's `run:` as one line: a one-line command, or a `>-` block
+    folded as YAML folds it; "" for a step without one or with a `|`
+    script."""
+    text = "\n" + step
+    m = re.search(r"\n( +)run: (.*)", text)
+    if not m:
+        return ""
+    indent, first = m.group(1), m.group(2).strip()
+    if first != ">-":
+        return "" if first.startswith("|") else first
+    folded = []
+    for line in text[m.end() :].split("\n")[1:]:
+        if not line.startswith(indent + "  "):
+            break
+        folded.append(line.strip())
+    return " ".join(folded)
 
 
 def step_named(steps: list[str], name: str) -> str:
@@ -186,6 +208,66 @@ class CiBuildsWhatShips(unittest.TestCase):
 
     def test_ci_never_holds_the_update_key(self):
         self.assertNotIn("TAURI_SIGNING_PRIVATE_KEY", self.text)
+
+    def test_windows_arm64_builds_the_nsis_setup_alone_and_saves_no_cache(self):
+        # A release ships no MSI, and the runner image has no WiX; the
+        # other targets build what tauri.conf.json asks for, as before.
+        build = job_text(self.text, "tauri-build")
+        entry = build[build.index("\n          - name: windows-aarch64\n") + 1 :]
+        entry = entry[: entry.index("\n          - name: ")]
+        self.assertIn("\n            os: windows-11-arm", entry)
+        self.assertIn("\n            target: aarch64-pc-windows-msvc", entry)
+        self.assertIn("\n            bundles: nsis", entry)
+        self.assertEqual(build.count("\n            bundles: "), 1)
+        args = re.search(r"\n\s+args: (.*)", self.steps[self.action]).group(1)
+        self.assertTrue(args.endswith(" ${{ matrix.bundles && format('--bundles {0}', matrix.bundles) || '' }}"), args)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' && matrix.name != 'windows-aarch64' }}", build)
+
+
+class RustTestOnWindowsArm(unittest.TestCase):
+    """rust-test-windows-arm is rust-test on windows-11-arm, a job of its own
+    so tauri-build does not wait for it. Its cargo steps are copies of
+    rust-test's and must not drift: each is rust-test's step word for word,
+    in rust-test's order, and only the doc tests are left out (they do not
+    depend on the processor, and rust-test runs them)."""
+
+    EXCLUDED_ON_ARM = ("cargo test --locked --doc",)
+
+    def setUp(self):
+        self.text = read(CI)
+
+    def cargo_steps(self, job: str) -> dict[str, str]:
+        """The job's steps that run cargo, by their command, in order."""
+        steps = {}
+        for step in job_steps(self.text, job):
+            command = run_command(step)
+            if command.startswith("cargo "):
+                steps[command] = step
+        return steps
+
+    def test_the_cargo_steps_are_rust_tests_word_for_word(self):
+        x64, arm = self.cargo_steps("rust-test"), self.cargo_steps("rust-test-windows-arm")
+        for excluded in self.EXCLUDED_ON_ARM:
+            self.assertIn(excluded, x64)
+        self.assertEqual(list(arm), [c for c in x64 if c not in self.EXCLUDED_ON_ARM])
+        for command, step in arm.items():
+            self.assertEqual(step, x64[command], command)
+
+    def test_the_toolchain_and_test_runner_are_rust_tests(self):
+        def lines(job, pinned):
+            return [line.strip() for line in job_text(self.text, job).splitlines() if pinned in line]
+
+        for pinned in ("dtolnay/rust-toolchain@", "toolchain: ", "taiki-e/install-action@", "tool: "):
+            self.assertEqual(lines("rust-test-windows-arm", pinned), lines("rust-test", pinned), pinned)
+
+    def test_ci_ok_needs_it_and_no_build_waits_for_it(self):
+        job = job_text(self.text, "rust-test-windows-arm")
+        self.assertIn("\n    name: rust-test (windows-11-arm)\n", job)
+        self.assertIn("\n    needs: rust-lint\n", job)
+        self.assertIn("\n    runs-on: windows-11-arm\n", job)
+        self.assertNotIn("Swatinem/rust-cache", job)
+        self.assertIn("\n    needs: [rust-lint, rust-test, frontend, frontend-test]\n", job_text(self.text, "tauri-build"))
+        self.assertIn("\n      - rust-test-windows-arm\n", job_text(self.text, "ci-ok"))
 
 
 class ReleaseShipsWhatCiTested(unittest.TestCase):

@@ -12,7 +12,11 @@ name: Install smoke
 #                           AppImage too (extract-and-run, no FUSE), start only
 #   Windows Server 2022,    silent per-user NSIS install, start the installed
 #   Windows Server 2025     app (a GUI-subsystem executable), create the
-#                           account and sign in
+#                           account and sign in; checked to be an x64
+#                           executable
+#   Windows 11 ARM64        the same with the ARM64 setup, on a native ARM
+#                           runner; checked to be an ARM64 executable (Windows
+#                           on ARM would run an x64 one under emulation)
 #   macOS Apple Silicon     the app copied out of the .dmg, started with its
 #                           window, account created and signed in; the
 #                           Apple Silicon and Intel apps checked to start on
@@ -156,8 +160,10 @@ jobs:
 
   windows:
     # Windows Server 2022 and 2025 with Desktop Experience are supported
-    # systems (maintainer, 2026-10-12): each is installed, started and
-    # signed in on every run. The job names are in smoke_gate.py too.
+    # systems (maintainer, 2026-10-12), and so is Windows 11 on ARM64
+    # (maintainer, 2026-12: the ARM64 setup on a native ARM runner): each
+    # is installed, started and signed in on every run, by the same steps.
+    # The job names are in smoke_gate.py too.
     name: windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
@@ -171,6 +177,8 @@ jobs:
             arch: x86_64
           - os: windows-2025
             arch: x86_64
+          - os: windows-11-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v7
         with:

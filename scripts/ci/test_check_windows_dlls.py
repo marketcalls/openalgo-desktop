@@ -186,6 +186,10 @@ class Workflows(unittest.TestCase):
         # lld (its debug test binaries pass AArch64's branch range); the rest
         # take the plain flags.
         self.assertIn("RUSTFLAGS: ${{ matrix.os == 'windows-latest' && '-D warnings -C target-feature=+crt-static' || matrix.os == 'ubuntu-22.04-arm' && '-D warnings -C link-arg=-fuse-ld=lld' || '-D warnings' }}", test)
+        # rust-test on Windows 11 ARM64, a job of its own, too.
+        arm = ci[ci.index("\n  rust-test-windows-arm:\n") : ci.index("\n  rust-coverage:\n")]
+        self.assertIn("\n    runs-on: windows-11-arm\n", arm)
+        self.assertIn("\n      RUSTFLAGS: -D warnings -C target-feature=+crt-static\n", arm)
         e2e = text(".github/workflows/native-e2e-test-build.yml")
         windows = e2e[e2e.index("--target x86_64-pc-windows-msvc") - 400 : e2e.index("--target x86_64-pc-windows-msvc")]
         self.assertIn("RUSTFLAGS: -D warnings -C target-feature=+crt-static", windows)
@@ -216,6 +220,32 @@ class Workflows(unittest.TestCase):
             for line in text(f".github/workflows/{name}").splitlines():
                 if "check_windows_dlls.py" in line and line.strip().startswith("run:"):
                     self.assertIn(" --machine ", line, name)
+
+
+class WindowsArm64Compiler(unittest.TestCase):
+    """ring builds its C with clang for aarch64-pc-windows-msvc (ring's
+    build.rs), so every Windows ARM64 build checks that clang is on PATH
+    before it compiles. Nothing points CC or CXX at clang: the bundled
+    DuckDB passes MSVC's /EHsc to any compiler on an MSVC target, which
+    clang refuses."""
+
+    USES = "uses: ./.github/actions/clang-for-ring"
+
+    def test_every_windows_arm64_build_checks_for_clang_before_compiling(self):
+        action = text(".github/actions/clang-for-ring/action.yml")
+        self.assertIn("command -v clang", action)
+        self.assertIn("clang --version", action)
+        ci = text(".github/workflows/ci.yml")
+        arm = ci[ci.index("\n  rust-test-windows-arm:\n") : ci.index("\n  rust-coverage:\n")]
+        self.assertLess(arm.index(self.USES), arm.index("cargo nextest run"))
+        self.assertNotRegex(arm[arm.rindex("\n      - ", 0, arm.index(self.USES)) : arm.index(self.USES)], r"\n\s+if:")
+        build = ci[ci.index("\n  tauri-build:\n") : ci.index("\n  install-smoke:\n")]
+        self.assertIn(f"if: matrix.target == 'aarch64-pc-windows-msvc'\n        {self.USES}", build)
+        self.assertLess(build.index(self.USES), build.index("tauri-apps/tauri-action@"))
+
+    def test_no_workflow_sets_the_c_compiler(self):
+        for name in sorted(os.listdir(WORKFLOWS)):
+            self.assertNotRegex(text(f".github/workflows/{name}"), r"\n\s+(CC|CXX)(_[A-Za-z0-9_]+)?:", name)
 
 
 if __name__ == "__main__":

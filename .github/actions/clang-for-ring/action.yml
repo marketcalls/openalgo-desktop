@@ -1,0 +1,21 @@
+name: clang for ring (Windows ARM64)
+description: >
+  Fails unless clang is on PATH, before a Windows ARM64 build starts. ring
+  builds its C with `clang` on aarch64-pc-windows-msvc unless the C compiler
+  already is clang (ring's build.rs), and the runner image's LLVM is where it
+  comes from. Never set CC or CXX to clang instead: the bundled DuckDB passes
+  MSVC's /EHsc to any compiler on an MSVC target (libduckdb-sys
+  build_bundled_cc.rs), which clang refuses. Used by ci.yml (rust-test on
+  windows-11-arm, tauri-build) and release.yml's rebuild.
+
+runs:
+  using: composite
+  steps:
+    - name: clang is on PATH
+      shell: bash
+      run: |
+        if ! command -v clang; then
+          echo "::error::clang is not on PATH: ring builds its C with clang for aarch64-pc-windows-msvc. Put LLVM's bin folder on PATH."
+          exit 1
+        fi
+        clang --version
