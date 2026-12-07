@@ -39,6 +39,10 @@ pub const LEG_SEGMENTS: &[&str] = &["options", "futures", "cash"];
 pub const LEG_POSITIONS: &[&str] = &["B", "S"];
 pub const LEG_OPTION_TYPES: &[&str] = &["CE", "PE"];
 pub const LEG_STRIKE_MODES: &[&str] = &["atm", "strike"];
+/// A strike named relative to the money. Fifty steps either side, the same
+/// range the options order API accepts; a leg further out names its strike
+/// absolutely instead.
+pub const MAX_ATM_OFFSET: usize = 50;
 pub const LEG_EXPIRIES: &[&str] = &[
     "weekly",
     "next_week",

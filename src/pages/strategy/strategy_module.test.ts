@@ -9,6 +9,7 @@ import {
   reconcileBrokerTrades,
 } from '@/api/strategy_module'
 import {
+  ATM_OFFSETS,
   allowedProductsForLegs,
   batchQuantityLabelFor,
   convertLegKind,
@@ -1573,5 +1574,17 @@ describe('withQtyMode converts once the lot size is known', () => {
   it('still keeps the number when the lot size is unknown', () => {
     const leg: Leg = { id: 1, segment: 'futures', exchange: 'NFO', qty: 4, qty_mode: 'lots' }
     expect(withQtyMode(leg, 'units', null).qty).toBe(4)
+  })
+})
+
+// Web 3024f59b63 (#2654): the wizard offers fifty strikes either side of the
+// money, the validator's range, listed in chain order so it opens on ATM with
+// the near strikes beside it.
+describe('ATM offsets', () => {
+  it('run from ITM50 through ATM to OTM50 in chain order', () => {
+    expect(ATM_OFFSETS).toHaveLength(101)
+    expect(ATM_OFFSETS.slice(0, 2)).toEqual(['ITM50', 'ITM49'])
+    expect(ATM_OFFSETS.slice(48, 53)).toEqual(['ITM2', 'ITM1', 'ATM', 'OTM1', 'OTM2'])
+    expect(ATM_OFFSETS.at(-1)).toBe('OTM50')
   })
 })

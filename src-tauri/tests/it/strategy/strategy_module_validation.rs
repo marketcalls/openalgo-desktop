@@ -136,3 +136,29 @@ fn a_bad_allowlist_entry_is_refused() {
         .unwrap_err()
         .contains("is not a valid IP address or CIDR range"));
 }
+
+/// Web test/test_strategy_module_api.py::REFUSALS ("an unknown atm_offset",
+/// "an atm_offset that is not one of ours"); the offsets up to fifty either
+/// side are the wizard's list (openalgo#2654).
+#[test]
+fn an_atm_offset_is_one_of_fifty_either_side() {
+    let t = t();
+    let with = |offset: &str| {
+        let mut leg = short_call_leg();
+        leg["atm_offset"] = json!(offset);
+        v(&t, config("O", json!([leg]), json!({})))
+    };
+    for (offset, kept) in [("ITM6", "ITM6"), ("otm10", "OTM10"), ("ITM50", "ITM50")] {
+        let c = with(offset).unwrap();
+        assert_eq!(c["legs"][0]["atm_offset"], kept);
+    }
+    for offset in ["OTM51", "ATM+1", "ITM0"] {
+        let e = with(offset).unwrap_err();
+        assert!(
+            e.starts_with("legs[0].atm_offset must be one of: ATM, ITM1"),
+            "{}",
+            e
+        );
+        assert!(e.contains("OTM50. Got"), "{}", e);
+    }
+}

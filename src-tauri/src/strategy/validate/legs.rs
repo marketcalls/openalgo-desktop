@@ -5,8 +5,8 @@
 use super::{
     choice, get, integer, mapping, number, py_repr, reject_unknown, required, risk_fields, text,
     LEG_EXPIRIES, LEG_FIELDS, LEG_OPTION_TYPES, LEG_POSITIONS, LEG_SEGMENTS, LEG_SIDES,
-    LEG_STRIKE_MODES, MAX_CASH_QUANTITY, MAX_LEGS, MAX_LOTS, MAX_SIGNAL_LOTS, MAX_SIGNAL_QTY,
-    MIN_LEGS, QTY_MODES, R, SIGNAL_LEG_EXCHANGES, SIGNAL_LEG_FIELDS,
+    LEG_STRIKE_MODES, MAX_ATM_OFFSET, MAX_CASH_QUANTITY, MAX_LEGS, MAX_LOTS, MAX_SIGNAL_LOTS,
+    MAX_SIGNAL_QTY, MIN_LEGS, QTY_MODES, R, SIGNAL_LEG_EXCHANGES, SIGNAL_LEG_FIELDS,
 };
 use crate::brokers::common::symbols::SymbolGeneration;
 use crate::strategy::resolver::{is_derivative_exchange, quantity_is_whole_lots};
@@ -136,8 +136,8 @@ fn option_fields(leg: &Map<String, Value>, c: &mut Map<String, Value>, label: &s
             ));
         }
         let offsets: Vec<String> = std::iter::once("ATM".to_string())
-            .chain((1..=5).map(|n| format!("ITM{}", n)))
-            .chain((1..=5).map(|n| format!("OTM{}", n)))
+            .chain((1..=MAX_ATM_OFFSET).map(|n| format!("ITM{}", n)))
+            .chain((1..=MAX_ATM_OFFSET).map(|n| format!("OTM{}", n)))
             .collect();
         let raw_off = get(leg, "atm_offset").cloned().unwrap_or(json!("ATM"));
         let t = raw_off.as_str().unwrap_or("").trim().to_ascii_uppercase();
