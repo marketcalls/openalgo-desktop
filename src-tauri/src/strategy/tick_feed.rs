@@ -341,10 +341,9 @@ fn spawn_evaluator(module: &Arc<StrategyModule>, source: Arc<dyn PriceSource>) {
 /// never given back, where it would take another holder's in its place
 /// (an 8765 client, a Flow node, the other of the strategies and the
 /// scalping stops), and `renew` takes it again in the session running now.
-/// The session is read before the feed is asked, so a reference taken
-/// while sessions change counts as the old one's and is taken again: such
-/// an instrument may stream on one reference too many until the next
-/// session change.
+/// The feed is told the session with each take and release
+/// (`WebSocketManager::admit_in`): one taken for a session that has ended
+/// by the time the feed counts it is not counted, and is taken again.
 pub struct FeedPrices {
     ctx: Weak<AppState>,
     feed: Arc<crate::websocket::WebSocketManager>,
@@ -383,9 +382,9 @@ impl FeedPrices {
             .map(|_| ctx.bus.session_generation())
     }
 
-    /// Ask the feed for `keys`: each one the master resolves, with the
-    /// feed's answer.
-    async fn admit(&self, keys: &[Key]) -> Vec<(Key, Result<(), String>)> {
+    /// Ask the feed for `keys` in broker session `session`: each one the
+    /// master resolves, with the feed's answer.
+    async fn admit(&self, session: u64, keys: &[Key]) -> Vec<(Key, Result<(), String>)> {
         let subs = self.subscriptions(keys);
         if subs.is_empty() {
             return Vec::new();
@@ -394,14 +393,17 @@ impl FeedPrices {
             .iter()
             .map(|s| (s.symbol.clone(), s.exchange.clone()))
             .collect();
-        asked.into_iter().zip(self.feed.admit(subs).await).collect()
+        asked
+            .into_iter()
+            .zip(self.feed.admit_in(session, subs).await)
+            .collect()
     }
 
-    /// Give the feed back references it counts for this source.
-    async fn release(&self, keys: &[Key]) {
+    /// Give the feed back references this source took in `session`.
+    async fn release(&self, session: u64, keys: &[Key]) {
         let subs = self.subscriptions(keys);
         if !subs.is_empty() {
-            let _ = self.feed.unsubscribe(subs).await;
+            let _ = self.feed.unsubscribe_in(session, subs).await;
         }
     }
 
@@ -433,7 +435,7 @@ impl PriceSource for FeedPrices {
             return Vec::new();
         };
         let mut taken = Vec::with_capacity(keys.len());
-        for (key, answer) in self.admit(keys).await {
+        for (key, answer) in self.admit(session, keys).await {
             match answer {
                 Ok(()) => taken.push(key),
                 // The REST fallback keeps the run priced.
@@ -467,7 +469,7 @@ impl PriceSource for FeedPrices {
                 .cloned()
                 .collect()
         };
-        self.release(&ours).await;
+        self.release(session, &ours).await;
     }
 
     async fn renew(&self) {
@@ -488,7 +490,7 @@ impl PriceSource for FeedPrices {
             return;
         }
         let (mut renewed, mut extra) = (0usize, Vec::new());
-        for (key, answer) in self.admit(&lapsed).await {
+        for (key, answer) in self.admit(session, &lapsed).await {
             if let Err(why) = answer {
                 // Kept as it is: the next renewal asks again.
                 tracing::debug!("{} on {} not streamed again yet: {}", key.0, key.1, why);
@@ -505,8 +507,8 @@ impl PriceSource for FeedPrices {
                 _ => extra.push(key),
             }
         }
-        if !extra.is_empty() && self.session() == Some(session) {
-            self.release(&extra).await;
+        if !extra.is_empty() {
+            self.release(session, &extra).await;
         }
         if renewed > 0 {
             tracing::info!(

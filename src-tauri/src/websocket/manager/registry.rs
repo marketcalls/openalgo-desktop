@@ -81,6 +81,11 @@ pub(super) struct Registry {
     /// Counts every change, so a session knows which changes the whole set
     /// it was sent already carries (`Apply::seq`).
     pub(super) changes: u64,
+    /// The oldest broker session (the bus's session generation) a holder
+    /// that names its session takes or gives back references in; the ones
+    /// before it have ended (`WebSocketManager::end_session`). `clear`
+    /// keeps it.
+    pub(super) live_from: u64,
 }
 
 impl Default for Registry {
@@ -96,7 +101,14 @@ impl Registry {
             per_conn: vec![0; limits.connections.max(1)],
             limits,
             changes: 0,
+            live_from: 0,
         }
+    }
+
+    /// Whether `session`, a holder's broker session (`None` for a holder
+    /// that names none), has ended.
+    pub(super) fn ended(&self, session: Option<u64>) -> bool {
+        session.is_some_and(|s| s < self.live_from)
     }
 
     /// New limits (a broker session's feed): instruments already placed

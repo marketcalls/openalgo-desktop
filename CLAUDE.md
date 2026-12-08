@@ -1350,7 +1350,13 @@ differences with their reasons):
   (`flow::triggers::feed`), strategies and scalping stops every 2 s
   (`tick_feed::FeedPrices::renew`), and the sandbox's feed worker, which
   follows analyzer mode and so outlives sign-ins, every 2 s too
-  (`services::sandbox_feed`, `held.rs`).
+  (`services::sandbox_feed`, `held.rs`). Such a consumer names its session
+  with each take and release (`admit_in`, `subscribe_in`,
+  `unsubscribe_in`), and the manager counts nothing for a session the
+  runtime has ended (`end_session`, as a teardown begins its generation;
+  `websocket/manager/broker_session.rs`): a renewal between that
+  generation and the new session's took a reference nobody held, and the
+  broker streamed it until the next session change.
 - Adding or changing a broker's feed means corpus cases for every mode it
   offers, its order stream, a reconnect and a book clear, with `web.json`
   computed by its glue, before the change is done.

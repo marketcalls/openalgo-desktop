@@ -496,3 +496,31 @@ async fn a_book_from_before_the_answer_goes_out_after_two_seconds() {
     assert!(took >= Duration::from_millis(1900), "held: {:?}", took);
     assert!(took < SOON, "{:?}", took);
 }
+
+/// Lane 112 (the race behind a CI failure of
+/// `a_new_broker_session_takes_a_runs_prices_again`): a node that reads
+/// while a new broker session starts, after the feed forgot the ended
+/// session's references and before the new session begins, takes nothing
+/// the feed keeps. Its next read takes the price again, and once Flow lets
+/// go the feed carries nothing.
+#[tokio::test]
+async fn a_read_while_a_new_broker_session_starts_leaves_nothing_behind() {
+    async fn read(feed: &AppFeed) {
+        feed.first_frame("SBIN", "NSE", "LTP", Duration::ZERO, &|_| true)
+            .await
+            .unwrap();
+    }
+    let (t, feed) = signed_in("zerodha", "SBIN", "NSE", "3045");
+    let app = t.ctx.clone();
+    read(&feed).await;
+    // `BrokerRuntime::activate`: the teardown, then the new session.
+    app.websocket.end_session(app.bus.begin_session());
+    app.websocket.disconnect().await.unwrap();
+    read(&feed).await;
+    app.bus.begin_session();
+    read(&feed).await;
+    assert_eq!(app.websocket.instrument_count(), 1, "taken again");
+
+    feed.unsubscribe("SBIN", "NSE", "LTP").await.unwrap();
+    assert_eq!(app.websocket.instrument_count(), 0);
+}

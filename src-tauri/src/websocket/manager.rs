@@ -38,6 +38,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 mod admission;
+mod broker_session;
 mod heartbeat;
 mod losses;
 mod packet;
@@ -510,6 +511,12 @@ impl WebSocketManager {
     /// subscribes apart from the socket is waited on, and a refusal fails
     /// the call, letting go of what it took (review R107-03).
     pub async fn subscribe(&self, subs: Vec<FeedSubscription>) -> Result<()> {
+        self.subscribe_for(None, subs).await
+    }
+
+    /// `subscribe` for a holder that names its broker session (`None`: it
+    /// names none); one that has ended takes nothing (`broker_session`).
+    async fn subscribe_for(&self, session: Option<u64>, subs: Vec<FeedSubscription>) -> Result<()> {
         let subs = self
             .presubscribed(subs)
             .await
@@ -519,6 +526,9 @@ impl WebSocketManager {
         let usable = self.usable();
         let (placed, deltas) = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return Ok(());
+            }
             let open = |c: usize| usable.get(c).copied().unwrap_or(true);
             let free: usize = (0..reg.limits.connections)
                 .filter(|c| open(*c))
@@ -552,7 +562,7 @@ impl WebSocketManager {
             .flatten()
             .filter(|s| !not_taken.refusals.contains_key(&s.instrument_key()))
             .collect();
-        let _ = self.unsubscribe(taken).await;
+        let _ = self.unsubscribe_for(session, taken).await;
         Err(AppError::Validation(why))
     }
 
@@ -564,10 +574,24 @@ impl WebSocketManager {
     /// (`set_refusal`) is refused, and a new instrument goes through the
     /// broker's step first (`set_presubscribe`), in their words.
     pub async fn admit(&self, subs: Vec<FeedSubscription>) -> Vec<std::result::Result<(), String>> {
+        self.admit_for(None, subs).await
+    }
+
+    /// `admit` for a holder that names its broker session (`None`: it
+    /// names none); one that has ended takes nothing, each item answered
+    /// as taken and forgotten with it (`broker_session`).
+    async fn admit_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Vec<std::result::Result<(), String>> {
         let prepared = self.presubscribed(subs).await;
         let usable = self.usable();
         let (mut answers, placed, deltas) = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return prepared.iter().map(|_| Ok(())).collect();
+            }
             let open = |c: usize| usable.get(c).copied().unwrap_or(true);
             let mut answers = Vec::with_capacity(prepared.len());
             let mut placed = Vec::with_capacity(prepared.len());
@@ -614,8 +638,21 @@ impl WebSocketManager {
 
     /// Drop references; an instrument with none left is unsubscribed.
     pub async fn unsubscribe(&self, subs: Vec<FeedSubscription>) -> Result<()> {
+        self.unsubscribe_for(None, subs).await
+    }
+
+    /// `unsubscribe` for a holder that names its broker session (`None`:
+    /// it names none); nothing goes back for one that has ended.
+    async fn unsubscribe_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Result<()> {
         let deltas = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return Ok(());
+            }
             let removed = subs.iter().filter_map(|s| reg.remove(s)).collect();
             (removed, reg.changes)
         };
@@ -682,6 +719,8 @@ impl Drop for WebSocketManager {
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod broker_session_tests;
 #[cfg(test)]
 mod deadline_tests;
 #[cfg(test)]
