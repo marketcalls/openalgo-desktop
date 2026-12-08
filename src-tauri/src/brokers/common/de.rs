@@ -25,7 +25,7 @@ pub fn f64_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
 /// Number or numeric string -> `Some` (0 for other text, as
 /// [`f64_lenient`]); null -> `None`, for a field whose absence means
 /// something (an Upstox holding sent without a cost).
-pub fn opt_f64_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+pub(crate) fn opt_f64_lenient<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     Ok(match Value::deserialize(d)? {
         Value::Null => None,
         v => Some(to_f64(&v)),

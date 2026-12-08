@@ -580,18 +580,13 @@ pub fn map_holdings(rows: Vec<UpstoxHolding>, symbols: &SymbolResolver) -> Vec<H
 /// Portfolio totals of the raw holdings (web `calculate_portfolio_statistics`,
 /// openalgo#2642). A holding sent without an average price has a value but
 /// no cost, so it stays out of the cost and of the P&L measured on it.
-pub fn portfolio_stats(rows: &[UpstoxHolding]) -> PortfolioStats {
+pub(crate) fn portfolio_stats(rows: &[UpstoxHolding]) -> PortfolioStats {
     let value: f64 = rows.iter().map(|h| h.last_price * h.quantity as f64).sum();
     let (inv, pnl) = rows
         .iter()
         .filter_map(|h| h.average_price.map(|avg| (avg * h.quantity as f64, h.pnl)))
         .fold((0.0, 0.0), |(inv, pnl), (cost, p)| (inv + cost, pnl + p));
-    PortfolioStats {
-        totalholdingvalue: value,
-        totalinvvalue: inv,
-        totalprofitandloss: pnl,
-        totalpnlpercentage: if inv != 0.0 { pnl / inv * 100.0 } else { 0.0 },
-    }
+    PortfolioStats::from_sums(value, inv, pnl)
 }
 
 /// Whether a raw order is one cancel-all touches (web: the raw lowercase

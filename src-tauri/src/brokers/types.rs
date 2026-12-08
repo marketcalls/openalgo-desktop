@@ -641,6 +641,12 @@ impl PortfolioStats {
             .map(|x| x.average_price * f64::from(x.quantity))
             .sum();
         let pnl: f64 = h.iter().map(|x| x.pnl).sum();
+        Self::from_sums(value, inv, pnl)
+    }
+
+    /// The totals of a book worth `value`, bought for `inv`, with `pnl`
+    /// on it; the P&L percentage is of the cost, 0 without one.
+    pub(crate) fn from_sums(value: f64, inv: f64, pnl: f64) -> Self {
         Self {
             totalholdingvalue: value,
             totalinvvalue: inv,
