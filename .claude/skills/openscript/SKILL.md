@@ -99,10 +99,21 @@ node .claude/skills/openscript/validate.mjs <scratch>/draft.oscript --install --
 ```
 
 `--install` writes both files **only** when there are zero errors, and exits 1
-otherwise. Before writing either, it checks that the hash the compiled program
-records matches the source it is about to write beside it, which is the same
-check the platform's own save route makes. A mismatched pair is refused and
-nothing is written, so the failure cannot be half-applied.
+otherwise. Before writing either, it makes the checks the app's own save makes
+(`ScriptStore::check_save`): the hash the compiled program records must match
+the source it is about to write beside it, and neither file may be over the
+app's size limit (256 KiB for a source, 512 KiB for a program). Then it writes
+the way that save does (`ScriptStore::write`): a source it replaces is kept as
+`<name>.oscript.bak`, both files are staged in the folder, the old program is
+removed and the new pair is renamed into place. A failure part way leaves a
+source with no program, which cannot run, and never a program built from other
+text.
+
+**Only `--into appdata` reaches the app.** The app reads scripts from its own
+`openscript/` folder (above), so a pair installed `--into` any other folder is
+in neither the editor nor the runner: install it again with `--into appdata`,
+or paste the validated script into the editor at `/trading` and save it, which
+compiles it in the page and stores both files.
 
 ## What a pass means
 

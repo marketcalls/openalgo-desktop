@@ -343,6 +343,11 @@ jobs:
           node .claude/skills/chart-indicator/coverage.mjs
           node scripts/generate-drawing-tools.mjs --check
           node scripts/generate-chrome-icons.mjs --check
+      - name: OpenScript skill installer tests
+        # validate.mjs --install writes the way the app's own save does
+        # (web openalgo#2652): size limits, .bak, staged files, the old
+        # program removed before the renames. Temporary folders only.
+        run: node --test .claude/skills/openscript/validate.test.mjs
       - name: Vite build
         run: npx vite build
       - uses: actions/upload-artifact@v7
