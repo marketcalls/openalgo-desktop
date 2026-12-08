@@ -36,7 +36,10 @@ differences listed at the end.
 2. On a phone, tap **Approve in browser**. On a TV, scan the QR code with your
    phone, or open the address it shows in any browser. The link opens the
    approval page, `/device`, with the code filled in. On this computer you
-   can also open **Connected devices** and use **Approve with a code**.
+   can also open **Connected devices**, use **Approve a sign-in with a code**
+   and type the code into its eight boxes, one letter a box. The dash is
+   drawn for you, and a code pasted whole, with or without its dash, fills
+   every box.
 3. Sign in to OpenAlgo if the page asks. No broker login is needed: a device
    belongs to your OpenAlgo account, not to today's broker session.
 4. Check the page. It names the app ("This request says it is OpenAlgo
