@@ -32,8 +32,8 @@ with no more said, it is probably `chart-indicator`.
 This skill is the web repository's `openscript` skill, carried over for
 OpenAlgo Desktop. The desktop pins the same `openalgo-script` (0.9.0, in
 `package.json` at the repository root) and compiles in the page exactly as the
-web does, so the library, pitfalls, strategies and examples apply unchanged.
-What differs:
+web does, so the library, pitfalls, strategies and examples apply as written,
+and say where a live run here differs from the web's. What differs:
 
 - **Install folder.** The web writes `strategies/openscript/` in its checkout.
   The desktop keeps scripts in the `openscript/` folder of its app data
@@ -58,7 +58,9 @@ What differs:
   the same compiled program.
 - **Library lookup.** The scripts read `node_modules/openalgo-script` at the
   repository root; in a worktree under `.claude/worktrees/` without its own
-  `node_modules` they use the main checkout's.
+  `node_modules` they use the main checkout's. With neither, `validate.mjs`
+  fetches the pinned package into the skill's `.cache/v<pin>/`, and `run.mjs`
+  and the importer command read it there.
 - **`run.mjs` needs no server.** It reads a bars file and runs the engine in
   Node. The desktop app answers `/api/v1/history` as the web does, so a
   trader's bars come from the app with their own API key. When testing the
@@ -76,8 +78,9 @@ That makes two silent failures possible, and both matter more than a compile
 error:
 
 - **A source with no program is a strategy that cannot run.** It saves, it opens
-  in the editor, it appears in the list, and starting it is refused a minute
-  later in a log nobody is reading.
+  in the editor and it appears in the list. A Start is refused with "has no
+  compiled program yet"; a scheduled start is skipped with only a warning in the
+  app's log, which is the case nobody sees.
 - **A program built from different text is worse.** A run executes one script
   while a trader reads another.
 
@@ -98,10 +101,21 @@ node .claude/skills/openscript/validate.mjs <scratch>/draft.oscript --install --
 ```
 
 `--install` writes both files **only** when there are zero errors, and exits 1
-otherwise. Before writing either, it checks that the hash the compiled program
-records matches the source it is about to write beside it, which is the same
-check the platform's own save route makes. A mismatched pair is refused and
-nothing is written, so the failure cannot be half-applied.
+otherwise. Before writing either, it makes the checks the app's own save makes
+(`ScriptStore::check_save`): the hash the compiled program records must match
+the source it is about to write beside it, and neither file may be over the
+app's size limit (256 KiB for a source, 512 KiB for a program). Then it writes
+the way that save does (`ScriptStore::write`): a source it replaces is kept as
+`<name>.oscript.bak`, both files are staged in the folder, the old program is
+removed and the new pair is renamed into place. A failure part way leaves a
+source with no program, which cannot run, and never a program built from other
+text.
+
+**Only `--into appdata` reaches the app.** The app reads scripts from its own
+`openscript/` folder (above), so a pair installed `--into` any other folder is
+in neither the editor nor the runner: install it again with `--into appdata`,
+or paste the validated script into the editor at `/trading` and save it, which
+compiles it in the page and stores both files.
 
 ## What a pass means
 
@@ -116,6 +130,14 @@ instrument and timeframe rather than changing the script.
 
 `reference/strategies.md` ends with the four steps between a compile and money,
 and they are not optional.
+
+**A backtest on `/trading` is not a live run.** A strategy started from the
+Strategies panel runs on the same engine, but the app sends each order it
+decides as a single order counted in units or lots: a bar that calls `exit` or
+`order.bracket` is refused whole and stops the run, and an order sized in cash
+or as a share of equity is not sent. `reference/strategies.md` lists both under
+"What a live run on the desktop will not send"; check a strategy meant to run
+live against that list before writing it.
 
 ## Run it on bars before installing
 
@@ -170,10 +192,18 @@ whose scripts open with `//@version=5` or `//@version=6`. Each statement comes
 across with its original meaning, or with a warning stating the difference, or
 as a comment with an error, all in the range `OS9001` to `OS9012`, and what it
 hands back has been compiled. Save the original as `<scratch>/original.txt`,
-then from the repository root (the file is an argument, not standard input):
+then from the repository root (the file is an argument, not standard input).
+`ROOT` is the compiler `validate.mjs` uses: `./node_modules/openalgo-script`
+when the app's dependencies are installed (in a worktree without its own, the
+main checkout's, as an absolute path), otherwise the skill's cache,
+`./.claude/skills/openscript/.cache/v<pin>/node_modules/openalgo-script`, where
+`<pin>` is the `openalgo-script` version in `package.json`. Keep the leading
+`./`: without it Node reads the path as a package name. Run `validate.mjs` once
+first so the cache exists.
 
 ```bash
-node --input-type=module -e "import { importScript } from './node_modules/openalgo-script/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
+ROOT=./node_modules/openalgo-script
+node --input-type=module -e "import { importScript } from '$ROOT/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
 ```
 
 The output is a draft, not a port. Read every finding: a warning marks a place
@@ -249,3 +279,6 @@ delete that bug's entry if the release carries the fix.
 **Bumping `openalgo-script` means updating this skill in the same change**, the
 way a chart bump does. Run the generator, run both checks, then update the prose
 by hand: the generator owns the name table and nothing generates the teaching.
+Nothing checks the measured numbers in `reference/porting-from-javascript.md`
+either, so re-read that page too and re-measure a row whose numbers a release
+could move.

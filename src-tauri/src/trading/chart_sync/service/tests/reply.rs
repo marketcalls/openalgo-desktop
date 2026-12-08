@@ -17,12 +17,9 @@ fn manifest() -> Value {
            "openscript": [], "skipped": []})
 }
 
+/// A plainly fake 64-hex API key, distinct from the `ab` and `cd` digests.
 fn api_key() -> String {
-    [
-        "6f1c0d3e9b8a7f6e5d4c3b2a1908172635443322",
-        "1100ffeeddccbbaa99887766",
-    ]
-    .concat()
+    "ef".repeat(32)
 }
 
 /// What one reply is asked with; the web's `_reply` defaults.
