@@ -9,7 +9,8 @@
 //! - `coverage.py`: every node type listed, fielded and explained.
 //! - `generate_reference.py`: the desktop does not regenerate
 //!   `reference/nodes.md`; it carries the web's page and pins it to the web's
-//!   text and to the desktop's validator (lead decision 17).
+//!   text, to the desktop's validator and to the keys a desktop options leg
+//!   reads (lead decision 17).
 //!
 //! The web's generated table still misses the two keys `margin` reads in a
 //! loop its scan cannot see, so the check knows them
@@ -22,8 +23,11 @@ use crate::flow::contract::model::{
     BRANCHING_TYPES, GATE_TYPES, ORDER_CRITICAL_FIELDS, ORDER_TYPES, TRIGGER_TYPES,
 };
 use crate::flow::contract::pyfmt;
+use crate::flow::contract::resolve::OrderFields;
 use crate::flow::contract::vars::VarStore;
 use crate::flow::node_contracts::{is_option_offset, VALID_EXPIRY_TYPES, VALID_LEG_STRIKE_MODES};
+use crate::flow::nodes::legs::{custom_legs, CustomLeg, LegDefaults};
+use crate::flow::nodes::order_testing::Run;
 use crate::flow::validator::{
     self, ValidateOptions, ValidationError, REQUIRED_NODE_FIELDS, VALID_NODE_TYPES,
 };
@@ -557,6 +561,83 @@ fn the_kinds_and_conditional_fields_are_the_desktops() {
     assert_eq!(alert_rules, 11);
     for needs_nothing in ["moving_up", "moving_down"] {
         assert_eq!(missing_alert_fields(needs_nothing), Vec::<String>::new());
+    }
+}
+
+/// One custom leg of an `optionsMultiOrder` as the desktop reads it
+/// (`flow::nodes::legs::custom_legs`), the node's defaults MIS, MARKET and
+/// no prices.
+fn desktop_leg(leg: Value) -> CustomLeg {
+    let run = Run::new();
+    let data = json!({ "legs": [leg] });
+    let defaults = LegDefaults {
+        product: "MIS".into(),
+        price_type: "MARKET".into(),
+        price: 0.0,
+        trigger_price: 0.0,
+    };
+    let node = data.as_object().unwrap();
+    custom_legs(&run.ctx, &OrderFields::new(&run.ctx.vars, node), &defaults)
+        .unwrap_or_else(|e| panic!("{}: {}", data, e))
+        .remove(0)
+}
+
+/// What the page's Leg keys section lists is what a desktop leg reads
+/// (openalgo#2653 added the section): each key, set on a leg, changes the
+/// leg the order sends, and an alias reads as its key. A key the desktop
+/// stopped reading would leave the page teaching one it ignores.
+#[test]
+fn every_leg_key_the_page_lists_is_read_by_a_desktop_leg() {
+    let listed = section("Leg keys")
+        .split("is read for")
+        .nth(1)
+        .and_then(|s| s.split_once(". ").map(|(keys, _)| backticked(keys)))
+        .unwrap();
+    let base = json!({"strikeMode": "OFFSET", "offset": "ATM", "strike": 25000,
+                      "optionType": "CE", "action": "BUY", "quantity": 1, "price": 100});
+    // Each key, a value other than the plain leg's, and what the leg needs
+    // before that key is read at all.
+    let cases = [
+        ("action", json!("SELL"), json!({})),
+        ("expiry", json!("28OCT25"), json!({})),
+        ("expiryType", json!("next_week"), json!({})),
+        ("offset", json!("OTM1"), json!({})),
+        ("optionType", json!("PE"), json!({})),
+        ("price", json!(101), json!({})),
+        ("priceType", json!("LIMIT"), json!({})),
+        ("pricetype", json!("LIMIT"), json!({})),
+        ("product", json!("NRML"), json!({})),
+        ("quantity", json!(2), json!({})),
+        ("splitSize", json!(5), json!({})),
+        ("splitsize", json!(5), json!({})),
+        ("strike", json!(25100), json!({"strikeMode": "STRIKE"})),
+        ("strikeMode", json!("STRIKE"), json!({})),
+        ("triggerPrice", json!(3), json!({})),
+        ("trigger_price", json!(3), json!({})),
+    ];
+    assert_eq!(
+        listed.iter().map(String::as_str).collect::<BTreeSet<_>>(),
+        cases.iter().map(|(k, _, _)| *k).collect::<BTreeSet<_>>()
+    );
+    for (key, value, needs) in &cases {
+        let mut plain = base.clone();
+        for (k, v) in needs.as_object().unwrap() {
+            plain[k] = v.clone();
+        }
+        let mut set = plain.clone();
+        set[*key] = value.clone();
+        assert_ne!(desktop_leg(plain), desktop_leg(set), "{}", key);
+    }
+    for (alias, key) in [
+        ("pricetype", "priceType"),
+        ("splitsize", "splitSize"),
+        ("trigger_price", "triggerPrice"),
+    ] {
+        let value = &cases.iter().find(|(k, _, _)| *k == alias).unwrap().1;
+        let (mut by_alias, mut by_key) = (base.clone(), base.clone());
+        by_alias[alias] = value.clone();
+        by_key[key] = value.clone();
+        assert_eq!(desktop_leg(by_alias), desktop_leg(by_key), "{}", alias);
     }
 }
 
