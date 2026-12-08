@@ -712,6 +712,22 @@ async fn hdfcsky_order_book_is_an_error_only_when_no_half_is_read() {
     );
 }
 
+/// Web `test_an_empty_order_book_is_still_a_success` (openalgo#2647): the
+/// control for the test above. Two halves that answer with empty lists
+/// are a trader with no orders, never an unreadable book, so cancel-all
+/// has nothing to do rather than failing.
+#[tokio::test]
+async fn hdfcsky_an_empty_order_book_is_still_a_success() {
+    let (b, fake, auth) = setup().await;
+    let empty = json!({"status": "success", "data": {"orders": []}});
+    for half in ["pending", "completed"] {
+        fake.half_replies.lock().insert(half, empty.clone());
+    }
+    assert!(b.get_order_book(&auth).await.unwrap().is_empty());
+    let r = b.cancel_all_orders(&auth).await.unwrap();
+    assert!(r.cancelled.is_empty() && r.failed.is_empty(), "{:?}", r);
+}
+
 /// Web `test_close_all_reports_a_refused_square_off_as_still_open` and
 /// `test_close_all_refuses_when_the_position_book_cannot_be_read`
 /// (openalgo#2647), held here since the port: every refused square-off is
@@ -963,6 +979,46 @@ async fn hdfcsky_history_chunks_and_resamples() {
         .await
         .unwrap_err();
     assert_eq!(e.code(), "VALIDATION_ERROR");
+}
+
+/// The IST wall-clock time each bar starts at.
+fn ist_opens(bars: &[Candle]) -> Vec<String> {
+    bars.iter()
+        .map(|c| {
+            let t = c.timestamp + 19_800;
+            format!(
+                "{:02}:{:02}",
+                t.rem_euclid(86_400) / 3600,
+                t.rem_euclid(3600) / 60
+            )
+        })
+        .collect()
+}
+
+/// Web `test_hdfcsky_history_bars.py::test_mcx_bars_start_at_the_0900_open`
+/// (openalgo#2647), through `get_history`: the exchange of the request
+/// picks the session open, so MCX hours start at 09:00 and 10:00 IST, and
+/// NSE hours at 09:15 and 10:15, from the same one-minute candles.
+#[tokio::test]
+async fn hdfcsky_history_bins_hours_from_the_exchange_session_open() {
+    let (b, _fake, auth) = setup().await;
+    let hours = |exchange: &'static str, symbol: &'static str| HistoryRequest {
+        key: QuoteKey::new(exchange, symbol),
+        interval: "1h".into(),
+        start: d(2026, 10, 5),
+        end: d(2026, 10, 5),
+    };
+    let mcx = b
+        .get_history(&auth, &hours("MCX", "CRUDEOIL19OCT26FUT"))
+        .await
+        .unwrap();
+    assert_eq!(ist_opens(&mcx), ["09:00", "10:00"]);
+    assert_eq!((mcx[0].open, mcx[0].volume), (1400.0, 9600));
+    let nse = b
+        .get_history(&auth, &hours("NSE", "RELIANCE"))
+        .await
+        .unwrap();
+    assert_eq!(ist_opens(&nse), ["09:15", "10:15"]);
 }
 
 #[tokio::test]

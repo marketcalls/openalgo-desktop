@@ -179,8 +179,12 @@ async fn orders_of(b: &HdfcSkyBroker, auth: &AuthToken, kind: &str) -> Result<Ve
     unwrap_rows(&v, "orders").ok_or_else(|| book_read::unreadable("hdfcsky", Book::Orders))
 }
 
-/// Pending and completed books merged (one failing half is skipped, as on
-/// the web; both failing is reported).
+/// Pending and completed books merged. One unreadable half is skipped and
+/// both unreadable is an error, as on the web (openalgo#2647). Desktop
+/// deviation: a half that answers the session expired fails the whole
+/// read, where the web keeps the other half
+/// (`test_order_book_keeps_the_half_that_was_read`), so the sign-in prompt
+/// is never hidden behind half a book.
 pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     let mut first_err = None;
@@ -193,6 +197,7 @@ pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Ve
             }
             Err(e) => {
                 tracing::warn!("HDFC Sky {} order book unavailable: {}", kind, e.code());
+                // The deviation above: an expired session is never skipped.
                 if matches!(e, crate::error::AppError::Auth(_)) {
                     return Err(e);
                 }
