@@ -142,6 +142,16 @@ fn carried(a: &App) -> Vec<String> {
     held
 }
 
+/// Whether the feed comes to carry nothing within 10 s, once a run or a
+/// scalping stop has let go after a new broker session. The feed counts a
+/// renewal's reference from the moment it is asked for, and a renewal
+/// (`FeedPrices::renew`) still answering when the holder lets go gives back
+/// what it took again only once its subscribe returns.
+async fn comes_to_carry_nothing(a: &App) -> bool {
+    crate::feed_support::eventually(std::time::Duration::from_secs(10), || carried(a).is_empty())
+        .await
+}
+
 /// A live scalping stop on the at-the-money call.
 fn atm_stop() -> openalgo_desktop_lib::scalping::store::SlUpsert {
     openalgo_desktop_lib::scalping::store::SlUpsert {
@@ -246,7 +256,7 @@ async fn a_new_broker_session_takes_a_runs_prices_again() {
         carried(&a)
     );
     a.ctx.strategy.feed.remove_run(1).await;
-    assert!(carried(&a).is_empty(), "{:?}", carried(&a));
+    assert!(comes_to_carry_nothing(&a).await, "{:?}", carried(&a));
     a.ctx.shutdown().await;
 }
 
@@ -354,6 +364,6 @@ async fn a_new_broker_session_takes_a_scalping_stops_price_again() {
         .delete_sl(ATM_CE, "NFO", "MIS", Some("live"))
         .unwrap();
     assert!(scalping.monitor.sync().await);
-    assert!(carried(&a).is_empty(), "{:?}", carried(&a));
+    assert!(comes_to_carry_nothing(&a).await, "{:?}", carried(&a));
     a.ctx.shutdown().await;
 }
