@@ -12,7 +12,7 @@
 use super::{authorize, send, Auth};
 use crate::messaging::channels::webhook::WebhookKind;
 use crate::messaging::format::truthy;
-use crate::server::envelope::{error, is_json, read_json_object, EarlyReply};
+use crate::server::envelope::{error, is_json, not_a_json_object, read_json_object, EarlyReply};
 use crate::server::middleware::ClientIp;
 use crate::services::notify_service;
 use crate::state::AppState;
@@ -82,25 +82,19 @@ async fn webhook_body_and_key(
     ip: IpAddr,
     req: Request,
 ) -> Result<Map<String, Value>, EarlyReply> {
-    let not_an_object = || {
-        Box::new(error(
-            StatusCode::BAD_REQUEST,
-            "Send the request as a JSON object.",
-        ))
-    };
     let header_key = req
         .headers()
         .get("x-api-key")
         .and_then(|v| v.to_str().ok())
         .map(String::from);
     if !is_json(&req) {
-        return Err(not_an_object());
+        return Err(not_a_json_object());
     }
     let bytes = Bytes::from_request(req, &())
         .await
-        .map_err(|_| not_an_object())?;
+        .map_err(|_| not_a_json_object())?;
     let Ok(Value::Object(body)) = serde_json::from_slice::<Value>(&bytes) else {
-        return Err(not_an_object());
+        return Err(not_a_json_object());
     };
     let key = match body.get("apikey") {
         Some(given) if truthy(Some(given)) => given.as_str().map(String::from),

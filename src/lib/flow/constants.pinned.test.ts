@@ -242,11 +242,11 @@ describe('choice lists', () => {
 })
 
 describe('strike offsets (C-13)', () => {
-  it('stop at 25 strikes, and keep a stored value the list does not carry', () => {
-    expect(MAX_STRIKE_OFFSET).toBe(25)
-    expect(strikeOffsetOptions('OTM40')[0]).toEqual({
-      value: 'OTM40',
-      label: 'OTM40',
+  it('stop at 50 strikes, and keep a stored value the list does not carry', () => {
+    expect(MAX_STRIKE_OFFSET).toBe(50)
+    expect(strikeOffsetOptions('OTM51')[0]).toEqual({
+      value: 'OTM51',
+      label: 'OTM51',
       description: 'Stored on this node',
     })
   })

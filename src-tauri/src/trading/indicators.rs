@@ -23,7 +23,7 @@
 use super::names::is_indicator_name;
 use std::fs;
 use std::path::Path;
-use std::time::UNIX_EPOCH;
+use std::time::{Duration, UNIX_EPOCH};
 
 /// The largest module served. A chart indicator is kilobytes; the bound only
 /// stops a stray large file being read into memory on every chart load.
@@ -45,12 +45,29 @@ pub enum Fetch {
     TooLarge,
 }
 
-/// Seconds since the epoch of a file's modification time, 0 when unknown.
-pub fn mtime_of(meta: &fs::Metadata) -> i64 {
+/// A file's modification time as time since the epoch, `None` when the
+/// platform cannot tell it or it predates the epoch.
+fn modified_since_epoch(meta: &fs::Metadata) -> Option<Duration> {
     meta.modified()
         .ok()
         .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+}
+
+/// Seconds since the epoch of a file's modification time, 0 when unknown.
+pub fn mtime_of(meta: &fs::Metadata) -> i64 {
+    modified_since_epoch(meta)
         .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
+}
+
+/// A module's version: its modification time in microseconds since the
+/// epoch, 0 when unknown. A versioned module URL is cached for a year, so
+/// whole seconds would keep an indicator saved twice within one second on
+/// its old URL. Microseconds stay below JavaScript's largest safe integer
+/// (2^53 of them is about the year 2255), so the chart reads it exactly.
+fn version_of(meta: &fs::Metadata) -> i64 {
+    modified_since_epoch(meta)
+        .and_then(|d| i64::try_from(d.as_micros()).ok())
         .unwrap_or(0)
 }
 
@@ -79,7 +96,7 @@ pub fn list(dir: &Path) -> Vec<IndicatorModule> {
             // worth failing the picker over.
             let meta = plain_file(dir, &file)?;
             Some(IndicatorModule {
-                mtime: mtime_of(&meta),
+                mtime: version_of(&meta),
                 file,
             })
         })
@@ -136,6 +153,26 @@ mod tests {
             .unwrap();
         assert!(list(dir.path()).is_empty());
         assert!(matches!(read(dir.path(), "x.js"), Fetch::Missing));
+    }
+
+    /// Web test/test_custom_indicators_cache.py::test_a_save_within_the_same_second_changes_the_version
+    #[test]
+    fn a_save_within_the_same_second_changes_the_version() {
+        use std::time::Duration;
+        let dir = tempfile::tempdir().unwrap();
+        let demo = dir.path().join("demo.js");
+        fs::write(&demo, "export default 1").unwrap();
+        let second = UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        let touch = |at: Duration| {
+            let f = fs::OpenOptions::new().write(true).open(&demo).unwrap();
+            f.set_modified(second + at).unwrap();
+        };
+        touch(Duration::from_millis(100));
+        let first = list(dir.path())[0].mtime;
+        touch(Duration::from_millis(600));
+        let again = list(dir.path())[0].mtime;
+        assert_ne!(first, again);
+        assert!(again < 1_i64 << 53);
     }
 
     #[test]

@@ -34,6 +34,7 @@ mod strategy_module_risk;
 mod strategy_module_scheduler;
 mod strategy_module_signals;
 mod strategy_module_state;
+mod strategy_module_symbol_resolver;
 mod strategy_module_validation;
 mod strategy_module_webhook;
 mod strategy_restx_api;

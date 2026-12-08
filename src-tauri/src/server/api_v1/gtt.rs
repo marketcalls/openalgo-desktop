@@ -1,8 +1,9 @@
 //! GTT endpoints (order bucket for writes).
 
 use super::{check, load, send, Auth, Style};
+use crate::brokers::common::python::truthy;
 use crate::events::GttKind;
-use crate::server::envelope::read_json_object;
+use crate::server::envelope::{not_a_json_object, read_json_object, read_json_value, EarlyReply};
 use crate::server::middleware::ClientIp;
 use crate::services::gtt_service as gtt;
 use crate::services::schemas;
@@ -11,10 +12,23 @@ use axum::{
     extract::{Request, State},
     response::Response,
 };
-use serde_json::Value;
+use serde_json::{Map, Value};
 use std::sync::Arc;
 
 type Ctx = State<Arc<AppState>>;
+
+/// The web's `request.json or {}` for a GTT cancel or modify: an object as
+/// sent, an empty one for a body Python reads as false (the schema then
+/// names the missing fields), and any other body refused with 400 before
+/// validation, in Live and Analyze mode alike, so nothing is published for
+/// it.
+async fn read_gtt_body(req: Request) -> Result<Map<String, Value>, EarlyReply> {
+    match read_json_value(req, &()).await? {
+        Value::Object(m) => Ok(m),
+        v if !truthy(Some(&v)) => Ok(Map::new()),
+        _ => Err(not_a_json_object()),
+    }
+}
 
 /// POST /api/v1/placegttorder
 pub async fn placegttorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request) -> Response {
@@ -32,7 +46,7 @@ pub async fn placegttorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request
 
 /// POST /api/v1/modifygttorder
 pub async fn modifygttorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request) -> Response {
-    let mut body = match read_json_object(req, &()).await {
+    let mut body = match read_gtt_body(req).await {
         Ok(b) => b,
         Err(r) => return *r,
     };
@@ -46,8 +60,12 @@ pub async fn modifygttorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Reques
 
 /// POST /api/v1/cancelgttorder
 pub async fn cancelgttorder(State(ctx): Ctx, ClientIp(ip): ClientIp, req: Request) -> Response {
+    let body = match read_gtt_body(req).await {
+        Ok(b) => b,
+        Err(r) => return *r,
+    };
     let style = Style::PyGtt("cancelgttorder", GttKind::CancelFailed);
-    match load(&ctx, ip, req, schemas::cancel_gtt(), style, Auth::Broker).await {
+    match check(&ctx, ip, &body, schemas::cancel_gtt(), style, Auth::Broker).await {
         Ok(v) => send(gtt::cancel_gtt(&ctx, &v).await),
         Err(r) => *r,
     }

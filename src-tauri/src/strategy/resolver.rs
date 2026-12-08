@@ -16,6 +16,7 @@ use super::dispatch::OrderGateway;
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::{SymToken, SymbolGeneration};
 use crate::services::options_service::{atm_index, available_strikes, option_exchange};
+use crate::services::schemas::option_offset_valid;
 use chrono::NaiveDate;
 use serde_json::Value;
 
@@ -513,25 +514,19 @@ fn fixed_strike(leg: &Value, base: &str) -> Result<f64, Failure> {
     }
 }
 
-/// The ATM offset: ATM, ITM1 to ITM5 or OTM1 to OTM5.
+/// The ATM offset: ATM, ITM1 to ITM50 or OTM1 to OTM50 (web
+/// `ATM_OFFSET_PATTERN`, the same set the options order API accepts).
 fn atm_offset(leg: &Value, base: &str) -> Result<String, Failure> {
     let offset = leg["atm_offset"]
         .as_str()
         .unwrap_or("ATM")
         .trim()
         .to_ascii_uppercase();
-    let valid = offset == "ATM"
-        || ["ITM", "OTM"].iter().any(|p| {
-            offset
-                .strip_prefix(p)
-                .and_then(|n| n.parse::<usize>().ok())
-                .is_some_and(|n| (1..=5).contains(&n))
-        });
-    if !valid {
+    if !option_offset_valid(&offset) {
         return Err(fail(
             "invalid_offset",
             format!(
-                "Unknown offset {:?} on a {} option leg. Supported offsets are ATM, ITM1 to ITM5 and OTM1 to OTM5.",
+                "Unknown offset {:?} on a {} option leg. Supported offsets are ATM, ITM1 to ITM50 and OTM1 to OTM50.",
                 offset, base
             ),
         ));

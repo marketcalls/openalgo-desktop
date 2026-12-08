@@ -822,6 +822,11 @@ schema!(
     ])
 );
 
+/// How many strikes either side of the money an option offset can name
+/// (ITM1..ITM50, OTM1..OTM50): the web's `validate_option_offset` range, which
+/// a /strategy leg shares (`strategy::validate::MAX_ATM_OFFSET`).
+pub(crate) const MAX_OPTION_OFFSET: usize = 50;
+
 /// `validate_option_offset`.
 pub fn option_offset_valid(s: &str) -> bool {
     let up = s.to_ascii_uppercase();
@@ -834,8 +839,8 @@ pub fn option_offset_valid(s: &str) -> bool {
             !n.is_empty()
                 && !n.starts_with('0')
                 && n.chars().all(|c| c.is_ascii_digit())
-                && n.parse::<u32>()
-                    .map(|x| (1..=50).contains(&x))
+                && n.parse::<usize>()
+                    .map(|x| (1..=MAX_OPTION_OFFSET).contains(&x))
                     .unwrap_or(false)
         }
         None => false,

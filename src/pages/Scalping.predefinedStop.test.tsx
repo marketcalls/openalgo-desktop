@@ -7,6 +7,9 @@
  * told the position has no stop, and an enabled value that cannot be used
  * keeps the entry from being sent. The web read whatever the WebSocket cache
  * held, measured from an old tick, and skipped the stop without a word.
+ *
+ * The same page harness also pins how many strikes the Call and Put lists
+ * ask for (web 3024f59b63, openalgo#2654), in a describe of its own.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -93,35 +96,54 @@ async function buyCall() {
   await userEvent.click(await screen.findByRole('button', { name: /Buy Call/ }))
 }
 
-describe('Scalping predefined stop-loss', () => {
-  beforeEach(() => {
-    vi.clearAllMocks()
-    localStorage.setItem('scalping.armed', '1')
-    feed.data = new Map()
-    scalping.getAllUnderlyings.mockResolvedValue({ status: 'success', data: ['NIFTY'] })
-    scalping.getExpiry.mockResolvedValue({ status: 'success', data: ['28-OCT-26'] })
-    scalping.getStrikes.mockResolvedValue({
-      status: 'success',
-      underlying: 'NIFTY',
-      expiry_date: '28-OCT-26',
-      atm_strike: 25000,
-      chain: [{ strike: 25000, ce: leg(CE), pe: leg(PE) }],
-      fo_exchange: 'NFO',
-      underlying_symbol: 'NIFTY',
-      underlying_exchange: 'NSE_INDEX',
-    })
-    scalping.getTracked.mockResolvedValue({ status: 'success', data: [] })
-    scalping.getSLStates.mockResolvedValue({ status: 'success', data: [] })
-    scalping.placeOrder.mockResolvedValue({ status: 'success', orderid: '1' })
-    scalping.saveSL.mockImplementation(async (sl: Record<string, unknown>) => ({
-      status: 'success',
-      data: sl,
-    }))
-    trading.getPositions.mockResolvedValue({ status: 'success', data: [] })
-    trading.getOrders.mockResolvedValue({ status: 'success', data: { orders: [] } })
-    trading.getTrades.mockResolvedValue({ status: 'success', data: [] })
-    trading.getMultiQuotes.mockResolvedValue({ status: 'success', results: [] })
+/** An armed terminal on NIFTY with one expiry, one strike and empty books. */
+function stubTerminal() {
+  vi.clearAllMocks()
+  localStorage.setItem('scalping.armed', '1')
+  feed.data = new Map()
+  scalping.getAllUnderlyings.mockResolvedValue({ status: 'success', data: ['NIFTY'] })
+  scalping.getExpiry.mockResolvedValue({ status: 'success', data: ['28-OCT-26'] })
+  scalping.getStrikes.mockResolvedValue({
+    status: 'success',
+    underlying: 'NIFTY',
+    expiry_date: '28-OCT-26',
+    atm_strike: 25000,
+    chain: [{ strike: 25000, ce: leg(CE), pe: leg(PE) }],
+    fo_exchange: 'NFO',
+    underlying_symbol: 'NIFTY',
+    underlying_exchange: 'NSE_INDEX',
   })
+  scalping.getTracked.mockResolvedValue({ status: 'success', data: [] })
+  scalping.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+  scalping.placeOrder.mockResolvedValue({ status: 'success', orderid: '1' })
+  scalping.saveSL.mockImplementation(async (sl: Record<string, unknown>) => ({
+    status: 'success',
+    data: sl,
+  }))
+  trading.getPositions.mockResolvedValue({ status: 'success', data: [] })
+  trading.getOrders.mockResolvedValue({ status: 'success', data: { orders: [] } })
+  trading.getTrades.mockResolvedValue({ status: 'success', data: [] })
+  trading.getMultiQuotes.mockResolvedValue({ status: 'success', results: [] })
+}
+
+// Web 3024f59b63 (#2654): the Call and Put strike lists reach 50 strikes
+// either side of ATM, the most the strikes endpoint returns.
+describe('Scalping strike lists', () => {
+  beforeEach(stubTerminal)
+
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('asks for 50 strikes either side of ATM', async () => {
+    mountPage()
+    await waitFor(() => expect(scalping.getStrikes).toHaveBeenCalled())
+    expect(scalping.getStrikes.mock.calls[0][3]).toBe(50)
+  })
+})
+
+describe('Scalping predefined stop-loss', () => {
+  beforeEach(stubTerminal)
 
   afterEach(() => {
     localStorage.clear()

@@ -368,12 +368,17 @@ pub fn expiry(ctx: &AppState, underlying: &str, exchange: &str, instrumenttype: 
 }
 
 /// The option ladder around ATM for an underlying and expiry.
+///
+/// The ladder only needs the strike list, ATM and the symbols (leg prices
+/// stream over the feed), so NFO and BFO build it without the per-strike
+/// broker quote unless `with_quotes` asks for one (web `?quotes=true`).
 pub async fn strikes(
     ctx: &AppState,
     underlying: &str,
     exchange: &str,
     expiry: &str,
     strike_count: Option<&str>,
+    with_quotes: bool,
 ) -> Reply {
     let underlying = underlying.trim().to_uppercase();
     let exchange = exchange.trim().to_uppercase();
@@ -396,16 +401,24 @@ pub async fn strikes(
         .unwrap_or(10)
         .clamp(1, 50);
     if exchange == "NFO" || exchange == "BFO" {
-        let mut r = crate::services::options_service::option_chain(
-            ctx,
-            &underlying,
-            &exchange,
-            &expiry,
-            Some(count),
-            false,
-            None,
-        )
-        .await;
+        use crate::services::options_service::{option_chain, option_chain_structure};
+        let mut r = if with_quotes {
+            option_chain(
+                ctx,
+                &underlying,
+                &exchange,
+                &expiry,
+                Some(count),
+                false,
+                None,
+            )
+            .await
+        } else {
+            option_chain_structure(ctx, &underlying, &exchange, &expiry, Some(count))
+                .await
+                .map(Reply::ok)
+                .unwrap_or_else(|e| e)
+        };
         if let Some(m) = r.body.as_object_mut() {
             let (sym, ex) = underlying_quote(&underlying, &exchange);
             m.insert("fo_exchange".into(), json!(exchange));

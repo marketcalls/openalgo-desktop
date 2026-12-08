@@ -149,6 +149,24 @@ describe('runner driver', () => {
     expect(h.sent).toHaveLength(1)
   })
 
+  // Web test/test_openscript_runner.py::test_a_newest_bar_the_clock_has_closed_is_replayed_and_never_sent
+  // (openalgo#2650): Desktop already replays it, this keeps it so.
+  it('a newest bar the clock has closed is replayed and never sent', async () => {
+    const h = harness()
+    h.driver.load()
+    // Started after bar 3 closed, on a history without the forming bar.
+    h.setNow(T0 + 4 * MIN + 10_000)
+    await h.driver.begin([bar(0, false), bar(1, false), bar(2, false), bar(3, true)])
+    expect(h.sent).toEqual([])
+    // The next bar appears and is still forming: nothing is sent for bar 3,
+    // which was history when the run started.
+    await h.driver.onBars([bar(4, false)])
+    await h.driver.onClock()
+    expect(h.sent).toEqual([])
+    await h.driver.flush()
+    expect(h.logs.some((l) => l.startsWith('Replayed 4 bars'))).toBe(true)
+  })
+
   it('a close that did not happen resumes the run, so its script trades again', async () => {
     // LOG-02: the app halts the page before a Stop closes the position. A
     // close that was refused left the page halted for good, so the script's

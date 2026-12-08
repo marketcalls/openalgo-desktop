@@ -107,6 +107,10 @@ Check these in order:
 8. **Subscriptions and IP.** Zerodha needs a Kite Connect subscription and Dhan
    a Data API subscription for market data. Samco checks that your internet
    address is the static IP registered with Samco.
+9. **Signed in, but the session did not load.** "Signed in, but OpenAlgo could
+   not load the session, so orders stay disabled" means the broker accepted
+   the login but the page could not read the session that carries your API
+   key. Reload the page to finish; you stay signed in with the broker.
 
 If it still fails, open **Logs** and look at **Live Logs** while you try
 again; it shows where the sign-in stopped, which helps when you ask for help

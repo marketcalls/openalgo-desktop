@@ -224,4 +224,37 @@ describe('BrokerTOTP after a login', () => {
     await screen.findByText('dashboard')
     expect(keyAtDashboard).toBe('KEY-1')
   })
+
+  // Web 504d150bc8 (#2646), BrokerTOTP.test.tsx 'stays and says to reload when
+  // the session could not be loaded': the broker accepted the login, but the
+  // session (and with it the API key) could not be read, so the page says so
+  // instead of opening a dashboard whose order tickets stay disabled.
+  it('stays and says to reload when the session could not be loaded', async () => {
+    useAuthStore.setState({
+      user: null,
+      apiKey: null,
+      isAuthenticated: false,
+      apiKeyChecked: false,
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => ({
+        ok: url !== '/auth/session-status',
+        json: async () =>
+          url === '/auth/csrf-token' ? { csrf_token: 'tok' } : { status: 'success' },
+      }))
+    )
+    render(
+      <MemoryRouter initialEntries={['/broker/groww/totp']}>
+        <Routes>
+          <Route path="/broker/:broker/totp" element={<BrokerTOTP />} />
+          <Route path="/dashboard" element={<Dashboard />} />
+        </Routes>
+      </MemoryRouter>
+    )
+    await userEvent.click(screen.getByRole('button', { name: 'Log in to Groww' }))
+    expect(await screen.findByText(/could not load the session/i)).toBeInTheDocument()
+    expect(screen.getByText(/Reload the page to finish/)).toBeInTheDocument()
+    expect(screen.queryByText('dashboard')).not.toBeInTheDocument()
+  })
 })

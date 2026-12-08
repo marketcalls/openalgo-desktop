@@ -288,7 +288,8 @@ need the run's secret.
 | Where scripts live | `strategies/openscript/` in the install | `openscript/` in the data folder |
 | What runs a live strategy | A Python process (`openscript_host`) with the engine | A hidden window per run with the same TypeScript engine as the chart |
 | Run settings and schedules | JSON files under `strategies/` | Tables in `openalgo.db` |
-| Destination | Read per order from the analyzer switch; a run whose destination changes stops itself | Fixed at start; a Live run's orders carry `force_live` |
+| Destination | Read per order from the analyzer switch, and again before an exit or Stop's close while the run holds something; a changed destination stops the run, or refuses the close | Fixed at start; a Live run's orders, its exits and Stop's close included, carry `force_live` |
+| The newest history bar, once the clock has passed it | Confirmed for an intraday interval at its open plus the interval plus a 0.2 second settle. A daily, weekly or monthly bar is never confirmed by the clock, only when the next bar arrives | Confirmed at its open plus the interval, with no settle, for every interval: a daily bar 24 hours after its open timestamp (which can fall outside market hours), a weekly bar after 7 days, a monthly bar after 30 |
 | Orders held in the Action Center | Not followed | Followed to placed, rejected or not known |
 | An order with no answer | Treated as failed | Kept pending, asked about again, never placed twice |
 | Account | Not recorded | Each order records its broker, account and run; other accounts' positions are reported, never touched |

@@ -167,7 +167,7 @@ async fn the_underlying_decides_the_exchange_and_the_chain_is_structure_only() {
     let asked = f.asked.lock().clone();
     assert_eq!(
         asked[0],
-        ("GOLDM".into(), "MCX".into(), "28AUG26".into(), 25)
+        ("GOLDM".into(), "MCX".into(), "28AUG26".into(), 50)
     );
     assert_eq!(
         f.expiries_asked.lock().last().cloned(),

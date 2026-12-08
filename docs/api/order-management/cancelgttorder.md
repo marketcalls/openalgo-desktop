@@ -88,6 +88,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 |------|-----------|------|
 | 400 | `{'trigger_id': ['Missing data for required field.']}` | No `trigger_id` |
 | 400 | `{'trigger_id': ['Shorter than minimum length 1.']}` | An empty `trigger_id` |
+| 400 | `Send the request as a JSON object.` | The body is a JSON array, string or number. Answered before validation, in live and analyzer mode alike, and without `"mode": "analyze"`. An empty array, an empty string, `0`, `false` or `null` is read as an empty object, so it gets the missing-field errors above |
 | 400 | The broker's own reason | The broker refused, usually because the GTT is no longer active |
 | 403 | `Cancel GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.` | The API key's order mode is Semi-Auto (live mode only) |
 | 404 | The broker's reason | The broker reports the GTT as not found |
