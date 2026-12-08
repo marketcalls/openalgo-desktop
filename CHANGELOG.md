@@ -3,6 +3,336 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.12
+
+OpenAlgo web's fixes outside the Agent from 3 to 8 December, up to web
+release 2.0.4.1 and the `/device` code boxes that came after it; a native
+installer for Windows 11 on ARM PCs; and dependency and security updates.
+**Windows on ARM PCs** (Snapdragon and other Copilot+ PCs) get their own
+ARM64 app, which runs without Windows' x64 emulation. An installed app
+updates to the build for the processor it was built for, so a copy of the
+x64 app you already run there stays x64 until you install the ARM64 setup
+once (see Windows on ARM); on an x64 PC nothing changes. **Security:** one
+crafted request to OpenAlgo's API (`/api/v1`) or MCP server (`/mcp`) could
+stop OpenAlgo before its key was checked; this release closes that, so
+update soon. **HDFC Sky users:**
+10-minute, 30-minute and hourly bars now start at the session open, 09:15
+IST, so they differ from bars stored before. Also: fired chart alerts reach
+the alert log and Clear works; the options tools and Strategy Builder write
+numbers the Indian way; strike offsets reach 50 strikes either side of ATM
+in `/strategy`, Flow and the scalping terminal; HDFC Sky orders can be
+modified to MARKET and SL-M; Delta Exchange perpetuals appear in the F&O
+search; the `/device` page takes codes in boxes; and a TOTP or Samco login
+whose session cannot be loaded says so. If you run 1.0.11, OpenAlgo offers
+this update in the app; choose Update when no live strategy or active
+workflow is running. OpenAlgo web's Agent work (chat, bots and engines)
+comes in 1.0.13.
+
+### Windows on ARM
+
+- **New: a native installer for Windows 11 on ARM**, the release file ending
+  in `_arm64-setup.exe`. Until now an ARM PC ran the x64 app under Windows'
+  x64 emulation, which works but is slower; the ARM64 app runs natively.
+  Every change is built, tested and installed on GitHub's Windows 11 ARM
+  machines before a release, as the x64 app is.
+- **Which one you have:** open Settings > System > About and read "System
+  type". "ARM-based processor": take the `_arm64-setup.exe`. "x64-based
+  processor": take the `_x64-setup.exe`, as before. The ARM64 app does not
+  run on an x64 PC; if Windows says "This app can't run on your PC", run the
+  `_x64-setup.exe` and your account and data stay.
+- **Updates:** an installed app updates to the build for the processor it
+  was built for, whatever the PC: the ARM64 app updates to the next ARM64
+  app, the x64 app to the next x64 app. So a copy of the x64 app on an ARM
+  PC stays x64 until you install the ARM64 setup once: quit OpenAlgo, run the
+  `_arm64-setup.exe`, and if it offers to uninstall the old copy first,
+  leave **Delete the application data** unticked. Your account, settings
+  and data in `%APPDATA%\com.openalgo.desktop` stay, and from then on the
+  ARM64 app updates itself.
+- **x64 PCs:** nothing changes. The `_x64-setup.exe` and its updates are the
+  same as before.
+- Windows 10 on ARM is not tested: only the ARM64 app can run there, and it
+  needs WebView2 installed.
+
+### Compatibility with OpenAlgo web
+
+This release carries the OpenAlgo web pull requests below; the sections
+after this one describe what each changes for you.
+`docs/web-sync/sync-2026-12-08.md` lists every web commit from `1c88438ec`
+to `847a0f9cb` with what the desktop did with it.
+
+- marketcalls/openalgo#2640 (OpenAlgo web c3fcb78d3): plainly fake API keys
+  in the chart sync tests (Security).
+- marketcalls/openalgo#2641 (OpenAlgo web 7ef0b911e): GTT cancel and modify
+  refuse a body that is not a JSON object (below). The desktop's strategy
+  book already refused to open after a failed migration; the web's other
+  parts are for PostgreSQL and for a server with several users.
+- marketcalls/openalgo#2642 (OpenAlgo web 7ee505db0): Delta Exchange,
+  Upstox and AliceBlue (Brokers).
+- marketcalls/openalgo#2644 (OpenAlgo web 7f36684c1): the Agent's per-order
+  limits on a modify and a smart order. The desktop has checked both since
+  1.0.4.
+- marketcalls/openalgo#2646 (OpenAlgo web 504d150bc): the alert log,
+  `{{volume}}` and custom indicator reloads (Charts and alerts), and the
+  login session message (Brokers). Its Docker, installer and server upgrade
+  fixes are for web servers.
+- marketcalls/openalgo#2647 (OpenAlgo web a9f38e441): HDFC Sky, TradeSmart,
+  Zebu and the other Noren brokers (Brokers).
+- marketcalls/openalgo#2650 (OpenAlgo web acd6691fd): OpenScript's run side
+  and closed-bar replay, which the desktop already did (Strategies, Flow and
+  OpenScript). Its portfolio tools are not on the desktop.
+- marketcalls/openalgo#2652 (OpenAlgo web 8cc45926d): the chart indicator
+  and OpenScript skills.
+- marketcalls/openalgo#2653 (OpenAlgo web d87f0df15): the Flow builder
+  skill.
+- marketcalls/openalgo#2654 (OpenAlgo web 3024f59b6): strike offsets to 50
+  either side of ATM.
+- marketcalls/openalgo#2658 (OpenAlgo web e21b0976c) and
+  marketcalls/openalgo#2666 (OpenAlgo web a087f5390): Indian number formats
+  on the options tools and Strategy Builder.
+- marketcalls/openalgo#2679 (OpenAlgo web e14bc0d24): the `/device` code
+  boxes.
+- **`/api/v1/cancelgttorder` and `/api/v1/modifygttorder` answer a JSON
+  array, string or number with 400** and `{"status": "error", "message":
+  "Send the request as a JSON object."}`, in Live and analyzer mode, before
+  anything is checked or sent; they answered 500
+  (marketcalls/openalgo#2641). A body OpenAlgo web reads as empty (`null`,
+  `false`, `0`, `""`, `[]`) still gets the usual validation error, and
+  `placegttorder` is unchanged, as on the web.
+- The six broker fixes OpenAlgo web made on 3 and 4 December
+  (marketcalls/openalgo#2506, #2511, #2548, #2557, #2568, #2570) were
+  already in 1.0.11.
+- OpenAlgo web's Agent work in the same days, from
+  marketcalls/openalgo#2567 to #2677 (chat, bots and engines), is not in
+  this release: 1.0.13 carries all of it, not 1.0.12 as the 1.0.11 notes
+  said.
+- **MCP, a difference from OpenAlgo web:** OpenAlgo's MCP server offers an
+  AI app tools only. Asked for a list of resources, resource templates or
+  prompts, the `openalgo-desktop mcp` command that Claude Desktop and other
+  AI apps start now answers "method not found", as the `/mcp` address
+  already did; OpenAlgo web's MCP server answers with empty lists. This
+  comes with the rmcp 3.12 update (Dependencies). The tools are unchanged.
+
+### Brokers
+
+- **HDFC Sky: 10-minute, 30-minute and hourly bars start at the session
+  open** (marketcalls/openalgo#2647, OpenAlgo web a9f38e441). They were cut
+  on the UTC clock, so NSE bars started at 09:10, 09:00 and 08:30 IST; they
+  now run from 09:15 IST, and from 09:00 for MCX and currency. Bars stored
+  before the update keep their old start times.
+- HDFC Sky: an order can be modified to MARKET or SL-M. The modify now goes
+  out price-protected, as a new order does (a MARKET as a LIMIT just past
+  the last price, an SL-M as an SL off its trigger); HDFC Sky refused the
+  plain type (marketcalls/openalgo#2647).
+- TradeSmart: the margin calculator says "TradeSmart did not return the
+  margin for this order. Try again." when TradeSmart's answer carries no
+  figure, where it priced the order at 0 and a basket could show no margin
+  needed (marketcalls/openalgo#2647). Shoonya, Flattrade and Zebu read a
+  missing figure as 0, as on OpenAlgo web.
+- Shoonya, Flattrade, TradeSmart and Zebu refuse a saved API key with
+  nothing after `:::` before opening the broker's page: "Your <broker> API
+  key is incomplete: the part after ::: is empty. Enter the full key on the
+  Broker Configuration page." Zebu answered such a sign-in with an error
+  page (marketcalls/openalgo#2647; OpenAlgo web checks Zebu only). A key
+  without `:::` is read as before.
+- Delta Exchange: perpetual futures (BTCUSDFUT, ETHUSDFUT) appear in the F&O
+  search and the underlyings list under their coin, BTC or ETH; they were
+  left out (marketcalls/openalgo#2642, OpenAlgo web 7ee505db0).
+- Upstox: a holding Upstox sends without an average price stays out of the
+  portfolio's total P&L and P&L %; it still counts in the total value, and
+  its own row still shows its P&L. That P&L was added to the total against
+  no invested value, which inflated both (marketcalls/openalgo#2642).
+- **A broker login that cannot load its session says so**
+  (marketcalls/openalgo#2646, OpenAlgo web 504d150bc). After the broker
+  accepted a login on a TOTP card, the page went on even when OpenAlgo
+  could not read the session, so order tickets and live quotes stayed
+  disabled with nothing saying why. It now stays and says "Signed in, but
+  OpenAlgo could not load the session, so orders stay disabled. Reload the
+  page to finish." The troubleshooting guide explains it. Samco's login
+  card had the same defect and is fixed the same way; OpenAlgo web's
+  still has it.
+- Already how the desktop worked, and now held by tests: HDFC Sky's order
+  book when one of its two lists cannot be read or both are empty, Close All
+  naming each refused square-off, a failed master contract download keeping
+  your symbols, and the daily candle picked by its date; TradeSmart refusing
+  an order its answer marks Not_Ok, keeping the old master contract when a
+  file fails, and never putting a pasted token in an address; AliceBlue
+  refusing an unknown symbol before it reaches the feed; Upstox reading a
+  missing holding price as 0 (marketcalls/openalgo#2647, #2642).
+- Not needed on the desktop: the Flattrade, IIFL and Samco feed reconnect
+  fixes (marketcalls/openalgo#2642) are for the Python libraries OpenAlgo
+  web uses, and the desktop's feed session runs its own reconnects; Zebu's
+  crash on a malformed key was a Python one.
+- HDFC Sky, a difference from OpenAlgo web: when one list of the order book
+  answers that the session expired, the whole read fails and OpenAlgo asks
+  you to sign in again, rather than show the other list alone.
+
+### Options tools and Strategy Builder
+
+- **Numbers in the Indian way on the options tools**: OI Tracker, OI Range,
+  GEX Dashboard, Max Pain, IV Smile, Gamma Density, Option Greeks and Strike
+  Profile (marketcalls/openalgo#2658, OpenAlgo web e21b0976c). Spot and
+  strikes are grouped (25,752.80 and 1,00,000, where they read 25752.8 and
+  100000), implied volatility has two decimals everywhere (31.70% beside
+  36.28%), OI and GEX totals read in lakh and crore (4.4L, 1.5Cr), chart
+  axes and hover labels are grouped the same way (no more 150k), and OI
+  Range and Gamma Density show the update time with its date in IST (07 Dec
+  2026, 10:15) rather than in your computer's clock and format.
+- **Strategy Builder** writes spot, futures, basis and lot size in its
+  header, the net Greeks in its Greeks tab and the payoff chart's axes and
+  spot label the same way (marketcalls/openalgo#2666, OpenAlgo web
+  a087f5390). The web's Portfolio Backtester, SIP Backtester and Portfolio
+  Analyzer changes in that pull request do not apply: the desktop has no
+  such pages.
+- Gamma Density's assumed-IV notice, which only the desktop shows, now says
+  "an assumed 15.00% IV", the same figure as the ATM IV card beside it.
+
+### Charts and alerts
+
+- **Fired chart alerts are written to the alert log, and Clear on the log
+  works** (marketcalls/openalgo#2646, OpenAlgo web 504d150bc). Both requests
+  went without the security token (CSRF) the server asks for, so it refused
+  every fired alert before it reached the log, and Clear always failed.
+- In a live alert on a Renko, Kagi or other transformed chart,
+  `{{volume}}` shows the volume of the bar that fired it. It showed the
+  previous total, or stayed `{{volume}}` for a newly formed bar
+  (marketcalls/openalgo#2646).
+- A custom chart indicator saved twice within one second now reloads on
+  the chart. The second save kept the module's old address, so the chart
+  went on running the old code (marketcalls/openalgo#2646).
+- Chart indicator skill (the guide and validator for writing your own
+  indicators): OpenAlgo web's corrections for openalgo-charts 2.7.5 and its
+  stricter checks. Table cells must be `{ text }` objects (the session VWAP
+  example drew no table before), a fill may name a calc column, `levels`
+  gets the full context, and a source input that defaults to volume is
+  warned, since the `/trading` source list has no volume
+  (marketcalls/openalgo#2652, OpenAlgo web 8cc45926d).
+
+### Strategies, Flow and OpenScript
+
+- **Strike offsets from ITM50 to OTM50 in `/strategy`**
+  (marketcalls/openalgo#2654, OpenAlgo web 3024f59b6). A leg's offset from
+  ATM stopped at ITM5 and OTM5; the wizard, its checks and the symbol
+  lookup now reach 50 strikes either side, the range the options order API
+  takes. The list is in chain order (ITM50 to ITM1, ATM, OTM1 to OTM50) and
+  opens on ATM. An offset written with a leading zero, such as OTM05, is now
+  refused, as the options order API refuses it.
+- Flow's strike offset list and its strike picker reach 50 strikes either
+  side of ATM; they stopped at 25 (marketcalls/openalgo#2654).
+- **The scalping terminal's Call and Put strike lists reach 50 strikes
+  either side of ATM**, where they showed 10, and load without asking your
+  broker for a quote of every strike; prices come from the live feed as
+  before (marketcalls/openalgo#2654, with OpenAlgo web db516b847 of June,
+  which the desktop had not carried).
+- OpenScript: OpenAlgo web now checks where an exit or a Stop's close goes
+  when analyzer mode was switched during a run, and replays a newest bar
+  the clock has already closed (marketcalls/openalgo#2650, OpenAlgo web
+  acd6691fd). The desktop already did both: a run's side, Live or sandbox,
+  is fixed when it starts, so its exits and Stop's close reach the side
+  that holds the position. Tests now hold both; nothing changes for you.
+- Flow builder skill (what the Agent reads to write a workflow, and the
+  workflow check): the node reference is OpenAlgo web's latest, with
+  conditionally required fields, option leg keys, gate `inputCount` and
+  branch handles. The check upgrades an older export the way the importer
+  does and prints MIGRATED lines, and an explicit `expiryDate` on an options
+  order is no longer flagged as read by nothing (marketcalls/openalgo#2653,
+  OpenAlgo web d87f0df15).
+- OpenScript skill: OpenAlgo web's corrections for the openalgo-script
+  0.9.0 compiler: a malformed `session.isIn` window compiles and never
+  holds, `print(value)` is the logging call, and the `pos.*` names that
+  exist. The pages now say what a live run on the desktop does: it stops at
+  a bar that calls `exit` or `order.bracket`, and does not send a quantity
+  counted in cash or as a share of equity (marketcalls/openalgo#2652).
+  `validate.mjs --install` now writes the way the app's save does: the same
+  size limits, a `.bak` of a replaced source, and no new source left beside
+  the old program when an install fails part way.
+
+### Device sign-in
+
+- **The `/device` page takes codes in boxes** (marketcalls/openalgo#2679,
+  OpenAlgo web e14bc0d24): the code your phone or TV shows in eight boxes,
+  two groups of four with a dash drawn between, and the authenticator code,
+  when the approval asks for one, in six digit boxes. Typing, Backspace, a
+  phone's one-time-code autofill and screen readers work as in any text
+  field. A whole code pasted, with or without its dash, now replaces what
+  the boxes held instead of adding to it. The boxes keep only the letters a
+  code uses (the digits, for the authenticator code), and no more than the
+  code has: pasted text with more code letters than that keeps its first
+  eight, as on OpenAlgo web, so paste the code alone. The boxes shrink to
+  fit a narrow phone; the labels are unchanged.
+
+### Security
+
+- **serde_json is updated to 1.0.157 for RUSTSEC-2026-0650, which affected
+  the app.** With the version before, one request carrying very deeply
+  nested JSON, under the 1 MB body limit, could stop OpenAlgo, because these
+  requests are read before their key is checked: every `/api/v1` call,
+  `/api/v1/strategy` included (the API key travels in the body), an
+  `/api/v1` call carrying a mobile or TV app's sign-in token, and a call to
+  the MCP server at `/mcp`. Anyone who could reach OpenAlgo could send it:
+  a program on this computer; your network, if Allow access from other
+  devices is on; the internet, through the built-in ngrok tunnel, if it is
+  on. A new test sends such a body, with no valid key, to each of the four:
+  with the old serde_json the test's stack overflowed at the first request,
+  and with 1.0.157 each one is refused. It was not tried against an
+  installed app.
+- RUSTSEC-2026-0649, in the same serde_json release, does not affect the
+  app: it needs code that reads a raw JSON value, which OpenAlgo does not
+  have.
+- The chart sync tests no longer use a random-looking API key copied from
+  OpenAlgo web's tests; they use plainly fake ones
+  (marketcalls/openalgo#2640). The old value stays in the project's history
+  from 91cca4015; any OpenAlgo instance that ever issued it should generate
+  a new key.
+- With these updates, cargo-deny and cargo-audit find no vulnerability in
+  the app's Rust libraries, and npm audit finds none in its page libraries.
+
+### Dependencies
+
+- Rust libraries: 14 minor and patch updates (desktop pull request #245),
+  among them hyper 1.13, h2 0.4.21 and rmcp 3.12 (the MCP server). With
+  rmcp 3.12 the `openalgo-desktop mcp` command answers "method not found"
+  to a request for resources or prompts (Compatibility with OpenAlgo web);
+  the app's MCP tests pass with it.
+- Tauri, the framework the app's window is built on: 2.12.7, with
+  tauri-plugin-shell 2.6.0, tauri-plugin-dialog 2.8.4 and
+  tauri-plugin-updater 2.14.1 (#237).
+- The app's page libraries: 12 updates (#244), among them React Query
+  5.108, React Flow (Flow's canvas) 12.12, axios 1.21, Tailwind CSS 4.3.5
+  and zustand 5.1; and 14 build and test tools (#246), among them Vite 8.4,
+  Biome 2.6.9 and Playwright 1.65. `@tauri-apps/api` and `@tauri-apps/cli`
+  stay on 2.12 to match Tauri.
+- CI's tool installer moves to 2.90.11 (#218), with cargo-deny 0.22.1 and
+  cargo-audit 0.23.0.
+- Tauri 2.13 is not taken yet: it replaces the Linux window components the
+  app's voice settings are built on, so it comes later as its own change,
+  tested on Linux. Until then Dependabot no longer proposes
+  `@tauri-apps/api` and `@tauri-apps/cli` 2.13.
+
+### Known limitations
+
+- **Not checked with a live account:** the broker changes above (HDFC
+  Sky's bars and modify, TradeSmart's margin, the Noren sign-in check,
+  Delta Exchange perpetuals and Upstox's totals; marketcalls/openalgo#2647
+  and #2642) follow OpenAlgo web and pass tests with recorded broker
+  replies, but none was tried with a broker account before the release.
+- **Windows on ARM:** the ARM64 app is built, tested and installed on
+  GitHub's Windows 11 ARM machines, but was not tried on an ARM PC before
+  the release. Installing it over an x64 copy, and the "This app can't run
+  on your PC" message on an x64 PC, are what Windows and the installer are
+  expected to do and have not been seen yet. Windows 10 on ARM is not
+  tested.
+- **OpenScript live runs:** a strategy that calls `exit` or
+  `order.bracket` is stopped at that bar, and a position it holds stays
+  open without the stop it asked for; OpenAlgo web refuses such a strategy
+  at Start. A quantity counted in cash or as a share of equity is not sent,
+  and the run goes on. `print` output is not shown anywhere on the desktop
+  yet. The newest daily bar counts as closed 24 hours after it opens;
+  OpenAlgo web counts it closed only when the next bar arrives.
+- `/api/v1/placegttorder` answers a JSON array body with 500 "Internal
+  Server Error", where OpenAlgo web answers 500 "An unexpected error
+  occurred"; OpenAlgo web changed only cancel and modify, and so did the
+  desktop.
+
 ## 1.0.11
 
 OpenAlgo web's work of 27 November to 2 December, and six broker fixes from
