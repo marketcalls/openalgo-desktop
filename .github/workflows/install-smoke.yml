@@ -12,7 +12,11 @@ name: Install smoke
 #                           AppImage too (extract-and-run, no FUSE), start only
 #   Windows Server 2022,    silent per-user NSIS install, start the installed
 #   Windows Server 2025     app (a GUI-subsystem executable), create the
-#                           account and sign in
+#                           account and sign in; checked to be an x64
+#                           executable
+#   Windows 11 ARM64        the same with the ARM64 setup, on a native ARM
+#                           runner; checked to be an ARM64 executable (Windows
+#                           on ARM would run an x64 one under emulation)
 #   macOS Apple Silicon     the app copied out of the .dmg, started with its
 #                           window, account created and signed in; the
 #                           Apple Silicon and Intel apps checked to start on
@@ -156,15 +160,25 @@ jobs:
 
   windows:
     # Windows Server 2022 and 2025 with Desktop Experience are supported
-    # systems (maintainer, 2026-10-12): each is installed, started and
-    # signed in on every run. The job names are in smoke_gate.py too.
+    # systems (maintainer, 2026-10-12), and so is Windows 11 on ARM64
+    # (maintainer, 2026-12: the ARM64 setup on a native ARM runner): each
+    # is installed, started and signed in on every run, by the same steps.
+    # The job names are in smoke_gate.py too.
     name: windows (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-2022, windows-2025]
+        # arch: the build installed (the bundles-windows-<arch> artifact),
+        # which the processor check below expects.
+        include:
+          - os: windows-2022
+            arch: x86_64
+          - os: windows-2025
+            arch: x86_64
+          - os: windows-11-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@v7
         with:
@@ -176,7 +190,7 @@ jobs:
       - name: Download the bundles
         uses: actions/download-artifact@v8
         with:
-          name: bundles-windows-x86_64
+          name: bundles-windows-${{ matrix.arch }}
           path: bundles
       - name: Install silently, per user
         shell: pwsh
@@ -195,11 +209,15 @@ jobs:
         # debugging port and signs in to a scripted broker; a shipped binary
         # carries none of their strings.
         run: python scripts/ci/check_no_e2e_build.py "$APP_EXE"
-      - name: The installed app needs only DLLs that Windows ships
+      - name: The installed app is built for this processor and needs only DLLs that Windows ships
         # The runner has the Visual C++ runtime a trader's PC may lack, so
         # the start below cannot show it is not needed; the import tables
-        # can (scripts/ci/check_windows_dlls.py).
-        run: python scripts/ci/check_windows_dlls.py "$APP_EXE"
+        # can (scripts/ci/check_windows_dlls.py). Windows on ARM runs an x64
+        # app under emulation, so there only the processor type read here
+        # tells the ARM64 build from the x64 one.
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python scripts/ci/check_windows_dlls.py --machine "$ARCH" "$APP_EXE"
       - name: Windows version
         shell: pwsh
         run: |

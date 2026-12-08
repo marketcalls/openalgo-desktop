@@ -13,11 +13,14 @@ address on the release and the contents of its .sig file:
     darwin-aarch64   OpenAlgo.Desktop_<v>_aarch64.app.tar.gz   (.app.tar.gz.sig)
     darwin-x86_64    OpenAlgo.Desktop_<v>_x64.app.tar.gz
     windows-x86_64   OpenAlgo.Desktop_<v>_x64-setup.exe        (.exe.sig)
+    windows-aarch64  OpenAlgo.Desktop_<v>_arm64-setup.exe
     linux-x86_64     OpenAlgo.Desktop_<v>_amd64.AppImage       (.AppImage.sig)
     linux-aarch64    OpenAlgo.Desktop_<v>_aarch64.AppImage
 
 each under `{os}-{arch}` and `{os}-{arch}-{installer}` (`app`, `nsis`,
-`appimage`), the keys the update plugin looks for. A .deb or .rpm signature
+`appimage`), the keys the update plugin looks for. Its {arch} is the one the
+running app was compiled for, so an x64 copy on a Windows on ARM PC keeps
+taking the x64 setup. A .deb or .rpm signature
 is never listed: those installs are told to download the new package.
 
 The release fails (exit 1) when a platform is missing or ambiguous, a
@@ -50,6 +53,7 @@ PLATFORMS: dict[str, tuple[str, str]] = {
     "darwin-aarch64": ("app", "_aarch64.app.tar.gz"),
     "darwin-x86_64": ("app", "_x64.app.tar.gz"),
     "windows-x86_64": ("nsis", "_x64-setup.exe"),
+    "windows-aarch64": ("nsis", "_arm64-setup.exe"),
     "linux-x86_64": ("appimage", "_amd64.AppImage"),
     "linux-aarch64": ("appimage", "_aarch64.AppImage"),
 }

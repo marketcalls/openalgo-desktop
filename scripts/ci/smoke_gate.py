@@ -52,6 +52,7 @@ EXPECTED_JOBS = (
     "install-smoke / linux (aarch64)",
     "install-smoke / windows (windows-2022)",
     "install-smoke / windows (windows-2025)",
+    "install-smoke / windows (windows-11-arm)",
     "install-smoke / macos (aarch64)",
     "native-e2e / native e2e (linux x86_64)",
 )

@@ -50,6 +50,8 @@ BUNDLES = {
         f"nsis/{PRODUCT}_{VERSION}_x64-setup.exe",
         f"msi/{PRODUCT}_{VERSION}_x64_en-US.msi",
     ],
+    # NSIS only: CI builds no MSI for Windows ARM64.
+    "windows-aarch64": [f"nsis/{PRODUCT}_{VERSION}_arm64-setup.exe"],
     "macos-aarch64": [f"dmg/{PRODUCT}_{VERSION}_aarch64.dmg", f"macos/{PRODUCT}.app.tar.gz"],
     "macos-x86_64": [f"dmg/{PRODUCT}_{VERSION}_x64.dmg", f"macos/{PRODUCT}.app.tar.gz"],
     "linux-x86_64": [
@@ -66,6 +68,7 @@ BUNDLES = {
 # What a release publishes, each file under the name GitHub gives it.
 PUBLISHED = {
     "OpenAlgo.Desktop_1.2.3_x64-setup.exe",
+    "OpenAlgo.Desktop_1.2.3_arm64-setup.exe",
     "OpenAlgo.Desktop_1.2.3_aarch64.dmg",
     "OpenAlgo.Desktop_1.2.3_aarch64.app.tar.gz",
     "OpenAlgo.Desktop_1.2.3_x64.dmg",
@@ -77,6 +80,7 @@ PUBLISHED = {
 }
 SIGNED = {
     "OpenAlgo.Desktop_1.2.3_x64-setup.exe",
+    "OpenAlgo.Desktop_1.2.3_arm64-setup.exe",
     "OpenAlgo.Desktop_1.2.3_aarch64.app.tar.gz",
     "OpenAlgo.Desktop_1.2.3_x64.app.tar.gz",
     "OpenAlgo.Desktop_1.2.3_amd64.AppImage",

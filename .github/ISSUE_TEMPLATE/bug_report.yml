@@ -52,7 +52,7 @@ body:
       label: Architecture
       options:
         - x86_64 (Intel / AMD 64-bit)
-        - aarch64 / arm64 (Apple Silicon, other ARM)
+        - aarch64 / arm64 (Apple Silicon, Windows on ARM, other ARM)
         - Not sure
     validations:
       required: true
@@ -62,7 +62,8 @@ body:
     attributes:
       label: Installer used
       options:
-        - Windows installer (.exe)
+        - Windows installer, x64 (_x64-setup.exe)
+        - Windows installer, ARM64 (_arm64-setup.exe)
         - Windows installer (.msi)
         - macOS disk image (.dmg)
         - Linux AppImage

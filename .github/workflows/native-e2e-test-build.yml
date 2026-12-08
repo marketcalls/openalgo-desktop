@@ -249,7 +249,7 @@ jobs:
       - name: The string check finds the test build
         run: python scripts/ci/check_no_e2e_build.py src-tauri/target/x86_64-pc-windows-msvc/e2e/openalgo-desktop.exe --expect-e2e
       - name: The test build needs only DLLs that Windows ships
-        run: python scripts/ci/check_windows_dlls.py src-tauri/target/x86_64-pc-windows-msvc/e2e/openalgo-desktop.exe
+        run: python scripts/ci/check_windows_dlls.py --machine x86_64 src-tauri/target/x86_64-pc-windows-msvc/e2e/openalgo-desktop.exe
       - name: The Edge WebDriver of the installed WebView2's version
         # msedgedriver must match the WebView2 runtime the app runs in.
         shell: pwsh

@@ -3,12 +3,14 @@ name: CI
 # Job graph
 #
 #   rust-lint --> rust-test (ubuntu x64, ubuntu arm64, macos, windows) --+
+#             \-> rust-test (windows-11-arm)  (ci-ok needs it; tauri-build does not)
 #             \-> rust-coverage (line-coverage ratchet, a gate)           |
-#   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (5 targets)
+#   frontend (biome, tsc, vite build) -----------------------------------+--> tauri-build (6 targets)
 #   frontend-test (node 20/22/24, coverage thresholds) ------------------+
 #   frontend-react-doctor (React Doctor: errors, Bugs and Security in src/)
 #   tauri-build --> install-smoke (install, start, sign in: Linux x64 and
-#               |   arm64, Windows Server 2022 and 2025, macOS)
+#               |   arm64, Windows Server 2022 and 2025, Windows 11 ARM64,
+#               |   macOS)
 #               \-> native-e2e (the installed app's window by WebDriver)
 #   (a release ships tauri-build's bundles of its master run, signed for
 #   in-app updates by release.yml, not rebuilt: scripts/ci/release_bundles.py)
@@ -181,6 +183,82 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: rust-test-junit-${{ matrix.os }}
+          path: |
+            src-tauri/target/nextest/ci/junit.xml
+            src-tauri/target/nextest/key01/junit.xml
+          if-no-files-found: ignore
+          retention-days: 7
+
+  rust-test-windows-arm:
+    # Windows 11 on ARM64 (aarch64-pc-windows-msvc, Snapdragon and other
+    # Copilot+ PCs; maintainer, 2026-12): rust-test's steps on a native
+    # ARM64 runner, without the doc tests, which do not depend on the
+    # processor and which rust-test runs. Its own job, so tauri-build does
+    # not wait for it; ci-ok needs it. test_release_workflow.py checks that
+    # its cargo steps are rust-test's, word for word.
+    name: rust-test (windows-11-arm)
+    needs: rust-lint
+    runs-on: windows-11-arm
+    # No Rust cache (the repository's 10 GB cache budget is already full),
+    # so every run is a cold build. x64 Windows took 121 minutes cold, doc
+    # tests and a cache save included (run 44056867081); this job's own
+    # cold time is not measured yet, so it gets the 240-minute ceiling.
+    timeout-minutes: 240
+    env:
+      # RUSTFLAGS replaces .cargo/config.toml's rustflags, so the static C
+      # runtime is repeated and the tests run the build that ships.
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: clang for ring (Windows ARM64)
+        uses: ./.github/actions/clang-for-ring
+      - name: Frontend dist placeholder
+        run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
+      - uses: taiki-e/install-action@1e29709c0ec63babbe8f266397a465f29a825f91 # v2.87.31
+        with:
+          tool: cargo-nextest
+      - name: Unit and integration tests (nextest)
+        working-directory: src-tauri
+        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci
+      - name: KEY-01 keys without the OS keychain, on this system
+        # Maintainer decision 2026-10-13: no OS keychain on any platform
+        # (macOS Keychain, Windows Credential Manager, Linux Secret Service
+        # alike). The key vault's acceptance tests by name,
+        # each listed in the log; the step fails if none match. They use an
+        # in-memory stand-in for the keychain that counts every call; no
+        # test touches the runner's real keychain.
+        working-directory: src-tauri
+        run: >-
+          cargo nextest run --locked --lib --config-file ../.github/nextest.toml
+          --profile key01 --no-tests=fail
+          -E 'test(/^server::tests::key_vault::/) | test(/^security::tests::/)
+          | test(/^security::keystore::tests::/) | test(/^security::window::tests::/)
+          | test(/^db::sqlite::key_vault::/) | test(=error::tests::key_and_os_errors_never_reach_an_answer)
+          | test(/^server::tests::credentials_lifecycle::sec0[234]/)
+          | test(=db::sqlite::data_migrations::tests::upgrade_from_previous_build_keeps_every_secret_readable)
+          | test(/^cache::tests::/) | test(/^services::apikey_service::tests::/)'
+      - name: Flow triggers leak nothing, measured alone
+        # Decision 27 (T-111, X-346): the fd-audit measurement, activating
+        # and deactivating every trigger kind 100 times, in its own step
+        # and process with nothing else running, so the descriptor, task
+        # and RSS counts are its own. Ignored in the full suite for that
+        # reason. Windows has no /dev/fd or ps, so there it checks the
+        # registrations and tasks only. It runs even when the full suite
+        # failed, so the measurement is always in the log.
+        if: ${{ !cancelled() }}
+        working-directory: src-tauri
+        run: >-
+          cargo nextest run --locked --lib --config-file ../.github/nextest.toml
+          --run-ignored only --no-tests=fail --no-capture
+          -E 'test(=server::tests::flow_triggers::triggers_do_not_leak)'
+      - name: Upload JUnit report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: rust-test-junit-windows-11-arm
           path: |
             src-tauri/target/nextest/ci/junit.xml
             src-tauri/target/nextest/key01/junit.xml
@@ -607,6 +685,17 @@ jobs:
           - name: windows-x86_64
             os: windows-latest
             target: x86_64-pc-windows-msvc
+          - name: windows-aarch64
+            # Windows 11 on ARM64 (Snapdragon and other Copilot+ PCs). A
+            # native ARM64 runner, not a cross-compile. ring builds its C
+            # with clang on this target (the clang step fails first when
+            # LLVM is not on PATH). No flags of its own: .cargo/config.toml's
+            # static C runtime covers every MSVC target. NSIS only, the one
+            # Windows installer a release ships. No Rust cache is saved
+            # (the repository's cache budget), so every build is cold.
+            os: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            bundles: nsis
           - name: macos-aarch64
             os: macos-latest
             target: aarch64-apple-darwin
@@ -629,7 +718,9 @@ jobs:
           shared-key: tauri-build-${{ matrix.name }}
           cache-on-failure: true
           # Release caches are large; only main refreshes them, PRs restore.
-          save-if: ${{ github.ref == 'refs/heads/master' }}
+          # The Windows ARM64 build saves none: the repository's 10 GB cache
+          # budget is already full, and its cache would push out x64 ones.
+          save-if: ${{ github.ref == 'refs/heads/master' && matrix.name != 'windows-aarch64' }}
       - uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
@@ -646,6 +737,9 @@ jobs:
         # The check before bundling (below) runs as `python` on every system.
         with:
           python-version: "3.12"
+      - name: clang for ring (Windows ARM64)
+        if: matrix.target == 'aarch64-pc-windows-msvc'
+        uses: ./.github/actions/clang-for-ring
       # The steps named in scripts/ci/release_bundles.py (TAURI_BUILD_STEPS)
       # must succeed for a release to ship this run's bundles: a release
       # signs these very files for in-app updates and attaches them, it does
@@ -663,7 +757,9 @@ jobs:
           # this same build, the binary is checked not to be the E2E test
           # build (scripts/ci/check_no_e2e_build.py --tauri-hook); a
           # refused binary stops the build before anything is bundled.
-          args: --target ${{ matrix.target }} --ci --no-sign --config src-tauri/updater-artifacts.conf.json --config src-tauri/release-checks.conf.json
+          # A matrix `bundles` limits the bundle types (Windows ARM64: NSIS
+          # only); without one, every type tauri.conf.json asks for.
+          args: --target ${{ matrix.target }} --ci --no-sign --config src-tauri/updater-artifacts.conf.json --config src-tauri/release-checks.conf.json ${{ matrix.bundles && format('--bundles {0}', matrix.bundles) || '' }}
       - name: The bundled binary is the one checked before bundling
         # A backstop: the binary must still have the code digest the check
         # recorded (Windows' in-place signature aside), and a missing record
@@ -731,6 +827,7 @@ jobs:
     needs:
       - rust-lint
       - rust-test
+      - rust-test-windows-arm
       - rust-coverage
       - frontend
       - frontend-test

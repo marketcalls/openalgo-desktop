@@ -29,6 +29,7 @@ visible, and how the signing key is handled.
    | macOS Apple Silicon | `OpenAlgo.Desktop_<v>_aarch64.app.tar.gz` | replaces the `.app` |
    | macOS Intel | `OpenAlgo.Desktop_<v>_x64.app.tar.gz` | replaces the `.app` |
    | Windows x64 | `OpenAlgo.Desktop_<v>_x64-setup.exe` | NSIS installer, passive mode, per-user |
+   | Windows ARM64 | `OpenAlgo.Desktop_<v>_arm64-setup.exe` | NSIS installer, passive mode, per-user |
    | Linux x64 | `OpenAlgo.Desktop_<v>_amd64.AppImage` | replaces the AppImage file |
    | Linux arm64 | `OpenAlgo.Desktop_<v>_aarch64.AppImage` | replaces the AppImage file |
 
@@ -56,6 +57,8 @@ visible, and how the signing key is handled.
        "darwin-aarch64-app": {"url": "...same...", "signature": "...same..."},
        "windows-x86_64":      {"...": "..."},
        "windows-x86_64-nsis": {"...": "..."},
+       "windows-aarch64":      {"...": "the _arm64-setup.exe"},
+       "windows-aarch64-nsis": {"...": "the _arm64-setup.exe"},
        "linux-x86_64":          {"...": "the AppImage"},
        "linux-x86_64-appimage": {"...": "the AppImage"}
      }
@@ -63,7 +66,11 @@ visible, and how the signing key is handled.
    ```
 
    Every platform appears under `{os}-{arch}` and `{os}-{arch}-{installer}`,
-   the two keys the update plugin looks up. The job fails, and nothing is
+   the two keys the update plugin looks up. Its `{arch}` is the processor
+   the running app was compiled for, not the computer's: an x64 copy on a
+   Windows on ARM PC asks for `windows-x86_64` and keeps getting the x64
+   setup. Moving it to the ARM64 app is the trader's choice, by running the
+   `_arm64-setup.exe` (the user docs say how), never an update. The job fails, and nothing is
    attached, when:
 
    - a platform's update bundle or its `.sig` is missing, or there are two;

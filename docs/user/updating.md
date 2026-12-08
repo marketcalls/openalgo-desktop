@@ -36,12 +36,25 @@ Choose **Update** in the update window. OpenAlgo then:
 | System | What the update does |
 | --- | --- |
 | macOS | Replaces OpenAlgo Desktop in your Applications folder. If it lives where your account cannot write, macOS asks for an administrator password. |
-| Windows | Runs the new installer in passive mode (a progress window, no questions) for your user only, then starts OpenAlgo again. |
+| Windows (x64 or ARM64) | Runs the new installer of the same kind in passive mode (a progress window, no questions) for your user only, then starts OpenAlgo again. |
 | Linux AppImage (x64 or ARM64) | Replaces the `.AppImage` file you started, then starts it again. |
 | Linux `.deb` | Not updated in place; see below. |
 
 Your account, settings, broker keys, strategies, sandbox data and Historify
 data are kept.
+
+An update keeps the Windows app you installed. A copy installed from the
+`_x64-setup.exe` on a Windows on ARM PC keeps updating to the x64 app, which
+runs there under Windows' x64 emulation, more slowly than the ARM64 app.
+Only if **Settings**, **System**, **About** says "ARM-based processor" under
+System type, you can switch: quit OpenAlgo Desktop, download the
+`_arm64-setup.exe` from the
+[release page](https://github.com/marketcalls/openalgo-desktop/releases/latest)
+and run it; if it offers to uninstall the old copy first, leave **Delete the
+application data** unticked. Your data in `%APPDATA%\com.openalgo.desktop`
+stays, and from then on the ARM64 app updates itself. If the ARM64 app was
+installed on an x64 PC by mistake, Windows says "This app can't run on your
+PC": run the `_x64-setup.exe` the same way, and your data stays.
 
 ## If something is running
 

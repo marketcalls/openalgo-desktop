@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
-"""The Windows app needs no DLL that Windows does not ship.
+"""The Windows app is built for its processor and needs no DLL that Windows
+does not ship.
 
-    python3 scripts/ci/check_windows_dlls.py <openalgo-desktop.exe> [...]
+    python3 scripts/ci/check_windows_dlls.py --machine x86_64|aarch64 <openalgo-desktop.exe> [...]
+
+--machine is the processor the executable must be built for (the Rust
+target's first part). Windows 11 on ARM runs an x64 app under emulation, so
+an x64 binary in the ARM64 installer would start and pass every other check;
+the processor type in the PE header is what tells the two builds apart.
 
 Reads the executable's import and delay-import tables (the DLLs Windows
 loads before the app's first line runs) and refuses any DLL outside
@@ -32,8 +38,8 @@ import sys
 sys.dont_write_bytecode = True  # leave no __pycache__ in the checkout
 from check_no_e2e_build import read, u32  # noqa: E402
 
-# In System32 on every supported Windows: 10 and 11 (x64), and Server 2022
-# and 2025 with Desktop Experience. Lower case.
+# In System32 on every supported Windows: 10 and 11 (x64), Windows 11 on
+# ARM64, and Server 2022 and 2025 with Desktop Experience. Lower case.
 SYSTEM_DLLS = frozenset(
     {
         "advapi32.dll",
@@ -68,15 +74,34 @@ SYSTEM_DLLS = frozenset(
 # API sets, which Windows resolves itself; api-ms-win-crt-* is the Universal
 # C runtime, part of Windows 10 and later.
 SYSTEM_PREFIXES = ("api-ms-win-", "ext-ms-win-")
+# The PE file header's Machine field for each Rust target architecture
+# --machine accepts (IMAGE_FILE_MACHINE_AMD64, IMAGE_FILE_MACHINE_ARM64).
+MACHINES = {"x86_64": 0x8664, "aarch64": 0xAA64}
 
 
-def imported_dlls(data: bytes) -> list[str]:
-    """The DLL names in a PE file's import and delay-import tables."""
+def pe_header(data: bytes) -> int:
+    """Where a PE file's "PE\\0\\0" signature starts."""
     if len(data) < 0x40 or data[:2] != b"MZ":
         raise ValueError("not a Windows executable (no MZ header)")
     pe = u32(data, 0x3C)
     if data[pe : pe + 4] != b"PE\0\0":
         raise ValueError("not a Windows executable (no PE header)")
+    return pe
+
+
+def machine(data: bytes) -> int:
+    """The processor type a PE file is built for (its Machine field)."""
+    pe = pe_header(data)
+    return int.from_bytes(data[pe + 4 : pe + 6], "little")
+
+
+def machine_name(value: int) -> str:
+    return next((name for name, v in MACHINES.items() if v == value), f"machine {value:#06x}")
+
+
+def imported_dlls(data: bytes) -> list[str]:
+    """The DLL names in a PE file's import and delay-import tables."""
+    pe = pe_header(data)
     sections = int.from_bytes(data[pe + 6 : pe + 8], "little")
     opt_size = int.from_bytes(data[pe + 20 : pe + 22], "little")
     opt = pe + 24
@@ -127,18 +152,26 @@ def not_shipped(names: list[str]) -> list[str]:
 
 
 def main(argv: list[str]) -> int:
-    if not argv:
+    if len(argv) < 3 or argv[0] != "--machine" or argv[1] not in MACHINES:
         print(__doc__)
         return 2
+    expected, paths = argv[1], argv[2:]
     failed = False
-    for path in argv:
-        names = imported_dlls(read(path))
+    for path in paths:
+        data = read(path)
+        built_for = machine(data)
+        if built_for != MACHINES[expected]:
+            failed = True
+            print(f"::error title=Windows machine::{path} is built for {machine_name(built_for)}, not {expected}")
+        else:
+            print(f"{path}: built for {expected}")
+        names = imported_dlls(data)
         print(f"{path}: {len(names)} DLLs: {', '.join(sorted(names, key=str.lower))}")
         for dll in not_shipped(names):
             failed = True
             print(f"::error title=Windows DLLs::{path} needs {dll}, which Windows does not ship")
     if not failed:
-        print("OK: every DLL the app needs is part of Windows.")
+        print(f"OK: built for {expected}, and every DLL the app needs is part of Windows.")
     return 1 if failed else 0
 
 

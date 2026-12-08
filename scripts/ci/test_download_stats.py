@@ -85,6 +85,7 @@ class Classification(unittest.TestCase):
     def test_every_release_file_is_classified_by_its_name(self) -> None:
         table = {
             "OpenAlgo.Desktop_1.0.0_x64-setup.exe": ("windows", ds.INSTALL_OR_UPDATE),
+            "OpenAlgo.Desktop_1.0.0_arm64-setup.exe": ("windows", ds.INSTALL_OR_UPDATE),
             "OpenAlgo.Desktop_1.0.0_aarch64.dmg": ("macos", ds.INSTALL),
             "OpenAlgo.Desktop_1.0.0_x64.dmg": ("macos", ds.INSTALL),
             "OpenAlgo.Desktop_1.0.0_aarch64.app.tar.gz": ("macos", ds.UPDATE),

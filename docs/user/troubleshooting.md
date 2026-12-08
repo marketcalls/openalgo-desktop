@@ -1,6 +1,7 @@
 # Troubleshooting
 
 - [Windows: "MSVCP140.dll was not found"](#windows-msvcp140dll-was-not-found)
+- [Windows: "This app can't run on your PC"](#windows-this-app-cant-run-on-your-pc)
 - [The app says a port is already in use](#the-app-says-a-port-is-already-in-use)
 - [Broker sign-in fails](#broker-sign-in-fails)
 - [Master contract errors](#master-contract-errors)
@@ -25,6 +26,17 @@ and later carry that runtime inside the app.
   [Visual C++ Redistributable for x64](https://aka.ms/vs/17/release/vc_redist.x64.exe)
   (from Microsoft; it asks for an administrator's permission), then start
   OpenAlgo again.
+
+## Windows: "This app can't run on your PC"
+
+The ARM64 app (from the `_arm64-setup.exe`) was installed on a PC with an
+Intel or AMD (x64) processor, which cannot run it. **Settings**, **System**,
+**About** shows "x64-based processor" under System type on such a PC.
+
+- Download the `_x64-setup.exe` from the
+  [release page](https://github.com/marketcalls/openalgo-desktop/releases/latest)
+  and run it. If it offers to uninstall the old copy first, leave **Delete
+  the application data** unticked. Your account, settings and data stay.
 
 ## The app says a port is already in use
 

@@ -32,6 +32,7 @@ BUNDLES = {
     "darwin-aarch64": "OpenAlgo.Desktop_1.2.0_aarch64.app.tar.gz",
     "darwin-x86_64": "OpenAlgo.Desktop_1.2.0_x64.app.tar.gz",
     "windows-x86_64": "OpenAlgo.Desktop_1.2.0_x64-setup.exe",
+    "windows-aarch64": "OpenAlgo.Desktop_1.2.0_arm64-setup.exe",
     "linux-x86_64": "OpenAlgo.Desktop_1.2.0_amd64.AppImage",
     "linux-aarch64": "OpenAlgo.Desktop_1.2.0_aarch64.AppImage",
 }
@@ -111,6 +112,8 @@ class Manifest(unittest.TestCase):
                     "darwin-x86_64-app",
                     "windows-x86_64",
                     "windows-x86_64-nsis",
+                    "windows-aarch64",
+                    "windows-aarch64-nsis",
                     "linux-x86_64",
                     "linux-x86_64-appimage",
                     "linux-aarch64",
@@ -143,6 +146,19 @@ class Manifest(unittest.TestCase):
         release(self.dir, skip="windows-x86_64")
         with self.assertRaisesRegex(um.ManifestError, "no updater bundle for windows-x86_64"):
             self.build()
+
+    def test_a_release_without_the_arm64_setup_fails(self) -> None:
+        release(self.dir, skip="windows-aarch64")
+        with self.assertRaisesRegex(um.ManifestError, "no updater bundle for windows-aarch64"):
+            self.build()
+
+    def test_each_windows_setup_updates_its_own_processor(self) -> None:
+        # The update plugin asks for the key of the processor the running
+        # app was built for, so neither setup may stand for the other.
+        self.assertEqual(um.platform_of("OpenAlgo.Desktop_1.2.0_x64-setup.exe"), "windows-x86_64")
+        self.assertEqual(um.platform_of("OpenAlgo.Desktop_1.2.0_arm64-setup.exe"), "windows-aarch64")
+        self.assertIsNone(um.platform_of("OpenAlgo.Desktop_1.2.0_arm64-setup.exe.sig"))
+        self.assertIsNone(um.platform_of("OpenAlgo.Desktop_1.2.0_arm64.deb"))
 
     def test_a_bundle_without_its_signature_fails(self) -> None:
         release(self.dir)
@@ -210,7 +226,7 @@ class Manifest(unittest.TestCase):
         self.build(key=APP_KEY_LINE, minisign=script)
         with open(log) as f:
             calls = f.read().splitlines()
-        self.assertEqual(len(calls), 5)
+        self.assertEqual(len(calls), 6)
         for call in calls:
             self.assertIn(f"-P {APP_KEY_LINE}", call)
             self.assertTrue(call.startswith("-V -q -m "), call)

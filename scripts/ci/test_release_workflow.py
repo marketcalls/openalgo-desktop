@@ -23,6 +23,12 @@
   tag, so a run by hand of it replaces no file and removes no latest.json.
 - The release header and docs say which shipped files CI never starts, and
   install-smoke.yml keeps that true.
+- Every Windows setup a release ships goes through the same install smoke
+  steps: the matrix picks only the runner, the bundle and the processor
+  the check expects, and no step is skipped or allowed to fail.
+- Windows ARM64: CI's build makes the NSIS setup alone and saves no cache,
+  and rust-test's copy on windows-11-arm runs rust-test's cargo steps word
+  for word, the doc tests aside.
 
 Read as text, so no YAML library is needed.
 """
@@ -93,6 +99,25 @@ def run_line(step: str) -> str:
     return m.group(1).strip() if m else ""
 
 
+def run_command(step: str) -> str:
+    """A step's `run:` as one line: a one-line command, or a `>-` block
+    folded as YAML folds it; "" for a step without one or with a `|`
+    script."""
+    text = "\n" + step
+    m = re.search(r"\n( +)run: (.*)", text)
+    if not m:
+        return ""
+    indent, first = m.group(1), m.group(2).strip()
+    if first != ">-":
+        return "" if first.startswith("|") else first
+    folded = []
+    for line in text[m.end() :].split("\n")[1:]:
+        if not line.startswith(indent + "  "):
+            break
+        folded.append(line.strip())
+    return " ".join(folded)
+
+
 def step_named(steps: list[str], name: str) -> str:
     """The one step whose `name:` is `name`."""
     found = [s for s in steps if re.match(rf"name: {re.escape(name)}\n", s)]
@@ -139,6 +164,37 @@ class ReleaseBuild(unittest.TestCase):
         self.assertIn('"src-tauri/target/${TARGET}/release/openalgo-desktop${EXE}"', backstop)
         self.assertNotIn("\n        if:", backstop)
 
+    GUARD = "This tag ships this platform"
+
+    def guard(self, name: str) -> tuple[int, str]:
+        """Run the guard step for matrix entry `name` against this
+        checkout's release_bundles.py, as the tagged commit's."""
+        step = step_named(self.steps, self.GUARD)
+        with tempfile.TemporaryDirectory() as tmp:
+            os.symlink(sys.executable, os.path.join(tmp, "python"))
+            env = dict(os.environ, PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}", NAME=name, TAG="v1.2.3", PYTHONDONTWRITEBYTECODE="1")
+            r = subprocess.run(["bash", "-c", script(step)], env=env, cwd=ROOT, capture_output=True, text=True)
+        return r.returncode, r.stdout + r.stderr
+
+    def test_a_platform_the_tagged_commit_does_not_ship_stops_before_compiling(self):
+        # The rebuild's matrix is master's; the build is of the tagged
+        # commit, which may predate a platform (Windows ARM64 before 1.0.12).
+        step = step_named(self.steps, self.GUARD)
+        at = self.steps.index(step)
+        self.assertLess(index(self.steps, lambda s: "actions/setup-python@" in s), at)
+        self.assertLess(at, self.action)
+        self.assertNotIn("\n        if:", step)
+        self.assertNotIn("continue-on-error", step)
+        self.assertIn("shell: bash", step)
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import release_bundles
+
+        for platform in release_bundles.PLATFORMS:
+            self.assertEqual(self.guard(platform.name), (0, f"v1.2.3 ships {platform.name}.\n"))
+        code, log = self.guard("windows-riscv64")
+        self.assertEqual(code, 1, log)
+        self.assertIn("::error title=Release::v1.2.3 predates the windows-riscv64 build", log)
+
 
 class CiBuildsWhatShips(unittest.TestCase):
     """CI's tauri-build makes the files a release ships, so it builds them as
@@ -183,6 +239,66 @@ class CiBuildsWhatShips(unittest.TestCase):
 
     def test_ci_never_holds_the_update_key(self):
         self.assertNotIn("TAURI_SIGNING_PRIVATE_KEY", self.text)
+
+    def test_windows_arm64_builds_the_nsis_setup_alone_and_saves_no_cache(self):
+        # A release ships no MSI, and the runner image has no WiX; the
+        # other targets build what tauri.conf.json asks for, as before.
+        build = job_text(self.text, "tauri-build")
+        entry = build[build.index("\n          - name: windows-aarch64\n") + 1 :]
+        entry = entry[: entry.index("\n          - name: ")]
+        self.assertIn("\n            os: windows-11-arm", entry)
+        self.assertIn("\n            target: aarch64-pc-windows-msvc", entry)
+        self.assertIn("\n            bundles: nsis", entry)
+        self.assertEqual(build.count("\n            bundles: "), 1)
+        args = re.search(r"\n\s+args: (.*)", self.steps[self.action]).group(1)
+        self.assertTrue(args.endswith(" ${{ matrix.bundles && format('--bundles {0}', matrix.bundles) || '' }}"), args)
+        self.assertIn("save-if: ${{ github.ref == 'refs/heads/master' && matrix.name != 'windows-aarch64' }}", build)
+
+
+class RustTestOnWindowsArm(unittest.TestCase):
+    """rust-test-windows-arm is rust-test on windows-11-arm, a job of its own
+    so tauri-build does not wait for it. Its cargo steps are copies of
+    rust-test's and must not drift: each is rust-test's step word for word,
+    in rust-test's order, and only the doc tests are left out (they do not
+    depend on the processor, and rust-test runs them)."""
+
+    EXCLUDED_ON_ARM = ("cargo test --locked --doc",)
+
+    def setUp(self):
+        self.text = read(CI)
+
+    def cargo_steps(self, job: str) -> dict[str, str]:
+        """The job's steps that run cargo, by their command, in order."""
+        steps = {}
+        for step in job_steps(self.text, job):
+            command = run_command(step)
+            if command.startswith("cargo "):
+                steps[command] = step
+        return steps
+
+    def test_the_cargo_steps_are_rust_tests_word_for_word(self):
+        x64, arm = self.cargo_steps("rust-test"), self.cargo_steps("rust-test-windows-arm")
+        for excluded in self.EXCLUDED_ON_ARM:
+            self.assertIn(excluded, x64)
+        self.assertEqual(list(arm), [c for c in x64 if c not in self.EXCLUDED_ON_ARM])
+        for command, step in arm.items():
+            self.assertEqual(step, x64[command], command)
+
+    def test_the_toolchain_and_test_runner_are_rust_tests(self):
+        def lines(job, pinned):
+            return [line.strip() for line in job_text(self.text, job).splitlines() if pinned in line]
+
+        for pinned in ("dtolnay/rust-toolchain@", "toolchain: ", "taiki-e/install-action@", "tool: "):
+            self.assertEqual(lines("rust-test-windows-arm", pinned), lines("rust-test", pinned), pinned)
+
+    def test_ci_ok_needs_it_and_no_build_waits_for_it(self):
+        job = job_text(self.text, "rust-test-windows-arm")
+        self.assertIn("\n    name: rust-test (windows-11-arm)\n", job)
+        self.assertIn("\n    needs: rust-lint\n", job)
+        self.assertIn("\n    runs-on: windows-11-arm\n", job)
+        self.assertNotIn("Swatinem/rust-cache", job)
+        self.assertIn("\n    needs: [rust-lint, rust-test, frontend, frontend-test]\n", job_text(self.text, "tauri-build"))
+        self.assertIn("\n      - rust-test-windows-arm\n", job_text(self.text, "ci-ok"))
 
 
 class ReleaseShipsWhatCiTested(unittest.TestCase):
@@ -262,6 +378,27 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
                 if "secrets.TAURI_SIGNING" in step:
                     found.add((job, re.match(r"(?:name: |uses: )(.+)", step).group(1)))
         self.assertEqual(found, allowed)
+
+
+class SigningNotes(unittest.TestCase):
+    """The release notes say, per platform, what code signing the installer
+    carries. Both lists that name the platforms (the record for CI's
+    installers and the notes' rows) name every platform a release ships."""
+
+    def test_both_lists_name_every_shipped_platform(self):
+        sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+        import release_bundles
+
+        text = read(RELEASE)
+        shipped = sorted(p.name for p in release_bundles.PLATFORMS)
+        record = script(step_named(job_steps(text, "ci-bundles"), "Record that CI's installers carry no code signature"))
+        recorded = " ".join(re.findall(r"for name in ([^;]+); do", record)).split()
+        self.assertEqual(sorted(recorded), shipped)
+        notes = script(step_named(job_steps(text, "checksums"), "State the code signing of each installer in the release notes"))
+        rows = re.findall(r'"([a-z0-9_-]+)\|[^"]+"', notes)
+        self.assertEqual(sorted(rows), shipped)
+        # A signed Windows installer, of either processor, needs no warning.
+        self.assertIn("windows-*:signed | ", notes)
 
 
 class CreateRelease(unittest.TestCase):
@@ -397,6 +534,38 @@ class WhatCiStarted(unittest.TestCase):
         appimage = script(step_named(job_steps(smoke, "linux"), "Launch the AppImage"))
         self.assertIn("launch_smoke.py", appimage)
         self.assertNotIn("--first-sign-in", appimage)
+
+
+class WindowsSmokeIsTheSameForEveryBuild(unittest.TestCase):
+    """The x64 and ARM64 setups are installed, started and signed in by one
+    job, so the ARM64 smoke cannot be weakened under its own job name: the
+    matrix chooses only the runner, the bundle and the processor the check
+    expects, no step runs for one build and not the other, and none may
+    fail while the job passes."""
+
+    MATRIX_USES = (
+        "name: windows (${{ matrix.os }})",
+        "runs-on: ${{ matrix.os }}",
+        "name: bundles-windows-${{ matrix.arch }}",
+        "ARCH: ${{ matrix.arch }}",
+    )
+    LAUNCH = 'python scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_EXE"'
+
+    def setUp(self):
+        self.text = read(SMOKE)
+        self.job = job_text(self.text, "windows")
+
+    def test_no_step_is_conditional_or_allowed_to_fail(self):
+        self.assertNotRegex(self.job, r"\n\s+if:")
+        self.assertNotIn("continue-on-error", self.job)
+
+    def test_the_matrix_chooses_only_the_runner_the_bundle_and_the_processor(self):
+        uses = [line.strip() for line in self.job.splitlines() if "matrix." in line and not line.strip().startswith("#")]
+        self.assertEqual(sorted(uses), sorted(self.MATRIX_USES))
+
+    def test_every_build_is_started_with_its_window_and_signed_in(self):
+        launch = step_named(job_steps(self.text, "windows"), "Launch the installed app, create the account and sign in")
+        self.assertEqual(run_line(launch), self.LAUNCH)
 
 
 class AdvisoryScans(unittest.TestCase):

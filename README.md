@@ -15,13 +15,13 @@
 **OpenAlgo on your own computer. Install, sign in, connect your broker, trade.**
 
 OpenAlgo Desktop is a free, open source, single-user desktop version of
-[OpenAlgo web](https://github.com/marketcalls/openalgo). It runs on Windows,
-macOS and Linux (x64 or ARM64), with the same screens, the same API and the
-same market data feed as the web version, and connects to all **39 brokers**
-of OpenAlgo web, Delta Exchange for crypto among them. There is no server to
-set up, no Python to install and no `.env` file: every setting and credential
-is entered inside the app, and secrets are kept encrypted with a key locked by
-your OpenAlgo password.
+[OpenAlgo web](https://github.com/marketcalls/openalgo). It runs on Windows
+and Linux (x64 or ARM64) and on macOS (Apple Silicon or Intel), with the same
+screens, the same API and the same market data feed as the web version, and
+connects to all **39 brokers** of OpenAlgo web, Delta Exchange for crypto
+among them. There is no server to set up, no Python to install and no `.env`
+file: every setting and credential is entered inside the app, and secrets are
+kept encrypted with a key locked by your OpenAlgo password.
 
 Everything runs on your computer, in one app you open like any other: the
 dashboard, the REST API, the market data feed, the strategy module, the
@@ -96,7 +96,8 @@ Each release lists a `SHA256SUMS.txt` file so you can check a download.
 
 | Computer | File to download | How to install |
 | --- | --- | --- |
-| Windows 10 or 11 (64-bit) | ends in `_x64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
+| Windows 10 or 11 (64-bit), Intel or AMD processor | ends in `_x64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
+| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | ends in `_arm64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
 | Mac with Apple Silicon (M1 and later) | ends in `_aarch64.dmg` | Open it and drag OpenAlgo Desktop to Applications. |
 | Mac with an Intel processor | ends in `_x64.dmg` | Open it and drag OpenAlgo Desktop to Applications. |
 | Linux, 64-bit PC (Ubuntu, Debian, Mint) | ends in `_amd64.deb` or `_amd64.AppImage` | `.deb`: `sudo apt install ./<file>.deb`. AppImage: see below. |
@@ -104,6 +105,12 @@ Each release lists a `SHA256SUMS.txt` file so you can check a download.
 
 Not sure which Mac you have? Open the Apple menu, then About This Mac. "Chip:
 Apple M..." means Apple Silicon; "Processor: Intel" means Intel.
+
+Not sure which Windows PC you have? Open **Settings**, **System**, **About**:
+"System type" ends in "x64-based processor" or "ARM-based processor". Take
+the `_arm64-setup.exe` only for an ARM-based processor: it does not run on an
+x64 PC. The `_x64-setup.exe` also runs on a Windows 11 ARM PC, under Windows'
+x64 emulation, but more slowly than the ARM64 app.
 
 OpenAlgo Desktop does not support Raspberry Pi. On a Pi, run
 [OpenAlgo web](https://github.com/marketcalls/openalgo) instead.
@@ -138,8 +145,10 @@ desktop, and it trades only while it is open.
 | Windows 10, 64-bit (x64) | Supported | WebView2. Most Windows 10 PCs already have it; if not, the installer downloads and installs it, which needs an internet connection. |
 | Windows Server 2022 or 2025 with Desktop Experience | Supported | A user signed in at the desktop or over Remote Desktop. Trading stops when that user signs out. If WebView2 is missing, the installer downloads it. |
 | Windows Server 2019 with Desktop Experience | Not tested | May work as on 2022. |
+| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe`. |
+| Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed. |
 | Windows Server Core, Nano Server | Not supported | No desktop to show the app in. |
-| Windows on ARM, 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them. |
+| 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them. |
 | macOS 10.15 (Catalina) or later, Apple Silicon or Intel | Supported | Pick the `.dmg` for your chip. |
 | Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later, 64-bit (x64) | Supported | WebKitGTK 4.1 and GTK 3: `sudo apt install ./<file>.deb` installs them. The AppImage needs them and FUSE 2 installed. |
 | Ubuntu 22.04 or later, Debian 12 or later, 64-bit ARM (ARM64), for example an ARM laptop or virtual machine | Supported | As for x64 Linux above. |
@@ -152,22 +161,24 @@ desktop, and it trades only while it is open.
 is a bug to report. The automated tests run on every change on the build
 machines GitHub provides: Ubuntu 22.04 on x64 and on 64-bit ARM, the current
 macOS on Apple Silicon (the Intel Mac installer is built there too, but not
-run), and Windows Server 2025 with Desktop Experience.
+run), Windows Server 2025 with Desktop Experience, and Windows 11 on ARM64.
 
 Every change, before it is accepted, also has its installers installed on
 fresh machines and started as a trader would on first use, with the account
 created and signed in and the app's own window checked to have opened its
 page: the `.deb` and the AppImage on Ubuntu 22.04 (x64 and 64-bit ARM), the
-setup program on Windows Server 2022 and Windows Server 2025, and the `.dmg`
-on Apple Silicon macOS. Both Mac apps are checked to ask for no newer macOS
-than this table says, and the Windows app to need no DLL that Windows does
-not ship, such as Microsoft's Visual C++ runtime (the build machines have it
-installed; a trader's PC may not). On Ubuntu the installed app is also driven through its
-window: account created, a wrong password refused, signed in and out. A
-release is built only from a change that passed all of them. Windows 10 and
-11, Intel Macs, ARM64 Linux computers and the other systems in the table
-have not yet been installed and used by hand; the checklist for doing so is
-[Platform qualification](docs/release/platform-qualification.md).
+x64 setup program on Windows Server 2022 and Windows Server 2025, the ARM64
+setup program on Windows 11 on ARM64, and the `.dmg` on Apple Silicon macOS.
+Both Mac apps are checked to ask for no newer macOS than this table says, and
+both Windows apps to be built for their processor and to need no DLL that
+Windows does not ship, such as Microsoft's Visual C++ runtime (the build
+machines have it installed; a trader's PC may not). On Ubuntu the installed
+app is also driven through its window: account created, a wrong password
+refused, signed in and out. A release is built only from a change that passed
+all of them. Windows 10 and 11 PCs (x64 and ARM), Intel Macs, ARM64 Linux
+computers and the other systems in the table have not yet been installed and
+used by hand; the checklist for doing so is [Platform
+qualification](docs/release/platform-qualification.md).
 
 A computer with no internet connection and no WebView2 (some Windows 10 and
 Windows Server installs) cannot install it from the setup program: install
@@ -800,7 +811,7 @@ sandbox-only activity gets a lighter warning. It never restarts on its own.
 | Installed from | How it updates |
 | --- | --- |
 | macOS `.dmg` | In the app: replaces OpenAlgo Desktop |
-| Windows setup `.exe` | In the app: runs the new installer (passive, for your user only) |
+| Windows setup `.exe` (x64 or ARM64) | In the app: runs the new installer of the same kind (passive, for your user only) |
 | Linux (x64 or ARM64) AppImage | In the app: replaces the `.AppImage` file |
 | Linux (x64 or ARM64) `.deb` | The app tells you and links to the release page; download the new `.deb` there and install it over the old one |
 
@@ -808,6 +819,16 @@ You can always install a newer version by hand over the old one from
 [Releases](https://github.com/marketcalls/openalgo-desktop/releases). Your
 account, settings, broker keys, strategies, sandbox data and Historify data
 are kept either way.
+
+An update keeps the Windows app you installed: a copy installed from the
+`_x64-setup.exe` on a Windows on ARM PC keeps updating to the x64 app, which
+runs there under emulation. Only if **Settings**, **System**, **About** says
+"ARM-based processor" under System type, you can switch to the ARM64 app:
+quit OpenAlgo Desktop and run the `_arm64-setup.exe`; if it offers to
+uninstall the old copy first, leave **Delete the application data**
+unticked. Your data in `%APPDATA%\com.openalgo.desktop` stays. If you
+installed the ARM64 app on an x64 PC by mistake, Windows says the app cannot
+run on your PC: run the `_x64-setup.exe` the same way, and your data stays.
 
 The first time the new version starts, it backs up your data before it
 changes anything, and if it then cannot open the data it puts that copy back
@@ -884,17 +905,24 @@ Every system needs:
 
 Each system also needs the native libraries the app window is built on:
 
-**Windows 10 or 11 (64-bit)**
+**Windows 10 or 11 (64-bit), or Windows 11 on ARM**
 
 1. Install [Visual Studio 2022 Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
    and select the **Desktop development with C++** workload (it brings the
-   MSVC compiler and the Windows SDK).
-2. WebView2 is part of Windows 11. On Windows 10, install the
+   MSVC compiler and the Windows SDK). On an ARM PC, also select the MSVC
+   ARM64 build tools.
+2. On an ARM PC only: install clang, either the **C++ Clang Compiler for
+   Windows** component of the Build Tools or [LLVM](https://llvm.org) for
+   Windows on ARM, so that `clang --version` works in the terminal you build
+   from. The `ring` library compiles its C with clang on ARM64 Windows. Do
+   not set `CC` or `CXX` to clang: the bundled DuckDB is compiled with MSVC
+   options that clang refuses.
+3. WebView2 is part of Windows 11. On Windows 10, install the
    [WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)
    if it is missing.
-3. Install Rust with `rustup-init.exe` and keep the default
-   `x86_64-pc-windows-msvc` toolchain.
-4. Use PowerShell or the Developer Command Prompt for the commands below.
+4. Install Rust with `rustup-init.exe` and keep its default toolchain:
+   `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc` on an ARM PC.
+5. Use PowerShell or the Developer Command Prompt for the commands below.
 
 **macOS (Apple Silicon or Intel, 10.15 or later)**
 
@@ -964,12 +992,12 @@ npm run tauri:build
 
 This builds the installer for the system you run it on. Cross-building, such
 as a Windows installer on a Mac, is not supported. Use that system, or the
-project's GitHub Actions, which build all five installers. Output folders, in
+project's GitHub Actions, which build all six installers. Output folders, in
 `src-tauri/target/release/bundle/`:
 
 | System | Output |
 | --- | --- |
-| Windows | `nsis/OpenAlgo Desktop_<version>_x64-setup.exe` |
+| Windows | `nsis/OpenAlgo Desktop_<version>_x64-setup.exe` (`_arm64-setup.exe` on an ARM PC) |
 | macOS | `dmg/OpenAlgo Desktop_<version>_<arch>.dmg` and `macos/OpenAlgo Desktop.app` |
 | Linux (x64 or ARM64) | `deb/*.deb` and `appimage/*.AppImage` |
 
