@@ -3,13 +3,14 @@
 
 use super::data::{
     api_exchange, chunk_days, depth_from, history_chunks, parse_history_csv, quote_from, resample,
-    session_open_minute, Bar, HistoryWindow,
+    Bar, HistoryWindow,
 };
 use super::funds::{full_year_expiry, funds_from_limits, margin_positions, parse_margin};
 use super::mapping::*;
 use super::master_contract::{expiry, parse_allmaster, parse_line};
 use super::streaming::{scrip, DefinedgeFeed, DefinedgeOrderFeed};
 use super::*;
+use crate::brokers::common::history::session_open_minute;
 use crate::brokers::common::mapping::{Action, PriceType, Product, Validity};
 use crate::brokers::common::streaming::{BrokerFeed, FeedEvent, FeedMode, FeedSubscription};
 use crate::brokers::common::symbols::tests::row;

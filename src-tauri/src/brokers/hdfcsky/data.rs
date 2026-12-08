@@ -10,7 +10,7 @@
 use super::mapping::{self, is_index_exchange, s, series_type, to_ltp_exchange, to_rest_exchange};
 use super::streaming::{decode_frame, feed_request, subscribe_messages, RawTick};
 use super::{broker_error, message_of, HdfcSkyBroker, TIMEFRAME_MAP};
-use crate::brokers::common::history::{self, chunks, merge_bars, sort_dedupe};
+use crate::brokers::common::history::{self, chunks, merge_bars, session_open_minute, sort_dedupe};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -318,16 +318,6 @@ fn bucket(ts: i64, rule: Resample) -> i64 {
                 .map(|x| x.and_utc().timestamp())
                 .unwrap_or(ts)
         }
-    }
-}
-
-/// Minutes past 09:00 IST at which `exchange`'s session opens (web
-/// `_SESSION_OPEN_MINUTE`): MCX and the currency segments at 09:00, NSE,
-/// BSE and their derivatives at 09:15.
-fn session_open_minute(exchange: &str) -> i64 {
-    match exchange {
-        "MCX" | "MCX_INDEX" | "CDS" | "BCD" => 0,
-        _ => 15,
     }
 }
 

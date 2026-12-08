@@ -36,7 +36,9 @@ use super::client::{Answer, Request, HISTORY_TIMEOUT};
 use super::data::{self, ends_the_batch, refusal};
 use super::market::{self, number};
 use super::PocketfulBroker;
-use crate::brokers::common::history::{chunks, ist_day, merge_bars, parse_iso_epoch, resample};
+use crate::brokers::common::history::{
+    chunks, ist_day, merge_bars, parse_iso_epoch, resample, session_open_minute,
+};
 use crate::brokers::common::ratelimit::today_ist;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::common::underlying::extract_underlying;
@@ -94,16 +96,6 @@ fn chart_requests(start: NaiveDate, end: NaiveDate) -> u64 {
 pub(super) fn deadline_for(start: NaiveDate, end: NaiveDate) -> Duration {
     let requests = u32::try_from(chart_requests(start, end).min(MAX_REQUESTS)).unwrap_or(0);
     DEADLINE_BASE.saturating_add(DEADLINE_PER_REQUEST.saturating_mul(requests))
-}
-
-/// Minutes after IST midnight that bins of built bars are counted from: the
-/// exchange's regular session open (web `_SESSION_OPEN_MINUTES`), so a 5
-/// minute or hourly bar starts at 09:15 on NSE and at 09:00 on MCX.
-fn session_offset_minutes(exchange: &str) -> i64 {
-    match exchange {
-        "MCX" | "CDS" => 0,
-        _ => 15,
-    }
 }
 
 /// The bar length of an intraday interval in minutes, read from its
@@ -426,11 +418,14 @@ fn utc_midnight(day: NaiveDate) -> i64 {
 /// OpenAlgo's bars from time-ordered candles inside the requested dates
 /// (web `_finish`): daily bars per IST date; intraday bars as they are, or
 /// with `build`, built from one-minute candles in bins counted from the
-/// exchange's session open (the shared pandas `resample`).
+/// exchange's session open (the shared pandas `resample`). The web's
+/// Pocketful table names only MCX and CDS; the shared one also opens
+/// MCX_INDEX, BCD and NCDEX at 09:00, but those never get here: the charts
+/// serve only the exchanges of `market::route`.
 fn finish(candles: Vec<Candle>, interval: &str, exchange: &str, build: bool) -> Vec<Candle> {
     match bar_minutes(interval) {
         None => merge_bars(candles, |t| ist_day(t).map(utc_midnight)),
-        Some(minutes) if build => resample(candles, minutes, session_offset_minutes(exchange)),
+        Some(minutes) if build => resample(candles, minutes, session_open_minute(exchange)),
         Some(_) => candles,
     }
 }

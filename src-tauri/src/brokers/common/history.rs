@@ -82,6 +82,19 @@ pub fn resample(candles: Vec<Candle>, minutes: i64, offset_minutes: i64) -> Vec<
     })
 }
 
+/// The minute of the hour at which `exchange`'s regular session opens, the
+/// offset the bins of resampled intraday bars are counted from (web
+/// `_SESSION_OPEN_MINUTE` of HDFC Sky and Definedge, `_SESSION_OPEN_MINUTES`
+/// of Pocketful): MCX, its index, the currency segments and NCDEX open at
+/// 09:00; NSE, BSE, their indices and derivatives at 09:15, so a 1h NSE bar
+/// starts at 09:15 and never at 09:00 or the UTC hour.
+pub(crate) fn session_open_minute(exchange: &str) -> i64 {
+    match exchange.to_ascii_uppercase().as_str() {
+        "MCX" | "MCX_INDEX" | "CDS" | "BCD" | "NCDEX" => 0,
+        _ => 15,
+    }
+}
+
 /// The bar length of an OpenAlgo intraday interval Nuvama's chart serves,
 /// in minutes (web nuvama `_INTRADAY_MINUTES`); `None` for any other.
 pub fn intraday_minutes(interval: &str) -> Option<i64> {
@@ -278,6 +291,16 @@ pub fn parse_iso_epoch(s: &str) -> Option<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_open_on_the_hour_only_for_commodities_and_currency() {
+        for ex in ["MCX", "MCX_INDEX", "CDS", "BCD", "NCDEX", "mcx"] {
+            assert_eq!(session_open_minute(ex), 0, "{}", ex);
+        }
+        for ex in ["NSE", "BSE", "NSE_INDEX", "BSE_INDEX", "NFO", "BFO", ""] {
+            assert_eq!(session_open_minute(ex), 15, "{}", ex);
+        }
+    }
 
     fn bar(ts: i64) -> Candle {
         Candle {
