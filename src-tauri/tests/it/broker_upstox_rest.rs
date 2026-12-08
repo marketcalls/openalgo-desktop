@@ -421,14 +421,20 @@ async fn books_return_openalgo_symbols() {
     assert_eq!(p[0].average_price, 571.0);
     let h = b.get_holdings(&auth()).await.unwrap();
     assert_eq!(h[0].symbol, "NHPC");
-    // The totals come from the raw rows (openalgo#2642): RELIANCE, sent
-    // without an average price, adds its value but no cost or P&L.
+    // RELIANCE comes without an average price and with Upstox's P&L of
+    // its whole value: the row keeps that P&L, at a zero cost.
+    assert_eq!((h[1].average_price, h[1].pnl), (0.0, 14000.0));
+    // The totals come from the raw rows (openalgo#2642): RELIANCE adds its
+    // value but no cost, and its P&L stays out of the P&L measured on the
+    // cost (counted at a zero cost, the P&L would be 14103.3333 and the
+    // percentage 507.92).
     let book = b.get_holdings_with_totals(&auth()).await.unwrap();
     assert_eq!(book.holdings, h);
     let t = book.totals.unwrap();
     assert_eq!(t.totalholdingvalue, 36.0 * 80.0 + 10.0 * 1400.0);
     assert_eq!(t.totalinvvalue, 36.0 * 77.13);
     assert_eq!(t.totalprofitandloss, 103.3333);
+    assert_eq!(t.totalpnlpercentage, 103.3333 / (36.0 * 77.13) * 100.0);
 }
 
 #[tokio::test]
