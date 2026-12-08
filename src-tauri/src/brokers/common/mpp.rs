@@ -6,10 +6,56 @@
 //! and is refused (web #2052), so a NaN or infinite quote never becomes a
 //! limit price.
 
-use super::mapping::Action;
+use super::mapping::{Action, Exchange, PriceType};
+use super::symbols::SymToken;
+use crate::brokers::types::{ResolvedModify, ResolvedOrder};
 use crate::error::{AppError, Result};
 use regex::Regex;
 use std::sync::LazyLock;
+
+/// The terms of an order as the trader set them, before any repricing:
+/// what price protection reads of an order to place or to modify. Each
+/// broker turns them into what it sends (its own `Priced`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct OrderTerms<'a> {
+    pub symbol: &'a str,
+    pub exchange: Exchange,
+    pub action: Action,
+    pub pricetype: PriceType,
+    pub price: f64,
+    pub trigger_price: f64,
+    /// The master-contract row: the tick size a protected price snaps to,
+    /// and the token its LTP is read by.
+    pub instrument: &'a SymToken,
+}
+
+impl<'a> From<&'a ResolvedOrder> for OrderTerms<'a> {
+    fn from(o: &'a ResolvedOrder) -> Self {
+        Self {
+            symbol: &o.symbol,
+            exchange: o.exchange,
+            action: o.action,
+            pricetype: o.pricetype,
+            price: o.price,
+            trigger_price: o.trigger_price,
+            instrument: &o.instrument,
+        }
+    }
+}
+
+impl<'a> From<&'a ResolvedModify> for OrderTerms<'a> {
+    fn from(m: &'a ResolvedModify) -> Self {
+        Self {
+            symbol: &m.symbol,
+            exchange: m.exchange,
+            action: m.action,
+            pricetype: m.pricetype,
+            price: m.price,
+            trigger_price: m.trigger_price,
+            instrument: &m.instrument,
+        }
+    }
+}
 
 /// Python `round()` (round half to even), so prices match the web exactly.
 pub fn py_round(v: f64, ndigits: i32) -> f64 {

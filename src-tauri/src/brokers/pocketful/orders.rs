@@ -23,10 +23,11 @@
 
 use super::client::{Answer, Lane, Request};
 use super::mapping::{self, text};
-use super::pricing::{self, Ask};
+use super::pricing;
 use super::PocketfulBroker;
 use crate::brokers::common::book_read;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::mpp::OrderTerms;
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
@@ -272,7 +273,7 @@ pub async fn place_order(
     o: &ResolvedOrder,
 ) -> Result<OrderResponse> {
     let client_id = b.client_id(auth)?;
-    let priced = pricing::price(b, auth, &Ask::order(o)).await?;
+    let priced = pricing::price(b, auth, &OrderTerms::from(o)).await?;
     let body = mapping::place_body(o, &client_id, &priced);
     let a = b
         .send(
@@ -312,7 +313,7 @@ pub async fn modify_order(
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
     let client_id = b.client_id(auth)?;
-    let priced = pricing::price(b, auth, &Ask::modify(m)).await?;
+    let priced = pricing::price(b, auth, &OrderTerms::from(m)).await?;
     let body = mapping::modify_body(m, &client_id, &priced);
     let a = b
         .send(

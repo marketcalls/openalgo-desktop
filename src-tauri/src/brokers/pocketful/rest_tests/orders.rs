@@ -4,9 +4,10 @@
 
 use super::{success, Fake, Reply, CLIENT};
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::mpp::OrderTerms;
 use crate::brokers::common::outcome::{classify, placing, PlaceOutcome};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
-use crate::brokers::pocketful::pricing::{market_limit, stop_market, Ask};
+use crate::brokers::pocketful::pricing::{market_limit, stop_market};
 use crate::brokers::types::*;
 use crate::brokers::Broker;
 use serde_json::{json, Value};
@@ -159,7 +160,7 @@ fn a_market_order_goes_out_as_a_protected_limit() {
         (OPTION, "NFO", 0.05, "SELL", 0.05),
     ] {
         let o = order(symbol, exchange, side, "MARKET", 0.0);
-        let p = market_limit(&Ask::order(&o), Some(ltp)).unwrap();
+        let p = market_limit(&OrderTerms::from(&o), Some(ltp)).unwrap();
         assert_eq!(
             (p.order_type, p.price, p.trigger_price),
             ("LIMIT", limit, 0.0),
@@ -189,7 +190,7 @@ fn an_sl_m_order_goes_out_as_an_sl_beyond_its_trigger() {
         (OPTION, "NFO", 0.14, "SELL", 0.05),
     ] {
         let o = order(symbol, exchange, side, "SL-M", trigger);
-        let p = stop_market(&Ask::order(&o)).unwrap();
+        let p = stop_market(&OrderTerms::from(&o)).unwrap();
         assert_eq!(
             (p.order_type, p.price, p.trigger_price),
             ("SL", limit, trigger),
@@ -208,27 +209,31 @@ fn an_sl_m_order_goes_out_as_an_sl_beyond_its_trigger() {
 fn an_order_that_cannot_be_priced_is_refused() {
     let cases = [
         (
-            stop_market(&Ask::order(&order(OPTION, "NFO", "SELL", "SL-M", 0.05))),
+            stop_market(&OrderTerms::from(&order(
+                OPTION, "NFO", "SELL", "SL-M", 0.05,
+            ))),
             "too low",
         ),
         (
-            stop_market(&Ask::order(&order("UNTICKED", "NSE", "BUY", "SL-M", 100.0))),
+            stop_market(&OrderTerms::from(&order(
+                "UNTICKED", "NSE", "BUY", "SL-M", 100.0,
+            ))),
             "tick size",
         ),
         (
-            stop_market(&Ask::order(&order("SBIN", "NSE", "BUY", "SL-M", 0.0))),
+            stop_market(&OrderTerms::from(&order("SBIN", "NSE", "BUY", "SL-M", 0.0))),
             "trigger price",
         ),
         (
             market_limit(
-                &Ask::order(&order("SBIN", "NSE", "BUY", "MARKET", 0.0)),
+                &OrderTerms::from(&order("SBIN", "NSE", "BUY", "MARKET", 0.0)),
                 None,
             ),
             "live price",
         ),
         (
             market_limit(
-                &Ask::order(&order("UNTICKED", "NSE", "BUY", "MARKET", 0.0)),
+                &OrderTerms::from(&order("UNTICKED", "NSE", "BUY", "MARKET", 0.0)),
                 Some(100.0),
             ),
             "tick size",

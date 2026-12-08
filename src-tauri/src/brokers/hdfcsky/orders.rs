@@ -4,55 +4,15 @@ use super::data;
 use super::mapping::{self, s, to_oa_exchange, unwrap_rows};
 use super::{broker_error, message_of, HdfcSkyBroker};
 use crate::brokers::common::book_read::{self, Book};
-use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product};
-use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price};
+use crate::brokers::common::mapping::{Exchange, PriceType, Product};
+use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price, OrderTerms};
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::common::streaming::now_ms;
-use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
-
-/// What price protection reads of an order: a placement's or a modify's.
-pub(crate) struct Priced<'a> {
-    pricetype: PriceType,
-    action: Action,
-    price: f64,
-    trigger_price: f64,
-    symbol: &'a str,
-    exchange: Exchange,
-    instrument: &'a SymToken,
-}
-
-impl<'a> From<&'a ResolvedOrder> for Priced<'a> {
-    fn from(o: &'a ResolvedOrder) -> Self {
-        Self {
-            pricetype: o.pricetype,
-            action: o.action,
-            price: o.price,
-            trigger_price: o.trigger_price,
-            symbol: &o.symbol,
-            exchange: o.exchange,
-            instrument: &o.instrument,
-        }
-    }
-}
-
-impl<'a> From<&'a ResolvedModify> for Priced<'a> {
-    fn from(m: &'a ResolvedModify) -> Self {
-        Self {
-            pricetype: m.pricetype,
-            action: m.action,
-            price: m.price,
-            trigger_price: m.trigger_price,
-            symbol: &m.symbol,
-            exchange: m.exchange,
-            instrument: &m.instrument,
-        }
-    }
-}
 
 /// The order type and price actually sent: merchant keys may only place
 /// LIMIT orders, so MARKET becomes LIMIT off the live LTP and SL-M becomes
@@ -62,7 +22,7 @@ impl<'a> From<&'a ResolvedModify> for Priced<'a> {
 pub(crate) async fn protected_order(
     b: &HdfcSkyBroker,
     auth: &AuthToken,
-    o: Priced<'_>,
+    o: OrderTerms<'_>,
 ) -> Result<(&'static str, f64)> {
     let limit_type = match o.pricetype {
         PriceType::Market => "LIMIT",
