@@ -138,7 +138,7 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: rust-test-${{ matrix.os }}
           cache-on-failure: true
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
@@ -217,7 +217,7 @@ jobs:
         uses: ./.github/actions/clang-for-ring
       - name: Frontend dist placeholder
         run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
@@ -284,7 +284,7 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: rust-coverage-ubuntu-22.04
           cache-on-failure: true
-      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+      - uses: taiki-e/install-action@43dc658ea8a4fa76c68a84c0acd17c34169b6e2a # v2.90.12
         with:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Run tests with coverage instrumentation
