@@ -549,6 +549,10 @@ The assistant chains tools on its own. Run these in analyzer mode first.
   `OPENALGO_MCP_TOOLSETS` variables do not exist in the desktop; choose a
   Read only token instead. The web's read-only switch shows 37 tools (it also
   drops the three alert tools); a desktop Read only token shows 40.
+- **Resources and prompts**: the desktop offers tools only, so
+  `resources/list`, `resources/templates/list` and `prompts/list` answer
+  -32601 (method not found) on `/mcp` and, since 1.0.12 (rmcp 3.12), on the
+  stdio subcommand too, where the web's FastMCP server answers empty lists.
 - **Indicators**: the analysis tools compute 27 of the web's `openalgo.ta`
   indicators. Others are refused with `not_available`.
 - **Limits**: the web leaves the analysis tools unbounded; the desktop
