@@ -286,6 +286,8 @@ mod devices_api;
 // Device sign-in: Admin, Device sign-in.
 mod device_admin;
 mod device_api_gate;
+// RUSTSEC-2026-0650: a nested RawValue body is refused, not a stack overflow.
+mod nested_raw_value;
 // Device sign-in on the live market data feed (8765).
 mod device_feed;
 

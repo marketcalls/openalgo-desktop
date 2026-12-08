@@ -16,7 +16,7 @@ fn device(h: &H, scopes: &[Scope]) -> SignedInDevice {
 }
 
 /// A request with `Authorization: Bearer <token>`.
-fn bearer(mut r: Request<Body>, token: &str) -> Request<Body> {
+pub(super) fn bearer(mut r: Request<Body>, token: &str) -> Request<Body> {
     r.headers_mut().insert(
         header::AUTHORIZATION,
         format!("Bearer {}", token).parse().unwrap(),
@@ -24,7 +24,7 @@ fn bearer(mut r: Request<Body>, token: &str) -> Request<Body> {
     r
 }
 
-fn post_raw(path: &str, body: &str, content_type: Option<&str>) -> Request<Body> {
+pub(super) fn post_raw(path: &str, body: &str, content_type: Option<&str>) -> Request<Body> {
     let mut b = Request::builder().method(Method::POST).uri(path);
     if let Some(t) = content_type {
         b = b.header(header::CONTENT_TYPE, t);
