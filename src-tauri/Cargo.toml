@@ -193,7 +193,10 @@ memmap2 = "0.9.11"
 # malloc_trim: freed heap pages given back once a minute (services::heap).
 libc = "0.2"
 # The main window's WebKitGTK settings for voice (microphone and WebRTC):
-# the version wry pins, already built for the window.
+# the version wry pins, already built for the window. The pin also holds
+# tauri on 2.12: tauri 2.13 (wry 0.58) moves to webkit2gtk 3 and gtk 0.19.
+# Moving it is the tauri 2.13 change, with @tauri-apps/api and cli in
+# package.json and their hold in .github/dependabot.yml.
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
