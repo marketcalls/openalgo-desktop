@@ -77,7 +77,15 @@ pub fn extract_underlying(symbol: &str, exchange: &str) -> Option<String> {
                 return Some(up[..i].to_string());
             }
         }
-        let mut s = up.strip_suffix(".P").unwrap_or(&up).to_string();
+        // A perpetual: Delta's stored form BTCUSDFUT, or TradingView's
+        // BTCUSD.P. Strip the marker, then the quote currency, so its
+        // underlying is the base coin (web openalgo#2642; BTCUSDFUT kept
+        // itself and an F&O search for BTC dropped every perpetual).
+        let mut s = ["FUT", ".P"]
+            .iter()
+            .find_map(|m| up.strip_suffix(m))
+            .unwrap_or(&up)
+            .to_string();
         for suf in ["USDT", "USD", "_INR", "INR"] {
             if s.ends_with(suf) && s.len() > suf.len() {
                 s.truncate(s.len() - suf.len());
@@ -226,6 +234,38 @@ mod tests {
         );
         assert_eq!(extract_underlying("SBIN", "NSE"), None);
         assert_eq!(extract_underlying("SBIN", "NFO"), None);
+    }
+
+    /// Web `test_crypto_perpetual_underlying.py` (openalgo#2642): a Delta
+    /// perpetual stored as `[DeltaSymbol]FUT` belongs to its base coin, so
+    /// an F&O search by underlying finds it; dated contracts and spot are
+    /// unchanged.
+    #[test]
+    fn a_perpetual_resolves_to_its_base_coin() {
+        for (symbol, underlying) in [
+            ("BTCUSDFUT", "BTC"),
+            ("ETHUSDFUT", "ETH"),
+            ("BTCUSDTFUT", "BTC"),
+            ("BTCUSD.P", "BTC"),
+            ("BTC28FEB25FUT", "BTC"),
+            ("1INCH28FEB25FUT", "1INCH"),
+            ("BTC28FEB2580000CE", "BTC"),
+            ("BTCINR", "BTC"),
+        ] {
+            assert_eq!(
+                extract_underlying(symbol, "CRYPTO").as_deref(),
+                Some(underlying),
+                "{}",
+                symbol
+            );
+        }
+        let perp = SymToken {
+            expiry: String::new(),
+            instrument_type: "PERPFUT".into(),
+            ..row("BTCUSDFUT", "CRYPTO", "BTC")
+        };
+        assert_eq!(row_underlying(&perp).as_deref(), Some("BTC"));
+        assert!(is_derivative_of(&perp, "BTC"));
     }
 
     /// The identity is the whole underlying, never a prefix, whatever the

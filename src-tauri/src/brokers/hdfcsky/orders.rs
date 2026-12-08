@@ -5,7 +5,7 @@ use super::mapping::{self, s, to_oa_exchange, unwrap_rows};
 use super::{broker_error, message_of, HdfcSkyBroker};
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mapping::{Exchange, PriceType, Product};
-use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price};
+use crate::brokers::common::mpp::{instrument_type_from_symbol, protected_price, OrderTerms};
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::common::streaming::now_ms;
@@ -16,12 +16,13 @@ use serde_json::Value;
 
 /// The order type and price actually sent: merchant keys may only place
 /// LIMIT orders, so MARKET becomes LIMIT off the live LTP and SL-M becomes
-/// SL off the trigger, each with the MPP buffer. Without a reference price
-/// the original type goes out so the broker's own refusal surfaces.
+/// SL off the trigger, each with the MPP buffer, at placement and on a
+/// modify alike (web openalgo#2647). Without a reference price the
+/// original type goes out so the broker's own refusal surfaces.
 pub(crate) async fn protected_order(
     b: &HdfcSkyBroker,
     auth: &AuthToken,
-    o: &ResolvedOrder,
+    o: OrderTerms<'_>,
 ) -> Result<(&'static str, f64)> {
     let limit_type = match o.pricetype {
         PriceType::Market => "LIMIT",
@@ -31,7 +32,7 @@ pub(crate) async fn protected_order(
     let base = if o.pricetype == PriceType::SlM {
         o.trigger_price
     } else {
-        data::ltp_of_row(b, auth, &o.instrument).await?.0
+        data::ltp_of_row(b, auth, o.instrument).await?.0
     };
     if base <= 0.0 {
         tracing::warn!(
@@ -42,7 +43,7 @@ pub(crate) async fn protected_order(
         return Ok((mapping::order_type(o.pricetype), o.price));
     }
     let tick = (o.instrument.tick_size > 0.0).then_some(o.instrument.tick_size);
-    let price = protected_price(base, o.action, instrument_type_from_symbol(&o.symbol), tick)?;
+    let price = protected_price(base, o.action, instrument_type_from_symbol(o.symbol), tick)?;
     Ok((limit_type, price))
 }
 
@@ -53,7 +54,7 @@ pub async fn place_order(
 ) -> Result<OrderResponse> {
     // The reference-price read comes before the order is sent: its failure
     // is "not placed" (LOG-08).
-    let (order_type, price) = outcome::before_send(protected_order(b, auth, o)).await?;
+    let (order_type, price) = outcome::before_send(protected_order(b, auth, o.into())).await?;
     let sess = HdfcSkyBroker::session(auth)?;
     let body = mapping::place_body(
         o,
@@ -119,7 +120,8 @@ pub async fn modify_order(
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
     let sess = HdfcSkyBroker::session(auth)?;
-    let body = mapping::modify_body(m, &sess.client_id);
+    let (order_type, price) = protected_order(b, auth, m.into()).await?;
+    let body = mapping::modify_body(m, &sess.client_id, order_type, price);
     b.order_pacer.acquire().await?;
     let v = b
         .call(
@@ -177,8 +179,12 @@ async fn orders_of(b: &HdfcSkyBroker, auth: &AuthToken, kind: &str) -> Result<Ve
     unwrap_rows(&v, "orders").ok_or_else(|| book_read::unreadable("hdfcsky", Book::Orders))
 }
 
-/// Pending and completed books merged (one failing half is skipped, as on
-/// the web; both failing is reported).
+/// Pending and completed books merged. One unreadable half is skipped and
+/// both unreadable is an error, as on the web (openalgo#2647). Desktop
+/// deviation: a half that answers the session expired fails the whole
+/// read, where the web keeps the other half
+/// (`test_order_book_keeps_the_half_that_was_read`), so the sign-in prompt
+/// is never hidden behind half a book.
 pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<Value>> {
     let mut rows = Vec::new();
     let mut first_err = None;
@@ -191,6 +197,7 @@ pub(crate) async fn raw_orders(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Ve
             }
             Err(e) => {
                 tracing::warn!("HDFC Sky {} order book unavailable: {}", kind, e.code());
+                // The deviation above: an expired session is never skipped.
                 if matches!(e, crate::error::AppError::Auth(_)) {
                     return Err(e);
                 }

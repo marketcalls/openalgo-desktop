@@ -7,7 +7,7 @@
 //! the row's OpenAlgo exchange, exactly like the web's
 //! `get_symbol(instrument_token, exchange)`.
 
-use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
+use crate::brokers::common::de::{f64_lenient, i64_lenient, opt_f64_lenient, string_lenient};
 use crate::brokers::common::mapping::{PriceType, Product};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -349,8 +349,10 @@ pub struct UpstoxHolding {
     pub quantity: i64,
     #[serde(deserialize_with = "i64_lenient")]
     pub t1_quantity: i64,
-    #[serde(deserialize_with = "f64_lenient")]
-    pub average_price: f64,
+    /// `None` when Upstox sent null: it has no acquisition price for the
+    /// shares (an IPO allotment, a bonus, a transfer).
+    #[serde(deserialize_with = "opt_f64_lenient")]
+    pub average_price: Option<f64>,
     #[serde(deserialize_with = "f64_lenient")]
     pub last_price: f64,
     #[serde(deserialize_with = "f64_lenient")]
@@ -542,10 +544,11 @@ pub fn map_holdings(rows: Vec<UpstoxHolding>, symbols: &SymbolResolver) -> Vec<H
             if h.product != "D" && !h.product.is_empty() {
                 tracing::debug!("Upstox holding with product {}", h.product);
             }
-            let pnl_percentage = if h.average_price == 0.0 {
+            let average_price = h.average_price.unwrap_or(0.0);
+            let pnl_percentage = if average_price == 0.0 {
                 0.0
             } else {
-                round2((h.last_price - h.average_price) / h.average_price * 100.0)
+                round2((h.last_price - average_price) / average_price * 100.0)
             };
             Holding {
                 symbol: oa_symbol(
@@ -562,7 +565,7 @@ pub fn map_holdings(rows: Vec<UpstoxHolding>, symbols: &SymbolResolver) -> Vec<H
                 isin: non_empty(&h.isin),
                 quantity: clamp_i32(h.quantity),
                 t1_quantity: clamp_i32(h.t1_quantity),
-                average_price: h.average_price,
+                average_price,
                 ltp: h.last_price,
                 close_price: h.close_price,
                 pnl: round2(h.pnl),
@@ -572,6 +575,18 @@ pub fn map_holdings(rows: Vec<UpstoxHolding>, symbols: &SymbolResolver) -> Vec<H
             }
         })
         .collect()
+}
+
+/// Portfolio totals of the raw holdings (web `calculate_portfolio_statistics`,
+/// openalgo#2642). A holding sent without an average price has a value but
+/// no cost, so it stays out of the cost and of the P&L measured on it.
+pub(crate) fn portfolio_stats(rows: &[UpstoxHolding]) -> PortfolioStats {
+    let value: f64 = rows.iter().map(|h| h.last_price * h.quantity as f64).sum();
+    let (inv, pnl) = rows
+        .iter()
+        .filter_map(|h| h.average_price.map(|avg| (avg * h.quantity as f64, h.pnl)))
+        .fold((0.0, 0.0), |(inv, pnl), (cost, p)| (inv + cost, pnl + p));
+    PortfolioStats::from_sums(value, inv, pnl)
 }
 
 /// Whether a raw order is one cancel-all touches (web: the raw lowercase

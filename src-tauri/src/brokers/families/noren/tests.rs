@@ -154,12 +154,12 @@ fn endpoints_and_authorize_urls() {
     assert_eq!(f.tick_urls[0], "http://h/NSE_symbols.txt.zip");
 
     assert_eq!(
-        authorize_url(shoonya::config(), "FA123:::FA123_U", "st"),
-        "https://api.shoonya.com/OAuthlogin/authorize/oauth?client_id=FA123_U&state=st"
+        authorize_url(shoonya::config(), "FA123:::FA123_U", "st").as_deref(),
+        Some("https://api.shoonya.com/OAuthlogin/authorize/oauth?client_id=FA123_U&state=st")
     );
     assert_eq!(
-        authorize_url(flattrade::config(), "FT1:::abc", "s2"),
-        "https://auth.flattrade.in/?app_key=abc&state=s2"
+        authorize_url(flattrade::config(), "FT1:::abc", "s2").as_deref(),
+        Some("https://auth.flattrade.in/?app_key=abc&state=s2")
     );
 }
 
@@ -964,7 +964,7 @@ fn basket_margin_body_first_leg_flat() {
     assert_eq!(b["actid"], "U1");
     assert_eq!(b["basketlists"], json!([{"exch":"NFO","tsym":"B"}]));
     assert!(basket_body("U1", vec![]).is_none());
-    assert_eq!(hooks::order_margin(&json!({"marginused":"7"})), 7.0);
+    assert_eq!(hooks::order_margin(&json!({"marginused":"7"})), Some(7.0));
     assert_eq!(
         hooks::cancel_message(&json!({"emsg":"x"})).as_deref(),
         Some("x")

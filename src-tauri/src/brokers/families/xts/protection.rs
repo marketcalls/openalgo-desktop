@@ -23,9 +23,9 @@
 
 use super::{data, mapping, XtsBroker};
 use crate::brokers::common::mapping::{Action, Exchange, PriceType};
-use crate::brokers::common::mpp::{self, StopLimit};
+use crate::brokers::common::mpp::{self, OrderTerms, StopLimit};
 use crate::brokers::common::outcome;
-use crate::brokers::types::{AuthToken, QuoteKey, ResolvedModify, ResolvedOrder};
+use crate::brokers::types::{AuthToken, QuoteKey};
 use crate::error::{AppError, Result};
 
 /// The `orderType` and limit price an order goes out with.
@@ -48,45 +48,6 @@ impl Priced {
         order_type: "MARKET",
         limit: 0.0,
     };
-}
-
-/// What the pricing reads of an order to place, to modify, or to square
-/// off.
-pub struct Pricing<'a> {
-    pub symbol: &'a str,
-    pub exchange: Exchange,
-    pub action: Action,
-    pub pricetype: PriceType,
-    pub price: f64,
-    pub trigger: f64,
-    /// The master contract's tick size; 0 when it has none.
-    pub tick: f64,
-}
-
-impl<'a> Pricing<'a> {
-    pub fn of_order(o: &'a ResolvedOrder) -> Self {
-        Self {
-            symbol: &o.symbol,
-            exchange: o.exchange,
-            action: o.action,
-            pricetype: o.pricetype,
-            price: o.price,
-            trigger: o.trigger_price,
-            tick: o.instrument.tick_size,
-        }
-    }
-
-    pub fn of_modify(m: &'a ResolvedModify) -> Self {
-        Self {
-            symbol: &m.symbol,
-            exchange: m.exchange,
-            action: m.action,
-            pricetype: m.pricetype,
-            price: m.price,
-            trigger: m.trigger_price,
-            tick: m.instrument.tick_size,
-        }
-    }
 }
 
 fn usable_tick(tick: f64) -> Option<f64> {
@@ -171,14 +132,20 @@ async fn ltp(b: &XtsBroker, auth: &AuthToken, symbol: &str, exchange: Exchange) 
 
 /// The type and price `p` goes out with: protected for MARKET and SL-M on
 /// a member that asks for it, as set otherwise.
-pub async fn price(b: &XtsBroker, auth: &AuthToken, p: &Pricing<'_>) -> Result<Priced> {
+pub async fn price(b: &XtsBroker, auth: &AuthToken, p: &OrderTerms<'_>) -> Result<Priced> {
     if !b.cfg.hooks.price_protection {
         return Ok(Priced::as_set(p.pricetype, p.price));
     }
     match p.pricetype {
-        PriceType::SlM => stop_limit(p.symbol, p.exchange, p.action, p.trigger, p.tick),
+        PriceType::SlM => stop_limit(
+            p.symbol,
+            p.exchange,
+            p.action,
+            p.trigger_price,
+            p.instrument.tick_size,
+        ),
         PriceType::Market => {
-            if usable_tick(p.tick).is_none() {
+            if usable_tick(p.instrument.tick_size).is_none() {
                 tracing::warn!(
                     broker = b.cfg.id,
                     "Price protection: no tick size for {} on {}; MARKET sent unpriced",
@@ -188,7 +155,7 @@ pub async fn price(b: &XtsBroker, auth: &AuthToken, p: &Pricing<'_>) -> Result<P
                 return Ok(Priced::MARKET);
             }
             let ltp = ltp(b, auth, p.symbol, p.exchange).await;
-            market_limit(p.symbol, p.action, ltp, p.tick)
+            market_limit(p.symbol, p.action, ltp, p.instrument.tick_size)
         }
         _ => Ok(Priced::as_set(p.pricetype, p.price)),
     }
@@ -213,14 +180,14 @@ pub async fn square_off(
     let (Some(row), Ok(ex)) = (row, exchange.parse::<Exchange>()) else {
         return Priced::MARKET;
     };
-    let p = Pricing {
+    let p = OrderTerms {
         symbol: &row.symbol,
         exchange: ex,
         action,
         pricetype: PriceType::Market,
         price: 0.0,
-        trigger: 0.0,
-        tick: row.tick_size,
+        trigger_price: 0.0,
+        instrument: &row,
     };
     match price(b, auth, &p).await {
         Ok(priced) => priced,

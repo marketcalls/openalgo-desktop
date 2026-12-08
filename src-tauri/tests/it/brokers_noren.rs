@@ -1508,6 +1508,113 @@ async fn tradesmart_login_keeps_the_returned_account_and_margin_per_leg() {
     assert_eq!(calls[0].jdata["rorgqty"], "0");
 }
 
+/// Web `test_tradesmart_rejections.py::test_an_ok_margin_reply_without_a_number_is_not_a_zero_margin`
+/// and `test_margin_api_reports_an_ok_reply_without_a_margin_as_an_error`
+/// (openalgo#2647): GetOrderMargin answering Ok without a numeric margin
+/// fails the calculation instead of pricing the leg at 0.
+#[tokio::test]
+async fn tradesmart_an_ok_margin_without_a_figure_is_an_error() {
+    for body in [
+        r#"{"stat":"Ok"}"#,
+        r#"{"stat":"Ok","ordermargin":""}"#,
+        r#"{"stat":"Ok","ordermargin":"","marginused":""}"#,
+        r#"{"stat":"Ok","ordermargin":"n/a"}"#,
+        r#"{"stat":"Ok","marginused":"--"}"#,
+    ] {
+        let (b, fake, auth) = noren(tradesmart::config()).await;
+        fake.bodies.lock().push(("GetOrderMargin", body));
+        let e = b.calculate_margin(&auth, &[sbin_leg()]).await.unwrap_err();
+        assert_eq!(
+            e.client_message(),
+            "TradeSmart did not return the margin for this order. Try again.",
+            "{}",
+            body
+        );
+    }
+    // Web `test_a_numeric_margin_is_read`.
+    for (body, margin) in [
+        (r#"{"stat":"Ok","ordermargin":"12345.50"}"#, 12345.5),
+        (r#"{"stat":"Ok","ordermargin":"0.00"}"#, 0.0),
+        (
+            r#"{"stat":"Ok","ordermargin":"","marginused":"250"}"#,
+            250.0,
+        ),
+    ] {
+        let (b, fake, auth) = noren(tradesmart::config()).await;
+        fake.bodies.lock().push(("GetOrderMargin", body));
+        let mr = b.calculate_margin(&auth, &[sbin_leg()]).await.unwrap();
+        assert_eq!(mr.total_margin_required, margin, "{}", body);
+    }
+}
+
+/// Web `test_tradesmart_rejections.py::test_a_not_ok_reply_with_http_200_is_a_rejection`
+/// (openalgo#2647), held by the family's placement since the port: Noren's
+/// `stat: Not_Ok` on HTTP 200 is a definite refusal carrying `emsg`, never
+/// a placed order.
+#[tokio::test]
+async fn tradesmart_a_not_ok_placement_is_refused_with_its_reason() {
+    let (b, fake, auth) = noren(tradesmart::config()).await;
+    fake.bodies
+        .lock()
+        .push(("PlaceOrder", r#"{"stat":"Not_Ok","emsg":"RMS: Blocked"}"#));
+    let o = order("SBIN", "NSE", "LIMIT", 811.0);
+    match classify(&placing(b.place_order(&auth, &o)).await) {
+        PlaceOutcome::Refused { reason } => assert!(reason.contains("RMS: Blocked"), "{}", reason),
+        other => panic!("a Not_Ok must be refused, was {:?}", other),
+    }
+}
+
+/// Web `test_noren_oauth_login_inputs.py::test_zebu_sign_in_reports_a_malformed_key`
+/// and `test_zebu_token_exchange_reports_a_malformed_key` (openalgo#2647):
+/// a key whose client id after `:::` is empty starts no sign-in at the
+/// broker and reaches no token exchange; both answer a login failure that
+/// says how to fix the key. A bare key stays the app key, with the user id
+/// from its own field (`auth::split_api_key`), a recorded Desktop form.
+#[tokio::test]
+async fn a_key_without_its_client_id_is_refused_before_the_broker() {
+    for cfg in [
+        zebu::config(),
+        shoonya::config(),
+        tradesmart::config(),
+        flattrade::config(),
+    ] {
+        let (b, fake, _) = noren(cfg).await;
+        for key in ["Z56004:::", ":::", ""] {
+            let creds = BrokerCredentials {
+                api_key: key.into(),
+                api_secret: Some("sec".into()),
+                ..Default::default()
+            };
+            let e = b.begin_login(&creds).await.unwrap_err();
+            assert!(
+                e.client_message().contains("API key is incomplete"),
+                "{} {:?}: {}",
+                cfg.id,
+                key,
+                e.client_message()
+            );
+            let e = b
+                .authenticate(BrokerCredentials {
+                    auth_code: Some("c".into()),
+                    ..creds
+                })
+                .await
+                .unwrap_err();
+            assert!(
+                e.client_message().contains("API key is missing"),
+                "{}",
+                cfg.id
+            );
+        }
+        assert!(fake.calls("/GenAcsTok").is_empty() && fake.calls("/apitoken").is_empty());
+        let full = BrokerCredentials {
+            api_key: "Z56004:::Z56004_U".into(),
+            ..Default::default()
+        };
+        assert_eq!(b.begin_login(&full).await.unwrap(), None, "{}", cfg.id);
+    }
+}
+
 #[tokio::test]
 async fn zebu_has_no_margin_and_keeps_sl_m() {
     let (b, fake, auth) = noren(zebu::config()).await;

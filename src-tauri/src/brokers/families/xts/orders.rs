@@ -6,9 +6,10 @@
 //! the trait default over the normalised position book).
 
 use super::mapping;
-use super::protection::{self, Pricing};
+use super::protection;
 use super::XtsBroker;
 use crate::brokers::common::book_read::{self, Book};
+use crate::brokers::common::mpp::OrderTerms;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
@@ -33,7 +34,7 @@ pub(crate) async fn place_order(
     if mapping::segment(order.exchange).is_none() {
         return Err(not_tradable());
     }
-    let priced = protection::price(b, auth, &Pricing::of_order(order)).await?;
+    let priced = protection::price(b, auth, &OrderTerms::from(order)).await?;
     let payload = mapping::place_payload(order, priced).ok_or_else(not_tradable)?;
     place_raw(b, auth, &payload).await
 }
@@ -65,7 +66,7 @@ pub(crate) async fn modify_order(
     auth: &AuthToken,
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
-    let priced = protection::price(b, auth, &Pricing::of_modify(m)).await?;
+    let priced = protection::price(b, auth, &OrderTerms::from(m)).await?;
     let v = b
         .interactive(
             Method::PUT,

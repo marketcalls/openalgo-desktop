@@ -50,7 +50,7 @@ use std::time::{Duration, Instant};
 
 pub use data::{
     candle_epoch, depth_from, history_chunks, parse_history_csv, quote_from, resample,
-    session_open_minute, HistoryWindow, TIMEFRAME_MAP,
+    HistoryWindow, TIMEFRAME_MAP,
 };
 pub use funds::{funds_from_limits, margin_positions, parse_margin};
 

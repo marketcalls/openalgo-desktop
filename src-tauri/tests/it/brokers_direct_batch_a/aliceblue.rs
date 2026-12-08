@@ -530,6 +530,33 @@ async fn multiquotes_and_depth() {
     assert!(frames.lock().contains(&json!({"t":"d","k":"NSE|1594"})));
 }
 
+/// Web `test_aliceblue_unknown_symbol_quote.py` (openalgo#2642), held
+/// since the port (`data::resolve`): a quote or depth for a symbol the
+/// master does not list fails at once, before any socket session is
+/// prepared or opened, never after waiting out a subscription.
+#[tokio::test]
+async fn an_unknown_symbol_is_refused_before_the_feed() {
+    let fake = Fake::start(rest).await;
+    let (ws, frames) = noren_ws().await;
+    let b = broker(&fake, &ws.url);
+    let key = QuoteKey::new("NSE", "NOSUCHSYMBOL");
+    let e = b.get_quote(&auth(), &key).await.unwrap_err();
+    assert!(
+        e.client_message().contains("was not found on NSE"),
+        "{}",
+        e.client_message()
+    );
+    let e = b.get_market_depth(&auth(), &key).await.unwrap_err();
+    assert!(
+        e.client_message().contains("was not found on NSE"),
+        "{}",
+        e.client_message()
+    );
+    assert!(fake.calls("createWsSess").is_empty());
+    assert!(ws.handshakes.lock().is_empty());
+    assert!(frames.lock().is_empty());
+}
+
 #[tokio::test]
 async fn quote_without_data_is_a_trader_error() {
     let fake = Fake::start(rest).await;

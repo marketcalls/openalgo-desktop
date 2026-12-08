@@ -12,6 +12,7 @@
 //!   clipped client side.
 
 use super::{int, num, text, DefinedgeBroker, DefinedgeSession, OI_CACHE_MAX, OI_CACHE_TTL};
+use crate::brokers::common::history::session_open_minute;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
 use crate::clock::IST_OFFSET_SECS;
@@ -316,15 +317,6 @@ pub fn interval_minutes(interval: &str) -> Option<i64> {
         "30m" => Some(30),
         "1h" => Some(60),
         _ => None,
-    }
-}
-
-/// Minute past 09:00 the segment opens (web `_SESSION_OPEN_MINUTE`): MCX,
-/// CDS, BCD and NCDEX open on the hour, everything else at 09:15.
-pub fn session_open_minute(exchange: &str) -> i64 {
-    match exchange.to_ascii_uppercase().as_str() {
-        "MCX" | "MCX_INDEX" | "CDS" | "BCD" | "NCDEX" => 0,
-        _ => 15,
     }
 }
 

@@ -3,11 +3,13 @@
 //! order paths (place, modify, close-all, which LTP is read) are driven
 //! against a fake XTS in `tests/it/brokers_xts.rs`.
 
-use super::protection::{market_limit, price, stop_limit, Priced, Pricing};
+use super::protection::{market_limit, price, stop_limit, Priced};
 use super::XtsBroker;
 use crate::brokers::common::mapping::{Action, Exchange, PriceType};
-use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::common::mpp::OrderTerms;
+use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::AuthToken;
+use std::sync::LazyLock;
 
 const OPTION: &str = "NIFTY25NOV2524000CE";
 
@@ -167,15 +169,29 @@ fn ibulls_at_a_closed_port() -> XtsBroker {
     )
 }
 
-fn pricing(pricetype: PriceType, price: f64, trigger: f64) -> Pricing<'static> {
-    Pricing {
+static SBIN: LazyLock<SymToken> = LazyLock::new(|| SymToken {
+    symbol: "SBIN".into(),
+    brsymbol: "SBIN-EQ".into(),
+    name: "SBIN".into(),
+    exchange: "NSE".into(),
+    brexchange: "NSECM".into(),
+    token: "3045".into(),
+    expiry: String::new(),
+    strike: 0.0,
+    lot_size: 1,
+    instrument_type: "EQ".into(),
+    tick_size: 0.05,
+});
+
+fn pricing(pricetype: PriceType, price: f64, trigger_price: f64) -> OrderTerms<'static> {
+    OrderTerms {
         symbol: "SBIN",
         exchange: Exchange::Nse,
         action: Action::Buy,
         pricetype,
         price,
-        trigger,
-        tick: 0.05,
+        trigger_price,
+        instrument: &SBIN,
     }
 }
 

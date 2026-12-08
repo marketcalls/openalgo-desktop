@@ -431,6 +431,10 @@ impl Broker for UpstoxBroker {
         orders::get_holdings(self, auth).await
     }
 
+    async fn get_holdings_with_totals(&self, auth: &AuthToken) -> Result<HoldingsBook> {
+        orders::get_holdings_book(self, auth).await
+    }
+
     async fn get_funds(&self, auth: &AuthToken) -> Result<Funds> {
         funds::get_funds(self, auth).await
     }

@@ -10,7 +10,7 @@
 use super::mapping::{self, is_index_exchange, s, series_type, to_ltp_exchange, to_rest_exchange};
 use super::streaming::{decode_frame, feed_request, subscribe_messages, RawTick};
 use super::{broker_error, message_of, HdfcSkyBroker, TIMEFRAME_MAP};
-use crate::brokers::common::history::{chunks, merge_bars, sort_dedupe};
+use crate::brokers::common::history::{self, chunks, merge_bars, session_open_minute, sort_dedupe};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -275,7 +275,7 @@ pub fn parse_candles(rows: &[Vec<Value>], daily: bool) -> Vec<Candle> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Resample {
     None,
-    /// Fixed bins of this many seconds, aligned to the epoch.
+    /// Bins of this many seconds, from the session open in IST.
     Secs(i64),
     /// pandas `W-MON`, labelled on the Monday.
     WeekMon,
@@ -300,36 +300,46 @@ pub fn interval_spec(interval: &str) -> Option<(&'static str, Resample)> {
     })
 }
 
-fn bucket(ts: i64, rule: Resample) -> i64 {
-    match rule {
-        Resample::None => ts,
-        Resample::Secs(n) => ts - ts.rem_euclid(n),
-        Resample::WeekMon | Resample::MonthStart => {
-            let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
-                return ts;
-            };
-            let d = dt.date_naive();
-            let start = if rule == Resample::WeekMon {
-                d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
-            } else {
-                d.with_day(1).unwrap_or(d)
-            };
-            start
-                .and_hms_opt(0, 0, 0)
-                .map(|x| x.and_utc().timestamp())
-                .unwrap_or(ts)
-        }
-    }
+/// The calendar bar a daily candle at `ts` falls in: the day `start_of`
+/// gives its date, at 00:00 UTC like the daily candles themselves.
+fn calendar_bucket(ts: i64, start_of: fn(NaiveDate) -> NaiveDate) -> i64 {
+    let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
+        return ts;
+    };
+    start_of(dt.date_naive())
+        .and_hms_opt(0, 0, 0)
+        .map(|x| x.and_utc().timestamp())
+        .unwrap_or(ts)
+}
+
+/// pandas `W-MON` (label left): the week's Monday.
+fn monday_of(d: NaiveDate) -> NaiveDate {
+    d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
+}
+
+/// pandas `MS`: the first of the month.
+fn first_of_month(d: NaiveDate) -> NaiveDate {
+    d.with_day(1).unwrap_or(d)
 }
 
 /// pandas `resample(rule, label="left", closed="left")` with first / max /
 /// min / last / sum / last aggregation; empty bins are dropped. Input must
-/// be sorted.
-pub fn resample(candles: &[Candle], rule: Resample) -> Vec<Candle> {
-    if rule == Resample::None {
-        return candles.to_vec();
+/// be sorted. Intraday bins run in IST from `exchange`'s session open, so
+/// a 30m or 1h NSE bar starts at 09:15, never at the UTC hour (web
+/// openalgo#2647); weekly and monthly bins stay on the calendar.
+pub fn resample(candles: &[Candle], rule: Resample, exchange: &str) -> Vec<Candle> {
+    match rule {
+        Resample::None => candles.to_vec(),
+        Resample::Secs(n) => {
+            history::resample(candles.to_vec(), n / 60, session_open_minute(exchange))
+        }
+        Resample::WeekMon => merge_bars(candles.iter().copied(), |t| {
+            Some(calendar_bucket(t, monday_of))
+        }),
+        Resample::MonthStart => merge_bars(candles.iter().copied(), |t| {
+            Some(calendar_bucket(t, first_of_month))
+        }),
     }
-    merge_bars(candles.iter().copied(), |t| Some(bucket(t, rule)))
 }
 
 fn ist_today() -> NaiveDate {
@@ -685,5 +695,5 @@ pub async fn get_history(
         }));
     }
     let candles = parse_candles(&rows, daily);
-    Ok(resample(&candles, rule))
+    Ok(resample(&candles, rule, &row.exchange))
 }

@@ -239,6 +239,46 @@ fn holdings_guard_zero_average() {
     assert_eq!(stats.totalholdingvalue, 36.0 * 80.0 + 10.0 * 1400.0);
 }
 
+fn holding_rows(v: Value) -> Vec<UpstoxHolding> {
+    serde_json::from_value(v).unwrap()
+}
+
+/// Web `test_upstox_holdings_mapping.py::test_portfolio_statistics_survive_a_null_average_price`
+/// and `test_portfolio_statistics_measure_pnl_only_where_the_cost_is_known`
+/// (openalgo#2642): a holding Upstox sends with a null average price has a
+/// value but no cost, so its P&L is left out of the total measured on the
+/// cost. A null P&L counts as none.
+#[test]
+fn portfolio_totals_leave_out_a_holding_without_a_cost() {
+    for pnl in [json!(null), json!(50)] {
+        let rows = holding_rows(json!([
+            {"quantity": 2, "average_price": 100, "last_price": 120, "pnl": 40},
+            {"quantity": 1, "average_price": null, "last_price": 50, "pnl": pnl},
+        ]));
+        let stats = portfolio_stats(&rows);
+        assert_eq!(
+            (
+                stats.totalholdingvalue,
+                stats.totalinvvalue,
+                stats.totalprofitandloss,
+                stats.totalpnlpercentage
+            ),
+            (290.0, 200.0, 40.0, 20.0),
+            "pnl {}",
+            pnl
+        );
+        // The row itself still reads with a zero cost, as the web's
+        // transform does.
+        let h = map_holdings(rows, &master());
+        assert_eq!((h[1].average_price, h[1].pnl_percentage), (0.0, 0.0));
+    }
+    // A zero cost is a cost: its P&L counts.
+    let rows = holding_rows(json!([
+        {"quantity": 1, "average_price": 0, "last_price": 50, "pnl": 50},
+    ]));
+    assert_eq!(portfolio_stats(&rows).totalprofitandloss, 50.0);
+}
+
 // ---------------------------------------------------------------------------
 // Funds and margin
 // ---------------------------------------------------------------------------
