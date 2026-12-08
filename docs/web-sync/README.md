@@ -1,7 +1,7 @@
 # Web sync checkpoints
 
-Next sync starts after 1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4 (OpenAlgo web main, 2026-12-02 15:32 IST)
-Six later broker fixes (#2557, #2506, #2511, #2548, #2568, #2570) are already carried; see [sync-2026-12-03.md](sync-2026-12-03.md).
+Next sync starts after 847a0f9cbf6e6c25fa19cf4d94312fbd492054c2 (OpenAlgo web main, 2026-12-08 09:43 IST)
+The Agent work in `1c88438ec..847a0f9cb` (Agent chat, bots and engines, 75 web commits) is NOT carried yet: it is listed under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), and the next sync starts from that list as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
@@ -14,6 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-08 | `1c88438ec..847a0f9cb` | 1.0.12 (its Agent work deferred to 1.0.13) | [sync-2026-12-08.md](sync-2026-12-08.md) |
 | 2026-12-03 | `f83592a0b..1c88438ec` | 1.0.11 | [sync-2026-12-03.md](sync-2026-12-03.md) |
 | 2026-11-26 | `b53816a76..f83592a0b` | 1.0.10 | [sync-2026-11-26.md](sync-2026-11-26.md) |
 | 2026-11-17 | `a1b9e3250..b53816a76` | 1.0.8 and 1.0.9 | [sync-2026-11-17.md](sync-2026-11-17.md) |
@@ -45,5 +46,6 @@ there (`scripts/feed_corpus/web_expected.py --web <private web tree>
 --repin`, on a private clone checked out at the new commit), and it may
 stay behind the sync line when the later web commits change no adapter.
 Pins so far: `a1b9e3250` (1.0.7 and 1.0.8), `ee123273b` (1.0.9),
-`3f4c71e0f`, `5749d4126` and `249916b27` (during the 1.0.10 sync), and
-`f83592a0b` for 1.0.10's release (`be38b42f`).
+`3f4c71e0f`, `5749d4126` and `249916b27` (during the 1.0.10 sync),
+`f83592a0b` for 1.0.10's release (`be38b42f`), and `1c88438ec` for 1.0.11
+(`8db21114`), which 1.0.12 keeps.
