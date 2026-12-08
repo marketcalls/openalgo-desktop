@@ -300,25 +300,26 @@ pub fn interval_spec(interval: &str) -> Option<(&'static str, Resample)> {
     })
 }
 
-fn bucket(ts: i64, rule: Resample) -> i64 {
-    match rule {
-        Resample::None | Resample::Secs(_) => ts,
-        Resample::WeekMon | Resample::MonthStart => {
-            let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
-                return ts;
-            };
-            let d = dt.date_naive();
-            let start = if rule == Resample::WeekMon {
-                d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
-            } else {
-                d.with_day(1).unwrap_or(d)
-            };
-            start
-                .and_hms_opt(0, 0, 0)
-                .map(|x| x.and_utc().timestamp())
-                .unwrap_or(ts)
-        }
-    }
+/// The calendar bar a daily candle at `ts` falls in: the day `start_of`
+/// gives its date, at 00:00 UTC like the daily candles themselves.
+fn calendar_bucket(ts: i64, start_of: fn(NaiveDate) -> NaiveDate) -> i64 {
+    let Some(dt) = chrono::DateTime::from_timestamp(ts, 0) else {
+        return ts;
+    };
+    start_of(dt.date_naive())
+        .and_hms_opt(0, 0, 0)
+        .map(|x| x.and_utc().timestamp())
+        .unwrap_or(ts)
+}
+
+/// pandas `W-MON` (label left): the week's Monday.
+fn monday_of(d: NaiveDate) -> NaiveDate {
+    d - chrono::Duration::days(i64::from(d.weekday().num_days_from_monday()))
+}
+
+/// pandas `MS`: the first of the month.
+fn first_of_month(d: NaiveDate) -> NaiveDate {
+    d.with_day(1).unwrap_or(d)
 }
 
 /// pandas `resample(rule, label="left", closed="left")` with first / max /
@@ -332,9 +333,12 @@ pub fn resample(candles: &[Candle], rule: Resample, exchange: &str) -> Vec<Candl
         Resample::Secs(n) => {
             history::resample(candles.to_vec(), n / 60, session_open_minute(exchange))
         }
-        Resample::WeekMon | Resample::MonthStart => {
-            merge_bars(candles.iter().copied(), |t| Some(bucket(t, rule)))
-        }
+        Resample::WeekMon => merge_bars(candles.iter().copied(), |t| {
+            Some(calendar_bucket(t, monday_of))
+        }),
+        Resample::MonthStart => merge_bars(candles.iter().copied(), |t| {
+            Some(calendar_bucket(t, first_of_month))
+        }),
     }
 }
 
