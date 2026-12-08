@@ -3,8 +3,12 @@
 # advisory is published.
 #
 # The tauri crate (cargo) and @tauri-apps/* (npm) must stay on the same
-# major.minor. Dependabot cannot group across ecosystems, so merge the two
-# "tauri" PRs together.
+# major.minor: `tauri build` stops on "Found version mismatched Tauri
+# packages", so a PR that moves only one side fails every tauri-build job.
+# Dependabot cannot group across ecosystems, and it files @tauri-apps/* with
+# the npm production and development groups, not the npm "tauri" group
+# below (#244, #246), so a minor of one of them is taken by hand together
+# with its crate from the cargo "tauri" PR.
 #
 # Supply-chain cooldown (as OpenAlgo web, 24d81412b): a version-update PR
 # waits until the new release has been public for 7 days, the window in
@@ -73,6 +77,16 @@ updates:
       # come through.
       - dependency-name: "@openuidev/*"
         update-types: ["version-update:semver-minor"]
+      # tauri 2.13 needs webkit2gtk 3 and gtk 0.19 on Linux, and Cargo.toml
+      # pins webkit2gtk =2.0.2 (the window's voice settings), so the tauri
+      # crate stays on 2.12 and these may not move to 2.13 without it (the
+      # npm groups of 2026-12-06 failed every tauri-build job that way).
+      # Remove with the tauri 2.13 change (planned for 1.0.13), together with
+      # the "~2.12" ranges of both in package.json.
+      - dependency-name: "@tauri-apps/api"
+        versions: [">=2.13"]
+      - dependency-name: "@tauri-apps/cli"
+        versions: [">=2.13"]
     groups:
       tauri:
         patterns: ["@tauri-apps/*"]

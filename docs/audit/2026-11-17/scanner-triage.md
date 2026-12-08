@@ -15,8 +15,13 @@ version. Neither is a vulnerability. Both are **accepted for 1.0.9** in
 
 | ID | Crate | Kind | Patched | How the app depends on it | Disposition |
 | --- | --- | --- | --- | --- | --- |
-| RUSTSEC-2026-0543 | chrono 0.4 | unmaintained | none | direct; also arrow, duckdb, rmcp/schemars, whatsapp-rust and others | accepted until a move to `jiff` or `time` |
-| RUSTSEC-2026-0555 | chrono-tz 0.10 | unmaintained | none | direct (`Asia::Kolkata` in 107 files, `UTC` in the master contract cut-off); also arrow, rmcp/schemars, whatsapp-rust | accepted; the direct dependency can go by moving those uses to the fixed IST offset in `crate::clock` (IST has no daylight saving) |
+| RUSTSEC-2026-0543 | chrono 0.4 | unmaintained | none | direct; also arrow (through duckdb), serde_with, whatsapp-rust, and rmcp/schemars until rmcp 3.12 (1.0.12) | accepted until a move to `jiff` or `time` |
+| RUSTSEC-2026-0555 | chrono-tz 0.10 | unmaintained | none | direct only (`Asia::Kolkata` in 107 files, `UTC` in the master contract cut-off) | accepted; the direct dependency can go by moving those uses to the fixed IST offset in `crate::clock` (IST has no daylight saving) |
+
+Corrected 2026-12-08: this table first listed arrow, rmcp/schemars and
+whatsapp-rust as pulling `chrono-tz` too; on `3527ecbb` only
+`openalgo-desktop` depends on it. rmcp 3.12 (1.0.12) dropped chrono, built
+with default features off as the app builds it.
 
 ## Why they fail the build
 
@@ -50,8 +55,8 @@ Before the entries: `advisories FAILED` with exactly these two IDs. After:
 
 - Replace the direct `chrono_tz::Asia::Kolkata` uses with the fixed IST
   offset already in `crate::clock` (`IST_OFFSET_SECS`), keep `UTC` from
-  chrono, and drop the `chrono-tz` dependency; that turns RUSTSEC-2026-0555
-  into a transitive notice that no longer fails the build. A refactor
+  chrono, and drop the `chrono-tz` dependency; nothing else pulls
+  `chrono-tz`, so RUSTSEC-2026-0555 then leaves the build. A refactor
   commit of its own, with the sandbox clock and the 03:00 boundary tests
   as the guard.
 - Decide on chrono itself (`jiff` or `time`) before the review date.

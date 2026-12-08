@@ -113,7 +113,7 @@ webpki-roots = "1"
 # aws-lc-rs would add a second crypto provider, and rustls cannot pick a
 # default when both are built). It verifies ngrok's own CA, bundled in the
 # crate, not the system's roots.
-ngrok = { version = "=0.19.0", default-features = false, features = ["ring"] }
+ngrok = { version = "=0.19.1", default-features = false, features = ["ring"] }
 # Serving the tunnel's connections with the app's own router, as axum
 # serves the listener (`server::tunnel`); both already in the tree via axum.
 hyper = { version = "1", features = ["http1", "server"] }
@@ -193,7 +193,10 @@ memmap2 = "0.9.11"
 # malloc_trim: freed heap pages given back once a minute (services::heap).
 libc = "0.2"
 # The main window's WebKitGTK settings for voice (microphone and WebRTC):
-# the version wry pins, already built for the window.
+# the version wry pins, already built for the window. The pin also holds
+# tauri on 2.12: tauri 2.13 (wry 0.58) moves to webkit2gtk 3 and gtk 0.19.
+# Moving it is the tauri 2.13 change, with @tauri-apps/api and cli in
+# package.json and their hold in .github/dependabot.yml.
 webkit2gtk = { version = "=2.0.2", features = ["v2_38"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]

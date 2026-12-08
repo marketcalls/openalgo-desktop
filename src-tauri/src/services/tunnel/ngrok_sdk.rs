@@ -2,11 +2,13 @@
 //! process: one session with ngrok's service and one HTTPS endpoint whose
 //! connections come back to this app (`server::tunnel` serves them).
 //!
-//! The SDK reconnects a lost session itself, with a delay that grows
-//! without a cap (`ExponentialBackoff::from_millis(50)`: 50 ms, 2.5 s,
-//! 125 s, then hours). Its connector is told to give up instead, so a lost
-//! session ends the tunnel and the supervisor opens a new one with its own
-//! capped backoff (`supervisor`).
+//! The SDK would reconnect a lost session itself, out of the app's sight
+//! (0.19.0 waited 50 ms, 2.5 s, 125 s and then hours between attempts;
+//! 0.19.1 doubles from 50 ms to 30 s, with jitter). Its connector cancels
+//! every reconnect instead, which the SDK obeys before it asks its schedule
+//! for a wait, so a lost session ends the tunnel and the supervisor opens a
+//! new one with its own capped backoff, showing the trader the tunnel's
+//! state meanwhile (`supervisor`).
 
 use super::provider::{OpenError, OpenRequest, OpenTunnel, TunnelIo, TunnelProvider};
 use async_trait::async_trait;
