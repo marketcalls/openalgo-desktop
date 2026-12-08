@@ -87,14 +87,26 @@ fn backticked(cell: &str) -> Vec<String> {
     re.captures_iter(cell).map(|c| c[1].to_string()).collect()
 }
 
-/// The `## Every node` table of `nodes.md`.
-fn rows() -> Vec<Row> {
-    let section = NODES_MD
-        .split("## Every node")
+/// The body of `page`'s `## <heading>` section, up to the next heading.
+/// The page is normalised first: a Windows checkout (autocrlf, no
+/// `.gitattributes`) holds it with CRLF line endings.
+fn section_of(page: &str, heading: &str) -> String {
+    let page = normalise(page);
+    page.split(&format!("\n## {}\n", heading))
         .nth(1)
         .and_then(|s| s.split("\n## ").next())
-        .unwrap();
-    section
+        .unwrap_or_else(|| panic!("reference/nodes.md has no `## {}` section", heading))
+        .to_string()
+}
+
+/// One section of `reference/nodes.md`.
+fn section(heading: &str) -> String {
+    section_of(NODES_MD, heading)
+}
+
+/// The `## Every node` table of `nodes.md`.
+fn rows() -> Vec<Row> {
+    section("Every node")
         .lines()
         .filter(|l| l.starts_with("| `"))
         .map(|l| {
@@ -112,10 +124,8 @@ fn rows() -> Vec<Row> {
 
 /// The enumerated values table: field to the backticked values.
 fn enumerations() -> Vec<(String, Vec<String>)> {
-    let section = NODES_MD.split("## Enumerated values").nth(1).unwrap();
-    section
+    section("Enumerated values")
         .lines()
-        .take_while(|l| !l.starts_with("## "))
         .filter(|l| l.starts_with("| ") && !l.starts_with("| Field") && !l.starts_with("|---"))
         .map(|l| {
             let cells: Vec<&str> = l.trim().trim_matches('|').split('|').collect();
@@ -348,6 +358,27 @@ fn the_node_reference_is_the_webs_page() {
     );
 }
 
+/// A Windows checkout (CRLF line endings) reads the same sections as LF.
+#[test]
+fn the_node_reference_reads_the_same_with_crlf_line_endings() {
+    let lf = normalise(NODES_MD);
+    let crlf = lf.replace('\n', "\r\n");
+    for heading in [
+        "Every node",
+        "Enumerated values",
+        "Leg keys",
+        "Conditionally required",
+        "Kinds",
+    ] {
+        assert_eq!(
+            section_of(&crlf, heading),
+            section_of(&lf, heading),
+            "{}",
+            heading
+        );
+    }
+}
+
 /// The web's page agrees with the desktop's validator and vocabularies, so
 /// what it teaches is what the desktop accepts (the web's "cannot drift").
 #[test]
@@ -458,15 +489,6 @@ fn every_node_type_is_listed_fielded_and_explained() {
         "GAPS: listed, fielded, explained"
     );
     assert_eq!(VALID_NODE_TYPES.len(), 63);
-}
-
-/// The lines of the page's `## <heading>` section.
-fn section(heading: &str) -> &'static str {
-    NODES_MD
-        .split(&format!("\n## {}\n", heading))
-        .nth(1)
-        .and_then(|s| s.split("\n## ").next())
-        .unwrap()
 }
 
 /// What the page's Kinds and Conditionally required sections say is what
