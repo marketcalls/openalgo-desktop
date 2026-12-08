@@ -5,10 +5,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ## 1.0.12
 
-OpenAlgo web's fixes outside the Agent from 3 to 8 December, up to web
-release 2.0.4.1 and the `/device` code boxes that came after it; a native
+OpenAlgo web's fixes outside the Agent from 3 to 8 December: web release
+2.0.4.1, and after it the number formats on the options tools and Strategy
+Builder and the `/device` code boxes; a native
 installer for Windows 11 on ARM PCs; and dependency and security updates.
-**Windows on ARM PCs** (Snapdragon and other Copilot+ PCs) get their own
+**Windows on ARM PCs** (such as Snapdragon laptops) get their own
 ARM64 app, which runs without Windows' x64 emulation. An installed app
 updates to the build for the processor it was built for, so a copy of the
 x64 app you already run there stays x64 until you install the ARM64 setup
@@ -39,7 +40,8 @@ comes in 1.0.13.
   type". "ARM-based processor": take the `_arm64-setup.exe`. "x64-based
   processor": take the `_x64-setup.exe`, as before. The ARM64 app does not
   run on an x64 PC; if Windows says "This app can't run on your PC", run the
-  `_x64-setup.exe` and your account and data stay.
+  `_x64-setup.exe`, and if it offers to uninstall the old copy first, leave
+  **Delete the application data** unticked: your account and data stay.
 - **Updates:** an installed app updates to the build for the processor it
   was built for, whatever the PC: the ARM64 app updates to the next ARM64
   app, the x64 app to the next x64 app. So a copy of the x64 app on an ARM
@@ -55,8 +57,9 @@ comes in 1.0.13.
 
 ### Compatibility with OpenAlgo web
 
-This release carries the OpenAlgo web pull requests below; the sections
-after this one describe what each changes for you.
+This release carries the OpenAlgo web pull requests below, or already did
+what they ask (#2644, #2650); the sections after this one describe what
+each changes for you.
 `docs/web-sync/sync-2026-12-08.md` lists every web commit from `1c88438ec`
 to `847a0f9cb` with what the desktop did with it.
 
@@ -103,8 +106,8 @@ to `847a0f9cb` with what the desktop did with it.
   already in 1.0.11.
 - OpenAlgo web's Agent work in the same days, from
   marketcalls/openalgo#2567 to #2677 (chat, bots and engines), is not in
-  this release: 1.0.13 carries all of it, not 1.0.12 as the 1.0.11 notes
-  said.
+  this release, apart from #2644, which the desktop has had since 1.0.4:
+  1.0.13 carries the rest, not 1.0.12 as the 1.0.11 notes said.
 - **MCP, a difference from OpenAlgo web:** OpenAlgo's MCP server offers an
   AI app tools only. Asked for a list of resources, resource templates or
   prompts, the `openalgo-desktop mcp` command that Claude Desktop and other
@@ -253,7 +256,8 @@ to `847a0f9cb` with what the desktop did with it.
   two groups of four with a dash drawn between, and the authenticator code,
   when the approval asks for one, in six digit boxes. Typing, Backspace, a
   phone's one-time-code autofill and screen readers work as in any text
-  field. A whole code pasted, with or without its dash, now replaces what
+  field (held by automated tests, not yet tried on a phone). A whole code
+  pasted, with or without its dash, now replaces what
   the boxes held instead of adding to it. The boxes keep only the letters a
   code uses (the digits, for the authenticator code), and no more than the
   code has: pasted text with more code letters than that keeps its first
@@ -301,8 +305,6 @@ to `847a0f9cb` with what the desktop did with it.
   and zustand 5.1; and 14 build and test tools (#246), among them Vite 8.4,
   Biome 2.6.9 and Playwright 1.65. `@tauri-apps/api` and `@tauri-apps/cli`
   stay on 2.12 to match Tauri.
-- CI's tool installer moves to 2.90.11 (#218), with cargo-deny 0.22.1 and
-  cargo-audit 0.23.0.
 - Tauri 2.13 is not taken yet: it replaces the Linux window components the
   app's voice settings are built on, so it comes later as its own change,
   tested on Linux. Until then Dependabot no longer proposes
@@ -319,8 +321,9 @@ to `847a0f9cb` with what the desktop did with it.
   GitHub's Windows 11 ARM machines, but was not tried on an ARM PC before
   the release. Installing it over an x64 copy, and the "This app can't run
   on your PC" message on an x64 PC, are what Windows and the installer are
-  expected to do and have not been seen yet. Windows 10 on ARM is not
-  tested.
+  expected to do and have not been seen yet. The ARM64 app's in-app update
+  is covered by tests but is first used for the next release. Windows 10 on
+  ARM is not tested.
 - **OpenScript live runs:** a strategy that calls `exit` or
   `order.bracket` is stopped at that bar, and a position it holds stays
   open without the stop it asked for; OpenAlgo web refuses such a strategy

@@ -13,7 +13,7 @@ when OpenAlgo web is the better choice.
 | --- | --- | --- |
 | Windows 11, 64-bit (x64) | Supported | Nothing extra: WebView2, which draws the app's window, is part of Windows 11 |
 | Windows 10, 64-bit (x64) | Supported | WebView2. Most PCs have it; if not, the installer downloads it, which needs an internet connection |
-| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe` |
+| Windows 11 on ARM (ARM64), such as Snapdragon laptops | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe` |
 | Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed |
 | Windows Server 2022 or 2025 with Desktop Experience | Supported | A user signed in at the desktop or over Remote Desktop. Trading stops when that user signs out |
 | Windows Server 2019 with Desktop Experience | Not tested | May work as on 2022 |

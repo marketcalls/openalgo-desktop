@@ -97,7 +97,7 @@ Each release lists a `SHA256SUMS.txt` file so you can check a download.
 | Computer | File to download | How to install |
 | --- | --- | --- |
 | Windows 10 or 11 (64-bit), Intel or AMD processor | ends in `_x64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
-| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | ends in `_arm64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
+| Windows 11 on ARM (ARM64), such as Snapdragon laptops | ends in `_arm64-setup.exe` | Run it. It installs for your user only and does not need administrator rights. |
 | Mac with Apple Silicon (M1 and later) | ends in `_aarch64.dmg` | Open it and drag OpenAlgo Desktop to Applications. |
 | Mac with an Intel processor | ends in `_x64.dmg` | Open it and drag OpenAlgo Desktop to Applications. |
 | Linux, 64-bit PC (Ubuntu, Debian, Mint) | ends in `_amd64.deb` or `_amd64.AppImage` | `.deb`: `sudo apt install ./<file>.deb`. AppImage: see below. |
@@ -145,7 +145,7 @@ desktop, and it trades only while it is open.
 | Windows 10, 64-bit (x64) | Supported | WebView2. Most Windows 10 PCs already have it; if not, the installer downloads and installs it, which needs an internet connection. |
 | Windows Server 2022 or 2025 with Desktop Experience | Supported | A user signed in at the desktop or over Remote Desktop. Trading stops when that user signs out. If WebView2 is missing, the installer downloads it. |
 | Windows Server 2019 with Desktop Experience | Not tested | May work as on 2022. |
-| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe`. |
+| Windows 11 on ARM (ARM64), such as Snapdragon laptops | Supported | Nothing extra: WebView2 is part of Windows 11. Take the `_arm64-setup.exe`. |
 | Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed. |
 | Windows Server Core, Nano Server | Not supported | No desktop to show the app in. |
 | 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them. |

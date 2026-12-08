@@ -20,7 +20,7 @@ Download the installer for your computer from the
 | Computer | File to download |
 | --- | --- |
 | Windows 10 or 11 (64-bit), Intel or AMD processor | ends in `_x64-setup.exe` |
-| Windows 11 on ARM (ARM64), such as Snapdragon and other Copilot+ PCs | ends in `_arm64-setup.exe` |
+| Windows 11 on ARM (ARM64), such as Snapdragon laptops | ends in `_arm64-setup.exe` |
 | Mac with Apple Silicon (M1 and later) | ends in `_aarch64.dmg` |
 | Mac with an Intel processor | ends in `_x64.dmg` |
 | Linux, 64-bit PC (Ubuntu, Debian, Mint) | ends in `_amd64.deb` or `_amd64.AppImage` |
