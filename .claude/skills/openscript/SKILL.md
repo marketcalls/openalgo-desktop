@@ -58,7 +58,9 @@ and say where a live run here differs from the web's. What differs:
   the same compiled program.
 - **Library lookup.** The scripts read `node_modules/openalgo-script` at the
   repository root; in a worktree under `.claude/worktrees/` without its own
-  `node_modules` they use the main checkout's.
+  `node_modules` they use the main checkout's. With neither, `validate.mjs`
+  fetches the pinned package into the skill's `.cache/v<pin>/`, and `run.mjs`
+  and the importer command read it there.
 - **`run.mjs` needs no server.** It reads a bars file and runs the engine in
   Node. The desktop app answers `/api/v1/history` as the web does, so a
   trader's bars come from the app with their own API key. When testing the
@@ -190,10 +192,18 @@ whose scripts open with `//@version=5` or `//@version=6`. Each statement comes
 across with its original meaning, or with a warning stating the difference, or
 as a comment with an error, all in the range `OS9001` to `OS9012`, and what it
 hands back has been compiled. Save the original as `<scratch>/original.txt`,
-then from the repository root (the file is an argument, not standard input):
+then from the repository root (the file is an argument, not standard input).
+`ROOT` is the compiler `validate.mjs` uses: `./node_modules/openalgo-script`
+when the app's dependencies are installed (in a worktree without its own, the
+main checkout's, as an absolute path), otherwise the skill's cache,
+`./.claude/skills/openscript/.cache/v<pin>/node_modules/openalgo-script`, where
+`<pin>` is the `openalgo-script` version in `package.json`. Keep the leading
+`./`: without it Node reads the path as a package name. Run `validate.mjs` once
+first so the cache exists.
 
 ```bash
-node --input-type=module -e "import { importScript } from './node_modules/openalgo-script/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
+ROOT=./node_modules/openalgo-script
+node --input-type=module -e "import { importScript } from '$ROOT/dist/core/index.js'; import { readFileSync } from 'node:fs'; const r = importScript(readFileSync(process.argv[1], 'utf8')); process.stdout.write(r.source); for (const f of r.findings) console.error(f.code, f.message)" <scratch>/original.txt > <scratch>/ported.oscript
 ```
 
 The output is a draft, not a port. Read every finding: a warning marks a place
