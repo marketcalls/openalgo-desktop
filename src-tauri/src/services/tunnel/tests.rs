@@ -101,8 +101,8 @@ fn the_backoff_doubles_from_one_second_and_stops_at_thirty() {
     assert_eq!(backoff(u32::MAX), MAX_RETRY);
 }
 
-/// The SDK's own reconnect waits 50 ms, 2.5 s, 125 s and then hours; ours
-/// is never longer than 30 s between attempts.
+/// The connector cancels the SDK's own reconnect (`ngrok_sdk`), so this
+/// backoff alone decides: never longer than 30 s between attempts.
 #[tokio::test(start_paused = true)]
 async fn an_unreachable_ngrok_is_tried_again_at_least_every_thirty_seconds() {
     let fake = FakeProvider::new();

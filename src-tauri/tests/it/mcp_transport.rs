@@ -228,6 +228,29 @@ async fn stdio_bridge_speaks_mcp_to_the_running_app() {
     assert_eq!(out["data"]["mode"], "analyze", "{}", out);
     assert!(!call["result"]["isError"].as_bool().unwrap_or(false));
 
+    // The bridge advertises tools only, so asking for resources or prompts
+    // is an unknown method, as on /mcp (mcp_http.rs). rmcp chose this
+    // answer: before 3.11 its defaults answered empty lists.
+    for (id, method) in [
+        (4, "resources/list"),
+        (5, "resources/templates/list"),
+        (6, "prompts/list"),
+    ] {
+        send(
+            &mut cw,
+            json!({"jsonrpc": "2.0", "id": id, "method": method, "params": {}}),
+        )
+        .await;
+        let r = line(&mut cr).await;
+        assert_eq!(
+            (r["id"].clone(), r["error"]["code"].clone()),
+            (json!(id), json!(-32601)),
+            "{}: {}",
+            method,
+            r
+        );
+    }
+
     // Scope errors pass through as protocol errors.
     let ro = m.token(TokenScope::Read);
     drop(cw);
