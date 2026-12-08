@@ -113,7 +113,7 @@ describe('Gamma Density', () => {
     await renderPage(() => import('./GammaDensity'))
     const notice = await screen.findByTestId('gamma-assumed-iv')
     expect(notice).toHaveTextContent(
-      'No option price in this chain gave an implied volatility, so the bands and densities use an assumed 15% IV. Treat them as estimates, not what the market implies.'
+      'No option price in this chain gave an implied volatility, so the bands and densities use an assumed 15.00% IV. Treat them as estimates, not what the market implies.'
     )
     expect(screen.getByText('assumed, not from prices')).toBeInTheDocument()
     expect(screen.getByTestId('gamma-model-scope')).toHaveTextContent(

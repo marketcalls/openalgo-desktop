@@ -28,6 +28,13 @@ import { useExpiryLookup } from '@/hooks/useExpiryLookup'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
+import {
+  compactIndian,
+  formatDateTimeIst,
+  formatIndian,
+  formatStrike,
+  PLOTLY_INDIAN_LOCALE,
+} from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -45,13 +52,6 @@ function convertExpiryForAPI(expiry: string): string {
     return `${parts[0]}${parts[1].toUpperCase()}${parts[2].slice(-2)}`
   }
   return expiry.replace(/-/g, '').toUpperCase()
-}
-
-function formatNumber(num: number): string {
-  if (num >= 10000000) return `${(num / 10000000).toFixed(1)}Cr`
-  if (num >= 100000) return `${(num / 100000).toFixed(1)}L`
-  if (num >= 1000) return `${(num / 1000).toFixed(1)}K`
-  return num.toString()
 }
 
 export default function OIRange() {
@@ -340,7 +340,7 @@ export default function OIRange() {
     const chain = visibleChain
 
     const xIndices = chain.map((_, i) => i)
-    const tickLabels = chain.map((item) => item.strike.toString())
+    const tickLabels = chain.map((item) => formatStrike(item.strike))
     const ceOILots = chain.map((item) => Math.round(item.ce_oi / lotSize))
     const peOILots = chain.map((item) => Math.round(item.pe_oi / lotSize))
 
@@ -383,7 +383,7 @@ export default function OIRange() {
               x: atmIndex,
               y: 1,
               yref: 'paper' as const,
-              text: `${selectedUnderlying} ATM Strike ${atmStrike}`,
+              text: `${selectedUnderlying} ATM Strike ${formatStrike(atmStrike)}`,
               showarrow: false,
               font: { color: themeColors.text, size: 12 },
               yanchor: 'bottom' as const,
@@ -407,7 +407,9 @@ export default function OIRange() {
         : []
 
     const rangeLabel =
-      minStrike != null && maxStrike != null ? ` (${minStrike} - ${maxStrike})` : ''
+      minStrike != null && maxStrike != null
+        ? ` (${formatStrike(minStrike)} - ${formatStrike(maxStrike)})`
+        : ''
 
     const layout: Partial<PlotlyTypes.Layout> = {
       title: {
@@ -446,6 +448,7 @@ export default function OIRange() {
       yaxis: {
         title: { text: 'Open Interest', font: { color: themeColors.text, size: 12 } },
         tickfont: { color: themeColors.text, size: 10 },
+        tickformat: ',',
         gridcolor: themeColors.grid,
       },
       annotations,
@@ -457,6 +460,7 @@ export default function OIRange() {
 
   const plotConfig: Partial<PlotlyTypes.Config> = useMemo(
     () => ({
+      ...PLOTLY_INDIAN_LOCALE,
       displayModeBar: true,
       displaylogo: false,
       modeBarButtonsToRemove: [
@@ -693,18 +697,18 @@ export default function OIRange() {
       {hasData && (
         <div className="flex flex-wrap items-center gap-2">
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Spot: {oiData?.spot_price?.toFixed(1)}
+            Spot: {formatIndian(oiData?.spot_price, 2)}
           </Badge>
           {oiData?.futures_price && (
             <Badge variant="secondary" className="text-sm px-3 py-1">
-              Futures: {oiData.futures_price.toFixed(1)}
+              Futures: {formatIndian(oiData.futures_price, 2)}
             </Badge>
           )}
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Lot Size: {oiData?.lot_size}
+            Lot Size: {formatIndian(oiData?.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            ATM: {oiData?.atm_strike}
+            ATM: {formatStrike(oiData?.atm_strike)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
             Strikes in range: {visibleChain.length}
@@ -713,14 +717,14 @@ export default function OIRange() {
             PCR (range): {rangeStats.pcr.toFixed(2)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total CE OI: {formatNumber(rangeStats.totalCe)}
+            Total CE OI: {compactIndian(rangeStats.totalCe)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            Total PE OI: {formatNumber(rangeStats.totalPe)}
+            Total PE OI: {compactIndian(rangeStats.totalPe)}
           </Badge>
           {lastUpdated && (
             <span className="text-xs text-muted-foreground ml-auto">
-              Last updated: {lastUpdated.toLocaleTimeString()}
+              Last updated: {formatDateTimeIst(lastUpdated)} IST
             </span>
           )}
         </div>
