@@ -1,31 +1,31 @@
 # OpenAlgo Desktop downloads
 
-How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2026-12-09 (UTC). Updated every 6 hours.
+How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2026-12-10 (UTC). Updated every 6 hours.
 
 ## Totals
 
 | | Downloads |
 | --- | ---: |
-| All time | 7,810 |
-| Last 30 days | 5,134 |
-| Windows | 5,593 |
-| macOS | 1,410 |
-| Linux | 807 |
+| All time | 7,899 |
+| Last 30 days | 5,065 |
+| Windows | 5,663 |
+| macOS | 1,426 |
+| Linux | 810 |
 
-Update checks, which are not downloads and are in no total: 28,431.
+Update checks, which are not downloads and are in no total: 28,808.
 
 ## By release
 
 | Release | Published | Windows | macOS installer | macOS update | Linux AppImage | Linux .deb | Total | Update checks |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v1.0.12 | 2026-12-09 | 144 | 12 | 12 | 7 | 12 | 187 | 666 |
+| v1.0.12 | 2026-12-09 | 213 | 18 | 17 | 8 | 13 | 269 | 1,043 |
 | v1.0.11 | 2026-12-07 | 318 | 26 | 16 | 9 | 15 | 384 | 1,701 |
-| v1.0.10 | 2026-11-26 | 1,575 | 204 | 29 | 48 | 86 | 1,942 | 8,111 |
+| v1.0.10 | 2026-11-26 | 1,575 | 204 | 29 | 48 | 87 | 1,943 | 8,111 |
 | v1.0.9 | 2026-11-18 | 1,016 | 199 | 26 | 43 | 78 | 1,362 | 5,253 |
-| v1.0.8 | 2026-11-13 | 420 | 115 | 22 | 30 | 46 | 633 | 2,472 |
-| v1.0.7 | 2026-11-10 | 261 | 46 | 14 | 23 | 25 | 369 | 1,373 |
-| v1.0.6 | 2026-11-08 | 128 | 23 | 9 | 14 | 12 | 186 | 634 |
-| v1.0.5 | 2026-10-31 | 650 | 180 | 20 | 54 | 64 | 968 | 3,475 |
+| v1.0.8 | 2026-11-13 | 420 | 116 | 22 | 30 | 46 | 634 | 2,472 |
+| v1.0.7 | 2026-11-10 | 261 | 47 | 14 | 23 | 25 | 370 | 1,373 |
+| v1.0.6 | 2026-11-08 | 128 | 24 | 10 | 14 | 12 | 188 | 634 |
+| v1.0.5 | 2026-10-31 | 651 | 181 | 20 | 54 | 64 | 970 | 3,475 |
 | v1.0.4 | 2026-10-29 | 236 | 67 | 19 | 26 | 33 | 381 | 1,032 |
 | v1.0.3 | 2026-10-27 | 316 | 91 | 44 | 23 | 28 | 502 | 1,457 |
 | v1.0.2 | 2026-10-24 | 374 | 99 | 22 | 21 | 37 | 553 | 1,713 |
@@ -37,16 +37,16 @@ Update checks, which are not downloads and are in no total: 28,431.
 | Release | File | Downloaded by | Downloads |
 | --- | --- | --- | ---: |
 | v1.0.12 | `OpenAlgo.Desktop_1.0.12_aarch64.AppImage` | a person or the in-app update | 3 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_aarch64.app.tar.gz` | the in-app update | 7 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_aarch64.dmg` | a person (release page) | 9 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_amd64.AppImage` | a person or the in-app update | 4 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_amd64.deb` | a person (release page) | 8 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_arm64-setup.exe` | a person or the in-app update | 7 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_aarch64.app.tar.gz` | the in-app update | 11 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_aarch64.dmg` | a person (release page) | 15 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_amd64.AppImage` | a person or the in-app update | 5 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_amd64.deb` | a person (release page) | 9 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_arm64-setup.exe` | a person or the in-app update | 22 |
 | v1.0.12 | `OpenAlgo.Desktop_1.0.12_arm64.deb` | a person (release page) | 4 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_x64-setup.exe` | a person or the in-app update | 137 |
-| v1.0.12 | `OpenAlgo.Desktop_1.0.12_x64.app.tar.gz` | the in-app update | 5 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_x64-setup.exe` | a person or the in-app update | 191 |
+| v1.0.12 | `OpenAlgo.Desktop_1.0.12_x64.app.tar.gz` | the in-app update | 6 |
 | v1.0.12 | `OpenAlgo.Desktop_1.0.12_x64.dmg` | a person (release page) | 3 |
-| v1.0.12 | `latest.json` | update checks (not a download) | 666 |
+| v1.0.12 | `latest.json` | update checks (not a download) | 1,043 |
 | v1.0.11 | `OpenAlgo.Desktop_1.0.11_aarch64.AppImage` | a person or the in-app update | 4 |
 | v1.0.11 | `OpenAlgo.Desktop_1.0.11_aarch64.app.tar.gz` | the in-app update | 9 |
 | v1.0.11 | `OpenAlgo.Desktop_1.0.11_aarch64.dmg` | a person (release page) | 20 |
@@ -62,7 +62,7 @@ Update checks, which are not downloads and are in no total: 28,431.
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_aarch64.dmg` | a person (release page) | 159 |
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_amd64.AppImage` | a person or the in-app update | 34 |
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_amd64.deb` | a person (release page) | 73 |
-| v1.0.10 | `OpenAlgo.Desktop_1.0.10_arm64.deb` | a person (release page) | 13 |
+| v1.0.10 | `OpenAlgo.Desktop_1.0.10_arm64.deb` | a person (release page) | 14 |
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_x64-setup.exe` | a person or the in-app update | 1,575 |
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_x64.app.tar.gz` | the in-app update | 6 |
 | v1.0.10 | `OpenAlgo.Desktop_1.0.10_x64.dmg` | a person (release page) | 45 |
@@ -85,7 +85,7 @@ Update checks, which are not downloads and are in no total: 28,431.
 | v1.0.8 | `OpenAlgo.Desktop_1.0.8_arm64.deb` | a person (release page) | 10 |
 | v1.0.8 | `OpenAlgo.Desktop_1.0.8_x64-setup.exe` | a person or the in-app update | 420 |
 | v1.0.8 | `OpenAlgo.Desktop_1.0.8_x64.app.tar.gz` | the in-app update | 7 |
-| v1.0.8 | `OpenAlgo.Desktop_1.0.8_x64.dmg` | a person (release page) | 22 |
+| v1.0.8 | `OpenAlgo.Desktop_1.0.8_x64.dmg` | a person (release page) | 23 |
 | v1.0.8 | `latest.json` | update checks (not a download) | 2,472 |
 | v1.0.7 | `OpenAlgo.Desktop_1.0.7_aarch64.AppImage` | a person or the in-app update | 8 |
 | v1.0.7 | `OpenAlgo.Desktop_1.0.7_aarch64.app.tar.gz` | the in-app update | 9 |
@@ -95,25 +95,25 @@ Update checks, which are not downloads and are in no total: 28,431.
 | v1.0.7 | `OpenAlgo.Desktop_1.0.7_arm64.deb` | a person (release page) | 7 |
 | v1.0.7 | `OpenAlgo.Desktop_1.0.7_x64-setup.exe` | a person or the in-app update | 261 |
 | v1.0.7 | `OpenAlgo.Desktop_1.0.7_x64.app.tar.gz` | the in-app update | 5 |
-| v1.0.7 | `OpenAlgo.Desktop_1.0.7_x64.dmg` | a person (release page) | 13 |
+| v1.0.7 | `OpenAlgo.Desktop_1.0.7_x64.dmg` | a person (release page) | 14 |
 | v1.0.7 | `latest.json` | update checks (not a download) | 1,373 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_aarch64.AppImage` | a person or the in-app update | 5 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_aarch64.app.tar.gz` | the in-app update | 4 |
-| v1.0.6 | `OpenAlgo.Desktop_1.0.6_aarch64.dmg` | a person (release page) | 16 |
+| v1.0.6 | `OpenAlgo.Desktop_1.0.6_aarch64.dmg` | a person (release page) | 17 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_amd64.AppImage` | a person or the in-app update | 9 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_amd64.deb` | a person (release page) | 7 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_arm64.deb` | a person (release page) | 5 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_x64-setup.exe` | a person or the in-app update | 128 |
-| v1.0.6 | `OpenAlgo.Desktop_1.0.6_x64.app.tar.gz` | the in-app update | 5 |
+| v1.0.6 | `OpenAlgo.Desktop_1.0.6_x64.app.tar.gz` | the in-app update | 6 |
 | v1.0.6 | `OpenAlgo.Desktop_1.0.6_x64.dmg` | a person (release page) | 7 |
 | v1.0.6 | `latest.json` | update checks (not a download) | 634 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_aarch64.AppImage` | a person or the in-app update | 16 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_aarch64.app.tar.gz` | the in-app update | 16 |
-| v1.0.5 | `OpenAlgo.Desktop_1.0.5_aarch64.dmg` | a person (release page) | 159 |
+| v1.0.5 | `OpenAlgo.Desktop_1.0.5_aarch64.dmg` | a person (release page) | 160 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_amd64.AppImage` | a person or the in-app update | 38 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_amd64.deb` | a person (release page) | 50 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_arm64.deb` | a person (release page) | 14 |
-| v1.0.5 | `OpenAlgo.Desktop_1.0.5_x64-setup.exe` | a person or the in-app update | 650 |
+| v1.0.5 | `OpenAlgo.Desktop_1.0.5_x64-setup.exe` | a person or the in-app update | 651 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_x64.app.tar.gz` | the in-app update | 4 |
 | v1.0.5 | `OpenAlgo.Desktop_1.0.5_x64.dmg` | a person (release page) | 21 |
 | v1.0.5 | `latest.json` | update checks (not a download) | 3,475 |
