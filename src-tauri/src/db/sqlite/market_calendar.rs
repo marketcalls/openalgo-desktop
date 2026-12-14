@@ -805,32 +805,48 @@ pub fn effective_session_window(
     date: NaiveDate,
     exchange: &str,
 ) -> Option<SessionWindow> {
+    read_session_window(conn, date, exchange).unwrap_or_else(|e| {
+        tracing::debug!(
+            "effective session window for {} {} failed: {}",
+            date,
+            exchange,
+            e
+        );
+        None
+    })
+}
+
+/// [`effective_session_window`] with a failed calendar read returned as the
+/// error, for a caller that must not read it as a shut exchange.
+pub fn read_session_window(
+    conn: &Connection,
+    date: NaiveDate,
+    exchange: &str,
+) -> Result<Option<SessionWindow>> {
     if exchange.is_empty() {
-        return None;
+        return Ok(None);
     }
     let ex = exchange.to_uppercase();
-    let midnight = ist_midnight_ms(date);
     // The web falls back to its defaults when the timings cannot be read.
     let offs = offsets(conn).unwrap_or_default();
-    let usual = || {
-        offset_for(&offs, &ex).map(|(s, e)| SessionWindow {
-            start_ms: midnight + s,
-            end_ms: midnight + e,
-            is_special: false,
-        })
-    };
     if CRYPTO_EXCHANGES.contains(&ex.as_str()) {
-        return usual();
+        return Ok(usual_window(&offs, date, &ex));
     }
-    match calendar_day(conn, date, &ex) {
-        Ok(CalendarDay::Window(w)) => Some(w),
-        Ok(CalendarDay::Closed) => None,
-        Ok(CalendarDay::Usual) => usual(),
-        Err(e) => {
-            tracing::debug!("effective session window for {} {} failed: {}", date, ex, e);
-            None
-        }
-    }
+    Ok(match calendar_day(conn, date, &ex)? {
+        CalendarDay::Window(w) => Some(w),
+        CalendarDay::Closed => None,
+        CalendarDay::Usual => usual_window(&offs, date, &ex),
+    })
+}
+
+/// The configured (else default) hours of `ex` placed on `date`.
+fn usual_window(offs: &[(String, i64, i64)], date: NaiveDate, ex: &str) -> Option<SessionWindow> {
+    let midnight = ist_midnight_ms(date);
+    offset_for(offs, ex).map(|(s, e)| SessionWindow {
+        start_ms: midnight + s,
+        end_ms: midnight + e,
+        is_special: false,
+    })
 }
 
 #[cfg(test)]
