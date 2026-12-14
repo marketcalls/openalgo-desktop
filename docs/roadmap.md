@@ -1,0 +1,171 @@
+# Roadmap
+
+What the next OpenAlgo Desktop releases will carry. Each item points at the OpenAlgo web pull request it follows (`#NNNN` is `marketcalls/openalgo#NNNN`).
+
+The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
+
+Last updated 2026-12-15. Web triaged up to `b20f9d4bb` (2026-12-14).
+
+## Released
+
+**1.0.12** (2026-12-09):
+- Web fixes outside the Agent up to web `847a0f9cb`.
+- The Dependabot updates.
+- The first native Windows ARM64 build.
+
+See [CHANGELOG.md](../CHANGELOG.md) and [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md).
+
+## 1.0.13: every web change since 1.0.12 except the AI Agent
+
+1.0.13 carries the web's changes since `847a0f9cb` that are not AI Agent work, together with the work left over from 1.0.12.
+
+### Market timings
+
+- **F&O closes at 15:45 (#2727).** From 7 December 2026 NFO and BFO trade until 15:45, and an index future or option stops at 15:30 on its own expiry day.
+  - The calendar's seeded close moves from 15:40 to 15:45. A migration updates a stored 15:40 or 15:30 and keeps times an admin set by hand.
+  - Sandbox mode settles an expiring contract at its own session's close.
+  - OpenScript's `today` follows the contract's session.
+  - The Market Timings page text is updated.
+
+### Options analytics (#2765, #2766, #2767, #2768, #2769, #2770, #2772, #2773, #2774, #2775, #2719)
+
+- **GEX:**
+  - NIFTY and SENSEX gamma exposure no longer reads 75 and 20 times too large: open interest the exchange already counts in units is not multiplied by the lot size again.
+  - Gamma is priced off the forward.
+- **MCX:**
+  - A later-month MCX option is priced against the future of its own contract month, not the nearest one. This covers the option chain, `optionsymbol`, the synthetic future, Flow, the IV chart, straddles, the vol surface, Strategy Builder, OI Tracker, the scalping ladder and the strategy module.
+  - MCX open interest is read in lots and valued at each contract's price unit in Strike Profile, Gamma Density, Max Pain and GEX.
+- **Forward and IV:**
+  - One stale ATM quote no longer sets every IV and Greek of an expiry. The forward is checked against the strikes around it, and the option chain names the forward it used (`forward_source`).
+  - The IV smile, the vol surface and the IV chart solve IV off each expiry's own forward. The IV chart prices each candle off the forward its own call and put imply.
+- **Expiry:**
+  - IV no longer reads low in the last hour before expiry.
+  - An NSE or BSE option stops having time value at 15:30, and after it an in-the-money stock leg reads delta 1.
+  - An expired basket leg has no time value.
+- **Reported values:**
+  - An IV above 500 percent shows its real value. Inside the last day before expiry such an IV comes from a stale price, so it reads empty with a note.
+  - With no call open interest the put-call ratio reads as a dash, not 0.
+- **Tests:** the web's reference cases for Black-76, the normal distribution, put-call parity, the chain forward and the expiry close become desktop tests.
+
+Several `/api/v1` answers change shape the way the web's do: the option chain, the synthetic future, Greeks and multi-leg Greeks.
+
+### Brokers
+
+- **Zerodha (#2706):** modifying an order to MARKET or SL-M sends market protection, so Kite no longer refuses it.
+- **Fyers (#2735):**
+  - Subscribe frames carry at most 100 symbols. A larger frame streams nothing.
+  - A GTT MARKET leg is sent as a market leg.
+  - Streaming is capped by the API plan: 100 symbols on Standard and 5,000 on Prime, with a message that names the plan. The desktop already paces requests by plan.
+- **Nubra (#2798):**
+  - Master contract: indices typed as indices, each segment checked, and the newest listing of a duplicate symbol kept.
+  - History:
+    - 1-second candles fetched a day at a time and daily candles in 10-year chunks.
+    - Open interest on F&O candles.
+    - An empty window reads as empty, not an error.
+    - Candles before the open and after the close are trimmed.
+  - The index quote's previous close.
+  - Feed: F&O and MCX index-channel names, and timestamps in milliseconds.
+
+### Orders, sign-in and the API Key page
+
+- **Semi-Auto (#2702):** an order mode that cannot be read, or a stored mode that is neither Auto nor Semi-Auto, refuses the order. Before, only a database error refused it. The status codes follow the web's.
+- **API Key page (#2699):** Regenerate and the Auto / Semi-Auto switch act on the signed-in account with the web's new request format. A request that names another account is refused.
+- **Select Broker (#2682):** a broker session the broker has ended offers Login again instead of a dead Open Dashboard.
+
+### Remote MCP, alerts and the look of sandbox mode
+
+- **Remote MCP (#2734):**
+  - With order placement switched off, the order tools are left out of the tool list.
+  - A refused call answers in the web's format and is recorded as `order_placement_off`.
+  - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.14.
+- **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
+
+### Left over from 1.0.12
+
+- A market-data fix: a price subscription taken while a broker session changes is no longer kept until the next session change. It was held back from 1.0.12 for review and a soak.
+- The same kind of race in the market data feed on port 8765.
+- A test that is timing-sensitive under load: the upgrade test that checks every secret stays readable.
+- Tauri 2.13. This needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI.
+
+### CI
+
+- A job GitHub could not find a runner for is run again automatically (web #2742).
+- A failed Ubuntu package install is retried once.
+
+### Not carried in 1.0.13
+
+| Web change | Why |
+| --- | --- |
+| A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
+| The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
+| Docker and nginx changes (#2713, #2787, #2799) | The desktop is not deployed with Docker. |
+| The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
+| Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
+
+## 1.0.14: the AI Agent
+
+1.0.14 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 115 web pull requests from #2567 to #2799.
+- The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to 1.0.14.
+- The rest are web Agent work from 2026-12-08 onward.
+
+It is one release in three parts, built in this order.
+
+### Part 1: chat
+
+- **The Agent's screens:**
+  - Agent is a tab in the top bar, with one settings page.
+  - The model picker sits in the chat header, with a rail of providers, Reasoning levels and a quick model for simple questions.
+  - A new chat starts on the model last picked.
+- **Using the chat:**
+  - An answer outlives its page, and the pages follow server events instead of polling.
+  - Type the next question while an answer runs, and send messages while the bot works.
+  - Search past chats, answer with buttons, and see a context ring in the composer. Start fresh with Ctrl+Shift+K, or use dictation.
+- **Cost and context:**
+  - A usage ledger and a monthly spend limit for API models. Token usage shows only when switched on.
+  - Long chats keep their earlier turns as a summary (auto compact).
+  - Ceilings on what every request carries, and core tools listed with the rest reached by name.
+- **Attachments and links:**
+  - Attach images, text, PDF, Word, Excel and zip files.
+  - Save a chart or card as a PNG or PDF.
+  - Read a link from public addresses only.
+- **Views:**
+  - Interactive views on real data and live ticks.
+  - Figures a tool read drawn as the chart their shape calls for.
+  - Charts with an IST time axis and Indian numbers.
+- **Connectors:**
+  - Connector pages with per-tool permissions (Allow, Ask first, Blocked).
+  - A checked two-step add, and OAuth sign-in for MCP servers.
+  - A slow tool is waited for and never sent twice.
+  - Images and videos from connectors show in the chat.
+
+### Part 2: bots
+
+- **Each bot:**
+  - A panel, a sidebar menu, a shape and an animated mascot.
+  - Archive and restore, rename, and save to or load from a file.
+  - The built-in bot is a bot like any other.
+- **What a bot keeps:**
+  - Memory, recall of earlier chats, and noticing lasting facts.
+  - A journal, skills and an edit history.
+  - Skills, automations, alerts and chat links switch on and off per bot.
+- **Trading:**
+  - Bots trade in sandbox mode, and a bot's limits hold on every path into its chat.
+  - Bots run commands only when the trader turns that on.
+- **Automations:**
+  - Check-backs, price and order watches.
+  - Routines on a schedule to the minute, or started by a webhook or an OpenAlgo event, as Code, AI or Check then AI, with a daily AI limit.
+  - An Automations page, and a bounded queue so routines never crowd out chats.
+  - A scheduled routine trades on its own only when the trader switches it on, and the risk limits still apply.
+- **Reports and chat apps:**
+  - An Inbox for what needs the trader, and reports to the alert channels.
+  - Talk to your bots from Telegram and WhatsApp.
+- **More:** export and import everything; a backtesting skill; the /trading panel runs the default agent.
+
+### Part 3: engines
+
+The engine work needs a design note the maintainer approves before it is built.
+- **Engines:** Claude Code, Codex and OpenCode as engines, and Sign in with ChatGPT.
+- **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
+- **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
+- **Safety:** an egress guard for the engines' own web tools, a safety test after each engine update, and saved agent keys sealed under the agent's own key.
