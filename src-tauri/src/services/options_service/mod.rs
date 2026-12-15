@@ -14,9 +14,14 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 
 mod chain_answer;
+mod futures;
 mod greeks;
+mod synthetic;
 pub use chain_answer::{option_chain_answer, option_chain_structure, ChainAnswer};
+use futures::near_future;
+pub use futures::near_future_symbol;
 pub use greeks::*;
+pub use synthetic::{synthetic_future, synthetic_future_price};
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -225,30 +230,6 @@ pub fn option_exchange(quote_exchange: &str) -> String {
         "CRYPTO" => "CRYPTO".into(),
         _ => "NFO".into(),
     }
-}
-
-/// The near-month unexpired future of `base` on a no-spot exchange.
-fn near_future(rows: &[SymToken], base: &str, exchange: &str, today: NaiveDate) -> Option<String> {
-    rows.iter()
-        .filter(|r| r.exchange == exchange && r.instrument_type == "FUT" && !r.expiry.is_empty())
-        .filter(|r| {
-            r.symbol
-                .strip_prefix(base)
-                .and_then(|rest| rest.strip_suffix("FUT"))
-                .map(|d| d.len() == 7 && parse_compact_expiry(d).is_some())
-                .unwrap_or(false)
-        })
-        .filter_map(|r| parse_oa_expiry(&r.expiry).map(|d| (d, r.symbol.clone())))
-        .filter(|(d, _)| *d >= today)
-        .min()
-        .map(|(_, s)| s)
-}
-
-/// The near-month unexpired future of `base` on `exchange` (web
-/// `resolve_underlying_quote` for exchanges without a spot).
-pub fn near_future_symbol(ctx: &AppState, base: &str, exchange: &str) -> Option<String> {
-    let snap = ctx.symbols.snapshot();
-    near_future(snap.rows(), base, exchange, today_ist(ctx))
 }
 
 /// `{base}{expiry}` options of one type on the options exchange, ascending
@@ -660,78 +641,6 @@ pub async fn option_symbol(ctx: &AppState, req: &Value) -> Reply {
     };
     match resolve_option(ctx, &h, &OptionPick::from_request(req)).await {
         Ok(r) => r.reply(),
-        Err(r) => r,
-    }
-}
-
-// ------------------------------------------------------------------ synthetic
-
-/// Synthetic future: ATM strike + call - put.
-pub async fn synthetic_future_price(
-    ctx: &AppState,
-    h: &BrokerHandle,
-    underlying: &str,
-    exchange: &str,
-    expiry: &str,
-) -> Result<(f64, f64, f64), Reply> {
-    let ce = OptionPick::atm(underlying, exchange, Some(expiry), "CE");
-    let ce = resolve_option(ctx, h, &ce).await?;
-    let pe = OptionPick {
-        known_ltp: Some(ce.underlying_ltp),
-        ..OptionPick::atm(underlying, exchange, Some(expiry), "PE")
-    };
-    let pe = resolve_option(ctx, h, &pe).await?;
-    let keys = [
-        QuoteKey::new(ce.exchange.clone(), ce.symbol.clone()),
-        QuoteKey::new(pe.exchange.clone(), pe.symbol.clone()),
-    ];
-    let rows = h
-        .broker
-        .get_multiquotes(&h.auth, &keys)
-        .await
-        .map_err(|e| Reply::broker_failure(&e, 500))?;
-    let ltp_of = |sym: &str| {
-        rows.iter()
-            .find(|r| r.symbol == sym)
-            .and_then(|r| r.data.as_ref())
-            .map(|q| q.ltp)
-            .filter(|l| *l != 0.0)
-    };
-    let Some(c) = ltp_of(&ce.symbol) else {
-        return Err(Reply::error(
-            500,
-            format!("Could not fetch LTP for Call option: {}", ce.symbol),
-        ));
-    };
-    let Some(p) = ltp_of(&pe.symbol) else {
-        return Err(Reply::error(
-            500,
-            format!("Could not fetch LTP for Put option: {}", pe.symbol),
-        ));
-    };
-    Ok((ce.strike, ce.strike + c - p, ce.underlying_ltp))
-}
-
-/// `syntheticfuture`.
-pub async fn synthetic_future(
-    ctx: &AppState,
-    underlying: &str,
-    exchange: &str,
-    expiry: &str,
-) -> Reply {
-    let h = match broker_handle(ctx) {
-        Ok(h) => h,
-        Err(r) => return r,
-    };
-    match synthetic_future_price(ctx, &h, underlying, exchange, expiry).await {
-        Ok((atm, price, ltp)) => Reply::ok(json!({
-            "atm_strike": float(atm),
-            "expiry": expiry,
-            "status": "success",
-            "synthetic_future_price": bs::py_round(price, 2),
-            "underlying": underlying,
-            "underlying_ltp": num(ltp),
-        })),
         Err(r) => r,
     }
 }
