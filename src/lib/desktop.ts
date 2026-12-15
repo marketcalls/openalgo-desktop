@@ -292,6 +292,36 @@ export async function fetchLiveBroker(fallback: string | null): Promise<string |
   }
 }
 
+/** Open Dashboard found no broker session in OpenAlgo any more. */
+export const BROKER_SESSION_ENDED = 'That broker session has ended. Log in to the broker again.'
+/** Open Dashboard's check with the broker failed or got no answer. */
+export const BROKER_SESSION_UNCONFIRMED =
+  'Your broker did not confirm this session. Log in to the broker again, or try again in a moment.'
+
+/**
+ * Before Open Dashboard: whether the logged-in broker still answers for its
+ * session. null when it does, else what to tell the trader, whose card then
+ * offers a new sign-in (web openalgo#2682, issue #2564).
+ *
+ * Desktop: the web asks its resume route, which checks the stored token with
+ * a funds call. The desktop holds the session in memory until a logout, a
+ * switch or the 03:00 boundary, so the same check is the dashboard's own
+ * funds read (one broker call). Nothing here ends the session: a new sign-in
+ * replaces it only when it completes. In analyzer mode the funds are the
+ * sandbox's, so the broker is not asked.
+ */
+export async function checkBrokerSession(): Promise<string | null> {
+  try {
+    const res = await fetch('/auth/dashboard-data', { credentials: 'include' })
+    const body = await readJsonReply<{ status?: unknown; code?: unknown }>(res).catch(() => null)
+    if (res.ok && body?.status === 'success') return null
+    if (body?.code === 'BROKER_SESSION_EXPIRED') return BROKER_SESSION_ENDED
+    return BROKER_SESSION_UNCONFIRMED
+  } catch {
+    return BROKER_SESSION_UNCONFIRMED
+  }
+}
+
 // ============================================================================
 // MCP access tokens for AI clients (API key page; desktop only)
 // ============================================================================

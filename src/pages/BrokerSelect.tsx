@@ -19,6 +19,7 @@ import { Input } from '@/components/ui/input'
 import {
   brokerConfigPath,
   brokerSignInTarget,
+  checkBrokerSession,
   DESKTOP_BROKER_SETUP_PATH,
   fetchLiveBroker,
   signInWithSavedKeys,
@@ -80,6 +81,10 @@ export default function BrokerSelect() {
   const [pageError, setPageError] = useState<string | null>(null)
   // A login waiting for the trader to confirm ending the live session.
   const [pendingLogin, setPendingLogin] = useState<{ from: string; to: string } | null>(null)
+  // The broker whose Open Dashboard the server refused: its session ended or
+  // could not be checked, so its card offers a new sign-in even while the
+  // list still marks it active.
+  const [reloginBroker, setReloginBroker] = useState<string | null>(null)
 
   const list = useQuery({
     queryKey: ['broker-list'],
@@ -136,6 +141,15 @@ export default function BrokerSelect() {
   if (cardError && list.data && !list.data.brokers.some((b) => b.id === cardError.broker)) {
     setPageError(cardError.message)
     setCardError(null)
+  }
+  // Once the list no longer marks that broker active, its card offers the
+  // sign-in on its own; a later session on it must open the dashboard again.
+  if (
+    reloginBroker &&
+    list.data &&
+    !list.data.brokers.some((b) => b.id === reloginBroker && b.active)
+  ) {
+    setReloginBroker(null)
   }
 
   // Start a sign-in the way the server says this broker signs in.
@@ -199,6 +213,23 @@ export default function BrokerSelect() {
     const broker = brokers.find((b) => b.id === pending?.to)
     if (!pending || !broker) return
     await startSignIn(broker)
+  }
+
+  // The broker may have ended the session OpenAlgo still holds (web #2682).
+  // Desktop: a new sign-in to the same broker needs no relogin flag; the
+  // server replaces the session only when that sign-in completes.
+  const openDashboard = async (broker: BrokerEntry) => {
+    setStarting(broker.id)
+    setCardError(null)
+    const refusal = await checkBrokerSession()
+    if (refusal) {
+      setCardError({ broker: broker.id, message: refusal })
+      setReloginBroker(broker.id)
+      setStarting(null)
+      await refresh()
+      return
+    }
+    navigate('/dashboard')
   }
 
   // Read the broker list again (which broker is logged in, which are saved).
@@ -312,9 +343,20 @@ export default function BrokerSelect() {
                       <AlertDescription>{error}</AlertDescription>
                     </Alert>
                   )}
-                  {broker.active ? (
-                    <Button className="w-full" onClick={() => navigate('/dashboard')}>
-                      Open Dashboard
+                  {broker.active && reloginBroker !== broker.id ? (
+                    <Button
+                      className="w-full"
+                      onClick={() => openDashboard(broker)}
+                      disabled={starting !== null}
+                    >
+                      {starting === broker.id ? (
+                        <>
+                          <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                          Opening...
+                        </>
+                      ) : (
+                        'Open Dashboard'
+                      )}
                     </Button>
                   ) : broker.configured ? (
                     <Button
