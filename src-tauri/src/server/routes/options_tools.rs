@@ -13,7 +13,7 @@ use crate::services::chain_tools_service as chain;
 use crate::services::history_tools_service::{self as hist, ChartRequest, SimParams};
 use crate::services::options_service::Expiry;
 use crate::services::strike_profile_service::{self as strike_profile, ProfileRequest};
-use crate::services::{arbitrage_service, market_data_service};
+use crate::services::{arbitrage_service, market_data_service, vol_surface_service};
 use crate::state::AppState;
 use axum::{
     extract::{Query, State},
@@ -505,7 +505,7 @@ pub async fn surface_data(State(ctx): Ctx, body: JsonBody) -> Response {
         Ok(v) => v,
         Err(r) => return *r,
     };
-    send(hist::vol_surface(&ctx, &u, &e, &expiries, strike_count).await)
+    send(vol_surface_service::vol_surface(&ctx, &u, &e, &expiries, strike_count).await)
 }
 
 /// GET /arbitrage/api/universe?exchanges=NFO,MCX

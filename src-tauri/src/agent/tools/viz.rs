@@ -48,7 +48,7 @@ use crate::agent::tools::service::{busy_message, unwrap, ServiceReply, SERVICE_T
 use crate::agent::tools::specs;
 use crate::agent::tools::values::py_str;
 use crate::services::core::Reply;
-use crate::services::{chain_tools_service, history_tools_service};
+use crate::services::{chain_tools_service, vol_surface_service};
 use async_trait::async_trait;
 use figures::{
     markers, numbers, peak, plotly_spec, CALL_COLOUR, NEGATIVE_COLOUR, POSITIVE_COLOUR, PUT_COLOUR,
@@ -658,13 +658,7 @@ async fn plot_volatility_surface(
     )?;
     let response = tools_service(
         "vol_surface_service.get_vol_surface_data",
-        history_tools_service::vol_surface(
-            &ctx.app,
-            &underlying,
-            &exchange,
-            &dates,
-            count as usize,
-        ),
+        vol_surface_service::vol_surface(&ctx.app, &underlying, &exchange, &dates, count as usize),
     )
     .await?;
     let payload = match response.get("data") {
