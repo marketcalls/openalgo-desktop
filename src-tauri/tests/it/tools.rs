@@ -765,15 +765,17 @@ async fn gex_smile_and_gamma_density() {
         keys(row),
         vec!["ce_gamma", "ce_gex", "ce_oi", "net_gex", "pe_gamma", "pe_gex", "pe_oi", "strike"]
     );
-    // Worked outside the kernel under test (TOOLS-16): the 25000 call at
-    // 130 against the spot 25010, 25.2292 days to 30 Oct 15:30 IST, r = 0,
-    // inverts (bisection on the Black-76 price) to an IV of 4.7638% and a
-    // gamma of 0.00127270, 0.001273 at six places; GEX = 0.001273 x 3000 OI
-    // x 75 lot = 286.425.
+    // Worked outside the kernel under test (TOOLS-16): gamma is priced off
+    // the chain's forward (openalgo#2768), the ATM pair's 25000 + 130 - 110
+    // = 25020, not the spot 25010. The 25000 call at 130, 25.2292 days to
+    // 30 Oct 15:30 IST, r = 0, inverts (bisection on the Black-76 price) to
+    // an IV of 4.5645% and a gamma of 0.00132519, 0.001325 at six places;
+    // GEX = 0.001325 x 3000 OI x 75 lot = 298.125. Off the spot it read
+    // 0.001273.
     assert_eq!(row["strike"].as_f64(), Some(25_000.0));
-    assert_eq!(row["ce_gamma"], json!(0.001273), "{}", row);
+    assert_eq!(row["ce_gamma"], json!(0.001325), "{}", row);
     assert!(
-        (row["ce_gex"].as_f64().unwrap() - 286.425).abs() <= 0.005 + 1e-9,
+        (row["ce_gex"].as_f64().unwrap() - 298.125).abs() <= 0.005 + 1e-9,
         "{}",
         row
     );
@@ -787,14 +789,22 @@ async fn gex_smile_and_gamma_density() {
             "atm_strike",
             "chain",
             "expiry_date",
+            "forward_price",
+            "forward_source",
             "skew",
             "spot_price",
             "status",
             "underlying"
         ]
     );
-    assert!(v["chain"][2]["ce_iv"].as_f64().unwrap() > 0.0);
-    assert!(v["atm_iv"].as_f64().unwrap() > 0.0);
+    // Web openalgo#2769: IV is solved off the checked forward, 25020, at
+    // which the ATM call (130) and put (110) read one IV, 4.5645% by
+    // bisection; off the spot 25010 they read 4.76% and 4.38%.
+    assert_eq!(v["forward_price"], json!(25020.0));
+    assert_eq!(v["forward_source"], "atm_pair");
+    assert_eq!(v["spot_price"].as_f64(), Some(25010.0));
+    assert_eq!(v["chain"][2]["ce_iv"], json!(4.56), "{}", v["chain"][2]);
+    assert_eq!(v["chain"][2]["pe_iv"], json!(4.56), "{}", v["chain"][2]);
 
     let (s, v) = h.post("/gammadensity/api/gamma-data", nifty()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
@@ -1193,7 +1203,15 @@ async fn vol_surface_uses_one_quote_batch_per_expiry() {
     assert_eq!(d["surface"].as_array().unwrap().len(), 2);
     assert_eq!(d["surface"][0].as_array().unwrap().len(), 5);
     assert!(d["surface"][0][2].as_f64().unwrap() > 0.0);
-    assert_eq!(keys(&d["expiries"][0]), vec!["date", "dte"]);
+    // Web openalgo#2769: each expiry is solved off its own forward, read
+    // from the quotes already in its batch.
+    assert_eq!(
+        keys(&d["expiries"][0]),
+        vec!["date", "dte", "forward_price", "forward_source"]
+    );
+    assert_eq!(d["expiries"][0]["forward_price"], json!(25020.0));
+    assert_eq!(d["expiries"][0]["forward_source"], "atm_pair");
+    assert_eq!(d["surface"][0][2], json!(4.56));
     assert_eq!(h.calls(|c| matches!(c, MockCall::MultiQuotes(_))), 2);
 }
 

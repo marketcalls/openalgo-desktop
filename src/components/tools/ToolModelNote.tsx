@@ -1,4 +1,5 @@
 import { cn } from '@/lib/utils'
+import type { ForwardSource } from '@/types/option-chain'
 
 /**
  * How a chain tool's numbers are computed, in one line under its charts:
@@ -14,19 +15,33 @@ function scope(strikes: number): string {
   return `the ${strikes} strikes around the ATM strike shown here, not the whole option chain`
 }
 
-export function toolModelText(model: ToolModel, strikes: number): string {
+// Web openalgo#2768 and #2769: GEX and IV Smile price off the expiry's
+// checked forward, as the Option Chain's Greeks do.
+const ON_THE_FORWARD =
+  "the Black-76 model on the expiry's forward, the one its ATM call and put imply, as the " +
+  "Option Chain's Greeks do"
+
+function forwardFallback(source: ForwardSource | null | undefined): string {
+  return source === 'underlying'
+    ? ' The chain gave no forward the underlying price supports, so the underlying price stands in.'
+    : ''
+}
+
+export function toolModelText(
+  model: ToolModel,
+  strikes: number,
+  forwardSource?: ForwardSource | null
+): string {
   switch (model) {
     case 'gex':
       return (
         'GEX per strike is gamma × open interest × lot size, calls minus puts, with open ' +
-        'interest as your broker reports it. Gamma uses the Black-76 model on the spot price; ' +
-        "the Option Chain's Greeks use the synthetic future, so they can differ slightly. " +
-        `Totals cover ${scope(strikes)}.`
+        `interest as your broker reports it. Gamma uses ${ON_THE_FORWARD} (the underlying ` +
+        `price when the chain gives none). Totals cover ${scope(strikes)}.`
       )
     case 'ivsmile':
       return (
-        "Implied volatility uses the Black-76 model on the spot price; the Option Chain's " +
-        'Greeks use the synthetic future, so their IVs can differ slightly. ' +
+        `Implied volatility uses ${ON_THE_FORWARD}.${forwardFallback(forwardSource)} ` +
         `ATM IV and skew come from ${scope(strikes)}.`
       )
     case 'oi':
@@ -42,16 +57,19 @@ export function toolModelText(model: ToolModel, strikes: number): string {
 export function ToolModelNote({
   model,
   strikes,
+  forwardSource,
   className,
 }: {
   model: ToolModel
   strikes: number
+  /** Where the tool's forward came from, when its answer says. */
+  forwardSource?: ForwardSource | null
   className?: string
 }) {
   if (!(strikes > 0)) return null
   return (
     <p className={cn('text-xs text-muted-foreground', className)} data-testid="tool-model-note">
-      {toolModelText(model, strikes)}
+      {toolModelText(model, strikes, forwardSource)}
     </p>
   )
 }

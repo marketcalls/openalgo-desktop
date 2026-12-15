@@ -51,10 +51,20 @@ Under their charts, GEX Dashboard, IV Smile, OI Tracker and Max Pain say how
 their numbers are computed: the model (Black-76), the price it is computed
 against, and the strikes covered, for example "Totals and PCR cover the 41
 strikes around the ATM strike shown here, not the whole option chain. Open
-interest is as your broker reports it." GEX and IV Smile compute on the spot
-price, while the Option Chain's Greeks use the synthetic future, so their
-values can differ slightly. These notes are a desktop addition; the web pages
-do not show them.
+interest is as your broker reports it." GEX, IV Smile, Vol Surface and the
+Option Chain's Greeks all compute on the expiry's forward, the one its ATM call
+and put imply, checked against the strikes around them; IV Smile says when the
+chain gave no forward and the underlying price stood in. These notes are a
+desktop addition; the web pages do not show them.
+
+- IV Smile and Vol Surface solve IV off the expiry's forward, so a future
+  trading over spot does not show up as skew, and each expiry of the surface
+  is priced off its own forward, so a far expiry's carry does not show up as a
+  bend in the surface. When an expiry cannot be priced (on MCX, no future
+  outlives it, or its future returned no price), the surface leaves it out and
+  says which and why.
+- On MCX, every tool prices an option against the future it is written on,
+  the first that expires on or after it, not the near-month future.
 
 Gamma Density says so when no option price in the chain gave an implied
 volatility: its bands and densities then use an assumed IV and are estimates.

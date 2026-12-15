@@ -307,8 +307,12 @@ impl<'a> GreeksInput<'a> {
     }
 }
 
-/// The forward for a contract: the synthetic future when the underlying is
-/// the plain index/stock, else the underlying quote.
+/// The forward for a contract (web `_resolve_forward_price`): the
+/// synthetic future when the underlying is the plain index/stock; when the
+/// ATM pair and the strikes around it give none, the underlying the ATM
+/// strike was found from (spot, or on a no-spot exchange the future the
+/// expiry's options are written on, openalgo#2765). Otherwise, and for a
+/// named underlying, the underlying quote.
 async fn forward_for(
     ctx: &AppState,
     h: &BrokerHandle,
@@ -322,10 +326,13 @@ async fn forward_for(
         .map(str::to_string)
         .unwrap_or_else(|| greeks_underlying_exchange(&c.base, exchange));
     if underlying_symbol.is_none_or(|u| u == c.base) {
-        if let Ok((_, f, _)) =
-            synthetic_future_price(ctx, h, &c.base, &spot_exchange, &c.expiry).await
-        {
-            return Ok(bs::py_round(f, 2));
+        match synthetic_future_price(ctx, h, &c.base, &spot_exchange, &c.expiry).await {
+            Ok(s) => return Ok(bs::py_round(s.price, 2)),
+            Err(r) => {
+                if let Some(ltp) = r.body.get("underlying_ltp").and_then(Value::as_f64) {
+                    return Ok(ltp);
+                }
+            }
         }
     }
     match fetch_quote(ctx, h, &spot_symbol, &spot_exchange).await {

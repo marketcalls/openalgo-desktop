@@ -256,7 +256,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## Notes
 
-- The underlying's price is read from the index or stock (`NSE_INDEX`, `NSE`), or from the near-month future where there is no spot (MCX, CDS, BCD, NCDEX, NCO).
+- The underlying's price is read from the index or stock (`NSE_INDEX`, `NSE`), or, where there is no spot (MCX, CDS, BCD, NCDEX, NCO), from the future the option is written on: the first that expires on or after it.
 - `NSE_INDEX` and `NSE` place on `NFO`; `BSE_INDEX` and `BSE` place on `BFO`.
 - `/expiry` returns dates as `DD-MMM-YY` (`06-OCT-26`); this endpoint takes `DDMMMYY` (`06OCT26`).
 - Chunks of a split are sent one after another, 100 ms apart.

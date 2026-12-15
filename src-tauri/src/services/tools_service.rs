@@ -12,7 +12,10 @@
 
 use super::core::{BrokerHandle, Reply};
 use super::market_data_service;
-use super::options_service::{near_future_symbol, option_exchange, parse_compact_expiry};
+use super::options_service::{
+    no_underlying_future_message, option_exchange, option_future_symbol, parse_compact_expiry,
+    parse_option_symbol,
+};
 use crate::analytics::series::Bar;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::types::Quote;
@@ -152,12 +155,14 @@ pub struct Reference {
 }
 
 /// Web's shared prologue of the IV chart, straddle and surface services:
-/// index or stock spot, the crypto perpetual, or the near-month future on
-/// exchanges with no spot.
+/// index or stock spot, the crypto perpetual, or on exchanges with no spot
+/// the future the options of `expiry` (`DDMMMYY`) are written on
+/// (openalgo#2767).
 pub fn resolve_reference(
     ctx: &AppState,
     underlying: &str,
     exchange: &str,
+    expiry: &str,
 ) -> Result<Reference, Reply> {
     let base = underlying.to_ascii_uppercase();
     let ex = exchange.to_ascii_uppercase();
@@ -173,7 +178,7 @@ pub fn resolve_reference(
         }
         perp
     } else if NO_SPOT.contains(&ex.as_str()) {
-        match near_future_symbol(ctx, &base, &ex) {
+        match option_future_symbol(ctx, &base, &ex, expiry) {
             Some(s) => {
                 quote_exchange = ex.clone();
                 s
@@ -181,7 +186,7 @@ pub fn resolve_reference(
             None => {
                 return Err(Reply::error(
                     404,
-                    format!("No unexpired futures found for {} on {}", base, ex),
+                    no_underlying_future_message(&base, &ex, Some(expiry)),
                 ))
             }
         }
@@ -197,15 +202,17 @@ pub fn resolve_reference(
 }
 
 /// Web `resolve_strategy_builder_reference`: the pair the option chain
-/// supplied wins; crypto uses its perpetual; no-spot exchanges their near
-/// future (`None` when there is none).
+/// supplied wins; crypto uses its perpetual; no-spot exchanges the future
+/// the options of `expiry` are written on, or their near-month future when
+/// no leg names an expiry (`None` when there is none).
 pub fn strategy_reference(
     ctx: &AppState,
     base: &str,
     exchange: &str,
-    underlying_symbol: Option<&str>,
-    underlying_exchange: Option<&str>,
+    reference: (Option<&str>, Option<&str>),
+    expiry: Option<&str>,
 ) -> Option<(String, String)> {
+    let (underlying_symbol, underlying_exchange) = reference;
     let base = base.trim().to_ascii_uppercase();
     let venue = exchange.trim().to_ascii_uppercase();
     if let (Some(s), Some(e)) = (underlying_symbol, underlying_exchange) {
@@ -219,10 +226,35 @@ pub fn strategy_reference(
             .map(|r| (r.symbol, r.exchange));
     }
     if NO_SPOT.contains(&venue.as_str()) {
-        return near_future_symbol(ctx, &base, &venue).map(|s| (s, venue));
+        let future = match expiry {
+            Some(e) => option_future_symbol(ctx, &base, &venue, e),
+            None => super::options_service::near_future_symbol(ctx, &base, &venue),
+        };
+        return future.map(|s| (s, venue));
     }
     let qx = tool_quote_exchange(&base, &venue);
     Some((base, qx))
+}
+
+/// Web `missing_reference_message`: why [`strategy_reference`] found
+/// nothing to quote.
+pub fn missing_reference_message(base: &str, exchange: &str, expiry: Option<&str>) -> String {
+    let venue = exchange.trim().to_ascii_uppercase();
+    let expiry = expiry.filter(|_| NO_SPOT.contains(&venue.as_str()));
+    no_underlying_future_message(base, &venue, expiry)
+}
+
+/// Web `nearest_leg_expiry`: the soonest expiry (`DDMMMYY`) among option
+/// leg symbols, or `None` when no leg names one. A strategy chart draws one
+/// underlying line, so legs on several expiries are drawn against the
+/// future of the leg that expires first.
+pub fn nearest_leg_expiry<'a>(symbols: impl IntoIterator<Item = &'a str>) -> Option<String> {
+    symbols
+        .into_iter()
+        .filter_map(|s| parse_option_symbol(&s.to_ascii_uppercase()).ok())
+        .filter_map(|c| parse_compact_expiry(&c.expiry).map(|d| (d, c.expiry)))
+        .min()
+        .map(|(_, e)| e)
 }
 
 /// `DDMMMYY` -> the master's `DD-MMM-YY`.
@@ -232,7 +264,10 @@ pub fn db_expiry(expiry: &str) -> String {
 
 /// Web `_find_futures_symbol` / `_get_nearest_futures_price` lookup: the
 /// future of `underlying` expiring on `expiry`, else the nearest listed
-/// one; the perpetual on crypto.
+/// one; the perpetual on crypto. On an exchange with no spot it is the
+/// future the options of `expiry` are written on, the contract the option
+/// chain is priced against, and `None` when no future outlives them
+/// (openalgo#2767).
 pub fn nearest_future(
     ctx: &AppState,
     underlying: &str,
@@ -247,6 +282,9 @@ pub fn nearest_future(
             .symbols
             .by_symbol(&ex, &perp)
             .map(|r| (r.symbol, r.exchange));
+    }
+    if NO_SPOT.contains(&ex.as_str()) {
+        return option_future_symbol(ctx, &base, &ex, expiry).map(|s| (s, ex));
     }
     let snap = ctx.symbols.snapshot();
     let futures: Vec<_> = snap

@@ -44,7 +44,7 @@ curl -X POST http://127.0.0.1:5000/api/v1/optionchain \
 
 Recorded with the market closed (bid, ask and volume are 0) and trimmed to two
 of the seven strikes. Without `with_greeks` the five Greek fields are absent
-and `forward_price` is `null`.
+and `forward_price` and `forward_source` are `null`.
 
 ```json
 {
@@ -61,6 +61,7 @@ and `forward_price` is `null`.
   "quotes_included": true,
   "greeks_included": true,
   "forward_price": 22453.35,
+  "forward_source": "atm_pair",
   "chain": [
     {
       "strike": 22250.0,
@@ -181,7 +182,7 @@ Remove the dashes before sending it here.
 |-------|------|-------------|
 | status | string | "success" or "error" |
 | underlying | string | The underlying |
-| underlying_symbol | string | The symbol quoted for the underlying price: the index or stock, the near-month future on MCX, CDS, BCD, NCO and NCDEX, or the perpetual future on CRYPTO |
+| underlying_symbol | string | The symbol quoted for the underlying price: the index or stock, the future this expiry's options are written on (the first that expires on or after them) on MCX, CDS, BCD, NCO and NCDEX, or the perpetual future on CRYPTO |
 | underlying_exchange | string | Where it was quoted |
 | underlying_ltp | number | The underlying's last price |
 | underlying_prev_close | number | The underlying's previous close |
@@ -192,6 +193,7 @@ Remove the dashes before sending it here.
 | quotes_included | boolean | Always `true` |
 | greeks_included | boolean | Whether Greeks were asked for |
 | forward_price | number or null | The forward the Greeks were priced against; `null` without `with_greeks` |
+| forward_source | string or null | Where `forward_price` came from: `atm_pair` (the ATM call and put, which agree with the underlying or with most of the strikes around them), `atm_pair_unconfirmed` (the ATM call and put, away from the underlying with too few priced strikes around them to confirm or outvote them), `strikes_around_atm` (most of the strikes around the ATM pair agree with one another and not with it, or it has no price, and their median is used) or `underlying` (the ATM call or put has no price and the strikes around them give no forward the underlying LTP supports, so the underlying LTP is used). `null` without `with_greeks` |
 | chain | array | One row per strike, lowest first |
 
 ### Chain Array Fields
@@ -239,7 +241,25 @@ and the contract has not expired.
 
 - Black-76, priced against the forward from the ATM call and put
   (`forward = ATM strike + call price - put price`). When either ATM leg has
-  no price, the underlying's LTP is used instead.
+  no price, two or more of the pairs around the ATM strike that agree with
+  one another within 2%, and are most of those priced, give their median
+  instead, provided it sits no more than 2% below the underlying LTP or 2%
+  plus carry above it: an untraded ATM leg marks a thin chain, where the
+  strikes around it may all hold an old price. Failing that the underlying's
+  LTP is used.
+- The ATM pair is checked before it is used, and replaced only on evidence
+  that it is wrong. A forward no more than 2% below the underlying LTP, or 2%
+  plus 10% a year of carry for the time left above it, is used as it is. One
+  further away (a far expiry's carry, an MCX month quoted beside another
+  month's future, or a stale or wrong price) is put to the priced pairs of the
+  two strikes either side: when most of them, the ATM pair counted, agree with
+  one another within 2% and not with it, their median is the forward.
+  Anything short of that, a lone ATM pair or a tie included, leaves the ATM
+  pair as the forward. `forward_source` says which of these happened.
+- What the check does not catch: a wrong ATM price that moves the forward by
+  less than the allowance is used as before, and the check reads last traded
+  prices, so strikes that all last traded before a large move can outvote a
+  fresh ATM pair the underlying does not vouch for.
 - Time to expiry runs to the exchange's cut-off: 15:30 IST for NFO, BFO and
   most exchanges, 12:30 for CDS, 23:30 for MCX. `expiry_ts` is that instant.
 - A leg with no time value (priced at or below its intrinsic value), or whose
@@ -272,7 +292,7 @@ or not a number is treated as missing, not as a measured zero.
 | 400 | `{"status": "error", "message": "Validation error", "errors": {"strike_count": ["Must be greater than or equal to 1 and less than or equal to 100."]}}` | A field is missing or not valid. Field errors are under `errors`. |
 | 403 | `Invalid openalgo apikey` | The key is wrong, or no broker is logged in. |
 | 404 | `No strikes found for NIFTY expiring 01JAN20. Please check expiry date or update master contract.` | No contracts for that expiry: a dashed or wrong date, an expiry that has passed, or an old master contract. |
-| 404 | `No unexpired futures found for CRUDEOIL on MCX. MCX options are priced against the near-month future, which this product does not currently have.` | No near-month future to price against. |
+| 404 | `No CRUDEOIL futures contract on MCX expires on or after 17NOV26, so there is no contract to price a 17NOV26 option against. Check the expiry, or re-download the master contract.` | MCX and CDS options are priced against the future they are written on, the first that expires on or after them; none is listed. |
 | 404 | `No valid option symbols found for the given parameters` | The strikes have no listed contracts. |
 | 400 or 500 | `Failed to fetch LTP for NIFTY: <reason>` | The underlying's quote failed. |
 | 500 | `An error occurred while fetching option chain: <reason>` | The broker refused the quotes or could not be reached. |

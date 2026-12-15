@@ -183,7 +183,7 @@ const NOTES: {
           net_gex: -1,
         })),
       }),
-    text: 'GEX per strike is gamma × open interest × lot size, calls minus puts, with open interest as your broker reports it. Gamma uses the Black-76 model on the spot price',
+    text: "GEX per strike is gamma × open interest × lot size, calls minus puts, with open interest as your broker reports it. Gamma uses the Black-76 model on the expiry's forward",
   },
   {
     name: 'IV Smile',
@@ -199,7 +199,7 @@ const NOTES: {
         expiry_date: '27OCT26',
         chain: STRIKES.map((strike) => ({ strike, ce_iv: 14, pe_iv: 15 })),
       }),
-    text: 'Implied volatility uses the Black-76 model on the spot price',
+    text: "Implied volatility uses the Black-76 model on the expiry's forward",
   },
   {
     name: 'OI Tracker',
@@ -255,5 +255,27 @@ describe.each(NOTES)('$name', ({ load, answer, text }) => {
     const note = await screen.findByTestId('tool-model-note')
     expect(note).toHaveTextContent(text)
     expect(note).toHaveTextContent('3 strikes around the ATM strike shown here')
+  })
+})
+
+describe('IV Smile forward', () => {
+  it('says when the underlying price stood in for the forward', async () => {
+    mocks.ivSmile.getIVSmileData.mockResolvedValue({
+      status: 'success',
+      underlying: 'NIFTY',
+      spot_price: 25000,
+      forward_price: 25000,
+      forward_source: 'underlying',
+      atm_strike: 25000,
+      atm_iv: 14,
+      skew: 1,
+      expiry_date: '27OCT26',
+      chain: STRIKES.map((strike) => ({ strike, ce_iv: 14, pe_iv: 15 })),
+    })
+    await renderPage(() => import('./IVSmile'))
+    const note = await screen.findByTestId('tool-model-note')
+    expect(note).toHaveTextContent(
+      'The chain gave no forward the underlying price supports, so the underlying price stands in.'
+    )
   })
 })

@@ -6,7 +6,8 @@
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::options_service::{available_strikes, expiry_datetime, parse_option_symbol, today_ist};
 use super::tools_service::{
-    history_bars, many_histories, quote, resolve_reference, strategy_reference, Reference,
+    history_bars, many_histories, missing_reference_message, nearest_leg_expiry, quote,
+    resolve_reference, strategy_reference, Reference,
 };
 use crate::analytics::black76::Flag;
 use crate::analytics::series::{
@@ -122,7 +123,7 @@ pub async fn default_symbols(
         Ok(h) => h,
         Err(r) => return r,
     };
-    let r = match resolve_reference(ctx, underlying, exchange) {
+    let r = match resolve_reference(ctx, underlying, exchange, expiry) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -162,7 +163,7 @@ pub async fn iv_chart(
         Err(r) => return r,
     };
     let window = trading_window(today_ist(ctx), days);
-    let r = match resolve_reference(ctx, underlying, exchange) {
+    let r = match resolve_reference(ctx, underlying, exchange, expiry) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -263,7 +264,7 @@ async fn straddle_inputs(
     messages: (&str, &str, &str),
 ) -> Result<StraddleInputs, Reply> {
     let window = trading_window(today_ist(ctx), days);
-    let r = resolve_reference(ctx, underlying, exchange)?;
+    let r = resolve_reference(ctx, underlying, exchange, expiry)?;
     let strikes = strikes_for(ctx, &r, expiry);
     if strikes.is_empty() {
         return Err(Reply::error(
@@ -539,20 +540,20 @@ fn chart_prologue(ctx: &AppState, req: &ChartRequest) -> Result<ChartPrologue, R
     if legs.is_empty() {
         return Err(Reply::error(400, "No active option legs provided"));
     }
+    let leg_expiry = nearest_leg_expiry(legs.iter().map(|l| l.symbol.as_str()));
     let Some(reference) = strategy_reference(
         ctx,
         &base,
         &req.exchange,
-        req.underlying_symbol.as_deref(),
-        req.underlying_exchange.as_deref(),
+        (
+            req.underlying_symbol.as_deref(),
+            req.underlying_exchange.as_deref(),
+        ),
+        leg_expiry.as_deref(),
     ) else {
         return Err(Reply::error(
             404,
-            format!(
-                "No unexpired futures found for {} on {}",
-                base,
-                req.exchange.to_ascii_uppercase()
-            ),
+            missing_reference_message(&base, &req.exchange, leg_expiry.as_deref()),
         ));
     };
     Ok(ChartPrologue {

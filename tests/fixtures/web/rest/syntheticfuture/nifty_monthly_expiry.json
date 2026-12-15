@@ -23,6 +23,7 @@
     "body": {
       "atm_strike": 22400.0,
       "expiry": "27OCT26",
+      "forward_source": "atm_pair",
       "status": "success",
       "synthetic_future_price": 22530.15,
       "underlying": "NIFTY",

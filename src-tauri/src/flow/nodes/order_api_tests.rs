@@ -88,12 +88,22 @@ async fn the_smart_order_endpoint_refuses_bad_constants_before_the_broker() {
 /// The MCX contracts of the commodity cases: a future and a strike ladder.
 fn mcx_rows(with_future: bool) -> Vec<crate::brokers::common::symbols::SymToken> {
     let mut rows = master_rows();
+    // The October future is the near month; 17NOV26 options are written
+    // on the November one. Without it no future outlives them.
+    rows.push(row(
+        "CRUDEOIL19OCT26FUT",
+        "MCX",
+        "FUT",
+        "19-OCT-26",
+        0.0,
+        100,
+    ));
     if with_future {
         rows.push(row(
-            "CRUDEOIL19OCT26FUT",
+            "CRUDEOIL19NOV26FUT",
             "MCX",
             "FUT",
-            "19-OCT-26",
+            "19-NOV-26",
             0.0,
             100,
         ));
@@ -111,26 +121,28 @@ fn mcx_rows(with_future: bool) -> Vec<crate::brokers::common::symbols::SymToken>
     rows
 }
 
-/// X-137, X-139: a bare commodity is priced against its near-month
-/// future; with no live future it is refused, not guessed, and nothing is
-/// quoted.
+/// X-137, X-139: a bare commodity is priced against the future of its own
+/// contract month (openalgo#2767), not the near month; with no future that
+/// outlives the option it is refused, not guessed, and nothing is quoted.
 #[tokio::test]
-async fn a_commodity_is_priced_against_its_near_month_future() {
+async fn a_commodity_is_priced_against_its_own_contract_months_future() {
     let kit = Kit::new();
     kit.app().symbols.load(mcx_rows(true));
     kit.mock
         .set_quote(quote("CRUDEOIL19OCT26FUT", "MCX", 6010.0));
+    kit.mock
+        .set_quote(quote("CRUDEOIL19NOV26FUT", "MCX", 6110.0));
     let body = json!({"underlying": "CRUDEOIL", "exchange": "MCX", "expiry_date": "17NOV26",
         "offset": "ATM", "option_type": "CE"});
     let (status, reply) = post(&kit, "optionsymbol", body.clone()).await;
     assert_eq!(status, 200, "{reply}");
     assert_eq!(
         (&reply["symbol"], &reply["exchange"]),
-        (&json!("CRUDEOIL17NOV266000CE"), &json!("MCX"))
+        (&json!("CRUDEOIL17NOV266100CE"), &json!("MCX"))
     );
     assert_eq!(
         quoted(&kit),
-        [("CRUDEOIL19OCT26FUT".to_string(), "MCX".to_string())]
+        [("CRUDEOIL19NOV26FUT".to_string(), "MCX".to_string())]
     );
     let kit = Kit::new();
     kit.app().symbols.load(mcx_rows(false));

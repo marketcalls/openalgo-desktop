@@ -5,6 +5,7 @@
 //! gap as zero.
 
 use super::*;
+use crate::analytics::parity_forward::{self as parity, CheckedForward, StrikePair};
 use crate::brokers::types::{ChainQuoteRequest, ChainQuotes};
 use crate::error::AppError;
 use std::collections::{HashMap, HashSet};
@@ -91,7 +92,7 @@ fn chain_body(
     rows: Vec<ChainRow>,
     with_quotes: bool,
     with_greeks: bool,
-    forward: Option<f64>,
+    forward: Option<CheckedForward>,
 ) -> Value {
     let chain: Vec<Value> = rows
         .into_iter()
@@ -117,7 +118,8 @@ fn chain_body(
         "atm_strike": float(p.strikes[p.atm]),
         "quotes_included": with_quotes,
         "greeks_included": with_quotes && with_greeks,
-        "forward_price": forward.map(num).unwrap_or(Value::Null),
+        "forward_price": forward.map(forward_json).unwrap_or(Value::Null),
+        "forward_source": forward.map(|f| json!(f.source)).unwrap_or(Value::Null),
         "chain": chain,
     })
 }
@@ -294,36 +296,35 @@ fn chain_rows(
         .collect()
 }
 
-/// Greeks on every leg, priced against the forward read from the ATM
-/// strike's call and put (the underlying's LTP when either has no price);
-/// returns that forward. Without a time to expiry the legs keep no Greeks.
+/// Greeks on every leg, priced against the chain's checked forward (web
+/// `_checked_forward_from_chain`, openalgo#2765): the ATM strike's call and
+/// put unless the strikes around them show the pair is wrong, else the
+/// underlying's LTP; returns that forward and where it came from. Without
+/// a time to expiry the legs keep no Greeks and no carry is allowed.
 fn add_chain_greeks(
     rows: &mut [ChainRow],
     atm_strike: f64,
     underlying_ltp: f64,
     t_years: Option<f64>,
     r: f64,
-) -> f64 {
+) -> CheckedForward {
     let leg_ltp = |l: &Option<Map<String, Value>>| {
         l.as_ref()
             .and_then(|m| m.get("ltp"))
             .and_then(Value::as_f64)
-            .unwrap_or(0.0)
     };
-    let atm_row = rows.iter().find(|(k, _, _)| (*k - atm_strike).abs() < 1e-9);
-    let forward = match atm_row {
-        Some((k, c, p)) if leg_ltp(c) > 0.0 && leg_ltp(p) > 0.0 => {
-            bs::py_round(k + leg_ltp(c) - leg_ltp(p), 4)
-        }
-        _ => underlying_ltp,
-    };
+    let pairs: Vec<StrikePair> = rows
+        .iter()
+        .map(|(k, c, p)| StrikePair::new(*k, leg_ltp(c), leg_ltp(p)))
+        .collect();
+    let forward = parity::chain_forward(&pairs, atm_strike, underlying_ltp, t_years.unwrap_or(0.0));
     if let Some(t) = t_years {
         for (k, c, p) in rows.iter_mut() {
             if let Some(c) = c.as_mut() {
-                add_leg_greeks(c, true, forward, *k, t, r);
+                add_leg_greeks(c, true, forward.price, *k, t, r);
             }
             if let Some(p) = p.as_mut() {
-                add_leg_greeks(p, false, forward, *k, t, r);
+                add_leg_greeks(p, false, forward.price, *k, t, r);
             }
         }
     }

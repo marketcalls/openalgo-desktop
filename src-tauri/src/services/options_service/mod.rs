@@ -14,14 +14,16 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 
 mod chain_answer;
+mod forward;
 mod futures;
 mod greeks;
 mod synthetic;
 pub use chain_answer::{option_chain_answer, option_chain_structure, ChainAnswer};
-use futures::near_future;
-pub use futures::near_future_symbol;
+pub use forward::{chain_body_forward, chain_pairs, forward_json, years_left};
+pub(crate) use futures::option_contract_future;
+pub use futures::{near_future_symbol, no_underlying_future_message, option_future_symbol};
 pub use greeks::*;
-pub use synthetic::{synthetic_future, synthetic_future_price};
+pub use synthetic::{synthetic_future, synthetic_future_price, SyntheticFuture};
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -193,7 +195,8 @@ const NSE_INDICES: &[&str] = &[
 ];
 const BSE_INDICES: &[&str] = &["SENSEX", "BANKEX", "SENSEX50"];
 /// Exchanges with no spot instrument (web `NO_SPOT_EXCHANGES`): an option
-/// on one is priced against the near-month future, and the future, the
+/// on one is priced against the future it is written on (the first that
+/// expires on or after it, openalgo#2767), and the future, the
 /// option and the quote all live on the exchange itself. The one list:
 /// the tools service and Flow's options nodes read it from here.
 pub const NO_SPOT: &[&str] = &["MCX", "CDS", "BCD", "NCDEX", "NCO"];
@@ -401,19 +404,15 @@ fn resolve_underlying(
             base.clone()
         }
     } else if NO_SPOT.contains(&ex_up.as_str()) {
-        match near_future(snap.rows(), &base, &ex_up, today_ist(ctx)) {
+        // MCX and the currency segments list no spot: an option is priced
+        // against the future of its own contract month (openalgo#2767).
+        match option_contract_future(snap.rows(), &base, &ex_up, &expiry, today_ist(ctx)) {
             Some(s) => s,
-            None if embedded_wins => {
-                return Err(Reply::error(404, format!(
-                    "No unexpired futures found for {} on {}. {} options are priced against the near-month future, which this product does not currently have.",
-                    base, ex_up, ex_up
-                )))
-            }
             None => {
-                return Err(Reply::error(404, format!(
-                    "No unexpired futures contract for {} on {}, so the ATM reference price cannot be determined. Check the symbol, or re-download the master contract.",
-                    base, ex_up
-                )))
+                return Err(Reply::error(
+                    404,
+                    no_underlying_future_message(&base, &ex_up, Some(&expiry)),
+                ))
             }
         }
     } else {
@@ -753,6 +752,9 @@ pub async fn option_chain(
         Err(r) => r,
     }
 }
+
+#[cfg(test)]
+mod pricing_tests;
 
 #[cfg(test)]
 mod tests {

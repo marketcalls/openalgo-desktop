@@ -158,7 +158,7 @@ Each file: `{request:{method,path,headers,body}, response:{status_code,headers,b
 | openposition | sbin_mis_short | 200 | S2 negative int quantity for short |
 | optionchain | bad_expiry | 404 | 404 |
 | optionchain | banknifty_monthly_3_strikes | 200 |  |
-| optionchain | nifty_nearest_expiry_3_strikes_with_greeks | 200 | adds implied_volatility/delta/gamma/theta/vega per leg, forward_price (expiry from /expiry is DD-MMM-YY; converted to DDMMMYY) |
+| optionchain | nifty_nearest_expiry_3_strikes_with_greeks | 200 | adds implied_volatility/delta/gamma/theta/vega per leg, forward_price, forward_source (added by hand for openalgo#2765) (expiry from /expiry is DD-MMM-YY; converted to DDMMMYY) |
 | optionchain | nifty_nearest_expiry_5_strikes | 200 | flat response with chain:[{strike, ce:{...}, pe:{...}}], expiry_date echoed as DDMMMYY, expiry_ts/server_ts epoch seconds, labels ATM/ITMn/OTMn (expiry from /expiry is DD-MMM-YY; converted to DDMMMYY) |
 | optiongreeks | nifty_option_default | 200 | flat response; expiry_date here is 'DD-Mon-YYYY' (06-Oct-2026) -- third date format; greeks nested |
 | optiongreeks | nifty_option_with_rate_and_underlying | 200 |  |
@@ -279,7 +279,7 @@ Each file: `{request:{method,path,headers,body}, response:{status_code,headers,b
 | symbol | reliance_nse | 200 | data:{brexchange,brsymbol,exchange,expiry,freeze_qty,id,instrumenttype,lotsize,name,strike,symbol,tick_size,token}; token is 'a::::b' composite string |
 | symbol | unknown_symbol | 404 | 404 |
 | syntheticfuture | nifty_monthly_expiry | 200 |  |
-| syntheticfuture | nifty_nearest_expiry | 200 | flat: {atm_strike, expiry (DDMMMYY), synthetic_future_price, underlying, underlying_ltp} (expiry from /expiry is DD-MMM-YY; converted to DDMMMYY) |
+| syntheticfuture | nifty_nearest_expiry | 200 | flat: {atm_strike, expiry (DDMMMYY), synthetic_future_price, forward_source, underlying, underlying_ltp}; forward_source added by hand for openalgo#2765 (expiry from /expiry is DD-MMM-YY; converted to DDMMMYY) |
 | ticker | invalid_apikey_json | 403 | 403 standard error |
 | ticker | invalid_apikey_txt | 500 | BUG: 500 Internal Server Error (TextResponse tuple return breaks flask-restx) |
 | ticker | missing_from_to | 400 | 400 'Field may not be null.' for start_date/end_date (internal names leak) |

@@ -429,7 +429,11 @@ pub const TOOLS: &[ToolDef] = &[
         expiry_date: Expiry date in format 'DDMMMYY' (e.g., '25NOV25')
 
     Returns:
-        JSON with atm_strike, expiry, status, synthetic_future_price, underlying, underlying_ltp"#,
+        JSON with atm_strike, expiry, status, synthetic_future_price, forward_source,
+        underlying, underlying_ltp. forward_source is atm_pair, atm_pair_unconfirmed (the
+        ATM pair sits away from the underlying and too few strikes around it are priced
+        to confirm it) or strikes_around_atm (the strikes around the ATM pair outvoted it,
+        or stood in for it when it had no traded price)."#,
         params: &[
             Param {
                 name: "underlying",

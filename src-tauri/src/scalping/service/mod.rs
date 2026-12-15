@@ -448,22 +448,17 @@ async fn mcx_cds_chain(
     count: i64,
 ) -> Reply {
     use crate::brokers::common::underlying::{is_derivative_of, type_matches};
-    let snap = ctx.symbols.snapshot();
-    let mut futs: Vec<&SymToken> = snap
-        .rows()
-        .iter()
-        .filter(|r| {
-            r.exchange == exchange && is_derivative_of(r, underlying) && type_matches(r, "FUT")
-        })
-        .collect();
-    futs.sort_by_key(|r| parse_expiry(&r.expiry));
-    let Some(fut) = futs.first() else {
+    use crate::services::options_service::{no_underlying_future_message, option_future_symbol};
+    // MCX and CDS list no spot: the ATM reference is the future this
+    // expiry's options are written on, never an expired or nearer month
+    // (openalgo#2767).
+    let Some(fut_symbol) = option_future_symbol(ctx, underlying, exchange, expiry) else {
         return err(
             400,
-            format!("No futures for {} on {}", underlying, exchange),
+            no_underlying_future_message(underlying, exchange, Some(expiry)),
         );
     };
-    let fut_symbol = fut.symbol.clone();
+    let snap = ctx.symbols.snapshot();
     let ltp = match broker_handle(ctx) {
         Ok(h) => {
             match crate::services::market_data_service::fetch_quote(ctx, &h, &fut_symbol, exchange)
