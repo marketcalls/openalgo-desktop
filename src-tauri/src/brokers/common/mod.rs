@@ -9,6 +9,7 @@ pub mod http;
 pub mod jwt;
 pub mod mapping;
 pub mod master_contract;
+pub mod mcx_contracts;
 pub mod mpp;
 pub mod order_poll;
 pub mod outcome;

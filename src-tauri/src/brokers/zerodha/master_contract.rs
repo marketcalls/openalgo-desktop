@@ -6,7 +6,7 @@
 //! strike,tick_size,lot_size,instrument_type,segment,exchange`), so a column
 //! added or reordered by Kite cannot shift fields again.
 
-use super::mapping::contract_size;
+use crate::brokers::common::mcx_contracts::contract_size;
 use super::{session_expired, ZerodhaBroker};
 use crate::brokers::common::http::DOWNLOAD_TIMEOUT;
 use crate::brokers::common::master_contract::{

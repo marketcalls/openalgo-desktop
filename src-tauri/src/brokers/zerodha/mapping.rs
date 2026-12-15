@@ -6,71 +6,16 @@
 //! 100 units on every broker; Kite counts it as 1 contract).
 
 use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
+use crate::brokers::common::mcx_contracts::{
+    contract_size, quotation_multiplier, size_revised, MCX_CONTRACT_SIZES,
+};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
-use chrono::NaiveDate;
 use serde::Deserialize;
 
-// ---------------------------------------------------------------------------
-// MCX contract sizes (web mapping/mcx_contract_size.py)
-// ---------------------------------------------------------------------------
-
-/// Underlying root -> units in one contract.
-pub const MCX_CONTRACT_SIZES: &[(&str, i64)] = &[
-    ("ALUMINI", 1),
-    ("ALUMINIUM", 5),
-    ("CARDAMOM", 100),
-    ("COPPER", 2500),
-    ("COTTON", 25),
-    ("COTTONOIL", 5),
-    ("CRUDEOIL", 100),
-    ("CRUDEOILM", 10),
-    ("ELECDMBL", 50),
-    ("GOLD", 1),
-    ("GOLDGUINEA", 8),
-    ("GOLDM", 100),
-    ("GOLDPETAL", 1),
-    ("GOLDTEN", 10),
-    ("KAPAS", 4),
-    ("LEAD", 5),
-    ("LEADMINI", 1),
-    ("MCXBULLDEX", 30),
-    ("MCXMETLDEX", 40),
-    ("MENTHAOIL", 360),
-    ("NATGASMINI", 250),
-    ("NATURALGAS", 1250),
-    ("NICKEL", 250),
-    ("SILVER", 30),
-    ("SILVER100", 100),
-    ("SILVERM", 5),
-    ("SILVERMIC", 1),
-    ("STEELREBAR", 5),
-    ("ZINC", 5),
-    ("ZINCMINI", 1),
-];
-
-/// Roots whose size MCX revised: (first expiry on the new size, new size).
-pub const MCX_SIZE_REVISIONS: &[(&str, (i32, u32, u32), i64)] =
-    &[("MCXBULLDEX", (2026, 11, 1), 15)];
-
-/// Root -> quotation multiplier where it differs from the contract size.
-/// Display valuation only (trade value); never sizes an order.
-pub const MCX_QUOTATION_MULTIPLIERS: &[(&str, i64)] = &[
-    ("GOLD", 100),
-    ("GOLDM", 10),
-    ("GOLDGUINEA", 1),
-    ("GOLDTEN", 1),
-    ("SILVER100", 10),
-    ("ZINC", 5000),
-    ("ZINCMINI", 1000),
-    ("LEAD", 5000),
-    ("LEADMINI", 1000),
-    ("ALUMINIUM", 5000),
-    ("ALUMINI", 1000),
-    ("KAPAS", 200),
-    ("COTTONOIL", 500),
-];
+// MCX contract sizes live in `brokers::common::mcx_contracts` (web
+// `utils/mcx_contracts.py`), which Rupeezy and the option tools read too.
 
 fn is_mcx(exchange: &str) -> bool {
     exchange.trim().eq_ignore_ascii_case("MCX")
@@ -87,27 +32,6 @@ pub fn mcx_root(symbol: &str) -> Option<&'static str> {
         .map(|(root, _)| *root)
 }
 
-/// Contract size for an exact underlying `name` and expiry (master contract).
-pub fn contract_size(name: &str, expiry: Option<NaiveDate>) -> Option<i64> {
-    let root = name.trim().to_ascii_uppercase();
-    let mut size = MCX_CONTRACT_SIZES
-        .iter()
-        .find(|(r, _)| *r == root)
-        .map(|(_, s)| *s)?;
-    if let Some(exp) = expiry {
-        for (r, (y, m, d), revised) in MCX_SIZE_REVISIONS {
-            if *r == root {
-                if let Some(from) = NaiveDate::from_ymd_opt(*y, *m, *d) {
-                    if exp >= from {
-                        size = *revised;
-                    }
-                }
-            }
-        }
-    }
-    Some(size)
-}
-
 /// Units per Kite contract. `master_lot` is the master-contract lot size for
 /// this exact contract (authoritative). `None` only when the size cannot be
 /// established (a revised root with no master row).
@@ -119,7 +43,7 @@ pub fn units_per_contract(symbol: &str, exchange: &str, master_lot: Option<i64>)
         return Some(l);
     }
     match mcx_root(symbol) {
-        Some(root) if MCX_SIZE_REVISIONS.iter().any(|(r, _, _)| *r == root) => None,
+        Some(root) if size_revised(root) => None,
         Some(root) => contract_size(root, None),
         None => Some(1),
     }
@@ -170,10 +94,7 @@ pub fn price_multiplier(symbol: &str, exchange: &str, master_lot: Option<i64>) -
         return 1;
     }
     match mcx_root(symbol) {
-        Some(root) => MCX_QUOTATION_MULTIPLIERS
-            .iter()
-            .find(|(r, _)| *r == root)
-            .map(|(_, m)| *m)
+        Some(root) => quotation_multiplier(root)
             .unwrap_or_else(|| units_per_contract(symbol, exchange, master_lot).unwrap_or(1)),
         None => 1,
     }
@@ -602,16 +523,6 @@ mod tests {
         assert_eq!(mcx_root("CRUDEOILM26SEPFUT"), Some("CRUDEOILM"));
         assert_eq!(mcx_root("CRUDEOIL19OCT26FUT"), Some("CRUDEOIL"));
         assert_eq!(mcx_root("UNKNOWN"), None);
-    }
-
-    #[test]
-    fn contract_sizes_with_revisions() {
-        let oct = NaiveDate::from_ymd_opt(2026, 10, 27);
-        let nov = NaiveDate::from_ymd_opt(2026, 11, 24);
-        assert_eq!(contract_size("CRUDEOIL", None), Some(100));
-        assert_eq!(contract_size("MCXBULLDEX", oct), Some(30));
-        assert_eq!(contract_size("MCXBULLDEX", nov), Some(15));
-        assert_eq!(contract_size("PEPPER", None), None);
     }
 
     #[test]

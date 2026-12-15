@@ -13,7 +13,7 @@ use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
-use crate::brokers::zerodha::mapping::MCX_QUOTATION_MULTIPLIERS;
+use crate::brokers::common::mcx_contracts::quotation_multiplier;
 use serde::Deserialize;
 
 fn clamp_i32(v: i64) -> i32 {
@@ -244,12 +244,7 @@ pub(crate) fn trade_value(
         return units as f64 * price;
     }
     let multiplier = underlying
-        .and_then(|u| {
-            MCX_QUOTATION_MULTIPLIERS
-                .iter()
-                .find(|(root, _)| root.eq_ignore_ascii_case(u.trim()))
-        })
-        .map(|(_, m)| *m)
+        .and_then(quotation_multiplier)
         .unwrap_or(lot_size);
     units as f64 / lot_size as f64 * price * multiplier as f64
 }
