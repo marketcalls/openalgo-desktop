@@ -81,6 +81,9 @@ pub struct AppState {
     pub sessions: WebSessionStore,
     pub limiter: RateLimiter,
     pub api_keys: ApiKeyCache,
+    /// Market calendar windows the option tools read the MCX and NCO expiry
+    /// cut-off from (`market_calendar_service::session_window`).
+    pub session_windows: crate::services::market_calendar_service::SessionWindowCache,
     pub broker_session: RwLock<Option<BrokerSession>>,
     /// The account the connected session trades through, worked out once
     /// for it (`services::session_account`, NEW-TR-01).
@@ -446,6 +449,7 @@ impl AppState {
             sessions: WebSessionStore::new(),
             limiter: RateLimiter::new(),
             api_keys: ApiKeyCache::new(),
+            session_windows: crate::services::market_calendar_service::session_window_cache(),
             broker_session: RwLock::new(None),
             session_account: Default::default(),
             revoke_pending: Mutex::new(None),

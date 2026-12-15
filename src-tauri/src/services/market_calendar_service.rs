@@ -2,7 +2,8 @@
 //! the admin holiday / timing routes): response shapes for
 //! `/api/v1/market/{holidays,timings}` and the admin pages.
 
-use crate::db::sqlite::market_calendar::{self as cal, Holiday, OpenWindow};
+use crate::cache::TtlCache;
+use crate::db::sqlite::market_calendar::{self as cal, Holiday, OpenWindow, SessionWindow};
 use crate::error::Result;
 use crate::sandbox::TradingDayFn;
 use crate::state::AppState;
@@ -10,6 +11,72 @@ use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Value};
 use std::sync::{Arc, Weak};
+use std::time::{Duration, Instant};
+
+/// One exchange's session window by (date, exchange), for a minute (web
+/// `_session_windows`, openalgo#2774): the option tools read the MCX and NCO
+/// expiry cut-off from it once a leg. An admin edit clears it at once.
+pub type SessionWindowCache = TtlCache<(NaiveDate, String), SessionWindow>;
+
+pub fn session_window_cache() -> SessionWindowCache {
+    TtlCache::new(1000, Duration::from_secs(60))
+}
+
+/// The calendar's window for `exchange` on `date` (web
+/// `get_effective_session_window`), `None` when it is shut or the calendar
+/// cannot be read. A window read is kept a minute, filled through the
+/// generation read before the query so an edit in between is never undone.
+/// A shut day and a failed read are not kept: the calendar answers both
+/// alike, and only a failure must never be kept (the web keeps a shut day).
+pub fn session_window(ctx: &AppState, date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
+    let key = (date, exchange.to_ascii_uppercase());
+    let now = Instant::now();
+    let (hit, generation) = ctx.session_windows.get_with_generation(&key, now);
+    if hit.is_some() {
+        return hit;
+    }
+    let conn = match ctx.sqlite.conn() {
+        Ok(conn) => conn,
+        Err(e) => {
+            tracing::debug!("Market calendar read for {} {} failed: {}", key.1, date, e);
+            return None;
+        }
+    };
+    let window = cal::effective_session_window(&conn, date, &key.1)?;
+    drop(conn);
+    ctx.session_windows.fill(key, window, generation, now);
+    Some(window)
+}
+
+/// When `exchange`'s session ends on `date` (web `session_close`): the
+/// calendar's window, else, on a day it holds no session for, the
+/// exchange's regular close. `None` for an exchange the calendar does not
+/// know (NCDEX).
+pub fn session_close(ctx: &AppState, date: NaiveDate, exchange: &str) -> Option<DateTime<Utc>> {
+    let end_ms = match session_window(ctx, date, exchange) {
+        Some(w) => w.end_ms,
+        None => cal::ist_midnight_ms(date) + regular_close_offset(ctx, exchange)?,
+    };
+    DateTime::from_timestamp_millis(end_ms)
+}
+
+/// The exchange's configured close, ms after IST midnight, else its default.
+fn regular_close_offset(ctx: &AppState, exchange: &str) -> Option<i64> {
+    let ex = exchange.to_ascii_uppercase();
+    let stored = ctx
+        .sqlite
+        .conn()
+        .ok()
+        .and_then(|conn| cal::all_timings(&conn).ok())
+        .and_then(|all| all.into_iter().find(|t| t.exchange == ex))
+        .map(|t| t.end_offset);
+    stored.or_else(|| {
+        cal::DEFAULT_TIMINGS
+            .iter()
+            .find(|(e, _, _)| *e == ex)
+            .map(|(_, _, end)| *end)
+    })
+}
 
 /// Today's date in IST from the app clock.
 pub fn today_ist(now: DateTime<Utc>) -> NaiveDate {
@@ -160,20 +227,28 @@ pub fn holiday_count(ctx: &AppState) -> Result<i64> {
 /// List a holiday. `None`: one is already listed on that date.
 pub fn add_holiday(ctx: &AppState, new: &cal::NewHoliday) -> Result<Option<i64>> {
     let conn = ctx.sqlite.conn()?;
-    cal::add_holiday(&conn, new)
+    let added = cal::add_holiday(&conn, new);
+    ctx.session_windows.clear();
+    added
 }
 
 /// Remove the holiday `id`, answering its description. `None`: no such
 /// holiday.
 pub fn delete_holiday(ctx: &AppState, id: i64) -> Result<Option<String>> {
     let conn = ctx.sqlite.conn()?;
-    cal::delete_holiday(&conn, id)
+    let deleted = cal::delete_holiday(&conn, id);
+    ctx.session_windows.clear();
+    deleted
 }
 
 /// Set an exchange's regular trading hours (`HH:MM`, IST).
 pub fn update_timing(ctx: &AppState, exchange: &str, start: &str, end: &str) -> Result<()> {
     let conn = ctx.sqlite.conn()?;
-    cal::update_timing(&conn, exchange, start, end)
+    let updated = cal::update_timing(&conn, exchange, start, end);
+    // After the commit, never before: a reader in between would load the old
+    // row with the new generation.
+    ctx.session_windows.clear();
+    updated
 }
 
 /// `GET /admin/api/timings` body.
@@ -205,6 +280,9 @@ pub fn admin_timings(ctx: &AppState) -> Result<Value> {
         "exchanges": cal::SUPPORTED_EXCHANGES,
     }))
 }
+
+#[cfg(test)]
+mod session_tests;
 
 #[cfg(test)]
 mod tests {
