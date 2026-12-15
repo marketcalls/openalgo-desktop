@@ -25,8 +25,8 @@
 //! is a bounded broadcast whose slow receivers see `Lagged` and skip ahead.
 
 use crate::brokers::common::streaming::{
-    BrokerFeed, ConnectGate, FeedHeld, FeedLetGo, FeedRefusal, FeedSubscription, MarketEvent,
-    Presubscribe, StopKind,
+    BrokerFeed, ConnectGate, FeedHeld, FeedLetGo, FeedRefusal, FeedRoom, FeedSubscription,
+    MarketEvent, Presubscribe, StopKind,
 };
 use crate::error::{AppError, Result};
 use parking_lot::Mutex;
@@ -45,6 +45,7 @@ mod pool;
 mod presubscribe;
 mod registry;
 mod release;
+mod room;
 mod stats;
 mod supervisor;
 pub use losses::{Reader, SinceConnect};
@@ -218,6 +219,8 @@ pub struct WebSocketManager {
     /// The broker's own words for a subscribe past the room, where its web
     /// adapter refuses before the pool does (`set_room_refusal`).
     room_refusal: Mutex<Option<&'static str>>,
+    /// The broker's plan, asked before the pool's room (`room`).
+    room: Mutex<Option<FeedRoom>>,
     /// Asked before each connection's every connect (`set_connect_gate`);
     /// shared with the socket tasks.
     gate: Arc<Mutex<Option<ConnectGate>>>,
@@ -257,6 +260,7 @@ impl WebSocketManager {
             let_go: Mutex::new(None),
             held: Mutex::new(None),
             room_refusal: Mutex::new(None),
+            room: Mutex::new(None),
             gate: Arc::default(),
         }
     }
@@ -401,6 +405,8 @@ impl WebSocketManager {
         let extra: Vec<usize> = {
             let mut reg = self.registry.lock();
             reg.set_limits(limits);
+            reg.lingers = feed.releases_linger();
+            reg.forget_lingering();
             (1..reg.per_conn.len())
                 .filter(|c| reg.per_conn[*c] > 0)
                 .collect()
@@ -450,6 +456,7 @@ impl WebSocketManager {
             let mut reg = self.registry.lock();
             let gone = reg.effective_all();
             reg.clear();
+            reg.forget_lingering();
             gone
         };
         self.tell_let_go(&gone);
@@ -459,6 +466,7 @@ impl WebSocketManager {
         *self.let_go.lock() = None;
         *self.held.lock() = None;
         *self.room_refusal.lock() = None;
+        *self.room.lock() = None;
         *self.gate.lock() = None;
         self.status.send_replace(FeedStatus::Disconnected);
         Ok(())
@@ -517,8 +525,12 @@ impl WebSocketManager {
             .collect::<std::result::Result<Vec<_>, String>>()
             .map_err(AppError::Validation)?;
         let usable = self.usable();
+        let rule = self.room_rule();
         let (placed, deltas) = {
             let mut reg = self.registry.lock();
+            if let Some(why) = room::refused_by_plan_all(rule.as_ref(), &reg, &subs) {
+                return Err(AppError::Validation(why));
+            }
             let open = |c: usize| usable.get(c).copied().unwrap_or(true);
             let free: usize = (0..reg.limits.connections)
                 .filter(|c| open(*c))
@@ -566,6 +578,8 @@ impl WebSocketManager {
     pub async fn admit(&self, subs: Vec<FeedSubscription>) -> Vec<std::result::Result<(), String>> {
         let prepared = self.presubscribed(subs).await;
         let usable = self.usable();
+        let rule = self.room_rule();
+        let mut by_plan = room::Refusals::default();
         let (mut answers, placed, deltas) = {
             let mut reg = self.registry.lock();
             let open = |c: usize| usable.get(c).copied().unwrap_or(true);
@@ -581,6 +595,12 @@ impl WebSocketManager {
                         continue;
                     }
                 };
+                if let Some(why) = room::refused_by_plan(rule.as_ref(), &reg, &s) {
+                    by_plan.note(&s, &why);
+                    answers.push(Err(why));
+                    placed.push(None);
+                    continue;
+                }
                 match reg.place(&s, &open) {
                     Some(conn) => {
                         placed.push(Some(s.clone()));
@@ -593,8 +613,10 @@ impl WebSocketManager {
                     }
                 }
             }
+            by_plan.held = reg.occupancy().held;
             (answers, placed, (deltas, reg.changes))
         };
+        by_plan.log();
         self.tell_held(placed.iter().flatten());
         // Taken once the broker took it (review R107-03).
         let not_taken = self.apply_admitted(deltas).await;

@@ -10,9 +10,15 @@
 //! Instruments are placed on the broker's connections as the web's
 //! `ConnectionPool` does (audit C07): on the first connection with room,
 //! a new one once every open one is full, up to the broker's limit.
+//!
+//! For a broker that keeps counting what it was told to let go of until
+//! the connection closes (`BrokerFeed::releases_linger`, Fyers HSM), an
+//! instrument let go of stays counted on its connection (`lingering`)
+//! until that connection's socket is replaced, as the web's Fyers plan
+//! budget counts its wire (openalgo#2735).
 
 use super::PoolLimits;
-use crate::brokers::common::streaming::{FeedMode, FeedSubscription};
+use crate::brokers::common::streaming::{FeedMode, FeedSubscription, Occupancy};
 use std::collections::{BTreeMap, HashMap};
 
 /// Change to apply on the live socket.
@@ -81,6 +87,11 @@ pub(super) struct Registry {
     /// Counts every change, so a session knows which changes the whole set
     /// it was sent already carries (`Apply::seq`).
     pub(super) changes: u64,
+    /// The broker counts what it was let go of until the socket closes.
+    pub(super) lingers: bool,
+    /// Instruments let go of that the broker still counts, by the
+    /// connection whose socket still carries them (`lingers` only).
+    lingering: HashMap<(String, String), usize>,
 }
 
 impl Default for Registry {
@@ -96,6 +107,8 @@ impl Registry {
             per_conn: vec![0; limits.connections.max(1)],
             limits,
             changes: 0,
+            lingers: false,
+            lingering: HashMap::new(),
         }
     }
 
@@ -108,10 +121,51 @@ impl Registry {
         self.limits = limits;
     }
 
+    /// Let go of every instrument; a broker whose releases linger still
+    /// counts them until their sockets close.
     pub(super) fn clear(&mut self) {
         self.changes += 1;
-        self.entries.clear();
+        for (key, e) in self.entries.drain() {
+            if self.lingers {
+                self.lingering.insert(key, e.conn);
+            }
+        }
         self.per_conn.iter_mut().for_each(|n| *n = 0);
+    }
+
+    /// What the broker counts now: instruments held, and those let go of
+    /// that it still counts.
+    pub(super) fn occupancy(&self) -> Occupancy {
+        Occupancy {
+            held: self.entries.len(),
+            lingering: self.lingering.len(),
+        }
+    }
+
+    /// Whether the broker carries no subscription for `key`: neither held
+    /// nor let go of and still counted (which comes back free, as the web's
+    /// budget takes an instrument on its wire again).
+    pub(super) fn is_new(&self, key: &(String, String)) -> bool {
+        !self.entries.contains_key(key) && !self.lingering.contains_key(key)
+    }
+
+    /// Connection `conn`'s socket closed, or a new one is sent exactly
+    /// what is held: the broker counts nothing it let go of there.
+    pub(super) fn socket_replaced(&mut self, conn: usize) {
+        self.lingering.retain(|_, c| *c != conn);
+    }
+
+    /// Every socket stopped (a disconnect, a new feed).
+    pub(super) fn forget_lingering(&mut self) {
+        self.lingering.clear();
+    }
+
+    /// Whether connection `conn` carries nothing held and the broker still
+    /// counts something let go of there: closing it frees the plan, as the
+    /// web's Fyers adapter disconnects after its last unsubscribe.
+    pub(super) fn only_lingering_on(&self, conn: usize) -> bool {
+        self.lingering.values().any(|c| *c == conn)
+            && !self.entries.values().any(|e| e.conn == conn)
     }
 
     pub(super) fn effective_all(&self) -> Vec<FeedSubscription> {
@@ -157,6 +211,7 @@ impl Registry {
         self.changes += 1;
         let key = s.instrument_key();
         if !self.entries.contains_key(&key) {
+            self.lingering.remove(&key);
             if self.per_conn.len() <= conn {
                 self.per_conn.resize(conn + 1, 0);
             }
@@ -198,6 +253,9 @@ impl Registry {
             self.entries.remove(&key);
             if let Some(n) = self.per_conn.get_mut(conn) {
                 *n = n.saturating_sub(1);
+            }
+            if self.lingers {
+                self.lingering.insert(key, conn);
             }
         }
         change(before, after).map(|d| (conn, d))

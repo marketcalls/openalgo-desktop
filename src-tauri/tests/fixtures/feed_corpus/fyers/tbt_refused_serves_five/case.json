@@ -25,7 +25,8 @@
       "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter.subscribe"
     ],
     "notes": [
-      "fyers_websocket_adapter.py:373-381: TBT unavailable, falling back to 5-level depth."
+      "fyers_websocket_adapter.py:373-381: TBT unavailable, falling back to 5-level depth.",
+      "745b24dd08 (openalgo#2735): the fallback answers actual_depth 5, which the proxy acknowledges."
     ]
   },
   "deviations": [
@@ -43,6 +44,19 @@
             "exchange": "NSE",
             "mode": 3
           }
+        ]
+      ]
+    },
+    {
+      "key": "reply.subscriptions.depth",
+      "kind": "desktop-decision",
+      "reason": "The 50-level book is served the HSM feed's five levels, and the acknowledgment names 5, as the web's adapter answers actual_depth 5 since openalgo#2735 (745b24dd08) and its proxy acknowledges that depth. The corpus oracle is pinned to a web before it, whose adapter answered no actual_depth, so its proxy echoed the 50 asked for.",
+      "ref": "fyers_websocket_adapter.py subscribe (actual_depth, 745b24dd08)",
+      "approval": "deep-book-fallback",
+      "allows": [
+        [
+          50,
+          5
         ]
       ]
     }

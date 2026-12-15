@@ -250,6 +250,7 @@ async fn run_on(
         SessionEnd::DroppedFor(..) => "dropped_for",
         SessionEnd::Halted(..) => "halted",
         SessionEnd::WriteFailed => "write_failed",
+        SessionEnd::Released => "released",
     });
     let sent = sent.lock().clone();
     Run {

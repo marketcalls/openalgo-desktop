@@ -8,7 +8,7 @@ use super::device::AuthKind;
 use super::{Shared, AUTH_TIMEOUT_CODE};
 use crate::device_auth::socket::{DeviceSocket, OTHER_WAY};
 use crate::feed::auth::{AuthOutcome, FEED_LOCKED};
-use crate::feed::dialect::subscribe_depth;
+use crate::feed::dialect::{main_levels_ack, subscribe_depth};
 use crate::feed::outbox::Outbox;
 use crate::feed::protocol::{self as p, code, py_str, py_truthy, py_type_name, request_id};
 use crate::feed::registry::{Admission, Answer, ClientId, Release};
@@ -366,11 +366,17 @@ impl Session {
         }
         let supported = source.supported_depths(&key.exchange);
         match subscribe_depth(broker, mode, requested_depth, &supported) {
-            Some((streamed, named)) => self
-                .shared
-                .registry
-                .subscribe(self.id, key, mode, streamed)
-                .map(|admission| (streamed, named, admission)),
+            Some((streamed, named)) => {
+                // A deeper book served at the main feed's levels is named as
+                // the broker's web adapter names it (Fyers: 5).
+                let named = main_levels_ack(broker)
+                    .filter(|_| mode == Mode::Depth && source.serves_main_levels(key, streamed))
+                    .map_or(named, Some);
+                self.shared
+                    .registry
+                    .subscribe(self.id, key, mode, streamed)
+                    .map(|admission| (streamed, named, admission))
+            }
             None => Err(format!(
                 "Depth level {} is not supported by this broker",
                 requested_depth

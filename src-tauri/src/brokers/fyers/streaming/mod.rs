@@ -50,6 +50,7 @@
 
 mod frames;
 mod order_feed;
+pub(crate) mod plan_limits;
 mod tbt;
 
 pub use frames::{chunk_topics, MAX_FRAME_BYTES, MAX_TOPICS_PER_FRAME};
@@ -808,6 +809,12 @@ fn depth_event(
 impl BrokerFeed for HsmFeed {
     fn broker(&self) -> &'static str {
         "fyers"
+    }
+
+    /// HSM has no unsubscribe: a released topic streams, and Fyers counts
+    /// it against the plan, until this socket closes (`plan_limits`).
+    fn releases_linger(&self) -> bool {
+        true
     }
 
     fn ws_request(&self) -> Result<WsRequest> {

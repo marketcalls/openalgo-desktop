@@ -1,0 +1,41 @@
+{
+  "broker": "fyers",
+  "summary": "Fyers Standard streams one symbol of 50-level depth (openalgo#2735): RELIANCE's 50-level book goes on the TBT socket, and SBIN's, asked for next, is served the HSM depth feed's five levels and acknowledged as depth 5.",
+  "scenarios": [
+    "depth-update",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "10100000002885",
+      "brsymbol": "NSE:RELIANCE-EQ",
+      "brexchange": "NSE",
+      "name": "RELIANCE INDUSTRIES LTD"
+    },
+    {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "token": "10100000003045",
+      "brsymbol": "NSE:SBIN-EQ",
+      "brexchange": "NSE",
+      "name": "STATE BANK OF INDIA"
+    }
+  ],
+  "upstream_ignore": [
+    "ping"
+  ],
+  "provenance": {
+    "web_sha": "745b24dd08b2ceaa65fb04e052c68f2ef7f28236",
+    "method": "by-hand",
+    "sources": [
+      "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter._tbt_cap_reached",
+      "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter.subscribe",
+      "broker/fyers/fyers_ws_limits.toml"
+    ],
+    "notes": [
+      "The corpus oracle is pinned to a web before openalgo#2735, which has no TBT cap, so this case is worked by hand: _tbt_cap_reached refuses the second 50-level symbol on Standard (tbt symbols_per_connection 1), subscribe falls back to the HSM 5-level depth and answers actual_depth 5, which the proxy acknowledges."
+    ]
+  }
+}

@@ -384,10 +384,10 @@ impl World {
             // `broker_runtime::start_deep_feed`'s wiring, from the feed on.
             (Some((levels, _)), Some((b, _))) if case.deep_feed_not_made => {
                 let feed = Err(AppError::Unsupported("depth_feed"));
-                broker_runtime::connect_deep_feed(&deep, &bridge, b.id(), levels, feed).await;
+                broker_runtime::connect_deep_feed(&deep, &bridge, b, levels, feed).await;
             }
             (Some((levels, feed)), Some((b, _))) if depth_used => {
-                broker_runtime::connect_deep_feed(&deep, &bridge, b.id(), levels, Ok(feed)).await;
+                broker_runtime::connect_deep_feed(&deep, &bridge, b, levels, Ok(feed)).await;
                 connected.push(Socket::Depth);
             }
             (Some((levels, feed)), None) if depth_used => {

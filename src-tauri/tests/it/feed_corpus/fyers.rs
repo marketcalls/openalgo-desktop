@@ -38,5 +38,6 @@ corpus_cases!(
         hsm_reconnect,
         book_clear,
         tbt_refused_serves_five,
+        tbt_plan_cap_serves_five,
     ]
 );

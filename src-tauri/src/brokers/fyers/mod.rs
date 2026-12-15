@@ -28,7 +28,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::DailyCount;
-use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
+use crate::brokers::common::streaming::{BrokerFeed, FeedRoom, OrderFeed};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
@@ -594,6 +594,14 @@ impl Broker for FyersBroker {
         } else {
             vec![5]
         }
+    }
+
+    fn feed_room(&self) -> Option<FeedRoom> {
+        Some(streaming::plan_limits::market_room(self.limiter.clone()))
+    }
+
+    fn depth_feed_room(&self) -> Option<FeedRoom> {
+        Some(streaming::plan_limits::tbt_room(self.limiter.clone()))
     }
 }
 
