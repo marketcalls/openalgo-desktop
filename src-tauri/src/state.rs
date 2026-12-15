@@ -325,6 +325,9 @@ impl Parts<'_> {
                 trading_day: crate::services::market_calendar_service::sandbox_trading_day(
                     me.clone(),
                 ),
+                session_window: crate::services::market_calendar_service::sandbox_session_window(
+                    me.clone(),
+                ),
                 ..crate::sandbox::SandboxOptions::default()
             },
         )

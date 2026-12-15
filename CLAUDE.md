@@ -1263,6 +1263,15 @@ and add each new one here.
   quantity above a 32-bit integer is refused on every exchange, CRYPTO
   included, from `/api/v1` and from the GTT page's modify alike
   (`gtt_service::gtt_quantity`, PROD-TR-05).
+- **An expiring index contract stops at 15:30 whatever the master or the
+  calendar can tell** (openalgo#2727, `sandbox::expiry`). Expiry-day
+  settlement on NFO and BFO ends with the contract's own session
+  (`services::contract_session`). A contract the master does not hold is
+  judged by the underlying its canonical symbol names, and a market
+  calendar that cannot be read stands in the default hours
+  (`market_calendar_service::sandbox_session_window`). The web gives the
+  first the exchange's close (15:45) and reads the second as a shut
+  exchange, so the contract settles the next day.
 
 ### Symbol master and the option tools
 

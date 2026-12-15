@@ -864,7 +864,7 @@ pub fn effective_session_window(
 
 /// [`effective_session_window`] with a failed calendar read returned as the
 /// error, for a caller that must not read it as a shut exchange.
-pub fn read_session_window(
+pub(crate) fn read_session_window(
     conn: &Connection,
     date: NaiveDate,
     exchange: &str,
@@ -883,6 +883,18 @@ pub fn read_session_window(
         CalendarDay::Closed => None,
         CalendarDay::Usual => usual_window(&offs, date, &ex),
     })
+}
+
+/// The default hours of `exchange` on `date` ([`DEFAULT_TIMINGS`]), shut at
+/// a weekend except CRYPTO: what stands in for a calendar that cannot be read.
+pub(crate) fn default_session_window(date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
+    let ex = exchange.to_uppercase();
+    if !CRYPTO_EXCHANGES.contains(&ex.as_str())
+        && matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+    {
+        return None;
+    }
+    usual_window(&[], date, &ex)
 }
 
 /// The configured (else default) hours of `ex` placed on `date`.
@@ -1420,5 +1432,24 @@ mod tests {
         for ex in ["NFO", "BFO"] {
             assert_eq!(stored_close(&c, ex), closed_at("15:45"), "{ex}");
         }
+    }
+
+    /// The default hours a calendar that cannot be read stands in for: the
+    /// seeded table's, shut at a weekend except CRYPTO.
+    #[test]
+    fn default_windows_are_the_seeded_hours_on_weekdays() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        for ex in SUPPORTED_EXCHANGES {
+            for d in [1, 3, 4] {
+                assert_eq!(
+                    default_session_window(day(10, d), ex),
+                    effective_session_window(&c, day(10, d), ex),
+                    "{ex} 2026-10-0{d}"
+                );
+            }
+        }
+        assert_eq!(default_session_window(day(10, 1), "XYZ"), None);
+        assert_eq!(default_session_window(day(10, 1), ""), None);
     }
 }

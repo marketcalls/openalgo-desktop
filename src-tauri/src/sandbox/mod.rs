@@ -109,7 +109,7 @@ pub mod session;
 pub mod squareoff;
 pub mod types;
 
-pub use self::core::{EngineCmd, SandboxOptions, TradingDayFn};
+pub use self::core::{EngineCmd, SandboxOptions, SessionWindowFn, TradingDayFn};
 pub use catch_up::CatchUpReport;
 pub use clock::Clock;
 pub use db::SandboxDb;

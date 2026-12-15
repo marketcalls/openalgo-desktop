@@ -4,7 +4,7 @@
 
 use crate::db::sqlite::market_calendar::{self as cal, Holiday, OpenWindow};
 use crate::error::Result;
-use crate::sandbox::TradingDayFn;
+use crate::sandbox::{SessionWindowFn, TradingDayFn};
 use crate::state::AppState;
 use chrono::{DateTime, Datelike, NaiveDate, TimeZone, Utc, Weekday};
 use chrono_tz::Asia::Kolkata;
@@ -74,6 +74,36 @@ pub fn sandbox_trading_day(app: Weak<AppState>) -> TradingDayFn {
                     e
                 );
                 weekday
+            }
+        }
+    })
+}
+
+/// The sandbox's market calendar for expiry-day settlement (web
+/// `get_effective_session_window`, which its `contract_session_window`
+/// reads): one exchange's window on a date, with the trader's hours,
+/// holidays and special sessions. A calendar that cannot be read stands in
+/// the default hours, so an expiring contract still settles on its expiry
+/// day. Holds the app weakly: the sandbox lives inside it.
+pub fn sandbox_session_window(app: Weak<AppState>) -> SessionWindowFn {
+    Arc::new(move |date: NaiveDate, exchange: &str| {
+        let Some(ctx) = app.upgrade() else {
+            return cal::default_session_window(date, exchange);
+        };
+        let window = ctx
+            .sqlite
+            .conn()
+            .and_then(|conn| cal::read_session_window(&conn, date, exchange));
+        match window {
+            Ok(w) => w,
+            Err(e) => {
+                tracing::error!(
+                    "Could not read the market calendar for sandbox expiry settlement on {} {}: {}; using the default hours",
+                    exchange,
+                    date,
+                    e
+                );
+                cal::default_session_window(date, exchange)
             }
         }
     })
@@ -224,5 +254,77 @@ mod tests {
         assert!(!supported_date(
             NaiveDate::from_ymd_opt(2019, 12, 31).unwrap()
         ));
+    }
+
+    /// The app hands the sandbox the trader's market calendar: with the NFO
+    /// close set to 15:35 on Admin > Market Timings, an expiring stock option
+    /// settles at 15:35, not at the default 15:45.
+    #[tokio::test]
+    async fn the_sandbox_settles_at_the_close_the_trader_set() {
+        use crate::sandbox::clock::{ist_to_utc, TS_SECONDS};
+        let at =
+            |ist: &str| ist_to_utc(chrono::NaiveDateTime::parse_from_str(ist, TS_SECONDS).unwrap());
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            at("2026-10-27 10:00:00"),
+        );
+        let ctx = &t.ctx;
+        let conn = ctx.sqlite.conn().unwrap();
+        cal::update_timing(&conn, "NFO", "09:15", "15:35").unwrap();
+        drop(conn);
+        let user = ctx.sandbox.user_id().to_string();
+        ctx.sandbox
+            .db()
+            .with_conn(|c| {
+                c.execute(
+                    "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                        average_price, ltp, pnl, pnl_percent, accumulated_realized_pnl,
+                        today_realized_pnl, margin_blocked, created_at, updated_at)
+                     VALUES (?1, 'RELIANCE27OCT261400CE', 'NFO', 'NRML', 500, '15', '15', '0',
+                        '0', '0', '0', '0', '2026-10-27 10:00:00', '2026-10-27 10:00:00')",
+                    [user],
+                )
+            })
+            .unwrap();
+        let open = || async {
+            ctx.sandbox
+                .position_row("RELIANCE27OCT261400CE", "NFO", "NRML")
+                .await
+                .unwrap()
+                .map(|p| p.quantity)
+        };
+
+        t.clock.set(at("2026-10-27 15:34:59"));
+        ctx.sandbox.square_off_now().await.unwrap();
+        assert_eq!(open().await, Some(500));
+        t.clock.set(at("2026-10-27 15:35:00"));
+        let r = ctx.sandbox.square_off_now().await.unwrap();
+        assert_eq!(r.settled_expired, 1);
+        assert_eq!(open().await, Some(0));
+    }
+
+    /// A calendar that cannot be read stands in the default hours, so an
+    /// expiring contract still settles on its day (the web reads it as shut
+    /// and settles the next day); the app gone, the same.
+    #[tokio::test]
+    async fn the_sandbox_calendar_falls_back_to_the_default_hours() {
+        let day = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
+        let default = cal::default_session_window(day, "NFO");
+        assert!(default.is_some());
+        let gone = sandbox_session_window(Weak::new());
+        assert_eq!(gone(day, "NFO"), default);
+
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            chrono::Utc::now(),
+        );
+        let conn = t.ctx.sqlite.conn().unwrap();
+        cal::update_timing(&conn, "NFO", "09:15", "15:35").unwrap();
+        let read = sandbox_session_window(Arc::downgrade(&t.ctx));
+        assert_ne!(read(day, "NFO"), default, "the trader's hours are read");
+        conn.execute_batch("ALTER TABLE market_holidays RENAME TO market_holidays_gone")
+            .unwrap();
+        drop(conn);
+        assert_eq!(read(day, "NFO"), default);
     }
 }

@@ -1,14 +1,19 @@
 //! Contract expiry (web `sandbox/position_manager.py` expiry handling): the
-//! expiry read from the symbol or the master contract, the exchange's
-//! close on expiry day, the settlement price, and settling and clearing
-//! expired positions.
+//! expiry read from the symbol or the master contract, when a contract stops
+//! trading on its expiry day, the settlement price, and settling and
+//! clearing expired positions.
 
-use super::clock::ts;
+use super::clock::{ist_to_utc, ts};
 use super::config::{ExpiryTiming, OptionSettlement, SandboxConfig};
 use super::core::Core;
 use super::db::PositionRow;
 use super::funds;
 use super::positions::{claim_for_settlement, get_by_id, list_open, realized_pnl, save};
+use crate::brokers::common::underlying::extract_underlying;
+use crate::db::sqlite::market_calendar::SessionWindow;
+use crate::services::contract_session::{
+    terms_session_window, ContractTerms, EXPIRY_DAY_RULE_EXCHANGES,
+};
 use chrono::{NaiveDate, NaiveDateTime, NaiveTime};
 use rusqlite::Connection;
 use rust_decimal::Decimal;
@@ -52,10 +57,13 @@ pub(crate) fn contract_expiry(core: &Core, symbol: &str, exchange: &str) -> Opti
         .or_else(|| core.symbol(symbol, exchange).and_then(|m| m.expiry))
 }
 
-/// Exchange close used for expiry-day settlement (web `EXCHANGE_CLOSE_TIMES`).
+/// Expiry-day settlement time (IST) on the exchanges outside the expiry-day
+/// rule (web `EXCHANGE_CLOSE_TIMES`). Distinct from the MIS square-off
+/// times, which are deliberately before the close: an expiring contract
+/// trades right up to the closing bell. NFO and BFO settle when the
+/// contract's own session ends ([`contract_session`]).
 pub fn exchange_close(exchange: &str) -> NaiveTime {
     let (h, m) = match exchange {
-        "NFO" | "BFO" => (15, 40),
         "CDS" | "BCD" => (17, 0),
         "MCX" => (23, 30),
         "NCDEX" => (17, 0),
@@ -64,12 +72,35 @@ pub fn exchange_close(exchange: &str) -> NaiveTime {
     NaiveTime::from_hms_opt(h, m, 0).unwrap_or(NaiveTime::MIN)
 }
 
-/// Web `is_contract_expired_now`.
-pub fn is_contract_expired_now(
+/// Web `is_contract_expired_now`: whether a contract is to be treated as
+/// expired at `now`. Timing follows `expiry_settlement_timing`: with
+/// `expiry_day_close` (the default) a contract expires when it stops trading
+/// on its expiry day, on NFO and BFO when its own session ends (15:30 for an
+/// index future or option, the exchange close for a stock one); with
+/// `next_day` only from the day after. Any date past expiry is expired under
+/// both, which is what makes the catch-up after days away work. A contract
+/// with no session on its expiry day settles from the day after.
+pub(crate) fn is_contract_expired_now(
+    core: &Core,
+    symbol: &str,
+    exchange: &str,
+    now: NaiveDateTime,
+    cfg: &SandboxConfig,
+) -> bool {
+    let expiry = contract_expiry(core, symbol, exchange);
+    expired_at(expiry, exchange, now, cfg, |day| {
+        contract_session(core, symbol, exchange, expiry, day)
+    })
+}
+
+/// The timing rule of [`is_contract_expired_now`], with the contract's
+/// session on its expiry day asked of `session` only when it decides.
+pub(crate) fn expired_at(
     expiry: Option<NaiveDate>,
     exchange: &str,
     now: NaiveDateTime,
     cfg: &SandboxConfig,
+    session: impl FnOnce(NaiveDate) -> Option<SessionWindow>,
 ) -> bool {
     let Some(expiry) = expiry else {
         return false;
@@ -84,7 +115,36 @@ pub fn is_contract_expired_now(
     if cfg.expiry_settlement_timing != ExpiryTiming::ExpiryDayClose {
         return false;
     }
+    if EXPIRY_DAY_RULE_EXCHANGES.contains(&exchange) {
+        let now_ms = ist_to_utc(now).timestamp_millis();
+        return session(today).is_some_and(|w| now_ms >= w.end_ms);
+    }
     now.time() >= exchange_close(exchange)
+}
+
+/// Web `contract_session_window`: the window a contract trades in on a date,
+/// from the market calendar's window for its exchange and the contract's
+/// terms. The master's underlying and type are used when it holds the
+/// contract; otherwise the underlying its canonical symbol names, so an
+/// expiring index contract still stops at 15:30 while no master is loaded.
+fn contract_session(
+    core: &Core,
+    symbol: &str,
+    exchange: &str,
+    expiry: Option<NaiveDate>,
+    on_date: NaiveDate,
+) -> Option<SessionWindow> {
+    let meta = core.symbol(symbol, exchange).unwrap_or_default();
+    let terms = ContractTerms {
+        underlying: meta
+            .underlying
+            .or_else(|| extract_underlying(symbol, exchange))
+            .unwrap_or_default(),
+        instrument_type: meta.instrument_type,
+        expiry,
+    };
+    let calendar = (core.opts.session_window)(on_date, exchange);
+    terms_session_window(calendar, exchange, Some(&terms), on_date)
 }
 
 /// Web `get_expiry_settlement_price`.
@@ -167,8 +227,7 @@ pub(crate) fn cleanup_expired_contracts(
         if !["NFO", "BFO", "MCX", "CDS", "BCD", "NCDEX", "CRYPTO"].contains(&p.exchange.as_str()) {
             continue;
         }
-        let expiry = contract_expiry(core, &p.symbol, &p.exchange);
-        if is_contract_expired_now(expiry, &p.exchange, now, cfg)
+        if is_contract_expired_now(core, &p.symbol, &p.exchange, now, cfg)
             && settle_expired(conn, core, cfg, &p, &now_s)?
         {
             n += 1;
@@ -180,6 +239,7 @@ pub(crate) fn cleanup_expired_contracts(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::db::sqlite::market_calendar::{ist_midnight_ms, parse_hhmm};
 
     #[test]
     fn expiry_is_parsed_from_the_symbol() {
@@ -195,21 +255,71 @@ mod tests {
         assert_eq!(parse_expiry_from_symbol("NIFTY31XYZ26FUT", "NFO"), None);
     }
 
+    /// A session from 09:15 to `close` (`HH:MM`) on whatever day is asked.
+    fn closing_at(close: &'static str) -> impl FnOnce(NaiveDate) -> Option<SessionWindow> {
+        move |day| {
+            let midnight = ist_midnight_ms(day);
+            Some(SessionWindow {
+                start_ms: midnight + parse_hhmm("09:15").unwrap(),
+                end_ms: midnight + parse_hhmm(close).unwrap(),
+                is_special: false,
+            })
+        }
+    }
+
+    fn never_asked(_: NaiveDate) -> Option<SessionWindow> {
+        panic!("the session decides nothing here")
+    }
+
+    /// NFO and BFO expire when the contract's own session ends; the rest at
+    /// their exchange close, without reading a session.
     #[test]
     fn expiry_day_close_timing() {
         let cfg = SandboxConfig::default();
-        let d = NaiveDate::from_ymd_opt(2026, 10, 6);
+        let d = NaiveDate::from_ymd_opt(2026, 12, 15);
         let at = |h, m| d.unwrap().and_hms_opt(h, m, 0).unwrap();
-        assert!(!is_contract_expired_now(d, "NFO", at(15, 39), &cfg));
-        assert!(is_contract_expired_now(d, "NFO", at(15, 40), &cfg));
-        assert!(!is_contract_expired_now(d, "MCX", at(23, 29), &cfg));
-        let mut next_day = cfg.clone();
-        next_day.expiry_settlement_timing = ExpiryTiming::NextDay;
-        assert!(!is_contract_expired_now(d, "NFO", at(23, 59), &next_day));
-        let tomorrow = NaiveDate::from_ymd_opt(2026, 10, 7)
+        assert!(!expired_at(d, "NFO", at(15, 29), &cfg, closing_at("15:30")));
+        assert!(expired_at(d, "NFO", at(15, 30), &cfg, closing_at("15:30")));
+        assert!(!expired_at(d, "BFO", at(15, 44), &cfg, closing_at("15:45")));
+        assert!(expired_at(d, "BFO", at(15, 45), &cfg, closing_at("15:45")));
+        assert!(!expired_at(d, "MCX", at(23, 29), &cfg, never_asked));
+        assert!(expired_at(d, "MCX", at(23, 30), &cfg, never_asked));
+        assert!(expired_at(d, "CDS", at(17, 0), &cfg, never_asked));
+        // Before and after the expiry day, the date alone decides.
+        let eve = NaiveDate::from_ymd_opt(2026, 12, 14).unwrap();
+        assert!(!expired_at(
+            d,
+            "NFO",
+            eve.and_hms_opt(23, 59, 0).unwrap(),
+            &cfg,
+            never_asked
+        ));
+        let tomorrow = NaiveDate::from_ymd_opt(2026, 12, 16)
             .unwrap()
             .and_hms_opt(0, 0, 1)
             .unwrap();
-        assert!(is_contract_expired_now(d, "NFO", tomorrow, &next_day));
+        assert!(expired_at(d, "NFO", tomorrow, &cfg, never_asked));
+        assert!(!expired_at(None, "NFO", tomorrow, &cfg, never_asked));
+        let mut next_day = cfg.clone();
+        next_day.expiry_settlement_timing = ExpiryTiming::NextDay;
+        assert!(!expired_at(d, "NFO", at(23, 59), &next_day, never_asked));
+        assert!(expired_at(d, "NFO", tomorrow, &next_day, never_asked));
+    }
+
+    /// Web position_manager: a contract with no session on its expiry day
+    /// (the exchange shut, or an index contract whose day starts after
+    /// 15:30) settles from the day after, never at a time of a session it
+    /// did not have.
+    #[test]
+    fn no_session_on_the_expiry_day_settles_the_day_after() {
+        let cfg = SandboxConfig::default();
+        let d = NaiveDate::from_ymd_opt(2026, 12, 15);
+        let late = d.unwrap().and_hms_opt(23, 59, 0).unwrap();
+        assert!(!expired_at(d, "NFO", late, &cfg, |_| None));
+        let next = NaiveDate::from_ymd_opt(2026, 12, 16)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap();
+        assert!(expired_at(d, "NFO", next, &cfg, |_| None));
     }
 }

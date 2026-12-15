@@ -38,6 +38,9 @@ pub fn symbols() -> StaticSymbols {
     s.insert("NIFTY06OCT2622400CE", "NFO", lot(65));
     s.insert("NIFTY06OCT2622400PE", "NFO", lot(65));
     s.insert("NIFTY27OCT26FUT", "NFO", lot(65));
+    s.insert("NIFTY27OCT2625000CE", "NFO", lot(65));
+    s.insert("NIFTY03NOV2625000CE", "NFO", lot(65));
+    s.insert("RELIANCE27OCT261400CE", "NFO", lot(500));
     s.insert("CRUDEOIL19OCT26FUT", "MCX", lot(100));
     s.insert("USDINR29OCT26FUT", "CDS", lot(1));
     s.insert("GUARSEED10NOV26FUT", "NCDEX", lot(5));
@@ -47,7 +50,7 @@ pub fn symbols() -> StaticSymbols {
         SymbolMeta {
             lotsize: 1,
             contract_value: d("0.001"),
-            expiry: None,
+            ..SymbolMeta::default()
         },
     );
     s.insert(

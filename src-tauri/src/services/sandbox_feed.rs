@@ -15,6 +15,7 @@ mod held;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
 use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::common::underlying::row_underlying;
 use crate::brokers::types::QuoteKey;
 use crate::events::EventBus;
 use crate::sandbox::{Quote, QuoteSource, SymbolKey, SymbolMeta, SymbolSource, Tick, TickSource};
@@ -45,6 +46,8 @@ impl SymbolSource for MasterSymbols {
                 .filter(|v| *v > Decimal::ZERO)
                 .unwrap_or(Decimal::ONE),
             expiry: parse_oa_expiry(&r.expiry),
+            underlying: row_underlying(r),
+            instrument_type: r.instrument_type.clone(),
         })
     }
 }
