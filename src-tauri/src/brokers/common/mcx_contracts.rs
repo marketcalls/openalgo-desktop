@@ -105,6 +105,21 @@ pub fn quotation_multiplier(root: &str) -> Option<i64> {
         .map(|(_, m)| *m)
 }
 
+/// How many of the units an MCX contract's price is quoted in one lot holds
+/// (web `price_units_per_lot`): GOLDM is 10 (100 g quoted per 10 g),
+/// CRUDEOIL 100. `None` for a root in neither table, and for a revised root
+/// when no expiry says which size applies.
+pub fn price_units_per_lot(underlying: &str, expiry: Option<NaiveDate>) -> Option<i64> {
+    let root = underlying.trim().to_ascii_uppercase();
+    if let Some(m) = quotation_multiplier(&root) {
+        return Some(m);
+    }
+    if expiry.is_none() && size_revised(&root) {
+        return None;
+    }
+    contract_size(&root, expiry)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

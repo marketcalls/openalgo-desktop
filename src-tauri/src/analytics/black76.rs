@@ -4,7 +4,8 @@
 //!
 //! Hand-written: the normal CDF is Hart's double-precision algorithm (West
 //! 2005); the implied-volatility solver is a bracketed bisection on
-//! `[1e-6, 5.0]` with the library's two pre-checks. Rates are decimals, time
+//! `[1e-6, 5.0]` with the library's two pre-checks, carried above 500
+//! percent through the total volatility (openalgo#2773). Rates are decimals, time
 //! in years, theta per calendar day, vega and rho per 1 percentage point.
 
 use std::f64::consts::PI;
@@ -119,7 +120,60 @@ pub fn gamma(f: f64, k: f64, t: f64, r: f64, sigma: f64) -> f64 {
 pub const IV_LOW: f64 = 1e-6;
 pub const IV_HIGH: f64 = 5.0;
 
-/// Implied volatility, or the library's error text.
+/// The solver's refusal of a price no volatility gives (opengreeks' own
+/// words, which the web matches on).
+pub const ABOVE_THEORETICAL_MAXIMUM: &str = "price exceeds theoretical maximum";
+
+/// Undiscounted, a Black-76 price depends on volatility and time only through
+/// sigma * sqrt(t), so the bracket run over 100 years reaches a total
+/// volatility of 50, which puts any option at its forward (call) or strike
+/// (put) to double precision (web `_WIDE_TENOR_YEARS`, openalgo#2773).
+const WIDE_TENOR_YEARS: f64 = 100.0;
+
+/// With under a day to expiry an IV above 500 percent is not reported (web
+/// `IV_CEILING_INSIDE_A_DAY`, `ONE_DAY_IN_YEARS`, openalgo#2773).
+pub const IV_CEILING_INSIDE_A_DAY: f64 = 5.0;
+pub const ONE_DAY_IN_YEARS: f64 = 1.0 / 365.0;
+
+/// Web `iv_too_high_for_time_left`: inside the last day an IV above 500
+/// percent prices a move within hours, or seconds, that no listed underlying
+/// is priced for, so the price behind it is a last trade from earlier. More
+/// than a day out such an IV prices a move an event can carry.
+pub fn iv_too_high_for_time_left(sigma: f64, years: f64) -> bool {
+    years < ONE_DAY_IN_YEARS && sigma > IV_CEILING_INSIDE_A_DAY
+}
+
+/// Web `at_or_above_no_arbitrage_bound`: no volatility gives a price at or
+/// above the discounted forward (call) or strike (put).
+pub fn at_or_above_no_arbitrage_bound(
+    price: f64,
+    f: f64,
+    k: f64,
+    r: f64,
+    t: f64,
+    flag: Flag,
+) -> bool {
+    let bound = match flag {
+        Flag::Call => f,
+        Flag::Put => k,
+    };
+    price >= bound * (-r * t).exp()
+}
+
+/// Web `theoretical_delta`: the delta of a leg worth its intrinsic value,
+/// 1 (call) or -1 (put) in the money and 0 out of it.
+pub fn theoretical_delta(flag: Flag, f: f64, k: f64) -> f64 {
+    match flag {
+        Flag::Call if f > k => 1.0,
+        Flag::Put if k > f => -1.0,
+        _ => 0.0,
+    }
+}
+
+/// Implied volatility, or the library's error text. A price at or above the
+/// no-arbitrage bound has none ([`ABOVE_THEORETICAL_MAXIMUM`]); a price above
+/// what 500 percent gives is solved, however high (web
+/// `black76_implied_volatility`, openalgo#2773).
 pub fn implied_volatility(
     option_price: f64,
     f: f64,
@@ -136,30 +190,34 @@ pub fn implied_volatility(
     if option_price < intrinsic {
         return Err("price is below intrinsic value");
     }
-    let max = match flag {
-        Flag::Call => f * df,
-        Flag::Put => k * df,
-    };
-    if option_price > max {
-        return Err("price exceeds theoretical maximum");
+    if at_or_above_no_arbitrage_bound(option_price, f, k, r, t, flag) {
+        return Err(ABOVE_THEORETICAL_MAXIMUM);
     }
     if option_price <= 0.0 {
         return Ok(IV_LOW);
     }
-    let p_hi = price(flag, f, k, t, r, IV_HIGH);
-    if option_price >= p_hi {
-        return Ok(IV_HIGH - 4e-15);
+    if option_price >= price(flag, f, k, t, r, IV_HIGH) {
+        // Above 500 percent: the same equation, undiscounted and spread over
+        // a tenor long enough to reach a total volatility of 50.
+        let undiscounted = option_price / df;
+        let total = bisect(undiscounted, f, k, 0.0, WIDE_TENOR_YEARS, flag)?;
+        return Ok(total * (WIDE_TENOR_YEARS / t).sqrt());
     }
     if option_price <= price(flag, f, k, t, r, IV_LOW) {
         return Ok(IV_LOW);
     }
+    bisect(option_price, f, k, r, t, flag)
+}
+
+/// Bisection for the volatility on `[IV_LOW, IV_HIGH]` that gives `target`.
+fn bisect(target: f64, f: f64, k: f64, r: f64, t: f64, flag: Flag) -> Result<f64, &'static str> {
     let (mut lo, mut hi) = (IV_LOW, IV_HIGH);
     for _ in 0..200 {
         let mid = 0.5 * (lo + hi);
         if mid <= lo || mid >= hi {
             break;
         }
-        if price(flag, f, k, t, r, mid) < option_price {
+        if price(flag, f, k, t, r, mid) < target {
             lo = mid;
         } else {
             hi = mid;
@@ -259,7 +317,18 @@ mod tests {
         );
         assert_eq!(
             implied_volatility(150.0, 100.0, 50.0, 0.0, 0.1, Flag::Call),
-            Err("price exceeds theoretical maximum")
+            Err(ABOVE_THEORETICAL_MAXIMUM)
+        );
+        // Exactly at the bound no volatility gives the price either: the
+        // solver used to answer its 500 percent cap there (openalgo#2773).
+        assert_eq!(
+            implied_volatility(100.0, 100.0, 50.0, 0.0, 0.1, Flag::Call),
+            Err(ABOVE_THEORETICAL_MAXIMUM)
+        );
+        let df = (-0.065f64 * 0.1).exp();
+        assert_eq!(
+            implied_volatility(120.0 * df, 100.0, 120.0, 0.065, 0.1, Flag::Put),
+            Err(ABOVE_THEORETICAL_MAXIMUM)
         );
         assert_eq!(
             implied_volatility(0.0, 100.0, 120.0, 0.0, 0.1, Flag::Call),
@@ -267,5 +336,47 @@ mod tests {
         );
         assert!((norm_cdf(0.0) - 0.5).abs() < 1e-15);
         assert!((norm_cdf(1.96) - 0.975_002_104_851_780).abs() < 1e-12);
+    }
+
+    /// Web `test_iv_above_cap.py`: a NIFTY 26400 call two days out on a
+    /// 24000 forward, priced at 600 percent. By hand: sigma * sqrt(t) =
+    /// 6 * sqrt(2/365) = 0.444140, d1 = 0.007475, d2 = -0.436665, price =
+    /// 24000 * 0.502982 - 26400 * 0.331177 = 3328.49. The solver stopped
+    /// at 500 percent (delta 0.4711); it now reads 600.00 and delta 0.5030.
+    #[test]
+    fn an_iv_above_500_percent_is_solved_not_capped() {
+        let t = 2.0 / 365.0;
+        let px = price(Flag::Call, 24_000.0, 26_400.0, t, 0.0, 6.0);
+        assert_eq!(py_round(px, 2), 3328.49);
+        let iv = implied_volatility(px, 24_000.0, 26_400.0, 0.0, t, Flag::Call).unwrap();
+        assert!((iv - 6.0).abs() < 1e-9, "iv {}", iv);
+        let g = greeks(Flag::Call, 24_000.0, 26_400.0, t, 0.0, iv);
+        assert_eq!(py_round(g.delta, 4), 0.503);
+        // The 750 percent put at a 6.5 percent rate: undiscounted before the
+        // wide solve.
+        let px = price(Flag::Put, 24_000.0, 26_400.0, t, 0.065, 7.5);
+        let iv = implied_volatility(px, 24_000.0, 26_400.0, 0.065, t, Flag::Put).unwrap();
+        assert!((iv - 7.5).abs() < 1e-9, "iv {}", iv);
+        // A 250 percent leg is solved as before.
+        let px = price(Flag::Call, 24_000.0, 26_400.0, t, 0.0, 2.5);
+        let iv = implied_volatility(px, 24_000.0, 26_400.0, 0.0, t, Flag::Call).unwrap();
+        assert!((iv - 2.5).abs() < 1e-9, "iv {}", iv);
+    }
+
+    /// Web `iv_too_high_for_time_left`, both sides of each line: a minute
+    /// inside a day 600 percent is not reported, a minute outside it is; an
+    /// hour out 450 percent is and 550 percent is not.
+    #[test]
+    fn inside_the_last_day_an_iv_above_500_percent_is_not_reported() {
+        let minute = 1.0 / 365.0 / 1440.0;
+        assert!(iv_too_high_for_time_left(6.0, ONE_DAY_IN_YEARS - minute));
+        assert!(!iv_too_high_for_time_left(6.0, ONE_DAY_IN_YEARS + minute));
+        assert!(!iv_too_high_for_time_left(4.5, 60.0 * minute));
+        assert!(iv_too_high_for_time_left(5.5, 60.0 * minute));
+        assert!(!iv_too_high_for_time_left(7.5, 2.0 / 365.0));
+        assert_eq!(theoretical_delta(Flag::Call, 24_100.0, 24_000.0), 1.0);
+        assert_eq!(theoretical_delta(Flag::Call, 24_000.0, 24_000.0), 0.0);
+        assert_eq!(theoretical_delta(Flag::Put, 23_900.0, 24_000.0), -1.0);
+        assert_eq!(theoretical_delta(Flag::Put, 24_000.0, 24_000.0), 0.0);
     }
 }

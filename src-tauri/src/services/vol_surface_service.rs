@@ -12,7 +12,7 @@ use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::history_tools_service::{data, option_symbol, strikes_for};
 use super::market_data_service;
 use super::options_service::{
-    expiry_datetime, forward_json, no_underlying_future_message, parse_option_symbol, years_left,
+    contract_cutoff, forward_json, no_underlying_future_message, parse_option_symbol, years_left,
     GreeksInput, NO_SPOT,
 };
 use super::tools_service::{quote, resolve_reference, Reference};
@@ -41,14 +41,14 @@ fn result_ltps(body: &Value) -> HashMap<String, f64> {
 
 /// One cell of the surface: the option's implied volatility, or null when
 /// it has no price or no positive IV.
-fn iv_cell(sym: &str, exchange: &str, spot: f64, px: f64, now: DateTime<Utc>) -> Value {
+fn iv_cell(ctx: &AppState, sym: &str, exchange: &str, spot: f64, px: f64) -> Value {
     if px <= 0.0 {
         return Value::Null;
     }
     let Ok(c) = parse_option_symbol(sym) else {
         return Value::Null;
     };
-    let g = GreeksInput::new(sym, exchange, &c, spot, px).calculate(now);
+    let g = GreeksInput::new(sym, exchange, &c, spot, px).calculate(ctx);
     g.body
         .get("implied_volatility")
         .and_then(Value::as_f64)
@@ -58,10 +58,10 @@ fn iv_cell(sym: &str, exchange: &str, spot: f64, px: f64, now: DateTime<Utc>) ->
 }
 
 /// Days to an expiry, to one decimal (0 when it cannot be worked out).
-fn expiry_dte(r: &Reference, e: &str, grid: &[f64], now: DateTime<Utc>) -> Value {
+fn expiry_dte(ctx: &AppState, r: &Reference, e: &str, grid: &[f64], now: DateTime<Utc>) -> Value {
     grid.first()
         .and_then(|k| parse_option_symbol(&option_symbol(&r.base, e, *k, "CE")).ok())
-        .and_then(|c| expiry_datetime(&c.expiry, &r.options_exchange, None))
+        .and_then(|c| contract_cutoff(ctx, &c.expiry, &r.options_exchange, "", None))
         .map(|x| {
             let d = ((x - now).num_milliseconds() as f64 / 86_400_000.0).max(0.0);
             float(py_round(d, 1))
@@ -242,18 +242,18 @@ async fn expiry_row(
             )
         })
         .collect();
-    let years = years_left(expiry_datetime(&w.expiry, ox, None), now);
+    let years = years_left(contract_cutoff(ctx, &w.expiry, ox, "", None), now);
     let forward = chain_forward(&pairs, w.atm, w.underlying_ltp, years);
     let row = cells
         .iter()
         .map(|s| {
             let px = ltps.get(s).copied().unwrap_or(0.0);
-            iv_cell(s, ox, forward.price, px, now)
+            iv_cell(ctx, s, ox, forward.price, px)
         })
         .collect();
     let info = json!({
         "date": w.expiry,
-        "dte": expiry_dte(&w.r, &w.expiry, grid, now),
+        "dte": expiry_dte(ctx, &w.r, &w.expiry, grid, now),
         "forward_price": forward_json(forward),
         "forward_source": forward.source,
     });

@@ -16,6 +16,7 @@
 //! neither refused nor marked unavailable.
 
 use super::core::{float, Reply};
+use super::oi_units::{contract_expiry, units_per_oi};
 use super::options_service::{option_chain_answer, ChainAnswer};
 use crate::analytics::py_round;
 use crate::analytics::strike_profile::{self as sp, FlipLeg};
@@ -161,7 +162,8 @@ where
                 (a, spot)
             }
         };
-        add_column(&mut grid, expiry, &answer.body, spot, now);
+        let per_contract = column_units_per_oi(req, &answer.body);
+        add_column(&mut grid, expiry, &answer.body, (spot, per_contract), now);
     }
     match basis {
         Some(b) if !grid.strikes.is_empty() => Ok(finish(req, &b, grid, now)),
@@ -218,6 +220,9 @@ struct Leg {
     /// The chain's figure as it came, `0` when missing.
     oi_json: Value,
     oi: f64,
+    /// Open interest in price units, which GEX, DEX and the flip weigh
+    /// (openalgo#2775).
+    units: f64,
     gex: f64,
     dex: f64,
     /// Percent.
@@ -226,11 +231,12 @@ struct Leg {
     priced: bool,
 }
 
-fn leg_exposure(leg: Option<&Value>, spot: f64, sign: f64) -> Leg {
+fn leg_exposure(leg: Option<&Value>, spot: f64, sign: f64, units_per_oi: f64) -> Leg {
     let Some(m) = leg.and_then(Value::as_object).filter(|m| !m.is_empty()) else {
         return Leg {
             oi_json: json!(0),
             oi: 0.0,
+            units: 0.0,
             gex: 0.0,
             dex: 0.0,
             iv: 0.0,
@@ -239,6 +245,7 @@ fn leg_exposure(leg: Option<&Value>, spot: f64, sign: f64) -> Leg {
     };
     let n = |k: &str| m.get(k).and_then(Value::as_f64).unwrap_or(0.0);
     let oi = n("oi");
+    let units = oi * units_per_oi;
     Leg {
         oi_json: m
             .get("oi")
@@ -246,8 +253,9 @@ fn leg_exposure(leg: Option<&Value>, spot: f64, sign: f64) -> Leg {
             .cloned()
             .unwrap_or(json!(0)),
         oi,
-        gex: sp::gex(n("gamma"), oi, spot, sign),
-        dex: sp::dex(n("delta"), oi, spot),
+        units,
+        gex: sp::gex(n("gamma"), units, spot, sign),
+        dex: sp::dex(n("delta"), units, spot),
         iv: n("implied_volatility"),
         priced: m.contains_key("gamma") && m.contains_key("delta"),
     }
@@ -258,13 +266,13 @@ fn r4(x: f64) -> f64 {
 }
 
 /// One strike's cell; `None` for a strike that is not a positive number.
-fn strike_cell(row: &Value, spot: f64) -> Option<(f64, Leg, Leg, Cell)> {
+fn strike_cell(row: &Value, spot: f64, units_per_oi: f64) -> Option<(f64, Leg, Leg, Cell)> {
     let strike = row
         .get("strike")
         .and_then(Value::as_f64)
         .filter(|k| *k > 0.0)?;
-    let ce = leg_exposure(row.get("ce"), spot, 1.0);
-    let pe = leg_exposure(row.get("pe"), spot, -1.0);
+    let ce = leg_exposure(row.get("ce"), spot, 1.0, units_per_oi);
+    let pe = leg_exposure(row.get("pe"), spot, -1.0, units_per_oi);
     // Open interest with no Greeks to weight it is unknown, not zero.
     let unpriced = (ce.oi > 0.0 && !ce.priced) || (pe.oi > 0.0 && !pe.priced);
     let cell = Cell {
@@ -285,9 +293,29 @@ fn strike_cell(row: &Value, spot: f64) -> Option<(f64, Leg, Leg, Cell)> {
     Some((strike, ce, pe, cell))
 }
 
+/// Price units in one count of a column's open interest (web
+/// `get_strike_profile`'s `per_contract`): the first leg's lot size stands
+/// in where the exchange counts lots of unknown size.
+fn column_units_per_oi(req: &ProfileRequest, body: &Value) -> f64 {
+    let underlying = body
+        .get("underlying")
+        .and_then(Value::as_str)
+        .unwrap_or(&req.underlying);
+    let lot = lot_size(body).as_f64().unwrap_or(1.0);
+    let expiry = contract_expiry(body.get("expiry_date").and_then(Value::as_str));
+    units_per_oi(&req.exchange, lot, underlying, expiry, 1.0)
+}
+
 /// Add one expiry's column to the grid, and its priced legs to the flip
-/// search.
-fn add_column(grid: &mut Grid, expiry: &str, body: &Value, spot: f64, now: DateTime<Utc>) {
+/// search, at the spot and the price units one count of its open interest
+/// holds.
+fn add_column(
+    grid: &mut Grid,
+    expiry: &str,
+    body: &Value,
+    (spot, units_per_oi): (f64, f64),
+    now: DateTime<Utc>,
+) {
     let expiry_ts = body.get("expiry_ts").and_then(Value::as_i64);
     let years = expiry_years(body, now);
     let forward = body
@@ -298,7 +326,7 @@ fn add_column(grid: &mut Grid, expiry: &str, body: &Value, spot: f64, now: DateT
     let mut cells = HashMap::new();
     let (mut total_gex, mut total_dex) = (0.0, 0.0);
     for row in rows(body) {
-        let Some((strike, ce, pe, cell)) = strike_cell(row, spot) else {
+        let Some((strike, ce, pe, cell)) = strike_cell(row, spot, units_per_oi) else {
             continue;
         };
         total_gex += ce.gex + pe.gex;
@@ -311,9 +339,9 @@ fn add_column(grid: &mut Grid, expiry: &str, body: &Value, spot: f64, now: DateT
                     grid.flip_legs.push(FlipLeg {
                         strike,
                         forward,
-                        years: years.max(sp::MIN_YEARS),
+                        years,
                         iv: leg.iv / 100.0,
-                        oi: leg.oi,
+                        oi: leg.units,
                         sign,
                     });
                 }

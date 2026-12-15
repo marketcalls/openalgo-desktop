@@ -4,7 +4,6 @@
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::market_data_service::fetch_quote;
-use crate::analytics::black76::{self as bs, Flag};
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::{Quote, QuoteKey};
@@ -14,11 +13,15 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 
 mod chain_answer;
+mod chain_greeks;
+mod expiry_cutoff;
 mod forward;
 mod futures;
 mod greeks;
+mod greeks_answers;
 mod synthetic;
 pub use chain_answer::{option_chain_answer, option_chain_structure, ChainAnswer};
+pub use expiry_cutoff::{contract_cutoff, expiry_session_is_over};
 pub use forward::{chain_body_forward, chain_pairs, forward_json, years_left};
 pub(crate) use futures::option_contract_future;
 pub use futures::{near_future_symbol, no_underlying_future_message, option_future_symbol};
@@ -170,19 +173,18 @@ pub fn expiry_datetime(
         .map(|t| t.with_timezone(&Utc))
 }
 
-/// `(days, years)` to expiry; `None` once expired.
+/// `(days, years)` to the expiry cut-off; `None` at and after it (web
+/// `calculate_time_to_expiry`). No floor: the hour before the cut-off was
+/// priced as about an hour left whatever remained, which read the IV low
+/// (openalgo#2766); a price that needs a runaway IV inside the last day is
+/// not reported instead (`black76::iv_too_high_for_time_left`).
 pub fn time_to_expiry(expiry: DateTime<Utc>, now: DateTime<Utc>) -> Option<(f64, f64)> {
-    if expiry < now {
+    if expiry <= now {
         return None;
     }
     let secs = (expiry - now).num_microseconds().unwrap_or(0) as f64 / 1e6;
     let days = secs / 86400.0;
-    let years = days / 365.0;
-    if years < 0.0001 {
-        Some((0.0365, 0.0001))
-    } else {
-        Some((days, years))
-    }
+    Some((days, days / 365.0))
 }
 
 const NSE_INDICES: &[&str] = &[
@@ -675,58 +677,6 @@ fn leg_json(row: &SymToken, label: &str, q: Option<&Quote>) -> Map<String, Value
     v.as_object().cloned().unwrap_or_default()
 }
 
-/// Attach IV and Greeks to a chain leg (web `calculate_chain_greeks`).
-fn add_leg_greeks(leg: &mut Map<String, Value>, call: bool, f: f64, k: f64, t: f64, r: f64) {
-    let price = leg.get("ltp").and_then(Value::as_f64).unwrap_or(0.0);
-    if price <= 0.0 || k <= 0.0 {
-        return;
-    }
-    let intrinsic = if call {
-        (f - k).max(0.0)
-    } else {
-        (k - f).max(0.0)
-    };
-    let tv = price - intrinsic;
-    let flag = if call { Flag::Call } else { Flag::Put };
-    let no_tv = tv <= 0.0 || (intrinsic > 0.0 && tv < 0.01);
-    let iv = if no_tv {
-        None
-    } else {
-        bs::implied_volatility(price, f, k, r, t, flag)
-            .ok()
-            .filter(|x| x.is_finite() && *x > 0.0)
-    };
-    match iv {
-        Some(iv) => {
-            let g = bs::greeks(flag, f, k, t, r, iv);
-            leg.insert(
-                "implied_volatility".into(),
-                json!(bs::py_round(iv * 100.0, 2)),
-            );
-            leg.insert("delta".into(), json!(bs::py_round(g.delta, 4)));
-            leg.insert("gamma".into(), json!(bs::py_round(g.gamma, 6)));
-            leg.insert("theta".into(), json!(bs::py_round(g.theta, 4)));
-            leg.insert("vega".into(), json!(bs::py_round(g.vega, 4)));
-        }
-        None => {
-            let delta = if intrinsic > 0.0 {
-                if call {
-                    1.0
-                } else {
-                    -1.0
-                }
-            } else {
-                0.0
-            };
-            leg.insert("implied_volatility".into(), json!(0));
-            leg.insert("delta".into(), json!(delta));
-            leg.insert("gamma".into(), json!(0));
-            leg.insert("theta".into(), json!(0));
-            leg.insert("vega".into(), json!(0));
-        }
-    }
-}
-
 /// `optionchain`.
 pub async fn option_chain(
     ctx: &AppState,
@@ -754,11 +704,14 @@ pub async fn option_chain(
 }
 
 #[cfg(test)]
+mod expiry_tests;
+#[cfg(test)]
 mod pricing_tests;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analytics::black76 as bs;
 
     #[test]
     fn underlying_parsing() {
@@ -911,18 +864,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn greeks_reply_shape() {
+    #[tokio::test]
+    async fn greeks_reply_shape() {
         let c = parse_option_symbol("NIFTY06OCT2622400CE").unwrap();
         let now = DateTime::<Utc>::from_timestamp(1791000272, 500_000_000).unwrap();
-        let r = GreeksInput::new("NIFTY06OCT2622400CE", "NFO", &c, 22453.35, 156.95).calculate(now);
+        let t = crate::state::testing::build(crate::brokers::BrokerRegistry::with(vec![]), now);
+        let r =
+            GreeksInput::new("NIFTY06OCT2622400CE", "NFO", &c, 22453.35, 156.95).calculate(&t.ctx);
         assert!(r.is_success());
         assert_eq!(r.body["implied_volatility"], json!(15.23));
         assert_eq!(r.body["interest_rate"], json!(0));
         assert_eq!(r.body["expiry_date"], json!("06-Oct-2026"));
         assert_eq!(r.body["days_to_expiry"], json!(3.2468));
         assert_eq!(r.body["greeks"]["delta"], json!(0.5686));
-        let deep = GreeksInput::new("X", "NFO", &c, 23000.0, 590.0).calculate(now);
+        let deep = GreeksInput::new("X", "NFO", &c, 23000.0, 590.0).calculate(&t.ctx);
         assert_eq!(deep.body["implied_volatility"], json!(0));
         assert_eq!(deep.body["greeks"]["delta"], json!(1.0));
     }

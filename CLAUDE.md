@@ -1308,8 +1308,11 @@ and add each new one here.
   IV is assumed; GEX, IV Smile, OI Tracker and Max Pain state their model,
   price reference and strike window (`ToolModelNote`). Straddle days to
   expiry count to the venue's cut-off (`options_service::listing_cutoff`);
-  the web uses 15:30 everywhere. The public Greeks keep the web's
-  `cutoff` table. Test the arithmetic against values worked by hand,
+  the web uses 15:30 everywhere. The Greeks API, the chain and the chain
+  tools price to the web's cut-off (`options_service::expiry_cutoff`: MCX
+  and NCO at the calendar's session close, CRYPTO 17:30, XAUT 21:30), with
+  no time floor, and answer settled Greeks from it to the session close
+  (openalgo#2766). Test the arithmetic against values worked by hand,
   never against the kernel under test.
 
 ### Feed parity with the web

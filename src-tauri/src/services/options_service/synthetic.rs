@@ -9,7 +9,7 @@
 //! extra broker call.
 
 use super::{
-    available_strikes, expiry_datetime, parse_option_symbol, resolve_option, years_left,
+    available_strikes, contract_cutoff, parse_option_symbol, resolve_option, years_left,
     OptionPick, ResolvedOption,
 };
 use crate::analytics::black76 as bs;
@@ -91,7 +91,7 @@ pub async fn synthetic_future_price(
     let years = years_left(
         parse_option_symbol(&ce.symbol)
             .ok()
-            .and_then(|c| expiry_datetime(&c.expiry, &ce.exchange, None)),
+            .and_then(|c| contract_cutoff(ctx, &c.expiry, &ce.exchange, "", None)),
         ctx.now(),
     );
     let mut checked = checked_forward(&[atm_pair], ce.strike, ce.underlying_ltp, years);

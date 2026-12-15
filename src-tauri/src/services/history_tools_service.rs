@@ -4,7 +4,7 @@
 //! bounded fan-out; the arithmetic lives in [`crate::analytics`].
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
-use super::options_service::{available_strikes, expiry_datetime, parse_option_symbol, today_ist};
+use super::options_service::{available_strikes, contract_cutoff, parse_option_symbol, today_ist};
 use super::tools_service::{
     history_bars, many_histories, missing_reference_message, nearest_leg_expiry, quote,
     resolve_reference, strategy_reference, Reference,
@@ -189,7 +189,7 @@ pub async fn iv_chart(
         return Reply::error(400, "Could not determine ATM strike");
     };
     let Some(expiry_ts) =
-        expiry_datetime(&c.expiry, &r.options_exchange, None).map(|e| e.timestamp())
+        contract_cutoff(ctx, &c.expiry, &r.options_exchange, &c.base, None).map(|e| e.timestamp())
     else {
         return Reply::error(400, "Could not determine ATM strike");
     };

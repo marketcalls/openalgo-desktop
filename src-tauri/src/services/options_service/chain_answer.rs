@@ -4,6 +4,8 @@
 //! back without a quote or without open interest, so they never total a
 //! gap as zero.
 
+use super::chain_greeks::{add_leg_greeks, ChainTime};
+use super::expiry_cutoff::exercise_delivers_underlying;
 use super::*;
 use crate::analytics::parity_forward::{self as parity, CheckedForward, StrikePair};
 use crate::brokers::types::{ChainQuoteRequest, ChainQuotes};
@@ -104,7 +106,7 @@ fn chain_body(
             })
         })
         .collect();
-    let expiry_dt = expiry_datetime(&p.u.expiry, &p.opt_ex, None);
+    let expiry_dt = contract_cutoff(ctx, &p.u.expiry, &p.opt_ex, &p.u.base, None);
     json!({
         "status": "success",
         "underlying": p.u.base,
@@ -178,15 +180,12 @@ pub async fn option_chain_answer(
     let mut rows = chain_rows(&p.window, &quotes, p.atm);
     let forward = if with_greeks {
         let r = interest_rate.unwrap_or(0.0) / 100.0;
-        let expiry_dt = expiry_datetime(&p.u.expiry, &p.opt_ex, None);
-        let t = expiry_dt
-            .and_then(|e| time_to_expiry(e, ctx.now()))
-            .map(|t| t.1);
+        let time = chain_time(ctx, &p);
         Some(add_chain_greeks(
             &mut rows,
             p.strikes[p.atm],
             p.uq.ltp,
-            t,
+            time,
             r,
         ))
     } else {
@@ -198,6 +197,22 @@ pub async fn option_chain_answer(
         quote_missing,
         oi_missing: fetched.oi_missing,
     })
+}
+
+/// What the chain's legs have left (web `_attach_chain_greeks`): time to
+/// the cut-off; past it, until the session closes, the settled Greeks; after
+/// that, or with no readable expiry, none (openalgo#2766).
+fn chain_time(ctx: &AppState, p: &Prepared) -> ChainTime {
+    let Some(cutoff) = contract_cutoff(ctx, &p.u.expiry, &p.opt_ex, &p.u.base, None) else {
+        return ChainTime::None;
+    };
+    match time_to_expiry(cutoff, ctx.now()) {
+        Some((_, years)) => ChainTime::Left(years),
+        None if !expiry_session_is_over(ctx, &p.opt_ex, cutoff) => ChainTime::Settled {
+            delivers: exercise_delivers_underlying(&p.u.base, &p.opt_ex),
+        },
+        None => ChainTime::None,
+    }
 }
 
 /// The strikes `strike_count` each side of ATM, or all of them.
@@ -300,12 +315,12 @@ fn chain_rows(
 /// `_checked_forward_from_chain`, openalgo#2765): the ATM strike's call and
 /// put unless the strikes around them show the pair is wrong, else the
 /// underlying's LTP; returns that forward and where it came from. Without
-/// a time to expiry the legs keep no Greeks and no carry is allowed.
+/// a time to expiry no carry is allowed.
 fn add_chain_greeks(
     rows: &mut [ChainRow],
     atm_strike: f64,
     underlying_ltp: f64,
-    t_years: Option<f64>,
+    time: ChainTime,
     r: f64,
 ) -> CheckedForward {
     let leg_ltp = |l: &Option<Map<String, Value>>| {
@@ -317,15 +332,17 @@ fn add_chain_greeks(
         .iter()
         .map(|(k, c, p)| StrikePair::new(*k, leg_ltp(c), leg_ltp(p)))
         .collect();
-    let forward = parity::chain_forward(&pairs, atm_strike, underlying_ltp, t_years.unwrap_or(0.0));
-    if let Some(t) = t_years {
-        for (k, c, p) in rows.iter_mut() {
-            if let Some(c) = c.as_mut() {
-                add_leg_greeks(c, true, forward.price, *k, t, r);
-            }
-            if let Some(p) = p.as_mut() {
-                add_leg_greeks(p, false, forward.price, *k, t, r);
-            }
+    let years = match time {
+        ChainTime::Left(t) => t,
+        _ => 0.0,
+    };
+    let forward = parity::chain_forward(&pairs, atm_strike, underlying_ltp, years);
+    for (k, c, p) in rows.iter_mut() {
+        if let Some(c) = c.as_mut() {
+            add_leg_greeks(c, true, forward.price, *k, time, r);
+        }
+        if let Some(p) = p.as_mut() {
+            add_leg_greeks(p, false, forward.price, *k, time, r);
         }
     }
     forward

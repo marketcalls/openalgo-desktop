@@ -681,6 +681,7 @@ async fn oi_tracker_and_max_pain() {
             "expiry_date",
             "futures_price",
             "lot_size",
+            "oi_unit",
             "pcr_oi",
             "pcr_volume",
             "spot_price",
@@ -695,6 +696,8 @@ async fn oi_tracker_and_max_pain() {
     assert_eq!(v["futures_price"], json!(25060));
     assert_eq!(v["atm_strike"], json!(25000.0));
     assert_eq!(v["lot_size"], json!(75));
+    // NSE and BSE publish open interest in units (openalgo#2775).
+    assert_eq!(v["oi_unit"], "units");
     assert_eq!(v["total_ce_oi"], json!(15000));
     assert_eq!(v["total_pe_oi"], json!(15000));
     assert_eq!(v["pcr_oi"], json!(1.0));
@@ -749,6 +752,7 @@ async fn gex_smile_and_gamma_density() {
             "expiry_date",
             "futures_price",
             "lot_size",
+            "oi_unit",
             "pcr_oi",
             "spot_price",
             "status",
@@ -770,15 +774,17 @@ async fn gex_smile_and_gamma_density() {
     // = 25020, not the spot 25010. The 25000 call at 130, 25.2292 days to
     // 30 Oct 15:30 IST, r = 0, inverts (bisection on the Black-76 price) to
     // an IV of 4.5645% and a gamma of 0.00132519, 0.001325 at six places;
-    // GEX = 0.001325 x 3000 OI x 75 lot = 298.125. Off the spot it read
-    // 0.001273.
+    // GEX = 0.001325 x 3000 OI = 3.975: NFO open interest is in units
+    // already, so the lot size is not multiplied in again (openalgo#2768;
+    // it read 298.125). Off the spot gamma read 0.001273.
     assert_eq!(row["strike"].as_f64(), Some(25_000.0));
     assert_eq!(row["ce_gamma"], json!(0.001325), "{}", row);
     assert!(
-        (row["ce_gex"].as_f64().unwrap() - 298.125).abs() <= 0.005 + 1e-9,
+        (row["ce_gex"].as_f64().unwrap() - 3.975).abs() <= 0.005 + 1e-9,
         "{}",
         row
     );
+    assert_eq!(v["oi_unit"], "units");
 
     let (s, v) = h.post("/ivsmile/api/iv-smile-data", nifty()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);

@@ -64,6 +64,7 @@ pub mod monitor;
 pub mod next_run_saves;
 pub mod notify_service;
 pub mod obligations;
+pub(crate) mod oi_units;
 pub mod options_order_service;
 pub mod options_service;
 pub mod order_log_service;

@@ -79,6 +79,23 @@ volatility: its bands and densities then use an assumed IV and are estimates.
 In the Option Chain, a Greek that cannot be computed for a leg (no quote, an
 expired chain, a price that gives no IV) shows as a dash, never as 0.00.
 
+- **Near expiry.** Time to expiry is the real time left to the cut-off: 15:30
+  IST for NFO and BFO, 12:30 for CDS, 17:30 for crypto, and for MCX the close
+  of that day's session in the market calendar (set it to 23:30 under Admin,
+  Market Timings while the US is on daylight saving time). Inside the last day
+  an IV above 500 percent is not shown: the price behind it is a last trade
+  from earlier. From the cut-off to the close a stock option in the money
+  shows delta 1 (call) or -1 (put), because it will be delivered, and every
+  other leg 0.
+- **Open interest in lots and units.** NSE and BSE publish open interest in
+  units and MCX in lots. GEX, Strike Profile, Gamma Density and Max Pain weigh
+  each MCX lot by the units its price is quoted in (a GOLDM lot is 100 g quoted
+  per 10 g, so 10; a CRUDEOIL lot is 100 barrels, so 100), and NFO and BFO
+  open interest is counted once, not again times the lot size. OI Tracker,
+  OI Range and the GEX walls show open interest in lots.
+- **PCR** shows as a dash when the expiry has no call open interest to divide
+  by, not as 0.
+
 ## When open interest is missing
 
 Some brokers answer an option chain without open interest for some options.

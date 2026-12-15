@@ -163,14 +163,13 @@ pub fn credit_tag(entry_net: f64) -> &'static str {
     }
 }
 
-/// Web `calculate_time_to_expiry_at`: years from a candle to expiry (0 once
-/// at or past it, never below 0.0001 before it).
+/// Web `calculate_time_to_expiry_at`: years from a candle to the expiry
+/// cut-off, 0 at and after it. No floor (openalgo#2766).
 pub fn years_to_expiry_at(candle: i64, expiry: i64) -> f64 {
     if expiry <= candle {
         return 0.0;
     }
-    let years = (expiry - candle) as f64 / 86_400.0 / 365.0;
-    years.max(0.0001)
+    (expiry - candle) as f64 / 86_400.0 / 365.0
 }
 
 /// One point of an option's intraday IV series.
@@ -224,21 +223,45 @@ pub fn iv_series(
                 forward_price: py_round(f, 4),
                 forward_source: forward.source,
             };
-            if years > 0.0 && px > 0.0 && f > 0.0 {
-                if let Ok(iv) = b76::implied_volatility(px, f, strike, r, years, flag) {
-                    p.iv = Some(py_round(iv * 100.0, 2));
-                    if iv > 0.0 {
-                        let g = b76::greeks(flag, f, strike, years, r, iv);
-                        p.delta = Some(py_round(g.delta, 4));
-                        p.gamma = Some(py_round(g.gamma, 6));
-                        p.theta = Some(py_round(g.theta, 4));
-                        p.vega = Some(py_round(g.vega, 4));
-                    }
-                }
-            }
+            candle_iv_and_greeks(&mut p, f, strike, years, r, flag);
             p
         })
         .collect()
+}
+
+/// Web `_candle_iv_and_greeks`: the candle's IV in percent and its Greeks,
+/// each `None` where it cannot be solved. A price at or above the
+/// no-arbitrage bound, or whose IV is more than the time left can carry,
+/// has no IV and the Greeks of a leg worth its intrinsic value, as in the
+/// Greeks API (openalgo#2773).
+fn candle_iv_and_greeks(p: &mut IvPoint, f: f64, strike: f64, years: f64, r: f64, flag: Flag) {
+    let px = p.option_price;
+    if !(years > 0.0 && px > 0.0 && f > 0.0) {
+        return;
+    }
+    let intrinsic_only = |p: &mut IvPoint| {
+        p.delta = Some(b76::theoretical_delta(flag, f, strike));
+        p.gamma = Some(0.0);
+        p.theta = Some(0.0);
+        p.vega = Some(0.0);
+    };
+    if b76::at_or_above_no_arbitrage_bound(px, f, strike, r, years, flag) {
+        return intrinsic_only(p);
+    }
+    let Ok(iv) = b76::implied_volatility(px, f, strike, r, years, flag) else {
+        return;
+    };
+    if b76::iv_too_high_for_time_left(iv, years) {
+        return intrinsic_only(p);
+    }
+    p.iv = Some(py_round(iv * 100.0, 2));
+    if iv > 0.0 {
+        let g = b76::greeks(flag, f, strike, years, r, iv);
+        p.delta = Some(py_round(g.delta, 4));
+        p.gamma = Some(py_round(g.gamma, 6));
+        p.theta = Some(py_round(g.theta, 4));
+        p.vega = Some(py_round(g.vega, 4));
+    }
 }
 
 #[cfg(test)]
@@ -394,7 +417,8 @@ mod tests {
             0.0,
         );
         assert_eq!(s[0].iv, None);
-        assert_eq!(years_to_expiry_at(0, 10), 0.0001);
+        // Ten seconds out is ten seconds, not the old floor of 0.0001 years.
+        assert_eq!(years_to_expiry_at(0, 10), 10.0 / 86_400.0 / 365.0);
     }
 
     /// Web test_iv_chart_forward.py (openalgo#2770): a candle is solved off
@@ -425,5 +449,34 @@ mod tests {
         assert_eq!(s[0].forward_source, CandleForwardSource::AtmPair);
         let json = serde_json::to_value(s[0]).unwrap_or_default();
         assert_eq!(json["forward_source"], "atm_pair");
+    }
+
+    /// Web `test_iv_above_cap.py` (openalgo#2773): a candle priced at the
+    /// forward has no IV and the Greeks of a leg worth its intrinsic value;
+    /// an hour out a 600 percent price is a stale trade, treated the same;
+    /// two days out 600 percent is reported, where it read the 500 cap.
+    #[test]
+    fn candles_with_no_iv_worth_reporting() {
+        let expiry = ts(2026, 10, 8, 15, 30);
+        let hour = expiry - 3_600;
+        let two_days = expiry - 2 * 86_400;
+        let f = 24_000.0;
+        let years = |t: i64| years_to_expiry_at(t, expiry);
+        let stale = b76::price(Flag::Call, f, 24_000.0, years(hour), 0.0, 6.0);
+        let far = b76::price(Flag::Call, f, 26_400.0, years(two_days), 0.0, 6.0);
+        let solve = |t: i64, px: f64, k: f64| {
+            let opt: BTreeMap<i64, f64> = [(t, px)].into();
+            let und: BTreeMap<i64, f64> = [(t, f)].into();
+            iv_series(&opt, &und, &BTreeMap::new(), k, expiry, Flag::Call, 0.0)[0]
+        };
+        let at_bound = solve(hour, f, 23_000.0);
+        assert_eq!(at_bound.iv, None);
+        assert_eq!(at_bound.delta, Some(1.0));
+        assert_eq!(at_bound.gamma, Some(0.0));
+        let p = solve(hour, stale, 24_000.0);
+        assert_eq!((p.iv, p.delta, p.vega), (None, Some(0.0), Some(0.0)));
+        let p = solve(two_days, far, 26_400.0);
+        assert_eq!(p.iv, Some(600.0));
+        assert_eq!(p.delta, Some(0.503));
     }
 }

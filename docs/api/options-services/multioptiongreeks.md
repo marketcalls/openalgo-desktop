@@ -111,12 +111,23 @@ Each successful entry has the same fields as an
 [OptionGreeks](./optiongreeks.md) answer. A failed entry has `status:
 "error"`, `symbol`, `exchange` and `message`.
 
-## Expired options
+## Legs with no volatility solved
 
-An option whose expiry has passed is a success entry with `days_to_expiry: 0`,
-`implied_volatility: 0`, all Greeks `0`, `time_value: 0.0`, its
-`intrinsic_value`, and `note: "Option has expired - Greeks are no longer
-applicable"`. It does not count as a failure.
+Three kinds of leg do not fail the request even though no volatility is solved
+for them. Each answers as [OptionGreeks](./optiongreeks.md) does: a success
+with its `intrinsic_value`, `implied_volatility` null and a `note` saying which
+case it is.
+
+| Leg | `time_value` | `delta` | `gamma`, `theta`, `vega`, `rho` |
+|---|---|---|---|
+| Before its cut-off, with an IV that is not reported: its price needs more than 500 percent volatility with under a day to expiry (most likely a last trade from earlier), or no volatility gives it (a call at or above the forward, a put at or above the strike) | the price less its intrinsic value | 1 (call) or -1 (put) in the money, 0 out of it | 0 |
+| Between its expiry cut-off and the close of that day's session | 0 | 1 or -1 only for an in-the-money leg that is settled by delivery, else 0 | 0 |
+| Expired: its expiry session has closed (`days_to_expiry: 0`, `note: "Option has expired - Greeks are no longer applicable"`) | 0 | 0, since the option no longer exists | 0 |
+
+So a deep in-the-money leg in the last minutes keeps its full delta in the
+basket, a basket's delta between 15:30 and 15:45 on a stock expiry day counts
+the legs that will be delivered, and a settled index leg or an expired leg
+adds nothing.
 
 ## Errors
 

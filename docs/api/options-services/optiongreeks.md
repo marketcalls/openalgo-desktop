@@ -90,12 +90,13 @@ the `DDMMMYY` used in requests and the `DD-MMM-YY` of [Expiry](../symbol-service
 | strike | number | Strike price |
 | option_type | string | `CE` or `PE` |
 | expiry_date | string | Expiry, `DD-Mon-YYYY` |
-| days_to_expiry | number | Days to the expiry cut-off, with fractions |
+| days_to_expiry | number | Days left to the expiry cut-off, with fractions; 0 once it has passed |
 | spot_price | number | The forward the option was priced against (see below) |
 | option_price | number | The option's last price |
 | interest_rate | number | The rate used; `0` when none was sent |
-| implied_volatility | number | Implied volatility in percent |
-| greeks | object | The Greeks |
+| implied_volatility | number or null | Implied volatility in percent; null once the expiry cut-off has passed, and null when it is not reported (see below) |
+| greeks | object | The Greeks; past the cut-off, the settled values described below; when the IV is not reported, those of a leg worth its intrinsic value |
+| note | string | Present when the answer is not a solved one, and says why |
 
 ### Greeks Object Fields
 
@@ -120,6 +121,33 @@ have an implied volatility. The answer is still a success, with
 | time_value | Price minus intrinsic value, never below 0 |
 | note | `Deep ITM option with no time value - theoretical Greeks returned`, or `IV calculation not possible - theoretical deep ITM Greeks returned` |
 
+### When the IV is not reported
+
+- **An IV above 500 percent with under a day to expiry is not reported.** It
+  prices a move inside hours or seconds that no listed underlying is priced
+  for, so the price behind it is a last trade from earlier. The answer is a
+  success with `implied_volatility` null, `intrinsic_value`, `time_value`, a
+  `note`, and the Greeks of a leg worth its intrinsic value: `delta` 1 (call)
+  or -1 (put) in the money and 0 out of it, `gamma`, `theta`, `vega` and `rho`
+  0. With a day or more left the IV is reported however high it is: a price
+  that needs 600 percent two days out reads 600, not 500.
+- **A price no volatility can give**, a call at or above the forward or a put
+  at or above the strike, is answered the same way, with a `note` that says so.
+
+### From the cut-off to the close of that day's session
+
+The answer is still a success, with `days_to_expiry` 0, `intrinsic_value`,
+`time_value` 0 and `implied_volatility` null, because the settlement price is
+fixed. `gamma`, `theta`, `vega` and `rho` are 0. `delta` is what the leg has
+become: 1 (call) or -1 (put) for an in-the-money leg settled by delivery (a
+stock option on NFO or BFO, an option on an MCX future), and 0 for an
+out-of-the-money leg and for every cash-settled contract (index, currency,
+crypto, MCX index options). In or out of the money is judged against
+`spot_price`, the price this answer used, not the exchange's settlement price:
+for a strike close to it, check the settlement price. The `note` says this for
+the leg at hand. After the session has closed the contract has expired: HTTP
+400, `Option has expired on DD-Mon-YYYY`.
+
 ## How the price is worked out
 
 - The model is Black-76, priced against a forward.
@@ -134,9 +162,17 @@ have an implied volatility. The answer is still a success, with
   NIFTYBANK;
   `BSE_INDEX` for SENSEX, BANKEX and SENSEX50; `CDS` for currency pairs and on
   CDS; `MCX` for commodities and on MCX; `CRYPTO` on CRYPTO; otherwise `NSE`.
-- **Time to expiry** runs to the exchange's cut-off on the expiry day: 15:30
-  IST for NFO, BFO and most exchanges, 12:30 for CDS, 23:30 for MCX, unless you
-  send `expiry_time`.
+- **Time to expiry** is the real time left to the exchange's cut-off on the
+  expiry day, unless you send `expiry_time`: ten minutes before it the Greeks
+  are priced with ten minutes. The cut-off is 15:30 IST for NFO, BFO and most
+  exchanges (when the settlement price of an expiring contract is fixed; a
+  stock option trades on to 15:45 with no time value left), 12:30 for CDS, the
+  close of that day's session in the market calendar for MCX and NCO (23:55
+  as shipped), 17:30 for CRYPTO and 21:30 for XAUT options.
+- **MCX** closes at 23:30 while the US is on daylight saving time (mid March
+  to early November), and the calendar does not change with it: in those
+  months set the MCX close to 23:30 under Admin, Market Timings, or the Greeks
+  count 25 minutes that are not there and implied volatility reads low.
 
 ## Errors
 
@@ -144,7 +180,7 @@ have an implied volatility. The answer is still a success, with
 |------|------|---------------|
 | 400 | `{"status": "error", "message": "Validation failed", "errors": {"exchange": ["Must be one of: NFO, BFO, MCX, CDS, NCO, BCD, NCDEX, CRYPTO."]}}` | A field is missing or not valid. Field errors are under `errors`. |
 | 400 | `Failed to fetch option price: Symbol 'NIFTY01JAN2010000CE' not found for exchange 'NFO'. ...` | The option is not in the master contract. |
-| 400 | `Option has expired on 06-Oct-2026` | The expiry cut-off has passed. |
+| 400 | `Option has expired on 06-Oct-2026` | The session the option expired in has closed. |
 | 401 | `Invalid openalgo apikey` | The key is wrong, or no broker is logged in. This endpoint answers 401, not 403, as on OpenAlgo web. |
 | 404 | `Option LTP not available` | The option's last price is 0. |
 | 404 | `Underlying LTP not available` | The underlying's last price is 0. |

@@ -227,11 +227,12 @@ Remove the dashes before sending it here.
 ### Greek Fields
 
 Present on a leg only when `with_greeks` is set, the leg has a price above 0
-and the contract has not expired.
+and the contract has not expired (past the cut-off, see below).
 
 | Field | Type | Description |
 |-------|------|-------------|
-| implied_volatility | number | Implied volatility in percent (`15.91` is 15.91%) |
+| implied_volatility | number or null | Implied volatility in percent (`15.91` is 15.91%); null when it is not reported (see `greeks_note`) |
+| greeks_note | string | On a leg whose IV is not reported: its price needs more than 500 percent volatility with under a day to expiry (a last trade from earlier), or no volatility gives it. `implied_volatility` is then null and the Greeks are those of a leg worth its intrinsic value: delta 1 or -1 in the money, 0 out of it, gamma, theta and vega 0 |
 | delta | number | Change in option price for a 1 point move of the underlying |
 | gamma | number | Change in delta for a 1 point move of the underlying |
 | theta | number | Change in option price per calendar day |
@@ -260,8 +261,18 @@ and the contract has not expired.
   less than the allowance is used as before, and the check reads last traded
   prices, so strikes that all last traded before a large move can outvote a
   fresh ATM pair the underlying does not vouch for.
-- Time to expiry runs to the exchange's cut-off: 15:30 IST for NFO, BFO and
-  most exchanges, 12:30 for CDS, 23:30 for MCX. `expiry_ts` is that instant.
+- Time to expiry is the real time left to the exchange's cut-off: 15:30 IST
+  for NFO, BFO and most exchanges, 12:30 for CDS, the close of that day's
+  session in the market calendar for MCX and NCO, 17:30 for CRYPTO (21:30 for
+  XAUT). `expiry_ts` is that instant. For NFO and BFO the cut-off is when the
+  settlement price of an expiring contract is fixed; a stock option trades on
+  to 15:45 with no time value left.
+- From the cut-off to the close of that day's session the legs carry no
+  `implied_volatility`, zero `gamma`, `theta` and `vega`, and a `delta` of 1
+  (call) or -1 (put) for an in-the-money leg settled by delivery (a stock
+  option) and 0 for every other leg, judged against `forward_price`. After the
+  session has closed the legs carry no Greeks. See
+  [OptionGreeks](./optiongreeks.md).
 - A leg with no time value (priced at or below its intrinsic value), or whose
   volatility cannot be solved, gets `implied_volatility: 0`, a delta of `1`
   (call) or `-1` (put) when it is in the money and `0` when it is not, and the
