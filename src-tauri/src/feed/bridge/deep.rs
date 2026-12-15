@@ -109,10 +109,17 @@ pub(super) fn on_main_levels(sub: FeedSubscription) -> FeedSubscription {
 
 impl BrokerBridge {
     /// Whether a Depth subscription of `key` at `depth` levels is served at
-    /// the main feed's levels now, as `applied_for` would route it.
+    /// the main feed's levels now: where it is held, if it is (a book the
+    /// plan sent to the main feed stays there after the plan's book is
+    /// freed), else as `applied_for` would route it.
     pub(super) fn on_main_levels_at(&self, key: &InstrumentKey, depth: u8) -> bool {
         let desired: DesiredKey = (key.clone(), Mode::Depth, depth);
-        matches!(self.applied_for(&desired), Ok(Applied::Main(s)) if s.depth != depth)
+        let held = self.state.lock().applied.get(&desired).cloned();
+        let applied = match held {
+            Some(applied) => Ok(applied),
+            None => self.applied_for(&desired),
+        };
+        matches!(applied, Ok(Applied::Main(s)) if s.depth != depth)
     }
 
     /// The deep books the plan had no room for, routed or refused on the

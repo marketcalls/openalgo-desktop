@@ -75,3 +75,33 @@ async fn a_book_past_the_plan_is_served_the_main_feeds_levels() {
     assert_eq!(depth.instrument_count(), 1);
     bridge.stop().await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_book_served_five_levels_stays_acked_so_after_the_plans_book_is_freed() {
+    let depth = Arc::new(WebSocketManager::new());
+    depth.set_room(Some(one_book()));
+    let symbols = SymbolResolver::new();
+    symbols.load(vec![row("SBIN", "3045"), row("INFY", "1594")]);
+    let bridge =
+        BrokerBridge::with_depth_manager(Arc::new(WebSocketManager::new()), depth.clone(), symbols);
+    bridge.set_deep_levels(Some(50));
+    bridge.start();
+    let sbin = InstrumentKey::new("SBIN", "NSE");
+    let infy = InstrumentKey::new("INFY", "NSE");
+
+    assert_eq!(bridge.subscribe(&sbin, Mode::Depth, 50).await, Ok(()));
+    settle().await;
+    assert_eq!(bridge.subscribe(&infy, Mode::Depth, 50).await, Ok(()));
+    settle().await;
+    assert!(bridge.serves_main_levels(&infy, 50));
+
+    // SBIN lets go of the plan's one book. INFY's book is held at 5 levels
+    // on the main feed and nothing moves it to the socket, so a second
+    // client asking for it at 50 levels is still told 5.
+    assert_eq!(bridge.unsubscribe(&sbin, Mode::Depth, 50).await, Ok(()));
+    settle().await;
+    assert_eq!(depth.instrument_count(), 0);
+    assert!(bridge.serves_main_levels(&infy, 50));
+    assert!(!bridge.applied_deep().iter().any(|s| s.symbol == "INFY"));
+    bridge.stop().await;
+}
