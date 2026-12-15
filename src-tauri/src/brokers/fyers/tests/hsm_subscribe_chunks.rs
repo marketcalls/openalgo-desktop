@@ -67,18 +67,16 @@ fn binary(m: &Message) -> &[u8] {
     }
 }
 
-/// Every topic of `frames` in order, each frame checked against both caps.
+/// Every topic of `frames` in order, each frame checked against both caps,
+/// written as Fyers' numbers rather than the builder's constants, so a cap
+/// raised in the builder fails here.
 fn decode_all(frames: &[Message]) -> Vec<String> {
     let mut topics = Vec::new();
     for frame in frames {
         let bytes = binary(frame);
-        assert!(bytes.len() <= MAX_FRAME_BYTES, "{} bytes", bytes.len());
+        assert!(bytes.len() <= 2048, "{} bytes", bytes.len());
         let (decoded, channel) = decode(bytes);
-        assert!(
-            decoded.len() <= MAX_TOPICS_PER_FRAME,
-            "{} topics",
-            decoded.len()
-        );
+        assert!(decoded.len() <= 100, "{} topics", decoded.len());
         assert_eq!(channel, HSM_CHANNEL);
         topics.extend(decoded);
     }
@@ -95,10 +93,7 @@ fn every_frame_stays_within_both_caps_and_keeps_every_topic_once() {
             .collect();
         assert!(!frames.is_empty());
         assert_eq!(decode_all(&frames), topics, "{count}");
-        assert!(
-            frames.len() >= count.div_ceil(MAX_TOPICS_PER_FRAME),
-            "{count}"
-        );
+        assert!(frames.len() >= count.div_ceil(100), "{count}");
     }
 }
 
