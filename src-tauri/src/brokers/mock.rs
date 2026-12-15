@@ -186,6 +186,9 @@ pub struct MockBroker {
     pub trims_after_close: Mutex<bool>,
     /// `history_on_session_grid` answers this (Nuvama's clock-grid bars).
     pub session_grid: Mutex<bool>,
+    /// `history_session_bar_seconds` answers this (Nubra's bars outside
+    /// the session).
+    pub session_bar_seconds: Mutex<Option<i64>>,
     /// History answers by interval, ahead of `history` (the session grid
     /// asks for a finer interval than the caller).
     pub history_by_interval: Mutex<HashMap<String, Vec<Candle>>>,
@@ -282,6 +285,7 @@ impl MockBroker {
             history: Mutex::new(None),
             trims_after_close: Mutex::new(false),
             session_grid: Mutex::new(false),
+            session_bar_seconds: Mutex::new(None),
             history_by_interval: Mutex::new(HashMap::new()),
             gtt: Mutex::new(None),
             gtt_book: Mutex::new(None),
@@ -719,6 +723,10 @@ impl Broker for MockBroker {
 
     fn history_on_session_grid(&self, _: &HistoryRequest) -> bool {
         *self.session_grid.lock()
+    }
+
+    fn history_session_bar_seconds(&self, _: &HistoryRequest) -> Option<i64> {
+        *self.session_bar_seconds.lock()
     }
 
     async fn place_gtt(&self, _: &AuthToken, _: &GttRequest) -> Result<GttResponse> {

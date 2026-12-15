@@ -180,7 +180,9 @@ pub fn candle_json(c: &Candle) -> Value {
     })
 }
 
-/// The broker's candles for `req`, each session opening at the pre-open
+/// The broker's candles for `req`, without the bars outside the session
+/// where the broker sends them (web nubra `keep_session_candles`,
+/// openalgo#2798), each session opening at the pre-open
 /// discovered price where the broker's bars include the pre-open
 /// (`pre_open`, web flattrade openalgo#2482), on the session grid where
 /// the broker's are not (`session_grid`), with bars at or after the close
@@ -197,6 +199,12 @@ pub async fn broker_candles(
     req: &HistoryRequest,
 ) -> crate::error::Result<Vec<Candle>> {
     let mut candles = h.broker.get_history(&h.auth, req).await?;
+    if let Some(bar_secs) = h.broker.history_session_bar_seconds(req) {
+        let exchange = history::session_exchange(&req.key.exchange);
+        candles = history::keep_session_candles(candles, bar_secs, |day| {
+            session_window_secs(ctx, day, exchange)
+        });
+    }
     if let Some(bar_minutes) = h.broker.history_pre_open_minutes(req) {
         candles = super::pre_open::open_sessions(ctx, req, bar_minutes, candles).await;
     }
@@ -214,6 +222,29 @@ pub async fn broker_candles(
     Ok(history::drop_bars_after_close(candles, |day| {
         session_close_ms(ctx, day, exchange)
     }))
+}
+
+/// `exchange`'s session on `day` as `(open, close)` epoch seconds, its
+/// earliest open and latest close (special sessions included); `None` when
+/// the calendar has no session for it that day or cannot be read, which
+/// leaves the bars as the broker sent them.
+fn session_window_secs(ctx: &AppState, day: NaiveDate, exchange: &str) -> Option<(i64, i64)> {
+    match super::market_calendar_service::timings_for(ctx, day) {
+        Ok(windows) => {
+            let mine = || windows.iter().filter(|w| w.exchange == exchange);
+            let open = mine().map(|w| w.start_time).min()?;
+            let close = mine().map(|w| w.end_time).max()?;
+            Some((open.div_euclid(1000), close.div_euclid(1000)))
+        }
+        Err(e) => {
+            tracing::warn!(
+                "Market calendar for {} could not be read; history bars outside the session are kept: {}",
+                day,
+                e.code()
+            );
+            None
+        }
+    }
 }
 
 /// The latest close of `exchange`'s sessions on `day`, epoch ms; `None`
@@ -691,6 +722,72 @@ mod tests {
         *mock.trims_after_close.lock() = false;
         let r = history(ctx, "SENSEX", "BSE_INDEX", "15m", day, day, "api").await;
         assert_eq!(stamps(&r), vec![ist(9, 15), ist(15, 15), ist(16, 0)]);
+    }
+
+    #[tokio::test]
+    async fn history_leaves_out_the_bars_a_broker_sends_outside_the_session() {
+        use crate::brokers::common::symbols::tests::row;
+        use crate::brokers::mock::MockBroker;
+        use crate::brokers::types::Candle;
+        use crate::brokers::{Broker, BrokerRegistry};
+        use std::sync::Arc;
+        // Web openalgo#2798: Nubra sends the pre-open (a flat 08:50 index
+        // bar, the discovered price at 09:09, a tick at 09:14:59) and the
+        // closing session after 15:30 with the day's 1m bars. Every history
+        // read leaves them out; a broker that sends none keeps every bar.
+        // Tuesday 2026-10-27, an NSE trading day 09:15 to 15:30.
+        let mock = Arc::new(MockBroker::new("nubra"));
+        let t = crate::state::testing::build(
+            BrokerRegistry::with(vec![mock.clone() as Arc<dyn Broker>]),
+            chrono::Utc::now(),
+        );
+        let ctx = &t.ctx;
+        ctx.load_symbol_cache(vec![row("RELIANCE", "RELIANCE", "NSE", "72329")]);
+        ctx.set_broker_session(Some(crate::state::BrokerSession {
+            broker_id: "nubra".into(),
+            auth_token: crate::security::Secret::new("t"),
+            feed_token: None,
+            user_id: "AB1".into(),
+            user_name: None,
+            authenticated_at: ctx.now(),
+        }));
+        let day = NaiveDate::from_ymd_opt(2026, 10, 27).unwrap();
+        let ist = |h: u32, m: u32| day.and_hms_opt(h, m, 0).unwrap().and_utc().timestamp() - 19_800;
+        let bar = |ts: i64| Candle {
+            timestamp: ts,
+            open: 1420.0,
+            high: 1421.0,
+            low: 1419.0,
+            close: 1420.5,
+            volume: 10,
+            ..Default::default()
+        };
+        let sent = [
+            (8, 50),
+            (9, 9),
+            (9, 14),
+            (9, 15),
+            (15, 29),
+            (15, 30),
+            (15, 39),
+        ];
+        *mock.history.lock() = Some(Ok(sent.iter().map(|&(h, m)| bar(ist(h, m))).collect()));
+        let stamps = |r: &Reply| -> Vec<i64> {
+            r.body["data"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["timestamp"].as_i64().unwrap())
+                .collect()
+        };
+        *mock.session_bar_seconds.lock() = Some(60);
+        let r = history(ctx, "RELIANCE", "NSE", "1m", day, day, "api").await;
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(stamps(&r), vec![ist(9, 15), ist(15, 29)]);
+
+        *mock.session_bar_seconds.lock() = None;
+        let r = history(ctx, "RELIANCE", "NSE", "1m", day, day, "api").await;
+        assert_eq!(stamps(&r).len(), sent.len());
     }
 
     /// A context with the mock broker logged in as `id` and SBIN and INFY

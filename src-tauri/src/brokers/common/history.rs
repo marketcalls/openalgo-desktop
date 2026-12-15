@@ -8,6 +8,7 @@
 use crate::brokers::types::Candle;
 use crate::clock::IST_OFFSET_SECS;
 use chrono::{NaiveDate, NaiveTime};
+use std::collections::HashMap;
 
 /// Inclusive date ranges of at most `max_days` days covering `[start, end]`.
 pub fn chunks(start: NaiveDate, end: NaiveDate, max_days: i64) -> Vec<(NaiveDate, NaiveDate)> {
@@ -218,6 +219,44 @@ pub(crate) fn fold_bars_after_close(
         );
     }
     out
+}
+
+/// Keep only the intraday candles (oldest first, `bar_secs` long) that
+/// belong to their IST day's session (web nubra `keep_session_candles`,
+/// openalgo#2798): one that ends at or before the open or starts at or
+/// after the close is left out, and one that starts before the open but
+/// runs past it holds session trades, so it moves to the open (the 1h bar
+/// at 14:00 on a Muhurat session opening 14:20), merged with a bar already
+/// there in the order they traded. `window_of` answers a day's session as
+/// `(open, close)` epoch seconds, or `None` when the calendar has no
+/// session that day (or cannot be read), which keeps the day as sent; it is
+/// asked once per day.
+pub(crate) fn keep_session_candles(
+    candles: Vec<Candle>,
+    bar_secs: i64,
+    mut window_of: impl FnMut(NaiveDate) -> Option<(i64, i64)>,
+) -> Vec<Candle> {
+    let mut windows: HashMap<NaiveDate, Option<(i64, i64)>> = HashMap::new();
+    for c in &candles {
+        if let Some(day) = ist_day(c.timestamp) {
+            windows.entry(day).or_insert_with(|| window_of(day));
+        }
+    }
+    let before = candles.len();
+    let kept = merge_bars(candles, |ts| {
+        let window = ist_day(ts).and_then(|day| windows.get(&day).copied().flatten());
+        let Some((open, close)) = window else {
+            return Some(ts);
+        };
+        (ts.saturating_add(bar_secs) > open && ts < close).then_some(ts.max(open))
+    });
+    if kept.len() < before {
+        tracing::debug!(
+            "Left {} history bar(s) outside the session out or moved them to the open",
+            before - kept.len()
+        );
+    }
+    kept
 }
 
 /// The IST calendar day of an epoch-seconds timestamp.
