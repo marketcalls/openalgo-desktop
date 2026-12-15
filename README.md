@@ -1050,6 +1050,12 @@ setup is in [docs/contributing.md](docs/contributing.md). Then:
 - **YouTube**: [@openalgo](https://www.youtube.com/@openalgo)
 - **GitHub Issues**: [Report bugs or request features](https://github.com/marketcalls/openalgo-desktop/issues)
 
+## Openflare Technologies Ecosystem
+
+This project is part of the **Openflare Technologies Ecosystem**, created by **Rajandran R** and developed and maintained by **Openflare Technologies**.
+
+Website: [openflare.in](https://openflare.in)
+
 ## License
 
 OpenAlgo Desktop is released under the GNU Affero General Public License v3.0.
