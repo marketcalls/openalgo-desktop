@@ -44,6 +44,9 @@ pub fn closest_strike(strikes: &[f64], ltp: f64) -> Option<f64> {
 }
 
 #[cfg(test)]
+mod reference_vectors_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

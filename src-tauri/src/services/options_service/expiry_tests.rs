@@ -164,3 +164,28 @@ async fn an_expired_batch_leg_has_no_time_value_or_iv() {
     assert_eq!(v["interest_rate"], json!(0));
     assert_eq!(v["greeks"]["delta"], json!(0));
 }
+
+/// Web `evals/math/data/expiry_close.json` (openalgo#2719): days of time
+/// value left at a fixed moment, to the 15:30 IST settlement cut-off of an
+/// NFO index or stock option, and none after it.
+#[tokio::test]
+async fn expiry_close_reference_legs() {
+    let data: Value = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/math/expiry_close.json"
+    ))
+    .unwrap();
+    let t = at(ist(2026, 7, 1, 10, 0));
+    for leg in data["legs"].as_array().unwrap() {
+        let s = |k: &str| leg[k].as_str().unwrap();
+        let when = |k: &str| {
+            DateTime::parse_from_rfc3339(s(k))
+                .unwrap()
+                .with_timezone(&Utc)
+        };
+        let cutoff = contract_cutoff(&t.ctx, s("expiry"), "NFO", s("root"), None).unwrap();
+        assert_eq!(cutoff, when("cutoff"), "{leg}");
+        let days = time_to_expiry(cutoff, when("at")).map_or(0.0, |(d, _)| d);
+        let want = leg["days"].as_f64().unwrap();
+        assert!((days - want).abs() < 1e-9, "{leg}: {days}");
+    }
+}
