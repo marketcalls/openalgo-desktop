@@ -1064,13 +1064,11 @@ async fn csrf_is_enforced_by_header_or_form_field() {
     // the CSRF refusal.
     let csrf_refused = json!({"status": "error",
         "message": "Your session has expired. Refresh the page and try again."});
-    let not_json = json!({"error": "The request could not be read. Reload the page and try again."});
+    let not_json =
+        json!({"error": "The request could not be read. Reload the page and try again."});
     let (s, v) = h
         .json(with_session(
-            form(
-                "/apikey/mode",
-                &[("mode", "auto"), ("csrf_token", &csrf)],
-            ),
+            form("/apikey/mode", &[("mode", "auto"), ("csrf_token", &csrf)]),
             &cookie,
             None,
         ))
@@ -1078,10 +1076,7 @@ async fn csrf_is_enforced_by_header_or_form_field() {
     assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &not_json));
     let (s, v) = h
         .json(with_session(
-            multipart(
-                "/apikey/mode",
-                &[("mode", "auto"), ("csrf_token", &csrf)],
-            ),
+            multipart("/apikey/mode", &[("mode", "auto"), ("csrf_token", &csrf)]),
             &cookie,
             None,
         ))
@@ -1089,10 +1084,7 @@ async fn csrf_is_enforced_by_header_or_form_field() {
     assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &not_json));
     let (s, v) = h
         .json(with_session(
-            multipart(
-                "/apikey/mode",
-                &[("mode", "auto"), ("csrf_token", "bad")],
-            ),
+            multipart("/apikey/mode", &[("mode", "auto"), ("csrf_token", "bad")]),
             &cookie,
             None,
         ))

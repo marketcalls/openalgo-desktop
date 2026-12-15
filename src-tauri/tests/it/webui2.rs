@@ -1091,7 +1091,10 @@ async fn assert_every_path_refused(h: &H, why: &str) {
     }
     assert_eq!(broker_writes(h), 0, "{why}: nothing reached the broker");
     let queued = action_center::list(&h.ctx.sqlite.conn().unwrap(), USER, None).unwrap();
-    assert!(queued.is_empty(), "{why}: nothing queued as if approved later");
+    assert!(
+        queued.is_empty(),
+        "{why}: nothing queued as if approved later"
+    );
 }
 
 /// Re-audit NEW-TR-05, which the web adopted in openalgo#2702: Semi-Auto is

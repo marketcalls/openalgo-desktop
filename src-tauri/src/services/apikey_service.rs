@@ -616,7 +616,14 @@ mod tests {
                 .execute("UPDATE api_keys SET order_mode = ?1", [v])
                 .unwrap();
         };
-        for stored in ["", "SEMI_AUTO", "semi-auto", "semi_auto ", "Auto", "unknown"] {
+        for stored in [
+            "",
+            "SEMI_AUTO",
+            "semi-auto",
+            "semi_auto ",
+            "Auto",
+            "unknown",
+        ] {
             store(stored);
             assert_eq!(
                 ApiKeyService::order_mode(&ctx),

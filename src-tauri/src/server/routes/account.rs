@@ -62,7 +62,11 @@ fn page_refusal(status: StatusCode, message: &str) -> Response {
 /// that account, and nothing is changed when it names any other. A signed
 /// out request never gets here: `require_user` answers 401 before the body
 /// is read.
-async fn page_body(account: &str, req: Request, what: &str) -> Result<Map<String, Value>, Response> {
+async fn page_body(
+    account: &str,
+    req: Request,
+    what: &str,
+) -> Result<Map<String, Value>, Response> {
     let refused = |status, message: &str| {
         tracing::warn!("{} refused: {}", what, message);
         page_refusal(status, message)
