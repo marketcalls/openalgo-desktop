@@ -55,6 +55,18 @@ fn page_refusal(status: StatusCode, message: &str) -> Response {
     json_response(status, json!({"error": message}))
 }
 
+/// A POST to the API Key page that is refused before anything changes.
+struct PageRefusal {
+    status: StatusCode,
+    message: &'static str,
+}
+
+impl IntoResponse for PageRefusal {
+    fn into_response(self) -> Response {
+        page_refusal(self.status, self.message)
+    }
+}
+
 /// The JSON object a POST to the API Key page carries, or the web's
 /// refusal (`_account_and_body`, openalgo#2699). The account changed is
 /// always the signed-in one: a `user_id`, which pages from earlier releases
@@ -66,10 +78,10 @@ async fn page_body(
     account: &str,
     req: Request,
     what: &str,
-) -> Result<Map<String, Value>, Response> {
-    let refused = |status, message: &str| {
+) -> Result<Map<String, Value>, PageRefusal> {
+    let refused = |status, message: &'static str| {
         tracing::warn!("{} refused: {}", what, message);
-        page_refusal(status, message)
+        PageRefusal { status, message }
     };
     if !is_json(&req) {
         return Err(refused(StatusCode::BAD_REQUEST, UNREADABLE_BODY));
@@ -92,7 +104,7 @@ async fn page_body(
 /// POST /apikey (json: `{}`) -> a new key for the signed-in account.
 pub async fn regenerate(State(ctx): Ctx, User(u): User, req: Request) -> Response {
     if let Err(refused) = page_body(&u.username, req, "API key regeneration").await {
-        return refused;
+        return refused.into_response();
     }
     let c2 = ctx.clone();
     let name = u.username.clone();
@@ -121,7 +133,7 @@ pub async fn regenerate(State(ctx): Ctx, User(u): User, req: Request) -> Respons
 pub async fn set_mode(State(ctx): Ctx, User(u): User, req: Request) -> Response {
     let body = match page_body(&u.username, req, "Order mode change").await {
         Ok(body) => body,
-        Err(refused) => return refused,
+        Err(refused) => return refused.into_response(),
     };
     let Some(mode) = body
         .get("mode")

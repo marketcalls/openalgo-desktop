@@ -55,11 +55,13 @@ fn the_form_adds_market_protection_only_for_market_types() {
     }
 }
 
-/// What the fake Kite saw: one entry per PUT, the path's order id and the
-/// form it was sent.
+/// One PUT the fake Kite received: the path's order id and the form.
+type Put = (String, HashMap<String, String>);
+
+/// What the fake Kite saw: one entry per PUT.
 #[derive(Clone, Default)]
 struct Kite {
-    puts: Arc<Mutex<Vec<(String, HashMap<String, String>)>>>,
+    puts: Arc<Mutex<Vec<Put>>>,
     reply: Arc<Mutex<Option<(StatusCode, Value)>>>,
 }
 
