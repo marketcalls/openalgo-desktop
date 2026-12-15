@@ -7,7 +7,8 @@
 //! account name, and invalid keys for 5 minutes. On a miss the HMAC index
 //! finds the one candidate row and Argon2 verifies it. The order mode
 //! (auto or semi-auto) is cached for 60 seconds and invalidated when it
-//! changes.
+//! changes; a mode that could not be read is never cached
+//! ([`OrderMode::Unknown`]).
 //!
 //! Every reader fills through the generation it read before its query, and
 //! every writer clears after its commit, so a check in flight across a
@@ -37,6 +38,43 @@ pub const INVALID_TTL: Duration = Duration::from_secs(300);
 pub const ORDER_MODE_CAP: usize = 128;
 pub const ORDER_MODE_TTL: Duration = Duration::from_secs(60);
 
+/// Whether the account's API orders are sent at once or wait for the
+/// trader's approval in the Action Center (web `database/order_mode.py`,
+/// openalgo#2702).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OrderMode {
+    Auto,
+    SemiAuto,
+    /// A mode that could not be read: the database failed, there is no API
+    /// key row, or the row holds neither mode. The trader may have asked to
+    /// approve every order, so every order path refuses it instead of
+    /// sending the order, and it is never cached.
+    Unknown,
+}
+
+impl OrderMode {
+    /// The mode an `api_keys.order_mode` value names, or `Unknown` for any
+    /// other value (web `OrderMode.from_stored`): nothing is coerced, so
+    /// `SEMI_AUTO`, `semi-auto` or an empty value is `Unknown`, never Auto.
+    pub fn from_stored(value: &str) -> Self {
+        match value {
+            "auto" => OrderMode::Auto,
+            "semi_auto" => OrderMode::SemiAuto,
+            _ => OrderMode::Unknown,
+        }
+    }
+
+    /// The stored name, or `None` for a mode that could not be read (what
+    /// the API Key page is sent: never a guessed `auto`).
+    pub fn as_stored(self) -> Option<&'static str> {
+        match self {
+            OrderMode::Auto => Some("auto"),
+            OrderMode::SemiAuto => Some("semi_auto"),
+            OrderMode::Unknown => None,
+        }
+    }
+}
+
 /// What a presented key turned out to be.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum KeyCheck {
@@ -63,7 +101,7 @@ pub struct ApiKeyCache {
     cache_key: [u8; 32],
     verified: TtlCache<String, String>,
     invalid: TtlCache<String, ()>,
-    order_mode: TtlCache<(), String>,
+    order_mode: TtlCache<(), OrderMode>,
     /// Argon2 checks run so far. They run only on an HMAC index hit, so an
     /// invented key never costs one.
     hash_checks: std::sync::atomic::AtomicU64,
@@ -139,7 +177,7 @@ impl ApiKeyCache {
     }
 
     /// The cached order mode and the generation to fill through.
-    fn order_mode(&self, now: Instant) -> (Option<String>, u64) {
+    fn order_mode(&self, now: Instant) -> (Option<OrderMode>, u64) {
         self.order_mode.get_with_generation(&(), now)
     }
 
@@ -316,21 +354,52 @@ impl ApiKeyService {
         api_keys::get_plaintext(&conn, &state.security)
     }
 
-    /// `auto` or `semi_auto`, cached for a minute.
-    pub fn order_mode(state: &AppState) -> Result<String> {
+    /// The order mode, cached for a minute (web `get_order_mode`). A read
+    /// that fails, a missing API key row and a stored value that is neither
+    /// mode are [`OrderMode::Unknown`], never Auto, and are not cached, so
+    /// the next order reads again (openalgo#2702).
+    pub fn order_mode(state: &AppState) -> OrderMode {
         let now = Instant::now();
         let (hit, gen) = state.api_keys.order_mode(now);
         if let Some(m) = hit {
-            return Ok(m);
+            return m;
         }
-        let mode = {
-            let conn = state.sqlite.conn()?;
-            api_keys::get_order_mode(&conn)?.unwrap_or_else(|| "auto".into())
-        };
+        let mode = Self::read_order_mode(state);
         #[cfg(test)]
         test_hooks::run(state);
-        state.api_keys.order_mode.fill((), mode.clone(), gen, now);
-        Ok(mode)
+        if mode != OrderMode::Unknown {
+            state.api_keys.order_mode.fill((), mode, gen, now);
+        }
+        mode
+    }
+
+    /// The stored order mode, uncached; `Unknown` (logged) when it cannot be
+    /// told.
+    fn read_order_mode(state: &AppState) -> OrderMode {
+        let stored = state
+            .sqlite
+            .conn()
+            .and_then(|conn| api_keys::get_order_mode(&conn));
+        match stored {
+            Ok(Some(value)) => {
+                let mode = OrderMode::from_stored(&value);
+                if mode == OrderMode::Unknown {
+                    tracing::error!(
+                        "The stored order mode is neither auto nor semi_auto: {:?}",
+                        value.chars().take(32).collect::<String>()
+                    );
+                }
+                mode
+            }
+            Ok(None) => {
+                tracing::error!("There is no API key row, so the order mode is unknown");
+                OrderMode::Unknown
+            }
+            Err(e) => {
+                tracing::error!("Could not read the order mode: {}", e);
+                OrderMode::Unknown
+            }
+        }
     }
 
     /// Store the order mode; the cache is invalidated after the write.
@@ -378,7 +447,7 @@ mod tests {
         c.fill("good", &KeyCheck::Valid("u".into()), c.generations(), t0);
         c.fill("bad", &KeyCheck::Invalid, c.generations(), t0);
         let gen = c.order_mode(t0).1;
-        c.order_mode.fill((), "auto".into(), gen, t0);
+        c.order_mode.fill((), OrderMode::Auto, gen, t0);
         let at = |d: Duration| t0 + d;
         assert_eq!(c.get("good", at(9 * H)), Some(KeyCheck::Valid("u".into())));
         assert_eq!(c.get("good", at(10 * H + Duration::from_secs(1))), None);
@@ -388,8 +457,8 @@ mod tests {
         );
         assert_eq!(c.get("bad", at(Duration::from_secs(301))), None);
         assert_eq!(
-            c.order_mode(at(Duration::from_secs(59))).0.as_deref(),
-            Some("auto")
+            c.order_mode(at(Duration::from_secs(59))).0,
+            Some(OrderMode::Auto)
         );
         assert_eq!(c.order_mode(at(Duration::from_secs(61))).0, None);
     }
@@ -515,21 +584,91 @@ mod tests {
     async fn an_order_mode_read_in_flight_across_a_change_is_not_cached() {
         let (t, _) = account();
         let ctx = t.ctx.clone();
-        assert_eq!(ApiKeyService::order_mode(&ctx).unwrap(), "auto");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Auto);
         ctx.api_keys.clear();
         let c2 = ctx.clone();
         test_hooks::before_next_fill(&ctx, move || {
             ApiKeyService::set_order_mode(&c2, "semi_auto").unwrap();
         });
         assert_eq!(
-            ApiKeyService::order_mode(&ctx).unwrap(),
-            "auto",
+            ApiKeyService::order_mode(&ctx),
+            OrderMode::Auto,
             "read before the change"
         );
-        assert_eq!(ApiKeyService::order_mode(&ctx).unwrap(), "semi_auto");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::SemiAuto);
         // A change invalidates a cached mode at once.
         ApiKeyService::set_order_mode(&ctx, "auto").unwrap();
-        assert_eq!(ApiKeyService::order_mode(&ctx).unwrap(), "auto");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Auto);
+    }
+
+    /// Web `test_order_mode_fails_closed.py` (openalgo#2702): a stored mode
+    /// that is neither `auto` nor `semi_auto` is unknown, never Auto, and
+    /// nothing is coerced. An unknown mode is never cached, so the value
+    /// written next is read at once, not after the cache's 60 seconds.
+    #[tokio::test]
+    async fn a_stored_mode_that_is_neither_is_unknown_and_never_cached() {
+        let (t, _) = account();
+        let ctx = t.ctx.clone();
+        let store = |v: &str| {
+            ctx.sqlite
+                .conn()
+                .unwrap()
+                .execute("UPDATE api_keys SET order_mode = ?1", [v])
+                .unwrap();
+        };
+        for stored in ["", "SEMI_AUTO", "semi-auto", "semi_auto ", "Auto", "unknown"] {
+            store(stored);
+            assert_eq!(
+                ApiKeyService::order_mode(&ctx),
+                OrderMode::Unknown,
+                "{stored:?}"
+            );
+            store("semi_auto");
+            assert_eq!(
+                ApiKeyService::order_mode(&ctx),
+                OrderMode::SemiAuto,
+                "read again after {stored:?}, not answered from the cache"
+            );
+            ctx.api_keys.clear();
+        }
+        // A value that is not text at all.
+        ctx.sqlite
+            .conn()
+            .unwrap()
+            .execute("UPDATE api_keys SET order_mode = 1", [])
+            .unwrap();
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Unknown);
+    }
+
+    /// openalgo#2702: no API key row and a read that fails are unknown,
+    /// never Auto, and neither is cached.
+    #[tokio::test]
+    async fn a_missing_row_or_a_failed_read_is_unknown_and_never_cached() {
+        let (t, _) = account();
+        let ctx = t.ctx.clone();
+        let exec = |sql: &str| ctx.sqlite.conn().unwrap().execute_batch(sql).unwrap();
+        exec("ALTER TABLE api_keys RENAME COLUMN order_mode TO order_mode_gone");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Unknown);
+        exec("ALTER TABLE api_keys RENAME COLUMN order_mode_gone TO order_mode");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Auto);
+        ctx.api_keys.clear();
+        exec("CREATE TABLE api_keys_kept AS SELECT * FROM api_keys; DELETE FROM api_keys;");
+        assert_eq!(ApiKeyService::order_mode(&ctx), OrderMode::Unknown);
+        exec("INSERT INTO api_keys SELECT * FROM api_keys_kept");
+        assert_eq!(
+            ApiKeyService::order_mode(&ctx),
+            OrderMode::Auto,
+            "read again once the row is back"
+        );
+    }
+
+    #[test]
+    fn only_the_two_stored_names_are_modes() {
+        assert_eq!(OrderMode::from_stored("auto"), OrderMode::Auto);
+        assert_eq!(OrderMode::from_stored("semi_auto"), OrderMode::SemiAuto);
+        assert_eq!(OrderMode::Auto.as_stored(), Some("auto"));
+        assert_eq!(OrderMode::SemiAuto.as_stored(), Some("semi_auto"));
+        assert_eq!(OrderMode::Unknown.as_stored(), None);
     }
 
     /// KEY-01: while the keys are locked nothing is checked and no cached

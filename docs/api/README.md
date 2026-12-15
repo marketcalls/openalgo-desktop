@@ -294,6 +294,7 @@ Dates and times:
 | 501 | `{"status": "error", "message": "..."}` | Your broker does not offer the operation (for example a live GTT with a broker that has none) |
 | 502 | `{"status": "error", "message": "The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again."}` | An order was sent and the broker's answer was lost (see below) |
 | 503 | `{"status": "error", "message": "Sign in to OpenAlgo to use the API. ..."}` | OpenAlgo is locked: nobody has signed in since it started, or you logged out |
+| 503 | `{"status": "error", "message": "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment."}` | Order endpoints and `/analyzer/toggle`: the account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 
 The request body is validated before the key is checked, so a request with both a bad field and a wrong key gets the 400.
 
@@ -302,6 +303,8 @@ The request body is validated before the key is checked, so a request with both 
 An order id in the answer means the broker accepted the order, not that it filled: check the order book, the trade book or the [order-update stream](./websocket-streaming/order-updates.md).
 
 When the connection to the broker drops after an order was sent, the broker may have taken it. `/placeorder`, `/placesmartorder` and `/optionsorder` then answer 502 with the sentence above, as the web does. Do not send that order again on its own: look for it in the order book first. `/basketorder`, `/splitorder` and `/optionsmultiorder` give the same sentence on the order it applies to, so read every result even when the request itself answers 200; sending the whole request again can place the other orders twice.
+
+An order mode that cannot be read is refused before anything happens. Every order placement, modify, cancel, cancel-all, close-position and GTT request, and `/analyzer/toggle`, first reads whether the account is in Auto or Semi-Auto mode (in analyzer mode the modify, cancel and close requests skip that read). When the read fails, or the stored mode is neither, the request returns 503 with "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment." Nothing was sent to the broker or queued in the Action Center, so sending it again is safe. This is the web's behaviour (openalgo#2702).
 
 A 429 is different: an API limit or OpenAlgo's broker pacing refused the request before anything was sent, and the message says which. There is no idempotency key; the order book is the record.
 
@@ -332,6 +335,6 @@ Any HTTP client that can send JSON works the same way.
 - In the desktop, a request sent by a web page from another site in your browser is refused with 403 `Invalid openalgo apikey` before its key is checked, so a page you happen to open cannot use or lock out your key. The web lets the operator allow other sites through `CORS_ALLOWED_ORIGINS`; the desktop has no such setting.
 - In the desktop, the six portfolio and SIP backtester endpoints are not served (above).
 - In the desktop, an order sent to your broker with no definite answer (a timeout or a dropped connection after sending) is never sent again: OpenAlgo finds it in the broker's order book. The answer keeps the web's error shape. See [Order placement outcomes](../port/order-outcomes.md).
-- In the desktop, an order is refused (500, nothing sent) when OpenAlgo cannot read whether Semi-Auto is on. The web treats an unreadable order mode as Auto and sends the order.
+- In the desktop, a failed read of the order mode is refused with 503 as on the web, and so is a missing API key row. OpenAlgo itself (Flow, the Agent, MCP, a Chartink alert, a strategy) reaches these endpoints in process: the protective exits it sends for its own positions skip the order mode, as before.
 - In the desktop, an order quantity above 2147483647 is refused before anything is sent.
 - Rate limits, order pacing and some sandbox answers differ in places; each page lists its own differences, and [Rate limiting](./rate-limiting.md) lists the limits.

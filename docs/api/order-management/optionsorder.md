@@ -269,7 +269,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 - An order the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
 - In the desktop, a live order quantity above 2147483647 is refused before anything is sent; the web has no such check.
 - In the desktop, an order sent with no definite answer from the broker is never sent again: OpenAlgo looks for it in the broker's order book. The answer keeps the web's shape. See [Order placement outcomes](../../port/order-outcomes.md).
-- In the desktop, if OpenAlgo cannot read whether the order mode is Semi-Auto, the order is refused (500) instead of being placed; the web places it.
+- If OpenAlgo cannot read whether the order mode is Semi-Auto, the order is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 
 ---
 

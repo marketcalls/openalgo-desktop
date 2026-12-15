@@ -890,11 +890,10 @@ approved orders, strategy and OpenScript Stop exits, scalping protection.
 In the desktop, an order mode that cannot be read is a refusal, not
 "execute" (`order_service::semi_auto`, NEW-TR-05, PR #163): every queueable
 order and every call Semi-Auto refuses an API client (modify, cancel, cancel
-all, close position, GTT modify and cancel) answers HTTP 500 with
-`status: error` and "OpenAlgo could not read whether your orders wait for
-approval in the Action Center (Semi-Auto), so nothing was sent. Try again in a
-moment; if it keeps happening, restart OpenAlgo." The web fails open and
-sends the order. Because strategy orders never read the order mode, an
+all, close position, GTT modify and cancel) answers HTTP 503 with
+`status: error` and "OpenAlgo could not read whether this account needs your
+approval for orders, so nothing was sent. Try again in a moment." The web does
+the same since openalgo#2702 (it failed open before). Because strategy orders never read the order mode, an
 unreadable mode cannot hold a strategy's stop.
 
 ### Live runs from the /trading terminal (OpenScript)

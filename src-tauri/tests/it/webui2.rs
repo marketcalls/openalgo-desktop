@@ -1007,18 +1007,102 @@ async fn approve_all_and_other_queueable_types() {
         .all(|r| r.broker_status.as_deref() != Some("submitting")));
 }
 
-/// Re-audit NEW-TR-05: Semi-Auto is on and the order mode cannot be read,
-/// while the API key is still verified from its cache. Every queueable
-/// order, and every call Semi-Auto refuses an API client, answers an error
-/// and sends nothing to the broker: the web reads the failure as Auto and
-/// executes, so an order meant to wait for approval went straight out. The
-/// app's own orders for the trader (a protective exit) still go. Readable
-/// again, the same order queues.
+/// Every API-client request Semi-Auto governs: the seven that queue and the
+/// six it refuses.
+fn semi_auto_paths() -> Vec<(&'static str, Value)> {
+    let leg = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1,
+        "pricetype": "MARKET", "product": "MIS"});
+    let mut split = place_body();
+    split["quantity"] = json!(5);
+    split["splitsize"] = json!(2);
+    let gtt = json!({"strategy": "t", "trigger_type": "SINGLE", "exchange": "NSE",
+        "symbol": "SBIN", "action": "BUY", "product": "CNC", "quantity": 1, "price": 900,
+        "triggerprice_sl": 905});
+    let mut gtt_modify = gtt.clone();
+    gtt_modify["trigger_id"] = json!("GTT-1");
+    vec![
+        ("/api/v1/placeorder", place_body()),
+        (
+            "/api/v1/placesmartorder",
+            json!({"strategy": "t", "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+                "quantity": 1, "position_size": 1, "pricetype": "MARKET", "product": "MIS"}),
+        ),
+        (
+            "/api/v1/basketorder",
+            json!({"strategy": "t", "orders": [leg]}),
+        ),
+        ("/api/v1/splitorder", split),
+        ("/api/v1/placegttorder", gtt),
+        (
+            "/api/v1/modifyorder",
+            json!({"strategy": "t", "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
+                "orderid": "1", "product": "MIS", "pricetype": "LIMIT", "price": 100,
+                "quantity": 2, "disclosed_quantity": 0, "trigger_price": 0}),
+        ),
+        (
+            "/api/v1/cancelorder",
+            json!({"strategy": "t", "orderid": "1"}),
+        ),
+        ("/api/v1/cancelallorder", json!({"strategy": "t"})),
+        ("/api/v1/closeposition", json!({"strategy": "t"})),
+        ("/api/v1/modifygttorder", gtt_modify),
+        (
+            "/api/v1/cancelgttorder",
+            json!({"strategy": "t", "trigger_id": "GTT-1"}),
+        ),
+    ]
+}
+
+/// The calls to the broker that would act on an order.
+fn broker_writes(h: &H) -> usize {
+    h.mock
+        .calls()
+        .iter()
+        .filter(|c| {
+            matches!(
+                c,
+                MockCall::PlaceOrder(_)
+                    | MockCall::ModifyOrder(_)
+                    | MockCall::CancelOrder(_)
+                    | MockCall::CancelAll
+                    | MockCall::CloseAll
+                    | MockCall::PlaceGtt
+                    | MockCall::ModifyGtt(_)
+                    | MockCall::CancelGtt(_)
+            )
+        })
+        .count()
+}
+
+/// Every request Semi-Auto governs answers the web's 503 with its sentence,
+/// sends nothing to the broker and queues nothing (openalgo#2702).
+async fn assert_every_path_refused(h: &H, why: &str) {
+    const ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.";
+    for (path, body) in semi_auto_paths() {
+        let (s, v) = h.api(path, body).await;
+        assert_eq!(
+            (s, v),
+            (
+                StatusCode::SERVICE_UNAVAILABLE,
+                json!({"status": "error", "message": ORDER_MODE_UNREADABLE})
+            ),
+            "{why}: {path}"
+        );
+    }
+    assert_eq!(broker_writes(h), 0, "{why}: nothing reached the broker");
+    let queued = action_center::list(&h.ctx.sqlite.conn().unwrap(), USER, None).unwrap();
+    assert!(queued.is_empty(), "{why}: nothing queued as if approved later");
+}
+
+/// Re-audit NEW-TR-05, which the web adopted in openalgo#2702: Semi-Auto is
+/// on and the order mode cannot be read, while the API key is still
+/// verified from its cache. Every queueable order, and every call Semi-Auto
+/// refuses an API client, answers the web's 503 and sends nothing to the
+/// broker. The app's own orders for the trader (a protective exit) still
+/// go. Readable again, the same order queues.
 #[tokio::test]
 async fn an_unreadable_order_mode_sends_nothing_for_an_api_client() {
-    use openalgo_desktop_lib::services::order_service::{
-        place_order, Route, ORDER_MODE_UNREADABLE,
-    };
+    use openalgo_desktop_lib::services::order_service::{place_order, Route};
     let h = H::new(true).await;
     h.semi_auto();
     let (s, v) = h.api("/api/v1/funds", json!({})).await;
@@ -1035,55 +1119,7 @@ async fn an_unreadable_order_mode_sends_nothing_for_an_api_client() {
             .unwrap()
     };
     column("order_mode", "order_mode_unreadable");
-    let leg = json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1,
-        "pricetype": "MARKET", "product": "MIS"});
-    for (path, body) in [
-        ("/api/v1/placeorder", place_body()),
-        (
-            "/api/v1/placesmartorder",
-            json!({"strategy": "t", "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
-                "quantity": 1, "position_size": 1, "pricetype": "MARKET", "product": "MIS"}),
-        ),
-        (
-            "/api/v1/basketorder",
-            json!({"strategy": "t", "orders": [leg]}),
-        ),
-        (
-            "/api/v1/modifyorder",
-            json!({"strategy": "t", "symbol": "SBIN", "exchange": "NSE", "action": "BUY",
-                "orderid": "1", "product": "MIS", "pricetype": "LIMIT", "price": 100,
-                "quantity": 2, "disclosed_quantity": 0, "trigger_price": 0}),
-        ),
-        (
-            "/api/v1/cancelorder",
-            json!({"strategy": "t", "orderid": "1"}),
-        ),
-        ("/api/v1/cancelallorder", json!({"strategy": "t"})),
-        ("/api/v1/closeposition", json!({"strategy": "t"})),
-    ] {
-        let (s, v) = h.api(path, body).await;
-        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}: {}", path, v);
-        assert_eq!(v["status"], "error", "{}", path);
-        assert_eq!(v["message"], ORDER_MODE_UNREADABLE, "{}", path);
-    }
-    let broker_calls = h
-        .mock
-        .calls()
-        .iter()
-        .filter(|c| {
-            matches!(
-                c,
-                MockCall::PlaceOrder(_)
-                    | MockCall::ModifyOrder(_)
-                    | MockCall::CancelOrder(_)
-                    | MockCall::CancelAll
-                    | MockCall::CloseAll
-            )
-        })
-        .count();
-    assert_eq!(broker_calls, 0, "nothing reached the broker");
-    let queued = action_center::list(&h.ctx.sqlite.conn().unwrap(), USER, None).unwrap();
-    assert!(queued.is_empty(), "nothing queued as if approved later");
+    assert_every_path_refused(&h, "a read that fails").await;
 
     // A protective exit the app places for the trader is never held by it.
     let exit = json!({"strategy": "t", "symbol": "SBIN", "exchange": "NSE", "action": "SELL",
@@ -1109,6 +1145,34 @@ async fn an_unreadable_order_mode_sends_nothing_for_an_api_client() {
         v
     );
     assert_eq!(h.places(), 1, "queued, not sent");
+}
+
+/// Web `test_order_mode_fails_closed.py` (openalgo#2702): a stored mode that
+/// is neither `auto` nor `semi_auto`, and no API key row at all, is
+/// unknown, never Auto: every governed request is refused and nothing is
+/// sent. Unknown is never cached, so the mode written next applies to the
+/// very next order. The key stays verified from its cache throughout.
+#[tokio::test]
+async fn a_stored_mode_that_is_neither_or_no_key_row_sends_nothing() {
+    let h = H::new(true).await;
+    let (s, v) = h.api("/api/v1/funds", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "the key is verified and cached: {}", v);
+    let exec = |sql: &str| h.ctx.sqlite.conn().unwrap().execute_batch(sql).unwrap();
+    for stored in ["SEMI_AUTO", "", "semi-auto"] {
+        exec(&format!("UPDATE api_keys SET order_mode = '{stored}'"));
+        assert_every_path_refused(&h, &format!("stored {stored:?}")).await;
+    }
+    exec("CREATE TABLE api_keys_kept AS SELECT * FROM api_keys; DELETE FROM api_keys;");
+    assert_every_path_refused(&h, "no API key row").await;
+    exec("INSERT INTO api_keys SELECT * FROM api_keys_kept; UPDATE api_keys SET order_mode = 'semi_auto';");
+    let (s, v) = h.api("/api/v1/placeorder", place_body()).await;
+    assert_eq!(
+        (s, v["mode"].as_str()),
+        (StatusCode::OK, Some("semi_auto")),
+        "read again at once, not answered from a cache: {}",
+        v
+    );
+    assert_eq!(broker_writes(&h), 0, "queued, not sent");
 }
 
 #[tokio::test]

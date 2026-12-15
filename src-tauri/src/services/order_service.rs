@@ -182,19 +182,21 @@ async fn apply_leverage(h: &BrokerHandle, ctx: &AppState, req: &Value, order: &R
     }
 }
 
-/// What an API-key client reads when the order mode cannot be read.
-pub const ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether your orders wait for approval in the Action Center (Semi-Auto), so nothing was sent. Try again in a moment; if it keeps happening, restart OpenAlgo.";
+/// What an API-key client reads when the order mode cannot be read (web
+/// `ORDER_MODE_UNREADABLE_MESSAGE`, openalgo#2702).
+pub const ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.";
 
-/// Whether the order mode is Semi-Auto, or the refusal when it cannot be
-/// read: never a default (re-audit NEW-TR-05; the web reads a failure as
-/// Auto and executes).
+/// Whether the order mode is Semi-Auto, or the web's 503 refusal when it
+/// cannot be read: never a default (re-audit NEW-TR-05, which the web
+/// adopted in openalgo#2702). Nothing is queued either: the queue lives in
+/// the same database.
 pub fn semi_auto(ctx: &AppState) -> Result<bool, Reply> {
-    super::apikey_service::ApiKeyService::order_mode(ctx)
-        .map(|m| m == "semi_auto")
-        .map_err(|e| {
-            tracing::error!("Could not read the order mode: {}", e);
-            Reply::error(500, ORDER_MODE_UNREADABLE)
-        })
+    use super::apikey_service::{ApiKeyService, OrderMode};
+    match ApiKeyService::order_mode(ctx) {
+        OrderMode::Auto => Ok(false),
+        OrderMode::SemiAuto => Ok(true),
+        OrderMode::Unknown => Err(Reply::error(503, ORDER_MODE_UNREADABLE)),
+    }
 }
 
 /// The web's status for a broker-side failure.

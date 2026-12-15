@@ -25,7 +25,11 @@ pub async fn get_apikey(State(ctx): Ctx, User(u): User) -> Response {
         Ok(k) => k,
         Err(e) => return e.into_response(),
     };
-    let mode = ApiKeyService::order_mode(&ctx).unwrap_or_else(|_| "auto".into());
+    // `null` when there is no key or its mode could not be read, never a
+    // guessed `auto` (web openalgo#2702).
+    let mode = key
+        .as_ref()
+        .and_then(|_| ApiKeyService::order_mode(&ctx).as_stored());
     no_store(json_response(
         StatusCode::OK,
         json!({

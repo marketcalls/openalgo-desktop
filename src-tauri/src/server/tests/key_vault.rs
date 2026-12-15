@@ -950,7 +950,10 @@ async fn a_logout_clears_every_cache() {
         .to_string();
     assert!(ApiKeyService::is_valid(&ctx, &key));
     assert!(!ApiKeyService::is_valid(&ctx, "not-the-key"));
-    ApiKeyService::order_mode(&ctx).unwrap();
+    assert_eq!(
+        ApiKeyService::order_mode(&ctx),
+        crate::services::apikey_service::OrderMode::Auto
+    );
     ctx.load_symbol_cache(vec![crate::brokers::common::symbols::tests::row(
         "SBIN", "SBIN-EQ", "NSE", "3045",
     )]);

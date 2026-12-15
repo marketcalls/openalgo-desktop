@@ -136,6 +136,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | `{'strategy': ['Missing data for required field.']}` | `strategy` is missing |
 | 400 | The broker's own reason, for example `Zerodha did not return your order book, so no order was cancelled. Check your orders and try again.` | The broker refused, or its order book could not be read |
 | 403 | `Cancel all orders operation is not allowed in Semi-Auto mode. Please switch to Auto mode to cancel orders.` | The API key's order mode is Semi-Auto (live mode only) |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 | 500 | `Failed to cancel all orders due to internal error` | No usable answer from the broker |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
@@ -152,7 +153,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 - Analyzer mode cancels SL and SL-M orders waiting for their trigger too. The web's sandbox left them working until OpenAlgo web 1573abdb0 (it looked for the status `trigger_pending`); the desktop always cancelled them.
 - In the desktop, when the broker's order book cannot be read, the answer is an error that says nothing was cancelled. For several brokers the web answers success with nothing cancelled.
-- In the desktop, if the order mode (Auto or Semi-Auto) cannot be read, a live cancel all is refused with 500 and nothing is sent; the web treats an unreadable mode as Auto.
+- If the order mode (Auto or Semi-Auto) cannot be read, a live cancel all is refused with 503 and nothing is sent, as on the web (openalgo#2702).
 
 ---
 

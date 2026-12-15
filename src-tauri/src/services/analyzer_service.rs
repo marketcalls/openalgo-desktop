@@ -35,12 +35,12 @@ enum ModeChange {
 const STATUS_UNREADABLE: &str = "The analyzer status could not be read just now. Try again.";
 
 /// `/api/v1/analyzer/toggle` in Semi-Auto: the web's refusal, word for word
-/// (`services/analyzer_service.py`, 403).
-pub(crate) const TOGGLE_SEMI_AUTO: &str = "Operation analyzer/toggle is not allowed in Semi-Auto mode. This operation can only be performed by the client via the UI. This restriction ensures SEBI Research Analyst compliance where mode switching is a client-only decision.";
+/// (`ANALYZER_TOGGLE_SEMI_AUTO_MESSAGE`, 403, openalgo#2702).
+pub(crate) const TOGGLE_SEMI_AUTO: &str = "Analyzer mode cannot be switched through the API while Semi-Auto mode is on. Switch it yourself from the top bar in OpenAlgo.";
 
 /// `/api/v1/analyzer/toggle` when the order mode cannot be read: nothing is
-/// switched (the web reads a failure as Auto and switches).
-const TOGGLE_ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether your orders wait for approval in the Action Center (Semi-Auto), so analyzer mode was not changed. Try again in a moment; if it keeps happening, restart OpenAlgo.";
+/// switched (web `ANALYZER_TOGGLE_UNREADABLE_MESSAGE`, 503).
+const TOGGLE_ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether this account needs your approval for orders, so analyzer mode was not changed. Try again in a moment.";
 
 /// The mode as the answers name it.
 fn mode_name(analyze_mode: bool) -> &'static str {
@@ -155,11 +155,12 @@ impl AnalyzerService {
     /// made.
     pub async fn toggle_reply(state: &AppState, mode: bool) -> Reply {
         // Semi-Auto: switching modes is the client's own decision, made in
-        // the app, never by an API caller (docs-32, web 403).
+        // the app, never by an API caller (docs-32, web 403 since
+        // openalgo#2702 keyed its read by the account).
         match super::order_service::semi_auto(state) {
             Ok(false) => {}
             Ok(true) => return Reply::error(403, TOGGLE_SEMI_AUTO),
-            Err(_) => return Reply::error(500, TOGGLE_ORDER_MODE_UNREADABLE),
+            Err(_) => return Reply::error(503, TOGGLE_ORDER_MODE_UNREADABLE),
         }
         let on = match Self::set_mode(state, mode).await {
             Ok(on) => on,

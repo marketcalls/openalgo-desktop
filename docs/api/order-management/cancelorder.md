@@ -92,6 +92,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | The broker's own reason | The broker refused the cancel |
 | 429 | `OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn. Try again in a few seconds.` | The cancel would have waited more than 10 seconds for its turn at the broker; it was not sent |
 | 403 | `Cancel order operation is not allowed in Semi-Auto mode. Please switch to Auto mode to cancel orders.` | The API key's order mode is Semi-Auto (live mode only) |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 | 500 | `Failed to cancel order due to internal error` | No usable answer from the broker |
 
 In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
@@ -118,7 +119,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - A cancel the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
-- In the desktop, if the order mode (Auto or Semi-Auto) cannot be read, a live cancel is refused with 500 and nothing is sent; the web treats an unreadable mode as Auto.
+- If the order mode (Auto or Semi-Auto) cannot be read, a live cancel is refused with 503 and nothing is sent, as on the web (openalgo#2702).
 
 ---
 

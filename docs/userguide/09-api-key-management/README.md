@@ -45,8 +45,16 @@ orders) wait in the Action Center, while modify, cancel, cancel-all and
 close-position requests from the API are refused with a message such as
 "Modify order operation is not allowed in Semi-Auto mode. Please switch to
 Auto mode to modify orders." A tool cannot switch analyzer mode either: in
-Semi-Auto that switch is yours alone, made in the app. Read-only calls
-(funds, books, quotes) always answer at once.
+Semi-Auto that switch is yours alone, made in the app: switch it yourself
+from the top bar. Read-only calls (funds, books, quotes) always answer at once.
+
+If OpenAlgo cannot read your order mode (the database is busy or failed, or the
+stored mode is missing), it does not guess Auto: every order your API key
+places, every analyzer-mode switch and, outside analyzer mode, every modify,
+cancel and close is refused with "OpenAlgo could not read whether this account
+needs your approval for orders, so nothing was sent. Try again in a moment."
+Nothing reaches the broker and nothing is queued, so it is safe to send the
+request again.
 
 ### API Playground
 
@@ -182,6 +190,7 @@ turned on.
 | "Sign in to OpenAlgo to use the API." | Sign in to OpenAlgo Desktop. The key is not the problem |
 | An order waits instead of being placed | Order Execution Mode is Semi-Auto: open **Action Center** |
 | "... is not allowed in Semi-Auto mode" | Switch to **Auto Mode** to modify, cancel or close from the API |
+| "could not read whether this account needs your approval" | Nothing was sent. Send the request again in a moment; if it keeps happening, the error log on the Diagnostics page names the cause |
 | A field error such as "Missing data for required field." | Compare your request with the [API reference](../../api/README.md) |
 | Requests from another device are refused after a few tries | Several invalid keys in a minute block that device for a while. Fix the key and wait |
 | An AI client says "OpenAlgo did not accept this AI client's token" | The token was revoked or copied incorrectly. Create a new one |
