@@ -35,7 +35,9 @@
       "broker/fyers/fyers_ws_limits.toml"
     ],
     "notes": [
-      "The corpus oracle is pinned to a web before openalgo#2735, which has no TBT cap, so this case is worked by hand: _tbt_cap_reached refuses the second 50-level symbol on Standard (tbt symbols_per_connection 1), subscribe falls back to the HSM 5-level depth and answers actual_depth 5, which the proxy acknowledges."
+      "The corpus oracle is pinned to a web before openalgo#2735, which has no TBT cap, so this case is worked by hand: _tbt_cap_reached refuses the second 50-level symbol on Standard (tbt symbols_per_connection 1).",
+      "The web sends a Depth subscribe to TBT only for the 'SYM:50' spelling (fyers_websocket_adapter.py:422): only there does the cap apply and the refused book answer actual_depth 5, which the proxy acknowledges. A plain-symbol depth-50 subscribe, as this case sends, the web streams at HSM's five levels without trying TBT and acknowledges the 50 asked for (server.py:1740).",
+      "The desktop streams TBT for a plain depth 50 (tbt_50_depth decision), so the plan's cap applies to it, and the book refused by the cap is acknowledged at the five levels it streams (deep-book-fallback: depth names the levels streamed), as the web does for the 'SYM:50' spelling."
     ]
   }
 }
