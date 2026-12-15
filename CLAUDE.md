@@ -795,16 +795,21 @@ home and data folder and ephemeral ports, hold it in a guard that kills and
 reaps it, and stop it if it starts the full app. The `mcp` subcommand is a thin
 forwarder and must never open the data folder or a listener.
 
-The maintainer's Mac is a Mac mini (M4, 10 cores) with 16 GB of RAM
-(2026-11-17; the earlier machine had 8 GB, on which four agents building at
-once swapped for hours). Up to four agents may work at a time, each with
-`CARGO_BUILD_JOBS=4` and one cargo command at a time; iterate with filtered
-test runs and run the full suite once before pushing. Only one of them builds
+The build Mac is a MacBook Air (M1, 8 cores) with 8 GB of RAM (2026-12-15).
+One rustc of the crate's lib tests peaks near 8 GB, so memory is the tight
+limit. With `CARGO_BUILD_JOBS=4`, cargo compiled the lib test, the `it` test
+and the binary side by side; swap filled and a 10-minute compile took 3.5
+hours. The build lane (`.lane/cargo-lane.sh`) therefore sets
+`CARGO_BUILD_JOBS=2`. Up to four agents may work at a time, with one cargo
+command at a time; iterate with filtered test runs and run the full suite
+once before pushing. A compile that runs past 30 minutes is thrashing: stop
+that rustc by its PID, never with `pkill`. Before you plan a build, check
+`sysctl vm.swapusage`, and mention to the maintainer which apps hold memory. Only one of them builds
 at any moment, whatever the RAM: two worktrees building the crate in the
 shared target folder overwrite each other's build-script output, so each
 forces the other's library to recompile and both test runs stretch past an
 hour. Let one agent hold the build lane while the others write code, then
-swap. The disk (228 GB, about 23 GB free on 2026-11-17) is now the tighter
+swap. The disk (228 GB, about 21 GB free on 2026-12-15) is the other
 limit: every worktree path that builds adds its own copy of the crate's
 artefacts to the shared folder, so more agents means less free disk.
 
