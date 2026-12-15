@@ -1074,10 +1074,28 @@ fn broker_writes(h: &H) -> usize {
         .count()
 }
 
+/// The order log, oldest first: `(api_type, response_data)`.
+fn order_log(h: &H) -> Vec<(String, Value)> {
+    let mut rows: Vec<(String, Value)> = h
+        .ctx
+        .logs
+        .recent_order_logs(i64::MAX)
+        .unwrap()
+        .into_iter()
+        .map(|(api_type, _, response)| (api_type, serde_json::from_str(&response).unwrap()))
+        .collect();
+    rows.reverse();
+    rows
+}
+
 /// Every request Semi-Auto governs answers the web's 503 with its sentence,
-/// sends nothing to the broker and queues nothing (openalgo#2702).
+/// sends nothing to the broker and queues nothing (openalgo#2702). The six
+/// it refuses rather than queues each write that refusal to the order log,
+/// as the web's `refuse_unless_auto` publishes it; the seven that would
+/// queue write nothing, as the web's `hold_for_approval`.
 async fn assert_every_path_refused(h: &H, why: &str) {
     const ORDER_MODE_UNREADABLE: &str = "OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.";
+    let logged_before = order_log(h).len();
     for (path, body) in semi_auto_paths() {
         let (s, v) = h.api(path, body).await;
         assert_eq!(
@@ -1095,6 +1113,29 @@ async fn assert_every_path_refused(h: &H, why: &str) {
         queued.is_empty(),
         "{why}: nothing queued as if approved later"
     );
+    let refusal = json!({"status": "error", "message": ORDER_MODE_UNREADABLE});
+    let expected: Vec<(String, Value)> = [
+        "modifyorder",
+        "cancelorder",
+        "cancelallorder",
+        "closeposition",
+        "modifygttorder",
+        "cancelgttorder",
+    ]
+    .into_iter()
+    .map(|api_type| (api_type.to_string(), refusal.clone()))
+    .collect();
+    // The log subscriber writes off the request path; wait for the six,
+    // then give a seventh time to show up.
+    for _ in 0..400 {
+        if order_log(h).len() >= logged_before + expected.len() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    let logged = order_log(h).split_off(logged_before);
+    assert_eq!(logged, expected, "{why}: the order log holds each refusal");
 }
 
 /// Re-audit NEW-TR-05, which the web adopted in openalgo#2702: Semi-Auto is
