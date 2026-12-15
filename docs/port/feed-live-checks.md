@@ -37,7 +37,10 @@ broker, symbol, time and the frame text.
   5: the ticker as `token`, the levels present, the book's own feed time.
 - **Delta Exchange:** the ticker's best bid/ask and the order book on a live
   perpetual.
-- **Nubra:** the message time as the timestamp.
+- **Nubra:** the message time as the timestamp, in epoch milliseconds
+  (Nubra stamps nanoseconds; web openalgo#2798); NIFTY and SENSEX stream
+  under their short names, and an MCX or F&O contract under its broker
+  symbol (openalgo#2798, #2810); an index quote's previous close.
 - **Kotak:** a subscribe made during login is sent once; the order socket's
   login fallback after 10 s (needs a session that answers slowly), and which
   of the two `cn` encodings Kotak accepts; the packet's change (`nc`) agrees

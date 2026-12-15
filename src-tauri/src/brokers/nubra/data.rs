@@ -6,12 +6,19 @@
 //!   socket is the streaming feed). `/orderbooks` carries no open/high/low
 //!   or OI for a quote, exactly as on the web's REST path.
 //! * Indices have no order book: a one-shot market socket subscription to
-//!   the `index_bucket` channel (1-minute candles) for the snapshot wait,
-//!   like the web's index path; zeros when nothing arrives.
+//!   the `index_bucket` channel (1-minute candles, the open) and the
+//!   `index` channel (value and previous close), both under the index's
+//!   short broker symbol, until the previous close arrives or the snapshot
+//!   wait ends, like the web's index path (openalgo#2798, #2810); zeros
+//!   when nothing arrives.
 //! * History: `POST /charts/timeseries`, chunked per interval (web
-//!   `chunk_limits`), whole UTC days clipped to now, 1 request a second,
-//!   timestamps in nanoseconds, prices in paise; D/W/M candles normalised to
-//!   midnight UTC. No OI history.
+//!   `chunk_limits`: 1s a day at a time, D ten years), whole UTC days
+//!   clipped to now, 1 request a second, timestamps in nanoseconds, prices
+//!   in paise; D/W/M candles normalised to midnight UTC. Futures and
+//!   options carry `cumulative_oi` as OI; a window Nubra rejects as "not
+//!   found in data" has no candles; a negative volume is 0. Intraday
+//!   candles outside the session are trimmed by the history service
+//!   (`Broker::history_session_bar_seconds`).
 
 use super::mapping;
 use super::proto::{self, MarketFrame};
@@ -35,15 +42,6 @@ pub const INDEX_NAME_MAP: &[(&str, &str)] = &[
     ("BSE SENSEX 50", "SENSEX50"),
 ];
 
-/// web `SUBSCRIPTION_MAP`: OpenAlgo index -> subscription name.
-pub const SUBSCRIPTION_MAP: &[(&str, &str)] = &[
-    ("NIFTY", "Nifty 50"),
-    ("BANKNIFTY", "Nifty Bank"),
-    ("FINNIFTY", "Nifty Financial Services"),
-    ("SENSEX", "Bse Sensex"),
-    ("SENSEX50", "Bse Sensex 50"),
-];
-
 /// Feed name -> the name it is cached under (upper case, mapped).
 pub fn feed_name(name: &str) -> String {
     let up = name.trim().to_ascii_uppercase();
@@ -54,19 +52,42 @@ pub fn feed_name(name: &str) -> String {
         .unwrap_or(up)
 }
 
-/// History chunk size in days per interval (web `chunk_limits`).
+/// History chunk size in days per interval (web `chunk_limits`). Nubra
+/// refuses a query below 1m whose start and end fall on different dates,
+/// and serves daily candles up to ten years in one query (openalgo#2798).
 pub fn chunk_days(interval: &str) -> i64 {
     match interval {
-        "1s" => 7,
+        "1s" => 1,
         "1m" | "2m" => 30,
         "3m" | "5m" | "15m" => 60,
         "30m" | "1h" => 90,
-        "D" => 365,
+        "D" => 3650,
         "W" => 1000,
         "M" => 1500,
         _ => 30,
     }
 }
+
+/// The length of one intraday candle in seconds (web
+/// `_INTRADAY_SECONDS`); `None` for D, W and M.
+pub(crate) fn intraday_seconds(interval: &str) -> Option<i64> {
+    Some(match interval {
+        "1s" => 1,
+        "1m" => 60,
+        "2m" => 120,
+        "3m" => 180,
+        "5m" => 300,
+        "15m" => 900,
+        "30m" => 1800,
+        "1h" => 3600,
+        _ => return None,
+    })
+}
+
+/// What Nubra's timeseries rejection says for a window with no candles
+/// (web `_NO_CANDLES_REJECTION`): "Field tick_volume not found in data"
+/// before a contract's first trading day.
+const NO_CANDLES_REJECTION: &str = "not found in data";
 
 /// `(exchange, type)` for the timeseries query (web `get_history`).
 pub fn history_query_target(symbol: &str, exchange: &str) -> Option<(&'static str, &'static str)> {
@@ -260,19 +281,125 @@ pub async fn get_market_depth(
     Ok(depth_from_orderbook(key, &v).unwrap_or_else(|| zero_depth(key)))
 }
 
-/// Candle state from the `index_bucket` channel.
-#[derive(Debug, Default, Clone, Copy)]
-struct Bucket {
+/// One index as the two channels of a quote snapshot have told it (web
+/// `_cache_index_data` / `_cache_ohlcv_data`): the `index` channel gives the
+/// value, high, low, volume and previous close and, once it has spoken,
+/// is authoritative for them; the `index_bucket` candle always gives the
+/// open, and the rest only until then.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+pub(crate) struct IndexSnapshot {
+    ltp: f64,
     open: f64,
     high: f64,
     low: f64,
-    close: f64,
+    prev_close: f64,
     volume: i64,
+    oi: i64,
+    has_index: bool,
+}
+
+impl IndexSnapshot {
+    /// Fold in one market frame's entries for the names in `wanted`
+    /// (already passed through [`feed_name`]).
+    pub(crate) fn apply(&mut self, frame: &MarketFrame, wanted: &[String]) {
+        let ours = |name: &str| wanted.contains(&feed_name(name));
+        match frame {
+            MarketFrame::Index(m) => {
+                for x in m.indexes.iter().chain(m.instruments.iter()) {
+                    if ours(&x.indexname) {
+                        self.ltp = x.index_value as f64 / 100.0;
+                        self.high = x.high_index_value as f64 / 100.0;
+                        self.low = x.low_index_value as f64 / 100.0;
+                        self.volume = x.volume;
+                        self.prev_close = x.prev_close as f64 / 100.0;
+                        self.oi = x.volume_oi;
+                        self.has_index = true;
+                    }
+                }
+            }
+            MarketFrame::Bucket(m) => {
+                for x in m.indexes.iter().chain(m.instruments.iter()) {
+                    if ours(&x.indexname) {
+                        self.on_bucket(x);
+                    }
+                }
+            }
+            MarketFrame::Orderbook(_) | MarketFrame::Greeks(_) => {}
+        }
+    }
+
+    fn on_bucket(&mut self, x: &proto::WebSocketMsgIndexBucket) {
+        if x.open != 0 {
+            self.open = x.open as f64 / 100.0;
+        }
+        if self.has_index {
+            return;
+        }
+        if x.close != 0 {
+            self.ltp = x.close as f64 / 100.0;
+        }
+        if x.high != 0 {
+            self.high = x.high as f64 / 100.0;
+        }
+        if x.low != 0 {
+            self.low = x.low as f64 / 100.0;
+        }
+        self.volume = if x.cumulative_volume != 0 {
+            x.cumulative_volume
+        } else {
+            x.bucket_volume
+        };
+    }
+
+    /// Whether the wait can end (web `index_quote_arrived`): a value, and
+    /// the previous close when the index channel was asked for it.
+    pub(crate) fn complete(&self, index_asked: bool) -> bool {
+        self.ltp > 0.0 && (!index_asked || self.prev_close > 0.0)
+    }
+
+    /// The quote, `None` before any value arrived.
+    pub(crate) fn quote(&self) -> Option<Quote> {
+        if self.ltp <= 0.0 {
+            return None;
+        }
+        let mut q = Quote {
+            ltp: self.ltp,
+            open: self.open,
+            high: self.high,
+            low: self.low,
+            close: self.prev_close,
+            volume: self.volume,
+            oi: self.oi,
+            ..Default::default()
+        };
+        if q.close > 0.0 {
+            q.change = ((q.ltp - q.close) * 100.0).round() / 100.0;
+            q.change_percent = ((q.ltp - q.close) / q.close * 10000.0).round() / 100.0;
+        }
+        Some(q)
+    }
+}
+
+/// The text frames of an index snapshot: the 1-minute candle channel, then
+/// the index channel, both naming the index by its broker symbol (web
+/// `_get_quotes_via_websocket`, openalgo#2798 and #2810). `verb` is
+/// `batch_subscribe` or `batch_unsubscribe`.
+pub(crate) fn index_snapshot_frames(
+    verb: &str,
+    token: &str,
+    name: &str,
+    ws_ex: &str,
+) -> [String; 2] {
+    let payload = super::streaming::batch_payload(&[], &[name.to_string()]);
+    [
+        format!("{} {} index_bucket {} 1m {}", verb, token, payload, ws_ex),
+        format!("{} {} index {} {}", verb, token, payload, ws_ex),
+    ]
 }
 
 /// One-shot index snapshot over the market socket (web
-/// `_get_quotes_via_websocket` index branch: 1-minute `index_bucket`, full
-/// wait). `None` when the socket is unreachable or nothing arrived.
+/// `_get_quotes_via_websocket` index branch). `None` when the socket is
+/// unreachable or nothing arrived.
 async fn index_snapshot(
     b: &NubraBroker,
     auth: &AuthToken,
@@ -299,76 +426,41 @@ async fn index_snapshot(
             return None;
         }
     };
-    let payload = super::streaming::batch_payload(&[], &[name.to_string()]);
-    let sub = format!(
-        "batch_subscribe {} index_bucket {} 1m {}",
-        auth.raw(),
-        payload,
-        ws_ex
-    );
-    if ws.send(Message::Text(sub)).await.is_err() {
+    let [bucket_sub, index_sub] = index_snapshot_frames("batch_subscribe", auth.raw(), name, ws_ex);
+    if ws.send(Message::Text(bucket_sub)).await.is_err() {
         return None;
     }
+    // The candle channel carries no previous close (openalgo#2798).
+    let index_asked = ws.send(Message::Text(index_sub)).await.is_ok();
     let wanted = [feed_name(name), feed_name(oa_symbol)];
-    let mut last: Option<Bucket> = None;
+    let mut snap = IndexSnapshot::default();
     let deadline = tokio::time::Instant::now() + b.snapshot_wait;
-    loop {
+    while !snap.complete(index_asked) {
         let msg = match tokio::time::timeout_at(deadline, ws.next()).await {
             Ok(Some(Ok(m))) => m,
             _ => break,
         };
-        if let Message::Text(t) = &msg {
-            if t.trim() == "Invalid Token" {
-                break;
-            }
-        }
-        let Message::Binary(raw) = msg else { continue };
-        if let Some(MarketFrame::Bucket(m)) = proto::decode_market(&raw) {
-            for x in m.indexes.iter().chain(m.instruments.iter()) {
-                if wanted.contains(&feed_name(&x.indexname)) {
-                    let mut bk = last.unwrap_or_default();
-                    if x.open != 0 {
-                        bk.open = x.open as f64 / 100.0;
-                    }
-                    if x.high != 0 {
-                        bk.high = x.high as f64 / 100.0;
-                    }
-                    if x.low != 0 {
-                        bk.low = x.low as f64 / 100.0;
-                    }
-                    if x.close != 0 {
-                        bk.close = x.close as f64 / 100.0;
-                    }
-                    bk.volume = if x.cumulative_volume != 0 {
-                        x.cumulative_volume
-                    } else {
-                        x.bucket_volume
-                    };
-                    last = Some(bk);
+        match msg {
+            Message::Text(t) if t.trim() == "Invalid Token" => break,
+            Message::Binary(raw) => {
+                if let Some(frame) = proto::decode_market(&raw) {
+                    snap.apply(&frame, &wanted);
                 }
             }
+            _ => {}
         }
     }
-    let unsub = format!(
-        "batch_unsubscribe {} index_bucket {} 1m {}",
-        auth.raw(),
-        payload,
-        ws_ex
-    );
+    let unsubs = index_snapshot_frames("batch_unsubscribe", auth.raw(), name, ws_ex);
     let _ = tokio::time::timeout(std::time::Duration::from_secs(2), async {
-        let _ = ws.send(Message::Text(unsub)).await;
+        for (unsub, sent) in unsubs.into_iter().zip([true, index_asked]) {
+            if sent {
+                let _ = ws.send(Message::Text(unsub)).await;
+            }
+        }
         let _ = ws.close(None).await;
     })
     .await;
-    let bk = last.filter(|b| b.close > 0.0)?;
-    Some(Quote {
-        ltp: bk.close,
-        open: bk.open,
-        high: bk.high,
-        low: bk.low,
-        volume: bk.volume,
-        ..Default::default()
-    })
+    snap.quote()
 }
 
 /// Timeseries request body for one chunk.
@@ -385,6 +477,10 @@ pub fn history_body(
         // INDEX rejects the whole query for tick_volume.
         fields.push("tick_volume");
     }
+    if matches!(kind, "FUT" | "OPT") {
+        // A plain count, not paise, on NSE, BSE and MCX (openalgo#2798).
+        fields.push("cumulative_oi");
+    }
     json!({"query": [{
         "exchange": api_exchange,
         "type": kind,
@@ -399,17 +495,25 @@ pub fn history_body(
 }
 
 /// Merge one `charts` answer into `candles` (keyed by nanosecond `ts`).
-/// Returns `Err(reason)` for a rejection.
+/// Returns `Err(reason)` for a rejection. A rejection naming a field "not
+/// found in data" is a window with no candles (web openalgo#2798), so a
+/// chart's request for history from before a contract listed is empty,
+/// not an error.
 pub fn merge_chart(
     resp: &Value,
     brsymbol: &str,
     candles: &mut BTreeMap<i64, Candle>,
 ) -> std::result::Result<(), String> {
     if let Some(e) = resp.get("error").filter(|e| !e.is_null()) {
-        return Err(match e {
+        let why = match e {
             Value::String(s) => s.clone(),
             other => other.to_string(),
-        });
+        };
+        if why.to_ascii_lowercase().contains(NO_CANDLES_REJECTION) {
+            tracing::debug!("Nubra has no candles for a history window");
+            return Ok(());
+        }
+        return Err(why);
     }
     if resp.get("message").and_then(Value::as_str) != Some("charts") {
         return Ok(());
@@ -464,10 +568,18 @@ pub fn merge_chart(
             c.volume = v as i64;
         }
     }
+    for (ts, v) in series("cumulative_oi") {
+        if let Some(c) = candles.get_mut(&ts) {
+            c.oi = v as i64;
+        }
+    }
     Ok(())
 }
 
-/// Nanosecond candles -> epoch seconds (D/W/M at midnight UTC), sorted.
+/// Nanosecond candles -> epoch seconds (D/W/M at midnight UTC), sorted. A
+/// negative tick volume (ALUMINI 5m, -1,387,600) is 0 with its prices
+/// kept: the chart refuses a whole series over one (web openalgo#2798,
+/// `clip(lower=0)`).
 pub fn finish_candles(candles: BTreeMap<i64, Candle>, interval: &str) -> Vec<Candle> {
     let daily = matches!(interval, "D" | "W" | "M");
     let out: Vec<Candle> = candles
@@ -478,7 +590,7 @@ pub fn finish_candles(candles: BTreeMap<i64, Candle>, interval: &str) -> Vec<Can
                 secs -= secs.rem_euclid(86_400);
             }
             c.timestamp = secs;
-            c.oi = 0;
+            c.volume = c.volume.max(0);
             c
         })
         .collect();

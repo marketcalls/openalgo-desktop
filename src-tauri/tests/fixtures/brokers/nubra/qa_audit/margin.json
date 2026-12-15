@@ -1,0 +1,33 @@
+{
+  "_comment": "Inputs and answers of the web's test/test_nubra_margin.py (openalgo#2810): Nubra's funds_required amounts are paise.",
+  "cases": [
+    {
+      "name": "a 65-lot NIFTY future",
+      "reply": {
+        "code": 1,
+        "marginInfo": {"totalMargin": 19157814, "message": null},
+        "brokerageInfo": {"totalChargesFloat": 8421.68},
+        "totalFundsRequired": 19166235
+      },
+      "total_margin_required": 191662.35,
+      "span_margin": 191578.14,
+      "exposure_margin": 0.0
+    },
+    {
+      "name": "a charges-only requirement",
+      "reply": {
+        "code": 1,
+        "marginInfo": {"totalMargin": 0},
+        "brokerageInfo": {"totalChargesFloat": 13565.63879385},
+        "totalFundsRequired": 13565
+      },
+      "total_margin_required": 135.65,
+      "span_margin": 0.0,
+      "exposure_margin": 0.0
+    }
+  ],
+  "refused": {
+    "reply": {"code": 0, "error": "Orders cannot be placed from this IP address"},
+    "message": "Orders cannot be placed from this IP address"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "_comment": "Refdata rows of the web's test/test_nubra_master_contract.py (openalgo#2798): only -EQ is stripped, never into a duplicate. The blank-asset row is the desktop's for the name fallback.",
+  "refdata": [
+    {"ref_id": 1, "lot_size": 1, "tick_size": 5, "asset": "RELIANCE", "stock_name": "RELIANCE-EQ", "exchange": "NSE", "derivative_type": "STOCK", "option_type": null, "expiry": null, "strike_price": 0},
+    {"ref_id": 2, "lot_size": 1, "tick_size": 5, "asset": "ABC", "stock_name": "ABC-EQ", "exchange": "NSE", "derivative_type": "STOCK", "option_type": null, "expiry": null, "strike_price": 0},
+    {"ref_id": 3, "lot_size": 1, "tick_size": 5, "asset": "ABC", "stock_name": "ABC", "exchange": "NSE", "derivative_type": "STOCK", "option_type": null, "expiry": null, "strike_price": 0},
+    {"ref_id": 4, "lot_size": 1, "tick_size": 5, "asset": "HFCL", "stock_name": "HFCL-BE", "exchange": "NSE", "derivative_type": "STOCK", "option_type": null, "expiry": null, "strike_price": 0},
+    {"ref_id": 5, "lot_size": 1, "tick_size": 5, "asset": " ", "stock_name": "XYZ-EQ", "exchange": "BSE", "derivative_type": "STOCK", "option_type": null, "expiry": null, "strike_price": 0}
+  ]
+}

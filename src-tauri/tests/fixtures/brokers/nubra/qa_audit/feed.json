@@ -1,0 +1,24 @@
+{
+  "_comment": "Inputs of the web's test/test_nubra_websocket_subscriptions.py (openalgo#2798, #2810): the master's broker symbol each symbol streams under on the index channel, and feed timestamps with the epoch milliseconds a frame carries.",
+  "listed": [
+    {"symbol": "RELIANCE", "exchange": "NSE", "brsymbol": "RELIANCE", "token": "72329"},
+    {"symbol": "TCS", "exchange": "NSE", "brsymbol": "TCS", "token": "11536"},
+    {"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "brsymbol": "FUT_CRUDEOIL_20261218", "token": "300001"},
+    {"symbol": "NIFTY29DEC26FUT", "exchange": "NFO", "brsymbol": "NIFTY26DECFUT", "token": "300002"},
+    {"symbol": "NIFTY", "exchange": "NSE_INDEX", "brsymbol": "NIFTY", "token": "NIFTY"},
+    {"symbol": "SENSEX", "exchange": "BSE_INDEX", "brsymbol": "SENSEX", "token": "SENSEX"}
+  ],
+  "index_ticks": [
+    {"symbol": "NIFTY", "exchange": "NSE_INDEX", "sent_as": "NIFTY"},
+    {"symbol": "NIFTY", "exchange": "NSE_INDEX", "sent_as": "Nifty 50"},
+    {"symbol": "SENSEX", "exchange": "BSE_INDEX", "sent_as": "SENSEX"},
+    {"symbol": "SENSEX", "exchange": "BSE_INDEX", "sent_as": "Bse Sensex"}
+  ],
+  "timestamps": [
+    [1797249462000000000, 1797249462000],
+    [1797249340110658708, 1797249340110],
+    [1797249462000000, 1797249462000],
+    [1797249462000, 1797249462000],
+    [1797249462, 1797249462000]
+  ]
+}

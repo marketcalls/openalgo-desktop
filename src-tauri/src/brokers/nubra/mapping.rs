@@ -696,13 +696,15 @@ pub fn funds(resp: &Value) -> Option<Funds> {
     })
 }
 
-/// web `parse_margin_response`. `Err(reason)` when Nubra refused.
+/// web `parse_margin_response`. `Err(reason)` when Nubra refused. Nubra
+/// states the amounts in paise, as it does prices: a 65-lot NIFTY future
+/// came back as `totalMargin` 19157814, Rs 1,91,578 (web openalgo#2810).
 pub fn margin(resp: &Value) -> Result<MarginResult, String> {
     let Some(info) = resp.get("marginInfo").filter(|m| m.is_object()) else {
         return Err(super::error_text(resp).unwrap_or_else(|| "Unknown error from Nubra".into()));
     };
-    let total_margin = num(info, "totalMargin");
-    let funds_required = num(resp, "totalFundsRequired");
+    let total_margin = num(info, "totalMargin") / 100.0;
+    let funds_required = num(resp, "totalFundsRequired") / 100.0;
     Ok(MarginResult {
         total_margin_required: if funds_required != 0.0 {
             funds_required

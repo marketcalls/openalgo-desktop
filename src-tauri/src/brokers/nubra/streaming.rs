@@ -11,10 +11,15 @@
 //!   followed by `batch_subscribe <tok> orderbook_depth 5` (starts the flow)
 //! * `batch_unsubscribe ...` with the same shapes.
 //!
-//! The index channel is keyed by name: indices subscribe under the web's
-//! `SUBSCRIPTION_MAP` name (else the broker symbol), instruments under their
-//! OpenAlgo symbol; incoming `indexname` is upper-cased and mapped back
-//! through `INDEX_NAME_MAP`. Non-index instruments also ride the order-book
+//! The index channel is keyed by name: every symbol, an index included,
+//! subscribes under its broker symbol from the master contract ("NIFTY",
+//! "SENSEX", "RELIANCE", "FUT_CRUDEOIL_20261218"; web openalgo#2798 for
+//! instruments, #2810 for indices, whose display names "Nifty 50" Nubra
+//! now refuses with "invalid request body", failing the whole batch);
+//! incoming `indexname` is upper-cased and mapped back through
+//! `INDEX_NAME_MAP`, and an index also answers to its own symbol, the
+//! short name its ticks arrive under. Nubra stamps ticks in nanoseconds;
+//! frames carry epoch milliseconds. Non-index instruments also ride the order-book
 //! channel in every mode: the web's adapter notes that channel is the only
 //! one that reliably ticks for them (issue #1664) and fans LTP / quote out of
 //! it, so subscribing it for LTP / quote too keeps those subscribers fed.
@@ -27,7 +32,7 @@
 //! notification`. Frames are Any-in-Any `NubraToClientIntentUpdate`, decoded
 //! field by field (numbers from `nubra_order_adapter.py:normalize`).
 
-use super::data::{feed_name, ws_exchange, SUBSCRIPTION_MAP};
+use super::data::{feed_name, ws_exchange};
 use super::mapping;
 use super::proto::{self, MarketFrame};
 use super::DEVICE_ID;
@@ -109,13 +114,24 @@ const NEVER_SENT: AbsentFields =
 const BOOK_TOTALS: AbsentFields =
     AbsentFields::of(&[QuoteField::TotalBuyQuantity, QuoteField::TotalSellQuantity]);
 
-/// The broker's message time, else the receipt time (web `obj.timestamp
-/// if obj.timestamp else time.time()`, audit P-08).
-fn message_time(ts: i64) -> i64 {
-    if ts > 0 {
+/// The broker's message time as epoch milliseconds, else the receipt time
+/// (web `_epoch_ms`, openalgo#2798; audit P-08). Nubra stamps its ticks in
+/// nanoseconds (1797249462000000000), which a client turning the timestamp
+/// into a date failed on; microseconds and seconds are read too.
+pub(crate) fn message_time(ts: i64) -> i64 {
+    const MS_FLOOR: i64 = 100_000_000_000;
+    if ts <= 0 {
+        return now_ms();
+    }
+    for unit in [1_000_000, 1_000] {
+        if ts >= MS_FLOOR.saturating_mul(unit) {
+            return ts / unit;
+        }
+    }
+    if ts >= MS_FLOOR {
         ts
     } else {
-        now_ms()
+        ts.saturating_mul(1000)
     }
 }
 
@@ -142,22 +158,15 @@ pub struct NubraFeed {
     by_ref: HashMap<i64, Key>,
 }
 
-/// Index-channel name for a subscription (web `_subscribe_via_index_channel`).
+/// Index-channel name for a subscription (web
+/// `_subscribe_via_index_channel`): the master contract's broker symbol,
+/// for an index as for an instrument. The bridge refuses a symbol missing
+/// from the master before this is asked.
 pub fn subscription_name(s: &FeedSubscription) -> String {
-    if is_index(&s.exchange) {
-        SUBSCRIPTION_MAP
-            .iter()
-            .find(|(k, _)| *k == s.symbol)
-            .map(|(_, v)| v.to_string())
-            .unwrap_or_else(|| {
-                if s.brsymbol.is_empty() {
-                    s.symbol.clone()
-                } else {
-                    s.brsymbol.clone()
-                }
-            })
-    } else {
+    if s.brsymbol.is_empty() {
         s.symbol.clone()
+    } else {
+        s.brsymbol.clone()
     }
 }
 

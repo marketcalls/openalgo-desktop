@@ -245,15 +245,15 @@ fn frame(name: &str) -> Vec<u8> {
     hex::decode(v[name].as_str().unwrap()).unwrap()
 }
 
-/// A WebSocket server that checks the session headers, records the first
-/// text frame and answers it with `reply`.
-async fn ws_server(reply: Vec<u8>, first_text: Arc<Mutex<Vec<String>>>) -> String {
+/// A WebSocket server that checks the session headers, records every text
+/// frame and answers the n-th with `replies[n]`, if there is one.
+async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", l.local_addr().unwrap());
     tokio::spawn(async move {
         while let Ok((tcp, _)) = l.accept().await {
-            let reply = reply.clone();
-            let first_text = first_text.clone();
+            let replies = replies.clone();
+            let texts = texts.clone();
             tokio::spawn(async move {
                 use tokio_tungstenite::tungstenite::handshake::server::{
                     ErrorResponse, Request, Response as WsResponse,
@@ -279,13 +279,14 @@ async fn ws_server(reply: Vec<u8>, first_text: Arc<Mutex<Vec<String>>>) -> Strin
                 let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
                     return;
                 };
+                let mut seen = 0;
                 while let Some(Ok(m)) = ws.next().await {
                     if let Message::Text(t) = m {
-                        let first = first_text.lock().is_empty();
-                        first_text.lock().push(t);
-                        if first {
+                        texts.lock().push(t);
+                        if let Some(reply) = replies.get(seen) {
                             let _ = ws.send(Message::Binary(reply.clone())).await;
                         }
+                        seen += 1;
                     }
                 }
             });
@@ -1033,8 +1034,9 @@ async fn books_funds_and_margin() {
         price: 120.5,
         trigger_price: 0.0,
     }];
+    // Paise from Nubra, rupees in the answer (web openalgo#2810).
     let m = b.calculate_margin(&auth, &legs).await.unwrap();
-    assert_eq!(m.total_margin_required, 121350.0);
+    assert_eq!(m.total_margin_required, 1213.5);
     assert_eq!(
         fake.calls("/sentinel/orders/funds_required")[0].body,
         json!({"requestType": "NEW", "orders": [{"refId": 99999, "qty": 75, "side": "SELL",
@@ -1086,7 +1088,7 @@ async fn quotes_depth_and_index_snapshot() {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
     let subs = Arc::new(Mutex::new(Vec::new()));
-    let market = ws_server(frame("bucket"), subs.clone()).await;
+    let market = ws_server(vec![frame("bucket"), frame("index")], subs.clone()).await;
     let b = NubraBroker::with_urls(master(), host, market).with_fast_timings();
     let auth = AuthToken::new("SESS1");
 
@@ -1119,16 +1121,30 @@ async fn quotes_depth_and_index_snapshot() {
     assert!(mq[0].data.is_some());
     assert!(mq[1].error.is_some());
 
-    // Index: one-shot index_bucket subscription on the market socket.
+    // Index: one-shot index_bucket (the open) and index (the previous
+    // close) subscriptions on the market socket, under the short name, and
+    // both released (web openalgo#2798, #2810).
     let n = b
         .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
         .await
         .unwrap();
-    assert_eq!((n.ltp, n.open, n.high), (25012.35, 24900.0, 25100.0));
+    assert_eq!(
+        (n.ltp, n.open, n.high, n.close),
+        (25012.35, 24900.0, 25100.0, 24888.0)
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while subs.lock().len() < 4 && std::time::Instant::now() < deadline {
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
     let sent = subs.lock().clone();
     assert_eq!(
-        sent[0],
-        r#"batch_subscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#
+        sent,
+        [
+            r#"batch_subscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
+            r#"batch_subscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
+            r#"batch_unsubscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
+            r#"batch_unsubscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
+        ]
     );
     // Index depth is empty, as on the web.
     let d = b
@@ -1230,7 +1246,7 @@ async fn order_updates_flow_through_the_relay() {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
     let texts = Arc::new(Mutex::new(Vec::new()));
-    let order_ws = ws_server(frame("order"), texts.clone()).await;
+    let order_ws = ws_server(vec![frame("order")], texts.clone()).await;
     *fake.order_ws.lock() = order_ws;
     let b = NubraBroker::with_urls(master(), host, "ws://127.0.0.1:1");
     let mut feed = b.order_socket(&AuthToken::new("SESS1")).unwrap();
@@ -1282,7 +1298,7 @@ async fn order_updates_flow_through_the_relay() {
 #[tokio::test]
 async fn market_feed_handshake_against_a_fake_socket() {
     let subs = Arc::new(Mutex::new(Vec::new()));
-    let market = ws_server(frame("orderbook"), subs.clone()).await;
+    let market = ws_server(vec![frame("orderbook")], subs.clone()).await;
     let b = NubraBroker::with_urls(master(), "http://127.0.0.1:1", market);
     let mut feed = b.create_feed(&AuthToken::new("SESS1")).unwrap();
     let (mut ws, _) = tokio_tungstenite::connect_async(feed.ws_request().unwrap())
