@@ -41,8 +41,8 @@ A regular weekday with the standard hours:
   "data": [
     {"exchange": "NSE", "start_time": 1790826300000, "end_time": 1790848800000},
     {"exchange": "BSE", "start_time": 1790826300000, "end_time": 1790848800000},
-    {"exchange": "NFO", "start_time": 1790826300000, "end_time": 1790849400000},
-    {"exchange": "BFO", "start_time": 1790826300000, "end_time": 1790849400000},
+    {"exchange": "NFO", "start_time": 1790826300000, "end_time": 1790849700000},
+    {"exchange": "BFO", "start_time": 1790826300000, "end_time": 1790849700000},
     {"exchange": "MCX", "start_time": 1790825400000, "end_time": 1790879100000},
     {"exchange": "BCD", "start_time": 1790825400000, "end_time": 1790854200000},
     {"exchange": "CDS", "start_time": 1790825400000, "end_time": 1790854200000},
@@ -93,18 +93,22 @@ The hours a regular weekday starts from. They follow OpenAlgo web's defaults.
 |----------|------|-------|
 | NSE | 09:15 | 15:30 |
 | BSE | 09:15 | 15:30 |
-| NFO | 09:15 | 15:40 |
-| BFO | 09:15 | 15:40 |
+| NFO | 09:15 | 15:45 |
+| BFO | 09:15 | 15:45 |
 | CDS | 09:00 | 17:00 |
 | BCD | 09:00 | 17:00 |
 | MCX | 09:00 | 23:55 |
 | NCO | 09:00 | 23:55 |
 | CRYPTO | 00:00 | 23:59:59 |
 
+NFO and BFO close at 15:45 from 7 December 2026 (15:40 before). An index
+future or option stops at 15:30 on its own expiry day; this endpoint states
+the exchange close, not that contract's cut-off.
+
 You can change an exchange's hours on **Admin > Market Timings**; this
 endpoint answers with your hours. An install from an earlier desktop build
-that still had the old defaults (MCX to 23:30, NFO to 15:30) was moved to
-these, unless you had changed them yourself.
+that still had an old default (MCX to 23:30, NFO or BFO to 15:30 or 15:40)
+was moved to these, unless you had changed it yourself.
 
 ## What a date returns
 
