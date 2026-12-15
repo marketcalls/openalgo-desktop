@@ -453,33 +453,37 @@ impl TelegramService {
         }
     }
 
-    /// Web `send_order_alert` for one bus event.
-    pub async fn send_order_alert(&self, ctx: &AppState, meta: &OrderMeta) {
+    /// The linked Telegram account an alert goes to: only while the bot is
+    /// started (web issue #1577), and only to the account's linked user
+    /// with notifications on.
+    fn alert_recipient(ctx: &AppState) -> Option<i64> {
         if !Self::is_bot_active(ctx) {
-            tracing::debug!("Telegram bot is stopped; skipping order alert");
-            return;
+            tracing::debug!("Telegram bot is stopped; skipping alert");
+            return None;
         }
-        let Some(username) = crate::messaging::account_username(ctx) else {
-            return;
-        };
-        let user = match ctx
+        let username = crate::messaging::account_username(ctx)?;
+        match ctx
             .sqlite
             .conn()
             .and_then(|c| db::get_user_by_username(&c, &username))
         {
-            Ok(Some(u)) => u,
+            Ok(Some(u)) => u.notifications_enabled.then_some(u.telegram_id),
             Ok(None) => {
                 tracing::debug!("No Telegram user linked for the account");
-                return;
+                None
             }
             Err(e) => {
                 tracing::error!("Could not read the linked Telegram user: {}", e);
-                return;
+                None
             }
-        };
-        if !user.notifications_enabled {
-            return;
         }
+    }
+
+    /// Web `send_order_alert` for one bus event.
+    pub async fn send_order_alert(&self, ctx: &AppState, meta: &OrderMeta) {
+        let Some(telegram_id) = Self::alert_recipient(ctx) else {
+            return;
+        };
         let text = alerts::order_alert_text(
             &meta.api_type,
             &meta.request_data,
@@ -487,7 +491,7 @@ impl TelegramService {
             alerts::is_analyze(meta),
             &alerts::local_time(ctx),
         );
-        self.send_alert(ctx, user.telegram_id, &text).await;
+        self.send_alert(ctx, telegram_id, &text).await;
     }
 }
 

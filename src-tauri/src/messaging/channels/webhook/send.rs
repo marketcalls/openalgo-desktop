@@ -303,5 +303,11 @@ pub fn deliver(ctx: &Arc<AppState>, kind: WebhookKind, meta: &OrderMeta) {
         alerts::is_analyze(meta),
         &alerts::local_time(ctx),
     );
-    queue(ctx, kind, kind.fit(&kind.render(&message)));
+    deliver_message(ctx, kind, &message);
+}
+
+/// One alert OpenAlgo wrote, queued on the channel's lane like an order
+/// alert: rendered in the provider's markup, cut to its limit.
+pub fn deliver_message(ctx: &Arc<AppState>, kind: WebhookKind, message: &formatting::AlertMessage) {
+    queue(ctx, kind, kind.fit(&kind.render(message)));
 }
