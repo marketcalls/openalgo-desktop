@@ -379,3 +379,72 @@ async fn a_strike_count_that_is_not_a_number_is_refused() {
     );
     assert!(ctx.viz.drain().is_empty());
 }
+
+/// Web 5ccc893ec3 (openalgo#2767), `tools/viz.py`: the surface's note on
+/// an expiry it left out reaches the model as a notice. CRUDEOIL's 17DEC26
+/// options have no future expiring on or after them, so the surface draws
+/// 17NOV26 off the November future and names 17DEC26.
+#[tokio::test]
+async fn the_surface_passes_on_the_expiry_it_left_out() {
+    let kit = Kit::new();
+    let mut rows = crate::agent::tools::testkit::master_rows();
+    rows.push(crate::agent::tools::testkit::row(
+        "CRUDEOIL19OCT26FUT",
+        "MCX",
+        "FUT",
+        "19-OCT-26",
+        0.0,
+        100,
+    ));
+    rows.push(crate::agent::tools::testkit::row(
+        "CRUDEOIL19NOV26FUT",
+        "MCX",
+        "FUT",
+        "19-NOV-26",
+        0.0,
+        100,
+    ));
+    kit.mock
+        .set_quote(quote("CRUDEOIL19OCT26FUT", "MCX", 9522.0, 0));
+    kit.mock
+        .set_quote(quote("CRUDEOIL19NOV26FUT", "MCX", 9300.0, 0));
+    for (expiry, master) in [("17NOV26", "17-NOV-26"), ("17DEC26", "17-DEC-26")] {
+        for strike in (9200_i64..=9600).step_by(100) {
+            let k = strike as f64;
+            for right in ["CE", "PE"] {
+                let symbol = format!("CRUDEOIL{}{}{}", expiry, strike, right);
+                rows.push(crate::agent::tools::testkit::row(
+                    &symbol, "MCX", right, master, k, 100,
+                ));
+                let intrinsic = if right == "CE" {
+                    9300.0 - k
+                } else {
+                    k - 9300.0
+                };
+                kit.mock
+                    .set_quote(quote(&symbol, "MCX", intrinsic.max(0.0) + 150.0, 1000));
+            }
+        }
+    }
+    kit.app().symbols.load(rows);
+    let ctx = kit.ctx(Surface::Chat);
+    let out = kit
+        .call_in(
+            &GROUP,
+            &ctx,
+            "plot_volatility_surface",
+            json!({"underlying": "CRUDEOIL", "exchange": "MCX", "expiry_dates": ["17NOV26", "17DEC26"], "strike_count": 2}),
+        )
+        .await;
+    let text = out.text();
+    assert!(text.contains("across 1 expiries (17NOV26)"), "{}", text);
+    assert!(
+        text.contains(
+            "The surface leaves out 17DEC26 (no CRUDEOIL futures contract expires on or after it)."
+        ),
+        "{}",
+        text
+    );
+    let (kind, _, _, _) = only_viz(&ctx);
+    assert_eq!(kind, "plotly");
+}
