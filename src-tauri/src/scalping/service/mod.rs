@@ -439,7 +439,8 @@ fn ladder_leg(r: Option<&SymToken>, label: &str) -> Value {
     })
 }
 
-/// MCX and CDS: ATM measured against the current-month future.
+/// MCX and CDS: ATM measured against the future this expiry's options are
+/// written on (openalgo#2767).
 async fn mcx_cds_chain(
     ctx: &AppState,
     underlying: &str,
