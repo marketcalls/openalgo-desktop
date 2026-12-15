@@ -1113,6 +1113,59 @@ async fn iv_chart_and_default_symbols() {
     assert_eq!(h.calls(|c| matches!(c, MockCall::History(_))), 3);
 }
 
+/// Web openalgo#2770: each IV chart candle is priced off the forward its
+/// own call and put imply. At 09:15 the ATM 25000 call closed at 130 and
+/// the put at 110 with volume, so the forward is 25000 + 130 - 110 =
+/// 25020 against the index's 25010; the index vouches for it (within 2%).
+/// Off that forward, with no rate, the call and the put solve to the same
+/// IV; off the index's close they would not (time value 120 against 110).
+#[tokio::test]
+async fn iv_chart_prices_each_candle_off_its_own_pairs_forward() {
+    let h = H::new(true);
+    let leg = |closes: [f64; 4]| -> Vec<Candle> {
+        [ist(2, 15, 29), ist(5, 9, 15), ist(5, 9, 16), ist(5, 9, 17)]
+            .iter()
+            .zip(closes)
+            .map(|(t, close)| Candle {
+                timestamp: t.timestamp(),
+                open: close,
+                high: close,
+                low: close,
+                close,
+                volume: 10,
+                oi: 500,
+            })
+            .collect()
+    };
+    {
+        let mut by_symbol = h.mock.history_by_symbol.lock();
+        by_symbol.insert(
+            "NIFTY30OCT2625000CE".into(),
+            leg([105.0, 130.0, 140.0, 150.0]),
+        );
+        by_symbol.insert(
+            "NIFTY30OCT2625000PE".into(),
+            leg([115.0, 110.0, 110.0, 110.0]),
+        );
+    }
+    let mut b = nifty();
+    b["interval"] = json!("1m");
+    let (s, v) = h.post("/ivchart/api/iv-data", b).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let series = v["data"]["series"].as_array().unwrap();
+    let (ce, pe) = (&series[0]["iv_data"][0], &series[1]["iv_data"][0]);
+    assert_eq!(series[1]["option_type"], "PE");
+    for p in [ce, pe] {
+        assert_eq!(p["underlying_price"], json!(25010.0), "{}", p);
+        assert_eq!(p["forward_price"], json!(25020.0), "{}", p);
+        assert_eq!(p["forward_source"], "atm_pair", "{}", p);
+    }
+    assert_eq!(ce["option_price"], json!(130.0));
+    let (ce_iv, pe_iv) = (ce["iv"].as_f64().unwrap(), pe["iv"].as_f64().unwrap());
+    assert!((ce_iv - pe_iv).abs() <= 0.011, "CE {ce_iv} PE {pe_iv}");
+    assert_eq!(series[0]["iv_data"][2]["forward_price"], json!(25040.0));
+}
+
 #[tokio::test]
 async fn straddle_chart_and_simulation() {
     let h = H::new(true);

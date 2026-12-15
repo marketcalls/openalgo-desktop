@@ -189,6 +189,9 @@ pub struct MockBroker {
     /// History answers by interval, ahead of `history` (the session grid
     /// asks for a finer interval than the caller).
     pub history_by_interval: Mutex<HashMap<String, Vec<Candle>>>,
+    /// History answers by symbol, ahead of `history_by_interval` (a chart
+    /// that reads a call and a put needs each leg's own candles).
+    pub history_by_symbol: Mutex<HashMap<String, Vec<Candle>>>,
     pub gtt: Mutex<Option<Scripted<GttResponse>>>,
     pub gtt_book: Mutex<Option<Scripted<Vec<GttOrder>>>>,
     pub master: Mutex<Option<Scripted<Vec<SymbolData>>>>,
@@ -283,6 +286,7 @@ impl MockBroker {
             trims_after_close: Mutex::new(false),
             session_grid: Mutex::new(false),
             history_by_interval: Mutex::new(HashMap::new()),
+            history_by_symbol: Mutex::new(HashMap::new()),
             gtt: Mutex::new(None),
             gtt_book: Mutex::new(None),
             master: Mutex::new(None),
@@ -707,6 +711,9 @@ impl Broker for MockBroker {
     async fn get_history(&self, _: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
         self.pace().await?;
         self.record(MockCall::History(req.clone()));
+        if let Some(bars) = self.history_by_symbol.lock().get(&req.key.symbol) {
+            return Ok(bars.clone());
+        }
         if let Some(bars) = self.history_by_interval.lock().get(&req.interval) {
             return Ok(bars.clone());
         }

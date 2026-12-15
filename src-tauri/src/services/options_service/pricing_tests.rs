@@ -368,3 +368,60 @@ async fn the_vol_surface_prices_each_expiry_off_its_own_future_and_names_what_it
         "The surface leaves out 17DEC26 (no CRUDEOIL futures contract expires on or after it)."
     );
 }
+
+/// Web test_option_contract_month.py (openalgo#2767): a multi-order with
+/// legs on two MCX expiries, placed end to end. Each ATM leg lands on its
+/// own future's ATM (9300 for November, 9250 for December). One price
+/// shared by both legs would put the December call on 9300, and the bare
+/// product, which this broker answers with the near month's 9522, on 9500.
+#[tokio::test]
+async fn an_mcx_multi_order_prices_each_leg_off_its_own_contract_months_future() {
+    let mut rows = vec![
+        contract("CRUDEOIL19OCT26FUT", "MCX", "19-OCT-26", 0.0, "FUT"),
+        contract("CRUDEOIL19NOV26FUT", "MCX", "19-NOV-26", 0.0, "FUT"),
+        contract("CRUDEOIL17DEC26FUT", "MCX", "17-DEC-26", 0.0, "FUT"),
+    ];
+    for (code, master, low, step) in [
+        ("17NOV26", "17-NOV-26", 9_100, 100),
+        ("16DEC26", "16-DEC-26", 9_150, 50),
+    ] {
+        for k in (low..=low + 400).step_by(step) {
+            for t in ["CE", "PE"] {
+                rows.push(contract(
+                    &format!("CRUDEOIL{code}{k}{t}"),
+                    "MCX",
+                    master,
+                    f64::from(k),
+                    t,
+                ));
+            }
+        }
+    }
+    let h = H::new(rows);
+    h.price("CRUDEOIL", "MCX", 9_522.0);
+    h.price("CRUDEOIL19OCT26FUT", "MCX", 9_522.0);
+    h.price("CRUDEOIL19NOV26FUT", "MCX", 9_300.0);
+    h.price("CRUDEOIL17DEC26FUT", "MCX", 9_250.0);
+    let req = json!({"strategy": "t", "underlying": "CRUDEOIL", "exchange": "MCX", "legs": [
+        {"offset": "ATM", "option_type": "CE", "action": "BUY", "quantity": 75,
+         "expiry_date": "17NOV26", "product": "NRML"},
+        {"offset": "ATM", "option_type": "CE", "action": "BUY", "quantity": 75,
+         "expiry_date": "16DEC26", "product": "NRML"}]});
+    let r = crate::services::options_order_service::options_multi_order(
+        h.ctx(),
+        &req,
+        crate::services::order_service::Route::API,
+    )
+    .await;
+    assert_eq!(r.status, 200, "{}", r.body);
+    let symbols: Vec<&str> = r.body["results"]
+        .as_array()
+        .map(|a| a.iter().filter_map(|l| l["symbol"].as_str()).collect())
+        .unwrap_or_default();
+    assert_eq!(
+        symbols,
+        ["CRUDEOIL17NOV269300CE", "CRUDEOIL16DEC269250CE"],
+        "{}",
+        r.body
+    );
+}
