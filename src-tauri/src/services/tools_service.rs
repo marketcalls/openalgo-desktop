@@ -376,6 +376,7 @@ pub fn bars(rows: &[Value]) -> Vec<Bar> {
                 time: t,
                 close: c.get("close")?.as_f64()?,
                 oi: c.get("oi").and_then(Value::as_f64).unwrap_or(0.0),
+                volume: c.get("volume").and_then(Value::as_f64).unwrap_or(0.0),
             })
         })
         .collect();

@@ -63,6 +63,13 @@ desktop addition; the web pages do not show them.
   bend in the surface. When an expiry cannot be priced (on MCX, no future
   outlives it, or its future returned no price), the surface leaves it out and
   says which and why.
+- Option Greeks (`/ivchart`) prices each candle off the forward its own call
+  and put imply, so a future trading over spot does not lift the call's IV and
+  lower the put's. A candle in which one leg did not trade is priced at the
+  median forward-to-underlying ratio of the nearest candles of the same
+  session that gave one, once three have; a session with fewer borrows the
+  nearest session's ratio, and with none in the chart reads off the underlying
+  as before. Each point's `forward_source` says which it was.
 - On MCX, every tool prices an option against the future it is written on,
   the first that expires on or after it, not the near-month future.
 

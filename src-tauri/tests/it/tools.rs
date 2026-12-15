@@ -1098,6 +1098,8 @@ async fn iv_chart_and_default_symbols() {
         keys(&pts[0]),
         vec![
             "delta",
+            "forward_price",
+            "forward_source",
             "gamma",
             "iv",
             "option_price",
@@ -1107,6 +1109,7 @@ async fn iv_chart_and_default_symbols() {
             "vega"
         ]
     );
+    // Web openalgo#2770: the forward costs no extra history request.
     assert_eq!(h.calls(|c| matches!(c, MockCall::History(_))), 3);
 }
 

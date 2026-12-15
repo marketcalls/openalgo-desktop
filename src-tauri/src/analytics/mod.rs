@@ -6,6 +6,7 @@
 //! | Module | Web source |
 //! |---|---|
 //! | [`black76`] | `opengreeks.black76` (via `option_greeks_service.py`) |
+//! | [`candle_forward`] | `iv_chart_service.py` (`_forwards_by_candle`: the forward each IV chart candle is priced off) |
 //! | [`chain`] | `oi_tracker_service.py` (PCR, max pain), `gex_service.py`, `iv_smile_service.py`, `gamma_density_service.py` |
 //! | [`parity_forward`] | `parity_forward.py` (the checked forward every chain tool prices off) |
 //! | [`series`] | `strategy_chart_service.py` (windows, date cap, combined premium), `iv_chart_service.py` (IV series) |
@@ -14,6 +15,7 @@
 //! | [`surface`] | `vol_surface_service.py` (strike grid) |
 
 pub mod black76;
+pub mod candle_forward;
 pub mod chain;
 pub mod parity_forward;
 pub mod series;

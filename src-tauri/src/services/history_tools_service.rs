@@ -10,6 +10,7 @@ use super::tools_service::{
     resolve_reference, strategy_reference, Reference,
 };
 use crate::analytics::black76::Flag;
+use crate::analytics::candle_forward::forwards_by_candle;
 use crate::analytics::series::{
     cap_last_n_dates, closes, combined_premium, credit_tag, explicit_window, iv_series,
     trading_window, Bar,
@@ -218,19 +219,14 @@ pub async fn iv_chart(
     if u.is_empty() {
         return Reply::error(404, "No underlying history data available for today");
     }
-    let und = closes(&u);
-    let mut out = Vec::new();
-    for (sym, ot, flag, bars) in [(&a.ce, "CE", Flag::Call, ce), (&a.pe, "PE", Flag::Put, pe)] {
-        let Some(Ok(bars)) = bars else { continue };
-        if bars.is_empty() {
-            continue;
-        }
-        let pts = iv_series(&closes(&bars), &und, c.strike, expiry_ts, flag, 0.0);
-        let pts = cap_last_n_dates(pts, days, |p| p.time);
-        out.push(
-            json!({"symbol": sym, "option_type": ot, "strike": float(c.strike), "iv_data": pts}),
-        );
-    }
+    let leg_bars = |got: Option<Result<Vec<Bar>, Reply>>| {
+        got.and_then(Result::ok).filter(|bars| !bars.is_empty())
+    };
+    let legs = [
+        (a.ce.as_str(), "CE", Flag::Call, leg_bars(ce)),
+        (a.pe.as_str(), "PE", Flag::Put, leg_bars(pe)),
+    ];
+    let out = leg_iv_series(&closes(&u), legs, c.strike, expiry_ts, days);
     if out.is_empty() {
         return Reply::error(404, "No option history data available for today");
     }
@@ -243,6 +239,47 @@ pub async fn iv_chart(
         "interval": interval,
         "series": out,
     }))
+}
+
+/// One ATM leg of the IV chart: its symbol, `CE` or `PE`, its flag and its
+/// candles (`None` when its history failed or was empty).
+type IvLeg<'a> = (&'a str, &'static str, Flag, Option<Vec<Bar>>);
+
+/// Each leg's IV series, capped to the last `days` dates. Every candle is
+/// solved off the forward its own call and put imply (openalgo#2770), not
+/// the underlying's close.
+fn leg_iv_series(
+    und: &BTreeMap<i64, f64>,
+    legs: [IvLeg<'_>; 2],
+    strike: f64,
+    expiry_ts: i64,
+    days: i64,
+) -> Vec<Value> {
+    let [ce, pe] = &legs;
+    let forwards = forwards_by_candle(
+        (
+            ce.3.as_deref().unwrap_or(&[]),
+            pe.3.as_deref().unwrap_or(&[]),
+        ),
+        und,
+        strike,
+        expiry_ts,
+    );
+    legs.iter()
+        .filter_map(|(sym, ot, flag, bars)| {
+            let pts = iv_series(
+                &closes(bars.as_ref()?),
+                und,
+                &forwards,
+                strike,
+                expiry_ts,
+                *flag,
+                0.0,
+            );
+            let pts = cap_last_n_dates(pts, days, |p| p.time);
+            Some(json!({"symbol": sym, "option_type": ot, "strike": float(strike), "iv_data": pts}))
+        })
+        .collect()
 }
 
 /// Underlying bars, their ATM strikes and every ATM strike's option history:

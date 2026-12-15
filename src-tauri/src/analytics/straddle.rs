@@ -416,6 +416,7 @@ mod tests {
             time,
             close,
             oi: 0.0,
+            volume: 0.0,
         }
     }
 

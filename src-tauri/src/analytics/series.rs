@@ -3,18 +3,21 @@
 //! premium and the intraday IV series.
 
 use super::black76::{self as b76, Flag};
+use super::candle_forward::{CandleForward, CandleForwardSource};
 use super::py_round;
 use chrono::{DateTime, Duration, NaiveDate};
 use chrono_tz::Asia::Kolkata;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// A candle reduced to what the tools read: epoch seconds, close, OI.
+/// A candle reduced to what the tools read: epoch seconds, close, OI and
+/// volume (the IV chart tells a traded option candle by it).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Bar {
     pub time: i64,
     pub close: f64,
     pub oi: f64,
+    pub volume: f64,
 }
 
 /// The IST calendar date of an epoch-seconds timestamp.
@@ -181,14 +184,19 @@ pub struct IvPoint {
     pub vega: Option<f64>,
     pub option_price: f64,
     pub underlying_price: f64,
+    /// The forward this candle was solved off, to 4 places.
+    pub forward_price: f64,
+    pub forward_source: CandleForwardSource,
 }
 
 /// Web `_calculate_iv_series`: at every timestamp both series share, the
-/// Black-76 IV of the option close against the underlying close, and the
-/// Greeks at that IV.
+/// Black-76 IV of the option close against that candle's forward
+/// (`candle_forward::forwards_by_candle`, keyed like `underlying`), and
+/// the Greeks at that IV.
 pub fn iv_series(
     option: &BTreeMap<i64, f64>,
     underlying: &BTreeMap<i64, f64>,
+    forwards: &BTreeMap<i64, CandleForward>,
     strike: f64,
     expiry: i64,
     flag: Flag,
@@ -198,6 +206,11 @@ pub fn iv_series(
         .iter()
         .filter_map(|(t, px)| underlying.get(t).map(|u| (*t, *px, *u)))
         .map(|(t, px, u)| {
+            let forward = forwards.get(&t).copied().unwrap_or(CandleForward {
+                price: u,
+                source: CandleForwardSource::Underlying,
+            });
+            let f = forward.price;
             let years = years_to_expiry_at(t, expiry);
             let mut p = IvPoint {
                 time: t,
@@ -208,12 +221,14 @@ pub fn iv_series(
                 vega: None,
                 option_price: px,
                 underlying_price: u,
+                forward_price: py_round(f, 4),
+                forward_source: forward.source,
             };
-            if years > 0.0 && px > 0.0 && u > 0.0 {
-                if let Ok(iv) = b76::implied_volatility(px, u, strike, r, years, flag) {
+            if years > 0.0 && px > 0.0 && f > 0.0 {
+                if let Ok(iv) = b76::implied_volatility(px, f, strike, r, years, flag) {
                     p.iv = Some(py_round(iv * 100.0, 2));
                     if iv > 0.0 {
-                        let g = b76::greeks(flag, u, strike, years, r, iv);
+                        let g = b76::greeks(flag, f, strike, years, r, iv);
                         p.delta = Some(py_round(g.delta, 4));
                         p.gamma = Some(py_round(g.gamma, 6));
                         p.theta = Some(py_round(g.theta, 4));
@@ -310,16 +325,19 @@ mod tests {
                 time: 1,
                 close: 100.0,
                 oi: 0.0,
+                volume: 0.0,
             },
             Bar {
                 time: 2,
                 close: 101.234,
                 oi: 0.0,
+                volume: 0.0,
             },
             Bar {
                 time: 3,
                 close: 102.0,
                 oi: 0.0,
+                volume: 0.0,
             },
         ];
         let ce: BTreeMap<i64, f64> = [(1, 50.0), (2, 45.5), (3, 40.0)].into();
@@ -348,7 +366,15 @@ mod tests {
         let candle = expiry - 3 * 86_400;
         let opt: BTreeMap<i64, f64> = [(candle, 156.95), (candle + 60, 0.0)].into();
         let und: BTreeMap<i64, f64> = [(candle, 22421.95), (candle + 60, 22421.95)].into();
-        let s = iv_series(&opt, &und, 22400.0, expiry, Flag::Call, 0.0);
+        let s = iv_series(
+            &opt,
+            &und,
+            &BTreeMap::new(),
+            22400.0,
+            expiry,
+            Flag::Call,
+            0.0,
+        );
         assert_eq!(s.len(), 2);
         assert_eq!(s[0].iv, Some(17.98));
         assert_eq!(s[0].delta, Some(0.5272));
@@ -358,8 +384,46 @@ mod tests {
         // A zero close has no IV.
         assert_eq!(s[1].iv, None);
         // Past expiry: no IV.
-        let s = iv_series(&opt, &und, 22400.0, candle, Flag::Call, 0.0);
+        let s = iv_series(
+            &opt,
+            &und,
+            &BTreeMap::new(),
+            22400.0,
+            candle,
+            Flag::Call,
+            0.0,
+        );
         assert_eq!(s[0].iv, None);
         assert_eq!(years_to_expiry_at(0, 10), 0.0001);
+    }
+
+    /// Web test_iv_chart_forward.py (openalgo#2770): a candle is solved off
+    /// its own forward, not the underlying's close. The reference case's
+    /// call, 156.95 at 3 days on the 22400 strike, reads 17.98% off
+    /// 22421.95; with the future 50 over the index its forward is 22471.95,
+    /// which leaves 85 of time value and an IV near 13%.
+    #[test]
+    fn iv_series_solves_off_the_candle_forward() {
+        let expiry = ts(2026, 10, 8, 15, 30);
+        let candle = expiry - 3 * 86_400;
+        let opt: BTreeMap<i64, f64> = [(candle, 156.95)].into();
+        let und: BTreeMap<i64, f64> = [(candle, 22421.95)].into();
+        let forward = CandleForward {
+            price: 22471.951234,
+            source: CandleForwardSource::AtmPair,
+        };
+        let forwards = [(candle, forward)].into();
+        let s = iv_series(&opt, &und, &forwards, 22400.0, expiry, Flag::Call, 0.0);
+        let off_forward =
+            b76::implied_volatility(156.95, 22471.951234, 22400.0, 0.0, 3.0 / 365.0, Flag::Call)
+                .map(|iv| py_round(iv * 100.0, 2))
+                .ok();
+        assert_eq!(s[0].iv, off_forward);
+        assert!(s[0].iv.is_some_and(|iv| iv < 17.0), "{:?}", s[0].iv);
+        assert_eq!(s[0].underlying_price, 22421.95);
+        assert_eq!(s[0].forward_price, 22471.9512);
+        assert_eq!(s[0].forward_source, CandleForwardSource::AtmPair);
+        let json = serde_json::to_value(s[0]).unwrap_or_default();
+        assert_eq!(json["forward_source"], "atm_pair");
     }
 }
