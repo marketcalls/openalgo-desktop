@@ -23,6 +23,9 @@
 //!   currency. Index frames carry neither field, so they divide by 100.
 //! * HSM has no selective unsubscribe (web `unsubscribe_symbols`); an
 //!   unsubscribed topic is dropped locally and is gone after a reconnect.
+//! * A subscribe frame carries at most 100 topics and 2048 bytes
+//!   (`frames`, openalgo#2735): a larger one was acknowledged and streamed
+//!   nothing.
 //! * Nothing Fyers does not send is published (web #2318, #2323, #2376): an
 //!   update frame is applied whole and published once; a field the record
 //!   does not hold is marked absent and left out of the frames, never sent
@@ -45,9 +48,11 @@
 //!
 //! Both are re-exported here, so every `streaming::` path holds.
 
+mod frames;
 mod order_feed;
 mod tbt;
 
+pub use frames::{chunk_topics, MAX_FRAME_BYTES, MAX_TOPICS_PER_FRAME};
 pub use order_feed::*;
 pub use tbt::*;
 
@@ -388,15 +393,23 @@ impl HsmFeed {
         new
     }
 
+    /// The subscribe frames for `topics`, each within the HSM caps
+    /// (`frames`, openalgo#2735).
     fn frames(topics: &[String]) -> Vec<Message> {
-        if topics.is_empty() {
-            return Vec::new();
-        }
-        // Keep each frame's byte counts inside u16 range.
-        topics
-            .chunks(500)
+        let frames: Vec<Message> = chunk_topics(topics)
+            .into_iter()
             .map(|c| Message::Binary(subscribe_frame(c, HSM_CHANNEL)))
-            .collect()
+            .collect();
+        if !frames.is_empty() {
+            let largest = frames.iter().map(Message::len).max().unwrap_or(0);
+            tracing::debug!(
+                "Fyers HSM subscribe: {} topics in {} frames, largest frame {} bytes",
+                topics.len(),
+                frames.len(),
+                largest
+            );
+        }
+        frames
     }
 
     fn parse_binary(&mut self, data: &[u8]) -> Vec<FeedEvent> {

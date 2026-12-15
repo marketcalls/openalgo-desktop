@@ -27,6 +27,8 @@ macro_rules! fixture {
     };
 }
 
+/// Web test/test_fyers_hsm_subscribe_chunks.py (openalgo#2735).
+mod hsm_subscribe_chunks;
 /// Web test/test_fyers_hsm_update_merge.py (openalgo#2318, #2323).
 mod hsm_update_merge;
 /// Web test/test_fyers_master_contract_guard.py and
@@ -640,9 +642,7 @@ fn bfo_gtt(kind: GttTriggerType) -> GttRequest {
 /// each trigger for OCO.
 #[test]
 fn a_bfo_market_gtt_is_still_a_protected_limit() {
-    let row = master()
-        .by_symbol("BFO", "SENSEX03NOV2682000CE")
-        .unwrap();
+    let row = master().by_symbol("BFO", "SENSEX03NOV2682000CE").unwrap();
     // An option at 100: the 2 % slab, on the 0.05 tick.
     let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row, Some(100.0)).unwrap();
     assert_eq!((r.pricetype, r.price), (PriceType::Limit, 102.0));
@@ -728,7 +728,12 @@ fn gtt_request_bodies_name_each_legs_order_type() {
 fn gtt_book_reads_each_legs_order_type() {
     let v = json_fixture(fixture!("gtt_book_ord_type.json"));
     let book = map_gtt_book(&v, &master());
-    let types = |o: &GttOrder| o.legs.iter().map(|l| l.pricetype.clone()).collect::<Vec<_>>();
+    let types = |o: &GttOrder| {
+        o.legs
+            .iter()
+            .map(|l| l.pricetype.clone())
+            .collect::<Vec<_>>()
+    };
     assert_eq!(book.len(), 3);
     assert_eq!(book[0].trigger_type, "two-leg");
     assert_eq!(types(&book[0]), ["MARKET", "LIMIT"]);
