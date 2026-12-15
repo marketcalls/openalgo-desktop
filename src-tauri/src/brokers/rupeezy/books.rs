@@ -10,10 +10,10 @@ use super::mapping::{
     split_ticker,
 };
 use crate::brokers::common::de::{f64_lenient, i64_lenient, string_lenient};
+use crate::brokers::common::mcx_contracts::quotation_multiplier;
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
-use crate::brokers::common::mcx_contracts::quotation_multiplier;
 use serde::Deserialize;
 
 fn clamp_i32(v: i64) -> i32 {
