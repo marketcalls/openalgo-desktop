@@ -10,7 +10,9 @@ use feed_support::{brokers, eventually, Client, API_KEY, BROKER, USER_ID};
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::streaming::{FeedMode, FeedSubscription};
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
+use openalgo_desktop_lib::brokers::fyers::FyersBroker;
 use openalgo_desktop_lib::brokers::mock::MockFeed;
+use openalgo_desktop_lib::brokers::Broker;
 use openalgo_desktop_lib::feed::auth::StaticAuth;
 use openalgo_desktop_lib::feed::bridge::BrokerBridge;
 use openalgo_desktop_lib::feed::{start, FeedConfig as ServerConfig, FeedDeps, FeedHandle};
@@ -48,6 +50,10 @@ fn symbols() -> SymbolResolver {
 }
 
 async fn serve(bridge: &Arc<BrokerBridge>) -> FeedHandle {
+    serve_as(bridge, BROKER).await
+}
+
+async fn serve_as(bridge: &Arc<BrokerBridge>, broker: &str) -> FeedHandle {
     bridge.start();
     start(
         ServerConfig {
@@ -59,7 +65,7 @@ async fn serve(bridge: &Arc<BrokerBridge>) -> FeedHandle {
             auth: Arc::new(StaticAuth {
                 api_key: API_KEY.into(),
                 user_id: USER_ID.into(),
-                broker: Some(BROKER.into()),
+                broker: Some(broker.into()),
             }),
             orders: None,
             supported_brokers: brokers(),
@@ -282,4 +288,55 @@ async fn a_depth_the_brokers_web_adapter_refuses_is_refused() {
     let ack = c.request(subscribe(&["RELIANCE"], json!("Depth"), 5)).await;
     assert_eq!(statuses(&ack), ["success"], "{}", ack);
     h.handle.stop().await;
+}
+
+/// Web openalgo#2735 (test_the_101st_symbol_is_refused_with_counts, through
+/// the proxy): on Fyers Standard the 101st symbol is refused in the reply,
+/// as an error item carrying the adapter's FYERS_PLAN_LIMIT words, and the
+/// reply is partial; a symbol held already still answers success.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_101st_symbol_on_fyers_standard_is_refused_in_the_reply() {
+    let names: Vec<String> = (0..=100).map(|i| format!("S{i}")).collect();
+    let resolver = SymbolResolver::new();
+    resolver.load(
+        names
+            .iter()
+            .enumerate()
+            .map(|(i, n)| row(n, &(1000 + i).to_string()))
+            .collect(),
+    );
+    let manager = Arc::new(WebSocketManager::with_config(FeedConfig {
+        max_instruments: 5000,
+        ..FeedConfig::default()
+    }));
+    manager.set_room(FyersBroker::new(SymbolResolver::new()).feed_room());
+    let bridge = BrokerBridge::new(manager.clone(), resolver);
+    let h = serve_as(&bridge, "fyers").await;
+    let mut c = client(&h).await;
+
+    let first: Vec<&str> = names[..100].iter().map(String::as_str).collect();
+    let ack = c.request(subscribe(&first, json!(1), 5)).await;
+    assert_eq!(ack["status"], "success", "{}", ack);
+    assert_eq!(manager.instrument_count(), 100);
+
+    let ack = c.request(subscribe(&["S100", "S0"], json!(1), 5)).await;
+    assert_eq!(ack["status"], "partial", "{}", ack);
+    assert_eq!(statuses(&ack), ["error", "success"], "{}", ack);
+    assert_eq!(
+        ack["subscriptions"][0],
+        json!({
+            "symbol": "S100",
+            "exchange": "NSE",
+            "status": "error",
+            "message": "Fyers Standard plan streams at most 100 symbols per user, all \
+                connections together. 100 are in use, so NSE:S100 was not subscribed. \
+                Unsubscribe other symbols or choose Prime on Broker Configuration if your \
+                Fyers API subscription is Prime.",
+            "broker": "fyers",
+        })
+    );
+    assert_eq!(manager.instrument_count(), 100);
+
+    h.stop().await;
+    bridge.stop().await;
 }

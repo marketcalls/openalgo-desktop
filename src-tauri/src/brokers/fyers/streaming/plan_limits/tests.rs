@@ -1,8 +1,9 @@
 //! Web `test/test_fyers_plan_limits.py` (openalgo#2735): the plan limits
 //! and the refusal's words. The counting (held, lingering until the socket
 //! is replaced) is the market data manager's, tested with it
-//! (`websocket::manager::room_tests`) and end to end in the feed corpus
-//! (`fyers/plan_limit_refusal`).
+//! (`websocket::manager::room::tests`); the refusal a client reads in the
+//! subscribe reply is tested through the feed server in
+//! `tests/it/feed_capacity.rs` (`the_101st_symbol_on_fyers_standard_is_refused_in_the_reply`).
 
 use super::*;
 use crate::brokers::common::streaming::FeedMode;
