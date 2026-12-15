@@ -388,6 +388,11 @@ jobs:
         run: |
           python3 scripts/ci/test_check_no_e2e_build.py
           python3 scripts/ci/test_release_workflow.py
+      - name: CI runner retry and apt retry tests
+        # .github/workflows/ci-runner-retry.yml holds a write token: it runs
+        # nothing from the branch and re-runs only jobs no runner took; and
+        # apt-cached installs once more after a failed install.
+        run: python3 scripts/ci/test_ci_runner_retry.py
       - name: Windows DLL check tests
         # scripts/ci/check_windows_dlls.py (the installed, released and E2E
         # Windows binaries need no DLL that Windows does not ship), and the
