@@ -1090,6 +1090,31 @@ async fn csrf_is_enforced_by_header_or_form_field() {
         ))
         .await;
     assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &csrf_refused));
+    // A route that still reads forms: a field token lets the change
+    // complete, urlencoded and multipart alike.
+    for (request, domain) in [
+        (
+            form(
+                "/api/tunnel",
+                &[("domain", "a.ngrok.app"), ("csrf_token", &csrf)],
+            ),
+            "a.ngrok.app",
+        ),
+        (
+            multipart(
+                "/api/tunnel",
+                &[("domain", "b.ngrok.app"), ("csrf_token", &csrf)],
+            ),
+            "b.ngrok.app",
+        ),
+    ] {
+        let (s, v) = h.json(with_session(request, &cookie, None)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        let (_, v) = h
+            .json(with_session(get("/api/tunnel"), &cookie, None))
+            .await;
+        assert_eq!(v["data"]["domain"], domain, "{}", v);
+    }
 }
 
 #[tokio::test]
