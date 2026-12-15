@@ -1,9 +1,11 @@
 //! GTT orders (web `api/gtt_api.py`, `mapping/gtt_data.py`).
 //!
 //! `POST/PATCH/DELETE /api/v3/gtt/orders/sync`, `GET /api/v3/gtt/orders`.
-//! A Fyers GTT leg carries only price, trigger and quantity (the child order
-//! is always LIMIT), so MARKET is converted to a Market-Price-Protected
-//! LIMIT first, as on the web.
+//! Since 18 Nov 2026 a Fyers GTT leg names its order type (`type` 1 Limit,
+//! the default; 2 Market, price 0), and the book returns it as `ord_type`
+//! and `ord_type2` (web openalgo#2735). A MARKET GTT goes as a Market leg on
+//! every exchange but BFO, where Fyers refuses Market: there it is still
+//! converted to a Market-Price-Protected LIMIT first, as on the web.
 
 use super::mapping::{get_exchange, num, oa_product, product_code, side_code};
 use super::{code_message, fyers_error, FyersBroker};
@@ -22,6 +24,19 @@ const GTT_BOOK: &str = "/api/v3/gtt/orders";
 const GTT_OK_CODES: &[i64] = &[200, 201, 1101, 1102, 1103];
 /// Book statuses that can still fire (4 transit, 6 pending).
 const ACTIVE: &[i64] = &[4, 6];
+/// A leg's `type` (web `LEG_TYPE_LIMIT`, `LEG_TYPE_MARKET`): Fyers takes a
+/// leg without one as Limit, also on modify, so every leg names it and a
+/// Market leg can be modified back to Limit.
+const LEG_TYPE_LIMIT: i64 = 1;
+const LEG_TYPE_MARKET: i64 = 2;
+/// The one exchange where Fyers refuses a Market GTT (code -50).
+const NO_MARKET_GTT: &str = "BFO";
+
+/// Whether a MARKET GTT on `exchange` is converted to a protected LIMIT
+/// (web `_apply_mpp_if_market`): only where Fyers refuses Market legs.
+fn needs_mpp(req: &GttRequest) -> bool {
+    req.pricetype == PriceType::Market && req.key.exchange.eq_ignore_ascii_case(NO_MARKET_GTT)
+}
 
 /// web `_is_ok`: `s` decides; the numeric code only when `s` is absent.
 pub fn gtt_ok(v: &Value) -> bool {
@@ -36,12 +51,13 @@ pub fn gtt_ok(v: &Value) -> bool {
     }
 }
 
-/// web `_apply_mpp_if_market`: SINGLE protects the limit around LTP (kept
-/// as sent when no LTP is known), OCO protects each leg around its own
-/// trigger; pricetype becomes LIMIT.
+/// web `_apply_mpp_if_market`, for a BFO MARKET GTT only: SINGLE protects
+/// the limit around LTP (kept as sent when no LTP is known), OCO protects
+/// each leg around its own trigger; pricetype becomes LIMIT. Any other
+/// GTT goes as it came.
 pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: Option<f64>) -> Result<GttRequest> {
     let mut r = req.clone();
-    if r.pricetype != PriceType::Market {
+    if !needs_mpp(&r) {
         return Ok(r);
     }
     let it = if row.instrument_type.is_empty() {
@@ -75,14 +91,23 @@ pub fn apply_mpp(req: &GttRequest, row: &SymToken, last_price: Option<f64>) -> R
     Ok(r)
 }
 
-fn leg(price: f64, trigger: f64, qty: i64) -> Value {
-    json!({ "price": price, "triggerPrice": trigger, "qty": qty })
+/// web `_leg`: a Market leg goes with price 0, as the GTT Single and GTT
+/// OCO pages ask; every leg names its type.
+fn leg(price: f64, trigger: f64, qty: i64, market: bool) -> Value {
+    let (price, kind) = if market {
+        (0.0, LEG_TYPE_MARKET)
+    } else {
+        (price, LEG_TYPE_LIMIT)
+    };
+    json!({ "price": price, "triggerPrice": trigger, "qty": qty, "type": kind })
 }
 
 /// web `build_order_info`: SINGLE is `leg1`; OCO puts the target (above
 /// LTP) in `leg1` and the stop-loss (below LTP) in `leg2`, swapping when the
-/// caller sent them the wrong way round.
+/// caller sent them the wrong way round. Both legs follow the pricetype.
 pub fn order_info(req: &GttRequest) -> Value {
+    let market = req.pricetype == PriceType::Market;
+    let leg = |price, trigger| leg(price, trigger, req.quantity, market);
     match req.trigger_type {
         GttTriggerType::Single => {
             let trigger = if req.trigger_price != 0.0 {
@@ -92,7 +117,7 @@ pub fn order_info(req: &GttRequest) -> Value {
             } else {
                 req.triggerprice_tg
             };
-            json!({ "leg1": leg(req.price, trigger, req.quantity) })
+            json!({ "leg1": leg(req.price, trigger) })
         }
         GttTriggerType::Oco => {
             let (mut tg_t, mut sl_t) = (req.triggerprice_tg, req.triggerprice_sl);
@@ -107,8 +132,8 @@ pub fn order_info(req: &GttRequest) -> Value {
                 std::mem::swap(&mut tg_p, &mut sl_p);
             }
             json!({
-                "leg1": leg(tg_p, tg_t, req.quantity),
-                "leg2": leg(sl_p, sl_t, req.quantity),
+                "leg1": leg(tg_p, tg_t),
+                "leg2": leg(sl_p, sl_t),
             })
         }
     }
@@ -137,7 +162,7 @@ async fn adjusted(
     req: &GttRequest,
 ) -> Result<(GttRequest, SymToken)> {
     let row = b.lookup(&req.key)?;
-    let needs_ltp = req.pricetype == PriceType::Market
+    let needs_ltp = needs_mpp(req)
         && req.trigger_type == GttTriggerType::Single
         && req.last_price.filter(|p| *p > 0.0).is_none();
     let lp = if needs_ltp {
@@ -251,6 +276,21 @@ fn float(v: &Value, k: &str) -> f64 {
     v.get(k).map(num).unwrap_or(0.0)
 }
 
+/// web `_leg_from_book`'s pricetype: `ord_type` 2 is Market; 1, anything
+/// else, or a book from before the field existed is Limit.
+fn book_pricetype(o: &Value, k: &str) -> &'static str {
+    let kind = match o.get(k) {
+        Some(Value::Number(n)) => n.as_i64().or_else(|| n.as_f64().map(|f| f.trunc() as i64)),
+        Some(Value::String(s)) => s.trim().parse::<i64>().ok(),
+        _ => None,
+    };
+    if kind == Some(LEG_TYPE_MARKET) {
+        "MARKET"
+    } else {
+        "LIMIT"
+    }
+}
+
 fn text(v: &Value, k: &str) -> String {
     match v.get(k) {
         Some(Value::String(s)) => s.clone(),
@@ -286,19 +326,19 @@ pub fn map_gtt_book(v: &Value, symbols: &SymbolResolver) -> Vec<GttOrder> {
                 "unknown" => raw_product,
                 p => p.to_string(),
             };
-            let mk = |price: &str, qty: &str| GttLeg {
+            let mk = |price: &str, qty: &str, kind: &str| GttLeg {
                 action: action.to_string(),
                 quantity: int(o, qty),
                 price: float(o, price),
-                pricetype: "LIMIT".into(),
+                pricetype: book_pricetype(o, kind).into(),
                 product: product.clone(),
                 child_order: None,
             };
             let oco = int(o, "gtt_oco_ind") == 2;
-            let mut legs = vec![mk("price_limit", "qty")];
+            let mut legs = vec![mk("price_limit", "qty", "ord_type")];
             let mut trigger_prices = vec![float(o, "price_trigger")];
             if oco {
-                legs.push(mk("price2_limit", "qty2"));
+                legs.push(mk("price2_limit", "qty2", "ord_type2"));
                 trigger_prices.push(float(o, "price2_trigger"));
                 trigger_prices.sort_by(|a, b| a.total_cmp(b));
             }
