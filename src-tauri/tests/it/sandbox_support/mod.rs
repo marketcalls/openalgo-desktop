@@ -11,7 +11,7 @@ use openalgo_desktop_lib::events::{Event, EventBus, Lane, Subscriber, Topic};
 use openalgo_desktop_lib::sandbox::clock::{manual_clock_at, set_ist};
 use openalgo_desktop_lib::sandbox::{
     OrderRequest, Quote, Sandbox, SandboxDeps, SandboxOptions, StaticQuoteSource, StaticSymbols,
-    SymbolMeta,
+    SymbolMeta, SymbolSource,
 };
 use parking_lot::Mutex;
 use rust_decimal::Decimal;
@@ -163,6 +163,18 @@ impl Env {
         )
     }
 
+    /// A fresh sandbox whose instruments come from `symbols` in place of
+    /// the seeded [`symbols`] table, such as the app's own symbol master.
+    pub fn with_symbols(ist: &str, symbols: Arc<dyn SymbolSource>) -> Self {
+        Self::build_with(
+            manual_clock_at(ist),
+            Arc::new(StaticQuoteSource::new()),
+            SandboxOptions::default(),
+            None,
+            symbols,
+        )
+    }
+
     /// A sandbox on a `sandbox.db` file in a fresh temporary folder, so it
     /// can be closed and opened again ([`Env::restart`]).
     pub fn on_disk(ist: &str, opts: SandboxOptions) -> Self {
@@ -199,6 +211,16 @@ impl Env {
         opts: SandboxOptions,
         dir: Option<Arc<tempfile::TempDir>>,
     ) -> Self {
+        Self::build_with(clock, quotes, opts, dir, Arc::new(symbols()))
+    }
+
+    fn build_with(
+        clock: Arc<ManualClock>,
+        quotes: Arc<StaticQuoteSource>,
+        opts: SandboxOptions,
+        dir: Option<Arc<tempfile::TempDir>>,
+        symbols: Arc<dyn SymbolSource>,
+    ) -> Self {
         let bus = Arc::new(EventBus::new());
         let rec = Arc::new(Recorder::default());
         bus.subscribe(rec.clone(), Lane::Critical);
@@ -208,7 +230,7 @@ impl Env {
             ..opts
         };
         let deps = SandboxDeps {
-            symbols: Arc::new(symbols()),
+            symbols,
             quotes: quotes.clone(),
             clock: clock.clone(),
             bus: Some(bus.clone()),

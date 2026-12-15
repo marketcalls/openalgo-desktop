@@ -9,10 +9,13 @@
 
 use crate::sandbox_support;
 
+use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
+
 use openalgo_desktop_lib::db::sqlite::market_calendar::{
     ist_midnight_ms, parse_hhmm, SessionWindow,
 };
 use openalgo_desktop_lib::sandbox::SandboxOptions;
+use openalgo_desktop_lib::services::sandbox_feed::MasterSymbols;
 use rusqlite::params;
 use rust_decimal::Decimal;
 use sandbox_support::*;
@@ -702,6 +705,66 @@ async fn the_expiring_stock_option_settles_at_the_calendars_close() {
     assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
     assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 0);
     assert_eq!(open_qty(&env, "NIFTY03NOV2625000CE").await, 65);
+    env.shutdown().await;
+}
+
+/// One NFO row of the app's symbol master.
+fn master_row(symbol: &str, name: &str, lot: i32, instrument_type: &str) -> SymToken {
+    SymToken {
+        symbol: symbol.into(),
+        brsymbol: symbol.into(),
+        name: name.into(),
+        exchange: "NFO".into(),
+        brexchange: "NFO".into(),
+        token: symbol.into(),
+        expiry: "27-OCT-26".into(),
+        strike: 0.0,
+        lot_size: lot,
+        instrument_type: instrument_type.into(),
+        tick_size: 0.05,
+    }
+}
+
+/// openalgo#2727 through the app's symbol master (`MasterSymbols`), not the
+/// seeded table: what the master says about a contract decides when it
+/// settles on its expiry day. A future whose symbol carries no `DDMMMYY`
+/// (AliceBlue's `BANKNIFTY27OCTFUT`) is a BANKNIFTY one only by the master's
+/// underlying and expiry, so it stops at 15:30; an option on an index the
+/// list does not name is an index one by the broker's OPTIDX code, so it
+/// stops at 15:30 too; a stock option (OPTSTK) runs to the 15:45 close.
+#[tokio::test]
+async fn the_masters_underlying_and_code_decide_an_expiring_contracts_close() {
+    let master = SymbolResolver::new();
+    master.load(vec![
+        master_row("BANKNIFTY27OCTFUT", "BANKNIFTY", 30, "FUT"),
+        master_row("NIFTYIT27OCT2640000CE", "NIFTYIT", 25, "OPTIDX"),
+        master_row("RELIANCE27OCT261400CE", "RELIANCE", 500, "OPTSTK"),
+    ]);
+    let env = Env::with_symbols(
+        "2026-10-27 10:00:00",
+        std::sync::Arc::new(MasterSymbols(master)),
+    );
+    for (symbol, qty, price) in [
+        ("BANKNIFTY27OCTFUT", 30, "56000"),
+        ("NIFTYIT27OCT2640000CE", 25, "100"),
+        ("RELIANCE27OCT261400CE", 500, "15"),
+    ] {
+        env.ltp(symbol, "NFO", price);
+        place(&env, req(symbol, "NFO", "BUY", qty, "MARKET", "NRML")).await;
+    }
+
+    env.set_time("2026-10-27 15:29:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+    env.set_time("2026-10-27 15:30:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 2);
+    assert_eq!(open_qty(&env, "BANKNIFTY27OCTFUT").await, 0);
+    assert_eq!(open_qty(&env, "NIFTYIT27OCT2640000CE").await, 0);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 500);
+
+    env.set_time("2026-10-27 15:45:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 0);
+    env.assert_margin_consistent().await;
     env.shutdown().await;
 }
 
