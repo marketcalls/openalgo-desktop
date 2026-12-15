@@ -288,17 +288,18 @@ async fn apply_watches(
     }
     stop.cancel();
     calls.close();
-    let ours = held.into_current(sessions.session_generation());
+    let session = sessions.session_generation();
+    let ours = held.into_current(session);
     if !ours.is_empty() {
-        let _ = feed.unsubscribe(ours).await;
+        let _ = feed.unsubscribe_in(session, ours).await;
     }
 }
 
 /// Make one call the engine decided. `session` is the broker session read
-/// before the feed is asked, as `FeedPrices` reads it: a reference taken
-/// while sessions change counts as the old one's and is taken again (one
-/// reference too many until the next change), never given back for
-/// another holder's.
+/// before the feed is asked, as `FeedPrices` reads it, and the feed is
+/// told it (`WebSocketManager::subscribe_in`): a reference taken for a
+/// session that has ended by the time the feed counts it is not counted,
+/// and is taken again, never given back for another holder's.
 async fn apply(feed: &WebSocketManager, held: &mut Held, session: u64, cmd: WatchCmd) {
     match cmd {
         WatchCmd::Watch(s) => {
@@ -308,12 +309,12 @@ async fn apply(feed: &WebSocketManager, held: &mut Held, session: u64, cmd: Watc
         }
         WatchCmd::Unwatch(s) => {
             if let Some(sub) = held.release(&key_of(&s), session) {
-                let _ = feed.unsubscribe(vec![sub]).await;
+                let _ = feed.unsubscribe_in(session, vec![sub]).await;
             }
         }
         WatchCmd::Resubscribe(s) => {
             if let Some(sub) = held.release(&key_of(&s), session) {
-                let _ = feed.unsubscribe(vec![sub]).await;
+                let _ = feed.unsubscribe_in(session, vec![sub]).await;
             }
             take(feed, held, session, s, " again").await;
         }
@@ -328,7 +329,7 @@ async fn take(
     s: FeedSubscription,
     again: &str,
 ) {
-    match feed.subscribe(vec![s.clone()]).await {
+    match feed.subscribe_in(session, vec![s.clone()]).await {
         Ok(()) => held.insert(s, session),
         Err(e) => tracing::warn!(
             "Sandbox could not stream {}:{}{}: {}",
@@ -349,7 +350,7 @@ async fn renew_lapsed(feed: &WebSocketManager, held: &mut Held, session: u64) {
     if lapsed.is_empty() {
         return;
     }
-    let answers = feed.admit(lapsed.clone()).await;
+    let answers = feed.admit_in(session, lapsed.clone()).await;
     let mut renewed = 0usize;
     for (sub, answer) in lapsed.into_iter().zip(answers) {
         match answer {
@@ -567,6 +568,43 @@ mod tests {
             feed.subscriptions().len(),
             1,
             "the other holder's reference stays"
+        );
+    }
+
+    /// Lane 112 (the race behind a CI failure of
+    /// `a_new_broker_session_takes_a_runs_prices_again`): what the worker
+    /// takes or renews while a new broker session starts, after the feed
+    /// forgot the ended session's references and before the new session
+    /// begins, is not counted. Once it has taken both symbols again in the
+    /// new session and let go of them, the feed carries nothing.
+    #[tokio::test]
+    async fn a_take_while_a_new_broker_session_starts_leaves_nothing_behind() {
+        let feed = WebSocketManager::new();
+        let sessions = EventBus::new();
+        let mut held = Held::default();
+        let first = sessions.session_generation();
+        apply(&feed, &mut held, first, WatchCmd::Watch(ltp("SBIN"))).await;
+        // `BrokerRuntime::activate`: the teardown, then the new session.
+        feed.end_session(sessions.begin_session());
+        feed.disconnect().await.unwrap();
+        let between = sessions.session_generation();
+        renew_lapsed(&feed, &mut held, between).await;
+        apply(&feed, &mut held, between, WatchCmd::Watch(ltp("TCS"))).await;
+        let now = sessions.begin_session();
+        renew_lapsed(&feed, &mut held, now).await;
+        assert_eq!(
+            feed.subscriptions().len(),
+            2,
+            "taken again in the new session"
+        );
+
+        for symbol in ["SBIN", "TCS"] {
+            apply(&feed, &mut held, now, WatchCmd::Unwatch(ltp(symbol))).await;
+        }
+        assert!(
+            feed.subscriptions().is_empty(),
+            "{:?}",
+            feed.subscriptions()
         );
     }
 

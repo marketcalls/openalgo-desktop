@@ -260,6 +260,62 @@ async fn a_new_broker_session_takes_a_runs_prices_again() {
     a.ctx.shutdown().await;
 }
 
+/// The race behind a Windows CI failure of the test above (lane 112): a
+/// new broker session begins one generation as its teardown starts and
+/// another once the old session is torn down (`BrokerRuntime::activate`).
+/// A renewal that ran between the two, after the feed had forgotten every
+/// reference, took the run's prices for the first, in which no session
+/// ever runs; the next renewal took them again for the second, and the
+/// run gave back only that one. The feed kept streaming both instruments
+/// for nobody until the next session change. Here the renewal runs while
+/// the old session is being torn down (the mock's `on_logout`, the
+/// teardown's last step).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_renewal_while_a_new_broker_session_starts_leaves_nothing_behind() {
+    use openalgo_desktop_lib::brokers::mock::PlaceGate;
+    use openalgo_desktop_lib::strategy::tick_feed::FeedPrices;
+    use openalgo_desktop_lib::websocket::Reader;
+    let a = app();
+    new_broker_session(&a).await;
+    let prices = FeedPrices::new(
+        Arc::downgrade(&a.ctx),
+        a.ctx.websocket.clone(),
+        Reader::Strategy,
+    );
+    let keys = [
+        (ATM_CE.to_string(), "NFO".to_string()),
+        (OTHER_CE.to_string(), "NFO".to_string()),
+    ];
+    assert_eq!(prices.subscribe(&keys).await.len(), 2);
+    assert_eq!(carried(&a), [ATM_CE, OTHER_CE]);
+
+    let gate = Arc::new(PlaceGate::default());
+    *a.mock.logout_gate.lock() = Some(gate.clone());
+    let starting = {
+        let ctx = a.ctx.clone();
+        let session = ctx.get_broker_session().expect("the mock session");
+        tokio::spawn(async move { ctx.runtime.activate(&ctx, &session).await })
+    };
+    gate.entered.notified().await;
+    assert!(
+        carried(&a).is_empty(),
+        "the ended session's references are forgotten"
+    );
+    prices.renew().await;
+    gate.release.notify_one();
+    starting.await.unwrap();
+
+    prices.renew().await;
+    assert_eq!(
+        carried(&a),
+        [ATM_CE, OTHER_CE],
+        "taken again in the new session"
+    );
+    prices.unsubscribe(&keys).await;
+    assert!(carried(&a).is_empty(), "{:?}", carried(&a));
+    a.ctx.shutdown().await;
+}
+
 /// What web test/test_websocket_cache_invalidation.py::test_invalidated_client_does_not_disconnect_replacement_adapter
 /// pins (marketcalls/openalgo#2277, 9512aa5fe), for a run: one that ends
 /// after a new broker session gives back nothing it took in the session

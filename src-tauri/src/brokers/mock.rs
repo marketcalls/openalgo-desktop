@@ -202,6 +202,11 @@ pub struct MockBroker {
     pub depth_feed: Mutex<Option<(String, u8)>>,
     /// `on_logout` calls.
     pub logouts: Mutex<u32>,
+    /// Holds the next `on_logout` once (it signals `entered`, then waits
+    /// for `release`), so a test can act while a session is torn down:
+    /// after the feed forgot its references and before a new session
+    /// begins (`BrokerRuntime::activate`). Taken on first use.
+    pub logout_gate: Mutex<Option<std::sync::Arc<PlaceGate>>>,
     /// Contract multipliers by token sent with the master.
     pub contract_values: Mutex<HashMap<String, f64>>,
     /// The strategy of each live placement the order service sent.
@@ -290,6 +295,7 @@ impl MockBroker {
             order_feed_url: Mutex::new(None),
             depth_feed: Mutex::new(None),
             logouts: Mutex::new(0),
+            logout_gate: Mutex::new(None),
             contract_values: Mutex::new(HashMap::new()),
             carry: Mutex::new(None),
             carried: Mutex::new(None),
@@ -392,6 +398,11 @@ impl Broker for MockBroker {
     }
     async fn on_logout(&self) {
         *self.logouts.lock() += 1;
+        let gate = self.logout_gate.lock().take();
+        if let Some(g) = gate {
+            g.entered.notify_one();
+            g.release.notified().await;
+        }
     }
     async fn begin_login(&self, _credentials: &BrokerCredentials) -> Result<Option<String>> {
         Ok(self.login_url.lock().clone())
