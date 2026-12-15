@@ -35,8 +35,9 @@ export function toolModelText(
   switch (model) {
     case 'gex':
       return (
-        'GEX per strike is gamma × open interest × lot size, calls minus puts, with open ' +
-        `interest as your broker reports it. Gamma uses ${ON_THE_FORWARD} (the underlying ` +
+        'GEX per strike is gamma × open interest in the units the price is quoted in, calls ' +
+        'minus puts: NFO and BFO open interest as your broker reports it, each MCX lot ' +
+        `counted at its contract's units. Gamma uses ${ON_THE_FORWARD} (the underlying ` +
         `price when the chain gives none). Totals cover ${scope(strikes)}.`
       )
     case 'ivsmile':
@@ -48,8 +49,8 @@ export function toolModelText(
       return `Totals and PCR cover ${scope(strikes)}. Open interest is as your broker reports it.`
     case 'maxpain':
       return (
-        `Max pain is worked out over ${scope(strikes)}, with open interest as your broker ` +
-        'reports it.'
+        `Max pain is worked out over ${scope(strikes)}, with open interest in the units the ` +
+        "price is quoted in: each MCX lot counted at its contract's units."
       )
   }
 }

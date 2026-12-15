@@ -183,7 +183,7 @@ const NOTES: {
           net_gex: -1,
         })),
       }),
-    text: "GEX per strike is gamma × open interest × lot size, calls minus puts, with open interest as your broker reports it. Gamma uses the Black-76 model on the expiry's forward",
+    text: "GEX per strike is gamma × open interest in the units the price is quoted in, calls minus puts: NFO and BFO open interest as your broker reports it, each MCX lot counted at its contract's units. Gamma uses the Black-76 model on the expiry's forward",
   },
   {
     name: 'IV Smile',

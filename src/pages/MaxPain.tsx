@@ -27,7 +27,7 @@ import { useExpiryLookup } from '@/hooks/useExpiryLookup'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import Plot from '@/lib/Plot2D'
 import { serverSentence } from '@/lib/serverSentence'
-import { formatIndian, formatStrike, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
+import { formatIndian, formatRatio, formatStrike, PLOTLY_INDIAN_LOCALE } from '@/lib/trading/format'
 import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
@@ -409,10 +409,10 @@ export default function MaxPain() {
             Lot Size: {formatIndian(maxPainData.lot_size, 0)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (OI): {maxPainData.pcr_oi?.toFixed(2)}
+            PCR (OI): {formatRatio(maxPainData.pcr_oi)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1">
-            PCR (Vol): {maxPainData.pcr_volume?.toFixed(2)}
+            PCR (Vol): {formatRatio(maxPainData.pcr_volume)}
           </Badge>
           <Badge variant="secondary" className="text-sm px-3 py-1 font-semibold">
             Max Pain: {formatStrike(maxPainData.max_pain_strike)}
