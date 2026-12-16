@@ -58,15 +58,27 @@ async fn a_take_for_an_ended_session_is_answered_and_not_counted() {
 /// The end and the forget are one step (`end_session`), so the teardown
 /// has no order to get wrong (review of the session fix: a teardown that
 /// forgot first and ended later let a take land in between, counted for
-/// nobody). A take for the session being ended that is counted before the
-/// step goes with the forget; one that comes after it is not counted; and
-/// the holder's take in the next session is its only reference.
+/// nobody). The session has ended by the moment its references are
+/// forgotten, which is when such a take would land. A take for the session
+/// being ended that is counted before the step goes with the forget; one
+/// that comes after it is not counted; and the holder's take in the next
+/// session is its only reference.
 #[tokio::test]
 async fn ending_a_session_forgets_its_references_in_the_same_step() {
     let feed = WebSocketManager::new();
+    let at_forget = Arc::new(Mutex::new(None));
+    let seen = at_forget.clone();
+    *feed.after_forget.lock() = Some(Arc::new(move |m: &WebSocketManager| {
+        *seen.lock() = Some(m.session_ended(Some(2)));
+    }));
     feed.admit_in(2, vec![ltp("SBIN")]).await;
     assert_eq!(carried(&feed), ["SBIN"]);
     feed.end_session(2).await.unwrap();
+    assert_eq!(
+        *at_forget.lock(),
+        Some(true),
+        "the session had not ended when its references were forgotten"
+    );
     assert!(carried(&feed).is_empty(), "forgotten with its session");
     assert!(feed.session_ended(Some(2)) && feed.session_ended(Some(1)));
     assert!(!feed.session_ended(Some(3)) && !feed.session_ended(None));

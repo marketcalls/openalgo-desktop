@@ -149,6 +149,13 @@ pub(crate) async fn wait_status(
 pub(crate) struct LogCapture {
     buf: Arc<Mutex<Vec<u8>>>,
     _guard: tracing::subscriber::DefaultGuard,
+    /// While only one subscriber is registered in the process, tracing
+    /// decides whether a log line is wanted from the subscriber of the
+    /// thread that reaches it first, and keeps that answer: a line another
+    /// test's thread logged first (with no subscriber, so "never") was then
+    /// never captured here. With a second one registered it asks on every
+    /// line.
+    _second: tracing::Dispatch,
 }
 
 impl LogCapture {
@@ -170,6 +177,7 @@ impl std::io::Write for Writer {
 }
 
 pub(crate) fn capture_logs() -> LogCapture {
+    let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
     let buf = Arc::new(Mutex::new(Vec::new()));
     let w = buf.clone();
     let sub = tracing_subscriber::fmt()
@@ -180,5 +188,6 @@ pub(crate) fn capture_logs() -> LogCapture {
     LogCapture {
         buf,
         _guard: tracing::subscriber::set_default(sub),
+        _second: second,
     }
 }

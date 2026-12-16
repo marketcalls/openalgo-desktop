@@ -222,7 +222,14 @@ pub struct WebSocketManager {
     /// Asked before each connection's every connect (`set_connect_gate`);
     /// shared with the socket tasks.
     gate: Arc<Mutex<Option<ConnectGate>>>,
+    /// Test hook: run once `forget_all` has forgotten every reference, so
+    /// a test can see what a take landing then would meet.
+    #[cfg(test)]
+    after_forget: Mutex<Option<AfterForget>>,
 }
+
+#[cfg(test)]
+type AfterForget = Arc<dyn Fn(&WebSocketManager) + Send + Sync>;
 
 impl Default for WebSocketManager {
     fn default() -> Self {
@@ -259,6 +266,8 @@ impl WebSocketManager {
             held: Mutex::new(None),
             room_refusal: Mutex::new(None),
             gate: Arc::default(),
+            #[cfg(test)]
+            after_forget: Mutex::new(None),
         }
     }
 
@@ -462,6 +471,13 @@ impl WebSocketManager {
             reg.clear();
             gone
         };
+        #[cfg(test)]
+        {
+            let probe = self.after_forget.lock().clone();
+            if let Some(probe) = probe {
+                probe(self);
+            }
+        }
         self.tell_let_go(&gone);
         *self.factory.lock() = None;
         *self.refusal.lock() = None;
