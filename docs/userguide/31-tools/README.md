@@ -84,9 +84,10 @@ expired chain, a price that gives no IV) shows as a dash, never as 0.00.
   of that day's session in the market calendar (set it to 23:30 under Admin,
   Market Timings while the US is on daylight saving time). Inside the last day
   an IV above 500 percent is not shown: the price behind it is a last trade
-  from earlier. From the cut-off to the close a stock option in the money
-  shows delta 1 (call) or -1 (put), because it will be delivered, and every
-  other leg 0.
+  from earlier. From the cut-off to the close a stock option, or an MCX
+  option on a commodity future, in the money shows delta 1 (call) or -1
+  (put), because it ends as a position in its underlying; index, currency,
+  crypto and MCX index options show 0.
 - **Open interest in lots and units.** NSE and BSE publish open interest in
   units and MCX in lots. GEX, Strike Profile, Gamma Density and Max Pain weigh
   each MCX lot by the units its price is quoted in (a GOLDM lot is 100 g quoted
