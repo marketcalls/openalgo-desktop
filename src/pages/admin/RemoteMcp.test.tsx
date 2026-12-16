@@ -49,6 +49,11 @@ describe('Remote MCP page', () => {
       </MemoryRouter>
     )
     expect(await screen.findByText(/so this setting has no effect/i)).toBeInTheDocument()
+    // No connector approval or twin approval exists to promise.
+    const text = document.body.textContent ?? ''
+    for (const untrue of ['waits below', 'needs no second approval', 'register a connector']) {
+      expect(text, untrue).not.toContain(untrue)
+    }
   })
 
   function renderPage() {
@@ -150,6 +155,9 @@ describe('Remote MCP page', () => {
     ) as HTMLElement
     expect(dialog).toHaveTextContent('revokes every MCP access token at once')
     expect(dialog).toHaveTextContent('turns off order placement for AI clients')
+    // The kill switch clears both order switches; the dialog names both.
+    expect(dialog).toHaveTextContent('Allow order placement above')
+    expect(dialog).toHaveTextContent('Allow order placement through Remote MCP')
     const text = document.body.textContent ?? ''
     for (const untrue of ['mcp.jsonl', '/oauth/', 'JWT', 'refresh token', 'OAuth dance']) {
       expect(text, untrue).not.toContain(untrue)

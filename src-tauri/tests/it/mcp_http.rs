@@ -438,6 +438,46 @@ async fn remote_order_placement_is_off_until_the_trader_turns_it_on() {
     let (_, _, v) = m.post(Some(&read_only), place.clone(), LAN).await;
     assert_eq!(v["error"]["message"], "order_placement_off");
 
+    // A tunnel on this computer is remote too, though its peer is loopback:
+    // one that forwards the caller's address, and the built-in tunnel.
+    for through in ["x-forwarded-for", "forwarded", "built-in tunnel"] {
+        for (body, check) in [(list.clone(), "list"), (place.clone(), "place")] {
+            let mut req = axum::http::Request::builder()
+                .method(Method::POST)
+                .uri("/mcp")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::AUTHORIZATION, format!("Bearer {}", t));
+            match through {
+                "x-forwarded-for" => req = req.header("x-forwarded-for", "203.0.113.9"),
+                "forwarded" => req = req.header("forwarded", "for=203.0.113.9"),
+                _ => {}
+            }
+            let mut req = req.body(axum::body::Body::from(body.to_string())).unwrap();
+            if through == "built-in tunnel" {
+                req.extensions_mut()
+                    .insert(openalgo_desktop_lib::server::source::ThroughBuiltInTunnel);
+            }
+            let (s, _, bytes) = m.raw(req, LOCAL).await;
+            assert_eq!(s, StatusCode::OK, "{} {}", through, check);
+            let v: Value = serde_json::from_slice(&bytes).unwrap();
+            if check == "list" {
+                assert!(
+                    !tool_names(&v).contains(&"place_order".to_string()),
+                    "{}: order tools listed",
+                    through
+                );
+            } else {
+                assert_eq!(
+                    v["error"]["data"]["reason"],
+                    openalgo_desktop_lib::mcp::http::ORDER_PLACEMENT_OFF_MESSAGE,
+                    "{}: {}",
+                    through,
+                    v
+                );
+            }
+        }
+    }
+
     let (s, v) = m
         .session_json(
             Method::PUT,

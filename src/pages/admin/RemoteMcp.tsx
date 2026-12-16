@@ -468,17 +468,14 @@ export default function RemoteMcp() {
               <div className="flex items-start justify-between gap-4 py-2">
                 <div>
                   <div className="text-sm font-medium">Auto-approve hosted clients</div>
+                  {/* Desktop: AI clients use access tokens; client sign-in, connector
+                      approval and the web's twin approval are not built, so only the
+                      off-by-default part of the web's text holds here. */}
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Off by default: each new connector waits below until you approve it, and
-                    reconnecting one you approved needs no second approval. When on, anyone can
-                    register a connector that sends the sign-in to their own site, and one click on
-                    Approve in a link they send you gives them your account.
-                  </p>
-                  {/* Desktop: AI clients use access tokens; client sign-in is not built yet. */}
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Applies when AI clients can sign in to OpenAlgo Desktop on their own, which is
-                    not available yet. Today every AI client uses an access token from the API Key
-                    page, so this setting has no effect.
+                    Off by default. Applies when AI clients can sign in to OpenAlgo Desktop on their
+                    own, which is not available yet: then each new client will wait for your
+                    approval. Today every AI client uses an access token from the API Key page, so
+                    this setting has no effect.
                   </p>
                 </div>
                 <Switch
@@ -860,7 +857,8 @@ export default function RemoteMcp() {
               </span>
               <span className="block">
                 Every AI client stops working until you give it a new token from the API Key page.
-                Order tools stay off until you turn on Allow order placement in the settings above.
+                Order tools stay off until you turn on Allow order placement above, and, for AI
+                clients on other computers, Allow order placement through Remote MCP.
               </span>
             </AlertDialogDescription>
           </AlertDialogHeader>

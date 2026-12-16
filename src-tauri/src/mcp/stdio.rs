@@ -222,6 +222,20 @@ fn rpc_error(reply: &Value) -> Option<ErrorData> {
     ))
 }
 
+/// The trader-facing reason of an `order_placement_off` refusal.
+fn order_placement_off_reason(reply: &Value) -> Option<String> {
+    let e = reply.get("error")?;
+    if e.get("message").and_then(Value::as_str) != Some("order_placement_off") {
+        return None;
+    }
+    let reason = e
+        .pointer("/data/reason")
+        .and_then(Value::as_str)
+        .filter(|s| !s.is_empty())
+        .unwrap_or(crate::mcp::http::LOCAL_ORDER_PLACEMENT_OFF_MESSAGE);
+    Some(reason.to_string())
+}
+
 fn internal(msg: &str) -> ErrorData {
     ErrorData::new(ErrorCode(-32603), msg.to_string(), None)
 }
@@ -270,6 +284,18 @@ impl ServerHandler for Bridge {
                 return Ok(r.into());
             }
         };
+        // Order placement off (web #2734): /mcp answers the web's -32000
+        // `order_placement_off`, whose reason sits in `error.data`, which
+        // most clients do not show. The trader gets the reason as the
+        // tool's text, as the bridge gave the refusal before.
+        if let Some(reason) = order_placement_off_reason(&reply) {
+            let r: CallToolResult = serde_json::from_value(json!({
+                "content": [{"type": "text", "text": reason}],
+                "isError": true,
+            }))
+            .map_err(|_| internal(&reason))?;
+            return Ok(r.into());
+        }
         if let Some(e) = rpc_error(&reply) {
             return Err(e);
         }

@@ -93,7 +93,9 @@ A program on this computer refused because order placement is off for every
 AI client reads "Placing, changing and cancelling orders by AI clients is
 turned off in OpenAlgo Desktop, so nothing was sent. The account owner can
 turn it on under Admin > Remote MCP." Before 1.0.13 that refusal was an HTTP
-403 `insufficient_scope`, audited as `writes_disabled`.
+403 `insufficient_scope`, audited as `writes_disabled`. The stdio subcommand
+gives that reason to the AI client as the tool's text (`isError: true`), so
+the client shows it, rather than the bare `order_placement_off` code.
 
 ## The stdio subcommand
 
