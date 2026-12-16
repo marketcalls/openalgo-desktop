@@ -27,6 +27,8 @@ macro_rules! fixture {
     };
 }
 
+/// Web test/test_fyers_hsm_subscribe_chunks.py (openalgo#2735).
+mod hsm_subscribe_chunks;
 /// Web test/test_fyers_hsm_update_merge.py (openalgo#2318, #2323).
 mod hsm_update_merge;
 /// Web test/test_fyers_master_contract_guard.py and
@@ -597,18 +599,18 @@ fn gtt_bodies_match_web_transform() {
     assert_eq!(
         b,
         json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
-               "orderInfo": {"leg1": {"price": 901.0, "triggerPrice": 900.5, "qty": 1}},
+               "orderInfo": {"leg1": {"price": 901.0, "triggerPrice": 900.5, "qty": 1, "type": 1}},
                "orderTag": "openalgo"})
     );
     // OCO: target (above LTP) is leg1, stop-loss leg2.
     let oco = order_info(&gtt(GttTriggerType::Oco, PriceType::Limit));
     assert_eq!(
         oco["leg1"],
-        json!({"price": 991.0, "triggerPrice": 990.0, "qty": 1})
+        json!({"price": 991.0, "triggerPrice": 990.0, "qty": 1, "type": 1})
     );
     assert_eq!(
         oco["leg2"],
-        json!({"price": 879.0, "triggerPrice": 880.0, "qty": 1})
+        json!({"price": 879.0, "triggerPrice": 880.0, "qty": 1, "type": 1})
     );
     // Wrong way round: swapped.
     let mut bad = gtt(GttTriggerType::Oco, PriceType::Limit);
@@ -627,22 +629,121 @@ fn gtt_bodies_match_web_transform() {
     assert!(m.get("symbol").is_none());
 }
 
+/// A BFO GTT (Fyers refuses a Market leg there, code -50).
+fn bfo_gtt(kind: GttTriggerType) -> GttRequest {
+    GttRequest {
+        key: QuoteKey::new("BFO", "SENSEX03NOV2682000CE"),
+        ..gtt(kind, PriceType::Market)
+    }
+}
+
+/// web test_bfo_market_is_still_a_protected_limit: on BFO a MARKET GTT is
+/// still a Market-Price-Protected LIMIT, around the LTP for SINGLE and
+/// each trigger for OCO.
 #[test]
-fn gtt_market_is_price_protected() {
-    let row = master().by_symbol("NSE", "SBIN").unwrap();
-    let r = apply_mpp(
-        &gtt(GttTriggerType::Single, PriceType::Market),
-        &row,
-        Some(954.1),
-    )
-    .unwrap();
-    assert_eq!(r.pricetype, PriceType::Limit);
-    assert_eq!(r.price, 958.85);
+fn a_bfo_market_gtt_is_still_a_protected_limit() {
+    let row = master().by_symbol("BFO", "SENSEX03NOV2682000CE").unwrap();
+    // An option at 100: the 2 % slab, on the 0.05 tick.
+    let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row, Some(100.0)).unwrap();
+    assert_eq!((r.pricetype, r.price), (PriceType::Limit, 102.0));
     // No LTP: the price is sent as a LIMIT unchanged (web logs and goes on).
-    let r = apply_mpp(&gtt(GttTriggerType::Single, PriceType::Market), &row, None).unwrap();
+    let r = apply_mpp(&bfo_gtt(GttTriggerType::Single), &row, None).unwrap();
     assert_eq!((r.pricetype, r.price), (PriceType::Limit, 901.0));
-    let r = apply_mpp(&gtt(GttTriggerType::Oco, PriceType::Market), &row, None).unwrap();
-    assert_eq!((r.stoploss, r.target), (884.4, 994.95));
+    // OCO: 1 % past each trigger.
+    let r = apply_mpp(&bfo_gtt(GttTriggerType::Oco), &row, None).unwrap();
+    assert_eq!((r.stoploss, r.target), (888.8, 999.9));
+    let body = place_body(&r, &row);
+    assert_eq!(body["orderInfo"]["leg1"]["type"], 1);
+    assert_eq!(body["orderInfo"]["leg2"]["type"], 1);
+}
+
+/// web test_market_is_sent_natively_outside_bfo: everywhere else a MARKET
+/// GTT goes as it came, whatever the LTP.
+#[test]
+fn a_market_gtt_outside_bfo_is_not_converted() {
+    let row = master().by_symbol("NSE", "SBIN").unwrap();
+    for kind in [GttTriggerType::Single, GttTriggerType::Oco] {
+        let req = gtt(kind, PriceType::Market);
+        let r = apply_mpp(&req, &row, Some(954.1)).unwrap();
+        assert_eq!(r.pricetype, PriceType::Market);
+        assert_eq!((r.price, r.stoploss, r.target), (901.0, 879.0, 991.0));
+    }
+}
+
+/// The request bodies Fyers receives (web test_fyers_gtt_market.py): a
+/// Limit leg says type 1, a Market leg type 2 with price 0, both OCO legs
+/// follow the pricetype, and a modify names the type so a Market leg can
+/// go back to Limit.
+#[test]
+fn gtt_request_bodies_name_each_legs_order_type() {
+    let row = master().by_symbol("NSE", "SBIN").unwrap();
+    let limit = place_body(&gtt(GttTriggerType::Single, PriceType::Limit), &row);
+    assert_eq!(
+        limit,
+        json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
+               "orderInfo": {"leg1": {"price": 901.0, "triggerPrice": 900.5, "qty": 1, "type": 1}},
+               "orderTag": "openalgo"})
+    );
+    let market = place_body(&gtt(GttTriggerType::Single, PriceType::Market), &row);
+    assert_eq!(
+        market,
+        json!({"side": 1, "symbol": "NSE:SBIN-EQ", "productType": "CNC",
+               "orderInfo": {"leg1": {"price": 0.0, "triggerPrice": 900.5, "qty": 1, "type": 2}},
+               "orderTag": "openalgo"})
+    );
+    let oco = place_body(&gtt(GttTriggerType::Oco, PriceType::Market), &row);
+    assert_eq!(
+        oco["orderInfo"],
+        json!({"leg1": {"price": 0.0, "triggerPrice": 990.0, "qty": 1, "type": 2},
+               "leg2": {"price": 0.0, "triggerPrice": 880.0, "qty": 1, "type": 2}})
+    );
+    let oco_limit = place_body(&gtt(GttTriggerType::Oco, PriceType::Limit), &row);
+    assert_eq!(
+        oco_limit["orderInfo"],
+        json!({"leg1": {"price": 991.0, "triggerPrice": 990.0, "qty": 1, "type": 1},
+               "leg2": {"price": 879.0, "triggerPrice": 880.0, "qty": 1, "type": 1}})
+    );
+    let back_to_limit = modify_body(
+        "25012400002099",
+        &gtt(GttTriggerType::Single, PriceType::Limit),
+    );
+    assert_eq!(
+        back_to_limit,
+        json!({"id": "25012400002099",
+               "orderInfo": {"leg1": {"price": 901.0, "triggerPrice": 900.5, "qty": 1, "type": 1}}})
+    );
+    let to_market = modify_body(
+        "25012400002099",
+        &gtt(GttTriggerType::Single, PriceType::Market),
+    );
+    assert_eq!(
+        to_market["orderInfo"]["leg1"],
+        json!({"price": 0.0, "triggerPrice": 900.5, "qty": 1, "type": 2})
+    );
+}
+
+/// web test_the_book_reads_each_legs_order_type: `ord_type` and `ord_type2`
+/// give each leg's pricetype; a book from before the fields reads Limit.
+#[test]
+fn gtt_book_reads_each_legs_order_type() {
+    let v = json_fixture(fixture!("gtt_book_ord_type.json"));
+    let book = map_gtt_book(&v, &master());
+    let types = |o: &GttOrder| {
+        o.legs
+            .iter()
+            .map(|l| l.pricetype.clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(book.len(), 3);
+    assert_eq!(book[0].trigger_type, "two-leg");
+    assert_eq!(types(&book[0]), ["MARKET", "LIMIT"]);
+    assert_eq!(book[0].legs[0].price, 0.0);
+    assert_eq!(book[0].trigger_prices, vec![700.0, 900.0]);
+    assert_eq!(types(&book[1]), ["MARKET"]);
+    assert_eq!(types(&book[2]), ["LIMIT"]);
+    // The older book carries no ord_type: every leg is Limit.
+    let old = map_gtt_book(&json_fixture(fixture!("gtt_book.json")), &master());
+    assert!(old.iter().all(|o| types(o).iter().all(|t| t == "LIMIT")));
 }
 
 #[test]

@@ -658,6 +658,22 @@ pub trait Broker: Send + Sync {
         None
     }
 
+    /// What the broker's plan lets the live feed carry
+    /// (`common::streaming::FeedRoom`): Fyers streams at most 100 symbols
+    /// per user on Standard and 5,000 on Prime (openalgo#2735). Default:
+    /// no plan, only the pool's room.
+    fn feed_room(&self) -> Option<common::streaming::FeedRoom> {
+        None
+    }
+
+    /// What the broker's plan lets its deeper-book socket carry: Fyers'
+    /// 50-level socket takes 1 symbol on Standard and 5 on Prime, and a
+    /// 50-level book past that is served the market feed's 5 levels
+    /// (`feed::bridge::deep`). Default: no plan.
+    fn depth_feed_room(&self) -> Option<common::streaming::FeedRoom> {
+        None
+    }
+
     /// An update from the broker's order socket, completed before it is
     /// published: IndMoney's stream names an order it did not see placed
     /// by its id alone, and the web looks it up in the order book (bk-b

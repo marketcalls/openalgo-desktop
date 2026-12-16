@@ -1,0 +1,43 @@
+{
+  "broker": "fyers",
+  "summary": "Fyers Standard streams one symbol of 50-level depth (openalgo#2735): RELIANCE's 50-level book goes on the TBT socket, and SBIN's, asked for next, is served the HSM depth feed's five levels and acknowledged as depth 5.",
+  "scenarios": [
+    "depth-update",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "10100000002885",
+      "brsymbol": "NSE:RELIANCE-EQ",
+      "brexchange": "NSE",
+      "name": "RELIANCE INDUSTRIES LTD"
+    },
+    {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "token": "10100000003045",
+      "brsymbol": "NSE:SBIN-EQ",
+      "brexchange": "NSE",
+      "name": "STATE BANK OF INDIA"
+    }
+  ],
+  "upstream_ignore": [
+    "ping"
+  ],
+  "provenance": {
+    "web_sha": "745b24dd08b2ceaa65fb04e052c68f2ef7f28236",
+    "method": "by-hand",
+    "sources": [
+      "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter._tbt_cap_reached",
+      "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter.subscribe",
+      "broker/fyers/fyers_ws_limits.toml"
+    ],
+    "notes": [
+      "The corpus oracle is pinned to a web before openalgo#2735, which has no TBT cap, so this case is worked by hand: _tbt_cap_reached refuses the second 50-level symbol on Standard (tbt symbols_per_connection 1).",
+      "The web sends a Depth subscribe to TBT only for the 'SYM:50' spelling (fyers_websocket_adapter.py:422): only there does the cap apply and the refused book answer actual_depth 5, which the proxy acknowledges. A plain-symbol depth-50 subscribe, as this case sends, the web streams at HSM's five levels without trying TBT and acknowledges the 50 asked for (server.py:1740).",
+      "The desktop streams TBT for a plain depth 50 (tbt_50_depth decision), so the plan's cap applies to it, and the book refused by the cap is acknowledged at the five levels it streams (deep-book-fallback: depth names the levels streamed), as the web does for the 'SYM:50' spelling."
+    ]
+  }
+}

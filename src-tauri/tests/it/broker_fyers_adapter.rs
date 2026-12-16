@@ -1166,10 +1166,13 @@ async fn gtt_place_modify_cancel_and_book() {
     };
     let r = b.place_gtt(&auth(), &req).await.unwrap();
     assert_eq!(r.trigger_id, "25100300000009");
-    // MARKET: LTP fetched (depth), protected LIMIT price sent.
+    // MARKET on NSE (openalgo#2735): a Market leg, price 0, no LTP read;
+    // only BFO keeps the protected LIMIT.
     let body = &fake.requests("POST", "/api/v3/gtt/orders/sync")[0].body;
-    assert_eq!(body["orderInfo"]["leg1"]["price"], 958.85);
+    assert_eq!(body["orderInfo"]["leg1"]["price"], 0.0);
+    assert_eq!(body["orderInfo"]["leg1"]["type"], 2);
     assert_eq!(body["orderInfo"]["leg1"]["triggerPrice"], 900.5);
+    assert!(fake.requests("GET", "/data/depth").is_empty());
     assert_eq!(body["symbol"], "NSE:SBIN-EQ");
     assert_eq!(body["productType"], "CNC");
     b.modify_gtt(&auth(), "25100300000009", &req).await.unwrap();

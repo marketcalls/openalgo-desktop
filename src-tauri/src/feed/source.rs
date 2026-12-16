@@ -267,6 +267,16 @@ pub trait MarketDataSource: Send + Sync + 'static {
         vec![DEFAULT_DEPTH]
     }
 
+    /// Whether a Depth subscription of `key` at `depth` levels would be
+    /// served at the main feed's levels rather than on the broker's
+    /// deeper-book socket: the socket did not start or was refused, or the
+    /// broker's plan has no room on it (Fyers' 50-level symbols). Its
+    /// acknowledgment then names what the broker's web adapter names
+    /// (`dialect::main_levels_ack`). Default: never.
+    fn serves_main_levels(&self, _key: &InstrumentKey, _depth: u8) -> bool {
+        false
+    }
+
     /// Why nothing subscribed now would stream, when that is known (WS-01):
     /// the broker refused the live feed, or it has none or it did not
     /// start for this session. Each subscribe item is then answered with

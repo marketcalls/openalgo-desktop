@@ -25,7 +25,8 @@
       "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter.subscribe"
     ],
     "notes": [
-      "fyers_websocket_adapter.py:373-381: TBT unavailable, falling back to 5-level depth."
+      "fyers_websocket_adapter.py:373-381: TBT unavailable, falling back to 5-level depth.",
+      "745b24dd08 (openalgo#2735): the web sends a Depth subscribe to TBT only for the 'SYM:50' spelling (fyers_websocket_adapter.py:422), and only that path answers actual_depth 5 when TBT refuses it; a plain symbol at depth 50 streams HSM's five levels and is acknowledged as depth 50 (server.py:1740)."
     ]
   },
   "deviations": [
@@ -43,6 +44,19 @@
             "exchange": "NSE",
             "mode": 3
           }
+        ]
+      ]
+    },
+    {
+      "key": "reply.subscriptions.depth",
+      "kind": "desktop-decision",
+      "reason": "On a plain-symbol depth-50 subscribe the web streams HSM's five levels, never sends it to TBT, and acknowledges the 50 asked for (its adapter answers no actual_depth on that path; server.py:1740). The desktop streams TBT for a plain depth 50 (tbt_50_depth decision), so when that socket is refused it serves the five HSM levels and acknowledges the levels it streams, as the web does for the 'SYM:50' spelling since openalgo#2735 (745b24dd08, actual_depth 5).",
+      "ref": "fyers_websocket_adapter.py:422 subscribe (':50' suffix, actual_depth, 745b24dd08); server.py:1740",
+      "approval": "deep-book-fallback",
+      "allows": [
+        [
+          50,
+          5
         ]
       ]
     }

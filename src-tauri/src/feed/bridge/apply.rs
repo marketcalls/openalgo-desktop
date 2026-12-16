@@ -265,28 +265,39 @@ impl BrokerBridge {
     /// How a desired key is applied, or why it cannot be: at the depth
     /// socket's levels, on that socket with a quote on the main feed while
     /// it can stream them, else on the main feed's levels (`deep`).
-    fn applied_for(&self, key: &DesiredKey) -> Result<Applied, String> {
+    pub(super) fn applied_for(&self, key: &DesiredKey) -> Result<Applied, String> {
+        self.route(key).map(|(applied, _)| applied)
+    }
+
+    /// `applied_for`, and the plan's words for a deep book the broker's
+    /// plan has no room for on the depth socket (served the main feed's
+    /// levels instead).
+    fn route(&self, key: &DesiredKey) -> Result<(Applied, Option<String>), String> {
         let sub = self
             .subscription(key)
             .ok_or_else(|| format!("Token not found for {} on {}", key.0.symbol, key.0.exchange))?;
         let deep = *self.deep.lock();
         let down = *self.deep_down.lock();
         if key.1 != Mode::Depth || (deep != Some(key.2) && down != Some(key.2)) {
-            return Ok(Applied::Main(sub));
+            return Ok((Applied::Main(sub), None));
         }
         let refused = self.depth_manager.status().refusal().is_some();
         let fell_back = self.state.lock().deep_books.fell_back.contains(key);
         if deep != Some(key.2) || refused || fell_back {
-            return Ok(Applied::Main(deep::on_main_levels(sub)));
+            return Ok((Applied::Main(deep::on_main_levels(sub)), None));
         }
-        Ok(Applied::Deep {
+        if let Err(why) = self.depth_manager.room_for(&sub) {
+            return Ok((Applied::Main(deep::on_main_levels(sub)), Some(why)));
+        }
+        let applied = Applied::Deep {
             quote: FeedSubscription {
                 mode: FeedMode::Quote,
                 depth: DEFAULT_DEPTH,
                 ..sub.clone()
             },
             depth: sub,
-        })
+        };
+        Ok((applied, None))
     }
 
     fn subscription(&self, key: &DesiredKey) -> Option<FeedSubscription> {
@@ -397,13 +408,19 @@ impl BrokerBridge {
 
     /// Take `keys` on the managers: the quote on the main feed first, then
     /// the deep book of a deep key (its quote goes again when the book is
-    /// refused).
+    /// refused). A book the broker's plan has no room for on the depth
+    /// socket is served the main feed's levels instead (`deep`).
     async fn admit(&self, generation: u64, keys: Vec<DesiredKey>) {
         let mut answers: Vec<(DesiredKey, SourceOutcome, Option<Applied>)> = Vec::new();
         let mut routed = Vec::new();
         for k in keys {
-            match self.applied_for(&k) {
-                Ok(a) => routed.push((k, a)),
+            match self.route(&k) {
+                Ok((a, plan)) => {
+                    if let Some(why) = plan {
+                        tracing::warn!("{}", why);
+                    }
+                    routed.push((k, a));
+                }
                 Err(why) => answers.push((k, Err(why), None)),
             }
         }
@@ -420,10 +437,23 @@ impl BrokerBridge {
         let books = deep.iter().map(|(_, s)| s.clone()).collect();
         let deep_outcomes = self.take(&self.depth_manager, books).await;
         let mut quotes_back = Vec::new();
-        for ((i, _), outcome) in deep.iter().zip(deep_outcomes) {
-            if outcome.is_err() {
-                quotes_back.push(routed[*i].1.main_sub());
-                outcomes[*i] = outcome;
+        // Refused because another subscribe took the plan's last book
+        // meanwhile: served the main feed's levels, as routed then.
+        let mut by_plan = Vec::new();
+        for ((i, book), outcome) in deep.iter().zip(deep_outcomes) {
+            let Err(why) = outcome else {
+                continue;
+            };
+            quotes_back.push(routed[*i].1.main_sub());
+            match self.depth_manager.room_for(book) {
+                Err(plan) => by_plan.push((*i, book.clone(), plan)),
+                Ok(()) => outcomes[*i] = Err(why),
+            }
+        }
+        for (i, served) in self.books_on_main_levels(by_plan).await {
+            match served {
+                Ok(main) => routed[i].1 = Applied::Main(main),
+                Err(why) => outcomes[i] = Err(why),
             }
         }
         if !quotes_back.is_empty() {

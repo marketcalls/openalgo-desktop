@@ -673,6 +673,10 @@ impl MarketDataSource for BrokerBridge {
         f(exchange)
     }
 
+    fn serves_main_levels(&self, key: &InstrumentKey, depth: u8) -> bool {
+        self.on_main_levels_at(key, depth)
+    }
+
     fn refusal(&self, exchange: &str) -> Option<String> {
         let f = self.refusal.lock().clone();
         f.and_then(|f| f(exchange))

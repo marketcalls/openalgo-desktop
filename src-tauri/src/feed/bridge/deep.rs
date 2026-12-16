@@ -14,13 +14,19 @@
 //!   levels for as long as it is held; the web does not move it back, and
 //!   neither does this.
 //!
+//! * the broker's plan has no room for another book on the socket (Fyers:
+//!   1 symbol of 50 levels on Standard, 5 on Prime; web
+//!   `_tbt_cap_reached`, openalgo#2735): the book is served the main feed's
+//!   levels for as long as it is held, as the web's adapter falls back.
+//!
 //! The acknowledgement names the depth the broker's web adapter names
-//! (`dialect::subscribe_depth`); the frames carry the levels streamed.
+//! (`dialect::subscribe_depth`, and `dialect::main_levels_ack` for a book
+//! served the main feed's levels); the frames carry the levels streamed.
 
 use super::apply::Applied;
 use super::{BrokerBridge, DesiredKey};
 use crate::brokers::common::streaming::{FeedEvent, FeedSubscription};
-use crate::feed::source::{InstrumentKey, DEFAULT_DEPTH};
+use crate::feed::source::{InstrumentKey, Mode, DEFAULT_DEPTH};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 use tokio::time::Instant;
@@ -102,6 +108,49 @@ pub(super) fn on_main_levels(sub: FeedSubscription) -> FeedSubscription {
 }
 
 impl BrokerBridge {
+    /// Whether a Depth subscription of `key` at `depth` levels is served at
+    /// the main feed's levels now: where it is held, if it is (a book the
+    /// plan sent to the main feed stays there after the plan's book is
+    /// freed), else as `applied_for` would route it.
+    pub(super) fn on_main_levels_at(&self, key: &InstrumentKey, depth: u8) -> bool {
+        let desired: DesiredKey = (key.clone(), Mode::Depth, depth);
+        let held = self.state.lock().applied.get(&desired).cloned();
+        let applied = match held {
+            Some(applied) => Ok(applied),
+            None => self.applied_for(&desired),
+        };
+        matches!(applied, Ok(Applied::Main(s)) if s.depth != depth)
+    }
+
+    /// The deep books the plan had no room for, routed or refused on the
+    /// depth socket, served the main feed's levels instead: each is taken
+    /// at Depth on the main feed, or answers why not. The trader is told
+    /// in the log, in the web's words.
+    pub(super) async fn books_on_main_levels(
+        &self,
+        books: Vec<(usize, FeedSubscription, String)>,
+    ) -> Vec<(usize, Result<FeedSubscription, String>)> {
+        if books.is_empty() {
+            return Vec::new();
+        }
+        let mains: Vec<FeedSubscription> = books
+            .iter()
+            .map(|(_, book, _)| on_main_levels(book.clone()))
+            .collect();
+        let taken = self.manager.admit(mains.clone()).await;
+        books
+            .into_iter()
+            .zip(mains)
+            .zip(taken)
+            .map(|(((i, _, why), main), taken)| {
+                if taken.is_ok() {
+                    tracing::warn!("{}", why);
+                }
+                (i, taken.map(|()| main))
+            })
+            .collect()
+    }
+
     /// A deep book came from the depth socket.
     pub(super) fn note_deep_book(&self, ev: &FeedEvent) {
         let FeedEvent::Depth(d) = ev else {
@@ -170,5 +219,7 @@ impl BrokerBridge {
     }
 }
 
+#[cfg(test)]
+mod plan_tests;
 #[cfg(test)]
 mod tests;

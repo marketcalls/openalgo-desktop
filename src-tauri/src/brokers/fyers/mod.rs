@@ -28,7 +28,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::DailyCount;
-use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
+use crate::brokers::common::streaming::{BrokerFeed, FeedRoom, OrderFeed};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
@@ -37,6 +37,7 @@ use async_trait::async_trait;
 use ratelimit::{Category, FyersLimiter, FyersPlan, Op};
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 pub use auth::{app_id_hash, decode_jwt_claims, JwtClaims};
@@ -105,8 +106,9 @@ pub struct FyersBroker {
     http: reqwest::Client,
     urls: FyersUrls,
     symbols: SymbolResolver,
-    /// Request budgets per API category for the trader's plan.
-    limiter: FyersLimiter,
+    /// Request budgets per API category for the trader's plan, whose plan
+    /// the live feed's symbol limits read too (`streaming::plan_limits`).
+    limiter: Arc<FyersLimiter>,
     /// Base of the throttle and history-chunk retry backoff (web 1 s / 2 s).
     retry_base: Duration,
     funds_cache: funds::FundsCache,
@@ -125,7 +127,7 @@ impl FyersBroker {
             http: http::client(),
             urls,
             symbols,
-            limiter: FyersLimiter::new(FyersPlan::Standard),
+            limiter: Arc::new(FyersLimiter::new(FyersPlan::Standard)),
             retry_base: Duration::from_secs(1),
             funds_cache: funds::FundsCache::default(),
             expiry_timestamps: chain::ExpiryTimestamps::default(),
@@ -140,7 +142,7 @@ impl FyersBroker {
 
     /// Other request budgets (tests).
     pub fn with_limiter(mut self, limiter: FyersLimiter) -> Self {
-        self.limiter = limiter;
+        self.limiter = Arc::new(limiter);
         self
     }
 
@@ -592,6 +594,14 @@ impl Broker for FyersBroker {
         } else {
             vec![5]
         }
+    }
+
+    fn feed_room(&self) -> Option<FeedRoom> {
+        Some(streaming::plan_limits::market_room(self.limiter.clone()))
+    }
+
+    fn depth_feed_room(&self) -> Option<FeedRoom> {
+        Some(streaming::plan_limits::tbt_room(self.limiter.clone()))
     }
 }
 

@@ -95,6 +95,16 @@ pub(crate) fn subscribe_depth(
     Some((streamed, Some(named)))
 }
 
+/// The depth a broker's web adapter names for a deeper book it serves at
+/// the main feed's levels (`MarketDataSource::serves_main_levels`): web
+/// Fyers answers `actual_depth` 5 when its 50-level socket did not take
+/// the book, whether the socket failed or the plan's 50-level symbols are
+/// in use (openalgo#2735), and the proxy acknowledges that depth. `None`:
+/// as `subscribe_depth` names it.
+pub(crate) fn main_levels_ack(broker: &str) -> Option<i64> {
+    (broker == "fyers").then_some(i64::from(DEFAULT_DEPTH))
+}
+
 #[cfg(test)]
 mod tests {
     use super::subscribe_depth;

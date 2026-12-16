@@ -82,6 +82,12 @@ pub fn pool_limits(broker: &str) -> PoolLimits {
         // room and doubles every tick. One socket carries the web pool's
         // 3,000.
         id if XTS.contains(&id) => PoolLimits::single(3000),
+        // Fyers counts symbols per user, all connections together: 100 on
+        // Standard, 5,000 on Prime (openalgo#2735). One connection carries
+        // the largest plan's total, as the web sizes its Fyers pool; the
+        // trader's plan refuses first, in its own words
+        // (`fyers::streaming::plan_limits`, `Broker::feed_room`).
+        "fyers" => PoolLimits::single(crate::brokers::fyers::streaming::plan_limits::POOL_SIZE),
         _ => PoolLimits::WEB_DEFAULT,
     }
 }
@@ -121,14 +127,19 @@ mod tests {
     use super::*;
 
     /// Every broker has a pool, the web's unless its own limits are lower,
-    /// and no pool is larger than the web's 3,000 instruments.
+    /// and no pool is larger than the web's 3,000 instruments but Fyers',
+    /// which the web sizes to its Prime plan's 5,000 on one connection
+    /// (openalgo#2735), where the trader's plan refuses first.
     #[test]
     fn every_broker_has_a_pool_no_larger_than_the_webs() {
         for id in crate::brokers::catalog::ALL_BROKERS {
             let l = pool_limits(id);
             assert!(l.connections >= 1 && l.per_connection >= 1, "{id}");
-            assert!(l.total() <= PoolLimits::WEB_DEFAULT.total(), "{id}");
+            if *id != "fyers" {
+                assert!(l.total() <= PoolLimits::WEB_DEFAULT.total(), "{id}");
+            }
         }
+        assert_eq!(pool_limits("fyers"), PoolLimits::single(5000));
         assert_eq!(pool_limits("zerodha"), PoolLimits::WEB_DEFAULT);
         assert_eq!(pool_limits("angel"), PoolLimits::WEB_DEFAULT);
         assert_eq!(pool_limits("fivepaisa").connections, 1);

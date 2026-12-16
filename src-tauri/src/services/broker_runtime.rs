@@ -384,7 +384,6 @@ async fn start_session(
 /// depths at the market feed's levels, acknowledged as the broker's web
 /// adapter does (`feed::bridge::deep`).
 async fn start_deep_feed(ctx: &AppState, broker: &Arc<dyn Broker>, auth: &AuthToken) {
-    let id = broker.id();
     let Some(levels) = broker
         .capabilities()
         .depth_levels
@@ -395,21 +394,24 @@ async fn start_deep_feed(ctx: &AppState, broker: &Arc<dyn Broker>, auth: &AuthTo
         return;
     };
     let feed = broker.create_depth_feed(auth, levels);
-    connect_deep_feed(&ctx.runtime.depth_ws, &ctx.bridge, id, levels, feed).await;
+    connect_deep_feed(&ctx.runtime.depth_ws, &ctx.bridge, broker, levels, feed).await;
 }
 
 /// Start `broker`'s `levels`-level book socket from `feed` on `depth_ws`
-/// and tell `bridge` how its books are served: on that socket, falling back
-/// after the broker's silence timeout (`limits::deep_book_timeout`), or at
-/// the market feed's levels when the feed could not be made. Public so the
-/// feed corpus wires a session's deep books as a session does.
+/// and tell `bridge` how its books are served: on that socket while the
+/// broker's plan has room for them (`Broker::depth_feed_room`), falling
+/// back after the broker's silence timeout (`limits::deep_book_timeout`),
+/// or at the market feed's levels when the feed could not be made. Public
+/// so the feed corpus wires a session's deep books as a session does.
 pub async fn connect_deep_feed(
     depth_ws: &WebSocketManager,
     bridge: &bridge::BrokerBridge,
-    broker: &str,
+    broker: &Arc<dyn Broker>,
     levels: u8,
     feed: Result<Box<dyn BrokerFeed>, AppError>,
 ) {
+    depth_ws.set_room(broker.depth_feed_room());
+    let broker = broker.id();
     depth_ws.set_room_refusal(limits::depth_room_refusal(broker));
     let started = match feed {
         Ok(feed) => depth_ws
@@ -458,8 +460,9 @@ pub fn order_event(u: &OrderUpdate, broker: &str, generation: u64) -> Event {
 }
 
 /// The session broker's hooks on its market data manager, before the pool
-/// connects: what its feed refuses (`feed_refusal`) and its step before a
-/// new instrument (`Broker::feed_presubscribe`). Public so the feed corpus
+/// connects: what its feed refuses (`feed_refusal`), its step before a
+/// new instrument (`Broker::feed_presubscribe`) and its plan's room
+/// (`Broker::feed_room`). Public so the feed corpus
 /// wires a session's market feed as a session does.
 pub fn install_market_hooks(
     websocket: &WebSocketManager,
@@ -470,6 +473,7 @@ pub fn install_market_hooks(
     websocket.set_presubscribe(broker.feed_presubscribe(auth));
     websocket.set_let_go(broker.feed_let_go());
     websocket.set_held(broker.feed_held());
+    websocket.set_room(broker.feed_room());
 }
 
 /// What the session's broker refuses on its feed, for every consumer of it

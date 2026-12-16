@@ -166,6 +166,7 @@ async fn session(
         Ok(SessionEnd::DroppedFor(..)) => "dropped_for",
         Ok(SessionEnd::Halted(..)) => "halted",
         Ok(SessionEnd::WriteFailed) => "write_failed",
+        Ok(SessionEnd::Released) => "released",
         Err(_) => "still running",
     };
     let sent = sent

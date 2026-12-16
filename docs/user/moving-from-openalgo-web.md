@@ -174,9 +174,17 @@ differently, it is on purpose:
   streams 5 levels when 20 or 50 are asked for; where it reports the level
   it falls back to (Angel, Arrow, Dhan, the XTS brokers and others), so
   does the desktop; Arrow and HDFC answer an LTP or Quote subscribe with
-  `"depth": null` and IIFL Capital always with 5, as on the web. The answer
-  can therefore name more levels than are streamed: read the depth from
-  the frames, not from the answer.
+  `"depth": null` and IIFL Capital always with 5, as on the web. Fyers
+  names 5 when a 50-level book is served 5 levels instead: its 50-level
+  connection did not start, or your API plan's 50-level symbols are in use
+  (1 on Standard, 5 on Prime). The answer can therefore name more levels
+  than are streamed: read the depth from the frames, not from the answer.
+- **Fyers symbol limit.** Fyers streams at most 100 symbols on the Standard
+  API plan and 5,000 on Prime, counted for all your apps together, as on
+  the web. A subscribe past it is refused with a message that says how
+  many are in use; a symbol you unsubscribed still counts until the feed
+  reconnects, which it does by itself once nothing is subscribed. Choose
+  your plan on Broker Configuration.
 - **Field names.** Quote and Depth data carry the names OpenAlgo web
   sends with Zerodha (`last_quantity`, `average_price`, `price_change`,
   `price_change_percent`, `oi`, `open_interest`) for every broker, and next

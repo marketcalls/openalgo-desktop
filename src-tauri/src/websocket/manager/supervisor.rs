@@ -41,6 +41,12 @@ pub(super) enum SessionEnd {
     /// A write failed. Inside a session only: `session` reads what the
     /// broker sent last (its close code) and ends as the feed judges it.
     WriteFailed,
+    /// Nothing the connection carries is held any more, and the broker
+    /// still counts what it was let go of (`BrokerFeed::releases_linger`):
+    /// the socket is closed and opened again at once, which frees the
+    /// broker's plan, as the web's Fyers adapter disconnects after its last
+    /// unsubscribe (openalgo#2735). Not a drop.
+    Released,
 }
 
 /// The broker's own answers to waited releases: each release's instruments
@@ -179,6 +185,10 @@ impl Supervisor {
                 SessionEnd::DroppedFor(cause, wait) => {
                     self.stats.dropped(cause);
                     Some(wait)
+                }
+                SessionEnd::Released => {
+                    attempt = 0;
+                    continue;
                 }
             };
             if started.elapsed() >= self.config.stable_after {
@@ -322,6 +332,8 @@ impl Supervisor {
         let (mut write, mut read) = ws.split();
         let end = self.session(broker, &mut write, &mut read).await;
         self.packets.close(self.session);
+        // The broker counts nothing this socket carried once it closes.
+        self.registry.lock().socket_replaced(self.conn);
         if matches!(end, SessionEnd::Stopped) {
             self.farewell(&mut write).await;
         }
@@ -715,7 +727,22 @@ impl Supervisor {
                 .await?;
         }
         let frames = self.delta_frames(plain, None);
-        self.send_all(write, frames).await
+        self.send_all(write, frames).await?;
+        self.released_all()
+    }
+
+    /// Whether to replace the socket now that nothing it carries is held
+    /// and the broker still counts what it let go of (`SessionEnd::Released`).
+    fn released_all(&self) -> Sent {
+        if !self.registry.lock().only_lingering_on(self.conn) {
+            return Ok(());
+        }
+        tracing::info!(
+            broker = self.feed.broker(),
+            "Market data feed reconnecting: nothing is subscribed, and the broker counts \
+             unsubscribed instruments until its connection closes"
+        );
+        Err(SessionEnd::Released)
     }
 
     /// A release its caller waits on (audit C01), written apart so the
@@ -853,7 +880,9 @@ impl Supervisor {
         // The session was just accepted: its post-login frames go first.
         let mut frames = self.feed.on_authenticated();
         let (subs, synced) = {
-            let reg = self.registry.lock();
+            let mut reg = self.registry.lock();
+            // This socket is sent exactly what is held, nothing let go of.
+            reg.socket_replaced(self.conn);
             (reg.effective_on(self.conn), reg.changes)
         };
         self.synced = synced;

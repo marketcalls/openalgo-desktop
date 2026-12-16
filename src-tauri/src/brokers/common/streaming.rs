@@ -424,6 +424,25 @@ pub type FeedHeld = Arc<dyn Fn(&[FeedSubscription]) + Send + Sync>;
 /// takes it. Every consumer of the feed hears it, not only feed clients.
 pub type FeedRefusal = Arc<dyn Fn(&FeedSubscription) -> Option<String> + Send + Sync>;
 
+/// What a market data manager carries now, counted across every consumer
+/// and connection, for a broker whose plan caps it (`FeedRoom`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct Occupancy {
+    /// Instruments some consumer holds.
+    pub held: usize,
+    /// Instruments no consumer holds any more that the broker still
+    /// counts until their connection closes (`BrokerFeed::releases_linger`).
+    pub lingering: usize,
+}
+
+/// Why the broker session's plan has no room for one more instrument, in
+/// the web's words, given what the manager carries (`Broker::feed_room`,
+/// Fyers' 100 symbols on Standard, openalgo#2735); `None` takes it. Asked
+/// only for an instrument the broker does not carry yet, with the
+/// manager's registry locked, so concurrent subscribes never pass the
+/// plan: it must be quick and must not call back into the manager.
+pub type FeedRoom = Arc<dyn Fn(&FeedSubscription, Occupancy) -> Option<String> + Send + Sync>;
+
 /// Whether the session may still open its feed's connection, asked before
 /// every connect and reconnect: `None` connects, `Some` says why not, for
 /// the trader (the session's daily boundary has passed, web
@@ -578,6 +597,17 @@ pub trait BrokerFeed: Send + Sync {
     /// session's whole set (review B2). Default: no; a subscribe is taken
     /// once written, as the web's adapters take it.
     fn answers_admissions(&self) -> bool {
+        false
+    }
+
+    /// Whether the broker keeps counting an instrument it was told to let
+    /// go of until the connection closes: Fyers HSM has no unsubscribe, so
+    /// a released topic streams and counts against the plan until its
+    /// socket closes (web `fyers_plan_limits.py`, openalgo#2735). The
+    /// manager then counts it too (`Occupancy::lingering`), and closes the
+    /// connection once nothing it carries is held, as the web adapter
+    /// disconnects after its last unsubscribe. Default: no.
+    fn releases_linger(&self) -> bool {
         false
     }
 
