@@ -412,6 +412,9 @@ async fn an_mcx_multi_order_prices_each_leg_off_its_own_contract_months_future()
          "expiry_date": "17NOV26", "product": "NRML"},
         {"offset": "ATM", "option_type": "CE", "action": "BUY", "quantity": 75,
          "expiry_date": "16DEC26", "product": "NRML"}]});
+    // An account with an API key (Auto): with no key the order mode is
+    // unknown and every order is refused with 503 (openalgo#2702).
+    crate::services::apikey_service::ApiKeyService::regenerate(h.ctx(), "trader").unwrap();
     let r = crate::services::options_order_service::options_multi_order(
         h.ctx(),
         &req,
