@@ -427,7 +427,8 @@ Connect AI clients to your account and market data:
 
 - Native MCP server with the web's 49 tools
 - Over stdio for Claude Desktop and Claude Code, and over HTTP at `/mcp`;
-  clients on another computer need Remote MCP turned on
+  clients on another computer need Remote MCP turned on, and place orders
+  only once Allow order placement through Remote MCP is on too
 - Scoped tokens created on the API Key page, with per-token limits and an
   audit log
 
