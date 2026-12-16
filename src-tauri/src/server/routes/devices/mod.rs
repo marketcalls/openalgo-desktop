@@ -20,7 +20,6 @@ use crate::state::AppState;
 use axum::http::{header, HeaderValue};
 use axum::response::Response;
 use std::net::IpAddr;
-use std::sync::Arc;
 
 mod admin;
 mod machine;
@@ -49,15 +48,6 @@ fn send(reply: Reply) -> Response {
     resp.headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     resp
-}
-
-/// Run blocking service work on the blocking pool; `None` if it panicked.
-async fn off_runtime<T: Send + 'static>(
-    ctx: &Arc<AppState>,
-    work: impl FnOnce(&AppState) -> T + Send + 'static,
-) -> Option<T> {
-    let ctx = ctx.clone();
-    tokio::task::spawn_blocking(move || work(&ctx)).await.ok()
 }
 
 /// Every route of device sign-in, with its access rule (design 12).

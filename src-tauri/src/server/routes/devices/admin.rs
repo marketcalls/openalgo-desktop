@@ -2,7 +2,7 @@
 //! `api_device_sign_in_get` and `api_device_sign_in_put`; design 6.8).
 //! Signed-in user; the PUT is CSRF-checked and limited to 30 a minute.
 
-use super::{off_runtime, send, within};
+use super::{send, within};
 use crate::device_auth::limits::DeviceLimit;
 use crate::device_auth::service::pages;
 use crate::server::middleware::{keyed_limiter_key, User};
@@ -25,7 +25,10 @@ fn failed(what: &str) -> Reply {
 
 /// GET /admin/api/device-sign-in
 pub async fn settings(State(ctx): Ctx, User(u): User) -> Response {
-    let done = off_runtime(&ctx, move |ctx| pages::admin_settings(ctx, &u.username)).await;
+    let done = ctx
+        .off_runtime(move |ctx| pages::admin_settings(ctx, &u.username))
+        .await
+        .ok();
     send(done.unwrap_or_else(|| failed("read")))
 }
 
@@ -39,6 +42,9 @@ pub async fn save(State(ctx): Ctx, User(u): User, body: SilentJson) -> Response 
         ));
     }
     let body = body.into_value().unwrap_or(Value::Null);
-    let done = off_runtime(&ctx, move |ctx| pages::admin_save(ctx, &body, &u.username)).await;
+    let done = ctx
+        .off_runtime(move |ctx| pages::admin_save(ctx, &body, &u.username))
+        .await
+        .ok();
     send(done.unwrap_or_else(|| failed("saved")))
 }

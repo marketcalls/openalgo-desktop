@@ -92,6 +92,11 @@ pub(super) struct Registry {
     /// Instruments let go of that the broker still counts, by the
     /// connection whose socket still carries them (`lingers` only).
     lingering: HashMap<(String, String), usize>,
+    /// The oldest broker session (the bus's session generation) a holder
+    /// that names its session takes or gives back references in; the ones
+    /// before it have ended (`WebSocketManager::end_session`). `clear`
+    /// keeps it.
+    live_from: u64,
 }
 
 impl Default for Registry {
@@ -109,7 +114,19 @@ impl Registry {
             changes: 0,
             lingers: false,
             lingering: HashMap::new(),
+            live_from: 0,
         }
+    }
+
+    /// Broker session `session` and every earlier one have ended.
+    pub(super) fn end(&mut self, session: u64) {
+        self.live_from = self.live_from.max(session.saturating_add(1));
+    }
+
+    /// Whether `session`, a holder's broker session (`None` for a holder
+    /// that names none), has ended.
+    pub(super) fn ended(&self, session: Option<u64>) -> bool {
+        session.is_some_and(|s| s < self.live_from)
     }
 
     /// New limits (a broker session's feed): instruments already placed

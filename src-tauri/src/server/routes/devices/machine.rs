@@ -4,7 +4,7 @@
 //! counted (a web page can post a form blind and spend the budgets); then
 //! the readiness gate, the request windows, the form, and the service.
 
-use super::{off_runtime, within};
+use super::within;
 use crate::device_auth::discovery::{self, BAD_HOST};
 use crate::device_auth::limits::DeviceLimit;
 use crate::device_auth::network::Peer;
@@ -140,10 +140,10 @@ pub async fn discovery(State(ctx): Ctx, m: Machine) -> Response {
     {
         return flow_refusal(&too_many());
     }
-    let done = off_runtime(&ctx, move |ctx| {
-        discovery::document(ctx, &m.peer, m.host.as_deref())
-    })
-    .await;
+    let done = ctx
+        .off_runtime(move |ctx| discovery::document(ctx, &m.peer, m.host.as_deref()))
+        .await
+        .ok();
     match done {
         Some(Ok(doc)) => {
             let mut resp = answer(doc);
@@ -204,7 +204,11 @@ pub async fn code(State(ctx): Ctx, m: Machine, body: Body) -> Response {
     if m.foreign {
         return blocked();
     }
-    match off_runtime(&ctx, move |ctx| start_sign_in(ctx, &m, body)).await {
+    match ctx
+        .off_runtime(move |ctx| start_sign_in(ctx, &m, body))
+        .await
+        .ok()
+    {
         Some(Ok(started)) => answer(started),
         Some(Err(e)) => flow_refusal(&e),
         None => server_trouble(),
@@ -264,7 +268,7 @@ pub async fn token(State(ctx): Ctx, m: Machine, body: Body) -> Response {
     if m.foreign {
         return blocked();
     }
-    match off_runtime(&ctx, move |ctx| grant(ctx, &m, body)).await {
+    match ctx.off_runtime(move |ctx| grant(ctx, &m, body)).await.ok() {
         Some(Ok(tokens)) => answer(tokens),
         Some(Err(e)) => flow_refusal(&e),
         None => server_trouble(),
@@ -318,7 +322,11 @@ pub async fn revoke(State(ctx): Ctx, m: Machine, body: Body) -> Response {
     if m.foreign {
         return blocked();
     }
-    match off_runtime(&ctx, move |ctx| revoke_token(ctx, &m, body)).await {
+    match ctx
+        .off_runtime(move |ctx| revoke_token(ctx, &m, body))
+        .await
+        .ok()
+    {
         Some(Ok(())) => answer(json!({})),
         Some(Err(e)) => flow_refusal(&e),
         None => server_trouble(),

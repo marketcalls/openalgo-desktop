@@ -25,11 +25,12 @@ use crate::error::{AppError, Result};
 use crate::state::AppState;
 use std::sync::Arc;
 
-/// Move the saved rows on the blocking pool. Never fails the install: a
-/// store that could not be moved is logged and tried again next time.
+/// Move the saved rows on the blocking pool (`AppState::off_runtime`, so a
+/// shutdown waits for a move a logout's abort left running). Never fails
+/// the install: a store that could not be moved is logged and tried again
+/// next time.
 pub(super) async fn carry_over(ctx: &Arc<AppState>) {
-    let ctx = ctx.clone();
-    if let Err(e) = tokio::task::spawn_blocking(move || move_saved_rows(&ctx)).await {
+    if let Err(e) = ctx.off_runtime(move_saved_rows).await {
         tracing::warn!("Moving rows saved under renamed symbols stopped: {}", e);
     }
 }

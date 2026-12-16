@@ -273,15 +273,21 @@ impl BrokerRuntime {
     /// Returns the broker whose session was running, if any.
     async fn teardown_locked(&self, ctx: &AppState) -> Option<&'static str> {
         // Updates still queued from the ending session are stale from here.
-        ctx.bus.begin_session();
+        // So is a reference a holder takes for it, or for this generation,
+        // in which no session runs (`activate` begins the next): the
+        // managers end both as they forget the session's references
+        // (`WebSocketManager::end_session`) and count none after.
+        let ended = ctx.bus.begin_session();
         // A new session never inherits this one's refresh at the cutoff.
         *self.cutoff.lock() = None;
         let mut tasks = std::mem::take(&mut *self.tasks.lock());
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
-        let _ = ctx.websocket.disconnect().await;
+        let _ = ctx.websocket.end_session(ended).await;
         let _ = self.order_ws.disconnect().await;
-        let _ = self.depth_ws.disconnect().await;
+        let _ = self.depth_ws.end_session(ended).await;
+        // Only once both managers forgot what the bridge applied: what it
+        // records from here is checked against the ended session.
         ctx.bridge.reset();
         *self.order_source.lock() = OrderSource::None;
         let broker = self.active.lock().take();

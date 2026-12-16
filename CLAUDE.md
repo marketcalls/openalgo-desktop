@@ -1041,6 +1041,16 @@ Every flaky test found so far was a race, not a slow machine:
   runtime test that starts its clock right after `H::new()` also times the
   app starting (the first passes of its background tasks): start it after
   `IdleLog::until_idle`.
+- Work that holds the app on the blocking pool goes through
+  `AppState::blocking` or `AppState::off_runtime`, not
+  `tokio::task::spawn_blocking` with a clone of the app: aborting the task
+  that awaits such work does not end it, and `AppState::shutdown` waits
+  only for the work those two track. The Agent's first pass at start
+  outlived shutdown that way under a loaded test run (`Arc::strong_count`
+  2 after shutdown in
+  `upgrade_from_previous_build_keeps_every_secret_readable`). Some HTTP
+  handlers still call `spawn_blocking` themselves; move one over when
+  touching it.
 - A risk owner reads and writes the database on the blocking pool and
   never under the lock guarding its state (PROD-REL-02): the scalping
   stops' sync read them on the runtime under the monitor's lock, the
@@ -1385,7 +1395,7 @@ differences with their reasons):
   outcome: asking again while the broker has not answered never reports
   success.
 - **A reference to the market-data manager belongs to the broker session
-  that took it.** `WebSocketManager::disconnect` forgets every reference
+  that took it.** `WebSocketManager::end_session` forgets every reference
   when a session ends, a new sign-in for the same broker included. A
   consumer that keeps its own record of what it holds ties each entry to
   the bus's session generation, never gives back one from an ended
@@ -1396,7 +1406,17 @@ differences with their reasons):
   (`flow::triggers::feed`), strategies and scalping stops every 2 s
   (`tick_feed::FeedPrices::renew`), and the sandbox's feed worker, which
   follows analyzer mode and so outlives sign-ins, every 2 s too
-  (`services::sandbox_feed`, `held.rs`).
+  (`services::sandbox_feed`, `held.rs`). Such a consumer names its session
+  with each take and release (`admit_in`, `subscribe_in`,
+  `unsubscribe_in`; the bridge `admit_for` and `release_for`), and the
+  manager counts nothing for a session the runtime has ended:
+  `end_session` ends the teardown's generation and every earlier one in
+  the same registry step as the forget (`websocket/manager/broker_session.rs`),
+  so no take lands between the two. A renewal between that generation and
+  the new session's took a reference nobody held, and so did an 8765
+  client's take whose broker step spanned the sign-in; the broker streamed
+  each until the next session change. A take answered for an ended
+  session is not recorded, and is taken again once a new session begins.
 - Adding or changing a broker's feed means corpus cases for every mode it
   offers, its order stream, a reconnect and a book clear, with `web.json`
   computed by its glue, before the change is done.

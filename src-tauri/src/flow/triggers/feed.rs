@@ -113,7 +113,10 @@ impl AppFeed {
 
     /// Take Flow's reference unless it holds one in this session. The
     /// claim is written before the manager is asked, so two runs reaching
-    /// the same symbol at once take one reference between them.
+    /// the same symbol at once take one reference between them. The
+    /// manager is told the session (`WebSocketManager::subscribe_in`): one
+    /// that has ended by the time it counts the reference counts none, and
+    /// the next read takes it again.
     async fn hold(&self, app: &AppState, key: &Key) -> Result<(), FeedError> {
         let session = app.bus.session_generation();
         {
@@ -131,7 +134,7 @@ impl AppFeed {
             ))),
             Some(sub) => app
                 .websocket
-                .subscribe(vec![sub])
+                .subscribe_in(session, vec![sub])
                 .await
                 .map_err(|e| FeedError::Subscribe(e.client_message())),
         };
@@ -342,7 +345,7 @@ impl MarketFeed for AppFeed {
         let Some(sub) = Self::subscription(&app, symbol, exchange, mode_of(mode).0) else {
             return Ok(());
         };
-        if let Err(e) = app.websocket.unsubscribe(vec![sub]).await {
+        if let Err(e) = app.websocket.unsubscribe_in(session, vec![sub]).await {
             self.held.lock().insert(key, session);
             return Err(FeedError::Failed(e.client_message()));
         }

@@ -144,25 +144,26 @@ impl FeedAuth for AppAuth {
     }
 
     async fn authenticate(&self, api_key: &str) -> AuthOutcome {
-        let ctx = self.ctx.clone();
         let key = api_key.to_string();
-        let checked = tokio::task::spawn_blocking(move || {
-            match ApiKeyService::check(&ctx, &key) {
-                KeyCheck::Valid(_) => {}
-                KeyCheck::Invalid => return None,
-                KeyCheck::Locked => return Some(None),
-            }
-            let user_id = ctx
-                .sqlite
-                .conn()
-                .ok()
-                .and_then(|c| user::find_first(&c).ok().flatten())
-                .map(|u| u.username)
-                .or_else(|| ctx.signed_in_user())
-                .unwrap_or_default();
-            Some(Some(user_id))
-        })
-        .await;
+        let checked = self
+            .ctx
+            .off_runtime(move |ctx| {
+                match ApiKeyService::check(ctx, &key) {
+                    KeyCheck::Valid(_) => {}
+                    KeyCheck::Invalid => return None,
+                    KeyCheck::Locked => return Some(None),
+                }
+                let user_id = ctx
+                    .sqlite
+                    .conn()
+                    .ok()
+                    .and_then(|c| user::find_first(&c).ok().flatten())
+                    .map(|u| u.username)
+                    .or_else(|| ctx.signed_in_user())
+                    .unwrap_or_default();
+                Some(Some(user_id))
+            })
+            .await;
         let user_id = match checked {
             Ok(Some(Some(u))) => u,
             Ok(Some(None)) => return AuthOutcome::Locked,
@@ -198,12 +199,11 @@ impl FeedAuth for AppAuth {
 
     /// On the blocking pool: the check reads SQLite.
     async fn authenticate_device(&self, token: Option<&str>, address: &str) -> Verified {
-        let ctx = self.ctx.clone();
         let (token, address) = (token.map(str::to_string), address.to_string());
-        let checked = tokio::task::spawn_blocking(move || {
-            socket::verify_for_socket(&ctx, token.as_deref(), &address)
-        })
-        .await;
+        let checked = self
+            .ctx
+            .off_runtime(move |ctx| socket::verify_for_socket(ctx, token.as_deref(), &address))
+            .await;
         checked.unwrap_or_else(|e| {
             tracing::error!("Feed device sign-in check did not complete: {}", e);
             Verified::Fault
@@ -217,9 +217,10 @@ impl FeedAuth for AppAuth {
     /// On the blocking pool: the grant may be read from SQLite. A check
     /// that did not complete keeps the socket.
     async fn device_standing(&self, device: &DeviceSocket) -> Standing {
-        let (ctx, owned) = (self.ctx.clone(), device.clone());
+        let owned = device.clone();
         let now = self.epoch_now();
-        tokio::task::spawn_blocking(move || socket::standing(&ctx, &owned, now))
+        self.ctx
+            .off_runtime(move |ctx| socket::standing(ctx, &owned, now))
             .await
             .unwrap_or_else(|_| Standing::Live(device.scopes.clone()))
     }

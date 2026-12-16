@@ -5,12 +5,18 @@
 //! keeps coming stays on the depth socket.
 
 use super::super::BrokerBridge;
-use crate::brokers::common::streaming::{FeedEvent, FeedMode, NormalizedDepth};
+use crate::brokers::common::streaming::{
+    FeedEvent, FeedMode, FeedSubscription, NormalizedDepth, Presubscribe,
+};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
+use crate::events::EventBus;
 use crate::feed::source::{InstrumentKey, MarketDataSource, Mode};
 use crate::websocket::WebSocketManager;
+use futures_util::FutureExt;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::Notify;
 
 fn row(symbol: &str, token: &str) -> SymToken {
     SymToken {
@@ -121,5 +127,89 @@ async fn without_a_timeout_a_quiet_deep_book_stays() {
     tokio::time::advance(Duration::from_secs(120)).await;
     settle().await;
     assert!(on_depth_socket(&bridge, "SBIN"));
+    bridge.stop().await;
+}
+
+/// The broker's step before a new instrument on the main feed: the first
+/// time it says it was asked, then answers once `gate` is notified; after
+/// that it answers at once.
+fn held_once(asked: Arc<Notify>, gate: Arc<Notify>) -> Presubscribe {
+    let first = Arc::new(AtomicBool::new(true));
+    Arc::new(move |subs: Vec<FeedSubscription>| {
+        let (asked, gate) = (asked.clone(), gate.clone());
+        let hold = first.swap(false, Ordering::SeqCst);
+        async move {
+            if hold {
+                asked.notify_one();
+                gate.notified().await;
+            }
+            subs.into_iter().map(Ok).collect()
+        }
+        .boxed()
+    })
+}
+
+/// A silent deep book's move to the main feed's levels that a new sign-in
+/// overtakes (its main-feed take still with the broker as the managers
+/// forget the ended session and the bridge resets) records nothing. Were
+/// it recorded, the key would read as served on the main feed with no
+/// reference behind it: the new session's resync would not take it again,
+/// and the client would get no book until it subscribed again.
+#[tokio::test(start_paused = true)]
+async fn a_fall_back_a_new_broker_session_overtakes_records_nothing() {
+    let (bridge, depth) = dhan_like();
+    let main = bridge.manager.clone();
+    let sessions = Arc::new(EventBus::new());
+    bridge.follow_sessions(sessions.clone());
+    let sbin = InstrumentKey::new("SBIN", "NSE");
+    assert_eq!(bridge.subscribe(&sbin, Mode::Depth, 20).await, Ok(()));
+    assert!(on_depth_socket(&bridge, "SBIN"));
+    settle().await;
+
+    // `BrokerRuntime::activate`: the teardown ends the session on both
+    // managers; the 30 s of silence run out before the bridge resets.
+    let ended = sessions.begin_session();
+    main.end_session(ended).await.unwrap();
+    depth.end_session(ended).await.unwrap();
+    let (asked, gate) = (Arc::new(Notify::new()), Arc::new(Notify::new()));
+    main.set_presubscribe(Some(held_once(asked.clone(), gate.clone())));
+    tokio::time::advance(Duration::from_secs(31)).await;
+    asked.notified().await;
+    bridge.reset();
+    sessions.begin_session();
+    bridge.set_deep_levels(Some(20));
+    bridge.resync();
+    gate.notify_one();
+
+    let k = (sbin.clone(), Mode::Depth, 20);
+    for _ in 0..20 {
+        settle().await;
+        if on_depth_socket(&bridge, "SBIN") {
+            break;
+        }
+    }
+    assert!(!bridge.state.lock().deep_books.fell_back.contains(&k));
+    assert!(
+        on_depth_socket(&bridge, "SBIN"),
+        "taken afresh in the new session: {:?}",
+        bridge.applied()
+    );
+    assert_eq!(
+        (main.subscriptions().len(), depth.subscriptions().len()),
+        (1, 1)
+    );
+
+    assert_eq!(bridge.unsubscribe(&sbin, Mode::Depth, 20).await, Ok(()));
+    settle().await;
+    assert!(
+        main.subscriptions().is_empty(),
+        "{:?}",
+        main.subscriptions()
+    );
+    assert!(
+        depth.subscriptions().is_empty(),
+        "{:?}",
+        depth.subscriptions()
+    );
     bridge.stop().await;
 }

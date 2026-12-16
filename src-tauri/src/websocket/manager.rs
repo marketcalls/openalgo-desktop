@@ -38,6 +38,7 @@ use tokio::sync::{broadcast, mpsc, oneshot, watch};
 use tokio::task::JoinHandle;
 
 mod admission;
+mod broker_session;
 mod heartbeat;
 mod losses;
 mod packet;
@@ -224,7 +225,14 @@ pub struct WebSocketManager {
     /// Asked before each connection's every connect (`set_connect_gate`);
     /// shared with the socket tasks.
     gate: Arc<Mutex<Option<ConnectGate>>>,
+    /// Test hook: run once `forget_all` has forgotten every reference, so
+    /// a test can see what a take landing then would meet.
+    #[cfg(test)]
+    after_forget: Mutex<Option<AfterForget>>,
 }
+
+#[cfg(test)]
+type AfterForget = Arc<dyn Fn(&WebSocketManager) + Send + Sync>;
 
 impl Default for WebSocketManager {
     fn default() -> Self {
@@ -262,6 +270,8 @@ impl WebSocketManager {
             room_refusal: Mutex::new(None),
             room: Mutex::new(None),
             gate: Arc::default(),
+            #[cfg(test)]
+            after_forget: Mutex::new(None),
         }
     }
 
@@ -450,15 +460,31 @@ impl WebSocketManager {
 
     /// Stop the feed and forget every subscription (logout, broker switch).
     pub async fn disconnect(&self) -> Result<()> {
+        self.forget_all(None).await
+    }
+
+    /// `disconnect`, ending broker session `ended` and every earlier one
+    /// in the same registry step as the forget (`end_session`).
+    async fn forget_all(&self, ended: Option<u64>) -> Result<()> {
         self.stop_all().await;
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let gone = {
             let mut reg = self.registry.lock();
+            if let Some(session) = ended {
+                reg.end(session);
+            }
             let gone = reg.effective_all();
             reg.clear();
             reg.forget_lingering();
             gone
         };
+        #[cfg(test)]
+        {
+            let probe = self.after_forget.lock().clone();
+            if let Some(probe) = probe {
+                probe(self);
+            }
+        }
         self.tell_let_go(&gone);
         *self.factory.lock() = None;
         *self.refusal.lock() = None;
@@ -518,6 +544,16 @@ impl WebSocketManager {
     /// subscribes apart from the socket is waited on, and a refusal fails
     /// the call, letting go of what it took (review R107-03).
     pub async fn subscribe(&self, subs: Vec<FeedSubscription>) -> Result<()> {
+        self.subscribe_for(None, subs).await
+    }
+
+    /// `subscribe` for a holder that names its broker session (`None`: it
+    /// names none); one that has ended takes nothing (`broker_session`).
+    pub(crate) async fn subscribe_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Result<()> {
         let subs = self
             .presubscribed(subs)
             .await
@@ -528,6 +564,9 @@ impl WebSocketManager {
         let rule = self.room_rule();
         let (placed, deltas) = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return Ok(());
+            }
             if let Some(why) = room::refused_by_plan_all(rule.as_ref(), &reg, &subs) {
                 return Err(AppError::Validation(why));
             }
@@ -564,7 +603,7 @@ impl WebSocketManager {
             .flatten()
             .filter(|s| !not_taken.refusals.contains_key(&s.instrument_key()))
             .collect();
-        let _ = self.unsubscribe(taken).await;
+        let _ = self.unsubscribe_for(session, taken).await;
         Err(AppError::Validation(why))
     }
 
@@ -576,12 +615,26 @@ impl WebSocketManager {
     /// (`set_refusal`) is refused, and a new instrument goes through the
     /// broker's step first (`set_presubscribe`), in their words.
     pub async fn admit(&self, subs: Vec<FeedSubscription>) -> Vec<std::result::Result<(), String>> {
+        self.admit_for(None, subs).await
+    }
+
+    /// `admit` for a holder that names its broker session (`None`: it
+    /// names none); one that has ended takes nothing, each item answered
+    /// as taken and forgotten with it (`broker_session`).
+    pub(crate) async fn admit_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Vec<std::result::Result<(), String>> {
         let prepared = self.presubscribed(subs).await;
         let usable = self.usable();
         let rule = self.room_rule();
         let mut by_plan = room::Refusals::default();
         let (mut answers, placed, deltas) = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return prepared.iter().map(|_| Ok(())).collect();
+            }
             let open = |c: usize| usable.get(c).copied().unwrap_or(true);
             let mut answers = Vec::with_capacity(prepared.len());
             let mut placed = Vec::with_capacity(prepared.len());
@@ -636,8 +689,21 @@ impl WebSocketManager {
 
     /// Drop references; an instrument with none left is unsubscribed.
     pub async fn unsubscribe(&self, subs: Vec<FeedSubscription>) -> Result<()> {
+        self.unsubscribe_for(None, subs).await
+    }
+
+    /// `unsubscribe` for a holder that names its broker session (`None`:
+    /// it names none); nothing goes back for one that has ended.
+    pub(crate) async fn unsubscribe_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Result<()> {
         let deltas = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return Ok(());
+            }
             let removed = subs.iter().filter_map(|s| reg.remove(s)).collect();
             (removed, reg.changes)
         };
@@ -704,6 +770,8 @@ impl Drop for WebSocketManager {
 
 #[cfg(test)]
 mod admission_tests;
+#[cfg(test)]
+mod broker_session_tests;
 #[cfg(test)]
 mod deadline_tests;
 #[cfg(test)]

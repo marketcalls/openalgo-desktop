@@ -285,11 +285,12 @@ impl Rig {
 
     /// A new broker session, in the order the runtime starts one
     /// (`BrokerRuntime::activate`, its teardown first): the bus's session
-    /// generation moves on, the feed forgets every reference with the
-    /// session that ended, and the new session's generation starts.
+    /// generation moves on, the feed forgets every reference and ends that
+    /// generation and every earlier one in the same step, and the new
+    /// session's generation starts.
     async fn new_broker_session(&self) {
-        self.ctx.bus.begin_session();
-        self.feed.disconnect().await.unwrap();
+        let ended = self.ctx.bus.begin_session();
+        self.feed.end_session(ended).await.unwrap();
         self.broker.attach(&self.feed);
         self.ctx.bus.begin_session();
     }
