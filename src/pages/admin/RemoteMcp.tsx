@@ -57,7 +57,8 @@ function settingsEqual(a: MCPSettings, b: MCPSettings): boolean {
     a.http_enabled === b.http_enabled &&
     a.public_url === b.public_url &&
     a.require_approval === b.require_approval &&
-    a.write_scope_enabled === b.write_scope_enabled
+    a.write_scope_enabled === b.write_scope_enabled &&
+    a.remote_write_enabled === b.remote_write_enabled
   )
 }
 
@@ -226,6 +227,7 @@ export default function RemoteMcp() {
         public_url: pendingSettings.public_url,
         require_approval: pendingSettings.require_approval,
         write_scope_enabled: pendingSettings.write_scope_enabled,
+        remote_write_enabled: pendingSettings.remote_write_enabled,
       })
       if (res.status !== 'success') {
         showToast.error(res.message ?? 'Failed to save settings', 'admin')
@@ -451,7 +453,8 @@ export default function RemoteMcp() {
                   <p className="text-xs text-muted-foreground mt-0.5">
                     When on, AI clients on other computers, through a tunnel or your network, can
                     use MCP with an access token from the API Key page. AI clients on this computer
-                    (Claude Desktop, Cursor, Windsurf) are always served.
+                    (Claude Desktop, Cursor, Windsurf) are always served. Order placement through
+                    Remote MCP starts off; turn it on below.
                   </p>
                 </div>
                 <Switch
@@ -466,9 +469,10 @@ export default function RemoteMcp() {
                 <div>
                   <div className="text-sm font-medium">Auto-approve hosted clients</div>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    When ON, DCR-registered clients can complete OAuth without admin approval.
-                    Suitable for single-trader self-hosted installs. Turn OFF on shared deployments
-                    to require manual approval per client.
+                    Off by default: each new connector waits below until you approve it, and
+                    reconnecting one you approved needs no second approval. When on, anyone can
+                    register a connector that sends the sign-in to their own site, and one click on
+                    Approve in a link they send you gives them your account.
                   </p>
                   {/* Desktop: AI clients use access tokens; client sign-in is not built yet. */}
                   <p className="text-xs text-muted-foreground mt-0.5">
@@ -488,15 +492,41 @@ export default function RemoteMcp() {
               <div className="flex items-start justify-between gap-4 py-2">
                 <div>
                   <div className="text-sm font-medium">Allow order placement (write:orders)</div>
+                  {/* Desktop: this switch covers every AI client, this computer's included. */}
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    When ON, AI clients can place / modify / cancel orders via MCP. Turn OFF for
-                    read-only access (quotes, holdings, positions, market data only).
+                    On by default for AI clients on this computer (Claude Desktop, Cursor, Windsurf)
+                    whose token allows placing orders. When off, no AI client can place, modify or
+                    cancel orders, here or through Remote MCP; they can still read quotes, holdings,
+                    positions and funds. The kill switch turns it off.
                   </p>
                 </div>
                 <Switch
                   checked={pendingSettings.write_scope_enabled}
                   onCheckedChange={(v) =>
                     setPendingSettings({ ...pendingSettings, write_scope_enabled: v })
+                  }
+                />
+              </div>
+
+              <div className="flex items-start justify-between gap-4 py-2">
+                <div>
+                  <div className="text-sm font-medium">
+                    Allow order placement through Remote MCP
+                  </div>
+                  {/* Desktop: the web's order switch, for AI clients on other computers. */}
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Off by default: AI clients that reach OpenAlgo Desktop through a tunnel or your
+                    network can read quotes, holdings, positions and funds only, including ones
+                    allowed to trade before. When on, such a client whose token allows placing
+                    orders can place, modify and cancel live orders. Allow order placement above
+                    must be on as well.
+                  </p>
+                </div>
+                <Switch
+                  aria-label="Allow order placement through Remote MCP"
+                  checked={pendingSettings.remote_write_enabled}
+                  onCheckedChange={(v) =>
+                    setPendingSettings({ ...pendingSettings, remote_write_enabled: v })
                   }
                 />
               </div>

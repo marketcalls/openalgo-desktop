@@ -1,5 +1,5 @@
 //! MCP persistence: access tokens and settings in the main database
-//! (migration `077_mcp`), and the audit trail in `logs.db` (bounded to the
+//! (migrations `077_mcp` and `106_mcp_remote_orders`), and the audit trail in `logs.db` (bounded to the
 //! newest [`AUDIT_MAX_ROWS`] rows, like the web's trimmed `log/mcp.jsonl`).
 //!
 //! A token is `oamcp_` plus 64 hex characters (256 random bits). Only its
@@ -35,10 +35,31 @@ pub fn migrate(conn: &Connection) -> Result<()> {
             id INTEGER PRIMARY KEY CHECK (id = 1),
             http_enabled INTEGER NOT NULL DEFAULT 0,
             public_url TEXT NOT NULL DEFAULT '',
-            require_approval INTEGER NOT NULL DEFAULT 0,
+            require_approval INTEGER NOT NULL DEFAULT 1,
             write_scope_enabled INTEGER NOT NULL DEFAULT 1
         );
         INSERT OR IGNORE INTO mcp_settings (id) VALUES (1);",
+    )?;
+    Ok(())
+}
+
+/// Migration 106: order placement through Remote MCP gets its own switch,
+/// off until the trader turns it on (web #2734, maintainer decision
+/// 2026-12-15). Before, one switch, on by default, governed every AI
+/// client, and the database cannot tell a value the trader chose from
+/// that default. So the new switch starts off unless Remote MCP is on and
+/// order placement allowed: that trader saved the Remote MCP card with the
+/// order switch showing on, and remote AI clients may be placing orders
+/// now. An order switch the trader turned off stays off for both.
+/// Idempotent: the column is added, and backfilled, only once.
+pub fn migrate_remote_orders(conn: &Connection) -> Result<()> {
+    if crate::db::sqlite::migrations::column_exists(conn, "mcp_settings", "remote_write_enabled")? {
+        return Ok(());
+    }
+    conn.execute_batch(
+        "ALTER TABLE mcp_settings ADD COLUMN remote_write_enabled INTEGER NOT NULL DEFAULT 0;
+         UPDATE mcp_settings SET remote_write_enabled = 1
+          WHERE http_enabled = 1 AND write_scope_enabled = 1;",
     )?;
     Ok(())
 }
@@ -263,16 +284,40 @@ pub fn revoke_all(conn: &Connection, now: DateTime<Utc>) -> Result<usize> {
 /// is "Remote MCP": `/mcp` reachable from other machines. Loopback clients
 /// (the stdio bridge, local HTTP clients) are always served.
 /// `write_scope_enabled` off is the kill switch's state: no tool that places,
-/// modifies or cancels orders runs, whatever the token's scope.
+/// modifies or cancels orders runs for any AI client, whatever the token's
+/// scope. `remote_write_enabled` (the web's `MCP_OAUTH_WRITE_SCOPE_ENABLED`,
+/// off by default) also has to be on for a caller that reaches MCP
+/// remotely, through a tunnel or the network.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Settings {
     pub http_enabled: bool,
     pub public_url: String,
     pub require_approval: bool,
     pub write_scope_enabled: bool,
+    pub remote_write_enabled: bool,
+}
+
+impl Default for Settings {
+    /// A new install: Remote MCP off, approval on (web #2734), orders on for
+    /// AI clients on this computer and off through Remote MCP.
+    fn default() -> Self {
+        Self {
+            http_enabled: false,
+            public_url: String::new(),
+            require_approval: true,
+            write_scope_enabled: true,
+            remote_write_enabled: false,
+        }
+    }
 }
 
 impl Settings {
+    /// Whether order tools run for a caller: `remote` is one that does not
+    /// run on this computer.
+    pub fn orders_allowed(&self, remote: bool) -> bool {
+        self.write_scope_enabled && (!remote || self.remote_write_enabled)
+    }
+
     pub fn to_json(&self) -> Value {
         json!({
             "http_enabled": self.http_enabled,
@@ -280,6 +325,7 @@ impl Settings {
             "mcp_url": if self.public_url.is_empty() { String::new() } else { format!("{}/mcp", self.public_url) },
             "require_approval": self.require_approval,
             "write_scope_enabled": self.write_scope_enabled,
+            "remote_write_enabled": self.remote_write_enabled,
         })
     }
 }
@@ -287,7 +333,9 @@ impl Settings {
 pub fn settings(conn: &Connection) -> Result<Settings> {
     Ok(conn
         .query_row(
-            "SELECT http_enabled, public_url, require_approval, write_scope_enabled FROM mcp_settings WHERE id = 1",
+            "SELECT http_enabled, public_url, require_approval, write_scope_enabled,
+                    remote_write_enabled
+             FROM mcp_settings WHERE id = 1",
             [],
             |r| {
                 Ok(Settings {
@@ -295,25 +343,28 @@ pub fn settings(conn: &Connection) -> Result<Settings> {
                     public_url: r.get(1)?,
                     require_approval: r.get::<_, i64>(2)? != 0,
                     write_scope_enabled: r.get::<_, i64>(3)? != 0,
+                    remote_write_enabled: r.get::<_, i64>(4)? != 0,
                 })
             },
         )
         .optional()?
-        .unwrap_or(Settings {
-            http_enabled: false,
-            public_url: String::new(),
-            require_approval: false,
-            write_scope_enabled: true,
-        }))
+        .unwrap_or_default())
 }
 
 pub fn save_settings(conn: &Connection, s: &Settings) -> Result<()> {
     conn.execute(
-        "INSERT INTO mcp_settings (id, http_enabled, public_url, require_approval, write_scope_enabled)
-         VALUES (1, ?1, ?2, ?3, ?4)
+        "INSERT INTO mcp_settings
+             (id, http_enabled, public_url, require_approval, write_scope_enabled, remote_write_enabled)
+         VALUES (1, ?1, ?2, ?3, ?4, ?5)
          ON CONFLICT(id) DO UPDATE SET http_enabled = ?1, public_url = ?2,
-             require_approval = ?3, write_scope_enabled = ?4",
-        params![s.http_enabled, s.public_url, s.require_approval, s.write_scope_enabled],
+             require_approval = ?3, write_scope_enabled = ?4, remote_write_enabled = ?5",
+        params![
+            s.http_enabled,
+            s.public_url,
+            s.require_approval,
+            s.write_scope_enabled,
+            s.remote_write_enabled
+        ],
     )?;
     Ok(())
 }
@@ -438,6 +489,8 @@ mod tests {
         let c = Connection::open_in_memory().unwrap();
         migrate(&c).unwrap();
         migrate(&c).unwrap();
+        migrate_remote_orders(&c).unwrap();
+        migrate_remote_orders(&c).unwrap();
         migrate_audit(&c).unwrap();
         migrate_audit(&c).unwrap();
         c
@@ -468,7 +521,9 @@ mod tests {
     fn settings_default_and_survive_a_second_migration() {
         let c = db();
         let s = settings(&c).unwrap();
-        assert!(!s.http_enabled && s.write_scope_enabled);
+        assert_eq!(s, Settings::default());
+        assert!(!s.http_enabled && s.write_scope_enabled && s.require_approval);
+        assert!(s.orders_allowed(false) && !s.orders_allowed(true));
         save_settings(
             &c,
             &Settings {
@@ -479,6 +534,44 @@ mod tests {
         .unwrap();
         migrate(&c).unwrap();
         assert!(!settings(&c).unwrap().write_scope_enabled);
+    }
+
+    /// An install from before 106: order placement through Remote MCP
+    /// starts off unless Remote MCP was on with orders allowed, and an
+    /// order switch the trader turned off stays off.
+    #[test]
+    fn remote_orders_start_off_unless_remote_mcp_was_trading() {
+        for (remote_on, orders_on, expected) in [
+            (false, true, false),
+            (true, true, true),
+            (true, false, false),
+            (false, false, false),
+        ] {
+            let c = Connection::open_in_memory().unwrap();
+            migrate(&c).unwrap();
+            c.execute(
+                "UPDATE mcp_settings SET http_enabled = ?1, write_scope_enabled = ?2,
+                     require_approval = 0",
+                params![remote_on, orders_on],
+            )
+            .unwrap();
+            migrate_remote_orders(&c).unwrap();
+            let s = settings(&c).unwrap();
+            assert_eq!(s.remote_write_enabled, expected, "{remote_on} {orders_on}");
+            assert_eq!(s.write_scope_enabled, orders_on, "never rewritten");
+            assert!(!s.require_approval, "a stored value is kept");
+            // A second run changes nothing the trader set since.
+            save_settings(
+                &c,
+                &Settings {
+                    remote_write_enabled: !expected,
+                    ..s
+                },
+            )
+            .unwrap();
+            migrate_remote_orders(&c).unwrap();
+            assert_eq!(settings(&c).unwrap().remote_write_enabled, !expected);
+        }
     }
 
     #[test]

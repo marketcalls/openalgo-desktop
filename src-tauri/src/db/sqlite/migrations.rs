@@ -121,6 +121,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
     ),
     ("103_device_auth", crate::device_auth::store::migrate),
     ("104_chart_sync", crate::trading::chart_sync::store::migrate),
+    (
+        "106_mcp_remote_orders",
+        crate::mcp::store::migrate_remote_orders,
+    ),
 ];
 
 /// Run all database migrations

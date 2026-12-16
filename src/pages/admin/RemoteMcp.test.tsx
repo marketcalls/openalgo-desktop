@@ -34,7 +34,8 @@ describe('Remote MCP page', () => {
         public_url: '',
         mcp_url: '',
         require_approval: true,
-        write_scope_enabled: false,
+        write_scope_enabled: true,
+        remote_write_enabled: false,
       },
     })
   })
@@ -101,6 +102,41 @@ describe('Remote MCP page', () => {
     expect(await screen.findByText('Remote MCP settings')).toBeInTheDocument()
     expect(document.body.textContent).not.toMatch(/restart/i)
     expect(localStorage.getItem('mcp_restart_pending_settings')).toBeNull()
+  })
+
+  // Web #2734 and the maintainer's decision of 2026-12-15: order placement
+  // through Remote MCP starts off, and the page says how to turn it on.
+  it('shows order placement through Remote MCP off and saves it when turned on', async () => {
+    api.updateMCPSettings.mockResolvedValue({
+      status: 'success',
+      restart_required: false,
+      settings_pending: {
+        http_enabled: false,
+        public_url: '',
+        mcp_url: '',
+        require_approval: true,
+        write_scope_enabled: true,
+        remote_write_enabled: true,
+      },
+    })
+    renderPage()
+    const remote = await screen.findByRole('switch', {
+      name: 'Allow order placement through Remote MCP',
+    })
+    expect(remote).toHaveAttribute('aria-checked', 'false')
+    expect(
+      screen.getByText(/Order placement through Remote MCP starts off; turn it on below/)
+    ).toBeInTheDocument()
+    expect(
+      screen.getByText(/can read quotes, holdings, positions and funds only/)
+    ).toBeInTheDocument()
+    fireEvent.click(remote)
+    fireEvent.click(screen.getByRole('button', { name: /save changes/i }))
+    await waitFor(() =>
+      expect(api.updateMCPSettings).toHaveBeenCalledWith(
+        expect.objectContaining({ remote_write_enabled: true, write_scope_enabled: true })
+      )
+    )
   })
 
   // docs-9: no OAuth sign-in, refresh tokens, JWT claims or log file on the

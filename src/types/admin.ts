@@ -378,6 +378,8 @@ export interface MCPSettings {
   mcp_url: string
   require_approval: boolean
   write_scope_enabled: boolean
+  /** Desktop: order placement through Remote MCP (off by default). */
+  remote_write_enabled: boolean
 }
 
 export interface MCPSettingsResponse {
@@ -390,6 +392,7 @@ export interface MCPSettingsUpdateRequest {
   public_url?: string
   require_approval?: boolean
   write_scope_enabled?: boolean
+  remote_write_enabled?: boolean
 }
 
 export interface MCPSettingsUpdateResponse {

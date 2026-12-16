@@ -2,11 +2,15 @@
 //! the web's `blueprints/mcp_http.py`.
 //!
 //! * Bearer token from the API key page; 401 with a `WWW-Authenticate:
-//!   Bearer` challenge when it is missing or not live, 403
-//!   `insufficient_scope` (same challenge) when the kill switch has
-//!   withdrawn the write scope.
+//!   Bearer` challenge when it is missing or not live.
 //! * JSON-RPC 2.0: `initialize`, `ping`, `tools/list` (filtered by the
-//!   token's scopes), `tools/call`; notifications are accepted with 202.
+//!   token's scopes, less the order tools while order placement is off for
+//!   the caller), `tools/call`; notifications are accepted with 202.
+//! * Order placement (web #2734): an order tool is refused with -32000
+//!   `order_placement_off` while it is off for the caller, whatever the
+//!   token's scope. It is off for every caller after the kill switch, and
+//!   through Remote MCP (a tunnel or the network) until the trader turns it
+//!   on; programs on this computer keep it on by default.
 //! * Per-token sliding windows: 60 calls a minute on each read scope, 5 on
 //!   `write:orders`, 120 requests a minute in all, 5 event streams a minute.
 //! * Every `tools/call` that names a known tool is audited (token, tool,
@@ -68,9 +72,17 @@ pub const LOCKED_MESSAGE: &str = "OpenAlgo is locked: nobody has signed in since
 you logged out. Sign in to OpenAlgo Desktop on this computer, then try again.";
 pub const LOCKED_ERROR: &str = "locked";
 
-pub const WRITES_DISABLED_MESSAGE: &str =
-    "Order tools are turned off for AI clients (the MCP kill switch is on). \
-Turn the write scope back on under Admin, Remote MCP to allow them again.";
+/// Why an order tool was refused through Remote MCP (web
+/// `ORDER_PLACEMENT_OFF_MESSAGE`, word for word).
+pub const ORDER_PLACEMENT_OFF_MESSAGE: &str = "Placing, changing and cancelling orders through \
+Remote MCP is turned off on this OpenAlgo server, so nothing was sent. The account owner can turn \
+it on under Admin > Remote MCP.";
+
+/// Why an order tool was refused to a program on this computer: order
+/// placement is off for every AI client (the kill switch, or the trader).
+pub const LOCAL_ORDER_PLACEMENT_OFF_MESSAGE: &str = "Placing, changing and cancelling orders by \
+AI clients is turned off in OpenAlgo Desktop, so nothing was sent. The account owner can turn it \
+on under Admin > Remote MCP.";
 
 /// Sweep idle rate-limit buckets this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(300);
@@ -329,6 +341,15 @@ fn is_local(ip: IpAddr) -> bool {
     }
 }
 
+/// Whether order tools run for a caller at `ip` (a remote one needs the
+/// Remote MCP order switch too). Settings that cannot be read are off.
+fn orders_allowed(ctx: &AppState, ip: IpAddr) -> bool {
+    ctx.sqlite
+        .conn()
+        .and_then(|c| store::settings(&c))
+        .is_ok_and(|s| s.orders_allowed(!is_local(ip)))
+}
+
 /// Remote MCP off: a request from another machine finds no `/mcp`.
 fn reachable(ctx: &AppState, ip: IpAddr) -> bool {
     is_local(ip)
@@ -579,7 +600,18 @@ pub async fn post(
         ),
         "ping" => rpc_result(&id, json!({})),
         "tools/list" => {
-            let list: Vec<Value> = super::tools_for_scopes(&scopes)
+            // Web `usable_scopes`: the order tools are hidden while order
+            // placement is off for this caller.
+            let usable: Vec<Scope> = if orders_allowed(&ctx, ip) {
+                scopes.clone()
+            } else {
+                scopes
+                    .iter()
+                    .copied()
+                    .filter(|s| *s != Scope::WriteOrders)
+                    .collect()
+            };
+            let list: Vec<Value> = super::tools_for_scopes(&usable)
                 .iter()
                 .map(|t| t.descriptor())
                 .collect();
@@ -668,10 +700,25 @@ async fn call_tool(
     )
 }
 
-/// Whether this token may call `tool` now: its scope, the write switch for
-/// order tools, and the scope's rate limit. Each refusal is audited.
+/// Whether this token may call `tool` now: order placement for order tools
+/// (checked first, as on the web, whatever the token says), its scope, and
+/// the scope's rate limit. Each refusal is audited.
 fn admit(call: &Call<'_>, tool: &ToolDef, scopes: &[Scope], id: &Value) -> Result<(), EarlyReply> {
     let needed = call.scope;
+    if tool.scope == Scope::WriteOrders && !orders_allowed(call.ctx, call.ip) {
+        call.audit("order_placement_off", 0);
+        let reason = if is_local(call.ip) {
+            LOCAL_ORDER_PLACEMENT_OFF_MESSAGE
+        } else {
+            ORDER_PLACEMENT_OFF_MESSAGE
+        };
+        return Err(Box::new(rpc_error(
+            id,
+            -32000,
+            "order_placement_off",
+            Some(json!({"reason": reason, "retry_safe": false})),
+        )));
+    }
     if !scopes.contains(&tool.scope) {
         call.audit("insufficient_scope", 0);
         return Err(Box::new(rpc_error(
@@ -680,22 +727,6 @@ fn admit(call: &Call<'_>, tool: &ToolDef, scopes: &[Scope], id: &Value) -> Resul
             "insufficient_scope",
             Some(json!({"required_scope": needed})),
         )));
-    }
-    if tool.scope == Scope::WriteOrders {
-        let writes_on = call
-            .ctx
-            .sqlite
-            .conn()
-            .and_then(|c| store::settings(&c))
-            .map(|s| s.write_scope_enabled)
-            .unwrap_or(false);
-        if !writes_on {
-            call.audit("writes_disabled", 0);
-            return Err(Box::new(unauthorized(
-                "insufficient_scope",
-                WRITES_DISABLED_MESSAGE,
-            )));
-        }
     }
     let (limit, window, spec) = if tool.scope == Scope::WriteOrders {
         WRITE_LIMIT

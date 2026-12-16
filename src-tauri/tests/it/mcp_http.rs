@@ -293,21 +293,16 @@ async fn kill_switch_revokes_tokens_and_refuses_writes() {
         m.output(&t2, "get_funds", json!({})).await["data"]["status"],
         "success"
     );
-    let (s, h, v) = m
-        .post(
-            Some(&t2),
-            json!({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
-                   "params": {"name": "place_order", "arguments": order()}}),
-            LOCAL,
-        )
-        .await;
-    assert_eq!(s, StatusCode::FORBIDDEN);
-    assert_eq!(v["error"], "insufficient_scope");
-    assert!(h[header::WWW_AUTHENTICATE]
-        .to_str()
-        .unwrap()
-        .contains("error=\"insufficient_scope\""));
-    assert_eq!(m.audit().last().unwrap().outcome, "writes_disabled");
+    // Web #2734: refused in JSON-RPC, never a sign-in challenge.
+    let v = m.call(&t2, "place_order", order()).await;
+    assert_eq!(
+        v["error"],
+        json!({"code": -32000, "message": "order_placement_off",
+               "data": {"reason": "Placing, changing and cancelling orders by AI clients is turned off in OpenAlgo Desktop, so nothing was sent. The account owner can turn it on under Admin > Remote MCP.",
+                        "retry_safe": false}})
+    );
+    assert_eq!(m.audit().last().unwrap().outcome, "order_placement_off");
+    assert!(!m.settings().remote_write_enabled, "remote orders off too");
 
     let (s, v) = m
         .session_json(
@@ -375,6 +370,103 @@ async fn remote_access_needs_remote_mcp_on() {
     m.save_settings(&st);
     let (s, _, v) = m.post(Some(&t), ping, LAN).await;
     assert_eq!((s, v["result"].clone()), (StatusCode::OK, json!({})));
+    m.h.shutdown().await;
+}
+
+fn tool_names(v: &Value) -> Vec<String> {
+    v["result"]["tools"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no tool list: {}", v))
+        .iter()
+        .map(|t| t["name"].as_str().unwrap().to_string())
+        .collect()
+}
+
+/// Web #2734 and the maintainer's decision of 2026-12-15: through Remote
+/// MCP, order placement starts off. The order tools are hidden and refused
+/// with the web's `order_placement_off` (reason, `retry_safe: false`),
+/// audited as that, until the trader turns it on; programs on this
+/// computer keep it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn remote_order_placement_is_off_until_the_trader_turns_it_on() {
+    let m = M::new().await;
+    m.h.analyze(true);
+    let t = m.token(TokenScope::ReadWrite);
+    let mut st = m.settings();
+    assert!(!st.remote_write_enabled, "off on a new install");
+    st.http_enabled = true;
+    m.save_settings(&st);
+    let list = json!({"jsonrpc": "2.0", "id": 1, "method": "tools/list"});
+    let place = json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+                       "params": {"name": "place_order", "arguments": order()}});
+
+    let (_, _, local) = m.post(Some(&t), list.clone(), LOCAL).await;
+    assert!(tool_names(&local).contains(&"place_order".to_string()));
+    assert_eq!(
+        m.output(&t, "place_order", order()).await["data"]["mode"],
+        "analyze",
+        "this computer keeps order placement"
+    );
+
+    let (s, _, remote) = m.post(Some(&t), list.clone(), LAN).await;
+    assert_eq!(s, StatusCode::OK);
+    let names = tool_names(&remote);
+    assert!(names.contains(&"get_funds".to_string()));
+    for hidden in ["place_order", "modify_order", "cancel_all_orders"] {
+        assert!(!names.contains(&hidden.to_string()), "{} listed", hidden);
+    }
+    let (s, _, v) = m.post(Some(&t), place.clone(), LAN).await;
+    assert_eq!(s, StatusCode::OK);
+    assert_eq!(
+        v["error"],
+        json!({"code": -32000, "message": "order_placement_off",
+               "data": {"reason": "Placing, changing and cancelling orders through Remote MCP is turned off on this OpenAlgo server, so nothing was sent. The account owner can turn it on under Admin > Remote MCP.",
+                        "retry_safe": false}})
+    );
+    let a = m.audit();
+    let last = a.last().unwrap();
+    assert_eq!(
+        (
+            last.tool.as_str(),
+            last.outcome.as_str(),
+            last.scope.as_str()
+        ),
+        ("place_order", "order_placement_off", "write:orders")
+    );
+    // Refused before the token's scope is looked at, as on the web.
+    let read_only = m.token(TokenScope::Read);
+    let (_, _, v) = m.post(Some(&read_only), place.clone(), LAN).await;
+    assert_eq!(v["error"]["message"], "order_placement_off");
+
+    let (s, v) = m
+        .session_json(
+            Method::PUT,
+            "/admin/api/mcp/settings",
+            Some(json!({"remote_write_enabled": true})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["settings_pending"]["remote_write_enabled"], true);
+    let (_, _, remote) = m.post(Some(&t), list, LAN).await;
+    assert!(tool_names(&remote).contains(&"place_order".to_string()));
+    let (_, _, v) = m.post(Some(&t), place, LAN).await;
+    let text = v["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap_or_default();
+    assert!(text.contains("analyze"), "{}", v);
+
+    // The order switch for every AI client still wins over both.
+    st = m.settings();
+    st.write_scope_enabled = false;
+    m.save_settings(&st);
+    let (_, _, local) = m
+        .post(
+            Some(&t),
+            json!({"jsonrpc": "2.0", "id": 3, "method": "tools/list"}),
+            LOCAL,
+        )
+        .await;
+    assert!(!tool_names(&local).contains(&"place_order".to_string()));
     m.h.shutdown().await;
 }
 
@@ -451,7 +543,8 @@ async fn admin_and_token_routes() {
     assert_eq!(
         v["settings"],
         json!({"http_enabled": false, "public_url": "", "mcp_url": "",
-               "require_approval": false, "write_scope_enabled": true})
+               "require_approval": true, "write_scope_enabled": true,
+               "remote_write_enabled": false})
     );
     let (s, v) = m
         .session_json(

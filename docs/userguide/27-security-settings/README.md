@@ -124,8 +124,9 @@ More: [Troubleshooting: signing in, and a forgotten password](../../user/trouble
 | **Allow access from other devices** | Profile menu, **Server Settings** | Off: only programs on this computer can connect |
 | **Host Server URL** (a tunnel's address) | **Profile**, **Broker** tab, **Server Configuration** | Empty. Requests through a tunnel whose address is not entered are refused |
 | **Remote MCP** (AI clients on other computers) | **Admin**, **Remote MCP** | Off |
+| **Allow order placement through Remote MCP** (those clients may trade) | **Admin**, **Remote MCP** | Off (on after an update only where Remote MCP was on with order placement allowed) |
 
-Leave all three off unless you need them. A tunnel or LAN access makes your
+Leave all four off unless you need them. A tunnel or LAN access makes your
 sign-in page reachable by others: use a strong password and two-factor
 sign-in. Changing addresses or ports in Server Settings takes effect after a
 restart.
@@ -206,7 +207,8 @@ seen; yours is marked **This device**.
 2. Server Settings left on this computer only, unless you need another device.
 3. A tunnel only while you need webhooks, and **Use automatic address** when
    you stop.
-4. Remote MCP off unless an AI client on another computer needs it.
+4. Remote MCP off unless an AI client on another computer needs it, and
+   order placement through Remote MCP off unless that client has to trade.
 5. A backup of the data folder, made with OpenAlgo closed (README, "Where
    your data lives, and backups"). It opens only with the password you had
    when you made it.
