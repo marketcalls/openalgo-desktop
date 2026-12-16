@@ -3,6 +3,409 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.13
+
+OpenAlgo web's changes outside the AI Agent from 8 to 15 December (web
+release 2.0.4.2 and the fixes after it), and the market data fixes held
+back from 1.0.12. **F&O close:** from 7 December 2026 NFO and BFO trade
+until 15:45, and an index future or option stops at 15:30 on its own
+expiry day; the market calendar, sandbox mode's expiry settlement,
+OpenScript and the option tools now follow both. **Remote MCP:** an AI
+client on another computer, or one that reaches OpenAlgo through the
+tunnel, can no longer place, change or cancel orders until you turn on the
+new switch for it; AI clients on this computer work as before, and an
+install that already had Remote MCP on with order placement allowed keeps
+it (see Remote MCP). **Options tools:** Greeks, GEX, IV Smile, Vol Surface
+and the IV chart price off a checked forward, a commodity option is priced
+against its own month's future, IV reads right in the last hour and above
+500%, and open interest is counted once. Also: Fyers streams large
+watchlists and caps them by your API plan; a Zerodha order can be modified
+to MARKET or SL-M; Semi-Auto refuses an order when it cannot tell whether
+you must approve it; Select Broker offers Login when your broker has ended
+the session; Nubra margins read in rupees and its indices stream again; a
+WhatsApp logout is told on your other alert channels; and pages in
+analyzer mode use their dark colours. If you run 1.0.12, OpenAlgo offers
+this update in the app; choose Update when no live strategy or active
+workflow is running. The update moves the stored F&O close and adds the
+Remote MCP order switch by itself, after its usual backup. OpenAlgo web's
+AI Agent work (chat, bots and engines) comes in 1.0.14.
+
+### Compatibility with OpenAlgo web
+
+This release carries the OpenAlgo web pull requests below; the sections
+after this one describe what each changes for you.
+`docs/web-sync/sync-2026-12-16.md` lists every web commit from `847a0f9cb`
+to `93dd8287f` with what the desktop did with it.
+
+- marketcalls/openalgo#2682 (OpenAlgo web 5a6773b97): Select Broker offers
+  Login after a refused Open Dashboard (Orders, sign-in and the API Key
+  page). The web's other half, ending the stored session the broker
+  refused, is not carried (Known limitations).
+- marketcalls/openalgo#2699 (OpenAlgo web 65b0d1567): the API Key page acts
+  only on the signed-in account.
+- marketcalls/openalgo#2702 (OpenAlgo web e65a8fcb9): Semi-Auto refuses an
+  order when the order mode cannot be read.
+- marketcalls/openalgo#2706 (OpenAlgo web fe64a4dfb): Zerodha modify to
+  MARKET or SL-M (Brokers).
+- marketcalls/openalgo#2727 (OpenAlgo web 94f38d88b): the F&O close at 15:45
+  and index contracts at 15:30 on their expiry day (Market timings and
+  sandbox mode).
+- marketcalls/openalgo#2734 (OpenAlgo web 4218aff89): Remote MCP order
+  placement off until you turn it on. Its connector approval, sign-in page
+  and installer parts are for OpenAlgo web's Remote MCP sign-in, which the
+  desktop does not have: AI clients use the tokens you create in OpenAlgo.
+- marketcalls/openalgo#2735 (OpenAlgo web 745b24dd0): Fyers streaming,
+  50-level depth and GTT (Brokers).
+- marketcalls/openalgo#2743 (OpenAlgo web 6d75ab61d): dark styles in
+  analyzer mode. The rest of that pull request is AI Agent work, for 1.0.14.
+- marketcalls/openalgo#2765, #2766, #2767, #2768, #2769, #2770, #2772,
+  #2773, #2774 and #2775 (OpenAlgo web 83c959143 to 436d7e1b7): the options
+  tools (Options tools), and #2719 (OpenAlgo web b0110e18f): the web's
+  reference values for that maths, as tests.
+- marketcalls/openalgo#2781 (OpenAlgo web 81c21be19): the WhatsApp logout
+  notice (Alerts). Its Inbox notice comes with the AI Agent in 1.0.14.
+- marketcalls/openalgo#2798 (OpenAlgo web e1f14d521) and
+  marketcalls/openalgo#2810 (OpenAlgo web 93dd8287f): Nubra (Brokers).
+- **`/api/v1/optiongreeks`** counts the real time left to the venue's
+  cut-off, with no floor. From the cut-off to the session close it answers
+  with the leg's settled values (`days_to_expiry` 0, `time_value` 0,
+  `implied_volatility` null, a delta of 1, -1 or 0, the other Greeks 0, and
+  a note), where it said the option had expired; after the close it says
+  so, as before. IV is solved above
+  500%. With under a day left an IV above 500%, and at any time a price at
+  or above the no-arbitrage bound, answer with `implied_volatility` null,
+  intrinsic Greeks and a note, where the bound was an error. When no
+  synthetic future can be worked out, `spot_price` is the underlying's last
+  price (on MCX and CDS, the option's own month's future).
+- **`/api/v1/multioptiongreeks`** does the same for each leg, and an expired
+  leg has `implied_volatility` null and `time_value` 0.
+- **`/api/v1/optionchain`** adds `forward_source` (`atm_pair`,
+  `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`; null
+  without Greeks), and `forward_price` is the checked forward. On MCX, CDS,
+  BCD, NCDEX and NCO the underlying and the ATM are the future the expiry's
+  options are written on. A settled leg carries its settled delta and no
+  IV, and a leg whose IV is not reported carries `greeks_note`.
+- **`/api/v1/syntheticfuture`** adds `forward_source`. An ATM call or put
+  with no traded price, and nothing to stand in for it, now answers an
+  error carrying `underlying_ltp`, OpenAlgo web's answer, where it was
+  priced at zero.
+- **MCP:** an order tool refused because order placement is off answers the
+  JSON-RPC error `order_placement_off` with `data.reason` and
+  `data.retry_safe: false`, as OpenAlgo web does, where it answered an HTTP
+  "insufficient scope" refusal; the order tools are left out of
+  `tools/list` while placement is off for that client. The
+  `openalgo-desktop mcp` command that Claude Desktop starts shows the reason
+  as the tool's error text.
+- **Semi-Auto and the API Key page:** an order refused because the order
+  mode cannot be read answers 503, as on the web, where the desktop
+  answered 500. `POST /apikey` and `POST /apikey/mode` take a JSON object
+  and need no `user_id`; a `user_id` naming another account is refused and
+  changes nothing.
+- OpenAlgo web's OAuth client fixes for Remote MCP (#2711, #2712) do not
+  apply: the desktop has no client registration or consent page.
+- OpenAlgo web's AI Agent work in these days, from
+  marketcalls/openalgo#2678 to #2799, is not in this release, nor are the
+  75 Agent commits 1.0.12 left out: all of it comes in 1.0.14, not 1.0.13
+  as the 1.0.12 notes said.
+- **Remote MCP, a difference from OpenAlgo web:** the desktop keeps two
+  order switches. Allow order placement covers every AI client, those on
+  this computer included; the new Allow order placement through Remote MCP
+  is OpenAlgo web's switch and covers only clients on other computers or
+  through the tunnel. OpenAlgo web has no clients on its own computer to
+  cover.
+
+### Remote MCP
+
+- **Order placement through Remote MCP is off until you turn it on**
+  (marketcalls/openalgo#2734, OpenAlgo web 4218aff89). An AI client that
+  reaches OpenAlgo from another computer on your network (with Allow
+  access from other devices on) or through the built-in ngrok tunnel can
+  read quotes, holdings, positions and funds, but cannot place, change or
+  cancel an order until you turn on **Allow order placement through Remote
+  MCP** in Admin, Remote MCP. Before, Allow order placement, on by
+  default, let every AI client trade.
+- **AI clients on this computer are unchanged.** Claude Desktop, Claude
+  Code and any other client on this computer follow Allow order placement,
+  as before.
+- **Existing installs:** the update turns the new switch on only where
+  Remote MCP was on and Allow order placement was on, since remote clients
+  there may be trading now and would stop without a word; OpenAlgo web
+  likewise keeps an existing setup that had order placement on. Every
+  other install, and every new one, starts with it off. Nothing you saved
+  is changed.
+- The kill switch now turns this switch off too, with Allow order
+  placement, and its dialog names both.
+- While order placement is off for a client, the order tools are left out
+  of the tools it is offered, and a call to one is refused with a plain
+  reason: "Placing, changing and cancelling orders through Remote MCP is
+  turned off on this OpenAlgo server, so nothing was sent. The account
+  owner can turn it on under Admin > Remote MCP." A client on this
+  computer is told the same about Allow order placement, and Claude
+  Desktop shows that reason. The MCP audit log records the refusal as
+  order placement off.
+- Approval of new connectors is on for new installs, as on OpenAlgo web.
+  It has no effect on the desktop yet, which has no connector sign-in, and
+  the page now says only that.
+
+### Market timings and sandbox mode
+
+- **NFO and BFO close at 15:45** (marketcalls/openalgo#2727, OpenAlgo web
+  94f38d88b). The exchanges moved the F&O close from 15:40 to 15:45 on 7
+  December 2026. The market calendar starts with 15:45, and the update
+  moves a stored NFO or BFO close of 15:40 (or 15:30, from an install
+  before August 2026) to 15:45. A close you set yourself in Admin, Market
+  Timings stays. NSE and BSE stay at 15:30.
+- **An index future or option stops at 15:30 on its own expiry day**
+  (NIFTY, BANKNIFTY, FINNIFTY, MIDCPNIFTY, NIFTYNXT50, NIFTYFPI, SENSEX,
+  BANKEX and SENSEX50). A stock future or option, on its expiry day too,
+  and an index contract on a later expiry trade to 15:45.
+- **Sandbox mode settles an expiring contract when its own session ends**:
+  an index future or option at 15:30 on its expiry day, a stock one at the
+  15:45 close. Every NFO and BFO contract settled at a fixed 15:40. The
+  same time applies when the position book settles it, in the square-off
+  sweep, and when its open orders are cancelled. An expiry day with no
+  session (a holiday) settles the contract the next day, as on OpenAlgo
+  web; the next-day setting is unchanged.
+- OpenScript: a contract's `today` is its own session, so an expiring
+  index contract's day ends at 15:30 and is marked special. `today` also
+  reads a holiday's own trading window, and a holiday that does not name
+  the exchange, the way OpenAlgo web does.
+- The option tools list a stock option's expiry until the 15:45 close on
+  its expiry day; an index option's expiry leaves the list at 15:30, as
+  before. Every NFO and BFO expiry left the list at 15:30.
+- The Market Timings page's About text and the API reference describe the
+  new close.
+- Sandbox mode, a difference from OpenAlgo web: a contract the symbol
+  master does not hold is judged by the underlying its symbol names, and
+  when the market calendar cannot be read the usual hours stand in.
+  OpenAlgo web gives such a contract the exchange close, and reads an
+  unreadable calendar as a closed day, which settles the contract the next
+  day.
+
+### Options tools
+
+- **Priced off a checked forward** (marketcalls/openalgo#2765, #2768,
+  #2769). Option Chain Greeks, the synthetic future, GEX, IV Smile and Vol
+  Surface price off the forward the expiry's ATM call and put imply, and
+  that forward is checked against the strikes around it, so one stale or
+  wrong ATM price no longer skews every Greek. Each answer says which
+  forward it used. An ATM call or put that has not traded is no longer
+  read as a price of zero: the synthetic future uses the strikes around it,
+  or says it cannot be worked out, and the Greeks API then prices off the
+  underlying.
+- **A commodity option is priced against its own month's future**
+  (marketcalls/openalgo#2767, OpenAlgo web 5ccc893ec). On MCX and CDS,
+  every option tool and options order prices an option against the future
+  it is written on, the first one that expires on or after it, not the
+  near month: the option chain, the option symbol lookup, the synthetic
+  future, the Greeks API, Flow, the Option Greeks chart, straddles, Vol
+  Surface, Strategy Builder, OI Tracker, OI Profile, the scalping ladder,
+  options orders and strategies. A later month's ATM strike and Greeks are now
+  right. A multi-leg order on such an exchange no longer prices every leg
+  off one future. Vol Surface names each expiry it left out and why, for
+  example when no future outlives it.
+- **The Option Greeks chart prices each candle off its own forward**
+  (marketcalls/openalgo#2770): the one that candle's call and put imply,
+  else one carried from an earlier candle, else the underlying. A future
+  trading over spot no longer lifts the call's IV and lowers the put's.
+  Each point says which forward it used.
+- **Expiry day** (marketcalls/openalgo#2766, #2774). Greeks count the real
+  time left, down to the last minutes, instead of a fixed floor, so IV no
+  longer reads low in the last hour. The cut-off follows the exchange:
+  15:30 for NFO and BFO, 12:30 for CDS, 17:30 for crypto options, 21:30 for
+  XAUT options, and the close of the day's session in the market calendar
+  for MCX and NCO. From the cut-off to the close of the session a leg shows
+  its settled values: no time value and no IV, and a delta of 1 (call) or
+  -1 (put) for an in-the-money stock option or MCX option on a commodity
+  future, which ends as a position in its underlying; index, currency,
+  crypto and MCX index options show 0. After the close the option is
+  reported as expired. An expired leg in a basket has no time value and no
+  IV.
+- **IV above 500%** (marketcalls/openalgo#2773) is worked out on the option
+  chain, the Greeks API, the Option Greeks chart and Gamma Density, where
+  it stopped at 500. With under a day left such an IV comes from a stale
+  last price, so it is not shown and a note says why. A price no volatility
+  can explain shows its intrinsic Greeks with a note, where it was an
+  error.
+- **Open interest is counted once in GEX** (marketcalls/openalgo#2768):
+  NFO and BFO open interest is already counted in units, and GEX multiplied
+  it by the lot size again, so NIFTY and SENSEX gamma exposure read the lot
+  size times too large.
+- **MCX open interest is read in lots** (marketcalls/openalgo#2775) and
+  valued at each contract's price units in GEX, Strike Profile (GEX, DEX
+  and the gamma flip), Gamma Density and Max Pain. OI Tracker, OI Range and
+  GEX show it as lots.
+- **The put-call ratio shows a dash** when no call has open interest, where
+  it showed 0 (marketcalls/openalgo#2772), on Option Chain, OI Tracker, OI
+  Range, Max Pain and GEX.
+- The notes under GEX and IV Smile, which only the desktop shows, say they
+  price off the expiry's forward; IV Smile adds a sentence when the
+  underlying had to stand in.
+- OpenAlgo web's reference values for Black-76, the normal distribution,
+  put-call parity, the chain forward, a priced option chain and the expiry
+  close are now desktop tests (marketcalls/openalgo#2719). Nothing changes
+  for you.
+
+### Brokers
+
+- **Zerodha: an order can be modified to MARKET or SL-M**
+  (marketcalls/openalgo#2706, OpenAlgo web fe64a4dfb). Kite refuses a
+  market or stop-loss-market order without market protection, and a modify
+  into one went without it; it now carries automatic market protection, as
+  a new order already did. LIMIT and SL modifies are unchanged.
+- **Fyers: a large subscription streams** (marketcalls/openalgo#2735,
+  OpenAlgo web 745b24dd0). A subscription of hundreds of symbols went to
+  Fyers as one request, which Fyers accepted and then streamed nothing for.
+  It now goes in parts of at most 100 symbols, also when the feed
+  reconnects and when a symbol's mode changes.
+- **Fyers: streaming follows your API plan.** Fyers streams at most 100
+  symbols per user on the Standard plan and 5,000 on Prime, all
+  connections together; past that it accepted a subscription and streamed
+  nothing. OpenAlgo now refuses a symbol over the limit with OpenAlgo web's
+  message, which names the plan and how many symbols are in use. Fyers'
+  feed has no unsubscribe, so a symbol you let go still counts until the
+  feed reconnects, and the message says how many; once nothing is
+  subscribed, the feed reconnects at once. Choose your plan on Broker
+  Configuration, as for request pacing; a change applies to the next
+  subscription.
+- **Fyers: 50-level depth** streams 1 symbol on Standard and 5 on Prime.
+  Another symbol's 50-level book is served Fyers' 5 levels, and the
+  subscription answer says 5.
+- **Fyers: a MARKET GTT is sent as a market leg.** Fyers has taken market
+  legs in GTT orders since 18 November 2026; a MARKET GTT was sent as a
+  price-protected LIMIT. BFO, where Fyers refuses market legs, keeps the
+  LIMIT. A leg can be modified from Market back to Limit, and the GTT book
+  shows each leg's order type.
+- **Nubra** (marketcalls/openalgo#2798, OpenAlgo web e1f14d521;
+  marketcalls/openalgo#2810, OpenAlgo web 93dd8287f):
+  - **Margins are in rupees.** Nubra states them in paise, and they read
+    100 times too large.
+  - **NIFTY, SENSEX and the other indices stream again**, under the short
+    name Nubra gives them in the symbol master. Nubra refused the display
+    name ("Nifty 50") OpenAlgo sent, which also failed every other symbol
+    in the same request. Futures, options and MCX contracts stream under
+    Nubra's own symbol names.
+  - Index quotes show the previous close and the change, where they showed
+    0.
+  - Feed timestamps are in milliseconds, as on other brokers.
+  - History: intraday history leaves out pre-open and after-close candles
+    (a candle that spans the open starts at it); futures and options
+    history carries open interest; a range before a contract was listed
+    returns no candles instead of an error; second candles are fetched a
+    day at a time and daily candles in ten-year windows, as Nubra allows;
+    and a negative volume reads 0.
+  - Symbol download: it fails and keeps your symbols when a segment comes
+    back empty; a symbol listed twice takes the newest listing; indices are
+    typed EQ, as on OpenAlgo web; only an `-EQ` ending is taken off a name,
+    and never when that would duplicate another symbol.
+  - Subscribing to a symbol Nubra does not list says "<symbol> is not
+    listed on <exchange>".
+  - Nubra's session token never reaches the log; OpenAlgo web removed it
+    from its logs, and a test now holds that on the desktop.
+  - Already how the desktop worked: an unsubscribe drops the symbol's
+    cached ticks, and the reconnect count starts again after a connection
+    that came up (marketcalls/openalgo#2810).
+
+### Orders, sign-in and the API Key page
+
+- **Semi-Auto sends nothing when OpenAlgo cannot read the order mode**
+  (marketcalls/openalgo#2702, OpenAlgo web e65a8fcb9). An order from a
+  program using your API key, or a modify, cancel, cancel all, close
+  position or GTT change outside analyzer mode, is refused when OpenAlgo
+  cannot tell whether the account is in Auto or Semi-Auto mode: "OpenAlgo
+  could not read whether this account needs your approval for orders, so
+  nothing was sent. Try again in a moment." Nothing goes to the broker or
+  to the Action Center, and the refused changes are written to the order
+  log. Before, a stored mode that was neither Auto nor Semi-Auto, or none
+  at all, counted as Auto and the order went to the broker; only a
+  database error refused it. Orders you place in the app are not affected.
+- Switching analyzer mode through the API on a Semi-Auto account answers
+  OpenAlgo web's new message, and is refused the same way when the mode
+  cannot be read. The app's own analyzer switch is not affected.
+- **API Key page** (marketcalls/openalgo#2699, OpenAlgo web 65b0d1567):
+  Regenerate and the Auto / Semi-Auto switch act only on the account you
+  are signed in to, and send OpenAlgo web's new request; a request naming
+  another account is refused and changes nothing.
+- **Select Broker offers Login after a refused Open Dashboard**
+  (marketcalls/openalgo#2682, OpenAlgo web 5a6773b97). When a broker ended
+  your session during the day while OpenAlgo still held it, Select Broker
+  listed the broker as active and offered only Open Dashboard, which led to
+  a dashboard of broker errors and no way to log in again short of logging
+  out of OpenAlgo. Open Dashboard now checks the session first; if the
+  broker refuses it, the card says why and offers Login with your broker.
+
+### Alerts
+
+- **A WhatsApp logout is told on your other channels**
+  (marketcalls/openalgo#2781, OpenAlgo web 81c21be19). If WhatsApp logs out
+  the linked device OpenAlgo sends from, WhatsApp alerts and bot chats
+  stop. OpenAlgo now tells you once on Telegram, Slack and Discord,
+  whichever are on, whatever alert groups you ticked, with the link to pair
+  again; never on WhatsApp itself. It tells you again only after you pair
+  again or unlink. Telegram needs the bot running and your account linked
+  with notifications on, as for other alerts. The link uses your Host
+  Server address only while the tunnel is allowed.
+- The user guide's WhatsApp section explains India's SIM binding rule from
+  1 January 2027: keep the paired number's SIM in the phone WhatsApp runs
+  on.
+
+### Analyzer mode
+
+- **Pages in analyzer mode use their dark colours**
+  (marketcalls/openalgo#2743, OpenAlgo web 6d75ab61d). Analyzer mode has
+  its own dark background, and the app's dark styles did not apply on it,
+  so pages used their light-mode colours there and some text was hard to
+  read.
+
+### Live market data
+
+Fixes left over from 1.0.12, held back then for review and a long test
+run.
+
+- **Signing in to your broker again no longer leaves an instrument
+  streaming that nothing is watching.** A strategy, scalping stop, sandbox
+  order, Flow trigger or market data feed client (port 8765) that renewed
+  its subscription while the old broker session was being closed could
+  leave the broker streaming that instrument for nobody until the next
+  sign-in.
+- **Quitting OpenAlgo waits, up to 10 seconds, for database work still
+  running**, so nothing keeps working on your data after the app has
+  closed.
+
+### Dependencies
+
+- css-what 8.1.0, for a Dependabot alert: before 8.1.0 it passed raw CSS
+  delimiters through in selectors. It is used only when the app's pages are
+  built, by the SVG optimiser, and does not ship in the app.
+- Tauri 2.13 comes in 1.0.14, as its own change tested on Linux, not in
+  this release.
+
+### Known limitations
+
+- **Not checked with a live account:** the broker changes above (Zerodha's
+  modify; Fyers' request parts, plan limits, 50-level depth and market GTT
+  legs; Nubra's index names, previous close, margins and timestamps) follow
+  OpenAlgo web and pass tests with recorded broker replies, but none was
+  tried with a broker account before the release.
+- **Remote MCP** through a real tunnel or from another computer was not
+  tried; tests stand in for both.
+- The WhatsApp logout notice was not tried with a real WhatsApp logout or
+  delivered to real Telegram, Slack or Discord accounts; tests stand in.
+- Analyzer mode's dark colours were checked in the built styles and by
+  tests, not by eye in the app's window.
+- The options changes are checked against hand-worked numbers and
+  OpenAlgo web's reference values, not live MCX quotes.
+- **Select Broker:** when the broker refuses a session, OpenAlgo offers
+  Login but does not end the stored session itself; OpenAlgo web ends it
+  when the broker refuses it. Signing in again replaces it.
+- **Nubra:** the margin answer does not carry the order's charges
+  (`total_charges`), which OpenAlgo web's does.
+- **Fyers:** two subscriptions racing for the plan's last 50-level place
+  can both be told 50 while one is served 5 levels; the data itself
+  carries the levels streamed.
+- Switching analyzer mode through the API on a Semi-Auto account is not
+  written to the analyzer log; OpenAlgo web writes it.
+
 ## 1.0.12
 
 OpenAlgo web's fixes outside the Agent from 3 to 8 December: web release
