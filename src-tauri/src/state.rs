@@ -361,6 +361,7 @@ impl AppState {
             runtime.depth_ws.clone(),
             symbols.clone(),
         );
+        bridge.follow_sessions(bus.clone());
         let parts = Parts {
             data_dir,
             opts,

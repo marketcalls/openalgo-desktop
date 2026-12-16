@@ -39,13 +39,19 @@ async fn a_take_for_an_ended_session_is_answered_and_not_counted() {
         .await
         .unwrap();
     assert_eq!(
+        feed.release_for(Some(1), vec![ltp("SBIN")]).await,
+        vec![Ok(())]
+    );
+    assert_eq!(
         carried(&feed),
         ["SBIN", "TCS"],
         "an ended session gives nothing back"
     );
-    feed.unsubscribe_in(3, vec![ltp("SBIN"), ltp("TCS")])
-        .await
-        .unwrap();
+    feed.unsubscribe_in(3, vec![ltp("TCS")]).await.unwrap();
+    assert_eq!(
+        feed.release_for(Some(3), vec![ltp("SBIN")]).await,
+        vec![Ok(())]
+    );
     assert!(carried(&feed).is_empty(), "{:?}", carried(&feed));
 }
 

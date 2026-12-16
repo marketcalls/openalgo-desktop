@@ -36,10 +36,11 @@ use super::source::{
 };
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription, QuoteField};
 use crate::brokers::common::symbols::SymbolResolver;
+use crate::events::EventBus;
 use crate::websocket::{MarketPacket, Packet, PacketKind, Reader, SessionId, WebSocketManager};
 use parking_lot::Mutex;
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use tokio::sync::broadcast::error::RecvError;
 use tokio::sync::{broadcast, Notify};
 use tokio::task::JoinSet;
@@ -210,6 +211,9 @@ pub struct BrokerBridge {
     tasks: Mutex<Option<JoinSet<()>>>,
     /// What the feed server did not deliver to apps (NEW-REL-05).
     client_losses: Arc<ClientLosses>,
+    /// The broker sessions the bridge names with each take and release
+    /// (`follow_sessions`); unset, it names none.
+    sessions: OnceLock<Arc<EventBus>>,
 }
 
 fn mode_of(m: Mode) -> FeedMode {
@@ -247,7 +251,23 @@ impl BrokerBridge {
             unavailable: Mutex::new(None),
             tasks: Mutex::new(None),
             client_losses: Arc::new(ClientLosses::default()),
+            sessions: OnceLock::new(),
         })
+    }
+
+    /// Name the broker session (the bus's session generation) with each
+    /// take and release, as the app's other holders of manager references
+    /// do (`WebSocketManager::end_session`): a take answered after the
+    /// session it was asked in ended is then not left counted for nobody.
+    /// The app's bridge follows its bus; a bridge driven alone (its tests)
+    /// names none, and its `reset` alone moves it to a new session.
+    pub(crate) fn follow_sessions(&self, sessions: Arc<EventBus>) {
+        let _ = self.sessions.set(sessions);
+    }
+
+    /// The broker session a take or release asked now belongs to.
+    fn session(&self) -> Option<u64> {
+        self.sessions.get().map(|bus| bus.session_generation())
     }
 
     /// Install the connected broker's depth capability (called on broker

@@ -308,18 +308,19 @@ impl BrokerBridge {
     /// beside this pass, for as long as the broker takes to answer.
     pub(super) async fn reconcile(self: &Arc<Self>) {
         self.fall_back_silent().await;
+        let session = self.session();
         let (generation, add, remove) = self.plan();
         if !add.is_empty() {
             let me = self.clone();
             self.beside_the_pass(async move {
-                me.admit(generation, add).await;
+                me.admit(generation, session, add).await;
                 me.answer_held();
             });
         }
         if !remove.is_empty() {
             let me = self.clone();
             self.beside_the_pass(async move {
-                me.release_waited(generation, remove).await;
+                me.release_waited(generation, session, remove).await;
                 me.answer_held();
             });
         }
@@ -382,23 +383,25 @@ impl BrokerBridge {
         (*generation, add, remove)
     }
 
-    /// Ask a manager to take these references: one answer each, so the
-    /// members of a batch that fit start and the rest are told why (C02).
+    /// Ask a manager to take these references in broker session `session`:
+    /// one answer each, so the members of a batch that fit start and the
+    /// rest are told why (C02).
     async fn take(
         &self,
         manager: &WebSocketManager,
+        session: Option<u64>,
         subs: Vec<FeedSubscription>,
     ) -> Vec<SourceOutcome> {
         if subs.is_empty() {
             return Vec::new();
         }
-        manager.admit(subs).await
+        manager.admit_for(session, subs).await
     }
 
-    /// Take `keys` on the managers: the quote on the main feed first, then
-    /// the deep book of a deep key (its quote goes again when the book is
-    /// refused).
-    async fn admit(&self, generation: u64, keys: Vec<DesiredKey>) {
+    /// Take `keys` on the managers in broker session `session`: the quote
+    /// on the main feed first, then the deep book of a deep key (its quote
+    /// goes again when the book is refused).
+    async fn admit(&self, generation: u64, session: Option<u64>, keys: Vec<DesiredKey>) {
         let mut answers: Vec<(DesiredKey, SourceOutcome, Option<Applied>)> = Vec::new();
         let mut routed = Vec::new();
         for k in keys {
@@ -408,7 +411,7 @@ impl BrokerBridge {
             }
         }
         let main = routed.iter().map(|(_, a)| a.main_sub()).collect();
-        let mut outcomes = self.take(&self.manager, main).await;
+        let mut outcomes = self.take(&self.manager, session, main).await;
         let deep: Vec<(usize, FeedSubscription)> = routed
             .iter()
             .enumerate()
@@ -418,7 +421,7 @@ impl BrokerBridge {
             })
             .collect();
         let books = deep.iter().map(|(_, s)| s.clone()).collect();
-        let deep_outcomes = self.take(&self.depth_manager, books).await;
+        let deep_outcomes = self.take(&self.depth_manager, session, books).await;
         let mut quotes_back = Vec::new();
         for ((i, _), outcome) in deep.iter().zip(deep_outcomes) {
             if outcome.is_err() {
@@ -427,30 +430,41 @@ impl BrokerBridge {
             }
         }
         if !quotes_back.is_empty() {
-            let _ = self.manager.unsubscribe(quotes_back).await;
+            let _ = self.manager.unsubscribe_for(session, quotes_back).await;
         }
         for ((k, a), outcome) in routed.into_iter().zip(outcomes) {
             let taken = outcome.is_ok().then_some(a);
             answers.push((k, outcome, taken));
         }
-        self.settle_admissions(generation, answers);
+        self.settle_admissions(generation, session, answers);
     }
 
     /// Record what the managers took and answer whoever waited. A refusal
     /// a client waits on lets go of the key (its owners let go too); one
     /// nobody waits on keeps it wanted and listed as refused.
+    ///
+    /// A take for a broker session that has ended by now is not recorded:
+    /// the managers forgot it with that session, or never counted it
+    /// (`WebSocketManager::end_session`), whichever came first. Recorded,
+    /// it was either taken again by `resync` beside the one counted after
+    /// the forget, which nothing let go of, or held for a client with
+    /// nothing streaming it. It is taken afresh once a new session has
+    /// begun; asked again before, it would be answered the same way.
     fn settle_admissions(
         &self,
         generation: u64,
+        session: Option<u64>,
         answers: Vec<(DesiredKey, SourceOutcome, Option<Applied>)>,
     ) {
+        let ended = self.manager.session_ended(session);
         let mut st = self.state.lock();
-        let current = st.generation == generation;
+        let current = st.generation == generation && !ended;
+        let retake = !ended || self.session() != session;
         let mut again = false;
         for (k, outcome, taken) in answers {
             st.ops.taking.remove(&k);
             // A new broker session came meanwhile: it takes the key afresh.
-            again |= !current && st.desired.contains(&k);
+            again |= !current && retake && st.desired.contains(&k);
             let waiters = st.ops.admitting.remove(&k).unwrap_or_default();
             match (&outcome, taken) {
                 (Ok(()), Some(a)) if current => {
@@ -491,7 +505,12 @@ impl BrokerBridge {
     /// Release keys and wait for the broker: a deep book first, then the
     /// main reference (the quote of a deep key only once its book went;
     /// a book that went before a refused quote is taken again).
-    async fn release_waited(&self, generation: u64, remove: Vec<(DesiredKey, Applied)>) {
+    async fn release_waited(
+        &self,
+        generation: u64,
+        session: Option<u64>,
+        remove: Vec<(DesiredKey, Applied)>,
+    ) {
         let books: Vec<FeedSubscription> = remove
             .iter()
             .filter_map(|(_, a)| match a {
@@ -499,7 +518,11 @@ impl BrokerBridge {
                 Applied::Main(_) => None,
             })
             .collect();
-        let mut book_outcomes = self.depth_manager.release(books).await.into_iter();
+        let mut book_outcomes = self
+            .depth_manager
+            .release_for(session, books)
+            .await
+            .into_iter();
         let mut outcomes: Vec<SourceOutcome> = remove
             .iter()
             .map(|(_, a)| match a {
@@ -515,7 +538,7 @@ impl BrokerBridge {
             .collect();
         let main_outcomes = self
             .manager
-            .release(main.iter().map(|(_, s)| s.clone()).collect())
+            .release_for(session, main.iter().map(|(_, s)| s.clone()).collect())
             .await;
         let mut books_back = Vec::new();
         for ((i, _), outcome) in main.iter().zip(main_outcomes) {
@@ -527,7 +550,7 @@ impl BrokerBridge {
             }
         }
         if !books_back.is_empty() {
-            let _ = self.depth_manager.subscribe(books_back).await;
+            let _ = self.depth_manager.subscribe_for(session, books_back).await;
         }
         let released = remove
             .into_iter()

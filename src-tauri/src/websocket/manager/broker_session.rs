@@ -4,8 +4,8 @@
 //!
 //! The feed forgets every reference when a broker session ends. A holder
 //! that keeps its own record of what it holds (strategies and scalping
-//! stops through `FeedPrices`, the sandbox's feed worker, Flow) ties each
-//! reference to the session it took it in, the bus's
+//! stops through `FeedPrices`, the sandbox's feed worker, Flow, the 8765
+//! bridge) ties each reference to the session it took it in, the bus's
 //! session generation, gives back only one of the session running now, and
 //! takes again in a new session what it held in an ended one. It names
 //! that session with each take and release here, and whether the session

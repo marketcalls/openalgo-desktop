@@ -48,9 +48,24 @@ impl WebSocketManager {
     /// the web drops an owner locally while others remain. What the socket
     /// did not take, or the broker refused, stays held and answers why.
     pub async fn release(&self, subs: Vec<FeedSubscription>) -> Vec<ReleaseOutcome> {
+        self.release_for(None, subs).await
+    }
+
+    /// `release` for a holder that names its broker session (`None`: it
+    /// names none; `broker_session`): for an ended one nothing goes back,
+    /// and each item is answered as let go, which the feed did with that
+    /// session.
+    pub(crate) async fn release_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Vec<ReleaseOutcome> {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let (conns, deltas, seq): (Vec<Option<usize>>, Vec<Routed>, u64) = {
             let mut reg = self.registry.lock();
+            if reg.ended(session) {
+                return vec![Ok(()); subs.len()];
+            }
             let conns = subs.iter().map(|s| reg.conn_of(s)).collect();
             let deltas = subs.iter().filter_map(|s| reg.remove(s)).collect();
             (conns, deltas, reg.changes)

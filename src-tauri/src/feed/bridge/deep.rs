@@ -18,7 +18,7 @@
 //! (`dialect::subscribe_depth`); the frames carry the levels streamed.
 
 use super::apply::Applied;
-use super::{BrokerBridge, DesiredKey};
+use super::{BrokerBridge, DesiredKey, State};
 use crate::brokers::common::streaming::{FeedEvent, FeedSubscription};
 use crate::feed::source::{InstrumentKey, DEFAULT_DEPTH};
 use std::collections::{HashMap, HashSet};
@@ -116,13 +116,17 @@ impl BrokerBridge {
 
     /// Move the deep books silent too long to the main feed's levels: the
     /// main feed takes the instrument at Depth, then the deep book and its
-    /// quote go. One the main feed cannot take is watched again.
+    /// quote go. One the main feed cannot take is watched again. A move
+    /// that a new broker session overtakes records nothing: the managers
+    /// forgot both books with the session, and the key is taken afresh.
     pub(super) async fn fall_back_silent(&self) {
         let mut any = false;
-        let moving: Vec<(DesiredKey, FeedSubscription, FeedSubscription)> = {
+        let session = self.session();
+        let (generation, moving) = {
             let mut st = self.state.lock();
+            let generation = st.generation;
             let silent = st.deep_books.take_silent(Instant::now());
-            silent
+            let moving: Vec<(DesiredKey, FeedSubscription, FeedSubscription)> = silent
                 .into_iter()
                 .filter_map(|k| match st.applied.remove(&k) {
                     Some(Applied::Deep { depth, quote }) => {
@@ -135,18 +139,19 @@ impl BrokerBridge {
                     }
                     None => None,
                 })
-                .collect()
+                .collect();
+            (generation, moving)
         };
         for (k, depth, quote) in moving {
             any = true;
             let main = on_main_levels(depth.clone());
-            let taken = self.manager.admit(vec![main.clone()]).await;
+            let taken = self.manager.admit_for(session, vec![main.clone()]).await;
             if !taken.first().is_some_and(|r| r.is_ok()) {
                 // The main feed has no room: the deep book stays, watched.
-                let mut st = self.state.lock();
-                st.ops.stop_moving(&k);
-                st.applied.insert(k.clone(), Applied::Deep { depth, quote });
-                st.deep_books.watch(&k);
+                self.finish_move(generation, session, &k, |st| {
+                    st.applied.insert(k.clone(), Applied::Deep { depth, quote });
+                    st.deep_books.watch(&k);
+                });
                 continue;
             }
             tracing::warn!(
@@ -156,16 +161,37 @@ impl BrokerBridge {
                 k.0.exchange,
                 self.state.lock().deep_books.timeout.unwrap_or_default()
             );
-            let _ = self.depth_manager.unsubscribe(vec![depth]).await;
-            let _ = self.manager.unsubscribe(vec![quote]).await;
-            let mut st = self.state.lock();
-            st.ops.stop_moving(&k);
-            st.applied.insert(k.clone(), Applied::Main(main));
-            st.deep_books.fell_back.insert(k);
+            let _ = self
+                .depth_manager
+                .unsubscribe_for(session, vec![depth])
+                .await;
+            let _ = self.manager.unsubscribe_for(session, vec![quote]).await;
+            self.finish_move(generation, session, &k, |st| {
+                st.applied.insert(k.clone(), Applied::Main(main));
+                st.deep_books.fell_back.insert(k.clone());
+            });
         }
         if any {
             // A release asked for while it moved waits for the next pass.
             self.changed.notify_one();
+        }
+    }
+
+    /// End `key`'s move, begun in bridge generation `generation` and broker
+    /// session `session`, recording its outcome unless a new broker session
+    /// overtook it (`fall_back_silent`).
+    fn finish_move(
+        &self,
+        generation: u64,
+        session: Option<u64>,
+        key: &DesiredKey,
+        record: impl FnOnce(&mut State),
+    ) {
+        let ended = self.manager.session_ended(session);
+        let mut st = self.state.lock();
+        st.ops.stop_moving(key);
+        if st.generation == generation && !ended {
+            record(&mut st);
         }
     }
 }
