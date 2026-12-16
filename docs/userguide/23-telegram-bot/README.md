@@ -159,9 +159,9 @@ Desktop is a linked device of that account, so:
 - WhatsApp may also log a linked device out on its own. It has not published
   when it does.
 
-Either way OpenAlgo tells you once, on your other alert channels that are
-switched on (Telegram while its bot runs, Slack, Discord), with the link to
-the WhatsApp page. Pair the device again there.
+Either way, pair the device again on the WhatsApp page. OpenAlgo tells you
+on your other alert channels when this happens (see
+[Disconnecting](#disconnecting)).
 
 ### Alerts and commands
 

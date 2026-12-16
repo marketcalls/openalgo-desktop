@@ -18,6 +18,7 @@
 
 use super::formatting::AlertMessage;
 use super::{webhook, ChannelName};
+use crate::config::ServerConfig;
 use crate::events::Event;
 use crate::messaging::alerts;
 use crate::state::AppState;
@@ -50,13 +51,15 @@ pub fn message(link: &str, time: &str) -> AlertMessage {
 }
 
 /// The full address of the /whatsapp page (web `build_external_url`): the
-/// Host Server URL when one is set, else this computer's own address.
+/// Host Server URL while the tunnel is allowed, else this computer's own
+/// address on the port the app listens on.
 fn page_url(ctx: &AppState) -> String {
-    let base = match &ctx.server_config().host_server {
-        Some(h) => h.trim_end_matches('/').to_string(),
-        None => format!("http://127.0.0.1:{}", ctx.listening_port()),
-    };
-    format!("{}{}", base, PAGE)
+    page_url_for(ctx.server_config(), ctx.listening_port())
+}
+
+fn page_url_for(mut cfg: ServerConfig, listening_port: u16) -> String {
+    cfg.http_port = listening_port;
+    format!("{}{}", cfg.public_base_url(), PAGE)
 }
 
 /// Tell every other alert channel that is on: publish the logout.
@@ -99,6 +102,27 @@ mod tests {
             message("", "09:15:00").lines[1],
             "Pair it again on the WhatsApp page in OpenAlgo."
         );
+    }
+
+    /// A saved Host Server URL is linked only while the tunnel is allowed;
+    /// otherwise the link is this computer's, on the port it listens on.
+    #[test]
+    fn the_link_is_the_host_server_only_while_the_tunnel_is_allowed() {
+        let cfg = ServerConfig {
+            http_port: 6100,
+            host_server: Some("https://algo.example.com/".into()),
+            ngrok_allow: false,
+            ..ServerConfig::default()
+        };
+        assert_eq!(
+            page_url_for(cfg.clone(), 5050),
+            "http://127.0.0.1:5050/whatsapp"
+        );
+        let cfg = ServerConfig {
+            ngrok_allow: true,
+            ..cfg
+        };
+        assert_eq!(page_url_for(cfg, 5050), "https://algo.example.com/whatsapp");
     }
 
     /// Web test/test_whatsapp_logout_notice.py::test_telegram_sends_it_to_the_trader_while_the_bot_runs
