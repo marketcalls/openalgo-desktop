@@ -124,6 +124,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | `{'strategy': ['Missing data for required field.']}` | `strategy` is missing |
 | 400 | The broker's own reason | The broker refused, or its position book could not be read |
 | 403 | `Close position operation is not allowed in Semi-Auto mode. Please switch to Auto mode to close positions.` | The API key's order mode is Semi-Auto (live mode only) |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 | 500 | `N position(s) could not be squared off and are still open: SYMBOL (EXCHANGE): reason; ...` | One or more exits were refused or have no definite answer |
 | 500 | `Failed to close positions due to internal error` | No usable answer from the broker |
 
@@ -146,7 +147,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 - In the desktop, analyzer mode counts a position as closed only once its close fills, and a repeated request returns the waiting close instead of placing another. The web counted every placed close as closed and placed a new one each time.
 - In the desktop, when the broker's position book cannot be read, the answer is an error. For several brokers the web answers success with nothing closed.
-- In the desktop, if the order mode (Auto or Semi-Auto) cannot be read, a live close is refused with 500 and nothing is sent; the web treats an unreadable mode as Auto.
+- If the order mode (Auto or Semi-Auto) cannot be read, a live close is refused with 503 and nothing is sent, as on the web (openalgo#2702).
 
 ---
 

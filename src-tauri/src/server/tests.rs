@@ -290,6 +290,8 @@ mod device_api_gate;
 mod nested_raw_value;
 // Device sign-in on the live market data feed (8765).
 mod device_feed;
+// The API Key page's POSTs act on the signed-in account only (web #2699).
+mod apikey_page;
 
 // ------------------------------------------------------------------ fixtures
 
@@ -1027,7 +1029,7 @@ async fn csrf_is_enforced_by_header_or_form_field() {
     let h = H::new();
     h.setup();
     let (cookie, csrf) = h.session(true);
-    let body = json!({"user_id": USER, "mode": "semi_auto"});
+    let body = json!({"mode": "semi_auto"});
     // Missing token.
     let (s, _) = h
         .json(with_session(
@@ -1056,40 +1058,63 @@ async fn csrf_is_enforced_by_header_or_form_field() {
         .await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     assert_eq!(v["mode"], "semi_auto");
-    // Form field, urlencoded and multipart.
-    let (s, _) = h
+    // Form field, urlencoded and multipart: the token is accepted and the
+    // request reaches the route, which takes only a JSON object since web
+    // #2699 (its own refusal, not the CSRF one); a wrong field token is
+    // the CSRF refusal.
+    let csrf_refused = json!({"status": "error",
+        "message": "Your session has expired. Refresh the page and try again."});
+    let not_json =
+        json!({"error": "The request could not be read. Reload the page and try again."});
+    let (s, v) = h
         .json(with_session(
+            form("/apikey/mode", &[("mode", "auto"), ("csrf_token", &csrf)]),
+            &cookie,
+            None,
+        ))
+        .await;
+    assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &not_json));
+    let (s, v) = h
+        .json(with_session(
+            multipart("/apikey/mode", &[("mode", "auto"), ("csrf_token", &csrf)]),
+            &cookie,
+            None,
+        ))
+        .await;
+    assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &not_json));
+    let (s, v) = h
+        .json(with_session(
+            multipart("/apikey/mode", &[("mode", "auto"), ("csrf_token", "bad")]),
+            &cookie,
+            None,
+        ))
+        .await;
+    assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &csrf_refused));
+    // A route that still reads forms: a field token lets the change
+    // complete, urlencoded and multipart alike.
+    for (request, domain) in [
+        (
             form(
-                "/apikey/mode",
-                &[("user_id", USER), ("mode", "auto"), ("csrf_token", &csrf)],
+                "/api/tunnel",
+                &[("domain", "a.ngrok.app"), ("csrf_token", &csrf)],
             ),
-            &cookie,
-            None,
-        ))
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _) = h
-        .json(with_session(
+            "a.ngrok.app",
+        ),
+        (
             multipart(
-                "/apikey/mode",
-                &[("user_id", USER), ("mode", "auto"), ("csrf_token", &csrf)],
+                "/api/tunnel",
+                &[("domain", "b.ngrok.app"), ("csrf_token", &csrf)],
             ),
-            &cookie,
-            None,
-        ))
-        .await;
-    assert_eq!(s, StatusCode::OK);
-    let (s, _) = h
-        .json(with_session(
-            multipart(
-                "/apikey/mode",
-                &[("user_id", USER), ("mode", "auto"), ("csrf_token", "bad")],
-            ),
-            &cookie,
-            None,
-        ))
-        .await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
+            "b.ngrok.app",
+        ),
+    ] {
+        let (s, v) = h.json(with_session(request, &cookie, None)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        let (_, v) = h
+            .json(with_session(get("/api/tunnel"), &cookie, None))
+            .await;
+        assert_eq!(v["data"]["domain"], domain, "{}", v);
+    }
 }
 
 #[tokio::test]
@@ -1523,7 +1548,7 @@ async fn apikey_page_and_regeneration() {
     assert_eq!(v["order_mode"], "auto");
     let (s, v) = h
         .json(with_session(
-            post_json("/apikey", json!({"user_id": USER})),
+            post_json("/apikey", json!({})),
             &cookie,
             Some(&csrf),
         ))

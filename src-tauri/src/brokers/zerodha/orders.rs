@@ -3,7 +3,7 @@
 use super::mapping::{self, KiteHolding, KiteOrder, KiteTrade};
 use super::{Body, Category, ZerodhaBroker};
 use crate::brokers::common::book_read::{self, Book};
-use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::mapping::{Exchange, PriceType, Product};
 use crate::brokers::common::master_contract::format_strike;
 use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
@@ -23,6 +23,18 @@ struct OrderId {
 /// Number as the web sends it in a form (`"0"`, `"1500.5"`).
 pub(crate) fn num(v: f64) -> String {
     format_strike(v)
+}
+
+/// Kite refuses a MARKET or SL-M order sent through the API without
+/// `market_protection`, on a new order and on a modify alike; `-1` asks Kite
+/// for its own automatic protection (web `AUTO_MARKET_PROTECTION`,
+/// openalgo#2706).
+const AUTO_MARKET_PROTECTION: &str = "-1";
+
+/// Whether Kite wants `market_protection` on an order of this price type
+/// (web `MARKET_PROTECTED_ORDER_TYPES`).
+fn market_protected(pricetype: PriceType) -> bool {
+    matches!(pricetype, PriceType::Market | PriceType::SlM)
 }
 
 fn mcx_lot(inst: &crate::brokers::common::SymToken) -> Option<i64> {
@@ -50,12 +62,14 @@ pub fn place_order_form(o: &ResolvedOrder, tag: &str) -> Result<Vec<(&'static st
         ("trigger_price", num(o.trigger_price)),
         ("disclosed_quantity", dq.to_string()),
         ("validity", "DAY".to_string()),
-        ("market_protection", "-1".to_string()),
+        ("market_protection", AUTO_MARKET_PROTECTION.to_string()),
         ("tag", tag.to_string()),
     ])
 }
 
-/// The form `modify_order` puts (web `transform_modify_order_data`).
+/// The form `modify_order` puts (web `transform_modify_order_data`). A
+/// modify to MARKET or SL-M carries `market_protection`, as a new order
+/// does; LIMIT and SL carry no such key at all, not a zero (openalgo#2706).
 pub fn modify_order_form(m: &ResolvedModify) -> Result<Vec<(&'static str, String)>> {
     let br = m.brsymbol().to_string();
     let ex = m.exchange.as_str();
@@ -78,6 +92,9 @@ pub fn modify_order_form(m: &ResolvedModify) -> Result<Vec<(&'static str, String
     ];
     if m.trigger_price != 0.0 {
         form.push(("trigger_price", num(m.trigger_price)));
+    }
+    if market_protected(m.pricetype) {
+        form.push(("market_protection", AUTO_MARKET_PROTECTION.to_string()));
     }
     Ok(form)
 }

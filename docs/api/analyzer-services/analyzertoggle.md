@@ -115,7 +115,8 @@ Validation errors on this endpoint carry `message` as a string that spells out a
 | 400 | `{'mode': ['Missing data for required field.']}` | No `mode` |
 | 400 | `{'mode': ['Not a valid boolean.']}` | A `mode` that is not a true/false value |
 | 403 | `Invalid openalgo apikey` | The key is wrong, or no broker is logged in |
-| 403 | `Operation analyzer/toggle is not allowed in Semi-Auto mode. This operation can only be performed by the client via the UI. This restriction ensures SEBI Research Analyst compliance where mode switching is a client-only decision.` | Orders wait for approval in the Action Center (Semi-Auto): switch the mode in the app instead |
+| 403 | `Analyzer mode cannot be switched through the API while Semi-Auto mode is on. Switch it yourself from the top bar in OpenAlgo.` | Orders wait for approval in the Action Center (Semi-Auto): switch the mode in the app instead |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so analyzer mode was not changed. Try again in a moment.` | The order mode could not be read; nothing was switched |
 | 500 | `An unexpected error occurred` | The setting could not be saved |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
@@ -132,7 +133,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, a switch sent while another is still being applied waits for it. On a multi-threaded server the web answers 409 `Another mode change is still in progress. Try again in a moment.` instead.
-- In Semi-Auto the switch is refused with 403, as the web's code intends: switching between live and sandbox is the account holder's own decision, made in the app. The web's check looks the order mode up by the API key instead of the account, so in practice the web does not refuse it; the desktop does. If the order mode cannot be read, nothing is switched and the answer is 500.
+- In Semi-Auto the switch is refused with 403: switching between live and sandbox is the account holder's own decision, made in the app. If the order mode cannot be read, nothing is switched and the answer is 503. Both are the web's behaviour (openalgo#2702). The web also writes each refusal to the analyzer log; the desktop does not.
 
 ---
 

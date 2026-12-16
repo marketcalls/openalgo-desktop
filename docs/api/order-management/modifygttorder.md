@@ -180,6 +180,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | The broker's own reason | The broker refused the change |
 | 400 | `Could not fetch the last price from Zerodha to place the GTT. Try again.` | The broker needs the last price and it could not be read |
 | 403 | `Modify GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.` | The API key's order mode is Semi-Auto (live mode only) |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 | 404 | `This GTT is no longer active at Pocketful: it may have fired, expired or been cancelled. Check the GTT list.` | Pocketful: the GTT book does not show the rule as active, so nothing was changed |
 | 404 | `GTT GTT-123 was not found in today's IndMoney order book.` | IndMoney: today's order book does not list the GTT, so nothing was changed |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo |

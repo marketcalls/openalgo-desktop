@@ -17,6 +17,7 @@ let posts: string[] = []
 let list: BrokerList
 
 let listReads = 0
+let dashboardReads = 0
 /** The sign-in failure ids the page asked OpenAlgo about. */
 let failureReads: string[] = []
 
@@ -28,6 +29,8 @@ function serve(
     capabilities?: () => Promise<Response>
     /** Reasons OpenAlgo keeps for refused sign-ins, by id; each read once. */
     failures?: Record<string, { broker: string; message: string }>
+    /** The dashboard's funds read, which Open Dashboard checks first. */
+    dashboard?: { status: number; body: unknown }
   } = {}
 ) {
   const failures = { ...opts.failures }
@@ -48,6 +51,11 @@ function serve(
         })
       }
       if (url === '/auth/csrf-token') return json({ csrf_token: 'tok' })
+      if (url === '/auth/dashboard-data') {
+        dashboardReads += 1
+        const d = opts.dashboard ?? { status: 200, body: { status: 'success', data: { a: 1 } } }
+        return json(d.body, d.status)
+      }
       const failurePath = '/api/broker/sign-in-failure/'
       if (url.startsWith(failurePath)) {
         const id = decodeURIComponent(url.slice(failurePath.length))
@@ -84,6 +92,7 @@ beforeEach(() => {
   assigned = []
   posts = []
   listReads = 0
+  dashboardReads = 0
   failureReads = []
   useBrokerStore.getState().clearCapabilities()
   useAuthStore.setState({
@@ -420,5 +429,75 @@ describe('A switch the server refuses', () => {
     expect(screen.queryByText('End your Zerodha session?')).toBeNull()
     expect(posts).toEqual([])
     expect(assigned).toEqual([])
+  })
+})
+
+// Web openalgo#2682 (issue #2564): the broker ended the session OpenAlgo still
+// holds, so the list still marks it active. The card must not leave Open
+// Dashboard as the only way forward.
+describe('A broker session the broker ended', () => {
+  beforeEach(() => {
+    list = brokerList([
+      { ...saved(brokerEntry('zerodha', 'Zerodha', 'redirect'), {}), active: true },
+      saved(brokerEntry('fyers', 'Fyers', 'redirect'), {}),
+    ])
+  })
+
+  it('offers Login with Zerodha once Open Dashboard is refused, while the list still says active', async () => {
+    serve({
+      dashboard: {
+        status: 500,
+        body: { status: 'error', message: 'Incorrect `api_key` or `access_token`.' },
+      },
+    })
+    renderPage()
+    fireEvent.click((await card('zerodha')).getByRole('button', { name: 'Open Dashboard' }))
+    const login = await (await card('zerodha')).findByRole('button', {
+      name: 'Login with Zerodha',
+    })
+    expect(
+      (await card('zerodha')).getByText(
+        'Your broker did not confirm this session. Log in to the broker again, or try again in a moment.'
+      )
+    ).toBeInTheDocument()
+    expect((await card('zerodha')).getByText('Active')).toBeInTheDocument()
+    expect((await card('zerodha')).queryByRole('button', { name: 'Open Dashboard' })).toBeNull()
+
+    // A new sign-in to the same broker: no switch to confirm, nothing ended
+    // until it completes.
+    fireEvent.click(login)
+    await waitFor(() => expect(assigned).toEqual(['/zerodha/initiate-oauth']))
+    expect(screen.queryByText(/End your Zerodha session/)).toBeNull()
+    expect(posts).toEqual([])
+  })
+
+  it('says the session has ended when OpenAlgo no longer holds it', async () => {
+    serve({
+      dashboard: {
+        status: 401,
+        body: { status: 'error', code: 'BROKER_SESSION_EXPIRED', message: 'Broker not connected' },
+      },
+    })
+    renderPage()
+    fireEvent.click((await card('zerodha')).getByRole('button', { name: 'Open Dashboard' }))
+    expect(
+      await (await card('zerodha')).findByText(
+        'That broker session has ended. Log in to the broker again.'
+      )
+    ).toBeInTheDocument()
+    expect(
+      (await card('zerodha')).getByRole('button', { name: 'Login with Zerodha' })
+    ).toBeInTheDocument()
+  })
+
+  it('opens the dashboard when the broker still answers for the session', async () => {
+    const push = vi.spyOn(window.history, 'pushState')
+    serve()
+    renderPage()
+    fireEvent.click((await card('zerodha')).getByRole('button', { name: 'Open Dashboard' }))
+    await waitFor(() => expect(push).toHaveBeenCalledWith(expect.anything(), '', '/dashboard'))
+    expect(dashboardReads).toBe(1)
+    expect((await card('zerodha')).queryByRole('button', { name: /login with/i })).toBeNull()
+    push.mockRestore()
   })
 })

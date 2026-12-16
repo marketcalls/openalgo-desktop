@@ -105,10 +105,9 @@ trust.
   it waits in the Action Center for your approval, and the SDK gets
   `{"status": "success", "message": "Order queued for approval in Action Center", "mode": "semi_auto", "pending_order_id": ...}`.
   Modify, cancel, close and every read run immediately.
-- In the desktop, if the Semi-Auto setting cannot be read, the order is refused
-  (HTTP 500, "OpenAlgo could not read whether your orders wait for approval in
-  the Action Center (Semi-Auto), so nothing was sent...") rather than sent. The
-  web sends it.
+- If the Semi-Auto setting cannot be read, the order is refused (HTTP 503,
+  "OpenAlgo could not read whether this account needs your approval for orders,
+  so nothing was sent. Try again in a moment.") rather than sent, as on the web.
 
 ### Rate limits
 

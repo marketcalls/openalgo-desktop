@@ -1146,7 +1146,7 @@ async fn sec06_key_bearing_answers_are_never_cached() {
     }
     let (s, headers, body) = h
         .send(with_session(
-            post_json("/apikey", json!({"user_id": USER})),
+            post_json("/apikey", json!({})),
             &cookie,
             Some(&csrf),
         ))

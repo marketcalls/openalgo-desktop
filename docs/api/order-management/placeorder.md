@@ -161,7 +161,7 @@ Validation errors on this endpoint carry `message` as a string that spells out a
 | 502 | `The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again.` | The order was sent and the broker's answer was lost (a dropped connection or a timeout after sending). Look for it in the order book before sending it again; see [Order outcomes](../README.md#order-outcomes-and-retries) |
 | 500 | `Failed to place order due to internal error` | The order was sent and the broker's answer could not be read |
 | 500 | `OpenAlgo could not read whether analyzer mode is on, so nothing was sent. Restart OpenAlgo, then try again.` | The analyzer setting could not be read; nothing was sent |
-| 500 | `OpenAlgo could not read whether your orders wait for approval in the Action Center (Semi-Auto), so nothing was sent. Try again in a moment; if it keeps happening, restart OpenAlgo.` | The API key's order mode could not be read; nothing was sent |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 
 In analyzer mode the sandbox adds its own refusals, with `"mode": "analyze"`:
 
@@ -194,7 +194,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 - In the desktop, a quantity above 2147483647 is refused before anything is sent; the web passed it on.
 - In the desktop, a fractional CRYPTO quantity in analyzer mode is refused; the web's sandbox truncates it to a whole number.
 - An order the broker pacer cannot send within 10 seconds is answered 429, as on the web; the desktop always bounds the wait, the web only on a multi-threaded server.
-- In the desktop, if the order mode (Auto or Semi-Auto) cannot be read, the order is refused with 500 and nothing is sent; the web treats an unreadable mode as Auto and places it.
+- If the order mode (Auto or Semi-Auto) cannot be read, the order is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 
 ---
 

@@ -276,7 +276,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, a leg sent with no definite answer from the broker is never sent again: OpenAlgo looks for it in the broker's order book. See [Order placement outcomes](../../port/order-outcomes.md).
-- In the desktop, if OpenAlgo cannot read whether the order mode is Semi-Auto, the request is refused (500) instead of being placed; the web places it.
+- If OpenAlgo cannot read whether the order mode is Semi-Auto, the request is refused with 503 and nothing is sent or queued, as on the web (openalgo#2702).
 
 ---
 

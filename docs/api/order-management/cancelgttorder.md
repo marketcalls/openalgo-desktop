@@ -91,6 +91,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | `Send the request as a JSON object.` | The body is a JSON array, string or number. Answered before validation, in live and analyzer mode alike, and without `"mode": "analyze"`. An empty array, an empty string, `0`, `false` or `null` is read as an empty object, so it gets the missing-field errors above |
 | 400 | The broker's own reason | The broker refused, usually because the GTT is no longer active |
 | 403 | `Cancel GTT order is not allowed in Semi-Auto mode. Switch to Auto mode.` | The API key's order mode is Semi-Auto (live mode only) |
+| 503 | `OpenAlgo could not read whether this account needs your approval for orders, so nothing was sent. Try again in a moment.` | The account's order mode (Auto or Semi-Auto) could not be read; nothing was sent or queued |
 | 404 | The broker's reason | The broker reports the GTT as not found |
 | 501 | `GTT orders are not supported for broker 'shoonya' yet` | Your broker has no GTT in OpenAlgo |
 | 502 | `Pocketful did not answer, so the GTT may or may not have been cancelled. Check the GTT list before trying again.` | The cancel was sent and no clear answer came back (Pocketful) |

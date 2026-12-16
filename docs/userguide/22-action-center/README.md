@@ -57,15 +57,15 @@ Read-only calls (order book, positions, funds and so on) are never affected.
 
 ### If OpenAlgo cannot read the order mode
 
-If the order mode cannot be read, OpenAlgo refuses the API client's order
-instead of sending it, answering: "OpenAlgo could not read whether your orders
-wait for approval in the Action Center (Semi-Auto), so nothing was sent. Try
-again in a moment; if it keeps happening, restart OpenAlgo." The same applies
-to the calls Semi-Auto refuses. The app's close, cancel and modify buttons,
-scalping, and protective exits are not held up by it.
-
-In the desktop, an unreadable order mode refuses the order. OpenAlgo web
-sends it at once instead.
+When OpenAlgo cannot read whether the account is in Auto or Semi-Auto mode
+(the database failed, or the stored mode is missing or neither), it never
+treats it as Auto: the API client's request is refused with "OpenAlgo could
+not read whether this account needs your approval for orders, so nothing was
+sent. Try again in a moment." Nothing is sent to the broker and nothing is
+queued here. The same applies to the calls Semi-Auto refuses and to switching
+analyzer mode from the API. The app's close, cancel and modify buttons,
+scalping, and protective exits are not held up by it. OpenAlgo web does the
+same.
 
 ## The Action Center page
 
