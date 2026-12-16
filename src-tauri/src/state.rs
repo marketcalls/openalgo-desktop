@@ -27,6 +27,10 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
+
+/// Longest `AppState::shutdown` waits for blocking-pool work to end.
+const BLOCKING_DRAIN: Duration = Duration::from_secs(10);
 
 pub type AppContext = AppState;
 
@@ -112,6 +116,10 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub shutdown: CancellationToken,
     tasks: Mutex<JoinSet<()>>,
+    /// Work on the blocking pool (`blocking`), each piece holding the app
+    /// until it ends. Aborting the task that awaits one does not end it, so
+    /// `shutdown` waits for them.
+    blocking_work: TaskTracker,
     /// The symbol master, shared with every broker adapter in `brokers`.
     pub symbols: SymbolResolver,
     /// Freeze limits: the trader's entries over NSE's built-in table.
@@ -457,6 +465,7 @@ impl AppState {
             http,
             shutdown: CancellationToken::new(),
             tasks: Mutex::new(JoinSet::new()),
+            blocking_work: TaskTracker::new(),
             data_dir: data_dir.to_path_buf(),
             monitor: crate::services::monitor::Monitor::new(),
             latency_reports: crate::services::report_flight::KeyedFlight::new(
@@ -576,7 +585,8 @@ impl AppState {
         F: FnOnce(&AppState) -> Result<T> + Send + 'static,
     {
         let ctx = self.clone();
-        tokio::task::spawn_blocking(move || f(&ctx))
+        self.blocking_work
+            .spawn_blocking(move || f(&ctx))
             .await
             .map_err(|e| crate::error::AppError::Internal(format!("Blocking task failed: {}", e)))?
     }
@@ -616,8 +626,30 @@ impl AppState {
         let mut tasks = std::mem::take(&mut *self.tasks.lock());
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
+        self.drain_blocking_work().await;
         // Quitting wipes the keys like a logout (KEY-01).
         self.security.lock();
+    }
+
+    /// Wait, bounded, for the blocking-pool work of tasks aborted above:
+    /// each still holds the app and may hold a database connection, and
+    /// nothing of the app is to run past its shutdown. Under a loaded test
+    /// run the app was still held after shutdown had returned (work a
+    /// start's tasks queue, such as the Agent's first sweep and Flow's
+    /// restore, can still be waiting for a thread of the pool then).
+    async fn drain_blocking_work(&self) {
+        self.blocking_work.close();
+        if tokio::time::timeout(BLOCKING_DRAIN, self.blocking_work.wait())
+            .await
+            .is_err()
+        {
+            tracing::warn!(
+                "{} database task(s) still running after {:?} at shutdown",
+                self.blocking_work.len(),
+                BLOCKING_DRAIN
+            );
+        }
+        self.blocking_work.reopen();
     }
 
     pub fn now(&self) -> DateTime<Utc> {
@@ -766,6 +798,9 @@ pub mod testing {
         TestCtx { ctx, clock, dir }
     }
 }
+
+#[cfg(test)]
+mod shutdown_tests;
 
 #[cfg(test)]
 mod recovery_alert_tests {
