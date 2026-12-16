@@ -1,6 +1,6 @@
 {
   "broker": "nubra",
-  "summary": "Quote and LTP on the NIFTY index: the index channel gives the value, high, low and previous close, the day bucket the open; a Depth subscribe on the index is refused with the web's words.",
+  "summary": "Quote and LTP on the NIFTY index, subscribed under its broker symbol NIFTY (web openalgo#2810): the index channel gives the value, high, low and previous close, the day bucket the open; a tick under the short name NIFTY, stamped in nanoseconds, is published in epoch milliseconds; a Depth subscribe on the index is refused with the web's words.",
   "scenarios": [
     "index",
     "first-full-packet",
@@ -12,7 +12,7 @@
       "symbol": "NIFTY",
       "exchange": "NSE_INDEX",
       "token": "26000",
-      "brsymbol": "Nifty 50",
+      "brsymbol": "NIFTY",
       "brexchange": "NSE",
       "instrumenttype": "INDEX"
     }
@@ -27,10 +27,37 @@
       "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_orderbook_data"
     ],
     "notes": [
-      "change 50.5 = 24350.5 - 24300.0 (0.21%), then 60.0 (0.25%)."
+      "change 50.5 = 24350.5 - 24300.0 (0.21%), then 60.0 (0.25%).",
+      "The ticks under 'Nifty 50' route through INDEX_NAME_MAP on both sides; the subscribe names the master's broker symbol NIFTY, as web 93dd8287fb (openalgo#2810) does (the display name is refused by Nubra as an invalid request body).",
+      "index_short_name.hex: 1740729568039000000 ns = 1740729568039 ms; ltp 24370.25."
     ]
   },
   "deviations": [
+    {
+      "key": "frame",
+      "kind": "web-defect",
+      "reason": "Nubra sends an index's ticks under its short name (NIFTY, seen 14-12-2026). The pinned web registers only the display name ('Nifty 50') and the INDEX_NAME_MAP names for an index, so it drops every tick under NIFTY and the index never streams (lost data). Web 93dd8287fb (openalgo#2810) registers the symbol itself too; the desktop routes the tick and publishes it, its nanosecond stamp in milliseconds.",
+      "ref": "nubra_adapter.py subscribe (SUBSCRIPTION_MAP name) and _on_index_data; fixed in 93dd8287fb",
+      "approval": "never-copy-web-defect",
+      "allows": [
+        [
+          "<absent>",
+          {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "mode": 1
+          }
+        ],
+        [
+          "<absent>",
+          {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "mode": 2
+          }
+        ]
+      ]
+    },
     {
       "key": "open",
       "kind": "web-defect",

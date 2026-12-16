@@ -1,0 +1,20 @@
+{
+  "broker": "nubra",
+  "data": {
+    "close": 5210.0,
+    "exchange": "MCX",
+    "high": 5280.0,
+    "low": 5195.0,
+    "ltp": 5234.0,
+    "mode": "quote",
+    "oi": 18450,
+    "prev_close": 5210.0,
+    "symbol": "CRUDEOIL18DEC26FUT",
+    "timestamp": 1797249462000,
+    "volume": 12500
+  },
+  "exchange": "MCX",
+  "mode": 2,
+  "symbol": "CRUDEOIL18DEC26FUT",
+  "type": "market_data"
+}

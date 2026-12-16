@@ -8,6 +8,16 @@ and Quote ride the index channel under the subscription name
 order-book channel under the numeric token. The web refuses Depth on an
 index, so such a subscribe leaves no state.
 
+This naming is the pinned web's (`web_oracle.json`, before openalgo#2798 and
+#2810), which the replay must reproduce. From 93dd8287fb (#2810) the web
+names every symbol by its broker symbol (`get_br_symbol`), registers an
+index's own symbol too, has no `SUBSCRIPTION_MAP`, and stamps ticks
+through the module function `_epoch_ms`. When the corpus is pinned past
+it: drop `SUBSCRIPTION_MAP` from the sources, name every row by
+`row["brsymbol"]` (and an index by its symbol as well), lift `_epoch_ms`,
+and remove the `frame` deviations of `index_quote_ltp_bucket` and
+`mcx_broker_symbol_quote`, which record the ticks the pinned web drops.
+
 Order updates: the order adapter's `normalize` and its field walker. It
 unwraps the frame with protobuf's `Any`, resolves the instrument on the
 master contract and maps the exchange; the glue stands in for all three

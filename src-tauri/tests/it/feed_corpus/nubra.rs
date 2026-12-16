@@ -42,6 +42,7 @@ corpus_cases!(
         book_before_price,
         book_first_after_reconnect,
         equity_quote_and_ltp,
-        derivative_oi_quote
+        derivative_oi_quote,
+        mcx_broker_symbol_quote
     ]
 );

@@ -1,0 +1,51 @@
+{
+  "broker": "nubra",
+  "summary": "An MCX future at Quote whose Nubra symbol (FUT_CRUDEOIL_20261218) is not its OpenAlgo symbol (CRUDEOIL18DEC26FUT): the index channel is subscribed under the broker symbol and its tick, stamped in nanoseconds, is published for the OpenAlgo symbol in epoch milliseconds, with volume_oi as its open interest.",
+  "scenarios": [
+    "derivative-oi",
+    "first-full-packet"
+  ],
+  "instruments": [
+    {
+      "symbol": "CRUDEOIL18DEC26FUT",
+      "exchange": "MCX",
+      "token": "488291",
+      "brsymbol": "FUT_CRUDEOIL_20261218",
+      "brexchange": "MCX",
+      "expiry": "18-DEC-26",
+      "lotsize": 100,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "provenance": {
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "method": "web-script",
+    "sources": [
+      "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_index_data"
+    ],
+    "notes": [
+      "1797249462000000000 ns (14-12-2026, the stamp the web's _epoch_ms docstring quotes) = 1797249462000 ms.",
+      "The subscribe names the master's broker symbol, as web e1f14d521e (openalgo#2798) and 93dd8287fb (openalgo#2810) do."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "frame",
+      "kind": "web-defect",
+      "reason": "Nubra names an F&O or MCX contract on the index channel by its own symbol (FUT_CRUDEOIL_20261218). The pinned web subscribes and routes an instrument under its OpenAlgo symbol, so this tick matches nothing and the contract never streams on that channel (lost data). Web e1f14d521e (openalgo#2798) and 93dd8287fb (openalgo#2810) use the broker symbol; the desktop does, and publishes the tick with its nanosecond stamp in milliseconds.",
+      "ref": "nubra_adapter.py subscribe (sub_name = symbol) and _on_index_data; fixed in e1f14d521e",
+      "approval": "never-copy-web-defect",
+      "allows": [
+        [
+          "<absent>",
+          {
+            "symbol": "CRUDEOIL18DEC26FUT",
+            "exchange": "MCX",
+            "mode": 2
+          }
+        ]
+      ]
+    }
+  ]
+}
