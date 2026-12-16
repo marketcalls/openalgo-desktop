@@ -445,10 +445,19 @@ impl WebSocketManager {
 
     /// Stop the feed and forget every subscription (logout, broker switch).
     pub async fn disconnect(&self) -> Result<()> {
+        self.forget_all(None).await
+    }
+
+    /// `disconnect`, ending broker session `ended` and every earlier one
+    /// in the same registry step as the forget (`end_session`).
+    async fn forget_all(&self, ended: Option<u64>) -> Result<()> {
         self.stop_all().await;
         self.epoch.fetch_add(1, Ordering::SeqCst);
         let gone = {
             let mut reg = self.registry.lock();
+            if let Some(session) = ended {
+                reg.end(session);
+            }
             let gone = reg.effective_all();
             reg.clear();
             gone
@@ -516,7 +525,11 @@ impl WebSocketManager {
 
     /// `subscribe` for a holder that names its broker session (`None`: it
     /// names none); one that has ended takes nothing (`broker_session`).
-    async fn subscribe_for(&self, session: Option<u64>, subs: Vec<FeedSubscription>) -> Result<()> {
+    pub(crate) async fn subscribe_for(
+        &self,
+        session: Option<u64>,
+        subs: Vec<FeedSubscription>,
+    ) -> Result<()> {
         let subs = self
             .presubscribed(subs)
             .await
@@ -580,7 +593,7 @@ impl WebSocketManager {
     /// `admit` for a holder that names its broker session (`None`: it
     /// names none); one that has ended takes nothing, each item answered
     /// as taken and forgotten with it (`broker_session`).
-    async fn admit_for(
+    pub(crate) async fn admit_for(
         &self,
         session: Option<u64>,
         subs: Vec<FeedSubscription>,
@@ -643,7 +656,7 @@ impl WebSocketManager {
 
     /// `unsubscribe` for a holder that names its broker session (`None`:
     /// it names none); nothing goes back for one that has ended.
-    async fn unsubscribe_for(
+    pub(crate) async fn unsubscribe_for(
         &self,
         session: Option<u64>,
         subs: Vec<FeedSubscription>,

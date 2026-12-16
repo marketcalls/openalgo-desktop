@@ -497,8 +497,8 @@ async fn a_book_from_before_the_answer_goes_out_after_two_seconds() {
     assert!(took < SOON, "{:?}", took);
 }
 
-/// Lane 112 (the race behind a CI failure of
-/// `a_new_broker_session_takes_a_runs_prices_again`): a node that reads
+/// The race behind a CI failure of
+/// `a_new_broker_session_takes_a_runs_prices_again`: a node that reads
 /// while a new broker session starts, after the feed forgot the ended
 /// session's references and before the new session begins, takes nothing
 /// the feed keeps. Its next read takes the price again, and once Flow lets
@@ -514,8 +514,8 @@ async fn a_read_while_a_new_broker_session_starts_leaves_nothing_behind() {
     let app = t.ctx.clone();
     read(&feed).await;
     // `BrokerRuntime::activate`: the teardown, then the new session.
-    app.websocket.end_session(app.bus.begin_session());
-    app.websocket.disconnect().await.unwrap();
+    let ended = app.bus.begin_session();
+    app.websocket.end_session(ended).await.unwrap();
     read(&feed).await;
     app.bus.begin_session();
     read(&feed).await;

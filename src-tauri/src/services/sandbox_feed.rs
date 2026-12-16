@@ -369,7 +369,9 @@ async fn renew_lapsed(feed: &WebSocketManager, held: &mut Held, session: u64) {
             }
         }
     }
-    if renewed > 0 {
+    // Taken for a session that has ended meanwhile (a sign-in starting):
+    // the feed counted none, and the next renewal takes them again.
+    if renewed > 0 && !feed.session_ended(Some(session)) {
         tracing::info!(
             "{} instrument(s) the sandbox follows were subscribed again in the new broker session",
             renewed
@@ -557,8 +559,9 @@ mod tests {
         }
         assert_eq!(feed.subscriptions().len(), 1, "the sandbox took SBIN");
 
-        sessions.begin_session();
-        feed.disconnect().await.unwrap();
+        // `BrokerRuntime::activate`: the teardown, then the new session.
+        let ended = sessions.begin_session();
+        feed.end_session(ended).await.unwrap();
         sessions.begin_session();
         feed.subscribe(vec![ltp("SBIN")]).await.unwrap();
         calls.close();
@@ -571,27 +574,32 @@ mod tests {
         );
     }
 
-    /// Lane 112 (the race behind a CI failure of
-    /// `a_new_broker_session_takes_a_runs_prices_again`): what the worker
+    /// The race behind a CI failure of
+    /// `a_new_broker_session_takes_a_runs_prices_again`: what the worker
     /// takes or renews while a new broker session starts, after the feed
     /// forgot the ended session's references and before the new session
     /// begins, is not counted. Once it has taken both symbols again in the
-    /// new session and let go of them, the feed carries nothing.
+    /// new session and let go of them, the feed carries nothing. Only the
+    /// renewal the feed counted says it subscribed again.
     #[tokio::test]
     async fn a_take_while_a_new_broker_session_starts_leaves_nothing_behind() {
+        const RENEWED: &str = "subscribed again in the new broker session";
+        let logs = crate::services::tunnel::fake::capture_logs();
         let feed = WebSocketManager::new();
         let sessions = EventBus::new();
         let mut held = Held::default();
         let first = sessions.session_generation();
         apply(&feed, &mut held, first, WatchCmd::Watch(ltp("SBIN"))).await;
         // `BrokerRuntime::activate`: the teardown, then the new session.
-        feed.end_session(sessions.begin_session());
-        feed.disconnect().await.unwrap();
+        let ended = sessions.begin_session();
+        feed.end_session(ended).await.unwrap();
         let between = sessions.session_generation();
         renew_lapsed(&feed, &mut held, between).await;
+        assert!(!logs.text().contains(RENEWED), "{}", logs.text());
         apply(&feed, &mut held, between, WatchCmd::Watch(ltp("TCS"))).await;
         let now = sessions.begin_session();
         renew_lapsed(&feed, &mut held, now).await;
+        assert!(logs.text().contains(RENEWED), "{}", logs.text());
         assert_eq!(
             feed.subscriptions().len(),
             2,

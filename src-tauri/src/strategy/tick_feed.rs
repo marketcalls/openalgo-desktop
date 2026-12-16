@@ -510,7 +510,9 @@ impl PriceSource for FeedPrices {
         if !extra.is_empty() {
             self.release(session, &extra).await;
         }
-        if renewed > 0 {
+        // Taken for a session that has ended meanwhile (a sign-in starting):
+        // the feed counted none, and the next renewal takes them again.
+        if renewed > 0 && !self.feed.session_ended(Some(session)) {
             tracing::info!(
                 "{} instrument(s) the {:?} reader follows were subscribed again in the new broker session",
                 renewed,

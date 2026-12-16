@@ -85,7 +85,7 @@ pub(super) struct Registry {
     /// that names its session takes or gives back references in; the ones
     /// before it have ended (`WebSocketManager::end_session`). `clear`
     /// keeps it.
-    pub(super) live_from: u64,
+    live_from: u64,
 }
 
 impl Default for Registry {
@@ -103,6 +103,11 @@ impl Registry {
             changes: 0,
             live_from: 0,
         }
+    }
+
+    /// Broker session `session` and every earlier one have ended.
+    pub(super) fn end(&mut self, session: u64) {
+        self.live_from = self.live_from.max(session.saturating_add(1));
     }
 
     /// Whether `session`, a holder's broker session (`None` for a holder

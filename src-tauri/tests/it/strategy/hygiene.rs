@@ -260,7 +260,7 @@ async fn a_new_broker_session_takes_a_runs_prices_again() {
     a.ctx.shutdown().await;
 }
 
-/// The race behind a Windows CI failure of the test above (lane 112): a
+/// The race behind a Windows CI failure of the test above: a
 /// new broker session begins one generation as its teardown starts and
 /// another once the old session is torn down (`BrokerRuntime::activate`).
 /// A renewal that ran between the two, after the feed had forgotten every
