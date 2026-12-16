@@ -1,0 +1,50 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "adapter": "nubra",
+  "inputs_sha256": "b3335b1af6133936333db9c0407fc67f60a07331fb9a7d677db223394db24049",
+  "instruments": [
+    {
+      "symbol": "CRUDEOIL18DEC26FUT",
+      "exchange": "MCX",
+      "token": "488291",
+      "brsymbol": "FUT_CRUDEOIL_20261218",
+      "brexchange": "MCX",
+      "expiry": "18-DEC-26",
+      "lotsize": 100,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "CRUDEOIL18DEC26FUT",
+              "exchange": "MCX",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "nubra"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "nubra"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 3,
+      "published": [],
+      "deliveries": []
+    }
+  ]
+}

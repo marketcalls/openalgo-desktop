@@ -325,12 +325,13 @@ fn funds_and_margin() {
     assert_eq!(f.utilised_debits, 3500.0);
     assert!(mapping::funds(&json!({"message": "x"})).is_none());
 
+    // Paise, like every other Nubra amount (web openalgo#2810).
     let m = mapping::margin(&j(fixture!("margin.json"))).unwrap();
-    assert_eq!(m.total_margin_required, 121350.0);
-    assert_eq!(m.span_margin, 120000.0);
+    assert_eq!(m.total_margin_required, 1213.5);
+    assert_eq!(m.span_margin, 1200.0);
     assert_eq!(m.exposure_margin, 0.0);
     let only_margin = mapping::margin(&json!({"marginInfo": {"totalMargin": 50}})).unwrap();
-    assert_eq!(only_margin.total_margin_required, 50.0);
+    assert_eq!(only_margin.total_margin_required, 0.5);
     assert_eq!(
         mapping::margin(&json!({"error": "Orders cannot be placed from this IP address"}))
             .unwrap_err(),
@@ -385,11 +386,11 @@ fn quote_and_depth_from_order_books() {
 
 #[test]
 fn history_query_and_chunks() {
-    assert_eq!(chunk_days("1s"), 7);
+    assert_eq!(chunk_days("1s"), 1);
     assert_eq!(chunk_days("1m"), 30);
     assert_eq!(chunk_days("5m"), 60);
     assert_eq!(chunk_days("1h"), 90);
-    assert_eq!(chunk_days("D"), 365);
+    assert_eq!(chunk_days("D"), 3650);
     assert_eq!(chunk_days("W"), 1000);
     assert_eq!(chunk_days("M"), 1500);
     assert_eq!(
@@ -522,7 +523,7 @@ fn index_csv_is_renamed() {
     assert_eq!((n.token.as_str(), n.brsymbol.as_str()), ("NIFTY", "NIFTY"));
     assert_eq!(
         (n.instrument_type.as_str(), n.tick_size, n.lot_size),
-        ("INDEX", 0.05, 0)
+        ("EQ", 0.05, 0)
     );
     assert_eq!(find("INDIAVIX").brsymbol, "INDIA_VIX");
     assert_eq!(find("NIFTYMIDCAP100").name, "Nifty Midcap 100");
@@ -574,10 +575,10 @@ fn subscribe_frames_carry_the_token_and_web_shapes() {
     assert_eq!(
         frames,
         [
-            r#"batch_subscribe TOK index {"instruments":[],"indexes":["Bse Sensex"]} BSE"#,
-            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["Bse Sensex"]} 1d BSE"#,
-            r#"batch_subscribe TOK index {"instruments":[],"indexes":["Nifty 50","RELIANCE"]} NSE"#,
-            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["Nifty 50","RELIANCE"]} 1d NSE"#,
+            r#"batch_subscribe TOK index {"instruments":[],"indexes":["SENSEX"]} BSE"#,
+            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["SENSEX"]} 1d BSE"#,
+            r#"batch_subscribe TOK index {"instruments":[],"indexes":["NIFTY","RELIANCE"]} NSE"#,
+            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["NIFTY","RELIANCE"]} 1d NSE"#,
             r#"batch_subscribe TOK orderbook {"instruments":[72329],"indexes":[]}"#,
             "batch_subscribe TOK orderbook_depth 5",
         ]

@@ -5,7 +5,8 @@
 //!   (paise).
 //! * `POST /sentinel/orders/funds_required` with `{"requestType": "NEW",
 //!   "orders": [place items]}`; the answer has `marginInfo.totalMargin`,
-//!   `totalFundsRequired` and estimated charges, no span/exposure split.
+//!   `totalFundsRequired` and estimated charges, all in paise, no
+//!   span/exposure split.
 
 use super::mapping;
 use super::{refused, NubraBroker};

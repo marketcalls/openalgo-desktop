@@ -1,0 +1,31 @@
+{
+  "_comment": "Inputs of the web's test/test_nubra_history.py keep_session_candles cases (openalgo#2798). Day 2026-12-11; times are IST; the calendar gives each exchange's session; a case may replace it.",
+  "day": "2026-12-11",
+  "calendar": {"NSE": ["09:15", "15:30"], "MCX": ["09:00", "23:55"]},
+  "cases": [
+    {"name": "pre-open candles are left out of a 1m history", "exchange": "NSE", "interval": "1m",
+     "sent": ["08:50", "09:09", "09:14", "09:15", "09:16"], "kept": ["09:15", "09:16"]},
+    {"name": "a 15m candle ending at the open is left out", "exchange": "NSE", "interval": "15m",
+     "sent": ["09:00", "09:15"], "kept": ["09:15"]},
+    {"name": "a 30m candle running past the open moves to it", "exchange": "NSE", "interval": "30m",
+     "sent": ["09:00", "09:30"], "kept": ["09:15", "09:30"]},
+    {"name": "1m candles at or after the close are left out", "exchange": "NSE", "interval": "1m",
+     "sent": ["15:25", "15:29", "15:30", "15:39"], "kept": ["15:25", "15:29"]},
+    {"name": "a 5m candle at 15:35 is left out", "exchange": "NSE", "interval": "5m",
+     "sent": ["15:25", "15:35"], "kept": ["15:25"]},
+    {"name": "a candle spanning a special session's open moves to it", "exchange": "NSE", "interval": "1h",
+     "calendar": {"NSE": ["14:20", "15:30"], "MCX": ["09:00", "23:55"]},
+     "sent": ["14:00", "15:00"], "kept": ["14:20", "15:00"]},
+    {"name": "an index follows its exchange's session", "exchange": "NSE_INDEX", "interval": "1m",
+     "sent": ["08:50", "09:15"], "kept": ["09:15"]},
+    {"name": "the exchange opening at nine keeps its first candle", "exchange": "MCX", "interval": "1m",
+     "sent": ["09:00", "09:01"], "kept": ["09:00", "09:01"]},
+    {"name": "a day the calendar does not cover keeps every candle", "exchange": "NSE", "interval": "1m",
+     "calendar": {},
+     "sent": ["08:50", "09:15"], "kept": ["08:50", "09:15"]},
+    {"name": "1s candles of the pre-open and the closing session are left out", "exchange": "NSE", "interval": "1s",
+     "sent": ["09:14", "09:15", "15:29", "15:30"], "kept": ["09:15", "15:29"]},
+    {"name": "daily candles are not touched", "exchange": "NSE", "interval": "D",
+     "sent": ["00:00"], "kept": ["00:00"]}
+  ]
+}

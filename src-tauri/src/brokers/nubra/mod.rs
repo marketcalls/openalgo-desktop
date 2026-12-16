@@ -22,6 +22,8 @@ pub mod mapping;
 pub mod master_contract;
 mod orders;
 pub mod proto;
+#[cfg(test)]
+mod qa_audit_tests;
 pub mod streaming;
 #[cfg(test)]
 mod tests;
@@ -432,6 +434,12 @@ impl Broker for NubraBroker {
 
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
         data::get_history(self, auth, req).await.map_err(redact)
+    }
+
+    fn history_session_bar_seconds(&self, req: &HistoryRequest) -> Option<i64> {
+        // Nubra sends the pre-open and, from 7 December 2026, the closing
+        // session with the day's intraday candles (openalgo#2798).
+        data::intraday_seconds(&req.interval)
     }
 
     async fn download_master_contract(&self, auth: &AuthToken) -> Result<Vec<SymbolData>> {

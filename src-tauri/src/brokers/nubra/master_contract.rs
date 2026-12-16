@@ -11,6 +11,10 @@
 //! that are not `STOCK` live under NFO / BFO. Expiry (`YYYYMMDD` int) is
 //! stored `DD-MMM-YY`; strike and tick size are paise. F&O symbols follow
 //! the OpenAlgo format `[asset][DDMMMYY]FUT` / `[asset][DDMMMYY][strike][CE|PE]`.
+//! A stock drops only its `-EQ` series suffix, never into a duplicate;
+//! indices are typed `EQ` (their `_INDEX` exchange marks them); a segment
+//! that parses to no rows fails the download; the newest listing wins a
+//! symbol listed twice (web openalgo#2798).
 
 use super::{refused, NubraBroker, DEVICE_ID};
 use crate::brokers::common::http::DOWNLOAD_TIMEOUT;
@@ -21,6 +25,7 @@ use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use chrono::NaiveDate;
 use serde_json::Value;
+use std::collections::{HashMap, HashSet};
 
 /// web `nubra_to_openalgo_index`.
 pub const INDEX_RENAMES: &[(&str, &str)] = &[
@@ -92,6 +97,11 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
 
 /// Exchanges whose refdata is downloaded.
 pub const REFDATA_EXCHANGES: &[&str] = &["NSE", "BSE", "MCX"];
+
+/// Segments a download must come out of with rows (web
+/// `REQUIRED_EXCHANGES`). BFO is left out: Nubra may list no BSE
+/// derivatives on a given day.
+pub const REQUIRED_EXCHANGES: &[&str] = &["NSE", "NFO", "BSE", "MCX", "NSE_INDEX", "BSE_INDEX"];
 
 fn text(v: &Value, k: &str) -> String {
     match v.get(k) {
@@ -179,9 +189,76 @@ pub fn parse_refdata_row(r: &Value) -> Option<SymbolData> {
     })
 }
 
-/// Every refdata row.
+/// Every refdata row, each stock without its `-EQ` suffix where that
+/// makes no duplicate, and a blank name filled in (web
+/// `process_nubra_json`).
 pub fn parse_refdata(rows: &[Value]) -> Vec<SymbolData> {
-    rows.iter().filter_map(parse_refdata_row).collect()
+    let mut out: Vec<SymbolData> = rows.iter().filter_map(parse_refdata_row).collect();
+    strip_eq_series(&mut out);
+    for r in &mut out {
+        if r.name.trim().is_empty() {
+            // The web falls back before it builds F&O symbols, so a
+            // derivative takes its broker symbol and a stock its own.
+            r.name = if r.instrument_type == "EQ" {
+                r.symbol.clone()
+            } else {
+                r.brsymbol.clone()
+            };
+        }
+    }
+    out
+}
+
+/// A stock's symbol without the `-EQ` series suffix, unless the bare name
+/// is already a stock on that exchange (`ABC` beside `ABC-EQ`). Other
+/// series (`-BE`) keep theirs, and `brsymbol` keeps the broker's
+/// tradingsymbol for orders.
+fn strip_eq_series(rows: &mut [SymbolData]) {
+    let bare: HashSet<(String, String)> = rows
+        .iter()
+        .filter(|r| r.instrument_type == "EQ" && !r.symbol.ends_with("-EQ"))
+        .map(|r| (r.symbol.clone(), r.exchange.clone()))
+        .collect();
+    for r in rows.iter_mut().filter(|r| r.instrument_type == "EQ") {
+        let Some(stripped) = r.symbol.strip_suffix("-EQ") else {
+            continue;
+        };
+        if !stripped.is_empty() && !bare.contains(&(stripped.to_string(), r.exchange.clone())) {
+            r.symbol = stripped.to_string();
+        }
+    }
+}
+
+/// The segments of [`REQUIRED_EXCHANGES`] with no rows: a file that
+/// arrived but yielded nothing for one would replace the master without
+/// it (web `check_required_exchanges`).
+pub(crate) fn missing_segments(rows: &[SymbolData]) -> Vec<&'static str> {
+    REQUIRED_EXCHANGES
+        .iter()
+        .copied()
+        .filter(|ex| !rows.iter().any(|r| r.exchange == *ex))
+        .collect()
+}
+
+/// One row per `(symbol, exchange)`: the newest listing, the highest token
+/// compared as text (later in the file on a tie), in the file's order (web
+/// `replace_symtoken_table`). The shared master keeps the first of a
+/// duplicate symbol, so the choice is made here.
+pub(crate) fn newest_listing_wins(rows: Vec<SymbolData>) -> Vec<SymbolData> {
+    let mut winner: HashMap<(&str, &str), usize> = HashMap::with_capacity(rows.len());
+    for (i, r) in rows.iter().enumerate() {
+        let slot = winner
+            .entry((r.symbol.as_str(), r.exchange.as_str()))
+            .or_insert(i);
+        if r.token >= rows[*slot].token {
+            *slot = i;
+        }
+    }
+    let keep: HashSet<usize> = winner.into_values().collect();
+    rows.into_iter()
+        .enumerate()
+        .filter_map(|(i, r)| keep.contains(&i).then_some(r))
+        .collect()
 }
 
 /// The index CSV (web `process_nubra_indexes`).
@@ -222,7 +299,9 @@ pub fn parse_indexes(csv: &str) -> Vec<SymbolData> {
                 expiry: String::new(),
                 strike: 0.0,
                 lot_size: 0,
-                instrument_type: "INDEX".into(),
+                // web openalgo#2798: indices are typed EQ; the
+                // NSE_INDEX / BSE_INDEX exchange marks them.
+                instrument_type: "EQ".into(),
                 tick_size: 0.05,
             })
         })
@@ -295,6 +374,15 @@ pub async fn download(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<SymbolDat
     }
     let csv = idx.text().await?;
     out.extend(parse_indexes(&csv));
+    let missing = missing_segments(&out);
+    if !missing.is_empty() {
+        tracing::warn!("Nubra symbol files had no rows for {}", missing.join(", "));
+        return Err(AppError::Broker(format!(
+            "The Nubra symbol files had no usable rows for {}. Your existing symbols were kept; try the download again.",
+            missing.join(", ")
+        )));
+    }
+    let out = newest_listing_wins(out);
     tracing::info!("Nubra master contract parsed: {} rows", out.len());
     Ok(out)
 }

@@ -529,6 +529,20 @@ pub trait Broker: Send + Sync {
         None
     }
 
+    /// The bar length in seconds when this broker's intraday bars for
+    /// `req` can fall outside the exchange session (Nubra: the pre-open
+    /// discovered price as a flat bar, an index bar a minute from 08:50,
+    /// the closing session after 15:30; web nubra `keep_session_candles`,
+    /// openalgo#2798). The history service then leaves out the bars that
+    /// end at or before the session open or start at or after its close,
+    /// and moves a bar that runs past the open onto it, from the market
+    /// calendar an adapter cannot read. Unlike `history_pre_open_minutes`
+    /// no bar takes the pre-open price, and a bar may be a second long.
+    /// Default: `None`, the bars are the session's own.
+    fn history_session_bar_seconds(&self, _req: &HistoryRequest) -> Option<i64> {
+        None
+    }
+
     // ---- GTT (optional) ----
 
     async fn place_gtt(&self, _auth: &AuthToken, _req: &GttRequest) -> Result<GttResponse> {

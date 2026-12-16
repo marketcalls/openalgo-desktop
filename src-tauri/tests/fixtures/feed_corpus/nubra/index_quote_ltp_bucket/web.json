@@ -2,13 +2,13 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
   "adapter": "nubra",
-  "inputs_sha256": "c5434132a4b0b3281fee83b9f67073c6e9ccba14294f8e049cc787d7cc08ef81",
+  "inputs_sha256": "c7728d3f31f2b6870fb0ea3667ad63d17183b73bd72d60975999182d0c56612d",
   "instruments": [
     {
       "symbol": "NIFTY",
       "exchange": "NSE_INDEX",
       "token": "26000",
-      "brsymbol": "Nifty 50",
+      "brsymbol": "NIFTY",
       "brexchange": "NSE",
       "instrumenttype": "INDEX"
     }
@@ -60,7 +60,7 @@
       "from_adapter": true
     },
     {
-      "line": 12,
+      "line": 15,
       "frames": [
         {
           "type": "subscribe",
@@ -224,6 +224,11 @@
           ]
         }
       ]
+    },
+    {
+      "line": 12,
+      "published": [],
+      "deliveries": []
     }
   ]
 }
