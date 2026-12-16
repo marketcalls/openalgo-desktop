@@ -9,7 +9,7 @@
 //! network device never makes this computer's `busy`. The answers are
 //! built in `device_auth::service::pages`.
 
-use super::{off_runtime, send, within};
+use super::{send, within};
 use crate::device_auth::limits::DeviceLimit;
 use crate::device_auth::network::Peer;
 use crate::device_auth::service::freshness::password_is_fresh;
@@ -49,9 +49,9 @@ async fn reply_with(
     work: impl FnOnce(&AppState) -> Reply + Send + 'static,
 ) -> Response {
     send(
-        off_runtime(ctx, work)
+        ctx.off_runtime(work)
             .await
-            .unwrap_or_else(|| pages::refuse("failed")),
+            .unwrap_or_else(|_| pages::refuse("failed")),
     )
 }
 

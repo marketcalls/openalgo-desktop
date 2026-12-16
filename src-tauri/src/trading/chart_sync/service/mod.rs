@@ -103,17 +103,15 @@ fn devices_reading(ctx: &AppState, user: &str) -> bool {
     crate::device_auth::reads_charts(ctx, user)
 }
 
-/// Run `work` on the blocking pool with the app.
+/// Run `work` on the blocking pool with the app (`AppState::off_runtime`),
+/// in chart sync's own errors.
 async fn blocking<T: Send + 'static>(
     ctx: &Arc<AppState>,
     work: impl FnOnce(&AppState) -> Result<T, ChartSyncError> + Send + 'static,
 ) -> Result<T, ChartSyncError> {
-    let ctx = ctx.clone();
-    tokio::task::spawn_blocking(move || work(&ctx))
-        .await
-        .map_err(|e| {
-            ChartSyncError::Failed(AppError::Internal(format!("chart sync task: {}", e)))
-        })?
+    ctx.off_runtime(work).await.map_err(|e| {
+        ChartSyncError::Failed(AppError::Internal(format!("chart sync task: {}", e)))
+    })?
 }
 
 /// `PUT /chart-sync/api/state`: store what changed in this browser's chart

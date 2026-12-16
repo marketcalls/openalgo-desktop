@@ -257,10 +257,9 @@ impl WriteAudit {
         ]);
         let worker = ctx.clone();
         ctx.spawn(async move {
-            let _ = tokio::task::spawn_blocking(move || {
-                audit::audit(&worker, "api.write", None, fields)
-            })
-            .await;
+            let _ = worker
+                .off_runtime(move |ctx| audit::audit(ctx, "api.write", None, fields))
+                .await;
         });
     }
 }

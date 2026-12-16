@@ -253,22 +253,20 @@ async fn write_until_shutdown(c: Arc<AppState>, mut rx: mpsc::Receiver<Record>) 
                     break;
                 }
                 let batch = std::mem::take(&mut buf);
-                let c2 = c.clone();
-                let _ = tokio::task::spawn_blocking(move || save_batch(&c2, batch)).await;
+                let _ = c.off_runtime(move |c| save_batch(c, batch)).await;
             }
             _ = housekeeping.tick() => {
-                let c2 = c.clone();
-                let _ = tokio::task::spawn_blocking(move || housekeep(&c2)).await;
+                let _ = c.off_runtime(housekeep).await;
             }
             _ = bans.tick() => {
-                let c2 = c.clone();
-                let _ = tokio::task::spawn_blocking(move || {
-                    if let Err(e) = crate::services::error_log::flush_queue(&c2) {
-                        tracing::debug!("Error log flush failed: {}", e);
-                    }
-                    c2.monitor.reload_bans(&c2);
-                })
-                .await;
+                let _ = c
+                    .off_runtime(|c| {
+                        if let Err(e) = crate::services::error_log::flush_queue(c) {
+                            tracing::debug!("Error log flush failed: {}", e);
+                        }
+                        c.monitor.reload_bans(c);
+                    })
+                    .await;
             }
         }
     }
@@ -286,8 +284,7 @@ async fn save_rest(c: &Arc<AppState>, mut rx: mpsc::Receiver<Record>) {
     if rest.is_empty() {
         return;
     }
-    let c2 = c.clone();
-    let save = tokio::task::spawn_blocking(move || save_batch(&c2, rest));
+    let save = c.off_runtime(move |c| save_batch(c, rest));
     if tokio::time::timeout(FINAL_SAVE, save).await.is_err() {
         tracing::warn!("Saving the last monitoring records took too long at exit");
     }

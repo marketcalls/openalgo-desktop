@@ -584,11 +584,25 @@ impl AppState {
         T: Send + 'static,
         F: FnOnce(&AppState) -> Result<T> + Send + 'static,
     {
-        let ctx = self.clone();
-        self.blocking_work
-            .spawn_blocking(move || f(&ctx))
+        self.off_runtime(f)
             .await
             .map_err(|e| crate::error::AppError::Internal(format!("Blocking task failed: {}", e)))?
+    }
+
+    /// Run `work` with the app on the blocking pool, answering in its own
+    /// terms (`Err` only when it panicked). `shutdown` waits for work
+    /// started here (or through `blocking`), where aborting the task that
+    /// awaits it would not end it.
+    pub(crate) async fn off_runtime<T, F>(
+        self: &Arc<Self>,
+        work: F,
+    ) -> std::result::Result<T, tokio::task::JoinError>
+    where
+        T: Send + 'static,
+        F: FnOnce(&AppState) -> T + Send + 'static,
+    {
+        let ctx = self.clone();
+        self.blocking_work.spawn_blocking(move || work(&ctx)).await
     }
 
     /// The context as an `Arc` (for work that outlives a call).
@@ -634,9 +648,10 @@ impl AppState {
     /// Wait, bounded, for the blocking-pool work of tasks aborted above:
     /// each still holds the app and may hold a database connection, and
     /// nothing of the app is to run past its shutdown. Under a loaded test
-    /// run the app was still held after shutdown had returned (work a
-    /// start's tasks queue, such as the Agent's first sweep and Flow's
-    /// restore, can still be waiting for a thread of the pool then).
+    /// run the app was still held after shutdown had returned: the Agent's
+    /// first pass at start (`agent::start`, closing the runs the last quit
+    /// left open) was still on the pool in 3 of 60 loaded runs of
+    /// `upgrade_from_previous_build_keeps_every_secret_readable`.
     async fn drain_blocking_work(&self) {
         self.blocking_work.close();
         if tokio::time::timeout(BLOCKING_DRAIN, self.blocking_work.wait())
@@ -644,7 +659,7 @@ impl AppState {
             .is_err()
         {
             tracing::warn!(
-                "{} database task(s) still running after {:?} at shutdown",
+                "{} blocking task(s) still running after {:?} at shutdown",
                 self.blocking_work.len(),
                 BLOCKING_DRAIN
             );

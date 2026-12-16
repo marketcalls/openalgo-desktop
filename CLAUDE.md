@@ -1036,6 +1036,16 @@ Every flaky test found so far was a race, not a slow machine:
   runtime test that starts its clock right after `H::new()` also times the
   app starting (the first passes of its background tasks): start it after
   `IdleLog::until_idle`.
+- Work that holds the app on the blocking pool goes through
+  `AppState::blocking` or `AppState::off_runtime`, not
+  `tokio::task::spawn_blocking` with a clone of the app: aborting the task
+  that awaits such work does not end it, and `AppState::shutdown` waits
+  only for the work those two track. The Agent's first pass at start
+  outlived shutdown that way under a loaded test run (`Arc::strong_count`
+  2 after shutdown in
+  `upgrade_from_previous_build_keeps_every_secret_readable`). Some HTTP
+  handlers still call `spawn_blocking` themselves; move one over when
+  touching it.
 - A risk owner reads and writes the database on the blocking pool and
   never under the lock guarding its state (PROD-REL-02): the scalping
   stops' sync read them on the runtime under the monitor's lock, the

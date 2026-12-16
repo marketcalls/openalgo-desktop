@@ -32,10 +32,10 @@ impl OpenAlgoClient {
     /// or not (web `_linked_owner`, 81fe8eb41): what a command that reads
     /// this desktop's own settings checks. A check that fails reads as no.
     pub async fn key_is_current(&self) -> bool {
-        let ctx = self.ctx.clone();
         let key = self.api_key.clone();
         // Argon2 off the async workers (the result is cached after the first).
-        tokio::task::spawn_blocking(move || ApiKeyService::is_valid(&ctx, key.expose()))
+        self.ctx
+            .off_runtime(move |ctx| ApiKeyService::is_valid(ctx, key.expose()))
             .await
             .unwrap_or(false)
     }

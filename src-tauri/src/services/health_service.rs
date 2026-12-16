@@ -321,14 +321,14 @@ pub fn start(ctx: &Arc<AppState>) {
             tokio::select! {
                 _ = token.cancelled() => break,
                 _ = tick.tick() => {
-                    let c2 = c.clone();
-                    let r = tokio::task::spawn_blocking(move || {
-                        let r = sample_once(&c2);
-                        crate::services::monitor::housekeep(&c2);
-                        crate::services::heap::give_back_free_memory();
-                        r
-                    })
-                    .await;
+                    let r = c
+                        .off_runtime(|c| {
+                            let r = sample_once(c);
+                            crate::services::monitor::housekeep(c);
+                            crate::services::heap::give_back_free_memory();
+                            r
+                        })
+                        .await;
                     if let Ok(Err(e)) = r {
                         tracing::warn!("Health sample failed: {}", e);
                     }
