@@ -283,6 +283,14 @@ pub fn load_session(
     conn: &Connection,
     security: &SecurityManager,
 ) -> Result<Option<(Vec<u8>, String)>> {
+    match stored_ciphertext(conn)? {
+        None => Ok(None),
+        Some(s) => Ok(Some((open_snapshot(security, &s)?, s))),
+    }
+}
+
+/// The sealed session of a paired device, or `None` when unpaired.
+fn stored_ciphertext(conn: &Connection) -> Result<Option<String>> {
     let stored: Option<String> = conn
         .query_row(
             "SELECT CAST(session_blob AS TEXT) FROM whatsapp_config WHERE id = 1 AND is_paired = 1",
@@ -291,10 +299,7 @@ pub fn load_session(
         )
         .optional()?
         .flatten();
-    match stored.filter(|s| !s.is_empty()) {
-        None => Ok(None),
-        Some(s) => Ok(Some((open_snapshot(security, &s)?, s))),
-    }
+    Ok(stored.filter(|s| !s.is_empty()))
 }
 
 /// Web `refresh_session_blob`: replace the session of a device that is still
