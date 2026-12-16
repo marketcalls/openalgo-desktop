@@ -390,7 +390,7 @@ fn implied_volatility(ctx: &ToolCtx, leg: &PayoffLeg, forward: f64, market: f64)
         return 0.0;
     };
     let reply =
-        GreeksInput::new(&c.symbol, &c.exchange, &parsed, forward, market).calculate(ctx.app.now());
+        GreeksInput::new(&c.symbol, &c.exchange, &parsed, forward, market).calculate(&ctx.app);
     if reply.body.get("status").and_then(Value::as_str) != Some("success") {
         tracing::warn!("Payoff: no implied volatility for {}", c.symbol);
         return 0.0;

@@ -35,7 +35,7 @@ pub fn ist(y: i32, m: u32, d: u32, h: u32, mi: u32) -> DateTime<Utc> {
         .with_timezone(&Utc)
 }
 
-fn row(
+pub fn row(
     symbol: &str,
     exchange: &str,
     name: &str,

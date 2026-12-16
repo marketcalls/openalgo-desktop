@@ -30,10 +30,6 @@ pub const MAX_STRIKE_COUNT: i64 = 40;
 /// Hypothetical spot prices tried when searching for the gamma flip.
 pub const FLIP_GRID_POINTS: usize = 241;
 
-/// Shortest time to expiry a flip leg is priced with (about an hour, below
-/// which Black-76 is unstable; web `_MIN_YEARS`).
-pub const MIN_YEARS: f64 = 0.0001;
-
 /// GEX of one leg in rupees crore; `sign` is +1 for a call, -1 for a put.
 pub fn gex(gamma: f64, oi: f64, spot: f64, sign: f64) -> f64 {
     sign * gamma * oi * spot * spot * 0.01 / CRORE
@@ -53,6 +49,7 @@ pub struct FlipLeg {
     pub years: f64,
     /// Implied volatility as a decimal (0.12, not 12).
     pub iv: f64,
+    /// Open interest in the units the price is quoted in.
     pub oi: f64,
     /// +1 for a call, -1 for a put.
     pub sign: f64,

@@ -39,7 +39,7 @@ pub const FAMILY: NodeFamily = NodeFamily {
 };
 
 /// MCX products that list options. MCX has no spot instrument: the ATM
-/// reference is the near-month future, and the future, the option and the
+/// reference is the future the option is written on, and the future, the option and the
 /// quote all live on MCX (`MCX_OPTION_UNDERLYINGS`).
 pub const MCX_OPTION_UNDERLYINGS: [&str; 11] = [
     "GOLD",

@@ -16,7 +16,8 @@
 //! | [`market_data_service`] | quotes, multiquotes, depth, history, intervals, ticker, margin |
 //! | [`chain_tools_service`] | OI tracker, max pain, GEX, IV smile, gamma density, OI profile |
 //! | [`strike_profile_service`] | Strike Profile: GEX and DEX by strike and expiry |
-//! | [`history_tools_service`] | IV chart, straddle chart and simulation, vol surface, Strategy Builder charts |
+//! | [`history_tools_service`] | IV chart, straddle chart and simulation, Strategy Builder charts |
+//! | [`vol_surface_service`] | volatility surface |
 //! | [`tools_service`] | shared tool plumbing: references, nearest future, bounded history fan-out |
 //! | [`arbitrage_service`] | futures calendar-spread universe |
 //! | [`symbol_service`] | symbol, search, expiry, instruments, freeze quantities |
@@ -63,6 +64,7 @@ pub mod monitor;
 pub mod next_run_saves;
 pub mod notify_service;
 pub mod obligations;
+pub(crate) mod oi_units;
 pub mod options_order_service;
 pub mod options_service;
 pub mod order_log_service;
@@ -98,6 +100,7 @@ pub mod traffic_service;
 pub mod tunnel;
 pub mod ui_order_service;
 pub mod update;
+pub mod vol_surface_service;
 pub mod watchlist_service;
 
 pub use analyzer_service::{AnalyzerService, AnalyzerStatus};

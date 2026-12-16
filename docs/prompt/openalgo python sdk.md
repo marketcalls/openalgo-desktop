@@ -981,7 +981,10 @@ for row in chain["chain"]:
 ```
 
 Greeks use Black-76, priced off the forward that the service derives from the
-ATM call and put by put-call parity and reports as `forward_price`. Vega is
+ATM call and put by put-call parity and reports as `forward_price`. The ATM
+pair is replaced only when most of the priced strikes around it agree with one
+another and not with it; `forward_source` says which forward was used
+(`atm_pair`, `atm_pair_unconfirmed`, `strikes_around_atm` or `underlying`). Vega is
 per 1% change in volatility and theta per calendar day, matching
 `optiongreeks`. A leg whose Greeks cannot be computed omits those fields.
 
@@ -1001,6 +1004,7 @@ with `with_greeks`)
     "quotes_included": true,
     "greeks_included": true,
     "forward_price": 24580.0,
+    "forward_source": "atm_pair",
     "chain": [
         {
             "strike": 24550.0,
@@ -1179,6 +1183,7 @@ print(response)
 {
  'atm_strike': 25900.0,
  'expiry': '25AUG26',
+ 'forward_source': 'atm_pair',
  'status': 'success',
  'synthetic_future_price': 25980.05,
  'underlying': 'NIFTY',

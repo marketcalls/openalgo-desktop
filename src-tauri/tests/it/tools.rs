@@ -681,6 +681,7 @@ async fn oi_tracker_and_max_pain() {
             "expiry_date",
             "futures_price",
             "lot_size",
+            "oi_unit",
             "pcr_oi",
             "pcr_volume",
             "spot_price",
@@ -695,6 +696,8 @@ async fn oi_tracker_and_max_pain() {
     assert_eq!(v["futures_price"], json!(25060));
     assert_eq!(v["atm_strike"], json!(25000.0));
     assert_eq!(v["lot_size"], json!(75));
+    // NSE and BSE publish open interest in units (openalgo#2775).
+    assert_eq!(v["oi_unit"], "units");
     assert_eq!(v["total_ce_oi"], json!(15000));
     assert_eq!(v["total_pe_oi"], json!(15000));
     assert_eq!(v["pcr_oi"], json!(1.0));
@@ -749,6 +752,7 @@ async fn gex_smile_and_gamma_density() {
             "expiry_date",
             "futures_price",
             "lot_size",
+            "oi_unit",
             "pcr_oi",
             "spot_price",
             "status",
@@ -765,18 +769,22 @@ async fn gex_smile_and_gamma_density() {
         keys(row),
         vec!["ce_gamma", "ce_gex", "ce_oi", "net_gex", "pe_gamma", "pe_gex", "pe_oi", "strike"]
     );
-    // Worked outside the kernel under test (TOOLS-16): the 25000 call at
-    // 130 against the spot 25010, 25.2292 days to 30 Oct 15:30 IST, r = 0,
-    // inverts (bisection on the Black-76 price) to an IV of 4.7638% and a
-    // gamma of 0.00127270, 0.001273 at six places; GEX = 0.001273 x 3000 OI
-    // x 75 lot = 286.425.
+    // Worked outside the kernel under test (TOOLS-16): gamma is priced off
+    // the chain's forward (openalgo#2768), the ATM pair's 25000 + 130 - 110
+    // = 25020, not the spot 25010. The 25000 call at 130, 25.2292 days to
+    // 30 Oct 15:30 IST, r = 0, inverts (bisection on the Black-76 price) to
+    // an IV of 4.5645% and a gamma of 0.00132519, 0.001325 at six places;
+    // GEX = 0.001325 x 3000 OI = 3.975: NFO open interest is in units
+    // already, so the lot size is not multiplied in again (openalgo#2768;
+    // it read 298.125). Off the spot gamma read 0.001273.
     assert_eq!(row["strike"].as_f64(), Some(25_000.0));
-    assert_eq!(row["ce_gamma"], json!(0.001273), "{}", row);
+    assert_eq!(row["ce_gamma"], json!(0.001325), "{}", row);
     assert!(
-        (row["ce_gex"].as_f64().unwrap() - 286.425).abs() <= 0.005 + 1e-9,
+        (row["ce_gex"].as_f64().unwrap() - 3.975).abs() <= 0.005 + 1e-9,
         "{}",
         row
     );
+    assert_eq!(v["oi_unit"], "units");
 
     let (s, v) = h.post("/ivsmile/api/iv-smile-data", nifty()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
@@ -787,14 +795,22 @@ async fn gex_smile_and_gamma_density() {
             "atm_strike",
             "chain",
             "expiry_date",
+            "forward_price",
+            "forward_source",
             "skew",
             "spot_price",
             "status",
             "underlying"
         ]
     );
-    assert!(v["chain"][2]["ce_iv"].as_f64().unwrap() > 0.0);
-    assert!(v["atm_iv"].as_f64().unwrap() > 0.0);
+    // Web openalgo#2769: IV is solved off the checked forward, 25020, at
+    // which the ATM call (130) and put (110) read one IV, 4.5645% by
+    // bisection; off the spot 25010 they read 4.76% and 4.38%.
+    assert_eq!(v["forward_price"], json!(25020.0));
+    assert_eq!(v["forward_source"], "atm_pair");
+    assert_eq!(v["spot_price"].as_f64(), Some(25010.0));
+    assert_eq!(v["chain"][2]["ce_iv"], json!(4.56), "{}", v["chain"][2]);
+    assert_eq!(v["chain"][2]["pe_iv"], json!(4.56), "{}", v["chain"][2]);
 
     let (s, v) = h.post("/gammadensity/api/gamma-data", nifty()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
@@ -1088,6 +1104,8 @@ async fn iv_chart_and_default_symbols() {
         keys(&pts[0]),
         vec![
             "delta",
+            "forward_price",
+            "forward_source",
             "gamma",
             "iv",
             "option_price",
@@ -1097,7 +1115,61 @@ async fn iv_chart_and_default_symbols() {
             "vega"
         ]
     );
+    // Web openalgo#2770: the forward costs no extra history request.
     assert_eq!(h.calls(|c| matches!(c, MockCall::History(_))), 3);
+}
+
+/// Web openalgo#2770: each IV chart candle is priced off the forward its
+/// own call and put imply. At 09:15 the ATM 25000 call closed at 130 and
+/// the put at 110 with volume, so the forward is 25000 + 130 - 110 =
+/// 25020 against the index's 25010; the index vouches for it (within 2%).
+/// Off that forward, with no rate, the call and the put solve to the same
+/// IV; off the index's close they would not (time value 120 against 110).
+#[tokio::test]
+async fn iv_chart_prices_each_candle_off_its_own_pairs_forward() {
+    let h = H::new(true);
+    let leg = |closes: [f64; 4]| -> Vec<Candle> {
+        [ist(2, 15, 29), ist(5, 9, 15), ist(5, 9, 16), ist(5, 9, 17)]
+            .iter()
+            .zip(closes)
+            .map(|(t, close)| Candle {
+                timestamp: t.timestamp(),
+                open: close,
+                high: close,
+                low: close,
+                close,
+                volume: 10,
+                oi: 500,
+            })
+            .collect()
+    };
+    {
+        let mut by_symbol = h.mock.history_by_symbol.lock();
+        by_symbol.insert(
+            "NIFTY30OCT2625000CE".into(),
+            leg([105.0, 130.0, 140.0, 150.0]),
+        );
+        by_symbol.insert(
+            "NIFTY30OCT2625000PE".into(),
+            leg([115.0, 110.0, 110.0, 110.0]),
+        );
+    }
+    let mut b = nifty();
+    b["interval"] = json!("1m");
+    let (s, v) = h.post("/ivchart/api/iv-data", b).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let series = v["data"]["series"].as_array().unwrap();
+    let (ce, pe) = (&series[0]["iv_data"][0], &series[1]["iv_data"][0]);
+    assert_eq!(series[1]["option_type"], "PE");
+    for p in [ce, pe] {
+        assert_eq!(p["underlying_price"], json!(25010.0), "{}", p);
+        assert_eq!(p["forward_price"], json!(25020.0), "{}", p);
+        assert_eq!(p["forward_source"], "atm_pair", "{}", p);
+    }
+    assert_eq!(ce["option_price"], json!(130.0));
+    let (ce_iv, pe_iv) = (ce["iv"].as_f64().unwrap(), pe["iv"].as_f64().unwrap());
+    assert!((ce_iv - pe_iv).abs() <= 0.011, "CE {ce_iv} PE {pe_iv}");
+    assert_eq!(series[0]["iv_data"][2]["forward_price"], json!(25040.0));
 }
 
 #[tokio::test]
@@ -1193,7 +1265,15 @@ async fn vol_surface_uses_one_quote_batch_per_expiry() {
     assert_eq!(d["surface"].as_array().unwrap().len(), 2);
     assert_eq!(d["surface"][0].as_array().unwrap().len(), 5);
     assert!(d["surface"][0][2].as_f64().unwrap() > 0.0);
-    assert_eq!(keys(&d["expiries"][0]), vec!["date", "dte"]);
+    // Web openalgo#2769: each expiry is solved off its own forward, read
+    // from the quotes already in its batch.
+    assert_eq!(
+        keys(&d["expiries"][0]),
+        vec!["date", "dte", "forward_price", "forward_source"]
+    );
+    assert_eq!(d["expiries"][0]["forward_price"], json!(25020.0));
+    assert_eq!(d["expiries"][0]["forward_source"], "atm_pair");
+    assert_eq!(d["surface"][0][2], json!(4.56));
     assert_eq!(h.calls(|c| matches!(c, MockCall::MultiQuotes(_))), 2);
 }
 

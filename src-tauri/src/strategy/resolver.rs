@@ -15,7 +15,9 @@
 use super::dispatch::OrderGateway;
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::{SymToken, SymbolGeneration};
-use crate::services::options_service::{atm_index, available_strikes, option_exchange};
+use crate::services::options_service::{
+    self, atm_index, available_strikes, option_exchange, NO_SPOT,
+};
 use crate::services::schemas::option_offset_valid;
 use chrono::NaiveDate;
 use serde_json::Value;
@@ -31,8 +33,6 @@ pub const EXPIRY_RANKS: &[&str] = &[
 pub const SEGMENTS: &[&str] = &["cash", "futures", "options"];
 pub const DERIVATIVE_EXCHANGES: &[&str] =
     &["NFO", "BFO", "MCX", "CDS", "NCO", "BCD", "NCDEX", "CRYPTO"];
-
-const NO_SPOT: &[&str] = &["MCX", "CDS", "BCD", "NCDEX", "NCO"];
 
 pub fn is_derivative_exchange(exchange: &str) -> bool {
     DERIVATIVE_EXCHANGES.contains(&exchange.to_ascii_uppercase().as_str())
@@ -306,29 +306,20 @@ fn finish(
     })
 }
 
-/// The instrument an ATM strike is measured against.
+/// The instrument an ATM strike of `expiry` (`DDMMMYY`) is measured
+/// against. An option on a no-spot exchange prices off the future of its
+/// own contract month (openalgo#2767).
 fn quote_target(
     g: &SymbolGeneration,
     base: &str,
     exchange: &str,
     today: NaiveDate,
+    expiry: &str,
 ) -> Option<(String, String)> {
     let ex = exchange.to_ascii_uppercase();
     if NO_SPOT.contains(&ex.as_str()) {
-        // An MCX commodity option prices off its nearest unexpired future.
-        let mut futs: Vec<(NaiveDate, String)> = g
-            .rows()
-            .iter()
-            .filter(|r| {
-                r.exchange == ex
-                    && crate::brokers::common::underlying::type_matches(r, "FUT")
-                    && crate::brokers::common::underlying::is_derivative_of(r, base)
-            })
-            .filter_map(|r| parse_oa_expiry(&r.expiry).map(|d| (d, r.symbol.clone())))
-            .filter(|(d, _)| *d >= today)
-            .collect();
-        futs.sort();
-        return futs.into_iter().next().map(|(_, s)| (s, ex));
+        return options_service::option_contract_future(g.rows(), base, &ex, expiry, today)
+            .map(|s| (s, ex));
     }
     Some((base.to_string(), ex))
 }
@@ -395,7 +386,14 @@ pub async fn resolve_leg(
         fixed_strike(leg, &base)?
     } else if strike_mode == "atm" {
         let offset = atm_offset(leg, &base)?;
-        let price = reference_price(g, gateway, (&base, &uex), today, shared_ltp).await?;
+        let price = reference_price(
+            g,
+            gateway,
+            (&base, &uex),
+            (today, &expiry.expiry_symbol),
+            shared_ltp,
+        )
+        .await?;
         ltp = Some(price);
         atm_strike(g, (&base, &exchange), &expiry, &option_type, &offset, price)?
     } else {
@@ -540,18 +538,19 @@ async fn reference_price(
     g: &SymbolGeneration,
     gateway: &dyn OrderGateway,
     (base, uex): (&str, &str),
-    today: NaiveDate,
+    (today, expiry): (NaiveDate, &str),
     shared_ltp: Option<f64>,
 ) -> Result<f64, Failure> {
     Ok(match shared_ltp {
         Some(p) => p,
         None => {
-            let Some((qs, qx)) = quote_target(g, base, uex, today) else {
+            let Some((qs, qx)) = quote_target(g, base, uex, today, expiry) else {
                 return Err(fail(
                     "no_underlying_contract",
-                    format!(
-                        "No unexpired futures contract for {} on {}, so there is no reference price for the ATM strike. Check the symbol, or re-download the master contract.",
-                        base, uex
+                    options_service::no_underlying_future_message(
+                        base,
+                        &uex.to_ascii_uppercase(),
+                        Some(expiry),
                     ),
                 ));
             };

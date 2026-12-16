@@ -1,15 +1,17 @@
 //! Option greeks (web `option_greeks_service.py`): option symbol parsing,
 //! the forward each greek is priced against, and Black-76 on it.
 
-use super::{
-    expiry_datetime, parse_compact_expiry, synthetic_future_price, time_to_expiry, BSE_INDICES,
+use super::expiry_cutoff::{contract_cutoff, expiry_session_is_over};
+use super::greeks_answers::{
+    expired_entry, iv_not_reported, past_cutoff, ABOVE_BOUND_NOTE, STALE_PRICE_NOTE,
 };
+use super::{parse_compact_expiry, synthetic_future_price, time_to_expiry, BSE_INDICES};
 use crate::analytics::black76::{self as bs, Flag};
 use crate::brokers::types::QuoteKey;
 use crate::services::core::{broker_handle, BrokerHandle, Reply};
 use crate::services::market_data_service::fetch_quote;
 use crate::state::AppState;
-use chrono::{DateTime, NaiveTime, Utc};
+use chrono::NaiveTime;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 
@@ -157,13 +159,13 @@ pub fn parse_expiry_time(v: &str) -> Result<NaiveTime, String> {
     })
 }
 
-fn expiry_display(c: &OptionContract) -> String {
+pub(super) fn expiry_display(c: &OptionContract) -> String {
     parse_compact_expiry(&c.expiry)
         .map(|d| d.format("%d-%b-%Y").to_string())
         .unwrap_or_default()
 }
 
-fn rate_json(rate: Option<f64>) -> Value {
+pub(super) fn rate_json(rate: Option<f64>) -> Value {
     match rate {
         Some(r) => json!(bs::py_round(r, 2)),
         None => json!(0),
@@ -205,8 +207,35 @@ impl<'a> GreeksInput<'a> {
         }
     }
 
-    /// Web `calculate_greeks`.
-    pub fn calculate(&self, now: DateTime<Utc>) -> Reply {
+    /// Web `calculate_greeks`. From the cut-off to the close of its session
+    /// a leg answers its settled Greeks; after the close it has expired
+    /// (openalgo#2766). A price no volatility gives, or one needing more
+    /// than 500 percent with under a day left, reports no IV (openalgo#2773).
+    pub fn calculate(&self, ctx: &AppState) -> Reply {
+        let c = self.contract;
+        let Some(cutoff) =
+            contract_cutoff(ctx, &c.expiry, self.exchange, &c.base, self.expiry_time)
+        else {
+            return Reply::error(400, format!("Invalid expiry in {}", self.symbol));
+        };
+        let left = time_to_expiry(cutoff, ctx.now());
+        if left.is_none() && expiry_session_is_over(ctx, self.exchange, cutoff) {
+            return Reply::error(400, format!("Option has expired on {}", expiry_display(c)));
+        }
+        if self.forward <= 0.0 || self.option_price <= 0.0 {
+            return Reply::error(400, "Spot price and option price must be positive");
+        }
+        if c.strike <= 0.0 {
+            return Reply::error(400, "Strike price must be positive");
+        }
+        match left {
+            Some((days, years)) => self.priced(days, years),
+            None => Reply::ok(past_cutoff(self, cutoff)),
+        }
+    }
+
+    /// The Greeks of a leg with time left.
+    fn priced(&self, days: f64, t: f64) -> Reply {
         let Self {
             symbol,
             exchange,
@@ -214,21 +243,9 @@ impl<'a> GreeksInput<'a> {
             forward,
             option_price,
             rate,
-            expiry_time,
+            ..
         } = *self;
-        let Some(exp) = expiry_datetime(&c.expiry, exchange, expiry_time) else {
-            return Reply::error(400, format!("Invalid expiry in {}", symbol));
-        };
-        let Some((days, t)) = time_to_expiry(exp, now) else {
-            return Reply::error(400, format!("Option has expired on {}", expiry_display(c)));
-        };
-        if forward <= 0.0 || option_price <= 0.0 {
-            return Reply::error(400, "Spot price and option price must be positive");
-        }
         let k = c.strike;
-        if k <= 0.0 {
-            return Reply::error(400, "Strike price must be positive");
-        }
         let call = c.option_type == "CE";
         let flag = if call { Flag::Call } else { Flag::Put };
         let r = rate.unwrap_or(0.0) / 100.0;
@@ -272,6 +289,9 @@ impl<'a> GreeksInput<'a> {
         }
         let iv = match bs::implied_volatility(option_price, forward, k, r, t, flag) {
             Ok(iv) => iv,
+            Err(bs::ABOVE_THEORETICAL_MAXIMUM) => {
+                return Reply::ok(iv_not_reported(self, days, intrinsic, ABOVE_BOUND_NOTE));
+            }
             Err(m) => {
                 let l = m.to_ascii_lowercase();
                 if l.contains("intrinsic") || l.contains("below") || l.contains("convergence") {
@@ -286,6 +306,9 @@ impl<'a> GreeksInput<'a> {
                 );
             }
         };
+        if bs::iv_too_high_for_time_left(iv, t) {
+            return Reply::ok(iv_not_reported(self, days, intrinsic, STALE_PRICE_NOTE));
+        }
         let g = bs::greeks(flag, forward, k, t, r, iv);
         if let Some(m) = base.as_object_mut() {
             m.insert(
@@ -307,8 +330,12 @@ impl<'a> GreeksInput<'a> {
     }
 }
 
-/// The forward for a contract: the synthetic future when the underlying is
-/// the plain index/stock, else the underlying quote.
+/// The forward for a contract (web `_resolve_forward_price`): the
+/// synthetic future when the underlying is the plain index/stock; when the
+/// ATM pair and the strikes around it give none, the underlying the ATM
+/// strike was found from (spot, or on a no-spot exchange the future the
+/// expiry's options are written on, openalgo#2765). Otherwise, and for a
+/// named underlying, the underlying quote.
 async fn forward_for(
     ctx: &AppState,
     h: &BrokerHandle,
@@ -322,10 +349,13 @@ async fn forward_for(
         .map(str::to_string)
         .unwrap_or_else(|| greeks_underlying_exchange(&c.base, exchange));
     if underlying_symbol.is_none_or(|u| u == c.base) {
-        if let Ok((_, f, _)) =
-            synthetic_future_price(ctx, h, &c.base, &spot_exchange, &c.expiry).await
-        {
-            return Ok(bs::py_round(f, 2));
+        match synthetic_future_price(ctx, h, &c.base, &spot_exchange, &c.expiry).await {
+            Ok(s) => return Ok(bs::py_round(s.price, 2)),
+            Err(r) => {
+                if let Some(ltp) = r.body.get("underlying_ltp").and_then(Value::as_f64) {
+                    return Ok(ltp);
+                }
+            }
         }
     }
     match fetch_quote(ctx, h, &spot_symbol, &spot_exchange).await {
@@ -390,7 +420,7 @@ pub async fn option_greeks(ctx: &AppState, req: &Value) -> Reply {
         expiry_time,
         ..GreeksInput::new(&symbol, &exchange, &c, forward, option_price)
     }
-    .calculate(ctx.now())
+    .calculate(ctx)
 }
 
 /// The `expiry_time` a greeks request names, if any.
@@ -425,7 +455,6 @@ pub async fn multi_option_greeks(ctx: &AppState, req: &Value) -> Reply {
         forwards: HashMap::new(),
         rate,
         expiry_time,
-        now: ctx.now(),
     };
     let mut data = Vec::with_capacity(items.len());
     let (mut ok, mut errors) = (0i64, Vec::new());
@@ -482,7 +511,6 @@ struct GreeksBatch<'a> {
     forwards: HashMap<(String, String, String), Option<f64>>,
     rate: Option<f64>,
     expiry_time: Option<NaiveTime>,
-    now: DateTime<Utc>,
 }
 
 impl GreeksBatch<'_> {
@@ -514,7 +542,7 @@ impl GreeksBatch<'_> {
             expiry_time: self.expiry_time,
             ..GreeksInput::new(&sym, &ex, &c, forward, price)
         };
-        let r = input.calculate(self.now);
+        let r = input.calculate(self.ctx);
         if r.is_success() {
             return Ok(r.body);
         }
@@ -556,28 +584,6 @@ impl GreeksBatch<'_> {
         };
         forward.ok_or(fkey.0)
     }
-}
-
-/// An option that has expired: a success with no greeks.
-fn expired_entry(g: &GreeksInput<'_>) -> Value {
-    let c = g.contract;
-    let intrinsic = if c.option_type == "CE" {
-        (g.forward - c.strike).max(0.0)
-    } else {
-        (c.strike - g.forward).max(0.0)
-    };
-    json!({
-        "status": "success", "symbol": g.symbol, "exchange": g.exchange, "underlying": c.base,
-        "strike": bs::py_round(c.strike, 2), "option_type": c.option_type,
-        "expiry_date": expiry_display(c), "days_to_expiry": 0,
-        "spot_price": bs::py_round(g.forward, 2), "option_price": bs::py_round(g.option_price, 2),
-        "intrinsic_value": bs::py_round(intrinsic, 2),
-        "time_value": 0.0,
-        "interest_rate": bs::py_round(g.rate.unwrap_or(0.0), 2),
-        "implied_volatility": 0,
-        "greeks": {"delta": 0, "gamma": 0, "theta": 0, "vega": 0, "rho": 0},
-        "note": "Option has expired - Greeks are no longer applicable",
-    })
 }
 
 /// The `multioptiongreeks` reply: every entry, the counts, and the first

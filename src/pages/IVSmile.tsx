@@ -566,7 +566,11 @@ export default function IVSmile() {
           </CardContent>
         </Card>
       )}
-      <ToolModelNote model="ivsmile" strikes={ivData?.chain?.length ?? 0} />
+      <ToolModelNote
+        model="ivsmile"
+        strikes={ivData?.chain?.length ?? 0}
+        forwardSource={ivData?.forward_source}
+      />
     </div>
   )
 }

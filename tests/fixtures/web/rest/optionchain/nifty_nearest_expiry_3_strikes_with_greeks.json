@@ -37,6 +37,7 @@
       "quotes_included": true,
       "greeks_included": true,
       "forward_price": 22453.35,
+      "forward_source": "atm_pair",
       "chain": [
         {
           "strike": 22250.0,

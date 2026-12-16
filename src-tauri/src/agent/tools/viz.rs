@@ -48,7 +48,7 @@ use crate::agent::tools::service::{busy_message, unwrap, ServiceReply, SERVICE_T
 use crate::agent::tools::specs;
 use crate::agent::tools::values::py_str;
 use crate::services::core::Reply;
-use crate::services::{chain_tools_service, history_tools_service};
+use crate::services::{chain_tools_service, vol_surface_service};
 use async_trait::async_trait;
 use figures::{
     markers, numbers, peak, plotly_spec, CALL_COLOUR, NEGATIVE_COLOUR, POSITIVE_COLOUR, PUT_COLOUR,
@@ -643,7 +643,7 @@ async fn plot_volatility_surface(
     args: &Map<String, Value>,
 ) -> Result<ToolOutcome, ToolOutcome> {
     const TOOL: &str = "plot_volatility_surface";
-    let (underlying, exchange, notices) = option_target(ctx, args)?;
+    let (underlying, exchange, mut notices) = option_target(ctx, args)?;
     let dates = expiries(args.get("expiry_dates"))?;
     let count = normalise_int(
         Some(&arg_or(
@@ -658,15 +658,18 @@ async fn plot_volatility_surface(
     )?;
     let response = tools_service(
         "vol_surface_service.get_vol_surface_data",
-        history_tools_service::vol_surface(
-            &ctx.app,
-            &underlying,
-            &exchange,
-            &dates,
-            count as usize,
-        ),
+        vol_surface_service::vol_surface(&ctx.app, &underlying, &exchange, &dates, count as usize),
     )
     .await?;
+    // The expiries the surface left out, each with its cause (web
+    // 5ccc893ec3, openalgo#2767): the model passes them on.
+    if let Some(left_out) = response
+        .get("message")
+        .and_then(Value::as_str)
+        .filter(|m| !m.is_empty())
+    {
+        notices.push(left_out.to_string());
+    }
     let payload = match response.get("data") {
         Some(data @ Value::Object(_)) => data.clone(),
         _ if response.is_object() => response,

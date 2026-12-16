@@ -51,16 +51,51 @@ Under their charts, GEX Dashboard, IV Smile, OI Tracker and Max Pain say how
 their numbers are computed: the model (Black-76), the price it is computed
 against, and the strikes covered, for example "Totals and PCR cover the 41
 strikes around the ATM strike shown here, not the whole option chain. Open
-interest is as your broker reports it." GEX and IV Smile compute on the spot
-price, while the Option Chain's Greeks use the synthetic future, so their
-values can differ slightly. These notes are a desktop addition; the web pages
-do not show them.
+interest is as your broker reports it." GEX, IV Smile, Vol Surface and the
+Option Chain's Greeks all compute on the expiry's forward, the one its ATM call
+and put imply, checked against the strikes around them; IV Smile says when the
+chain gave no forward and the underlying price stood in. These notes are a
+desktop addition; the web pages do not show them.
+
+- IV Smile and Vol Surface solve IV off the expiry's forward, so a future
+  trading over spot does not show up as skew, and each expiry of the surface
+  is priced off its own forward, so a far expiry's carry does not show up as a
+  bend in the surface. When an expiry cannot be priced (on MCX, no future
+  outlives it, or its future returned no price), the surface leaves it out and
+  says which and why.
+- Option Greeks (`/ivchart`) prices each candle off the forward its own call
+  and put imply, so a future trading over spot does not lift the call's IV and
+  lower the put's. A candle in which one leg did not trade is priced at the
+  median forward-to-underlying ratio of the nearest candles of the same
+  session that gave one, once three have; a session with fewer borrows the
+  nearest session's ratio, and with none in the chart reads off the underlying
+  as before. Each point's `forward_source` says which it was.
+- On MCX, every tool prices an option against the future it is written on,
+  the first that expires on or after it, not the near-month future.
 
 Gamma Density says so when no option price in the chain gave an implied
 volatility: its bands and densities then use an assumed IV and are estimates.
 
 In the Option Chain, a Greek that cannot be computed for a leg (no quote, an
 expired chain, a price that gives no IV) shows as a dash, never as 0.00.
+
+- **Near expiry.** Time to expiry is the real time left to the cut-off: 15:30
+  IST for NFO and BFO, 12:30 for CDS, 17:30 for crypto, and for MCX the close
+  of that day's session in the market calendar (set it to 23:30 under Admin,
+  Market Timings while the US is on daylight saving time). Inside the last day
+  an IV above 500 percent is not shown: the price behind it is a last trade
+  from earlier. From the cut-off to the close a stock option, or an MCX
+  option on a commodity future, in the money shows delta 1 (call) or -1
+  (put), because it ends as a position in its underlying; index, currency,
+  crypto and MCX index options show 0.
+- **Open interest in lots and units.** NSE and BSE publish open interest in
+  units and MCX in lots. GEX, Strike Profile, Gamma Density and Max Pain weigh
+  each MCX lot by the units its price is quoted in (a GOLDM lot is 100 g quoted
+  per 10 g, so 10; a CRUDEOIL lot is 100 barrels, so 100), and NFO and BFO
+  open interest is counted once, not again times the lot size. OI Tracker,
+  OI Range and the GEX walls show open interest in lots.
+- **PCR** shows as a dash when the expiry has no call open interest to divide
+  by, not as 0.
 
 ## When open interest is missing
 

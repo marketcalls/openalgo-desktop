@@ -27,7 +27,7 @@ use super::core::{
     Reply,
 };
 use super::options_service::{
-    option_exchange, parse_underlying, resolve_option, OptionPick, ResolvedOption,
+    option_exchange, parse_underlying, resolve_option, OptionPick, ResolvedOption, NO_SPOT,
 };
 use super::order_service::{place_admitted, route_to_pending, uncertain_legs, Route};
 use crate::brokers::common::master_contract::format_strike;
@@ -234,8 +234,20 @@ fn numbered_legs(req: &Value) -> Vec<Value> {
         .collect()
 }
 
+/// Whether one underlying price serves every leg of a multi-order (web
+/// `legs_share_one_reference`, openalgo#2767). On an exchange with no spot
+/// each expiry's options are written on their own future, so a bare
+/// product has no single price and each leg resolves against the future of
+/// its own expiry; a futures contract named in `underlying` is the
+/// reference the caller chose, for every leg.
+fn legs_share_one_reference(underlying: &str, exchange: &str) -> bool {
+    let (_, embedded_expiry) = parse_underlying(underlying);
+    embedded_expiry.is_some() || !NO_SPOT.contains(&exchange.to_ascii_uppercase().as_str())
+}
+
 /// The underlying's LTP once, shared by every leg: from the ATM call of the
-/// request's expiry, else the first leg's.
+/// request's expiry, else the first leg's. `None` when the legs share no
+/// reference ([`legs_share_one_reference`]).
 async fn shared_underlying_ltp(
     ctx: &AppState,
     h: &BrokerHandle,
@@ -247,6 +259,9 @@ async fn shared_underlying_ltp(
             .find_map(|l| l.get("expiry_date").and_then(Value::as_str))
     });
     let named = OptionPick::from_request(req);
+    if !legs_share_one_reference(named.underlying, named.exchange) {
+        return None;
+    }
     let atm = OptionPick::atm(named.underlying, named.exchange, expiry, "CE");
     resolve_option(ctx, h, &atm)
         .await
@@ -525,3 +540,6 @@ fn multi_order_reply(
     );
     reply
 }
+
+#[cfg(test)]
+mod reference_tests;

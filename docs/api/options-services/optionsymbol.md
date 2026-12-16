@@ -151,7 +151,7 @@ When the price is exactly between two listed strikes, the lower one is ATM.
 |----------|-----------|
 | NSE_INDEX, BSE_INDEX, NSE, BSE | The underlying's LTP. Options are on NFO or BFO. |
 | NFO, BFO with a future (`NIFTY27OCT26FUT`) | The index or stock LTP (`NIFTY`); the expiry comes from the future |
-| MCX, CDS, BCD, NCO, NCDEX | The near-month unexpired future, as these have no spot |
+| MCX, CDS, BCD, NCO, NCDEX | The future the option is written on: the first unexpired future that expires on or after the option, as these have no spot |
 | CRYPTO | The perpetual future `<UNDERLYING>USDFUT` |
 
 ## Errors
@@ -164,7 +164,7 @@ When the price is exactly between two listed strikes, the lower one is ATM.
 | 403 | `Invalid openalgo apikey` | The key is wrong, or no broker is logged in. |
 | 404 | `No strikes found for NIFTY expiring 06-OCT-26. Please check expiry date or update master contract.` | No contracts for that expiry: a dashed or wrong date, an expiry that has passed, or an old master contract. |
 | 404 | `Option symbol NIFTY06OCT2622425CE not found in NFO. Symbol may not exist or master contract needs update.` | With `strike_int`, the computed strike is not listed (here `strike_int` 25 on NIFTY, whose strikes are 50 apart). |
-| 404 | `No unexpired futures contract for CRUDEOIL on MCX, so the ATM reference price cannot be determined. ...` | No near-month future in the master contract. |
+| 404 | `No CRUDEOIL futures contract on MCX expires on or after 17NOV26, so there is no contract to price a 17NOV26 option against. Check the expiry, or re-download the master contract.` | No future in the master contract outlives the option. |
 | 404 | `No perpetual futures found for BTC on CRYPTO` | No `BTCUSDFUT` in the master contract. |
 | 400 or 500 | `Failed to fetch LTP for NIFTY. <reason>` | The underlying's quote failed. |
 

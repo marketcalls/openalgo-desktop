@@ -781,7 +781,8 @@ substitute.
 - **The monthly rank is read off the data** as the last expiry within its
   calendar month, not off a weekday.
 - **A commodity option has no spot.** On MCX (and CDS, BCD, NCDEX, NCO) the
-  underlying is the nearest unexpired future.
+  underlying is the futures contract the option is written on, the first one
+  expiring on or after the option (openalgo#2767).
 - **`lot_size_for` is anchored**: the row must be the contract exactly or the
   base followed by the expiry, so `GOLD` never takes `GOLDM`'s lot size.
 - **`resolve_quantity` makes lots mean lots** and stores the lot count, so a

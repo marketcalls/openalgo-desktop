@@ -4,7 +4,6 @@
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::market_data_service::fetch_quote;
-use crate::analytics::black76::{self as bs, Flag};
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::{Quote, QuoteKey};
@@ -14,9 +13,20 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 
 mod chain_answer;
+mod chain_greeks;
+mod expiry_cutoff;
+mod forward;
+mod futures;
 mod greeks;
+mod greeks_answers;
+mod synthetic;
 pub use chain_answer::{option_chain_answer, option_chain_structure, ChainAnswer};
+pub use expiry_cutoff::{contract_cutoff, expiry_session_is_over};
+pub use forward::{chain_body_forward, chain_pairs, forward_json, years_left};
+pub(crate) use futures::option_contract_future;
+pub use futures::{near_future_symbol, no_underlying_future_message, option_future_symbol};
 pub use greeks::*;
+pub use synthetic::{synthetic_future, synthetic_future_price, SyntheticFuture};
 
 const MONTHS: [&str; 12] = [
     "JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC",
@@ -163,19 +173,18 @@ pub fn expiry_datetime(
         .map(|t| t.with_timezone(&Utc))
 }
 
-/// `(days, years)` to expiry; `None` once expired.
+/// `(days, years)` to the expiry cut-off; `None` at and after it (web
+/// `calculate_time_to_expiry`). No floor: the hour before the cut-off was
+/// priced as about an hour left whatever remained, which read the IV low
+/// (openalgo#2766); a price that needs a runaway IV inside the last day is
+/// not reported instead (`black76::iv_too_high_for_time_left`).
 pub fn time_to_expiry(expiry: DateTime<Utc>, now: DateTime<Utc>) -> Option<(f64, f64)> {
-    if expiry < now {
+    if expiry <= now {
         return None;
     }
     let secs = (expiry - now).num_microseconds().unwrap_or(0) as f64 / 1e6;
     let days = secs / 86400.0;
-    let years = days / 365.0;
-    if years < 0.0001 {
-        Some((0.0365, 0.0001))
-    } else {
-        Some((days, years))
-    }
+    Some((days, days / 365.0))
 }
 
 const NSE_INDICES: &[&str] = &[
@@ -188,7 +197,8 @@ const NSE_INDICES: &[&str] = &[
 ];
 const BSE_INDICES: &[&str] = &["SENSEX", "BANKEX", "SENSEX50"];
 /// Exchanges with no spot instrument (web `NO_SPOT_EXCHANGES`): an option
-/// on one is priced against the near-month future, and the future, the
+/// on one is priced against the future it is written on (the first that
+/// expires on or after it, openalgo#2767), and the future, the
 /// option and the quote all live on the exchange itself. The one list:
 /// the tools service and Flow's options nodes read it from here.
 pub const NO_SPOT: &[&str] = &["MCX", "CDS", "BCD", "NCDEX", "NCO"];
@@ -225,30 +235,6 @@ pub fn option_exchange(quote_exchange: &str) -> String {
         "CRYPTO" => "CRYPTO".into(),
         _ => "NFO".into(),
     }
-}
-
-/// The near-month unexpired future of `base` on a no-spot exchange.
-fn near_future(rows: &[SymToken], base: &str, exchange: &str, today: NaiveDate) -> Option<String> {
-    rows.iter()
-        .filter(|r| r.exchange == exchange && r.instrument_type == "FUT" && !r.expiry.is_empty())
-        .filter(|r| {
-            r.symbol
-                .strip_prefix(base)
-                .and_then(|rest| rest.strip_suffix("FUT"))
-                .map(|d| d.len() == 7 && parse_compact_expiry(d).is_some())
-                .unwrap_or(false)
-        })
-        .filter_map(|r| parse_oa_expiry(&r.expiry).map(|d| (d, r.symbol.clone())))
-        .filter(|(d, _)| *d >= today)
-        .min()
-        .map(|(_, s)| s)
-}
-
-/// The near-month unexpired future of `base` on `exchange` (web
-/// `resolve_underlying_quote` for exchanges without a spot).
-pub fn near_future_symbol(ctx: &AppState, base: &str, exchange: &str) -> Option<String> {
-    let snap = ctx.symbols.snapshot();
-    near_future(snap.rows(), base, exchange, today_ist(ctx))
 }
 
 /// `{base}{expiry}` options of one type on the options exchange, ascending
@@ -420,19 +406,15 @@ fn resolve_underlying(
             base.clone()
         }
     } else if NO_SPOT.contains(&ex_up.as_str()) {
-        match near_future(snap.rows(), &base, &ex_up, today_ist(ctx)) {
+        // MCX and the currency segments list no spot: an option is priced
+        // against the future of its own contract month (openalgo#2767).
+        match option_contract_future(snap.rows(), &base, &ex_up, &expiry, today_ist(ctx)) {
             Some(s) => s,
-            None if embedded_wins => {
-                return Err(Reply::error(404, format!(
-                    "No unexpired futures found for {} on {}. {} options are priced against the near-month future, which this product does not currently have.",
-                    base, ex_up, ex_up
-                )))
-            }
             None => {
-                return Err(Reply::error(404, format!(
-                    "No unexpired futures contract for {} on {}, so the ATM reference price cannot be determined. Check the symbol, or re-download the master contract.",
-                    base, ex_up
-                )))
+                return Err(Reply::error(
+                    404,
+                    no_underlying_future_message(&base, &ex_up, Some(&expiry)),
+                ))
             }
         }
     } else {
@@ -664,78 +646,6 @@ pub async fn option_symbol(ctx: &AppState, req: &Value) -> Reply {
     }
 }
 
-// ------------------------------------------------------------------ synthetic
-
-/// Synthetic future: ATM strike + call - put.
-pub async fn synthetic_future_price(
-    ctx: &AppState,
-    h: &BrokerHandle,
-    underlying: &str,
-    exchange: &str,
-    expiry: &str,
-) -> Result<(f64, f64, f64), Reply> {
-    let ce = OptionPick::atm(underlying, exchange, Some(expiry), "CE");
-    let ce = resolve_option(ctx, h, &ce).await?;
-    let pe = OptionPick {
-        known_ltp: Some(ce.underlying_ltp),
-        ..OptionPick::atm(underlying, exchange, Some(expiry), "PE")
-    };
-    let pe = resolve_option(ctx, h, &pe).await?;
-    let keys = [
-        QuoteKey::new(ce.exchange.clone(), ce.symbol.clone()),
-        QuoteKey::new(pe.exchange.clone(), pe.symbol.clone()),
-    ];
-    let rows = h
-        .broker
-        .get_multiquotes(&h.auth, &keys)
-        .await
-        .map_err(|e| Reply::broker_failure(&e, 500))?;
-    let ltp_of = |sym: &str| {
-        rows.iter()
-            .find(|r| r.symbol == sym)
-            .and_then(|r| r.data.as_ref())
-            .map(|q| q.ltp)
-            .filter(|l| *l != 0.0)
-    };
-    let Some(c) = ltp_of(&ce.symbol) else {
-        return Err(Reply::error(
-            500,
-            format!("Could not fetch LTP for Call option: {}", ce.symbol),
-        ));
-    };
-    let Some(p) = ltp_of(&pe.symbol) else {
-        return Err(Reply::error(
-            500,
-            format!("Could not fetch LTP for Put option: {}", pe.symbol),
-        ));
-    };
-    Ok((ce.strike, ce.strike + c - p, ce.underlying_ltp))
-}
-
-/// `syntheticfuture`.
-pub async fn synthetic_future(
-    ctx: &AppState,
-    underlying: &str,
-    exchange: &str,
-    expiry: &str,
-) -> Reply {
-    let h = match broker_handle(ctx) {
-        Ok(h) => h,
-        Err(r) => return r,
-    };
-    match synthetic_future_price(ctx, &h, underlying, exchange, expiry).await {
-        Ok((atm, price, ltp)) => Reply::ok(json!({
-            "atm_strike": float(atm),
-            "expiry": expiry,
-            "status": "success",
-            "synthetic_future_price": bs::py_round(price, 2),
-            "underlying": underlying,
-            "underlying_ltp": num(ltp),
-        })),
-        Err(r) => r,
-    }
-}
-
 // ------------------------------------------------------------------ chain
 
 /// One strike of a chain: the strike, the CE leg and the PE leg.
@@ -767,58 +677,6 @@ fn leg_json(row: &SymToken, label: &str, q: Option<&Quote>) -> Map<String, Value
     v.as_object().cloned().unwrap_or_default()
 }
 
-/// Attach IV and Greeks to a chain leg (web `calculate_chain_greeks`).
-fn add_leg_greeks(leg: &mut Map<String, Value>, call: bool, f: f64, k: f64, t: f64, r: f64) {
-    let price = leg.get("ltp").and_then(Value::as_f64).unwrap_or(0.0);
-    if price <= 0.0 || k <= 0.0 {
-        return;
-    }
-    let intrinsic = if call {
-        (f - k).max(0.0)
-    } else {
-        (k - f).max(0.0)
-    };
-    let tv = price - intrinsic;
-    let flag = if call { Flag::Call } else { Flag::Put };
-    let no_tv = tv <= 0.0 || (intrinsic > 0.0 && tv < 0.01);
-    let iv = if no_tv {
-        None
-    } else {
-        bs::implied_volatility(price, f, k, r, t, flag)
-            .ok()
-            .filter(|x| x.is_finite() && *x > 0.0)
-    };
-    match iv {
-        Some(iv) => {
-            let g = bs::greeks(flag, f, k, t, r, iv);
-            leg.insert(
-                "implied_volatility".into(),
-                json!(bs::py_round(iv * 100.0, 2)),
-            );
-            leg.insert("delta".into(), json!(bs::py_round(g.delta, 4)));
-            leg.insert("gamma".into(), json!(bs::py_round(g.gamma, 6)));
-            leg.insert("theta".into(), json!(bs::py_round(g.theta, 4)));
-            leg.insert("vega".into(), json!(bs::py_round(g.vega, 4)));
-        }
-        None => {
-            let delta = if intrinsic > 0.0 {
-                if call {
-                    1.0
-                } else {
-                    -1.0
-                }
-            } else {
-                0.0
-            };
-            leg.insert("implied_volatility".into(), json!(0));
-            leg.insert("delta".into(), json!(delta));
-            leg.insert("gamma".into(), json!(0));
-            leg.insert("theta".into(), json!(0));
-            leg.insert("vega".into(), json!(0));
-        }
-    }
-}
-
 /// `optionchain`.
 pub async fn option_chain(
     ctx: &AppState,
@@ -846,8 +704,14 @@ pub async fn option_chain(
 }
 
 #[cfg(test)]
+mod expiry_tests;
+#[cfg(test)]
+mod pricing_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+    use crate::analytics::black76 as bs;
 
     #[test]
     fn underlying_parsing() {
@@ -1000,18 +864,20 @@ mod tests {
         }
     }
 
-    #[test]
-    fn greeks_reply_shape() {
+    #[tokio::test]
+    async fn greeks_reply_shape() {
         let c = parse_option_symbol("NIFTY06OCT2622400CE").unwrap();
         let now = DateTime::<Utc>::from_timestamp(1791000272, 500_000_000).unwrap();
-        let r = GreeksInput::new("NIFTY06OCT2622400CE", "NFO", &c, 22453.35, 156.95).calculate(now);
+        let t = crate::state::testing::build(crate::brokers::BrokerRegistry::with(vec![]), now);
+        let r =
+            GreeksInput::new("NIFTY06OCT2622400CE", "NFO", &c, 22453.35, 156.95).calculate(&t.ctx);
         assert!(r.is_success());
         assert_eq!(r.body["implied_volatility"], json!(15.23));
         assert_eq!(r.body["interest_rate"], json!(0));
         assert_eq!(r.body["expiry_date"], json!("06-Oct-2026"));
         assert_eq!(r.body["days_to_expiry"], json!(3.2468));
         assert_eq!(r.body["greeks"]["delta"], json!(0.5686));
-        let deep = GreeksInput::new("X", "NFO", &c, 23000.0, 590.0).calculate(now);
+        let deep = GreeksInput::new("X", "NFO", &c, 23000.0, 590.0).calculate(&t.ctx);
         assert_eq!(deep.body["implied_volatility"], json!(0));
         assert_eq!(deep.body["greeks"]["delta"], json!(1.0));
     }

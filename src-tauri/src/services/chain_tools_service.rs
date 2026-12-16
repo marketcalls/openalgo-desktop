@@ -4,14 +4,17 @@
 //! quote call) and hands the numbers to [`crate::analytics::chain`].
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
+use super::oi_units::{contract_expiry, oi_unit, oi_units, units_per_oi};
 use super::options_service::{
-    expiry_datetime, greeks_underlying_exchange, option_chain_answer, parse_option_symbol,
-    synthetic_future_price, time_to_expiry, today_ist, ChainAnswer, GreeksInput,
+    chain_body_forward, contract_cutoff, forward_json, greeks_underlying_exchange,
+    option_chain_answer, parse_option_symbol, synthetic_future_price, time_to_expiry, today_ist,
+    ChainAnswer, GreeksInput,
 };
 use super::tools_service::{
     chain_options_exchange, fan_out, history_gate, history_rows, nearest_future, quote,
 };
 use crate::analytics::chain::{self, DensityInput, StrikeOi};
+use crate::analytics::parity_forward::{CheckedForward, ForwardSource};
 use crate::analytics::py_round;
 use crate::analytics::series::{cap_last_n_dates, trading_window};
 use crate::state::AppState;
@@ -206,8 +209,10 @@ async fn oi_snapshot(
     })
 }
 
+/// The put-call ratio, `null` with no call open interest (or volume): a
+/// ratio over nothing is not 0 (web openalgo#2772).
 fn pcr_json(p: Option<f64>) -> Value {
-    p.map(float).unwrap_or(json!(0))
+    p.map(float).unwrap_or(Value::Null)
 }
 
 /// `POST /oitracker/api/oi-data`.
@@ -228,6 +233,7 @@ pub async fn oi_data(ctx: &AppState, underlying: &str, exchange: &str, expiry: &
         "spot_price": field(&s.body, "underlying_ltp"),
         "futures_price": s.futures_price,
         "lot_size": s.lot_size.unwrap_or(1),
+        "oi_unit": oi_unit(exchange),
         "pcr_oi": pcr_json(s.pcr_oi),
         "pcr_volume": pcr_json(s.pcr_volume),
         "total_ce_oi": num(s.total_ce_oi),
@@ -255,7 +261,30 @@ pub async fn max_pain(ctx: &AppState, underlying: &str, exchange: &str, expiry: 
             "Open interest is zero at every strike of this expiry, so there is no max pain to show yet.",
         );
     }
-    let Some((strike, pain)) = chain::max_pain(&s.chain) else {
+    // Writers' losses weigh open interest in price units: an MCX count is a
+    // lot (openalgo#2775).
+    let underlying_name = s
+        .body
+        .get("underlying")
+        .and_then(Value::as_str)
+        .unwrap_or(underlying);
+    let per_contract = units_per_oi(
+        exchange,
+        s.lot_size.unwrap_or(1) as f64,
+        underlying_name,
+        contract_expiry(Some(expiry)),
+        1.0,
+    );
+    let in_units: Vec<StrikeOi> = s
+        .chain
+        .iter()
+        .map(|c| StrikeOi {
+            strike: c.strike,
+            ce_oi: c.ce_oi * per_contract,
+            pe_oi: c.pe_oi * per_contract,
+        })
+        .collect();
+    let Some((strike, pain)) = chain::max_pain(&in_units) else {
         return Reply::error(404, "No valid strike data available");
     };
     Reply::ok(json!({
@@ -283,15 +312,47 @@ fn leg_greeks(
     ltp: f64,
 ) -> Option<Value> {
     let c = parse_option_symbol(symbol).ok()?;
-    let r = GreeksInput::new(symbol, options_exchange, &c, spot, ltp).calculate(ctx.now());
+    let r = GreeksInput::new(symbol, options_exchange, &c, spot, ltp).calculate(ctx);
     (r.is_success() && r.body.get("status").and_then(Value::as_str) == Some("success"))
         .then_some(r.body)
+}
+
+/// The chain's checked forward, or spot with source `underlying` when the
+/// chain has no ATM strike (web `forward_price = spot_price` before the
+/// check).
+fn chain_forward_or_spot(
+    body: &Value,
+    spot: f64,
+    now: chrono::DateTime<chrono::Utc>,
+) -> CheckedForward {
+    chain_body_forward(body, now).unwrap_or(CheckedForward {
+        price: spot,
+        source: ForwardSource::Underlying,
+    })
 }
 
 fn spot_of(body: &Value) -> Option<f64> {
     body.get("underlying_ltp")
         .and_then(Value::as_f64)
         .filter(|s| *s > 0.0)
+}
+
+/// One count of a leg's open interest in the units its price is quoted in,
+/// by the leg's lot size (openalgo#2768, #2775): NFO and BFO publish units
+/// already, so the lot size is no longer multiplied in; an MCX count is a
+/// lot of the contract's price units.
+fn price_units_per_oi<'a>(
+    body: &Value,
+    underlying: &str,
+    opt_ex: &'a str,
+) -> impl Fn(f64) -> f64 + 'a {
+    let chain_underlying = body
+        .get("underlying")
+        .and_then(Value::as_str)
+        .unwrap_or(underlying)
+        .to_string();
+    let chain_expiry = contract_expiry(body.get("expiry_date").and_then(Value::as_str));
+    move |lot| oi_units(1.0, opt_ex, lot, &chain_underlying, chain_expiry)
 }
 
 /// `POST /gex/api/gex-data`.
@@ -310,7 +371,11 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
     let Some(spot) = spot_of(&body) else {
         return Reply::error(500, "Could not determine spot price");
     };
+    // Gamma is priced off the chain's checked forward, not spot
+    // (openalgo#2768): a future over spot otherwise moves every gamma.
+    let forward = chain_forward_or_spot(&body, spot, ctx.now()).price;
     let opt_ex = chain_options_exchange(exchange);
+    let per_count = price_units_per_oi(&body, underlying, &opt_ex);
     let mut lot_size = None;
     let mut out = Vec::new();
     let mut gex_rows = Vec::new();
@@ -332,7 +397,7 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
                 lot_size = Some(lot);
             }
             if ltp > 0.0 && oi > 0.0 {
-                if let Some(g) = leg_greeks(ctx, &sym, &opt_ex, spot, ltp) {
+                if let Some(g) = leg_greeks(ctx, &sym, &opt_ex, forward, ltp) {
                     let gamma = g
                         .get("greeks")
                         .and_then(|x| x.get("gamma"))
@@ -340,10 +405,10 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
                         .unwrap_or(0.0);
                     // The theoretical (deep ITM) answer carries an integer 0.
                     let is_float = g["greeks"]["gamma"].is_f64();
-                    return (oi, gamma, lot as f64, is_float);
+                    return (oi, gamma, per_count(lot as f64), is_float);
                 }
             }
-            (oi, 0.0, lot as f64, false)
+            (oi, 0.0, per_count(lot as f64), false)
         };
         let (ce_oi, ce_g, ce_lot, ce_f) = side(leg(&item, "ce"));
         let (pe_oi, pe_g, pe_lot, pe_f) = side(leg(&item, "pe"));
@@ -373,6 +438,7 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
         "spot_price": field(&body, "underlying_ltp"),
         "futures_price": futures_price,
         "lot_size": lot_size.unwrap_or(1),
+        "oi_unit": oi_unit(&opt_ex),
         "atm_strike": field(&body, "atm_strike"),
         "expiry_date": expiry,
         "pcr_oi": pcr_json(chain::pcr(t_pe_oi, t_ce_oi)),
@@ -396,13 +462,16 @@ pub async fn iv_smile(ctx: &AppState, underlying: &str, exchange: &str, expiry: 
     };
     let opt_ex = chain_options_exchange(exchange);
     let atm = body.get("atm_strike").and_then(Value::as_f64);
+    // IV is solved off the expiry's checked forward (openalgo#2769), so a
+    // future over spot does not show up as skew.
+    let forward = chain_forward_or_spot(&body, spot, ctx.now());
     let iv_of = |l: Option<&Map<String, Value>>| -> Option<f64> {
         let sym = ls(l, "symbol")?;
         let ltp = lf(l, "ltp");
         if ltp <= 0.0 {
             return None;
         }
-        let g = leg_greeks(ctx, &sym, &opt_ex, spot, ltp)?;
+        let g = leg_greeks(ctx, &sym, &opt_ex, forward.price, ltp)?;
         g.get("implied_volatility")
             .and_then(Value::as_f64)
             .filter(|v| *v > 0.0)
@@ -427,6 +496,8 @@ pub async fn iv_smile(ctx: &AppState, underlying: &str, exchange: &str, expiry: 
         "status": "success",
         "underlying": body.get("underlying").cloned().unwrap_or_else(|| json!(underlying)),
         "spot_price": field(&body, "underlying_ltp"),
+        "forward_price": forward_json(forward),
+        "forward_source": forward.source,
         "atm_strike": field(&body, "atm_strike"),
         "atm_iv": opt_float(chain::atm_iv(atm_ce, atm_pe)),
         "skew": opt_float(skew),
@@ -457,7 +528,9 @@ pub async fn gamma_density(
     let Some(spot) = spot_of(&body).filter(|_| !items.is_empty()) else {
         return Reply::error(404, "Spot price or option chain unavailable");
     };
-    let (t_years, dte_days) = expiry_datetime(expiry, exchange, None)
+    let opt_ex = chain_options_exchange(exchange);
+    let base = underlying.to_ascii_uppercase();
+    let (t_years, dte_days) = contract_cutoff(ctx, expiry, &opt_ex, &base, None)
         .and_then(|e| time_to_expiry(e, ctx.now()))
         .map(|(d, y)| (y, d))
         .unwrap_or((0.0, 0.0));
@@ -472,6 +545,7 @@ pub async fn gamma_density(
         atm,
         t_years,
         rate_pct / 100.0,
+        density_units_per_oi(&body, &items, &opt_ex, underlying, expiry),
     );
     if g.atm_iv_source == chain::AtmIvSource::Assumed {
         tracing::warn!(
@@ -489,6 +563,40 @@ pub async fn gamma_density(
     Reply::ok(gamma_density_body(
         &body, underlying, exchange, expiry, &priced, &g,
     ))
+}
+
+/// Price units in one count of the chain's open interest (web
+/// `calculate_gamma_density`'s `per_contract`, openalgo#2775): the first
+/// leg's lot size stands in where the exchange's unit is a lot of unknown
+/// size.
+fn density_units_per_oi(
+    body: &Value,
+    items: &[Value],
+    options_exchange: &str,
+    underlying: &str,
+    expiry: &str,
+) -> f64 {
+    let lot = items
+        .iter()
+        .flat_map(|item| [leg(item, "ce"), leg(item, "pe")])
+        .flatten()
+        .find_map(|l| {
+            l.get("lotsize")
+                .and_then(Value::as_f64)
+                .filter(|x| *x != 0.0)
+        })
+        .unwrap_or(1.0);
+    let name = body
+        .get("underlying")
+        .and_then(Value::as_str)
+        .unwrap_or(underlying);
+    units_per_oi(
+        options_exchange,
+        lot,
+        name,
+        contract_expiry(Some(expiry)),
+        1.0,
+    )
 }
 
 /// The synthetic future of the chain's underlying and expiry, which
@@ -510,7 +618,7 @@ async fn chain_forward(
     synthetic_future_price(ctx, h, &base, &ux, &expiry.to_ascii_uppercase())
         .await
         .ok()
-        .map(|(_, f, _)| py_round(f, 2))
+        .map(|s| py_round(s.price, 2))
 }
 
 /// Strike, OI and LTP of both legs of each chain row.
@@ -821,5 +929,22 @@ fn note_partial_oi_change(out: &mut Value, prev: &PreviousOi, requested: usize) 
         m.insert("oi_change_requested".into(), json!(requested));
         m.insert("oi_change_failed".into(), json!(prev.failed));
         m.insert("oi_change_omitted".into(), json!(prev.omitted));
+    }
+}
+
+#[cfg(test)]
+mod mcx_unit_tests;
+
+#[cfg(test)]
+mod pcr_tests {
+    use super::*;
+
+    /// Web `test_put_call_ratio.py` (openalgo#2772): with no call open
+    /// interest the ratio is null, which the pages show as a dash; it read 0.
+    #[test]
+    fn no_call_open_interest_has_no_ratio() {
+        assert_eq!(pcr_json(chain::pcr(500.0, 0.0)), Value::Null);
+        assert_eq!(pcr_json(chain::pcr(500.0, 250.0)), json!(2.0));
+        assert_eq!(pcr_json(chain::pcr(0.0, 250.0)), json!(0.0));
     }
 }

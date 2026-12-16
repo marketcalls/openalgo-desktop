@@ -1,24 +1,22 @@
 //! History-driven tools (web `iv_chart_service.py`,
 //! `straddle_chart_service.py`, `custom_straddle_service.py`,
-//! `vol_surface_service.py`, `strategy_chart_service.py`,
-//! `multi_strike_oi_service.py`). Broker history goes through the shared
+//! `strategy_chart_service.py`, `multi_strike_oi_service.py`). Broker history goes through the shared
 //! bounded fan-out; the arithmetic lives in [`crate::analytics`].
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
-use super::market_data_service;
-use super::options_service::{
-    available_strikes, expiry_datetime, parse_option_symbol, today_ist, GreeksInput,
-};
+use super::options_service::{available_strikes, contract_cutoff, parse_option_symbol, today_ist};
 use super::tools_service::{
-    history_bars, many_histories, quote, resolve_reference, strategy_reference, Reference,
+    history_bars, many_histories, missing_reference_message, nearest_leg_expiry, quote,
+    resolve_reference, strategy_reference, Reference,
 };
 use crate::analytics::black76::Flag;
+use crate::analytics::candle_forward::forwards_by_candle;
 use crate::analytics::series::{
     cap_last_n_dates, closes, combined_premium, credit_tag, explicit_window, iv_series,
     trading_window, Bar,
 };
 use crate::analytics::straddle::{self, StrikeLegs, StrikeMap};
-use crate::analytics::{closest_strike, py_round, surface};
+use crate::analytics::{closest_strike, py_round};
 use crate::brokers::common::master_contract::format_strike;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
@@ -26,7 +24,7 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
-fn option_symbol(base: &str, expiry: &str, strike: f64, ot: &str) -> String {
+pub(super) fn option_symbol(base: &str, expiry: &str, strike: f64, ot: &str) -> String {
     format!(
         "{}{}{}{}",
         base,
@@ -36,7 +34,7 @@ fn option_symbol(base: &str, expiry: &str, strike: f64, ot: &str) -> String {
     )
 }
 
-fn strikes_for(ctx: &AppState, r: &Reference, expiry: &str) -> Vec<f64> {
+pub(super) fn strikes_for(ctx: &AppState, r: &Reference, expiry: &str) -> Vec<f64> {
     let snap = ctx.symbols.snapshot();
     available_strikes(
         snap.rows(),
@@ -47,7 +45,7 @@ fn strikes_for(ctx: &AppState, r: &Reference, expiry: &str) -> Vec<f64> {
     )
 }
 
-fn data(v: Value) -> Reply {
+pub(super) fn data(v: Value) -> Reply {
     Reply::ok(json!({"status": "success", "data": v}))
 }
 
@@ -126,7 +124,7 @@ pub async fn default_symbols(
         Ok(h) => h,
         Err(r) => return r,
     };
-    let r = match resolve_reference(ctx, underlying, exchange) {
+    let r = match resolve_reference(ctx, underlying, exchange, expiry) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -166,7 +164,7 @@ pub async fn iv_chart(
         Err(r) => return r,
     };
     let window = trading_window(today_ist(ctx), days);
-    let r = match resolve_reference(ctx, underlying, exchange) {
+    let r = match resolve_reference(ctx, underlying, exchange, expiry) {
         Ok(r) => r,
         Err(e) => return e,
     };
@@ -191,7 +189,7 @@ pub async fn iv_chart(
         return Reply::error(400, "Could not determine ATM strike");
     };
     let Some(expiry_ts) =
-        expiry_datetime(&c.expiry, &r.options_exchange, None).map(|e| e.timestamp())
+        contract_cutoff(ctx, &c.expiry, &r.options_exchange, &c.base, None).map(|e| e.timestamp())
     else {
         return Reply::error(400, "Could not determine ATM strike");
     };
@@ -221,19 +219,14 @@ pub async fn iv_chart(
     if u.is_empty() {
         return Reply::error(404, "No underlying history data available for today");
     }
-    let und = closes(&u);
-    let mut out = Vec::new();
-    for (sym, ot, flag, bars) in [(&a.ce, "CE", Flag::Call, ce), (&a.pe, "PE", Flag::Put, pe)] {
-        let Some(Ok(bars)) = bars else { continue };
-        if bars.is_empty() {
-            continue;
-        }
-        let pts = iv_series(&closes(&bars), &und, c.strike, expiry_ts, flag, 0.0);
-        let pts = cap_last_n_dates(pts, days, |p| p.time);
-        out.push(
-            json!({"symbol": sym, "option_type": ot, "strike": float(c.strike), "iv_data": pts}),
-        );
-    }
+    let leg_bars = |got: Option<Result<Vec<Bar>, Reply>>| {
+        got.and_then(Result::ok).filter(|bars| !bars.is_empty())
+    };
+    let legs = [
+        (a.ce.as_str(), "CE", Flag::Call, leg_bars(ce)),
+        (a.pe.as_str(), "PE", Flag::Put, leg_bars(pe)),
+    ];
+    let out = leg_iv_series(&closes(&u), legs, c.strike, expiry_ts, days);
     if out.is_empty() {
         return Reply::error(404, "No option history data available for today");
     }
@@ -246,6 +239,47 @@ pub async fn iv_chart(
         "interval": interval,
         "series": out,
     }))
+}
+
+/// One ATM leg of the IV chart: its symbol, `CE` or `PE`, its flag and its
+/// candles (`None` when its history failed or was empty).
+type IvLeg<'a> = (&'a str, &'static str, Flag, Option<Vec<Bar>>);
+
+/// Each leg's IV series, capped to the last `days` dates. Every candle is
+/// solved off the forward its own call and put imply (openalgo#2770), not
+/// the underlying's close.
+fn leg_iv_series(
+    und: &BTreeMap<i64, f64>,
+    legs: [IvLeg<'_>; 2],
+    strike: f64,
+    expiry_ts: i64,
+    days: i64,
+) -> Vec<Value> {
+    let [ce, pe] = &legs;
+    let forwards = forwards_by_candle(
+        (
+            ce.3.as_deref().unwrap_or(&[]),
+            pe.3.as_deref().unwrap_or(&[]),
+        ),
+        und,
+        strike,
+        expiry_ts,
+    );
+    legs.iter()
+        .filter_map(|(sym, ot, flag, bars)| {
+            let pts = iv_series(
+                &closes(bars.as_ref()?),
+                und,
+                &forwards,
+                strike,
+                expiry_ts,
+                *flag,
+                0.0,
+            );
+            let pts = cap_last_n_dates(pts, days, |p| p.time);
+            Some(json!({"symbol": sym, "option_type": ot, "strike": float(strike), "iv_data": pts}))
+        })
+        .collect()
 }
 
 /// Underlying bars, their ATM strikes and every ATM strike's option history:
@@ -267,7 +301,7 @@ async fn straddle_inputs(
     messages: (&str, &str, &str),
 ) -> Result<StraddleInputs, Reply> {
     let window = trading_window(today_ist(ctx), days);
-    let r = resolve_reference(ctx, underlying, exchange)?;
+    let r = resolve_reference(ctx, underlying, exchange, expiry)?;
     let strikes = strikes_for(ctx, &r, expiry);
     if strikes.is_empty() {
         return Err(Reply::error(
@@ -453,137 +487,6 @@ pub async fn custom_straddle(
     }))
 }
 
-/// The LTP of each symbol in a multiquotes answer (0 when it has none).
-fn result_ltps(body: &Value) -> HashMap<String, f64> {
-    body.get("results")
-        .and_then(Value::as_array)
-        .map(|rs| {
-            rs.iter()
-                .filter_map(|x| {
-                    let s = x.get("symbol")?.as_str()?.to_string();
-                    let d = x.get("data").unwrap_or(x);
-                    Some((s, d.get("ltp").and_then(Value::as_f64).unwrap_or(0.0)))
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// One cell of the surface: the option's implied volatility, or null when
-/// it has no price or no positive IV.
-fn iv_cell(sym: &str, exchange: &str, spot: f64, px: f64, now: DateTime<Utc>) -> Value {
-    if px <= 0.0 {
-        return Value::Null;
-    }
-    let Ok(c) = parse_option_symbol(sym) else {
-        return Value::Null;
-    };
-    let g = GreeksInput::new(sym, exchange, &c, spot, px).calculate(now);
-    g.body
-        .get("implied_volatility")
-        .and_then(Value::as_f64)
-        .filter(|v| g.is_success() && *v > 0.0)
-        .map(|v| float(py_round(v, 2)))
-        .unwrap_or(Value::Null)
-}
-
-/// Days to an expiry, to one decimal (0 when it cannot be worked out).
-fn expiry_dte(r: &Reference, e: &str, grid: &[f64], now: DateTime<Utc>) -> Value {
-    grid.first()
-        .and_then(|k| parse_option_symbol(&option_symbol(&r.base, e, *k, "CE")).ok())
-        .and_then(|c| expiry_datetime(&c.expiry, &r.options_exchange, None))
-        .map(|x| {
-            let d = ((x - now).num_milliseconds() as f64 / 86_400_000.0).max(0.0);
-            float(py_round(d, 1))
-        })
-        .unwrap_or(json!(0))
-}
-
-/// `POST /volsurface/api/surface-data`.
-pub async fn vol_surface(
-    ctx: &AppState,
-    underlying: &str,
-    exchange: &str,
-    expiries: &[String],
-    strike_count: usize,
-) -> Reply {
-    if expiries.is_empty() {
-        return Reply::error(400, "At least one expiry is required");
-    }
-    let h = match broker_handle(ctx) {
-        Ok(h) => h,
-        Err(r) => return r,
-    };
-    let r = match resolve_reference(ctx, underlying, exchange) {
-        Ok(r) => r,
-        Err(e) => return e,
-    };
-    let q = match quote(ctx, &h, &r.quote_symbol, &r.quote_exchange).await {
-        Ok(q) => q,
-        Err(e) => {
-            return Reply::error(
-                e.status,
-                format!("Failed to fetch LTP for {}: {}", r.base, e.message()),
-            )
-        }
-    };
-    if q.ltp == 0.0 || !q.ltp.is_finite() {
-        return Reply::error(500, format!("No LTP for {}", r.base));
-    }
-    let mut per_expiry: Vec<(String, f64, Vec<f64>)> = Vec::new();
-    for e in expiries {
-        let strikes = strikes_for(ctx, &r, e);
-        if strikes.is_empty() {
-            tracing::warn!("No strikes found for {} expiry {}, skipping", r.base, e);
-            continue;
-        }
-        if let Some((atm, w)) = surface::strike_window(&strikes, q.ltp, strike_count) {
-            per_expiry.push((e.clone(), atm, w));
-        }
-    }
-    if per_expiry.is_empty() {
-        return Reply::error(404, "No valid expiry data found");
-    }
-    let windows: Vec<Vec<f64>> = per_expiry.iter().map(|(_, _, w)| w.clone()).collect();
-    let grid = surface::common_grid(&windows);
-    let atm = per_expiry[0].1;
-    let now = ctx.now();
-    let mut grid_rows = Vec::new();
-    let mut info = Vec::new();
-    for (e, _, _) in &per_expiry {
-        let syms: Vec<(String, String)> = grid
-            .iter()
-            .map(|k| {
-                (
-                    option_symbol(&r.base, e, *k, surface::otm_side(*k, atm)),
-                    r.options_exchange.clone(),
-                )
-            })
-            .collect();
-        // One batched quote call per expiry.
-        let mq = market_data_service::multiquotes(ctx, &syms).await;
-        let ltps = result_ltps(&mq.body);
-        let row: Vec<Value> = syms
-            .iter()
-            .map(|(sym, _)| {
-                let px = ltps.get(sym).copied().unwrap_or(0.0);
-                iv_cell(sym, &r.options_exchange, q.ltp, px, now)
-            })
-            .collect();
-        grid_rows.push(row);
-        let dte = expiry_dte(&r, e, &grid, now);
-        info.push(json!({"date": e, "dte": dte}));
-    }
-    data(json!({
-        "underlying": r.base,
-        "underlying_ltp": num(q.ltp),
-        "atm_strike": float(atm),
-        "strikes": grid,
-        "expiries": info,
-        "surface": grid_rows,
-    }))
-}
-
 // ------------------------------------------------------- strategy builder
 
 /// A Strategy Builder leg that contributes (web `_normalize_leg`): active,
@@ -674,20 +577,20 @@ fn chart_prologue(ctx: &AppState, req: &ChartRequest) -> Result<ChartPrologue, R
     if legs.is_empty() {
         return Err(Reply::error(400, "No active option legs provided"));
     }
+    let leg_expiry = nearest_leg_expiry(legs.iter().map(|l| l.symbol.as_str()));
     let Some(reference) = strategy_reference(
         ctx,
         &base,
         &req.exchange,
-        req.underlying_symbol.as_deref(),
-        req.underlying_exchange.as_deref(),
+        (
+            req.underlying_symbol.as_deref(),
+            req.underlying_exchange.as_deref(),
+        ),
+        leg_expiry.as_deref(),
     ) else {
         return Err(Reply::error(
             404,
-            format!(
-                "No unexpired futures found for {} on {}",
-                base,
-                req.exchange.to_ascii_uppercase()
-            ),
+            missing_reference_message(&base, &req.exchange, leg_expiry.as_deref()),
         ));
     };
     Ok(ChartPrologue {

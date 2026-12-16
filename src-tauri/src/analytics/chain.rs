@@ -86,16 +86,18 @@ pub struct GexRow {
     pub net_gex: f64,
 }
 
-/// GEX = gamma * OI * lot size per side; net = call - put (web
-/// `gex_service.get_gex_data`). Gammas arrive as the Greeks service
-/// returns them (6 decimals).
+/// GEX = gamma * open interest in price units per side, each side's open
+/// interest times the price units one count of it holds (1 on NFO and BFO,
+/// `services::oi_units`); net = call - put (web `gex_service.get_gex_data`,
+/// openalgo#2768). Gammas arrive as the Greeks service returns them (6
+/// decimals).
 pub fn gex_row(
     strike: f64,
-    (ce_oi, ce_gamma, ce_lot): (f64, f64, f64),
-    (pe_oi, pe_gamma, pe_lot): (f64, f64, f64),
+    (ce_oi, ce_gamma, ce_units): (f64, f64, f64),
+    (pe_oi, pe_gamma, pe_units): (f64, f64, f64),
 ) -> GexRow {
-    let ce_gex = ce_gamma * ce_oi * ce_lot;
-    let pe_gex = pe_gamma * pe_oi * pe_lot;
+    let ce_gex = ce_gamma * ce_oi * ce_units;
+    let pe_gex = pe_gamma * pe_oi * pe_units;
     GexRow {
         strike,
         ce_oi,
@@ -230,14 +232,28 @@ pub struct GammaDensity {
     pub expiry_band: Band,
 }
 
-/// Web `_safe_iv`: a finite IV in `(0, 5]`, else `None`.
+/// The volatility of a leg whose IV is not reported (at or above the
+/// no-arbitrage bound, or more than the time left can carry): it is worth
+/// its intrinsic value, so its gamma is 0 (web `NOT_REPORTED_IV`).
+pub const NOT_REPORTED_IV: f64 = 0.0;
+
+/// Web `_safe_iv`: the leg's IV as a decimal, however high (openalgo#2773);
+/// [`NOT_REPORTED_IV`] when it is not reported; `None` when it cannot be
+/// inverted (the strike then takes the ATM IV).
 pub fn safe_iv(price: f64, f: f64, k: f64, r: f64, t: f64, flag: Flag) -> Option<f64> {
     if price <= 0.0 || f <= 0.0 || k <= 0.0 || t <= 0.0 {
         return None;
     }
-    b76::implied_volatility(price, f, k, r, t, flag)
+    if b76::at_or_above_no_arbitrage_bound(price, f, k, r, t, flag) {
+        return Some(NOT_REPORTED_IV);
+    }
+    let iv = b76::implied_volatility(price, f, k, r, t, flag)
         .ok()
-        .filter(|iv| iv.is_finite() && *iv > 0.0 && *iv <= 5.0)
+        .filter(|iv| iv.is_finite() && *iv > 0.0)?;
+    if b76::iv_too_high_for_time_left(iv, t) {
+        return Some(NOT_REPORTED_IV);
+    }
+    Some(iv)
 }
 
 /// Web `_safe_gamma`: a finite, non-negative gamma, else 0.
@@ -258,7 +274,8 @@ pub fn safe_gamma(f: f64, k: f64, t: f64, r: f64, sigma: f64) -> f64 {
 /// to-expiry horizon, plus expected-move bands from the ATM IV.
 ///
 /// `forward` prices the options; `spot` centres the bands. `t_years` is 0
-/// once the contract has expired.
+/// once the contract has expired. `units_per_oi` is the price units one
+/// count of open interest holds (`services::oi_units`, openalgo#2775).
 pub fn gamma_density(
     chain: &[DensityInput],
     spot: f64,
@@ -266,6 +283,7 @@ pub fn gamma_density(
     atm_strike: Option<f64>,
     t_years: f64,
     r: f64,
+    units_per_oi: f64,
 ) -> GammaDensity {
     let t_intraday = if t_years > 0.0 {
         t_years.min(INTRADAY_T_YEARS)
@@ -280,6 +298,7 @@ pub fn gamma_density(
         t_expiry: t_years,
         t_intraday,
         r,
+        units_per_oi,
     };
     let (rows, peak_intraday_strike, peak_expiry_strike) =
         density_rows(&priced.legs, &horizons, atm_iv);
@@ -333,7 +352,12 @@ fn implied_legs(
         }
         let ce_iv = safe_iv(c.ce_ltp, forward, c.strike, r, t_years, Flag::Call);
         let pe_iv = safe_iv(c.pe_ltp, forward, c.strike, r, t_years, Flag::Put);
-        let sides: Vec<f64> = [ce_iv, pe_iv].into_iter().flatten().collect();
+        // A leg whose IV is not reported adds nothing to the strike's IV.
+        let sides: Vec<f64> = [ce_iv, pe_iv]
+            .into_iter()
+            .flatten()
+            .filter(|v| *v > 0.0)
+            .collect();
         let strike_iv = (!sides.is_empty()).then(|| sides.iter().sum::<f64>() / sides.len() as f64);
         if let Some(v) = strike_iv {
             out.strike_ivs.push(v);
@@ -381,6 +405,7 @@ struct Horizons {
     t_expiry: f64,
     t_intraday: f64,
     r: f64,
+    units_per_oi: f64,
 }
 
 /// Gamma x OI per strike at both horizons, and the strikes where each
@@ -400,8 +425,9 @@ fn density_rows(
             let pe_sigma = l.pe_iv.unwrap_or(atm_iv);
             // Black-76 gamma is the same for a call and a put.
             let density = |t: f64| {
-                safe_gamma(h.forward, k, t, h.r, ce_sigma) * l.input.ce_oi
-                    + safe_gamma(h.forward, k, t, h.r, pe_sigma) * l.input.pe_oi
+                (safe_gamma(h.forward, k, t, h.r, ce_sigma) * l.input.ce_oi
+                    + safe_gamma(h.forward, k, t, h.r, pe_sigma) * l.input.pe_oi)
+                    * h.units_per_oi
             };
             let (e, i) = (density(h.t_expiry), density(h.t_intraday));
             if e > max_e {
@@ -527,7 +553,7 @@ mod tests {
             }
         };
         let chain: Vec<DensityInput> = (0..9).map(|i| mk(22_000.0 + 100.0 * i as f64)).collect();
-        let g = gamma_density(&chain, f, f, Some(22_400.0), t, 0.0);
+        let g = gamma_density(&chain, f, f, Some(22_400.0), t, 0.0, 1.0);
         assert_eq!(g.atm_iv_source, AtmIvSource::Atm);
         assert_eq!(g.estimated_iv_legs, 0);
         assert!((g.atm_iv - 0.18).abs() < 1e-6);
@@ -564,6 +590,7 @@ mod tests {
             Some(100.0),
             t,
             0.0,
+            1.0,
         );
         assert_eq!(g.atm_iv_source, AtmIvSource::Assumed);
         assert_eq!(g.estimated_iv_legs, 4);
@@ -586,6 +613,7 @@ mod tests {
             Some(100.0),
             t,
             0.0,
+            1.0,
         );
         assert_eq!(g.atm_iv_source, AtmIvSource::Median);
         // Upper median of [0.20, 0.30], as the web picks it.
@@ -604,7 +632,7 @@ mod tests {
             ce_ltp: 0.0,
             pe_ltp: 0.0,
         }];
-        let g = gamma_density(&chain, 100.0, 100.0, Some(100.0), 0.0, 0.0);
+        let g = gamma_density(&chain, 100.0, 100.0, Some(100.0), 0.0, 0.0, 1.0);
         assert_eq!(g.atm_iv_source, AtmIvSource::Assumed);
         assert_eq!(g.estimated_iv_legs, 2);
         assert_eq!(g.atm_iv, FALLBACK_IV);
@@ -613,5 +641,41 @@ mod tests {
         assert!(g.rows[0].density_intraday > 0.0);
         assert_eq!(g.peak_expiry_strike, None);
         assert_eq!(g.rows[0].iv, None);
+    }
+
+    /// Web `_safe_iv` (openalgo#2773): a price at the forward and a stale
+    /// price inside the last day read the not-reported IV (gamma 0); a price
+    /// two days out at 600 percent is solved, where the old filter dropped
+    /// anything above 500 and the strike took the ATM IV.
+    #[test]
+    fn unreported_ivs_price_no_gamma() {
+        let hour = 1.0 / 24.0 / 365.0;
+        assert_eq!(
+            safe_iv(24_000.0, 24_000.0, 23_000.0, 0.0, hour, Flag::Call),
+            Some(0.0)
+        );
+        let stale = b76::price(Flag::Call, 24_000.0, 24_000.0, hour, 0.0, 6.0);
+        assert_eq!(
+            safe_iv(stale, 24_000.0, 24_000.0, 0.0, hour, Flag::Call),
+            Some(NOT_REPORTED_IV)
+        );
+        let t = 2.0 / 365.0;
+        let far = b76::price(Flag::Call, 24_000.0, 26_400.0, t, 0.0, 6.0);
+        let iv = safe_iv(far, 24_000.0, 26_400.0, 0.0, t, Flag::Call).unwrap();
+        assert!((iv - 6.0).abs() < 1e-9, "{iv}");
+        assert_eq!(safe_iv(0.0, 24_000.0, 24_000.0, 0.0, t, Flag::Call), None);
+        // GOLDM open interest in lots, 10 price units a lot: ten times the
+        // density of the same count in units.
+        let input = DensityInput {
+            strike: 100.0,
+            ce_oi: 10.0,
+            pe_oi: 0.0,
+            ce_ltp: 0.0,
+            pe_ltp: 0.0,
+        };
+        let one = gamma_density(&[input], 100.0, 100.0, Some(100.0), t, 0.0, 1.0);
+        let ten = gamma_density(&[input], 100.0, 100.0, Some(100.0), t, 0.0, 10.0);
+        let ratio = ten.rows[0].density_expiry / one.rows[0].density_expiry;
+        assert!((ratio - 10.0).abs() < 1e-9, "{ratio}");
     }
 }

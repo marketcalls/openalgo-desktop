@@ -449,3 +449,31 @@ async fn an_open_interest_gap_is_totalled_as_zero() {
     assert_eq!(body["call_wall"], json!(20_000.0));
     assert_eq!(body["put_wall"], Value::Null);
 }
+
+/// Web `test_mcx_open_interest_in_lots.py`: MCX publishes open interest in
+/// lots, and a GOLDM lot holds 10 of the 10 g units its price is quoted in
+/// (100 g, not its lot size of 100). 391 lots are 3,910 units: GEX =
+/// 0.001 x 3910 x 2e4^2 x 1% / 1e7 = 1.564 crore and DEX = 0.5 x 3910 x 2e4
+/// / 1e7 = 3.91 crore; the cell keeps the 391 as published. Counted as
+/// units it read 0.1564 and 0.391.
+#[tokio::test]
+async fn mcx_open_interest_is_weighed_in_price_units() {
+    let mut ce = priced(391, 0.001, 0.5);
+    ce["lotsize"] = json!(100);
+    let rows = vec![row(20_000.0, ce, Value::Null)];
+    let mut answer = chain(rows, 3.0).unwrap();
+    answer.body["underlying"] = json!("GOLDM");
+    answer.body["expiry_date"] = json!("26DEC26");
+    let req = ProfileRequest {
+        underlying: "GOLDM".into(),
+        exchange: "MCX".into(),
+        expiries: vec!["26DEC26".into()],
+        range_pct: None,
+    };
+    let fetch = |_: String, _: i64| std::future::ready(Ok(answer.clone()));
+    let body = profile(fetch, &req, now()).await.unwrap();
+    let cell = &body["expiries"][0]["cells"][0];
+    assert!(close(&cell["ce_gex"], 1.564), "{cell}");
+    assert!(close(&cell["ce_dex"], 3.91), "{cell}");
+    assert_eq!(cell["ce_oi"], json!(391));
+}
