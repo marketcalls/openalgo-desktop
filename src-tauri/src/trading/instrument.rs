@@ -11,10 +11,12 @@
 //!
 //! The record states the exchange's regular window, which every historical bar
 //! is read against; today's effective window (a special session, an evening
-//! session on a holiday) travels beside it under `today`.
+//! session on a holiday, an index contract's expiry day) travels beside it
+//! under `today`.
 
 use crate::brokers::common::symbols::SymToken;
-use crate::db::sqlite::market_calendar as cal;
+use crate::db::sqlite::market_calendar::{self as cal, SessionWindow};
+use crate::services::contract_session::{terms_session_window, ContractTerms};
 use crate::state::AppState;
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Map, Value};
@@ -99,13 +101,26 @@ fn positive(value: f64) -> Option<Value> {
     }
 }
 
-/// Today's effective window on the calendar.
+/// Today's effective window for the contract: the calendar's, ended at
+/// 15:30 for an NFO or BFO index future or option on its expiry day
+/// (`services::contract_session`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Today {
     pub date: NaiveDate,
     /// `(start_ms, end_ms)` epoch milliseconds, or `None` when closed.
     pub window: Option<(i64, i64)>,
     pub is_special: bool,
+}
+
+impl Today {
+    /// The record's today from a session window (`None` when closed).
+    pub(crate) fn of(date: NaiveDate, window: Option<SessionWindow>) -> Self {
+        Self {
+            date,
+            window: window.map(|w| (w.start_ms, w.end_ms)),
+            is_special: window.is_some_and(|w| w.is_special),
+        }
+    }
 }
 
 /// The record, from what the platform holds. Pure, so the shape is tested
@@ -251,22 +266,13 @@ fn read(ctx: &AppState, symbol: &str, exchange: &str, date: NaiveDate) -> (Value
             .find(|t| t.exchange == cal_ex)
             .map(|t| (t.start_offset, t.end_offset))
     });
-    let windows = cal::timings_for_date(&conn, date).unwrap_or_default();
-    let special = cal::holidays_by_year(&conn, date.year())
-        .unwrap_or_default()
-        .into_iter()
-        .any(|h| {
-            h.date == date.format("%Y-%m-%d").to_string() && h.holiday_type == "SPECIAL_SESSION"
-        });
+    let calendar = cal::effective_session_window(&conn, date, &cal_ex);
     drop(conn);
-    let today = Today {
+    let terms = row.as_ref().map(ContractTerms::from_row);
+    let today = Today::of(
         date,
-        window: windows
-            .iter()
-            .find(|w| w.exchange == cal_ex)
-            .map(|w| (w.start_time, w.end_time)),
-        is_special: special,
-    };
+        terms_session_window(calendar, &cal_ex, terms.as_ref(), date),
+    );
     (
         facts(symbol, exchange, row.as_ref(), regular, Some(&today)),
         true,
@@ -375,5 +381,75 @@ mod tests {
         assert!(cache.len() <= CACHE_MAX);
         cache.clear();
         assert!(cache.is_empty());
+    }
+
+    /// Web test_contract_session.py (the OpenScript record): on Tuesday 29
+    /// December 2026, a NIFTY expiry and the monthly stock expiry, the
+    /// expiring NIFTY option's `today` ends at 15:30 and is special; the next
+    /// NIFTY expiry and the expiring stock option run to the 15:45 close.
+    #[tokio::test]
+    async fn today_is_the_contracts_own_session() {
+        use crate::brokers::common::symbols::tests::row as master_row;
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            chrono::Utc::now(),
+        );
+        let ctx = &t.ctx;
+        let contract = |symbol: &str, name: &str, expiry: &str| {
+            let mut r = master_row(symbol, symbol, "NFO", symbol);
+            r.name = name.into();
+            r.expiry = expiry.into();
+            r.instrument_type = if symbol.ends_with("FUT") { "FUT" } else { "CE" }.into();
+            r
+        };
+        ctx.load_symbol_cache(vec![
+            contract("NIFTY29DEC2625000CE", "NIFTY", "29-DEC-26"),
+            contract("NIFTY29DEC26FUT", "NIFTY", "29-DEC-26"),
+            contract("NIFTY05JAN2725000CE", "NIFTY", "05-JAN-27"),
+            contract("RELIANCE29DEC261400CE", "RELIANCE", "29-DEC-26"),
+        ]);
+        let date = NaiveDate::from_ymd_opt(2026, 12, 29).unwrap();
+        let today = |symbol: &str| read(ctx, symbol, "NFO", date).0["today"].clone();
+        for expiring in ["NIFTY29DEC2625000CE", "NIFTY29DEC26FUT"] {
+            let v = today(expiring);
+            assert_eq!(v["open"], true, "{expiring}");
+            assert_eq!(v["isSpecial"], true, "{expiring}");
+            assert_eq!(
+                v["session"],
+                json!({"start": "09:15", "end": "15:30", "days": [2]}),
+                "{expiring}"
+            );
+        }
+        for running in ["NIFTY05JAN2725000CE", "RELIANCE29DEC261400CE"] {
+            let v = today(running);
+            assert_eq!(v["isSpecial"], false, "{running}");
+            assert_eq!(v["session"]["end"], "15:45", "{running}");
+        }
+        // The regular window every bar is read against stays the exchange's.
+        let v = read(ctx, "NIFTY29DEC2625000CE", "NFO", date).0;
+        assert_eq!(v["instrument"]["session"]["end"], "15:45");
+    }
+
+    /// `today` reads the calendar as the web's `get_effective_session_window`
+    /// does: a trading holiday that does not list the exchange keeps it open
+    /// with its usual hours, and a holiday's own evening window is special.
+    #[tokio::test]
+    async fn today_follows_the_effective_calendar() {
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            chrono::Utc::now(),
+        );
+        let ctx = &t.ctx;
+        let republic_day = NaiveDate::from_ymd_opt(2026, 1, 26).unwrap();
+        let nco = read(ctx, "X", "NCO", republic_day).0["today"].clone();
+        assert_eq!(nco["open"], true);
+        assert_eq!(nco["isSpecial"], false);
+        assert_eq!(nco["session"]["end"], "23:55");
+        let makar = NaiveDate::from_ymd_opt(2026, 1, 15).unwrap();
+        let mcx = read(ctx, "X", "MCX", makar).0["today"].clone();
+        assert_eq!(mcx["open"], true);
+        assert_eq!(mcx["isSpecial"], true);
+        let nse = read(ctx, "X", "NSE", republic_day).0["today"].clone();
+        assert_eq!(nse["open"], false);
     }
 }

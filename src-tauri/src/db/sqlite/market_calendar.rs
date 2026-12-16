@@ -23,12 +23,31 @@ pub const SUPPORTED_EXCHANGES: &[&str] = &[
 pub const HOLIDAY_TYPES: &[&str] = &["TRADING_HOLIDAY", "SETTLEMENT_HOLIDAY", "SPECIAL_SESSION"];
 pub const CRYPTO_EXCHANGES: &[&str] = &["CRYPTO"];
 
+/// Web `FO_CLOSE`: the NFO and BFO close, ms from IST midnight. Equity
+/// derivatives trade past the cash close: from 7 December 2026 (SEBI circular
+/// HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 of 15 October 2026, NSE circular
+/// NSE/FAOP/77356, BSE notice 20261125-25) they close at 15:45, stock
+/// derivatives on their expiry day included, while cash trades continuously
+/// to 15:30 and then holds its closing auction. An index future or option
+/// stops at 15:30 on its own expiry day; that rule depends on the contract,
+/// so `services::contract_session` applies it, not this table.
+const FO_CLOSE: i64 = 56_700_000; // 15:45
+
+/// Web `SHIPPED_FO_CLOSES`: every NFO and BFO close seeded before
+/// [`FO_CLOSE`], 15:30 until the Closing Auction Session of 3 August 2026,
+/// then 15:40 until 4 December 2026. A stored row still holding one was never
+/// edited by the trader.
+const SHIPPED_FO_CLOSES: [i64; 2] = [55_800_000, 56_400_000];
+
+/// Web `FO_CLOSE_EXCHANGES`.
+const FO_CLOSE_EXCHANGES: [&str; 2] = ["NFO", "BFO"];
+
 /// Web `DEFAULT_MARKET_TIMINGS` (ms from IST midnight).
 pub const DEFAULT_TIMINGS: &[(&str, i64, i64)] = &[
     ("NSE", 33_300_000, 55_800_000),
     ("BSE", 33_300_000, 55_800_000),
-    ("NFO", 33_300_000, 56_400_000),
-    ("BFO", 33_300_000, 56_400_000),
+    ("NFO", 33_300_000, FO_CLOSE),
+    ("BFO", 33_300_000, FO_CLOSE),
     ("CDS", 32_400_000, 61_200_000),
     ("BCD", 32_400_000, 61_200_000),
     ("MCX", 32_400_000, 86_100_000),
@@ -198,6 +217,33 @@ pub fn seed_holidays(conn: &Connection) -> Result<usize> {
         }
     }
     Ok(added)
+}
+
+/// Web `migrate_fo_close_dec_2026`: move an NFO or BFO close still at one
+/// [`SHIPPED_FO_CLOSES`] to [`FO_CLOSE`], in every column a close is stored
+/// in (`end_offset`, `end_time` and the legacy `market_close`). Guarded on the
+/// old value in the update itself, so a close the trader set on the Market
+/// Timings page stays as it is. A fresh install is seeded with [`FO_CLOSE`]
+/// and has nothing to move; an empty table is left to the seed.
+pub(crate) fn migrate_fo_close_dec_2026(conn: &Connection) -> Result<()> {
+    let close = hhmm(FO_CLOSE);
+    let [before_cas, before_dec] = SHIPPED_FO_CLOSES;
+    let mut moved = 0;
+    for ex in FO_CLOSE_EXCHANGES {
+        moved += conn.execute(
+            "UPDATE market_timings SET end_offset = ?1, end_time = ?2, market_close = ?2
+             WHERE exchange_code = ?3 AND end_offset IN (?4, ?5)",
+            params![FO_CLOSE, close, ex, before_cas, before_dec],
+        )?;
+    }
+    if moved > 0 {
+        tracing::info!(
+            "Market Calendar DB: moved the close to {} for {} F&O exchange(s), the session in force from 7 December 2026",
+            close,
+            moved
+        );
+    }
+    Ok(())
 }
 
 /// Web `MUHURAT_2026_SESSION`: Diwali Muhurat, Sunday 8 November 2026, as
@@ -805,32 +851,60 @@ pub fn effective_session_window(
     date: NaiveDate,
     exchange: &str,
 ) -> Option<SessionWindow> {
+    read_session_window(conn, date, exchange).unwrap_or_else(|e| {
+        tracing::debug!(
+            "effective session window for {} {} failed: {}",
+            date,
+            exchange,
+            e
+        );
+        None
+    })
+}
+
+/// [`effective_session_window`] with a failed calendar read returned as the
+/// error, for a caller that must not read it as a shut exchange.
+pub(crate) fn read_session_window(
+    conn: &Connection,
+    date: NaiveDate,
+    exchange: &str,
+) -> Result<Option<SessionWindow>> {
     if exchange.is_empty() {
-        return None;
+        return Ok(None);
     }
     let ex = exchange.to_uppercase();
-    let midnight = ist_midnight_ms(date);
     // The web falls back to its defaults when the timings cannot be read.
     let offs = offsets(conn).unwrap_or_default();
-    let usual = || {
-        offset_for(&offs, &ex).map(|(s, e)| SessionWindow {
-            start_ms: midnight + s,
-            end_ms: midnight + e,
-            is_special: false,
-        })
-    };
     if CRYPTO_EXCHANGES.contains(&ex.as_str()) {
-        return usual();
+        return Ok(usual_window(&offs, date, &ex));
     }
-    match calendar_day(conn, date, &ex) {
-        Ok(CalendarDay::Window(w)) => Some(w),
-        Ok(CalendarDay::Closed) => None,
-        Ok(CalendarDay::Usual) => usual(),
-        Err(e) => {
-            tracing::debug!("effective session window for {} {} failed: {}", date, ex, e);
-            None
-        }
+    Ok(match calendar_day(conn, date, &ex)? {
+        CalendarDay::Window(w) => Some(w),
+        CalendarDay::Closed => None,
+        CalendarDay::Usual => usual_window(&offs, date, &ex),
+    })
+}
+
+/// The default hours of `exchange` on `date` ([`DEFAULT_TIMINGS`]), shut at
+/// a weekend except CRYPTO: what stands in for a calendar that cannot be read.
+pub(crate) fn default_session_window(date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
+    let ex = exchange.to_uppercase();
+    if !CRYPTO_EXCHANGES.contains(&ex.as_str())
+        && matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+    {
+        return None;
     }
+    usual_window(&[], date, &ex)
+}
+
+/// The configured (else default) hours of `ex` placed on `date`.
+fn usual_window(offs: &[(String, i64, i64)], date: NaiveDate, ex: &str) -> Option<SessionWindow> {
+    let midnight = ist_midnight_ms(date);
+    offset_for(offs, ex).map(|(s, e)| SessionWindow {
+        start_ms: midnight + s,
+        end_ms: midnight + e,
+        is_special: false,
+    })
 }
 
 #[cfg(test)]
@@ -909,7 +983,9 @@ mod tests {
         let get = |e: &str| t.iter().find(|x| x.exchange == e).unwrap().clone();
         assert_eq!(get("NSE").start_time, "09:20");
         assert_eq!(get("NSE").start_offset, 33_600_000);
-        assert_eq!(get("NFO").end_time, "15:40");
+        assert_eq!(get("NFO").end_time, "15:45");
+        assert_eq!(get("NFO").end_offset, FO_CLOSE);
+        assert_eq!(get("BFO").end_time, "15:45");
         assert_eq!(get("MCX").end_time, "23:55");
         assert_eq!(get("CRYPTO").end_offset, 86_399_000);
         assert_eq!(t.len(), 9);
@@ -971,7 +1047,7 @@ mod tests {
         );
         assert_eq!(
             effective_session_window(&c, day(10, 1), "NFO"),
-            usual(10, 1, "09:15", "15:40")
+            usual(10, 1, "09:15", "15:45")
         );
         assert_eq!(
             effective_session_window(&c, day(10, 1), "MCX"),
@@ -1216,5 +1292,164 @@ mod tests {
         as_shipped(&c);
         crate::db::sqlite::migrations::run_migrations(&c).unwrap();
         assert_eq!(muhurat_rows(&c), published());
+    }
+
+    /// One exchange's stored close in every column it is kept in:
+    /// (`end_time`, `market_close`, `end_offset`).
+    fn stored_close(c: &Connection, ex: &str) -> (String, String, i64) {
+        c.query_row(
+            "SELECT end_time, market_close, end_offset FROM market_timings WHERE exchange_code = ?1",
+            [ex],
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+        )
+        .unwrap()
+    }
+
+    fn closed_at(close: &str) -> (String, String, i64) {
+        (close.into(), close.into(), parse_hhmm(close).unwrap())
+    }
+
+    /// A close as an earlier build left it, in every column.
+    fn store_close(c: &Connection, ex: &str, close: &str) {
+        c.execute(
+            "UPDATE market_timings SET end_time = ?1, market_close = ?1, end_offset = ?2
+             WHERE exchange_code = ?3",
+            params![close, parse_hhmm(close).unwrap(), ex],
+        )
+        .unwrap();
+    }
+
+    /// The close of `ex` on Monday 7 December 2026 as the calendar reads it.
+    fn close_read(c: &Connection, ex: &str) -> Option<String> {
+        let monday = day(12, 7);
+        effective_session_window(c, monday, ex).map(|w| hhmm(w.end_ms - ist_midnight_ms(monday)))
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_derivatives_close_at_1545_and_cash_at_1530_by_default
+    /// and test_the_closes_seeded_before_are_the_ones_the_migration_moves.
+    #[test]
+    fn derivatives_close_at_1545_and_cash_at_1530_by_default() {
+        assert_eq!(hhmm(FO_CLOSE), "15:45");
+        let default = |ex: &str| {
+            DEFAULT_TIMINGS
+                .iter()
+                .find(|(e, _, _)| *e == ex)
+                .map(|(_, s, e)| (hhmm(*s), hhmm(*e)))
+                .unwrap()
+        };
+        for ex in ["NFO", "BFO"] {
+            assert_eq!(default(ex), ("09:15".into(), "15:45".into()), "{ex}");
+        }
+        for ex in ["NSE", "BSE"] {
+            assert_eq!(default(ex), ("09:15".into(), "15:30".into()), "{ex}");
+        }
+        assert_eq!(SHIPPED_FO_CLOSES.map(hhmm), ["15:30", "15:40"]);
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_a_new_install_is_seeded_with_1545.
+    #[test]
+    fn a_new_install_is_seeded_with_the_1545_fo_close() {
+        let c = Connection::open_in_memory().unwrap();
+        crate::db::sqlite::migrations::run_migrations(&c).unwrap();
+        for ex in ["NFO", "BFO"] {
+            assert_eq!(stored_close(&c, ex), closed_at("15:45"), "{ex}");
+        }
+        for ex in ["NSE", "BSE"] {
+            assert_eq!(stored_close(&c, ex), closed_at("15:30"), "{ex}");
+        }
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_an_untouched_1540_moves_to_1545 and
+    /// test_an_untouched_1530_from_before_august_moves_to_1545: every column
+    /// moves, and the calendar reads the new close.
+    #[test]
+    fn an_untouched_1540_or_1530_fo_close_moves_to_1545() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        store_close(&c, "NFO", "15:40");
+        store_close(&c, "BFO", "15:30");
+        assert_eq!(close_read(&c, "NFO").as_deref(), Some("15:40"));
+
+        migrate_fo_close_dec_2026(&c).unwrap();
+
+        for ex in ["NFO", "BFO"] {
+            assert_eq!(stored_close(&c, ex), closed_at("15:45"), "{ex}");
+            assert_eq!(close_read(&c, ex).as_deref(), Some("15:45"), "{ex}");
+        }
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_a_close_an_admin_set_is_left_alone,
+    /// test_running_it_twice_changes_nothing_more and
+    /// test_the_cash_close_is_not_touched.
+    #[test]
+    fn a_close_the_trader_set_and_the_cash_close_are_left_alone() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        update_timing(&c, "NFO", "09:15", "15:35").unwrap();
+        store_close(&c, "BFO", "15:40");
+
+        migrate_fo_close_dec_2026(&c).unwrap();
+        let first: Vec<_> = ["NFO", "BFO", "NSE", "BSE"]
+            .iter()
+            .map(|ex| stored_close(&c, ex))
+            .collect();
+        assert_eq!(first[0], closed_at("15:35"));
+        assert_eq!(first[1], closed_at("15:45"));
+        assert_eq!(first[2], closed_at("15:30"));
+        assert_eq!(first[3], closed_at("15:30"));
+
+        migrate_fo_close_dec_2026(&c).unwrap();
+        let again: Vec<_> = ["NFO", "BFO", "NSE", "BSE"]
+            .iter()
+            .map(|ex| stored_close(&c, ex))
+            .collect();
+        assert_eq!(again, first);
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_an_empty_table_is_left_to_the_seed.
+    #[test]
+    fn an_empty_timings_table_is_left_to_the_seed() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        c.execute("DELETE FROM market_timings", []).unwrap();
+        migrate_fo_close_dec_2026(&c).unwrap();
+        let rows: i64 = c
+            .query_row("SELECT COUNT(*) FROM market_timings", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(rows, 0);
+    }
+
+    /// Web test_fo_close_dec_2026.py::test_the_app_applies_it_at_startup and
+    /// test_the_migration_is_registered...: the app's own migrations move an
+    /// install still on 15:40 when it next starts.
+    #[test]
+    fn the_app_moves_an_untouched_fo_close_when_it_starts() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        store_close(&c, "NFO", "15:40");
+        store_close(&c, "BFO", "15:40");
+        crate::db::sqlite::migrations::run_migrations(&c).unwrap();
+        for ex in ["NFO", "BFO"] {
+            assert_eq!(stored_close(&c, ex), closed_at("15:45"), "{ex}");
+        }
+    }
+
+    /// The default hours a calendar that cannot be read stands in for: the
+    /// seeded table's, shut at a weekend except CRYPTO.
+    #[test]
+    fn default_windows_are_the_seeded_hours_on_weekdays() {
+        let c = legacy_db();
+        migrate(&c).unwrap();
+        for ex in SUPPORTED_EXCHANGES {
+            for d in [1, 3, 4] {
+                assert_eq!(
+                    default_session_window(day(10, d), ex),
+                    effective_session_window(&c, day(10, d), ex),
+                    "{ex} 2026-10-0{d}"
+                );
+            }
+        }
+        assert_eq!(default_session_window(day(10, 1), "XYZ"), None);
+        assert_eq!(default_session_window(day(10, 1), ""), None);
     }
 }

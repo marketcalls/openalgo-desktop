@@ -9,7 +9,13 @@
 
 use crate::sandbox_support;
 
+use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
+
+use openalgo_desktop_lib::db::sqlite::market_calendar::{
+    ist_midnight_ms, parse_hhmm, SessionWindow,
+};
 use openalgo_desktop_lib::sandbox::SandboxOptions;
+use openalgo_desktop_lib::services::sandbox_feed::MasterSymbols;
 use rusqlite::params;
 use rust_decimal::Decimal;
 use sandbox_support::*;
@@ -546,7 +552,7 @@ async fn funds_view_applies_a_missed_weekly_reset() {
 // ---------------------------------------------------------------------------
 
 #[tokio::test]
-async fn an_expiring_option_settles_at_the_nfo_close_at_ltp() {
+async fn an_expiring_index_option_settles_at_1530_at_ltp() {
     let env = Env::at("2026-10-06 10:00:00");
     env.ltp("NIFTY06OCT2622400CE", "NFO", "150");
     place(
@@ -556,10 +562,10 @@ async fn an_expiring_option_settles_at_the_nfo_close_at_ltp() {
     .await;
     env.ltp("NIFTY06OCT2622400CE", "NFO", "180");
     env.sb.positionbook().await.unwrap();
-    env.set_time("2026-10-06 15:39:00");
+    env.set_time("2026-10-06 15:29:00");
     env.sb.square_off_now().await.unwrap();
     assert_eq!(env.qty("NIFTY06OCT2622400CE", "NFO", "NRML").await, 65);
-    env.set_time("2026-10-06 15:40:00");
+    env.set_time("2026-10-06 15:30:00");
     let r = env.sb.square_off_now().await.unwrap();
     assert_eq!(r.settled_expired, 1);
     let p = env
@@ -572,6 +578,193 @@ async fn an_expiring_option_settles_at_the_nfo_close_at_ltp() {
     assert_eq!(p.accumulated_realized_pnl, d("1950"));
     assert_eq!(env.used().await, d("0"));
     assert_eq!(env.available().await, d("10001950"));
+    env.shutdown().await;
+}
+
+/// Tuesday 27 October 2026 is a NIFTY expiry and the monthly stock expiry.
+/// Buys the expiring NIFTY option and future, the next NIFTY expiry and the
+/// expiring RELIANCE option, each at its price.
+async fn expiry_day_book(env: &Env) {
+    for (symbol, qty, price) in [
+        ("NIFTY27OCT2625000CE", 65, "120"),
+        ("NIFTY27OCT26FUT", 65, "25000"),
+        ("NIFTY03NOV2625000CE", 65, "180"),
+        ("RELIANCE27OCT261400CE", 500, "15"),
+    ] {
+        env.ltp(symbol, "NFO", price);
+        place(env, req(symbol, "NFO", "BUY", qty, "MARKET", "NRML")).await;
+    }
+}
+
+async fn open_qty(env: &Env, symbol: &str) -> i64 {
+    env.qty(symbol, "NFO", "NRML").await
+}
+
+/// openalgo#2727, from 7 December 2026: on an index expiry day the expiring
+/// NIFTY option and future settle at 15:30; the next NIFTY expiry keeps
+/// trading, and the expiring stock option settles at the 15:45 close.
+#[tokio::test]
+async fn on_an_index_expiry_day_the_expiring_index_contracts_settle_at_1530() {
+    let env = Env::at("2026-10-27 10:00:00");
+    expiry_day_book(&env).await;
+
+    env.set_time("2026-10-27 15:29:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+
+    env.set_time("2026-10-27 15:30:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 2);
+    assert_eq!(open_qty(&env, "NIFTY27OCT2625000CE").await, 0);
+    assert_eq!(open_qty(&env, "NIFTY27OCT26FUT").await, 0);
+    assert_eq!(open_qty(&env, "NIFTY03NOV2625000CE").await, 65);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 500);
+
+    env.set_time("2026-10-27 15:44:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 500);
+
+    env.set_time("2026-10-27 15:45:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 0);
+    assert_eq!(open_qty(&env, "NIFTY03NOV2625000CE").await, 65);
+    env.assert_margin_consistent().await;
+    env.shutdown().await;
+}
+
+/// The same moment ends orders and settles the book when it is read: at
+/// 15:30 a resting order on the expiring NIFTY option is cancelled and the
+/// position book shows the option settled, while a resting order on the
+/// expiring stock option waits for the 15:45 close.
+#[tokio::test]
+async fn the_expiring_index_contracts_orders_end_and_its_book_settles_at_1530() {
+    let env = Env::at("2026-10-27 10:00:00");
+    expiry_day_book(&env).await;
+    let nifty_order = place(
+        &env,
+        limit(
+            req("NIFTY27OCT2625000CE", "NFO", "BUY", 65, "LIMIT", "NRML"),
+            "100",
+        ),
+    )
+    .await;
+    let stock_order = place(
+        &env,
+        limit(
+            req("RELIANCE27OCT261400CE", "NFO", "BUY", 500, "LIMIT", "NRML"),
+            "10",
+        ),
+    )
+    .await;
+
+    env.set_time("2026-10-27 15:30:00");
+    let book = env.sb.positionbook().await.unwrap();
+    let qty_in_book = |symbol: &str| {
+        book.data
+            .iter()
+            .find(|p| p.symbol == symbol)
+            .map(|p| p.quantity)
+    };
+    assert_eq!(qty_in_book("NIFTY27OCT2625000CE"), Some(0));
+    assert_eq!(qty_in_book("RELIANCE27OCT261400CE"), Some(500));
+
+    env.sb.square_off_now().await.unwrap();
+    assert_eq!(env.status(&nifty_order).await, "cancelled");
+    assert_eq!(env.status(&stock_order).await, "open");
+
+    env.set_time("2026-10-27 15:45:00");
+    env.sb.square_off_now().await.unwrap();
+    assert_eq!(env.status(&stock_order).await, "cancelled");
+    env.assert_margin_consistent().await;
+    env.shutdown().await;
+}
+
+/// The stock contract's close is the market calendar's, so a close the
+/// trader set on Admin > Market Timings (15:35 here) is the one it settles
+/// at; the expiring index contract still stops at 15:30.
+#[tokio::test]
+async fn the_expiring_stock_option_settles_at_the_calendars_close() {
+    let opts = SandboxOptions {
+        session_window: std::sync::Arc::new(|date: chrono::NaiveDate, exchange: &str| {
+            let midnight = ist_midnight_ms(date);
+            let close = if exchange == "NFO" { "15:35" } else { "15:30" };
+            Some(SessionWindow {
+                start_ms: midnight + parse_hhmm("09:15").unwrap(),
+                end_ms: midnight + parse_hhmm(close).unwrap(),
+                is_special: false,
+            })
+        }),
+        ..SandboxOptions::default()
+    };
+    let env = Env::with_opts("2026-10-27 10:00:00", opts);
+    expiry_day_book(&env).await;
+
+    env.set_time("2026-10-27 15:30:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 2);
+    env.set_time("2026-10-27 15:34:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+    env.set_time("2026-10-27 15:35:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 0);
+    assert_eq!(open_qty(&env, "NIFTY03NOV2625000CE").await, 65);
+    env.shutdown().await;
+}
+
+/// One NFO row of the app's symbol master.
+fn master_row(symbol: &str, name: &str, lot: i32, instrument_type: &str) -> SymToken {
+    SymToken {
+        symbol: symbol.into(),
+        brsymbol: symbol.into(),
+        name: name.into(),
+        exchange: "NFO".into(),
+        brexchange: "NFO".into(),
+        token: symbol.into(),
+        expiry: "27-OCT-26".into(),
+        strike: 0.0,
+        lot_size: lot,
+        instrument_type: instrument_type.into(),
+        tick_size: 0.05,
+    }
+}
+
+/// openalgo#2727 through the app's symbol master (`MasterSymbols`), not the
+/// seeded table: what the master says about a contract decides when it
+/// settles on its expiry day. A future whose symbol carries no `DDMMMYY`
+/// (AliceBlue's `BANKNIFTY27OCTFUT`) is a BANKNIFTY one only by the master's
+/// underlying and expiry, so it stops at 15:30; an option on an index the
+/// list does not name is an index one by the broker's OPTIDX code, so it
+/// stops at 15:30 too; a stock option (OPTSTK) runs to the 15:45 close.
+#[tokio::test]
+async fn the_masters_underlying_and_code_decide_an_expiring_contracts_close() {
+    let master = SymbolResolver::new();
+    master.load(vec![
+        master_row("BANKNIFTY27OCTFUT", "BANKNIFTY", 30, "FUT"),
+        master_row("NIFTYIT27OCT2640000CE", "NIFTYIT", 25, "OPTIDX"),
+        master_row("RELIANCE27OCT261400CE", "RELIANCE", 500, "OPTSTK"),
+    ]);
+    let env = Env::with_symbols(
+        "2026-10-27 10:00:00",
+        std::sync::Arc::new(MasterSymbols(master)),
+    );
+    for (symbol, qty, price) in [
+        ("BANKNIFTY27OCTFUT", 30, "56000"),
+        ("NIFTYIT27OCT2640000CE", 25, "100"),
+        ("RELIANCE27OCT261400CE", 500, "15"),
+    ] {
+        env.ltp(symbol, "NFO", price);
+        place(&env, req(symbol, "NFO", "BUY", qty, "MARKET", "NRML")).await;
+    }
+
+    env.set_time("2026-10-27 15:29:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+    env.set_time("2026-10-27 15:30:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 2);
+    assert_eq!(open_qty(&env, "BANKNIFTY27OCTFUT").await, 0);
+    assert_eq!(open_qty(&env, "NIFTYIT27OCT2640000CE").await, 0);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 500);
+
+    env.set_time("2026-10-27 15:45:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
+    assert_eq!(open_qty(&env, "RELIANCE27OCT261400CE").await, 0);
+    env.assert_margin_consistent().await;
     env.shutdown().await;
 }
 

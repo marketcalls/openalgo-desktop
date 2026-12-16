@@ -15,6 +15,7 @@ mod held;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
 use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::common::underlying::row_underlying;
 use crate::brokers::types::QuoteKey;
 use crate::events::EventBus;
 use crate::sandbox::{Quote, QuoteSource, SymbolKey, SymbolMeta, SymbolSource, Tick, TickSource};
@@ -45,6 +46,8 @@ impl SymbolSource for MasterSymbols {
                 .filter(|v| *v > Decimal::ZERO)
                 .unwrap_or(Decimal::ONE),
             expiry: parse_oa_expiry(&r.expiry),
+            underlying: row_underlying(r),
+            instrument_type: r.instrument_type.clone(),
         })
     }
 }
@@ -579,5 +582,30 @@ mod tests {
         assert_eq!(meta.lotsize, 65);
         assert_eq!(meta.expiry, chrono::NaiveDate::from_ymd_opt(2026, 10, 27));
         assert!(m.lookup("NOPE", "NFO").is_none());
+    }
+
+    /// openalgo#2727: the sandbox tells an index contract from a stock one
+    /// by the master's underlying and instrument type, so both reach it. A
+    /// broker that keeps the exchange's codes (OPTIDX) passes them as they
+    /// are, and a future whose symbol carries no `DDMMMYY` (AliceBlue's
+    /// `BANKNIFTY27OCTFUT`) gets the underlying its `name` anchors.
+    #[test]
+    fn master_symbols_give_the_contracts_underlying_and_instrument_type() {
+        let mut option = row("NIFTY27OCT2625000CE", "NFO", 65, "27-OCT-26");
+        option.instrument_type = "OPTIDX".into();
+        let mut future = row("BANKNIFTY27OCTFUT", "NFO", 30, "27-OCT-26");
+        future.name = "BANKNIFTY".into();
+        future.token = "2".into();
+        let r = SymbolResolver::new();
+        r.load(vec![option, future, row("SBIN", "NSE", 1, "")]);
+        let m = MasterSymbols(r);
+
+        let option = m.lookup("NIFTY27OCT2625000CE", "NFO").unwrap();
+        assert_eq!(option.underlying.as_deref(), Some("NIFTY"));
+        assert_eq!(option.instrument_type, "OPTIDX");
+        let future = m.lookup("BANKNIFTY27OCTFUT", "NFO").unwrap();
+        assert_eq!(future.underlying.as_deref(), Some("BANKNIFTY"));
+        assert_eq!(future.instrument_type, "FUT");
+        assert_eq!(m.lookup("SBIN", "NSE").unwrap().underlying, None);
     }
 }

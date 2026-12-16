@@ -334,8 +334,8 @@ async fn timings_list_edit_check() {
         .find(|t| t["exchange"] == "NFO")
         .unwrap()
         .clone();
-    assert_eq!(nfo["end_time"], "15:40");
-    assert_eq!(nfo["end_offset"], 56_400_000);
+    assert_eq!(nfo["end_time"], "15:45");
+    assert_eq!(nfo["end_offset"], 56_700_000);
     assert_eq!(v["market_status"][0]["exchange"], "NSE");
     assert!(v["market_status"][0]["start_time"].is_i64());
     assert_eq!(

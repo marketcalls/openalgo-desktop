@@ -204,7 +204,7 @@ Profile menu, **Sandbox** (titled **Sandbox Configuration**):
 | MTM update interval | 5 seconds (0 to 60; 0 = manual) |
 | NSE/BSE, CDS/BCD, MCX, NCDEX square-off | 15:15, 16:45, 23:30, 17:00 IST |
 | Leverage | As in the table above (1x to 50x) |
-| Expired F&O settlement | At the exchange close on expiry day |
+| Expired F&O settlement | At the close on expiry day; an NFO or BFO index future or option at 15:30 on its own expiry day |
 | Expired option price | Last traded price (keeps in-the-money value) |
 
 The page also shows the **Sandbox model** box (what the simulation leaves

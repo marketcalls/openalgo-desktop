@@ -43,6 +43,7 @@ pub mod chain_tools_service;
 pub mod charges_service;
 pub mod chart_prefs_service;
 pub mod chart_test_service;
+pub mod contract_session;
 pub mod core;
 pub mod error_log;
 pub mod feed_connections;

@@ -62,12 +62,7 @@ fn cancel_due_orders(
                 .square_off_time(&o.exchange)
                 .map(|sq| t >= sq)
                 .unwrap_or(false);
-        let expired = expiry::is_contract_expired_now(
-            expiry::contract_expiry(c, &o.symbol, &o.exchange),
-            &o.exchange,
-            now,
-            cfg,
-        );
+        let expired = expiry::is_contract_expired_now(c, &o.symbol, &o.exchange, now, cfg);
         if !(mis_due || expired) {
             continue;
         }

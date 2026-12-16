@@ -8,6 +8,7 @@ use super::locks::PositionLocks;
 use super::quotes::{Quote, QuoteSource};
 use super::session;
 use super::types::{SandboxError, SbResult, SymbolKey, SymbolMeta, SymbolSource};
+use crate::db::sqlite::market_calendar::{default_session_window, SessionWindow};
 use crate::events::EventBus;
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use parking_lot::RwLock;
@@ -19,6 +20,12 @@ use tokio::sync::mpsc;
 /// Is this date a trading day? Used to skip the 23:59 P&L snapshot on
 /// weekends and holidays.
 pub type TradingDayFn = Arc<dyn Fn(NaiveDate) -> bool + Send + Sync>;
+
+/// The market calendar's trading window for an exchange on a date, `None`
+/// when it is shut (web `get_effective_session_window`). Expiry-day
+/// settlement on NFO and BFO ends with the contract's session, which starts
+/// from this one.
+pub type SessionWindowFn = Arc<dyn Fn(NaiveDate, &str) -> Option<SessionWindow> + Send + Sync>;
 
 /// Engine settings that are not trader-editable sandbox config.
 #[derive(Clone)]
@@ -37,6 +44,10 @@ pub struct SandboxOptions {
     /// Trading-day calendar (weekdays by default; the app passes the market
     /// calendar, `market_calendar_service::sandbox_trading_day`).
     pub trading_day: TradingDayFn,
+    /// Each exchange's window on a date (the default hours on weekdays by
+    /// default; the app passes the market calendar,
+    /// `market_calendar_service::sandbox_session_window`).
+    pub session_window: SessionWindowFn,
     /// A symbol whose feed has been silent this long counts as stale and
     /// the polling fallback quotes it.
     pub stale_feed_after: Duration,
@@ -55,6 +66,7 @@ impl Default for SandboxOptions {
             trading_day: Arc::new(|d: NaiveDate| {
                 !matches!(d.weekday(), Weekday::Sat | Weekday::Sun)
             }),
+            session_window: Arc::new(default_session_window),
             stale_feed_after: Duration::from_secs(30),
             stale_quote_after: Duration::from_secs(30),
         }

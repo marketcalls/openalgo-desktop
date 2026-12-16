@@ -7,7 +7,7 @@ use super::clock::{display_seconds, parse_ts, ts};
 use super::config::SandboxConfig;
 use super::core::{blocking, Core};
 use super::db::{OrderRow, PositionRow, TradeRow};
-use super::expiry::{contract_expiry, is_contract_expired_now, settle_expired};
+use super::expiry::{is_contract_expired_now, settle_expired};
 use super::funds;
 use super::locks::PositionKey;
 use super::replies::{
@@ -474,14 +474,11 @@ fn session_positions(
     let now_s = ts(now);
     let mut settled = Vec::with_capacity(out.len());
     for p in out {
-        if p.quantity != 0 {
-            let expiry = contract_expiry(core, &p.symbol, &p.exchange);
-            if is_contract_expired_now(expiry, &p.exchange, now, cfg) {
-                settle_expired(conn, core, cfg, &p, &now_s)?;
-                if let Some(fresh) = get_by_id(conn, p.id)? {
-                    settled.push(fresh);
-                    continue;
-                }
+        if p.quantity != 0 && is_contract_expired_now(core, &p.symbol, &p.exchange, now, cfg) {
+            settle_expired(conn, core, cfg, &p, &now_s)?;
+            if let Some(fresh) = get_by_id(conn, p.id)? {
+                settled.push(fresh);
+                continue;
             }
         }
         settled.push(p);

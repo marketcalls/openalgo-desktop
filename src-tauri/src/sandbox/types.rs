@@ -217,6 +217,11 @@ pub struct SymbolMeta {
     /// Contract expiry from the master (`DD-MMM-YY`), used when the symbol
     /// itself does not carry a `DDMMMYY` date.
     pub expiry: Option<NaiveDate>,
+    /// The underlying of a derivative (`brokers::common::underlying`), which
+    /// with the instrument type tells an index contract from a stock one.
+    pub underlying: Option<String>,
+    /// The master's `instrumenttype` (FUT, CE, OPTIDX, FUTSTK, ...).
+    pub instrument_type: String,
 }
 
 impl Default for SymbolMeta {
@@ -225,6 +230,8 @@ impl Default for SymbolMeta {
             lotsize: 1,
             contract_value: Decimal::ONE,
             expiry: None,
+            underlying: None,
+            instrument_type: String::new(),
         }
     }
 }
