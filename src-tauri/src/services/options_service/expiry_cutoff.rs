@@ -9,6 +9,7 @@
 //! (`listing_cutoff`): a contract is listed until its session ends.
 
 use super::{expiry_datetime, parse_compact_expiry};
+use crate::services::contract_session::INDEX_DERIVATIVE_UNDERLYINGS;
 use crate::services::market_calendar_service::session_close;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
@@ -38,23 +39,12 @@ const DEFAULT_EXPIRY_TIME: (u32, u32) = (15, 30);
 
 const MCX_INDEX_SYMBOLS: &[&str] = &["MCXBULLDEX", "MCXMETLDEX", "MCXENRGDEX", "MCXCOMPDEX"];
 const CURRENCY_SYMBOLS: &[&str] = &["USDINR", "EURINR", "GBPINR", "JPYINR"];
-/// Web `NSE_INDEX_SYMBOLS`, `BSE_INDEX_SYMBOLS` and
-/// `utils.constants.INDEX_DERIVATIVE_UNDERLYINGS` together: an option on
-/// one of these is an index option, settled in cash.
-const INDEX_UNDERLYINGS: &[&str] = &[
-    "NIFTY",
-    "BANKNIFTY",
-    "FINNIFTY",
-    "MIDCPNIFTY",
-    "NIFTYNXT50",
-    "NIFTYIT",
-    "NIFTYPHARMA",
-    "NIFTYBANK",
-    "NIFTYFPI",
-    "SENSEX",
-    "BANKEX",
-    "SENSEX50",
-];
+/// The cash indices in the web's `NSE_INDEX_SYMBOLS` that are no derivative
+/// underlying: with [`INDEX_DERIVATIVE_UNDERLYINGS`] they make the web's
+/// `NSE_INDEX_SYMBOLS`, `BSE_INDEX_SYMBOLS` and
+/// `utils.constants.INDEX_DERIVATIVE_UNDERLYINGS` together: an option on one
+/// of these is an index option, settled in cash.
+const OTHER_INDEX_SYMBOLS: &[&str] = &["NIFTYIT", "NIFTYPHARMA", "NIFTYBANK"];
 
 fn hm(h: u32, m: u32) -> NaiveTime {
     NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default()
@@ -126,7 +116,11 @@ fn option_instrument(base: &str, exchange: &str) -> &'static str {
         "MCX" => "commodity",
         "CDS" | "BCD" => "currency",
         _ if CURRENCY_SYMBOLS.contains(&base) => "currency",
-        _ if INDEX_UNDERLYINGS.contains(&base) => "index",
+        _ if INDEX_DERIVATIVE_UNDERLYINGS.contains(&base)
+            || OTHER_INDEX_SYMBOLS.contains(&base) =>
+        {
+            "index"
+        }
         _ => "stock",
     }
 }
@@ -175,6 +169,25 @@ mod tests {
             ("GUARSEED10", "NCO"),
         ] {
             assert!(!exercise_delivers_underlying(base, ex), "{} {}", base, ex);
+        }
+        // The web's NSE and BSE index lists and its derivative underlyings:
+        // every one an index, settled in cash.
+        for base in [
+            "NIFTY",
+            "BANKNIFTY",
+            "FINNIFTY",
+            "MIDCPNIFTY",
+            "NIFTYNXT50",
+            "NIFTYIT",
+            "NIFTYPHARMA",
+            "NIFTYBANK",
+            "NIFTYFPI",
+            "SENSEX",
+            "BANKEX",
+            "SENSEX50",
+        ] {
+            assert_eq!(option_instrument(base, "NFO"), "index", "{}", base);
+            assert!(!exercise_delivers_underlying(base, "BFO"), "{}", base);
         }
         assert_eq!(delta_after_cutoff(true, 1410.0, 1400.0, true), 1.0);
         assert_eq!(delta_after_cutoff(true, 1400.0, 1400.0, true), 0.0);
