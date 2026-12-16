@@ -7,6 +7,8 @@ use super::market_data_service::fetch_quote;
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::{Quote, QuoteKey};
+use crate::db::sqlite::market_calendar as cal;
+use crate::services::contract_session;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Asia::Kolkata;
@@ -146,15 +148,45 @@ pub fn listing_cutoff(exchange: &str) -> NaiveTime {
     }
 }
 
-/// Whether a master expiry (`DD-MMM-YY`) is still live at `now`: before the
-/// venue's cut-off on its expiry day, so a contract expiring today stays
-/// listed until then. An unreadable date is never live.
-pub fn listed_live(expiry: &str, exchange: &str, now: DateTime<Utc>) -> bool {
+/// Until when on its expiry day a contract on `underlying` is listed live:
+/// its venue's cut-off ([`listing_cutoff`]), except a stock future or option
+/// on NFO or BFO, which trades on to the exchange's default close (15:45
+/// since openalgo#2727) and stays listed until then; the web lists every
+/// expiry in the master all day. An index contract there stops at its 15:30
+/// cut-off, and so does one whose underlying is not known.
+fn listed_until(exchange: &str, underlying: Option<&str>) -> NaiveTime {
+    let ex = exchange.to_ascii_uppercase();
+    let stock = underlying.is_some_and(|u| !contract_session::is_index_underlying(u));
+    let close = cal::DEFAULT_TIMINGS
+        .iter()
+        .find(|(e, _, _)| *e == ex)
+        .and_then(|(_, _, end)| u32::try_from(end / 1000).ok())
+        .and_then(|secs| NaiveTime::from_num_seconds_from_midnight_opt(secs, 0));
+    match close {
+        Some(close)
+            if stock && contract_session::EXPIRY_DAY_RULE_EXCHANGES.contains(&ex.as_str()) =>
+        {
+            close
+        }
+        _ => listing_cutoff(&ex),
+    }
+}
+
+/// Whether a master expiry (`DD-MMM-YY`) of a contract on `underlying` is
+/// still live at `now`: before [`listed_until`] on its expiry day, so a
+/// contract expiring today stays listed until then. An unreadable date is
+/// never live.
+pub fn listed_live(
+    expiry: &str,
+    exchange: &str,
+    underlying: Option<&str>,
+    now: DateTime<Utc>,
+) -> bool {
     let Some(d) = parse_oa_expiry(expiry) else {
         return false;
     };
     Kolkata
-        .from_local_datetime(&NaiveDateTime::new(d, listing_cutoff(exchange)))
+        .from_local_datetime(&NaiveDateTime::new(d, listed_until(exchange, underlying)))
         .single()
         .is_some_and(|t| t.with_timezone(&Utc) > now)
 }
@@ -911,7 +943,7 @@ mod tests {
             );
             // `listed_live` reads the master's DD-MMM-YY, which "30-OCT-26" is.
             if bad != "30-OCT-26" {
-                assert!(!listed_live(bad, "NFO", Utc::now()), "{:?}", bad);
+                assert!(!listed_live(bad, "NFO", None, Utc::now()), "{:?}", bad);
             }
         }
         assert_eq!(master_expiry("1\u{e9}ct26"), "1\u{e9}CT26");
@@ -945,7 +977,7 @@ mod tests {
                 let _ = master_expiry(&s);
                 let _ = available_strikes(&[], "NIFTY", &s, "CE", "NFO");
                 let _ = expiry_datetime(&s, "NFO", None);
-                let _ = listed_live(&s, "MCX", Utc::now());
+                let _ = listed_live(&s, "MCX", None, Utc::now());
                 if let Some(d) = parsed {
                     prop_assert!(s.len() == 7 && s.is_ascii());
                     let e = Expiry::parse(&s).unwrap();

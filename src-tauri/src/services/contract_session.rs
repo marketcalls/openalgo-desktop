@@ -80,9 +80,15 @@ impl ContractTerms {
         if code.ends_with("STK") {
             return false;
         }
-        let underlying = self.underlying.trim().to_ascii_uppercase();
-        INDEX_DERIVATIVE_UNDERLYINGS.contains(&underlying.as_str())
+        is_index_underlying(&self.underlying)
     }
+}
+
+/// Whether `underlying` is one of [`INDEX_DERIVATIVE_UNDERLYINGS`], in any
+/// case and with surrounding spaces.
+pub(crate) fn is_index_underlying(underlying: &str) -> bool {
+    let underlying = underlying.trim().to_ascii_uppercase();
+    INDEX_DERIVATIVE_UNDERLYINGS.contains(&underlying.as_str())
 }
 
 /// Web `terms_session_window`: the window a contract with these terms trades

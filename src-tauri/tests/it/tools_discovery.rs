@@ -433,7 +433,7 @@ fn assert_calendars(broker: &str, rows: Vec<SymToken>, now: DateTime<Utc>, cases
             v
         };
         // The resolver's index keeps expired rows; it filters by date itself.
-        index.retain(|e| listed_live(e, ex, now));
+        index.retain(|e| listed_live(e, ex, Some(*und), now));
         index.sort_by_key(|e| parse_oa_expiry(e).unwrap_or(NaiveDate::MAX));
         index.dedup();
         assert_eq!(

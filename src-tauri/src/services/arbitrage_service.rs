@@ -39,14 +39,15 @@ fn nearest_futures<'a>(
     let mut order: Vec<String> = Vec::new();
     let mut groups: HashMap<String, Vec<&'a SymToken>> = HashMap::new();
     for r in rows.iter().filter(|r| r.exchange == exchange) {
-        if !r.symbol.to_ascii_uppercase().ends_with("FUT")
-            || !listed_live(&r.expiry, &r.exchange, now)
-        {
+        if !r.symbol.to_ascii_uppercase().ends_with("FUT") {
             continue;
         }
         let Some(underlying) = row_underlying(r) else {
             continue;
         };
+        if !listed_live(&r.expiry, &r.exchange, Some(underlying.as_str()), now) {
+            continue;
+        }
         let g = groups.entry(underlying.clone()).or_insert_with(|| {
             order.push(underlying);
             Vec::new()

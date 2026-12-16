@@ -1294,7 +1294,8 @@ and add each new one here.
   `services/arbitrage_service.py`) and needs the same fix: a recorded
   deviation.
 - **A live dropdown lists live contracts only.** `/search/api/expiries`,
-  typed or not, drops expired and unreadable dates at the venue's cut-off
+  typed or not, drops expired and unreadable dates at the venue's cut-off,
+  a stock contract on NFO or BFO at the 15:45 close it trades to
   (`options_service::listed_live`); the web keeps expired dates on the
   typed path and its pages then select a dead expiry. A tool that needs
   expired contracts asks for them deliberately, never through this lookup.

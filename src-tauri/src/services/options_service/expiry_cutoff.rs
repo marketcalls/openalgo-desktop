@@ -6,7 +6,7 @@
 //! The Greeks API, the option chain, Gamma Density, the IV chart, the vol
 //! surface and the synthetic future all read the cut-off from here, so they
 //! agree on the time to expiry. The listings keep their own
-//! (`listing_cutoff`): a contract is listed until its session ends.
+//! (`listed_live`): a contract is listed until its session ends.
 
 use super::{expiry_datetime, parse_compact_expiry};
 use crate::services::contract_session::INDEX_DERIVATIVE_UNDERLYINGS;

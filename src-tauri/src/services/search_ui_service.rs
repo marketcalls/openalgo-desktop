@@ -3,6 +3,7 @@
 //! search with F&O filters, distinct expiries and distinct underlyings, all
 //! over one generation of the shared symbol master.
 
+use super::contract_session::is_index_underlying;
 use super::core::float;
 use super::freeze_qty_service::FreezeLimits;
 use super::options_service::listed_live;
@@ -251,7 +252,8 @@ pub fn api_search_with(
 /// text, which is a description on Fyers), `instrumenttype` keeps options
 /// (`CE`/`PE`) or futures (`FUT`) as the symbol says, so MCX's separate
 /// option and future calendars stay apart, and a date is listed until the
-/// venue's expiry cut-off on that day. Expired and unreadable dates are
+/// venue's expiry cut-off on that day (a stock contract on NFO or BFO until
+/// the 15:45 close, `options_service::listed_live`). Expired and unreadable dates are
 /// never listed: the page selects the first date. The web reads `name`
 /// and keeps expired dates on the typed path (CLAUDE.md, known pitfalls).
 pub fn expiries(
@@ -285,7 +287,7 @@ pub fn expiries(
     }
     let mut live: Vec<(NaiveDate, &str)> = set
         .into_iter()
-        .filter(|(e, x)| listed_live(e, x, now))
+        .filter(|(e, x)| listed_live(e, x, und.as_deref(), now))
         .filter_map(|(e, _)| parse_oa_expiry(e).map(|d| (d, e)))
         .collect();
     live.sort();
@@ -304,8 +306,8 @@ pub fn underlyings(
 ) -> Vec<String> {
     let mut set = BTreeSet::new();
     // A master holds a few dozen distinct expiries across ~10^5 rows: decide
-    // each (expiry, venue) once.
-    let mut live: HashMap<(&str, &str), bool> = HashMap::new();
+    // each (expiry, venue, index or stock) once.
+    let mut live: HashMap<(&str, &str, bool), bool> = HashMap::new();
     for r in rows {
         if exchange.is_some_and(|e| r.exchange != e) {
             continue;
@@ -315,14 +317,17 @@ pub fn underlyings(
             Some(ContractKind::Future) => include_futures,
             _ => false,
         };
-        if !wanted
-            || !*live
-                .entry((r.expiry.as_str(), r.exchange.as_str()))
-                .or_insert_with(|| listed_live(&r.expiry, &r.exchange, now))
-        {
+        if !wanted {
             continue;
         }
-        if let Some(u) = row_underlying(r) {
+        let Some(u) = row_underlying(r) else {
+            continue;
+        };
+        let index = is_index_underlying(&u);
+        if *live
+            .entry((r.expiry.as_str(), r.exchange.as_str(), index))
+            .or_insert_with(|| listed_live(&r.expiry, &r.exchange, Some(u.as_str()), now))
+        {
             set.insert(u);
         }
     }
@@ -775,5 +780,61 @@ mod tests {
             expiries(&rows, Some("NFO"), Some("NIFTY"), None, ist(13, 15, 30)),
             ["20-OCT-26"]
         );
+    }
+    /// openalgo#2727: a stock option trades to the 15:45 close on its expiry
+    /// day, so it stays listed until then (the web lists every expiry in the
+    /// master all day); an index option stops at its 15:30 cut-off.
+    #[test]
+    fn a_stock_option_is_listed_until_the_fo_close_on_its_expiry_day() {
+        let rows = vec![
+            row(
+                "RELIANCE27OCT261400CE",
+                "NFO",
+                "RELIANCE",
+                "27-OCT-26",
+                1400.0,
+                "CE",
+            ),
+            row(
+                "RELIANCE24NOV261400CE",
+                "NFO",
+                "RELIANCE",
+                "24-NOV-26",
+                1400.0,
+                "CE",
+            ),
+            row(
+                "NIFTY27OCT2625000CE",
+                "NFO",
+                "NIFTY",
+                "27-OCT-26",
+                25000.0,
+                "CE",
+            ),
+            row(
+                "NIFTY03NOV2625000CE",
+                "NFO",
+                "NIFTY",
+                "03-NOV-26",
+                25000.0,
+                "CE",
+            ),
+        ];
+        let at = |u: &str, now| expiries(&rows, Some("NFO"), Some(u), Some("options"), now);
+        assert_eq!(at("RELIANCE", ist(27, 15, 35)), ["27-OCT-26", "24-NOV-26"]);
+        assert_eq!(at("RELIANCE", ist(27, 15, 44)), ["27-OCT-26", "24-NOV-26"]);
+        assert_eq!(at("RELIANCE", ist(27, 15, 45)), ["24-NOV-26"]);
+        assert_eq!(at("NIFTY", ist(27, 15, 30)), ["03-NOV-26"]);
+        // Underlyings: RELIANCE has only its expiring month left here.
+        let expiring: Vec<SymToken> = rows
+            .iter()
+            .filter(|r| r.expiry == "27-OCT-26")
+            .cloned()
+            .collect();
+        assert_eq!(
+            underlyings(&expiring, Some("NFO"), false, ist(27, 15, 35)),
+            ["RELIANCE"]
+        );
+        assert!(underlyings(&expiring, Some("NFO"), false, ist(27, 15, 45)).is_empty());
     }
 }
