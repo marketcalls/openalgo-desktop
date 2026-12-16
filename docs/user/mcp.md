@@ -126,3 +126,12 @@ Clients on this computer always work. Clients on another computer, or hosted
 AI services, connect over HTTP to `/mcp` and need **Remote MCP** turned on in
 **Admin**, **Remote MCP**, as well as access from other devices in Server
 Settings or a tunnel. Leave Remote MCP off unless you need it.
+
+A client on another computer can only read (quotes, holdings, positions,
+funds) until you turn on **Allow order placement through Remote MCP** on the
+same page, even with a token that allows placing orders. Order tools are then
+hidden from it, and a call to one is answered "Placing, changing and
+cancelling orders through Remote MCP is turned off on this OpenAlgo server,
+so nothing was sent." Clients on this computer are not affected. If you had
+Remote MCP on with order placement allowed before 1.0.13, remote order
+placement stays on after the update; otherwise it starts off.

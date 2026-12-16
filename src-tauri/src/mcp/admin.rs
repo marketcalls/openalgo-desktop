@@ -110,6 +110,7 @@ pub async fn kill_switch(State(ctx): Ctx, body: SilentJson) -> Response {
         let n = store::revoke_all(&c, ctx.now())?;
         let mut s = store::settings(&c)?;
         s.write_scope_enabled = false;
+        s.remote_write_enabled = false;
         store::save_settings(&c, &s)?;
         Ok(n)
     });
@@ -153,7 +154,12 @@ pub async fn settings_put(State(ctx): Ctx, body: SilentJson) -> Response {
     let Some(data) = body_object(body) else {
         return err(StatusCode::BAD_REQUEST, "Body must be JSON object.");
     };
-    for k in ["http_enabled", "require_approval", "write_scope_enabled"] {
+    for k in [
+        "http_enabled",
+        "require_approval",
+        "write_scope_enabled",
+        "remote_write_enabled",
+    ] {
         if data.get(k).is_some_and(|v| !v.is_boolean()) {
             return err(StatusCode::BAD_REQUEST, &format!("{} must be boolean.", k));
         }
@@ -180,6 +186,7 @@ pub async fn settings_put(State(ctx): Ctx, body: SilentJson) -> Response {
             public_url: public_url.clone().unwrap_or(cur.public_url),
             require_approval: b("require_approval").unwrap_or(cur.require_approval),
             write_scope_enabled: b("write_scope_enabled").unwrap_or(cur.write_scope_enabled),
+            remote_write_enabled: b("remote_write_enabled").unwrap_or(cur.remote_write_enabled),
         };
         store::save_settings(&c, &next)?;
         Ok(next)
@@ -187,9 +194,10 @@ pub async fn settings_put(State(ctx): Ctx, body: SilentJson) -> Response {
     match r {
         Ok(s) => {
             tracing::info!(
-                "MCP settings saved: remote={} write_scope={}",
+                "MCP settings saved: remote={} write_scope={} remote_orders={}",
                 s.http_enabled,
-                s.write_scope_enabled
+                s.write_scope_enabled,
+                s.remote_write_enabled
             );
             ok(
                 json!({"status": "success", "restart_required": false, "settings_pending": s.to_json()}),

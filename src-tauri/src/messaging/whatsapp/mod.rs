@@ -364,6 +364,11 @@ pub struct WhatsAppService {
     pair: parking_lot::Mutex<PairState>,
     running: AtomicBool,
     logged_out: AtomicBool,
+    /// A logout's check and notice, and a new pairing's or an unlink's
+    /// reset, one at a time (web `_logout_lock`), so the later of the two
+    /// has the last word. Held only around database calls, never across an
+    /// `.await`.
+    logout_gate: parking_lot::Mutex<()>,
     client: RwLock<Option<Arc<Client>>>,
     settings: RwLock<ConnSettings>,
     /// Clients built so far (pairing and bot), for tests.
@@ -383,6 +388,7 @@ impl WhatsAppService {
             pair: parking_lot::Mutex::new(PairState::default()),
             running: AtomicBool::new(false),
             logged_out: AtomicBool::new(false),
+            logout_gate: parking_lot::Mutex::new(()),
             client: RwLock::new(None),
             settings: RwLock::new(ConnSettings::default()),
             builds: AtomicU64::new(0),
@@ -423,6 +429,53 @@ impl WhatsAppService {
     #[cfg(test)]
     pub(crate) fn mark_logged_out(&self) {
         self.logged_out.store(true, Ordering::SeqCst);
+    }
+
+    /// WhatsApp logged out the session `stored` (its sealed copy). Unless
+    /// a new pairing has replaced that session, it is forgotten and every
+    /// surface says to pair again; the first logout since the device was
+    /// last paired or unlinked also tells the trader on the other alert
+    /// channels (web `_on_logged_out`, #2781). Returns whether the logout
+    /// applies. `refused` is the run's saver having found another session
+    /// stored. The logged-out session is cleared, so a restart cannot meet
+    /// the same logout again and tell twice.
+    pub(super) fn logged_out_by_whatsapp(
+        &self,
+        ctx: &AppState,
+        stored: &str,
+        refused: bool,
+    ) -> bool {
+        let _gate = self.logout_gate.lock();
+        let cleared = ctx
+            .sqlite
+            .conn()
+            .and_then(|cn| db::clear_rejected(&cn, stored))
+            .unwrap_or(false);
+        let replaced = !cleared
+            && (refused
+                || ctx
+                    .sqlite
+                    .conn()
+                    .and_then(|cn| db::holds_other_session(&cn, stored))
+                    .unwrap_or(false));
+        if replaced {
+            return false;
+        }
+        if !self.logged_out.swap(true, Ordering::SeqCst) {
+            crate::messaging::channels::notice::publish(ctx);
+        }
+        true
+    }
+
+    /// A new pairing is saved by `save`; once saved, the next logout is
+    /// told again.
+    pub(super) fn save_pairing<T, E>(&self, save: impl FnOnce() -> Result<T, E>) -> Result<T, E> {
+        let _gate = self.logout_gate.lock();
+        let saved = save();
+        if saved.is_ok() {
+            self.logged_out.store(false, Ordering::SeqCst);
+        }
+        saved
     }
 
     /// Web `unavailable_reason`.
@@ -655,12 +708,17 @@ impl WhatsAppService {
     /// Web `unlink`: stop, then forget the session.
     pub async fn unlink(&self, ctx: &AppState) -> (bool, String) {
         self.stop_bot(ctx).await;
-        let ok = ctx
-            .sqlite
-            .conn()
-            .and_then(|c| db::clear_session(&c))
-            .unwrap_or(false);
-        self.logged_out.store(false, Ordering::SeqCst);
+        let ok = {
+            let _gate = self.logout_gate.lock();
+            let ok = ctx
+                .sqlite
+                .conn()
+                .and_then(|c| db::clear_session(&c))
+                .unwrap_or(false);
+            // The next logout is told again.
+            self.logged_out.store(false, Ordering::SeqCst);
+            ok
+        };
         crate::messaging::emit(
             ctx,
             "whatsapp_status",
@@ -998,5 +1056,64 @@ mod tests {
             command_gate(true, false, "919876543210@s.whatsapp.net", &[]),
             WaGate::Ignore
         );
+    }
+
+    /// Web test/test_gthread_messaging_whatsapp.py (#2781): a logout tells
+    /// the trader once, even across two logout events; a session a new
+    /// pairing replaced tells nobody; pairing again or unlinking means the
+    /// next logout is told again.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_logout_is_told_once_until_paired_again_or_unlinked() {
+        use crate::messaging::channels::settings;
+        use crate::messaging::channels::testkit::{url, with_provider, SLACK_URL};
+        use crate::messaging::channels::webhook::WebhookKind;
+        let (t, p) = with_provider();
+        settings::save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+        let ctx = &t.ctx;
+        let svc = &ctx.messaging.whatsapp;
+        let pair = |sealed: &str| {
+            svc.save_pairing(|| {
+                Ok::<_, crate::error::AppError>(ctx.sqlite.conn()?.execute(
+                    "UPDATE whatsapp_config SET session_blob = ?1, is_paired = 1 WHERE id = 1",
+                    [sealed],
+                )?)
+            })
+            .unwrap();
+        };
+        let p = &p;
+        let told = |n: usize| async move {
+            for _ in 0..500 {
+                if p.count() >= n {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            assert_eq!(p.count(), n, "notices sent");
+        };
+
+        pair("S1");
+        assert!(svc.logged_out_by_whatsapp(ctx, "S1", false));
+        told(1).await;
+        let text = p.text(0);
+        assert!(text.starts_with("*WhatsApp Logged Out*"), "{}", text);
+        assert!(text.contains("/whatsapp"), "{}", text);
+        assert!(!WhatsAppService::is_paired(ctx), "the session is forgotten");
+
+        // The same logout again (a second event, or a restart): nobody is told.
+        assert!(svc.logged_out_by_whatsapp(ctx, "S1", false));
+        told(1).await;
+
+        // Paired again: the old session's logout tells nobody, a new one does.
+        pair("S2");
+        assert!(!svc.logged_out_by_whatsapp(ctx, "S1", false));
+        told(1).await;
+        assert!(svc.logged_out_by_whatsapp(ctx, "S2", false));
+        told(2).await;
+
+        // Unlinked: the next logout is told again.
+        svc.unlink(ctx).await;
+        assert!(svc.logged_out_by_whatsapp(ctx, "S2", false));
+        told(3).await;
     }
 }

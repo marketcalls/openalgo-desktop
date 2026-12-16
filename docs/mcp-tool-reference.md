@@ -76,6 +76,27 @@ A Read only token calling an order tool gets the JSON-RPC error
 `insufficient_scope` with `required_scope: "write:orders"`, and the refusal
 is recorded in the audit trail.
 
+While order placement is off for the caller (see
+[Safety controls](#safety-controls)), a token allowing orders is treated as
+Read only: `tools/list` leaves the 11 order tools out, and calling one gets
+the JSON-RPC error `-32000` `order_placement_off` before any other check,
+with the reason in `data.reason` and `data.retry_safe: false` (as on the
+web), recorded in the audit trail as `order_placement_off`:
+
+```json
+{"jsonrpc": "2.0", "id": 2, "error": {"code": -32000, "message": "order_placement_off",
+ "data": {"reason": "Placing, changing and cancelling orders through Remote MCP is turned off on this OpenAlgo server, so nothing was sent. The account owner can turn it on under Admin > Remote MCP.",
+          "retry_safe": false}}}
+```
+
+A program on this computer refused because order placement is off for every
+AI client reads "Placing, changing and cancelling orders by AI clients is
+turned off in OpenAlgo Desktop, so nothing was sent. The account owner can
+turn it on under Admin > Remote MCP." Before 1.0.13 that refusal was an HTTP
+403 `insufficient_scope`, audited as `writes_disabled`. The stdio subcommand
+gives that reason to the AI client as the tool's text (`isError: true`), so
+the client shows it, rather than the bare `order_placement_off` code.
+
 ## The stdio subcommand
 
 ```
@@ -238,6 +259,9 @@ the text is the tool's result described under
   **Admin**, **Remote MCP**. With Remote MCP off, `/mcp` answers 404 to them.
   A caller arriving through a tunnel on this computer counts as remote, not
   local.
+- **Order placement through Remote MCP** is a switch of its own on the same
+  page, **off by default**. While it is off, remote callers can read only,
+  whatever their token allows; programs on this computer are not affected.
 - A request that carries an `Origin` header (a browser) must come from the
   app's own address, or from the **Public HTTPS origin** set on the Remote MCP
   page while Remote MCP is on. Anything else gets 403.
@@ -522,13 +546,17 @@ The assistant chains tools on its own. Run these in analyzer mode first.
   in the sandbox and never reach your broker.
 - **Use a Read only token** for clients that only need to look.
 - **Allow order placement (write:orders)**, under **Admin**, **Remote MCP**:
-  turned off, every order tool is refused for every token with "Order tools
-  are turned off for AI clients (the MCP kill switch is on). Turn the write
-  scope back on under Admin, Remote MCP to allow them again." The tools stay
-  in the list but cannot be called.
-- **Kill switch**, same page: revokes every MCP token at once and turns order
-  placement off. Every AI client then needs a new token from the API Key
-  page, and order placement has to be turned back on by hand.
+  on by default. Turned off, no AI client can place, change or cancel
+  orders, on this computer or remote: the order tools are hidden and refused
+  with `order_placement_off` (see [Access tokens and scopes](#tokens-and-scopes)).
+- **Allow order placement through Remote MCP**, same page: **off by
+  default** (web openalgo#2734). While it is off, an AI client reaching the
+  app through a tunnel or the network can read quotes, holdings, positions
+  and funds only, even with a token that allows orders. Turn it on only for
+  a remote client you trust to trade; the switch above must be on too.
+- **Kill switch**, same page: revokes every MCP token at once and turns both
+  order switches off. Every AI client then needs a new token from the API
+  Key page, and order placement has to be turned back on by hand.
 - **Audit trail**: every tool call is recorded with the time, token, tool,
   scope, a digest of the arguments (never the arguments), duration, outcome
   and caller address. The newest 5,000 calls are kept in the app's log
@@ -545,6 +573,14 @@ The assistant chains tools on its own. Run these in analyzer mode first.
   as a bearer header.
 - **No OAuth sign-in**: hosted connectors such as claude.ai and ChatGPT
   cannot connect yet (see [Who can reach /mcp](#who-can-reach-mcp)).
+- **Order placement switches**: the web's single switch
+  (`MCP_OAUTH_WRITE_SCOPE_ENABLED`, off by default since openalgo#2734)
+  governs its Remote MCP; the desktop's **Allow order placement through
+  Remote MCP** is that switch, also off by default. The desktop also serves
+  programs on this computer, which the web's Remote MCP does not, and keeps
+  **Allow order placement** for them (on by default). An install from
+  before 1.0.13 that had Remote MCP on with order placement allowed keeps
+  remote order placement on; every other install starts with it off.
 - **Narrowing the tools**: the web's `OPENALGO_MCP_READ_ONLY` and
   `OPENALGO_MCP_TOOLSETS` variables do not exist in the desktop; choose a
   Read only token instead. The web's read-only switch shows 37 tools (it also

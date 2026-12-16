@@ -170,7 +170,9 @@ Full setup: [Connecting Claude Desktop and Claude Code (MCP)](../../user/mcp.md)
 In the desktop, AI clients connect with these tokens. OpenAlgo web's OAuth
 sign-in for hosted AI clients is not part of this version; AI clients on
 another computer use the same tokens and need **Admin**, **Remote MCP**
-turned on.
+turned on. They can only read (quotes, holdings, positions, funds) until you
+also turn on **Allow order placement through Remote MCP** there, whatever
+access their token has.
 
 ## Keeping the key safe
 

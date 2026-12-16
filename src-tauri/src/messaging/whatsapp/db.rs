@@ -283,6 +283,14 @@ pub fn load_session(
     conn: &Connection,
     security: &SecurityManager,
 ) -> Result<Option<(Vec<u8>, String)>> {
+    match stored_ciphertext(conn)? {
+        None => Ok(None),
+        Some(s) => Ok(Some((open_snapshot(security, &s)?, s))),
+    }
+}
+
+/// The sealed session of a paired device, or `None` when unpaired.
+fn stored_ciphertext(conn: &Connection) -> Result<Option<String>> {
     let stored: Option<String> = conn
         .query_row(
             "SELECT CAST(session_blob AS TEXT) FROM whatsapp_config WHERE id = 1 AND is_paired = 1",
@@ -291,10 +299,7 @@ pub fn load_session(
         )
         .optional()?
         .flatten();
-    match stored.filter(|s| !s.is_empty()) {
-        None => Ok(None),
-        Some(s) => Ok(Some((open_snapshot(security, &s)?, s))),
-    }
+    Ok(stored.filter(|s| !s.is_empty()))
 }
 
 /// Web `refresh_session_blob`: replace the session of a device that is still
@@ -338,6 +343,12 @@ pub fn clear_rejected(conn: &Connection, expected: &str) -> Result<bool> {
         params![expected],
     )?;
     Ok(n == 1)
+}
+
+/// Whether a paired session other than `expected` (ciphertext) is stored:
+/// a new pairing replaced the one `expected` was.
+pub fn holds_other_session(conn: &Connection, expected: &str) -> Result<bool> {
+    Ok(stored_ciphertext(conn)?.is_some_and(|s| s != expected))
 }
 
 /// Record the device's own number if not known yet.

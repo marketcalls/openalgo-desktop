@@ -287,6 +287,47 @@ async fn stdio_bridge_speaks_mcp_to_the_running_app() {
     drop(cw);
     let _ = tokio::time::timeout(Duration::from_secs(5), session).await;
 
+    // Order placement off (the kill switch, or the trader): /mcp answers the
+    // web's JSON-RPC refusal, and the bridge hands the trader its reason as
+    // the tool's text, not a bare code most clients would show alone.
+    let mut st = m.settings();
+    st.write_scope_enabled = false;
+    m.save_settings(&st);
+    let (client, server_side) = tokio::io::duplex(1 << 20);
+    let (sr, sw) = tokio::io::split(server_side);
+    let session = tokio::spawn(stdio::serve(
+        Bridge::new(&format!("http://{}", addr), &token).unwrap(),
+        sr,
+        sw,
+    ));
+    let (cr, mut cw) = tokio::io::split(client);
+    let mut cr = BufReader::new(cr);
+    send(&mut cw, json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "t", "version": "1"}}})).await;
+    line(&mut cr).await;
+    send(
+        &mut cw,
+        json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+    )
+    .await;
+    send(
+        &mut cw,
+        json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+        "name": "place_order",
+        "arguments": {"symbol": "SBIN", "quantity": 1, "action": "BUY"}}}),
+    )
+    .await;
+    let off = line(&mut cr).await;
+    assert_eq!(off["result"]["isError"], true, "{}", off);
+    assert_eq!(
+        off["result"]["content"][0]["text"],
+        openalgo_desktop_lib::mcp::http::LOCAL_ORDER_PLACEMENT_OFF_MESSAGE,
+        "{}",
+        off
+    );
+    drop(cw);
+    let _ = tokio::time::timeout(Duration::from_secs(5), session).await;
+
     server.abort();
     let logs = String::from_utf8_lossy(&capture.0.lock().unwrap()).into_owned();
     assert!(!logs.contains(&token), "token leaked into the logs");

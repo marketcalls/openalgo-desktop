@@ -11,6 +11,11 @@
 //! `order.unconfirmed`) have never been sent to Telegram or WhatsApp,
 //! because a script retrying a bad order turns every chat into a stream of
 //! rejections. They stay off every channel.
+//!
+//! One alert is not a group at all: WhatsApp logging OpenAlgo's linked
+//! device out ([`ALERTS_STOPPED`], web #2781). Every channel that is
+//! switched on receives it, whatever groups it has, as nobody would choose
+//! not to hear that their alerts stopped.
 
 use crate::events::Topic;
 
@@ -78,25 +83,36 @@ pub const CATEGORIES: &[Category] = &[
     },
 ];
 
+/// WhatsApp logged OpenAlgo out: not a group the /alerts page shows.
+pub const ALERTS_STOPPED: &str = "alerts_stopped";
+
+/// Alerts every channel that is on receives, whatever its groups.
+pub const ALWAYS_SENT: &[&str] = &[ALERTS_STOPPED];
+
 /// Whether `id` names a group.
 pub fn is_known(id: &str) -> bool {
     CATEGORIES.iter().any(|c| c.id == id)
 }
 
-/// The group an order topic belongs to. A topic in no group raises no
-/// alert.
+/// The group a topic belongs to, or [`ALERTS_STOPPED`]. A topic in no
+/// group raises no alert.
 pub fn category_of(topic: Topic) -> Option<&'static str> {
+    if topic == Topic::WhatsAppLoggedOut {
+        return Some(ALERTS_STOPPED);
+    }
     CATEGORIES
         .iter()
         .find(|c| c.topics.contains(&topic))
         .map(|c| c.id)
 }
 
-/// The order topics that raise an alert, for the subscribers to register.
+/// The topics that raise an alert, for the subscribers to register: the
+/// order topics, and WhatsApp logging OpenAlgo out.
 pub fn alert_topics() -> Vec<Topic> {
     CATEGORIES
         .iter()
         .flat_map(|c| c.topics.iter().copied())
+        .chain([Topic::WhatsAppLoggedOut])
         .collect()
 }
 
@@ -129,12 +145,21 @@ mod tests {
             "gtt.cancelled",
             "gtt.triggered",
             "gtt.expired",
+            "whatsapp.logged_out",
         ]
         .into_iter()
         .collect();
         let now: BTreeSet<&str> = alert_topics().iter().map(Topic::as_str).collect();
         assert_eq!(now, previously);
         assert_eq!(alert_topics().len(), previously.len(), "no topic twice");
+    }
+
+    /// Web test/test_whatsapp_logout_notice.py::test_it_is_not_a_group_a_trader_can_untick
+    #[test]
+    fn a_whatsapp_logout_is_not_a_group_a_trader_can_untick() {
+        assert!(!is_known(ALERTS_STOPPED));
+        assert!(!all_ids().any(|id| id == ALERTS_STOPPED));
+        assert_eq!(category_of(Topic::WhatsAppLoggedOut), Some(ALERTS_STOPPED));
     }
 
     /// Web test/test_alerts_routing.py::test_failures_and_engine_events_raise_no_alert

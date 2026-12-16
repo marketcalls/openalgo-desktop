@@ -125,6 +125,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "105_fo_close_dec_2026",
         super::market_calendar::migrate_fo_close_dec_2026,
     ),
+    (
+        "106_mcp_remote_orders",
+        crate::mcp::store::migrate_remote_orders,
+    ),
 ];
 
 /// Run all database migrations

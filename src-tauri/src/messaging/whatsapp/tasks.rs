@@ -101,7 +101,8 @@ pub(super) async fn pair_task(
         svc.pair_event(&c, outcome).await;
         return;
     };
-    let saved = store.export().map_err(|e| e.to_string()).and_then(|snap| {
+    let saved = svc.save_pairing(|| {
+        let snap = store.export().map_err(|e| e.to_string())?;
         let conn = c.sqlite.conn().map_err(|e| e.to_string())?;
         db::save_session(
             &conn,
@@ -126,7 +127,6 @@ pub(super) async fn pair_task(
         .await;
         return;
     }
-    svc.logged_out.store(false, Ordering::SeqCst);
     tracing::info!(
         "WhatsApp device paired ({})",
         own_phone.as_deref().map(redact_phone).unwrap_or_default()
@@ -492,13 +492,7 @@ async fn logged_out_run(c: &AppState, saver: &Saver, handle: &BotHandle) {
     let svc = &c.messaging.whatsapp;
     handle.abort();
     svc.running.store(false, Ordering::SeqCst);
-    let cleared = c
-        .sqlite
-        .conn()
-        .and_then(|cn| db::clear_rejected(&cn, &saver.stored))
-        .unwrap_or(false);
-    if cleared || !saver.refused {
-        svc.logged_out.store(true, Ordering::SeqCst);
+    if svc.logged_out_by_whatsapp(c, &saver.stored, saver.refused) {
         tracing::warn!("{}", LOGGED_OUT_MESSAGE);
     } else {
         tracing::info!("WhatsApp logged out a session that a new pairing has replaced");

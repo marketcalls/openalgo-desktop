@@ -281,3 +281,25 @@ async fn clearing_the_app_caches_clears_the_settings() {
     crate::services::auth_service::AuthService::clear_caches(&t.ctx);
     assert!(!settings_for(&t.ctx, ChannelName::Telegram).enabled);
 }
+
+/// Web test/test_whatsapp_logout_notice.py::test_every_channel_that_is_on_receives_it_whatever_its_groups
+#[test]
+fn every_channel_that_is_on_receives_a_whatsapp_logout_whatever_its_groups() {
+    let every: BTreeSet<&'static str> = categories::all_ids().collect();
+    for (enabled, groups, expected) in [
+        (true, every.clone(), true),
+        (true, BTreeSet::new(), true),
+        (false, every, false),
+    ] {
+        let channel = ChannelSettings {
+            enabled,
+            categories: groups,
+        };
+        assert_eq!(
+            channel.receives(categories::ALERTS_STOPPED),
+            expected,
+            "{:?}",
+            channel
+        );
+    }
+}

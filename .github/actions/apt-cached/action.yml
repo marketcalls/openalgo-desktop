@@ -115,7 +115,14 @@ runs:
           echo "Installed from the cached package files, without the mirror."
         else
           apt_step sudo apt-get update
-          apt_step sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true "${wanted[@]}"
+          # A mirror that dropped a package version since the lists were read
+          # answers 404, which Acquire::Retries does not retry: read the lists
+          # again and install once more.
+          if ! apt_step sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true "${wanted[@]}"; then
+            echo "::warning title=Package install retried::apt could not install the packages; reading the package lists again and retrying once."
+            apt_step sudo apt-get update
+            apt_step sudo apt-get install -y --no-install-recommends -o APT::Keep-Downloaded-Packages=true "${wanted[@]}"
+          fi
         fi
         # What the mirror no longer offers (versions superseded since the
         # cache was saved) is dropped, so the cache holds today's files.
