@@ -112,9 +112,66 @@ async fn an_edit_during_the_read_is_not_kept() {
     assert!(!t
         .ctx
         .session_windows
-        .fill(key.clone(), stale, generation, now));
+        .fill(key.clone(), Some(stale), generation, now));
     assert_eq!(
         session_window(&t.ctx, monday(), "MCX").map(|w| w.end_ms),
         Some(ist(monday(), 23, 30).timestamp_millis())
+    );
+}
+
+/// A shut day is kept for its minute, as the web keeps it: a holiday lifted
+/// behind the service's back is not seen until a calendar edit through the
+/// service clears the cache.
+#[tokio::test]
+async fn a_shut_day_is_kept_like_a_window() {
+    let t = harness();
+    let closed = vec!["MCX".to_string()];
+    let new = cal::NewHoliday {
+        date: monday(),
+        description: "Test holiday",
+        holiday_type: "TRADING_HOLIDAY",
+        closed: &closed,
+        open: &[],
+    };
+    let id = {
+        let conn = t.ctx.sqlite.conn().unwrap();
+        cal::add_holiday(&conn, &new).unwrap().unwrap()
+    };
+    assert_eq!(read_session_window(&t.ctx, monday(), "MCX").unwrap(), None);
+    {
+        let conn = t.ctx.sqlite.conn().unwrap();
+        assert!(cal::delete_holiday(&conn, id).unwrap().is_some());
+    }
+    assert_eq!(
+        read_session_window(&t.ctx, monday(), "MCX").unwrap(),
+        None,
+        "the shut day read a moment ago is kept"
+    );
+    update_timing(&t.ctx, "MCX", "09:00", "23:55").unwrap();
+    assert_eq!(
+        session_window(&t.ctx, monday(), "MCX").map(|w| w.end_ms),
+        Some(ist(monday(), 23, 55).timestamp_millis())
+    );
+}
+
+/// A calendar that cannot be read is answered as the error and never kept:
+/// once it reads again, the window is there.
+#[tokio::test]
+async fn a_failed_read_is_never_kept() {
+    let t = harness();
+    let rename = |from: &str, to: &str| {
+        let conn = t.ctx.sqlite.conn().unwrap();
+        conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+            .unwrap();
+    };
+    rename("market_holidays", "market_holidays_gone");
+    assert!(read_session_window(&t.ctx, monday(), "MCX").is_err());
+    assert_eq!(session_window(&t.ctx, monday(), "MCX"), None);
+    rename("market_holidays_gone", "market_holidays");
+    assert_eq!(
+        read_session_window(&t.ctx, monday(), "MCX")
+            .unwrap()
+            .map(|w| w.end_ms),
+        Some(ist(monday(), 23, 55).timestamp_millis())
     );
 }

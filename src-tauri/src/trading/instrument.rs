@@ -17,6 +17,7 @@
 use crate::brokers::common::symbols::SymToken;
 use crate::db::sqlite::market_calendar::{self as cal, SessionWindow};
 use crate::services::contract_session::{terms_session_window, ContractTerms};
+use crate::services::market_calendar_service::read_session_window;
 use crate::state::AppState;
 use chrono::{Datelike, NaiveDate};
 use serde_json::{json, Map, Value};
@@ -266,8 +267,14 @@ fn read(ctx: &AppState, symbol: &str, exchange: &str, date: NaiveDate) -> (Value
             .find(|t| t.exchange == cal_ex)
             .map(|t| (t.start_offset, t.end_offset))
     });
-    let calendar = cal::effective_session_window(&conn, date, &cal_ex);
     drop(conn);
+    let (calendar, trusted) = match read_session_window(ctx, date, &cal_ex) {
+        Ok(window) => (window, true),
+        Err(e) => {
+            tracing::error!("Could not read the market calendar: {}", e);
+            (None, false)
+        }
+    };
     let terms = row.as_ref().map(ContractTerms::from_row);
     let today = Today::of(
         date,
@@ -275,7 +282,7 @@ fn read(ctx: &AppState, symbol: &str, exchange: &str, date: NaiveDate) -> (Value
     );
     (
         facts(symbol, exchange, row.as_ref(), regular, Some(&today)),
-        true,
+        trusted,
     )
 }
 
@@ -381,6 +388,36 @@ mod tests {
         assert!(cache.len() <= CACHE_MAX);
         cache.clear();
         assert!(cache.is_empty());
+    }
+
+    /// A calendar that cannot be read leaves `today` shut, and that answer is
+    /// not kept: once the calendar reads again, the next run gets its
+    /// session.
+    #[tokio::test]
+    async fn a_failed_calendar_read_is_not_cached() {
+        use crate::brokers::common::symbols::tests::row as master_row;
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            chrono::Utc::now(),
+        );
+        let ctx = &t.ctx;
+        ctx.load_symbol_cache(vec![master_row("SBIN", "SBIN-EQ", "NSE", "3045")]);
+        let rename = |from: &str, to: &str| {
+            let conn = ctx.sqlite.conn().unwrap();
+            conn.execute_batch(&format!("ALTER TABLE {from} RENAME TO {to}"))
+                .unwrap();
+        };
+        // Monday 5 October 2026, a trading day.
+        let date = NaiveDate::from_ymd_opt(2026, 10, 5).unwrap();
+        let cache = FactsCache::default();
+        rename("market_holidays", "market_holidays_gone");
+        assert_eq!(cache.get(ctx, "SBIN", "NSE", date)["today"]["open"], false);
+        rename("market_holidays_gone", "market_holidays");
+        assert_eq!(
+            cache.get(ctx, "SBIN", "NSE", date)["today"]["open"],
+            true,
+            "the answer from the failed read was kept"
+        );
     }
 
     /// Web test_contract_session.py (the OpenScript record): on Tuesday 29

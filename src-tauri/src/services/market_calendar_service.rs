@@ -14,38 +14,53 @@ use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 /// One exchange's session window by (date, exchange), for a minute (web
-/// `_session_windows`, openalgo#2774): the option tools read the MCX and NCO
-/// expiry cut-off from it once a leg. An admin edit clears it at once.
-pub type SessionWindowCache = TtlCache<(NaiveDate, String), SessionWindow>;
+/// `_session_windows`, openalgo#2774), a shut day (`None`) included: the
+/// option tools read the MCX and NCO expiry cut-off from it once a leg, the
+/// sandbox its expiry settlement and OpenScript its `today`. Every calendar
+/// write clears it after its commit.
+pub type SessionWindowCache = TtlCache<(NaiveDate, String), Option<SessionWindow>>;
 
 pub fn session_window_cache() -> SessionWindowCache {
     TtlCache::new(1000, Duration::from_secs(60))
 }
 
 /// The calendar's window for `exchange` on `date` (web
-/// `get_effective_session_window`), `None` when it is shut or the calendar
-/// cannot be read. A window read is kept a minute, filled through the
+/// `get_effective_session_window`), `Ok(None)` when it is shut: the one
+/// reader of the session window outside the calendar itself. A window and a
+/// shut day are kept a minute, as the web keeps both, filled through the
 /// generation read before the query so an edit in between is never undone.
-/// A shut day and a failed read are not kept: the calendar answers both
-/// alike, and only a failure must never be kept (the web keeps a shut day).
-pub fn session_window(ctx: &AppState, date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
+/// A failed read is answered as the error and never kept.
+pub fn read_session_window(
+    ctx: &AppState,
+    date: NaiveDate,
+    exchange: &str,
+) -> Result<Option<SessionWindow>> {
     let key = (date, exchange.to_ascii_uppercase());
     let now = Instant::now();
     let (hit, generation) = ctx.session_windows.get_with_generation(&key, now);
-    if hit.is_some() {
-        return hit;
+    if let Some(window) = hit {
+        return Ok(window);
     }
-    let conn = match ctx.sqlite.conn() {
-        Ok(conn) => conn,
-        Err(e) => {
-            tracing::debug!("Market calendar read for {} {} failed: {}", key.1, date, e);
-            return None;
-        }
+    let window = {
+        let conn = ctx.sqlite.conn()?;
+        cal::read_session_window(&conn, date, &key.1)?
     };
-    let window = cal::effective_session_window(&conn, date, &key.1)?;
-    drop(conn);
     ctx.session_windows.fill(key, window, generation, now);
-    Some(window)
+    Ok(window)
+}
+
+/// [`read_session_window`] for a caller that reads a failed read as a shut
+/// day, as the web's `get_effective_session_window` does.
+pub fn session_window(ctx: &AppState, date: NaiveDate, exchange: &str) -> Option<SessionWindow> {
+    read_session_window(ctx, date, exchange).unwrap_or_else(|e| {
+        tracing::debug!(
+            "Market calendar read for {} {} failed: {}",
+            exchange,
+            date,
+            e
+        );
+        None
+    })
 }
 
 /// When `exchange`'s session ends on `date` (web `session_close`): the
@@ -157,11 +172,7 @@ pub fn sandbox_session_window(app: Weak<AppState>) -> SessionWindowFn {
         let Some(ctx) = app.upgrade() else {
             return cal::default_session_window(date, exchange);
         };
-        let window = ctx
-            .sqlite
-            .conn()
-            .and_then(|conn| cal::read_session_window(&conn, date, exchange));
-        match window {
+        match read_session_window(&ctx, date, exchange) {
             Ok(w) => w,
             Err(e) => {
                 tracing::error!(
@@ -403,6 +414,8 @@ mod tests {
         conn.execute_batch("ALTER TABLE market_holidays RENAME TO market_holidays_gone")
             .unwrap();
         drop(conn);
+        // The window read above is kept for its minute; a later read fails.
+        t.ctx.session_windows.clear();
         assert_eq!(read(day, "NFO"), default);
     }
 }
