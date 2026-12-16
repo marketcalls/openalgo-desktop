@@ -59,6 +59,9 @@ pub enum Topic {
     PendingOrderUpdated,
     /// Historify download, job and schedule progress.
     Historify,
+    /// WhatsApp logged out the linked device OpenAlgo sends from (web
+    /// `events/channel_events.py`).
+    WhatsAppLoggedOut,
 }
 
 impl Topic {
@@ -101,6 +104,7 @@ impl Topic {
             Topic::PendingOrderCreated => "action_center.pending_order_created",
             Topic::PendingOrderUpdated => "action_center.pending_order_updated",
             Topic::Historify => "historify.update",
+            Topic::WhatsAppLoggedOut => "whatsapp.logged_out",
         }
     }
 }
@@ -353,6 +357,14 @@ pub enum Event {
         event: &'static str,
         payload: Value,
     },
+    /// WhatsApp logged out the linked device OpenAlgo sends from, so its
+    /// alerts stopped. Published once per logout
+    /// (`messaging::channels::notice`); every other alert channel that is
+    /// on delivers it, whatever its event groups. `link` is the full
+    /// address of the /whatsapp page, where the device is paired again.
+    WhatsAppLoggedOut {
+        link: String,
+    },
 }
 
 impl Event {
@@ -397,6 +409,7 @@ impl Event {
             Event::PendingOrderCreated { .. } => Topic::PendingOrderCreated,
             Event::PendingOrderUpdated { .. } => Topic::PendingOrderUpdated,
             Event::Historify { .. } => Topic::Historify,
+            Event::WhatsAppLoggedOut { .. } => Topic::WhatsAppLoggedOut,
         }
     }
 

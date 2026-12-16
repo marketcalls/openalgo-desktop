@@ -345,6 +345,12 @@ pub fn clear_rejected(conn: &Connection, expected: &str) -> Result<bool> {
     Ok(n == 1)
 }
 
+/// Whether a paired session other than `expected` (ciphertext) is stored:
+/// a new pairing replaced the one `expected` was.
+pub fn holds_other_session(conn: &Connection, expected: &str) -> Result<bool> {
+    Ok(stored_ciphertext(conn)?.is_some_and(|s| s != expected))
+}
+
 /// Record the device's own number if not known yet.
 pub fn persist_owner_identity(conn: &Connection, jid: &str, phone: &str) -> Result<()> {
     conn.execute(

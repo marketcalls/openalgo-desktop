@@ -164,3 +164,48 @@ async fn a_failing_channel_does_not_stop_the_others() {
     assert!(p.url(0).starts_with("https://discord.com/"));
     assert!(p.text(0).contains("Trigger ID: G9"));
 }
+
+/// Web test/test_whatsapp_logout_notice.py::test_every_other_channel_that_is_on_is_handed_it_and_whatsapp_never:
+/// Slack is on with no group ticked and still gets it; Discord is switched
+/// off and does not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_whatsapp_logout_reaches_every_channel_that_is_on_whatever_its_groups() {
+    let (t, p) = with_provider();
+    *p.status.lock() = 204;
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Discord, DISCORD_URL)).unwrap();
+    settings::update(
+        &t.ctx,
+        ChannelName::Slack,
+        Change {
+            enabled: None,
+            categories: Some(Vec::new()),
+        },
+    )
+    .unwrap();
+    settings::update(
+        &t.ctx,
+        ChannelName::Discord,
+        Change {
+            enabled: Some(false),
+            categories: None,
+        },
+    )
+    .unwrap();
+    t.ctx.bus.publish(placed());
+    t.ctx.bus.publish(Event::WhatsAppLoggedOut {
+        link: "https://algo.example.com/whatsapp".into(),
+    });
+    wait_for(|| p.count(), 1).await;
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(p.count(), 1, "the logout only, on Slack only");
+    assert!(p.url(0).starts_with("https://hooks.slack.com/"));
+    let text = p.text(0);
+    assert!(text.starts_with("*WhatsApp Logged Out*\n"), "{}", text);
+    assert!(
+        text.contains("Pair it again: https://algo.example.com/whatsapp"),
+        "{}",
+        text
+    );
+    assert!(!text.contains("LIVE MODE"), "{}", text);
+}

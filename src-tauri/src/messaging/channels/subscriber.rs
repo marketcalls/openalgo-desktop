@@ -8,6 +8,8 @@
 //! have none, as before) and only when the trader switched its channel on
 //! and routed that group to it. Telegram and WhatsApp then send through
 //! their own services; Slack and Discord queue the post on their lane.
+//! WhatsApp logging OpenAlgo out travels the same way, as an alert every
+//! channel that is on receives (`notice`).
 
 use super::{categories, settings, ChannelName};
 use crate::events::{Event, Subscriber, Topic};
@@ -37,7 +39,7 @@ impl Subscriber for ChannelAlerts {
     }
 
     async fn handle(&self, event: Arc<Event>) {
-        let (Some(ctx), Some(meta)) = (self.ctx.upgrade(), event.meta()) else {
+        let Some(ctx) = self.ctx.upgrade() else {
             return;
         };
         let Some(category) = categories::category_of(event.topic()) else {
@@ -46,6 +48,13 @@ impl Subscriber for ChannelAlerts {
         if !settings::receives(&ctx, self.channel, category) {
             return;
         }
+        if let Event::WhatsAppLoggedOut { link } = &*event {
+            super::notice::deliver(&ctx, self.channel, link).await;
+            return;
+        }
+        let Some(meta) = event.meta() else {
+            return;
+        };
         match self.channel {
             ChannelName::Telegram => ctx.messaging.telegram.send_order_alert(&ctx, meta).await,
             ChannelName::WhatsApp => ctx.messaging.whatsapp.send_order_alert(&ctx, meta).await,

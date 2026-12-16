@@ -24,6 +24,7 @@ mod texts;
 
 use crate::events::OrderMeta;
 use crate::messaging::alerts;
+use crate::messaging::channels::formatting::AlertMessage;
 use crate::security::Secret;
 use crate::state::AppState;
 use api::{BotApi, TgError, DEFAULT_API_BASE};
@@ -492,6 +493,16 @@ impl TelegramService {
             &alerts::local_time(ctx),
         );
         self.send_alert(ctx, telegram_id, &text).await;
+    }
+
+    /// An alert OpenAlgo writes itself (the WhatsApp logout notice), to the
+    /// same linked account and under the same rules as an order alert.
+    pub async fn send_notice(&self, ctx: &AppState, message: &AlertMessage) {
+        let Some(telegram_id) = Self::alert_recipient(ctx) else {
+            return;
+        };
+        self.send_alert(ctx, telegram_id, &alerts::notice_text(message))
+            .await;
     }
 }
 

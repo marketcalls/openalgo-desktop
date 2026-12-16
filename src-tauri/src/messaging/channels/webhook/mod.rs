@@ -28,7 +28,8 @@
 mod send;
 
 pub use send::{
-    deliver, post, post_to_saved, saved_url, send_test, send_text, status, WebhookHttp,
+    deliver, deliver_message, post, post_to_saved, saved_url, send_test, send_text, status,
+    WebhookHttp,
 };
 
 use super::formatting::{AlertMessage, SEPARATOR};

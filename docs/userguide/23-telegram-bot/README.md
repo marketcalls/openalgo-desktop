@@ -144,6 +144,25 @@ running and your account linked. See
 OpenAlgo Desktop becomes one of your WhatsApp linked devices, like WhatsApp
 Web. The page never shows your phone number.
 
+#### Keep the number's SIM in the phone (India, from 1 January 2027)
+
+From 1 January 2027 a rule of India's Department of Telecommunications binds
+messaging apps to the SIM, as the Press Information Bureau release of
+12 December 2026 on the DoT's SIM-binding directions announced: the phone the
+WhatsApp account runs on must hold the SIM of that account's number. OpenAlgo
+Desktop is a linked device of that account, so:
+
+- Keep the paired number's SIM in the phone WhatsApp runs on. A dual-SIM
+  phone may ask which SIM the account belongs to.
+- If WhatsApp logs that phone's account out, its linked devices are dropped
+  with it, OpenAlgo Desktop included.
+- WhatsApp may also log a linked device out on its own. It has not published
+  when it does.
+
+Either way OpenAlgo tells you once, on your other alert channels that are
+switched on (Telegram while its bot runs, Slack, Discord), with the link to
+the WhatsApp page. Pair the device again there.
+
 ### Alerts and commands
 
 - **Order alerts** go to your own number: they arrive in your chat with
@@ -180,6 +199,15 @@ new pairing. It travels with a backup of your data folder.
 receive alerts. If WhatsApp itself logs the device out, the page and every
 send say "WhatsApp logged this device out, so alerts cannot be sent. Pair it
 again from the /whatsapp page in OpenAlgo."
+
+OpenAlgo also tells you unasked, once per logout: a "WhatsApp Logged Out"
+message on every other alert channel that is switched on on the **Alerts**
+page (Telegram while its bot runs and your account is linked with
+notifications on, Slack, Discord), with the address of the WhatsApp page.
+This message is not one of the event groups and cannot be unticked, because
+nobody would choose not to hear that their alerts stopped; a channel switched
+off stays silent, and WhatsApp itself is never asked to carry it. Pairing the
+device again, or disconnecting it, means the next logout is told again.
 
 ## Slack and Discord
 
@@ -234,7 +262,8 @@ account** unlinks all of them.
 | Too many link attempts | Wait, then try again with the right key. |
 | No order alerts on Telegram | The bot is stopped, or your account is not linked (the Users page lists who is linked and whether notifications are on). |
 | `/closeall` refused | Semi-Auto is on. Close positions in the app, or switch to Auto. |
-| WhatsApp shows Not paired after it worked | WhatsApp logged the device out, or the password was reset. Pair again. |
+| WhatsApp shows Not paired after it worked | WhatsApp logged the device out (removed under **Linked devices** on your phone, the phone's own account logged out, which from 1 January 2027 happens when the phone lacks the number's SIM, or WhatsApp refused its login), or the password was reset. Pair again. |
+| A "WhatsApp Logged Out" message on Telegram, Slack or Discord | WhatsApp logged OpenAlgo's linked device out, so WhatsApp alerts stopped. Pair it again on the WhatsApp page. |
 | "Pairing timed out" | Choose **Start pairing** again and scan within the time. |
 | No alerts on Slack or Discord | The channel is switched off, or the event is not ticked for it, on the **Alerts** page; or no webhook is saved. |
 | "no longer accepts this webhook" | The webhook was deleted in Slack or Discord, or its channel archived. Create a new one and save it. |

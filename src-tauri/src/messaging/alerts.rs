@@ -397,6 +397,27 @@ pub fn order_alert_text(
     )
 }
 
+/// An alert OpenAlgo writes itself, in Telegram's Markdown (web
+/// `render_report`): the title in bold, every line escaped.
+pub fn notice_text(message: &crate::messaging::channels::formatting::AlertMessage) -> String {
+    std::iter::once(format!("*{}*", escape_markdown(message.title)))
+        .chain(message.lines.iter().map(|l| escape_markdown(l)))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// Web `_escape_markdown`: a backslash before `_`, `*`, `` ` `` and `[`.
+fn escape_markdown(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if matches!(c, '_' | '*' | '`' | '[') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
 /// ANALYZE or LIVE: the event's mode, or the web's `response["mode"]`.
 pub fn is_analyze(meta: &OrderMeta) -> bool {
     meta.mode == Mode::Analyze

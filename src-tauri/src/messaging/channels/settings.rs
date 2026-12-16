@@ -45,9 +45,11 @@ pub struct ChannelSettings {
 }
 
 impl ChannelSettings {
-    /// Whether an alert in `category` goes to this channel.
+    /// Whether an alert in `category` goes to this channel: one of its
+    /// groups, or an alert every channel that is on receives.
     pub fn receives(&self, category: &str) -> bool {
-        self.enabled && self.categories.contains(category)
+        self.enabled
+            && (self.categories.contains(category) || categories::ALWAYS_SENT.contains(&category))
     }
 }
 
