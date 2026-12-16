@@ -65,6 +65,36 @@ async fn a_holiday_added_shuts_the_day_and_the_regular_close_stands_in() {
     assert_eq!(session_close(&t.ctx, monday(), "NCDEX"), None);
 }
 
+/// Deleting a special session through the admin page brings the regular
+/// window back at once: the special one read before is not kept for its
+/// minute (openalgo#2774).
+#[tokio::test]
+async fn a_holiday_deleted_brings_the_regular_window_back() {
+    let t = harness();
+    let open = vec![OpenWindow {
+        exchange: "MCX".into(),
+        start_time: ist(monday(), 18, 0).timestamp_millis(),
+        end_time: ist(monday(), 19, 0).timestamp_millis(),
+    }];
+    let new = cal::NewHoliday {
+        date: monday(),
+        description: "Test special session",
+        holiday_type: "SPECIAL_SESSION",
+        closed: &[],
+        open: &open,
+    };
+    let id = add_holiday(&t.ctx, &new).unwrap().unwrap();
+    assert_eq!(
+        session_close(&t.ctx, monday(), "MCX"),
+        Some(ist(monday(), 19, 0))
+    );
+    assert!(delete_holiday(&t.ctx, id).unwrap().is_some());
+    assert_eq!(
+        session_close(&t.ctx, monday(), "MCX"),
+        Some(ist(monday(), 23, 55))
+    );
+}
+
 /// A reader that read the generation before an edit cleared the cache does
 /// not keep the window it read: it could be the old row.
 #[tokio::test]

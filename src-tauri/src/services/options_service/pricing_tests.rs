@@ -51,10 +51,15 @@ struct H {
 
 impl H {
     fn new(rows: Vec<SymToken>) -> Self {
+        Self::at(rows, monday())
+    }
+
+    /// Signed in to the broker at `now`, so the session is live then.
+    fn at(rows: Vec<SymToken>, now: DateTime<Utc>) -> Self {
         let mock = Arc::new(MockBroker::new("zerodha"));
         let t = build(
             BrokerRegistry::with(vec![mock.clone() as Arc<dyn Broker>]),
-            monday(),
+            now,
         );
         t.ctx.load_symbol_cache(rows);
         t.ctx.set_broker_session(Some(crate::state::BrokerSession {
@@ -63,7 +68,7 @@ impl H {
             feed_token: None,
             user_id: "AB1".into(),
             user_name: None,
-            authenticated_at: monday(),
+            authenticated_at: now,
         }));
         H { t, mock }
     }
@@ -424,4 +429,101 @@ async fn an_mcx_multi_order_prices_each_leg_off_its_own_contract_months_future()
         "{}",
         r.body
     );
+}
+
+/// RELIANCE 29DEC26 at 15:35 IST on its expiry day (web
+/// `test_option_chain_after_the_cutoff_judges_moneyness_against_the_checked_forward`,
+/// openalgo#2766): the legs trade at their intrinsic value against a
+/// settlement of about 1312, the ATM pair still holds a stale call of 50
+/// (1349.95) and the underlying reads 1300. The four strikes around the
+/// ATM one say 1311.95 or 1312.05, so the forward is 1312.
+fn reliance_on_expiry_day() -> H {
+    let premiums = [
+        (1260.0, 52.0, 0.05),
+        (1280.0, 32.0, 0.05),
+        (1300.0, 50.0, 0.05),
+        (1320.0, 0.05, 8.0),
+        (1340.0, 0.05, 28.0),
+    ];
+    let mut rows = vec![contract("RELIANCE", "NSE", "", 0.0, "EQ")];
+    for (k, _, _) in premiums {
+        for t in ["CE", "PE"] {
+            rows.push(contract(
+                &format!("RELIANCE29DEC26{}{t}", k as i64),
+                "NFO",
+                "29-DEC-26",
+                k,
+                t,
+            ));
+        }
+    }
+    let expiry_day = Kolkata
+        .with_ymd_and_hms(2026, 12, 29, 15, 35, 0)
+        .single()
+        .unwrap()
+        .with_timezone(&Utc);
+    let h = H::at(rows, expiry_day);
+    h.price("RELIANCE", "NSE", 1300.0);
+    for (k, ce, pe) in premiums {
+        let k_ = k as i64;
+        h.price(&format!("RELIANCE29DEC26{k_}CE"), "NFO", ce);
+        h.price(&format!("RELIANCE29DEC26{k_}PE"), "NFO", pe);
+    }
+    h
+}
+
+async fn reliance_chain(h: &H) -> ChainAnswer {
+    option_chain_answer(h.ctx(), "RELIANCE", "NSE", "29DEC26", Some(2), true, None)
+        .await
+        .unwrap()
+}
+
+/// From the cut-off to the session close a stock chain carries each leg's
+/// settled Greeks: delta 1 (call) or -1 (put) in the money against the
+/// checked forward, 0 out of it, gamma, theta and vega 0, and no IV. Once
+/// the session has closed the legs carry no Greeks at all.
+#[tokio::test]
+async fn a_stock_chain_after_the_cutoff_carries_its_settled_greeks() {
+    let h = reliance_on_expiry_day();
+    let a = reliance_chain(&h).await;
+    assert_eq!(a.body["forward_price"], json!(1312.0), "{}", a.body);
+    assert_eq!(a.body["forward_source"], "strikes_around_atm");
+    let rows = a.body["chain"].as_array().cloned().unwrap_or_default();
+    let deltas: Vec<(f64, Value, Value)> = rows
+        .iter()
+        .map(|r| {
+            let k = r["strike"].as_f64().unwrap_or(f64::NAN);
+            (k, r["ce"]["delta"].clone(), r["pe"]["delta"].clone())
+        })
+        .collect();
+    assert_eq!(
+        deltas,
+        [
+            (1260.0, json!(1.0), json!(0.0)),
+            (1280.0, json!(1.0), json!(0.0)),
+            (1300.0, json!(1.0), json!(0.0)),
+            (1320.0, json!(0.0), json!(-1.0)),
+            (1340.0, json!(0.0), json!(-1.0)),
+        ]
+    );
+    let itm_call = &rows[2]["ce"];
+    for greek in ["gamma", "theta", "vega"] {
+        assert_eq!(itm_call[greek], json!(0), "{greek}: {itm_call}");
+    }
+    assert!(itm_call.get("implied_volatility").is_none(), "{itm_call}");
+
+    h.t.clock.set(
+        Kolkata
+            .with_ymd_and_hms(2026, 12, 29, 16, 0, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc),
+    );
+    let a = reliance_chain(&h).await;
+    let rows = a.body["chain"].as_array().cloned().unwrap_or_default();
+    assert!(!rows.is_empty());
+    for r in &rows {
+        assert!(r["ce"].get("delta").is_none(), "{r}");
+        assert!(r["pe"].get("delta").is_none(), "{r}");
+    }
 }

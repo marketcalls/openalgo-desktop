@@ -158,7 +158,11 @@ fn priced_option_chain() {
             (f(s, "ce_gex") / gamma).round(),
             (f(s, "pe_gex") / gamma).round(),
         );
-        let row = chain::gex_row(k, (ce_oi, gamma, 1.0), (pe_oi, gamma, 1.0));
+        // NIFTY open interest is in units: counted once, never again times
+        // the lot (openalgo#2768), so the reference's GEX comes back only
+        // through the factor the service takes for an NFO leg.
+        let units = crate::services::oi_units::units_per_oi("NFO", 75.0, "NIFTY", None, 1.0);
+        let row = chain::gex_row(k, (ce_oi, gamma, units), (pe_oi, gamma, units));
         near(
             &format!("{k} ce_gex"),
             row.ce_gex,

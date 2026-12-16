@@ -933,6 +933,9 @@ fn note_partial_oi_change(out: &mut Value, prev: &PreviousOi, requested: usize) 
 }
 
 #[cfg(test)]
+mod mcx_unit_tests;
+
+#[cfg(test)]
 mod pcr_tests {
     use super::*;
 
