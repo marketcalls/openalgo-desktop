@@ -503,7 +503,9 @@ mod tests {
         assert_eq!(pcr(5.0, 0.0), None);
     }
 
-    /// Web `services/gex_service.py:98-127`: gex = gamma * oi * lot.
+    /// Web `services/gex_service.py`: gex = gamma * oi * the units one count
+    /// of open interest holds (1 on NFO and BFO since openalgo#2768; 75 here
+    /// exercises the factor).
     #[test]
     fn gex_rows_and_totals() {
         let a = gex_row(100.0, (1000.0, 0.001089, 75.0), (500.0, 0.001132, 75.0));
