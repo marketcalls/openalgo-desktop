@@ -88,6 +88,17 @@ class RunnerRetry(unittest.TestCase):
         # Every refusal ends the script before the re-run.
         self.assertLess(run.index('if [ "$newer" != 0 ]'), run.index("rerun-failed-jobs"))
 
+    def test_the_ci_gate_job_does_not_block_the_rerun(self):
+        # ci.yml's gate job runs always() and fails when a job it needs was
+        # not acquired. It has steps, so counting it would stop every re-run.
+        ci = read(CI)
+        gates = re.findall(r"^  ([\w-]+):\n    name: ([\w-]+)\n    if: always\(\)\n", ci, re.M)
+        self.assertEqual(gates, [("ci-ok", "ci-ok")], "one always() gate job, named as the retry expects")
+        self.assertEqual(len(re.findall(r"^    if: always\(\)", ci, re.M)), 1)
+        run = script(self.text)
+        self.assertIn('select(.name != "ci-ok")', run)
+        self.assertLess(run.index('select(.name != "ci-ok")'), run.index('"\\(.id) \\((.steps // []) | length)"'))
+
     def test_a_newer_run_of_the_same_branch_blocks_the_rerun(self):
         # ci.yml cancels superseded PR runs: a re-run would cancel the newer one.
         self.assertRegex(read(CI), r"cancel-in-progress: \$\{\{ github.event_name == 'pull_request' \}\}")

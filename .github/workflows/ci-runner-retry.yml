@@ -1,4 +1,5 @@
-# Copied from OpenAlgo web (marketcalls/openalgo#2742, d3eb99b089).
+# Copied from OpenAlgo web (marketcalls/openalgo#2742, d3eb99b089), with one
+# desktop change: the ci-ok gate job is not counted as a failed job.
 #
 # GitHub-hosted runners (macOS, Windows ARM64) run out of capacity at times. A
 # job that no runner picks up ends cancelled with the annotation "The job was
@@ -39,9 +40,13 @@ jobs:
           set -euo pipefail
           repo="$GITHUB_REPOSITORY"
 
+          # ci-ok (ci.yml) runs always() and only reports its needs: it fails
+          # whenever a job it needs was not acquired. rerun-failed-jobs re-runs
+          # it with them, so it is left out of the jobs checked here.
           unfinished=$(gh api --paginate \
             "repos/$repo/actions/runs/$RUN_ID/attempts/$ATTEMPT/jobs?per_page=100" \
-            --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")
+            --jq '.jobs[] | select(.name != "ci-ok")
+              | select(.conclusion != "success" and .conclusion != "skipped" and .conclusion != "neutral")
               | "\(.id) \((.steps // []) | length)"')
           if [ -z "$unfinished" ]; then
             echo "Run $RUN_ID attempt $ATTEMPT has no failed or cancelled job. Nothing to re-run."
@@ -65,6 +70,7 @@ jobs:
           # A re-run joins the run's concurrency group (ci.yml: superseded PR
           # runs are cancelled), so re-running an older run would cancel a
           # newer one, and on master would test an older commit after it.
+          # shellcheck disable=SC2016 # $run and $this are jq variables
           newer=$(gh api "repos/$repo/actions/workflows/$WORKFLOW_ID/runs?per_page=100" --jq '
             (env.RUN_ID | tonumber) as $run
             | .workflow_runs as $runs
