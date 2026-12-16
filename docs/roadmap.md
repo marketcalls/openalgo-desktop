@@ -86,7 +86,6 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 - A market-data fix: a price subscription taken while a broker session changes is no longer kept until the next session change. It was held back from 1.0.12 for review and a soak.
 - The same kind of race in the market data feed on port 8765.
 - A test that is timing-sensitive under load: the upgrade test that checks every secret stays readable.
-- Tauri 2.13. This needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI.
 
 ### CI
 
@@ -169,3 +168,7 @@ The engine work needs a design note the maintainer approves before it is built.
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
 - **Safety:** an egress guard for the engines' own web tools, a safety test after each engine update, and saved agent keys sealed under the agent's own key.
+
+### Also in 1.0.14
+
+- Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16). It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
