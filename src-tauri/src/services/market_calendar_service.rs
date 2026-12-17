@@ -323,6 +323,8 @@ pub fn admin_timings(ctx: &AppState) -> Result<Value> {
 }
 
 #[cfg(test)]
+mod ist_clock_tests;
+#[cfg(test)]
 mod session_tests;
 
 #[cfg(test)]
