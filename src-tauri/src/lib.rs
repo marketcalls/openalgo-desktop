@@ -57,6 +57,7 @@ pub mod security;
 pub mod server;
 pub mod services;
 pub mod session;
+mod startup;
 pub mod state;
 pub mod strategy;
 pub mod trading;
@@ -68,20 +69,6 @@ use state::AppState;
 use std::sync::Arc;
 use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
-
-/// The fixed log filter (no environment read): info in release, debug in
-/// development. The socket libraries are pinned at info whatever the
-/// catch-all says: tungstenite traces the whole handshake request, path and
-/// query included, and some brokers (mStock, Kite) carry their API key and
-/// session token on the socket address.
-pub(crate) fn log_filter(development: bool) -> &'static str {
-    if development {
-        "openalgo_desktop_lib=debug,openalgo_desktop=debug,tauri=info,tungstenite=info,tokio_tungstenite=info,warn"
-    } else {
-        "openalgo_desktop_lib=info,openalgo_desktop=info,tauri=warn,tungstenite=info,tokio_tungstenite=info,warn"
-    }
-}
 
 /// The data folder was not opened: show the start-up page with the reason
 /// (the `startup_status` command reads it) and start nothing else.
@@ -121,7 +108,11 @@ fn open_data_folder(
     };
     // `AppState::open` spawns its subscribers, so it runs on the runtime.
     let opened = tauri::async_runtime::block_on(async {
-        AppState::open_upgrading(&data_dir, open_options(), env!("CARGO_PKG_VERSION"))
+        AppState::open_upgrading(
+            &data_dir,
+            startup::open_options(),
+            env!("CARGO_PKG_VERSION"),
+        )
     });
     match opened {
         Ok(ctx) => {
@@ -136,33 +127,10 @@ fn open_data_folder(
     }
 }
 
-/// The stores and brokers the app opens with: the installed app's.
-fn open_options() -> state::OpenOptions {
-    with_test_brokers(state::OpenOptions::production())
-}
-
-/// `options` as they are, except in CI's native E2E test build, which puts
-/// its scripted broker in the Dhan (Sandbox) slot (src/e2e.rs).
-fn with_test_brokers(options: state::OpenOptions) -> state::OpenOptions {
-    #[cfg(feature = "e2e-broker")]
-    let options = e2e::with_scripted_broker(options);
-    options
-}
-
-fn init_logging() {
-    let _ = tracing_subscriber::registry()
-        .with(tracing_subscriber::EnvFilter::new(log_filter(cfg!(
-            debug_assertions
-        ))))
-        .with(tracing_subscriber::fmt::layer())
-        .with(services::error_log::CaptureLayer)
-        .try_init();
-}
-
 /// Initialize and run the Tauri application
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    init_logging();
+    startup::init_logging(cfg!(debug_assertions), false);
     tracing::info!("Starting OpenAlgo Desktop {}", env!("CARGO_PKG_VERSION"));
 
     let app = tauri::Builder::default()
@@ -193,7 +161,8 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
     let Some(ctx) = open_data_folder(app)? else {
         return Ok(());
     };
-    let (server, feed) = tauri::async_runtime::block_on(start_services(&ctx));
+    let startup::Started { server, feed } =
+        tauri::async_runtime::block_on(startup::start_services(&ctx));
     app.manage(feed);
     if let Some(h) = &server {
         commands::trust_app_origin(app.handle(), h.addr.port());
@@ -215,38 +184,6 @@ fn setup(app: &mut tauri::App) -> std::result::Result<(), Box<dyn std::error::Er
 
     app.manage(ShellState::new(ctx, server));
     Ok(())
-}
-
-/// The local server, the strategy, OpenScript and Chartink services, and
-/// the market data feed for SDK clients. `None` for the server when it
-/// could not start (the start-up page then says why).
-async fn start_services(
-    ctx: &Arc<AppState>,
-) -> (Option<server::ServerHandle>, Arc<feed::FeedService>) {
-    session::spawn_expiry_task(ctx.clone());
-    services::system_info::mark_start();
-    services::monitor::start(ctx);
-    services::health_service::start(ctx);
-    // Sleep and wake: feeds reconnect and orders are checked (owned task).
-    services::lifecycle::wake::start(ctx);
-    let server = server::start(ctx.clone()).await.ok();
-    // Recovery, prices, checkpoints and the IST scheduler (owned
-    // tasks, stopped by `AppState::shutdown`).
-    let started = ctx.strategy.start().await;
-    tracing::debug!("Strategy module started: {}", started);
-    // OpenScript schedules (an owned task, stopped at shutdown).
-    ctx.trading.start(ctx.now(), &ctx.sqlite);
-    // Chartink intraday square-offs (owned task).
-    ctx.chartink.start();
-    // The Agent's model catalogue: LiteLLM's price table refreshed once,
-    // 5 s, as the web gets it at import (owned task; the bundled copy
-    // stays on any failure).
-    agent::catalog::refresh::start(ctx);
-    // Market data feed for SDK clients; a taken port is kept in
-    // its status with a trader-facing message.
-    let feed = feed::FeedService::new(ctx.clone());
-    feed.start().await;
-    (server, feed)
 }
 
 /// What the main window opens: the server's page, or the start-up page
@@ -402,37 +339,5 @@ fn on_run_event(handle: &tauri::AppHandle, event: RunEvent) {
             tauri::async_runtime::block_on(commands::stop_app(handle));
             tracing::info!("OpenAlgo Desktop stopped");
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::brokers::scripted;
-    use std::sync::Arc;
-
-    /// Only the e2e-broker test build changes an adapter, and only the one
-    /// in the Dhan (Sandbox) slot: every other build, the shipped one
-    /// included, opens with the very adapters it was given (the same
-    /// instances, not look-alikes).
-    #[test]
-    fn only_the_test_build_puts_the_scripted_broker_in_its_slot() {
-        let production = crate::state::OpenOptions::production();
-        let given = production.brokers.clone();
-        let opened = super::with_test_brokers(production).brokers;
-        assert_eq!(opened.ids(), given.ids());
-        let test_build = cfg!(feature = "e2e-broker");
-        for id in given.ids() {
-            let (got, was) = (opened.get(&id).unwrap(), given.get(&id).unwrap());
-            let replaced = test_build && id == scripted::SLOT;
-            assert_eq!(Arc::ptr_eq(&got, &was), !replaced, "{}", id);
-        }
-        let slot = opened.get(scripted::SLOT).unwrap();
-        assert_eq!(
-            slot.name(),
-            if test_build { "Mock" } else { "Dhan Sandbox" }
-        );
-        // The app opens with exactly these.
-        let app = super::open_options().brokers;
-        assert_eq!(app.ids(), given.ids());
     }
 }

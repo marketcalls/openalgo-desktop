@@ -646,7 +646,10 @@ async fn no_session_token_reaches_the_log() {
     const TOKEN: &str = "SENTINELSESSION9f3a";
     let buf = LogBuf::default();
     let writer = buf.clone();
-    let filter = format!("{},openalgo_desktop_lib=trace", crate::log_filter(true));
+    let filter = format!(
+        "{},openalgo_desktop_lib=trace",
+        crate::startup::log_filter(true)
+    );
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .with_ansi(false)

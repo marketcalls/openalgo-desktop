@@ -56,13 +56,9 @@ pub async fn stop_app(handle: &AppHandle) {
         return;
     }
     quit::stop(&shell);
-    if let Some(f) = handle.try_state::<Arc<crate::feed::FeedService>>() {
-        f.stop().await;
-    }
-    if let Some(h) = shell.server.lock().await.take() {
-        h.stop().await;
-    }
-    shell.ctx.shutdown().await;
+    let feed = handle.try_state::<Arc<crate::feed::FeedService>>();
+    let server = shell.server.lock().await.take();
+    crate::startup::stop_services(&shell.ctx, server, feed.as_deref().map(|f| f.as_ref())).await;
 }
 
 /// The guard every non-bootstrap command calls first.

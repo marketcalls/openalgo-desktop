@@ -178,6 +178,35 @@ pub fn url_with_scheme(v: &str, schemes: &[&str], any_path: bool) -> bool {
     }
 }
 
+/// A server address must be a full URL with the right scheme and a host
+/// (CFG-01, CFG-02); empty means the automatic one.
+pub(crate) fn check_addresses(
+    host_server: Option<&str>,
+    websocket_url: Option<&str>,
+) -> std::result::Result<(), String> {
+    for (value, schemes, any_path, message) in [
+        (
+            host_server,
+            ["http", "https"],
+            false,
+            "Invalid HOST_SERVER format. Must start with http:// or https://",
+        ),
+        (
+            websocket_url,
+            ["ws", "wss"],
+            true,
+            "Invalid WEBSOCKET_URL format. Must start with ws:// or wss://",
+        ),
+    ] {
+        if let Some(v) = value.filter(|v| !v.is_empty()) {
+            if !url_with_scheme(v, &schemes, any_path) {
+                return Err(message.into());
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Validate a bind host: loopback names, `0.0.0.0`, or an IP literal.
 pub fn validate_bind_host(host: &str) -> Result<()> {
     if matches!(host, "127.0.0.1" | "localhost" | "::1" | "0.0.0.0")
