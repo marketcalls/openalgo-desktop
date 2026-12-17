@@ -370,7 +370,8 @@ describe('parity with the opengreeks Rust library', () => {
       const g = legGreeks(flag, F, K, t, r * 100, price)
       expect(g, `${label}: legGreeks returned null`).not.toBeNull()
       const got = g as NonNullable<typeof g>
-      expectClose(got.iv, iv * 100, 1e-6, `${label} iv`)
+      expect(got.iv, `${label}: legGreeks returned no IV`).not.toBeNull()
+      expectClose(got.iv ?? Number.NaN, iv * 100, 1e-6, `${label} iv`)
       expectClose(got.delta, delta, 1e-6, `${label} delta`)
       expectClose(got.gamma, gamma, 1e-6, `${label} gamma`)
       expectClose(got.theta, theta, 1e-6, `${label} theta`)
