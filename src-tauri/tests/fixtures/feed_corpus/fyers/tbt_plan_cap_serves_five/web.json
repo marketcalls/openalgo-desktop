@@ -1,0 +1,88 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "adapter": "fyers",
+  "inputs_sha256": "605b1605de42bd0adcbb7716558be05a55a1d560609224ebea75738fde0792a7",
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "10100000002885",
+      "brsymbol": "NSE:RELIANCE-EQ",
+      "brexchange": "NSE",
+      "name": "RELIANCE INDUSTRIES LTD"
+    },
+    {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "token": "10100000003045",
+      "brsymbol": "NSE:SBIN-EQ",
+      "brexchange": "NSE",
+      "name": "STATE BANK OF INDIA"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 3,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "RELIANCE",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 50,
+              "broker": "fyers"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "fyers"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 6,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "SBIN",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 50,
+              "broker": "fyers"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "fyers"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 2,
+      "published": [],
+      "deliveries": []
+    },
+    {
+      "line": 8,
+      "published": [],
+      "deliveries": []
+    },
+    {
+      "line": 10,
+      "published": [],
+      "deliveries": []
+    }
+  ]
+}

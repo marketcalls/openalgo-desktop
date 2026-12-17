@@ -27,7 +27,7 @@
     "ping"
   ],
   "provenance": {
-    "web_sha": "745b24dd08b2ceaa65fb04e052c68f2ef7f28236",
+    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
     "method": "by-hand",
     "sources": [
       "broker/fyers/streaming/fyers_websocket_adapter.py::FyersWebSocketAdapter._tbt_cap_reached",
@@ -35,9 +35,42 @@
       "broker/fyers/fyers_ws_limits.toml"
     ],
     "notes": [
+      "The expected frames and replies are worked by hand from the web at 745b24dd08 (openalgo#2735); web.json is the oracle's output at the corpus pin, and the two differences are declared below.",
       "The corpus oracle is pinned to a web before openalgo#2735, which has no TBT cap, so this case is worked by hand: _tbt_cap_reached refuses the second 50-level symbol on Standard (tbt symbols_per_connection 1).",
       "The web sends a Depth subscribe to TBT only for the 'SYM:50' spelling (fyers_websocket_adapter.py:422): only there does the cap apply and the refused book answer actual_depth 5, which the proxy acknowledges. A plain-symbol depth-50 subscribe, as this case sends, the web streams at HSM's five levels without trying TBT and acknowledges the 50 asked for (server.py:1740).",
       "The desktop streams TBT for a plain depth 50 (tbt_50_depth decision), so the plan's cap applies to it, and the book refused by the cap is acknowledged at the five levels it streams (deep-book-fallback: depth names the levels streamed), as the web does for the 'SYM:50' spelling."
     ]
-  }
+  },
+  "deviations": [
+    {
+      "key": "frame",
+      "kind": "desktop-decision",
+      "reason": "The plan's one 50-level place is taken by RELIANCE, so SBIN's 50-level Depth subscription is served on the HSM depth feed's five levels at once (deep-book-fallback, as in tbt_refused_serves_five). The oracle's replay of the web, pinned before openalgo#2735, publishes nothing for this HSM depth packet, as it publishes nothing for the same packet in tbt_refused_serves_five; the web itself queues a plain-symbol depth-50 subscribe on HSM's five levels (fyers_websocket_adapter.py:383-389).",
+      "ref": "fyers_websocket_adapter.py:383-389 (5-level depth via the batch queue); _tbt_cap_reached (745b24dd08)",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          "<absent>",
+          {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "mode": 3
+          }
+        ]
+      ]
+    },
+    {
+      "key": "reply.subscriptions.depth",
+      "kind": "desktop-decision",
+      "reason": "The book the plan's cap refused is acknowledged at the five levels it streams, as the web does for the 'SYM:50' spelling since openalgo#2735 (745b24dd08, actual_depth 5). The web acknowledges the 50 asked for on a plain-symbol depth-50 subscribe, which it streams at HSM's five levels without trying TBT (server.py:1740); the desktop streams TBT for a plain depth 50 (tbt_50_depth decision), so the cap applies to it.",
+      "ref": "fyers_websocket_adapter.py:422 subscribe (':50' suffix, actual_depth, 745b24dd08); server.py:1740",
+      "approval": "deep-book-fallback",
+      "allows": [
+        [
+          50,
+          5
+        ]
+      ]
+    }
+  ]
 }

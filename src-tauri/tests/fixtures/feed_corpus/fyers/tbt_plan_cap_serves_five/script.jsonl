@@ -8,4 +8,4 @@
 {"step": "push", "frame": "frames/quote_snapshot.hex"}
 {"step": "silence", "client": "a", "note": "Before the first book a Depth holder hears nothing from a quote, as on the web (the quote goes on the Quote topic)."}
 {"step": "push", "frame": "frames/depth_snapshot.hex"}
-{"step": "receive", "client": "a", "frame": "expected/depth.json"}
+{"step": "receive", "client": "a", "frame": "expected/depth.json", "web": false}
