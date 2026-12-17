@@ -107,7 +107,8 @@ async fn an_iv_the_time_left_cannot_carry_is_not_reported() {
 
 /// MCX options expire at the close of the expiry day's session, read from
 /// the market calendar (23:55 by default), not at 23:30; Delta Exchange
-/// options at 17:30 IST and XAUT ones at 21:30, not at 15:30.
+/// options at 17:30 IST and XAUT ones at 21:30, not at 15:30; currency
+/// options on CDS and BCD at 12:30.
 #[tokio::test]
 async fn the_cutoff_follows_the_venue() {
     let t = at(ist(2026, 11, 17, 23, 40));
@@ -137,9 +138,11 @@ async fn the_cutoff_follows_the_venue() {
         expiry_cutoff::expiry_cutoff_time(&t.ctx, "CDS", "USDINR", day),
         hm(12, 30)
     );
+    // A BSE currency option stops at 12:30 like an NSE one (web
+    // test_a_currency_option_on_either_exchange_stops_at_1230, openalgo#2792).
     assert_eq!(
         expiry_cutoff::expiry_cutoff_time(&t.ctx, "BCD", "USDINR", day),
-        hm(15, 30)
+        hm(12, 30)
     );
     assert_eq!(
         expiry_cutoff::expiry_cutoff_time(&t.ctx, "NCO", "GUARSEED10", day),

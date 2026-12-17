@@ -27,9 +27,12 @@ const UNDERLYING_EXPIRY_TIMES: &[(&str, &str, (u32, u32))] = &[("CRYPTO", "XAUT"
 const SESSION_CLOSE_EXPIRY_EXCHANGES: &[&str] = &["MCX", "NCO"];
 
 /// The cut-off where it is a fixed clock time (web `EXCHANGE_EXPIRY_TIMES`):
-/// a currency contract stops trading at 12:30 on its expiry day, and every
-/// Delta Exchange India option settles at 17:30 IST.
-const EXCHANGE_EXPIRY_TIMES: &[(&str, (u32, u32))] = &[("CDS", (12, 30)), ("CRYPTO", (17, 30))];
+/// a currency contract stops trading at 12:30 on its expiry day, on NSE (CDS)
+/// and BSE (BCD) alike (SEBI Master Circular for Stock Exchanges and Clearing
+/// Corporations, chapter 5, clauses 5.1.8 and 7.1.7; BCD since
+/// openalgo#2792), and every Delta Exchange India option settles at 17:30 IST.
+const EXCHANGE_EXPIRY_TIMES: &[(&str, (u32, u32))] =
+    &[("CDS", (12, 30)), ("BCD", (12, 30)), ("CRYPTO", (17, 30))];
 
 /// NFO and BFO, and anything else on the equity-derivatives session: the
 /// settlement price is the VWAP of the last 30 minutes of cash trading,

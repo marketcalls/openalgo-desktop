@@ -19,8 +19,7 @@ use crate::analytics::straddle::{self, StrikeLegs, StrikeMap};
 use crate::analytics::{closest_strike, py_round};
 use crate::brokers::common::master_contract::format_strike;
 use crate::state::AppState;
-use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use chrono_tz::Asia::Kolkata;
+use chrono::NaiveDate;
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
 
@@ -57,23 +56,16 @@ async fn info_ltp(ctx: &AppState, h: &BrokerHandle, symbol: &str, exchange: &str
     }
 }
 
-/// Whole days to the expiry at its venue's cut-off (MCX 23:30, CDS and BCD
-/// 12:30, crypto 17:30, otherwise 15:30 IST). The web
-/// (`_calculate_days_to_expiry`) uses 15:30 for every venue, so an MCX
-/// straddle lost a day each evening (TOOLS-15).
-fn days_to_expiry(ctx: &AppState, expiry: &str, options_exchange: &str) -> i64 {
-    venue_days_to_expiry(expiry, options_exchange, ctx.now())
-}
-
-fn venue_days_to_expiry(expiry: &str, options_exchange: &str, now: DateTime<Utc>) -> i64 {
-    let Some(d) = super::options_service::parse_compact_expiry(expiry) else {
-        return 0;
-    };
-    let t = super::options_service::listing_cutoff(options_exchange);
-    match Kolkata.from_local_datetime(&d.and_time(t)).single() {
-        Some(e) => straddle::days_to_expiry(e.timestamp(), now.timestamp()),
-        None => 0,
-    }
+/// Whole days to the contract's own expiry cut-off (web
+/// `_calculate_days_to_expiry` over `get_expiry_datetime` since
+/// openalgo#2792): CDS and BCD at 12:30, crypto at 17:30 (XAUT 21:30), MCX
+/// and NCO at the close of the expiry day's session, otherwise 15:30 IST.
+/// The same cut-off the option pricing reads, so an MCX straddle no longer
+/// loses a day each evening (TOOLS-15).
+fn days_to_expiry(ctx: &AppState, expiry: &str, options_exchange: &str, base: &str) -> i64 {
+    contract_cutoff(ctx, expiry, options_exchange, base, None)
+        .map(|e| straddle::days_to_expiry(e.timestamp(), ctx.now().timestamp()))
+        .unwrap_or(0)
 }
 
 /// The ATM call and put for an underlying's live LTP.
@@ -414,7 +406,7 @@ pub async fn straddle_chart(
         "underlying_ltp": info_ltp(ctx, &h, &s.r.quote_symbol, &s.r.quote_exchange).await,
         "expiry_date": expiry.to_ascii_uppercase(),
         "interval": interval,
-        "days_to_expiry": days_to_expiry(ctx, expiry, &s.r.options_exchange),
+        "days_to_expiry": days_to_expiry(ctx, expiry, &s.r.options_exchange, &s.r.base),
         "series": series,
     }))
 }
@@ -476,7 +468,7 @@ pub async fn custom_straddle(
         "underlying_ltp": info_ltp(ctx, &h, &s.r.quote_symbol, &s.r.quote_exchange).await,
         "expiry_date": expiry.to_ascii_uppercase(),
         "interval": interval,
-        "days_to_expiry": days_to_expiry(ctx, expiry, &s.r.options_exchange),
+        "days_to_expiry": days_to_expiry(ctx, expiry, &s.r.options_exchange, &s.r.base),
         "adjustment_points": p.adjustment_points,
         "lot_size": p.lot_size,
         "lots": p.lots,
@@ -756,29 +748,64 @@ pub fn lot_size(ctx: &AppState, underlying: &str, exchange: &str) -> Option<i64>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use chrono::{DateTime, TimeZone, Utc};
+    use chrono_tz::Asia::Kolkata;
 
-    /// TOOLS-15: the straddle's days to expiry count to the venue's cut-off.
-    /// Worked by hand for an expiry on 20 Oct 2026: on the evening of the
-    /// 19th an MCX contract (23:30) still has more than a day, a CDS one
-    /// (12:30) less than a day from 13:00, and NFO turns at 15:30.
-    #[test]
-    fn straddle_days_to_expiry_count_to_the_venue_cutoff() {
-        let ist = |d: u32, h: u32, m: u32| {
-            Kolkata
-                .with_ymd_and_hms(2026, 10, d, h, m, 0)
-                .single()
-                .unwrap()
-                .with_timezone(&Utc)
+    fn ist(month: u32, day: u32, h: u32, m: u32) -> DateTime<Utc> {
+        Kolkata
+            .with_ymd_and_hms(2026, month, day, h, m, 0)
+            .single()
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    /// TOOLS-15: the straddle's days to expiry count to the contract's own
+    /// cut-off. Worked by hand for an expiry on Tuesday 20 Oct 2026: on the
+    /// evening of the 19th an MCX contract (the session's 23:55 close) still
+    /// has more than a day, a CDS one (12:30) less than a day from 13:00,
+    /// and NFO turns at 15:30.
+    #[tokio::test]
+    async fn straddle_days_to_expiry_count_to_the_contract_cutoff() {
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            ist(10, 19, 20, 0),
+        );
+        let days = |at: DateTime<Utc>, exchange: &str, base: &str| {
+            t.clock.set(at);
+            days_to_expiry(&t.ctx, "20OCT26", exchange, base)
         };
-        assert_eq!(venue_days_to_expiry("20OCT26", "MCX", ist(19, 20, 0)), 1);
-        assert_eq!(venue_days_to_expiry("20OCT26", "NFO", ist(19, 20, 0)), 0);
-        assert_eq!(venue_days_to_expiry("20OCT26", "CDS", ist(19, 13, 0)), 0);
-        assert_eq!(venue_days_to_expiry("20OCT26", "NFO", ist(19, 13, 0)), 1);
-        assert_eq!(venue_days_to_expiry("20OCT26", "NFO", ist(19, 15, 29)), 1);
-        assert_eq!(venue_days_to_expiry("20OCT26", "NFO", ist(19, 15, 31)), 0);
-        assert_eq!(venue_days_to_expiry("20OCT26", "MCX", ist(10, 23, 0)), 10);
-        assert_eq!(venue_days_to_expiry("20OCT26", "MCX", ist(21, 0, 0)), 0);
-        assert_eq!(venue_days_to_expiry("1\u{e9}CT26", "MCX", ist(19, 0, 0)), 0);
+        assert_eq!(days(ist(10, 19, 20, 0), "MCX", "CRUDEOIL"), 1);
+        assert_eq!(days(ist(10, 19, 20, 0), "NFO", "NIFTY"), 0);
+        assert_eq!(days(ist(10, 19, 13, 0), "CDS", "USDINR"), 0);
+        assert_eq!(days(ist(10, 19, 13, 0), "NFO", "NIFTY"), 1);
+        assert_eq!(days(ist(10, 19, 15, 29), "NFO", "NIFTY"), 1);
+        assert_eq!(days(ist(10, 19, 15, 31), "NFO", "NIFTY"), 0);
+        assert_eq!(days(ist(10, 10, 23, 0), "MCX", "CRUDEOIL"), 10);
+        assert_eq!(days(ist(10, 21, 0, 0), "MCX", "CRUDEOIL"), 0);
+        assert_eq!(days_to_expiry(&t.ctx, "1\u{e9}CT26", "MCX", "CRUDEOIL"), 0);
+    }
+
+    /// Web test_the_straddle_chart_counts_days_to_the_contract_s_own_cut_off
+    /// (openalgo#2792): at 13:00 IST on 28 Dec 2026 a currency option
+    /// expiring on the 29th has 23 h 30 min to its 12:30 cut-off, no whole
+    /// day, on CDS and BCD alike; a NIFTY one has more than a day to 15:30.
+    #[tokio::test]
+    async fn straddle_days_count_a_currency_option_to_1230() {
+        let t = crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            ist(12, 28, 13, 0),
+        );
+        for (exchange, base, days) in [
+            ("CDS", "USDINR", 0),
+            ("BCD", "USDINR", 0),
+            ("NFO", "NIFTY", 1),
+        ] {
+            assert_eq!(
+                days_to_expiry(&t.ctx, "29DEC26", exchange, base),
+                days,
+                "{exchange}"
+            );
+        }
     }
 
     #[test]
