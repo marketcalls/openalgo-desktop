@@ -59,7 +59,8 @@ pub struct FlipLeg {
 /// `find_gamma_flip`): every leg's forward moves in proportion to spot, its
 /// IV is held, and its Black-76 gamma is re-priced at each of `points`
 /// prices from `low` to `high`. Returns the crossing nearest to `spot`,
-/// linearly interpolated, or `None` when the total keeps one sign.
+/// linearly interpolated, or `None` when the total keeps one sign or is
+/// zero throughout.
 pub fn find_gamma_flip(
     legs: &[FlipLeg],
     spot: f64,
@@ -84,15 +85,28 @@ pub fn find_gamma_flip(
             dot * price * price
         })
         .collect();
+    nearest_crossing(&grid, &totals, spot)
+}
+
+/// Where `totals` changes sign along `grid`, nearest to `spot`. Only prices
+/// whose total has a sign take part: where every gamma rounds to zero
+/// (strikes far from spot just before expiry) the total is 0.0 everywhere
+/// and nothing flips (web openalgo#2792; it reported a flip at the grid
+/// price nearest spot). Between neighbours the crossing is interpolated; a
+/// sign change across a run of zeros is placed in the middle of the run.
+fn nearest_crossing(grid: &[f64], totals: &[f64], spot: f64) -> Option<f64> {
+    let signed: Vec<usize> = (0..totals.len()).filter(|&i| totals[i] != 0.0).collect();
     let mut best: Option<f64> = None;
-    for i in 0..points - 1 {
-        let (a, b) = (totals[i], totals[i + 1]);
-        let crossing = if a == 0.0 {
-            grid[i]
-        } else if (a < 0.0) != (b < 0.0) && b != 0.0 {
-            grid[i] + (grid[i + 1] - grid[i]) * (-a) / (b - a)
-        } else {
+    for pair in signed.windows(2) {
+        let (i, j) = (pair[0], pair[1]);
+        let (a, b) = (totals[i], totals[j]);
+        if (a < 0.0) == (b < 0.0) {
             continue;
+        }
+        let crossing = if j == i + 1 {
+            grid[i] + (grid[j] - grid[i]) * (-a) / (b - a)
+        } else {
+            (grid[i + 1] + grid[j - 1]) / 2.0
         };
         if best.is_none_or(|b| (crossing - spot).abs() < (b - spot).abs()) {
             best = Some(crossing);
@@ -237,17 +251,72 @@ mod tests {
         assert_eq!(find_gamma_flip(&legs, SPOT, 20_000.0, 20_000.0, 241), None);
     }
 
-    /// A grid point where the total is exactly zero counts as a crossing,
-    /// and of several crossings the one nearest spot wins: a call and a put
-    /// with the same strike, IV and OI cancel at every price, so each of
-    /// 19000, 20000 and 21000 is one, and 20000 is nearest.
+    /// Web test_no_flip_is_reported_where_every_gamma_underflows_to_zero
+    /// (openalgo#2792): a strike far from spot a minute before expiry has a
+    /// gamma of 0.0 at every grid price, so the total never has a sign.
     #[test]
-    fn crossing_nearest_spot_wins() {
-        let legs = [leg(20_000.0, 1000.0, 1.0), leg(20_000.0, 1000.0, -1.0)];
+    fn no_flip_where_every_gamma_underflows_to_zero() {
+        let far = FlipLeg {
+            strike: 1_000.0,
+            forward: 24_000.0,
+            years: 1e-6,
+            iv: 0.10,
+            oi: 1_000.0,
+            sign: 1.0,
+        };
         assert_eq!(
-            find_gamma_flip(&legs, SPOT, 19_000.0, 21_000.0, 3),
-            Some(20_000.0)
+            find_gamma_flip(&[far], 24_000.0, 20_000.0, 28_000.0, FLIP_GRID_POINTS),
+            None
         );
+        // A call and a put with the same strike, IV and OI cancel exactly
+        // at every price: zero throughout is no flip either.
+        let legs = [leg(20_000.0, 1000.0, 1.0), leg(20_000.0, 1000.0, -1.0)];
+        assert_eq!(find_gamma_flip(&legs, SPOT, 19_000.0, 21_000.0, 3), None);
+    }
+
+    /// Web test_a_flip_between_long_and_short_gamma_is_still_found: long
+    /// gamma at 23000 and short at 25000 flip between them.
+    #[test]
+    fn a_flip_between_long_and_short_gamma_is_still_found() {
+        let at = |strike: f64, sign: f64| FlipLeg {
+            strike,
+            forward: 24_000.0,
+            years: 0.05,
+            iv: 0.15,
+            oi: 1_000.0,
+            sign,
+        };
+        let legs = [at(23_000.0, 1.0), at(25_000.0, -1.0)];
+        let flip = find_gamma_flip(&legs, 24_000.0, 20_000.0, 28_000.0, FLIP_GRID_POINTS).unwrap();
+        assert!(23_000.0 < flip && flip < 25_000.0, "{flip}");
+    }
+
+    /// The crossing rule on totals worked by hand. Between neighbours of
+    /// opposite sign the crossing is interpolated (-1 at 100, +3 at 110:
+    /// a quarter of the way, 102.5); across a run of zeros it is the middle
+    /// of the run (+ at 100, zeros at 110 to 130, - at 140: 120); a zero at
+    /// a grid price is no crossing by itself; of several, the nearest to
+    /// spot wins.
+    #[test]
+    fn crossings_worked_by_hand() {
+        let grid = [100.0, 110.0, 120.0, 130.0, 140.0];
+        assert_eq!(
+            nearest_crossing(&grid[..2], &[-1.0, 3.0], 105.0),
+            Some(102.5)
+        );
+        assert_eq!(
+            nearest_crossing(&grid, &[2.0, 0.0, 0.0, 0.0, -2.0], 100.0),
+            Some(120.0)
+        );
+        assert_eq!(
+            nearest_crossing(&grid, &[1.0, 0.0, 1.0, 0.0, 1.0], 110.0),
+            None
+        );
+        assert_eq!(nearest_crossing(&grid, &[0.0; 5], 120.0), None);
+        // + - - - + : crossings at 105 and 135, each halfway between neighbours.
+        let totals = [1.0, -1.0, -1.0, -1.0, 1.0];
+        assert_eq!(nearest_crossing(&grid, &totals, 104.0), Some(105.0));
+        assert_eq!(nearest_crossing(&grid, &totals, 136.0), Some(135.0));
     }
 
     /// Web test_window_widens_the_strike_count_from_the_probe: 10% of
