@@ -111,6 +111,7 @@ Docker, use [OpenAlgo web](https://github.com/marketcalls/openalgo)
 | Telegram and WhatsApp (native in the desktop, no Python) | [api/telegram-services/](api/telegram-services/) · [api/whatsapp-services/](api/whatsapp-services/) · [port/messaging-manual-test.md](port/messaging-manual-test.md) |
 | The market data feed: how broker ticks reach the app, your scripts and the sandbox | [websocket-architecture.md](websocket-architecture.md) |
 | OpenAlgo Mobile: what the desktop must build (device sign-in, `product` in app-info) before the phone app can sign in to it | [mobile.md](mobile.md) |
+| A headless server build for Ubuntu and Docker on the trader's own domain (a plan: scope, installers, CI, estimate) | [server-build.md](server-build.md) |
 
 Not in the desktop: the Python Strategy Host (`/python`) and the pandas
 backtesters (Portfolio Backtester, SIP Backtester, Portfolio Analyzer). The app has no pages for them; README,
