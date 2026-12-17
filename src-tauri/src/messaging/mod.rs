@@ -256,30 +256,13 @@ pub fn register(ctx: &Arc<AppState>) {
 /// Bring the bots back, as the web's start-up does: Telegram when it was
 /// started, WhatsApp when a device is paired. Run at each sign-in, when the
 /// keys that open their tokens are in memory (KEY-01; a logout stops them);
-/// a bot already running is left alone.
+/// a bot already running is left alone. Telegram returns at once and keeps
+/// trying while Telegram cannot be reached (web openalgo#2789).
 pub fn autostart(ctx: &Arc<AppState>) {
     let weak = Arc::downgrade(ctx);
     ctx.spawn(async move {
         let Some(ctx) = weak.upgrade() else { return };
-        if telegram::TelegramService::is_bot_active(&ctx)
-            && !ctx.messaging.telegram.task_alive().await
-        {
-            let token = ctx
-                .sqlite
-                .conn()
-                .and_then(|c| telegram::db::get_bot_config(&c, &ctx.security))
-                .ok()
-                .and_then(|c| c.token);
-            if let Some(token) = token {
-                let (ok, msg) = ctx.messaging.telegram.initialize(&ctx, &token).await;
-                if ok {
-                    let (ok, msg) = ctx.messaging.telegram.start(&ctx).await;
-                    tracing::info!("Telegram bot auto-start: {} ({})", ok, msg);
-                } else {
-                    tracing::error!("Telegram bot auto-start refused: {}", msg);
-                }
-            }
-        }
+        ctx.messaging.telegram.resume(&ctx).await;
         if whatsapp::WhatsAppService::is_paired(&ctx)
             && !ctx.messaging.whatsapp.tasks_alive().await.1
         {

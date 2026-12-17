@@ -3,11 +3,16 @@
 //!
 //! One owned polling task per start: `deleteWebhook` (dropping the backlog,
 //! as the web's `drop_pending_updates=True`), then `getUpdates` long polls,
-//! each update handled in turn. Connecting retries with the web's backoff (5,
-//! 10, 20, 40 seconds, then gives up); a running poll retries network errors
-//! forever with a capped backoff. Every wait is cancellable, so a stop or the
-//! app exit ends the task at once; the task holds only a weak reference to
-//! the app context.
+//! each update handled in turn. While Telegram cannot be reached the task
+//! keeps trying for as long as the bot is started (web openalgo#2789): a
+//! network error, a 5xx, a 400 or a 429 that names no wait after a wait
+//! that doubles from 10 seconds to five minutes, flood control after
+//! exactly the wait Telegram names; a token Telegram refuses, a 403 or a
+//! 409 ends the attempts (`reconnect`). Start Bot during a network wait
+//! tries at once on the same task, so there is never a second poller. A
+//! running poll retries network errors forever with a capped backoff. Every
+//! wait is cancellable, so a stop or the app exit ends the task at once;
+//! the task holds only a weak reference to the app context.
 //!
 //! Alerts and admin sends use `sendMessage` with the stored token directly,
 //! independent of the polling task, as the web's alert service does. Order
@@ -20,6 +25,7 @@ pub mod db;
 pub mod manage;
 mod pacing;
 pub mod page;
+mod reconnect;
 mod texts;
 
 use crate::events::OrderMeta;
@@ -29,11 +35,14 @@ use crate::security::Secret;
 use crate::state::AppState;
 use api::{BotApi, TgError, DEFAULT_API_BASE};
 use parking_lot::RwLock;
+use reconnect::{Failure, Observed, RetryWait};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
+use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 
 /// Seconds a start waits for the bot to begin polling before it answers.
@@ -43,8 +52,18 @@ pub const BOT_STOP_JOIN: Duration = Duration::from_secs(10);
 /// What a start is told while another one is still in progress.
 pub const BOT_BUSY_MESSAGE: &str =
     "The bot is still starting or stopping. Check its status in a few seconds.";
-/// Connection attempts before a start gives up (web `max_retries`).
-const START_MAX_RETRIES: u32 = 5;
+/// What a start is told when Telegram has not answered yet. The bot keeps
+/// trying until it gets through or is stopped.
+pub const BOT_RECONNECTING_MESSAGE: &str = "Telegram has not answered yet. The bot keeps trying \
+and starts on its own once Telegram answers; the Telegram page shows the next attempt.";
+/// What a start is told when its task ended without reaching Telegram.
+pub const BOT_START_FAILED_MESSAGE: &str =
+    "The bot could not be started. Check the server logs for the cause.";
+/// What the trader reads when Telegram refuses the bot token.
+pub const TOKEN_REJECTED_MESSAGE: &str =
+    "Telegram did not accept this bot token. Copy it again from BotFather and save it.";
+/// What the token check answers when Telegram did not settle it either way.
+const TOKEN_STORED_MESSAGE: &str = "Token stored (will validate on start)";
 /// What a start is told when the started state could not be saved.
 pub const START_NOT_SAVED: &str = "The bot could not be started because OpenAlgo could not save \
 that it is on. Try again in a moment; if it keeps happening, check the Logs page.";
@@ -57,8 +76,10 @@ it is off. Try again in a moment; if it keeps happening, check the Logs page.";
 pub struct Timing {
     /// `getUpdates` long-poll seconds.
     pub poll_timeout_secs: u64,
-    /// First retry delay while connecting (web `base_delay`, doubled per try).
-    pub start_backoff: Duration,
+    /// The wait after the first failed attempt to reach Telegram, doubled
+    /// after each further one up to `retry_max` (web `retry_delay`).
+    pub retry_first: Duration,
+    pub retry_max: Duration,
     /// First retry delay of a failing poll, doubled up to `poll_backoff_max`.
     pub poll_backoff: Duration,
     pub poll_backoff_max: Duration,
@@ -70,7 +91,8 @@ impl Default for Timing {
     fn default() -> Self {
         Self {
             poll_timeout_secs: 25,
-            start_backoff: Duration::from_secs(5),
+            retry_first: reconnect::FIRST_RETRY,
+            retry_max: reconnect::MAX_RETRY,
             poll_backoff: Duration::from_secs(1),
             poll_backoff_max: Duration::from_secs(30),
             alert_window: Duration::from_secs(60),
@@ -81,7 +103,25 @@ impl Default for Timing {
 struct PollRun {
     gen: u64,
     cancel: CancellationToken,
+    /// Ends the task's wait between two attempts, so it tries at once.
+    wake: Arc<Notify>,
     join: JoinHandle<()>,
+}
+
+/// Where the current generation's task stands with Telegram, shared with
+/// the task, which writes only while its generation is the current one.
+#[derive(Debug, Default)]
+struct Connection {
+    gen: u64,
+    task_alive: bool,
+    /// Stop Bot is ending this generation's task.
+    stopping: bool,
+    /// The wait between two attempts to reach Telegram, while in one.
+    wait: Option<RetryWait>,
+    /// Telegram refused the token, which ended the attempts.
+    token_rejected: bool,
+    /// Why the task gave up, when it knows.
+    failure: Option<&'static str>,
 }
 
 pub struct TelegramService {
@@ -89,13 +129,11 @@ pub struct TelegramService {
     timing: RwLock<Timing>,
     /// The bot is polling (web `is_running`).
     running: Arc<AtomicBool>,
-    gen: AtomicU64,
     /// Start and stop are one at a time.
     lifecycle: tokio::sync::Mutex<Option<PollRun>>,
     /// Polls completed, for tests and diagnostics.
     polls: Arc<AtomicU64>,
-    /// Why the last start's task gave up, when it knows.
-    start_failure: Arc<parking_lot::Mutex<Option<&'static str>>>,
+    conn: Arc<parking_lot::Mutex<Connection>>,
     /// The Rate Limit setting's turns, per user.
     pacer: pacing::AlertPacer,
 }
@@ -112,10 +150,9 @@ impl TelegramService {
             api_base: RwLock::new(DEFAULT_API_BASE.to_string()),
             timing: RwLock::new(Timing::default()),
             running: Arc::new(AtomicBool::new(false)),
-            gen: AtomicU64::new(0),
             lifecycle: tokio::sync::Mutex::new(None),
             polls: Arc::new(AtomicU64::new(0)),
-            start_failure: Arc::new(parking_lot::Mutex::new(None)),
+            conn: Arc::new(parking_lot::Mutex::new(Connection::default())),
             pacer: pacing::AlertPacer::default(),
         }
     }
@@ -201,9 +238,11 @@ impl TelegramService {
         }
     }
 
-    /// Web `initialize_bot_sync`: one bounded `getMe`. A token Telegram
-    /// refuses is refused; when Telegram cannot be reached the token stays
-    /// stored and the start goes ahead.
+    /// Web `initialize_bot_sync`: one bounded `getMe`. Only a token
+    /// Telegram refuses (401 or 404) is refused; any other failure, from no
+    /// answer to a server error or a 429, stores nothing new and lets the
+    /// start go ahead, which tries Telegram itself and keeps trying until it
+    /// gets through (openalgo#2789).
     pub async fn initialize(&self, ctx: &AppState, token: &Secret) -> (bool, String) {
         match self.api(ctx, token.clone()).get_me().await {
             Ok(me) => {
@@ -224,38 +263,49 @@ impl TelegramService {
             }
             Err(TgError::Network(e)) => {
                 tracing::warn!("Telegram token check could not reach Telegram: {}", e);
-                (true, "Token stored (will validate on start)".into())
+                (true, TOKEN_STORED_MESSAGE.into())
+            }
+            Err(e) if Failure::of(&e) == Failure::TokenRejected => {
+                tracing::warn!("Telegram refused the bot token ({})", e);
+                (false, TOKEN_REJECTED_MESSAGE.into())
             }
             Err(e) => {
-                tracing::warn!("Telegram refused the bot token check ({})", e);
-                if matches!(e.code(), Some(401) | Some(404)) {
-                    (
-                        false,
-                        "Telegram did not accept this bot token. Copy it again from BotFather and save it."
-                            .into(),
-                    )
-                } else {
-                    (
-                        false,
-                        "Telegram did not confirm the bot token. Try again in a few minutes, and if it keeps failing, copy the token again from BotFather."
-                            .into(),
-                    )
-                }
+                tracing::warn!(
+                    "Telegram did not confirm the bot token ({}); the bot checks it again when it connects",
+                    e
+                );
+                (true, TOKEN_STORED_MESSAGE.into())
             }
         }
     }
 
-    /// Web `start_bot`: single flight; waits up to five seconds for polling.
+    /// Web `start_bot`: single flight; waits up to five seconds for an
+    /// outcome. A bot waiting to try Telegram again after a network error is
+    /// told to try now instead, on the same task; one held back by
+    /// Telegram's flood control keeps its wait, and the answer says how long
+    /// is left.
     pub async fn start(&self, ctx: &Arc<AppState>) -> (bool, String) {
+        if self.conn.lock().stopping {
+            return (false, BOT_BUSY_MESSAGE.into());
+        }
         let mut lc = self.lifecycle.lock().await;
-        if let Some(run) = lc.as_ref() {
-            if !run.join.is_finished() {
-                return if self.is_running() {
-                    (false, "Bot is already running".into())
-                } else {
-                    (false, BOT_BUSY_MESSAGE.into())
-                };
+        if let Some(run) = lc.as_ref().filter(|r| !r.join.is_finished()) {
+            if self.is_running() {
+                return (false, "Bot is already running".into());
             }
+            let Some(wait) = self.conn.lock().wait else {
+                return (false, BOT_BUSY_MESSAGE.into());
+            };
+            if wait.flood_control {
+                let left = wait.retry_at.saturating_duration_since(Instant::now());
+                return (false, reconnect::flood_control_answer(left));
+            }
+            run.wake.notify_one();
+            drop(lc);
+            tracing::info!(
+                "Start Bot pressed while the Telegram bot waits to reconnect; trying now."
+            );
+            return self.await_polling(wait.attempt).await;
         }
         // Reap a finished task before replacing it.
         if let Some(old) = lc.take() {
@@ -268,55 +318,143 @@ impl TelegramService {
             },
             Err(e) => {
                 tracing::error!("Could not read the Telegram bot settings: {}", e);
-                return (
-                    false,
-                    "The bot could not be started. Check the server logs for the cause.".into(),
-                );
+                return (false, BOT_START_FAILED_MESSAGE.into());
             }
         };
-        let gen = self.gen.fetch_add(1, Ordering::SeqCst) + 1;
+        self.launch(ctx, &mut lc, token, false);
+        drop(lc);
+        self.await_polling(0).await
+    }
+
+    /// Bring the bot back at sign-in when the trader left it started (web
+    /// `resume_after_restart`; the desktop's keys open the token only once
+    /// the trader signs in). Returns at once: the task reaches Telegram, and
+    /// keeps trying while Telegram cannot be reached, until Stop Bot. A bot
+    /// whose task is alive is left alone.
+    pub async fn resume(&self, ctx: &Arc<AppState>) {
+        let cfg = match Self::config(ctx) {
+            Ok(c) => c,
+            Err(e) => {
+                tracing::warn!(
+                    "The Telegram bot's settings could not be read at sign-in, so it was not resumed. If it should run, press Start Bot on /telegram. ({})",
+                    e
+                );
+                return;
+            }
+        };
+        let (true, Some(token)) = (cfg.is_active, cfg.token) else {
+            return;
+        };
+        let mut lc = self.lifecycle.lock().await;
+        if lc.as_ref().is_some_and(|r| !r.join.is_finished()) {
+            return;
+        }
+        if let Some(old) = lc.take() {
+            let _ = old.join.await;
+        }
+        self.launch(ctx, &mut lc, token, true);
+        tracing::debug!("Resuming the Telegram bot at sign-in");
+    }
+
+    /// Begin a new generation and spawn its task. Call with the lifecycle
+    /// lock held, after finding no live task.
+    fn launch(&self, ctx: &Arc<AppState>, lc: &mut Option<PollRun>, token: Secret, resumed: bool) {
+        let gen = {
+            let mut c = self.conn.lock();
+            let gen = c.gen + 1;
+            *c = Connection {
+                gen,
+                task_alive: true,
+                ..Connection::default()
+            };
+            gen
+        };
         self.running.store(false, Ordering::SeqCst);
-        *self.start_failure.lock() = None;
         let cancel = ctx.shutdown.child_token();
+        let wake = Arc::new(Notify::new());
         let task = PollTask {
             ctx: Arc::downgrade(ctx),
             api: self.api(ctx, token),
             gen,
+            resumed,
             cancel: cancel.clone(),
+            wake: wake.clone(),
             timing: self.timing(),
             running: self.running.clone(),
             polls: self.polls.clone(),
-            start_failure: self.start_failure.clone(),
+            conn: self.conn.clone(),
         };
         let join = tokio::spawn(task.run());
-        *lc = Some(PollRun { gen, cancel, join });
-        drop(lc);
+        *lc = Some(PollRun {
+            gen,
+            cancel,
+            wake,
+            join,
+        });
+    }
 
-        let deadline = tokio::time::Instant::now() + BOT_START_WAIT;
+    /// Wait up to five seconds for the attempt under way to poll, fail or
+    /// wait again; `failed_before` is the failed attempts counted before it.
+    async fn await_polling(&self, failed_before: u32) -> (bool, String) {
+        let deadline = Instant::now() + BOT_START_WAIT;
         loop {
-            if self.is_running() {
-                return (true, "Bot started successfully".into());
+            if let Some(outcome) = self.start_outcome(failed_before) {
+                return outcome;
             }
-            let finished = {
-                let lc = self.lifecycle.lock().await;
-                lc.as_ref().map(|r| r.join.is_finished()).unwrap_or(true)
-            };
-            if finished || tokio::time::Instant::now() >= deadline {
+            if Instant::now() >= deadline {
                 break;
             }
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
-        if self.is_running() {
-            return (true, "Bot started successfully".into());
-        }
-        if let Some(why) = self.start_failure.lock().take() {
-            return (false, why.into());
-        }
-        (false, "Bot failed to start within timeout".into())
+        self.start_outcome(failed_before)
+            .unwrap_or_else(|| (false, BOT_RECONNECTING_MESSAGE.into()))
     }
 
-    /// Cancel the task and wait for it (aborting after `BOT_STOP_JOIN`).
-    async fn end_run(run: PollRun) {
+    /// What a start answers once its attempt has an outcome, else `None`.
+    fn start_outcome(&self, failed_before: u32) -> Option<(bool, String)> {
+        if self.is_running() {
+            return Some((true, "Bot started successfully".into()));
+        }
+        let c = self.conn.lock();
+        if let Some(w) = c.wait.filter(|w| w.attempt > failed_before) {
+            let left = w.retry_at.saturating_duration_since(Instant::now());
+            return Some(if w.flood_control {
+                (false, reconnect::flood_control_answer(left))
+            } else {
+                (false, BOT_RECONNECTING_MESSAGE.into())
+            });
+        }
+        if c.task_alive {
+            return None;
+        }
+        if c.token_rejected {
+            return Some((false, TOKEN_REJECTED_MESSAGE.into()));
+        }
+        Some((false, c.failure.unwrap_or(BOT_START_FAILED_MESSAGE).into()))
+    }
+
+    /// Where the bot stands with Telegram: the `connection` field of the
+    /// bot status the Telegram page reads (web `connection_status`).
+    pub fn connection_status(&self) -> Value {
+        let running = self.is_running();
+        let c = self.conn.lock();
+        reconnect::describe_connection(
+            Observed {
+                running,
+                task_alive: c.task_alive,
+                stopping: c.stopping,
+                wait: c.wait.as_ref(),
+                token_rejected: c.token_rejected,
+            },
+            Instant::now(),
+        )
+    }
+
+    /// Cancel the task and wait for it (aborting after `BOT_STOP_JOIN`),
+    /// with the page told it is stopping meanwhile.
+    async fn end_run(&self, run: PollRun) {
+        let gen = run.gen;
+        self.with_generation(gen, |c| c.stopping = true);
         run.cancel.cancel();
         let mut join = run.join;
         if tokio::time::timeout(BOT_STOP_JOIN, &mut join)
@@ -327,9 +465,22 @@ impl TelegramService {
             join.abort();
             let _ = join.await;
         }
+        self.with_generation(gen, |c| {
+            c.stopping = false;
+            c.task_alive = false;
+            c.wait = None;
+        });
     }
 
-    /// Web `stop_bot`, including a bot that is still connecting or backing off.
+    fn with_generation(&self, gen: u64, f: impl FnOnce(&mut Connection)) {
+        let mut c = self.conn.lock();
+        if c.gen == gen {
+            f(&mut c);
+        }
+    }
+
+    /// Web `stop_bot`, including a bot that is still connecting or waiting
+    /// to try Telegram again.
     pub async fn stop(&self, ctx: &AppState) -> (bool, String) {
         let mut lc = self.lifecycle.lock().await;
         let alive = lc.as_ref().map(|r| !r.join.is_finished()).unwrap_or(false);
@@ -347,11 +498,7 @@ impl TelegramService {
             return (false, STOP_NOT_SAVED.into());
         }
         if let Some(run) = lc.take() {
-            let gen = run.gen;
-            Self::end_run(run).await;
-            if self.gen.load(Ordering::SeqCst) == gen {
-                self.running.store(false, Ordering::SeqCst);
-            }
+            self.end_run(run).await;
         }
         self.running.store(false, Ordering::SeqCst);
         drop(lc);
@@ -364,7 +511,7 @@ impl TelegramService {
     pub async fn shutdown(&self) {
         let run = self.lifecycle.lock().await.take();
         if let Some(run) = run {
-            Self::end_run(run).await;
+            self.end_run(run).await;
         }
         self.running.store(false, Ordering::SeqCst);
     }
@@ -511,14 +658,45 @@ struct PollTask {
     ctx: Weak<AppState>,
     api: BotApi,
     gen: u64,
+    /// The bot came back at sign-in, not from a Start Bot press.
+    resumed: bool,
     cancel: CancellationToken,
+    wake: Arc<Notify>,
     timing: Timing,
     running: Arc<AtomicBool>,
     polls: Arc<AtomicU64>,
-    start_failure: Arc<parking_lot::Mutex<Option<&'static str>>>,
+    conn: Arc<parking_lot::Mutex<Connection>>,
+}
+
+/// Marks the task ended when it returns, however it returns.
+struct TaskEnd {
+    conn: Arc<parking_lot::Mutex<Connection>>,
+    gen: u64,
+}
+
+impl Drop for TaskEnd {
+    fn drop(&mut self) {
+        let mut c = self.conn.lock();
+        if c.gen == self.gen {
+            c.task_alive = false;
+            c.wait = None;
+        }
+    }
 }
 
 impl PollTask {
+    /// Change the shared connection, if this generation is still current.
+    fn with_current(&self, f: impl FnOnce(&mut Connection)) {
+        let mut c = self.conn.lock();
+        if c.gen == self.gen {
+            f(&mut c);
+        }
+    }
+
+    fn is_current(&self) -> bool {
+        self.conn.lock().gen == self.gen
+    }
+
     /// Sleep unless cancelled; true when cancelled.
     async fn sleep_or_stop(&self, d: Duration) -> bool {
         tokio::select! {
@@ -527,68 +705,134 @@ impl PollTask {
         }
     }
 
-    async fn connect(&self) -> bool {
-        let mut retry = 0u32;
+    async fn run(self) {
+        let _end = TaskEnd {
+            conn: self.conn.clone(),
+            gen: self.gen,
+        };
+        let Some(failed) = self.connect().await else {
+            self.running.store(false, Ordering::SeqCst);
+            return;
+        };
+        if self.publish_running(failed) {
+            self.serve().await;
+        }
+        self.running.store(false, Ordering::SeqCst);
+    }
+
+    /// Reach Telegram, trying again while the bot is started (web
+    /// `_start_bot_isolated`). The failed attempts before it got through, or
+    /// `None` once stopped or once an answer ended the attempts.
+    async fn connect(&self) -> Option<u32> {
+        let mut failed = 0u32;
         loop {
             let res = tokio::select! {
-                _ = self.cancel.cancelled() => return false,
+                _ = self.cancel.cancelled() => return None,
                 r = self.api.delete_webhook() => r,
             };
-            match res {
-                Ok(_) => return true,
-                Err(e) if e.is_network() => {
-                    retry += 1;
-                    tracing::warn!(
-                        "Could not reach Telegram (attempt {}/{})",
-                        retry,
-                        START_MAX_RETRIES
-                    );
-                    if retry >= START_MAX_RETRIES {
-                        tracing::error!(
-                            "Telegram could not be reached. Check the internet connection, a firewall or DNS."
-                        );
-                        return false;
-                    }
-                    let delay = self.timing.start_backoff * 2u32.saturating_pow(retry);
-                    if self.sleep_or_stop(delay).await {
-                        return false;
-                    }
+            let e = match res {
+                Ok(_) => return Some(failed),
+                Err(e) => e,
+            };
+            let (wait, flood_control) = match Failure::of(&e) {
+                Failure::TokenRejected => {
+                    self.refuse_token();
+                    return None;
                 }
-                Err(e) => {
+                Failure::Fatal => {
                     tracing::error!("Telegram refused the bot connection: {}", e);
-                    return false;
+                    return None;
                 }
+                Failure::FloodControl(secs) => {
+                    failed += 1;
+                    (reconnect::flood_control_delay(secs), true)
+                }
+                Failure::Retry => {
+                    failed += 1;
+                    tracing::debug!("Telegram connection attempt failed: {}", e);
+                    let t = &self.timing;
+                    (
+                        reconnect::retry_delay(failed, t.retry_first, t.retry_max),
+                        false,
+                    )
+                }
+            };
+            // A stop during the attempt announces no next one.
+            if self.cancel.is_cancelled() {
+                return None;
+            }
+            tracing::warn!(
+                "{}",
+                reconnect::retry_warning(self.resumed, flood_control, failed, wait)
+            );
+            let w = RetryWait {
+                attempt: failed,
+                retry_at: Instant::now() + wait,
+                flood_control,
+            };
+            if self.wait_to_retry(w).await {
+                return None;
             }
         }
     }
 
-    async fn run(self) {
-        if !self.connect().await {
-            self.running.store(false, Ordering::SeqCst);
-            return;
-        }
-        let Some(ctx) = self.ctx.upgrade() else {
-            return;
+    /// Wait until the next attempt, which Start Bot brings forward unless
+    /// Telegram named the wait. True when stopped during the wait.
+    async fn wait_to_retry(&self, w: RetryWait) -> bool {
+        self.with_current(|c| c.wait = Some(w));
+        let stopped = tokio::select! {
+            _ = self.cancel.cancelled() => true,
+            _ = tokio::time::sleep_until(w.retry_at) => false,
+            _ = self.wake.notified(), if !w.flood_control => false,
         };
-        if self.cancel.is_cancelled() {
-            return;
+        self.with_current(|c| c.wait = None);
+        stopped
+    }
+
+    /// End the attempts on a token Telegram refuses, and say why. The
+    /// trader's choice (`is_active`) is left as it is.
+    fn refuse_token(&self) {
+        tracing::error!(
+            "Telegram did not accept the bot token, so the Telegram bot stays stopped. Copy the token again from BotFather, save it on /telegram/config and press Start Bot on /telegram."
+        );
+        self.with_current(|c| c.token_rejected = true);
+    }
+
+    /// Mark this generation as polling, unless it was stopped or replaced.
+    /// The "on" is saved first, which is what a start answers on: a notify
+    /// sent right after "started" reads the saved flag (it was refused as
+    /// stopped while this write was still waiting for the database). Not
+    /// saved, nothing runs.
+    fn publish_running(&self, failed: u32) -> bool {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return false;
+        };
+        if self.cancel.is_cancelled() || !self.is_current() {
+            return false;
         }
-        let current = ctx.messaging.telegram.gen.load(Ordering::SeqCst) == self.gen;
-        if current {
-            // Saved before the bot counts as running, which is what a start
-            // answers on: a notify sent right after "started" reads the
-            // saved flag (it was refused as stopped while this write was
-            // still waiting for the database). Not saved, nothing runs.
-            if let Err(e) = TelegramService::save_active(&ctx, true) {
-                tracing::error!("Could not save that the Telegram bot is on: {}", e);
-                *self.start_failure.lock() = Some(START_NOT_SAVED);
-                return;
-            }
-            self.running.store(true, Ordering::SeqCst);
+        if let Err(e) = TelegramService::save_active(&ctx, true) {
+            tracing::error!("Could not save that the Telegram bot is on: {}", e);
+            self.with_current(|c| c.failure = Some(START_NOT_SAVED));
+            return false;
+        }
+        self.running.store(true, Ordering::SeqCst);
+        let who = TelegramService::config(&ctx)
+            .ok()
+            .and_then(|c| c.bot_username)
+            .map(|name| format!("Telegram bot @{}", name))
+            .unwrap_or_else(|| "Telegram bot".into());
+        if self.resumed {
+            tracing::info!("{} resumed at sign-in.", who);
+        } else if failed > 0 {
+            tracing::info!("{} reached Telegram after {} failed attempts.", who, failed);
+        } else {
             tracing::info!("Telegram bot started and is polling for updates");
         }
-        drop(ctx);
+        true
+    }
 
+    /// Poll until stopped, handling each update in turn.
+    async fn serve(&self) {
         let mut offset = 0i64;
         let mut backoff = self.timing.poll_backoff;
         let mut bot = bot::Bot::new(self.api.clone());
@@ -620,10 +864,11 @@ impl PollTask {
                             tracing::error!(
                                 "Telegram no longer accepts the bot token; the bot has stopped."
                             );
+                            self.with_current(|c| c.token_rejected = true);
                             break;
                         }
                         Some(409) => tracing::error!(
-                            "Another copy of this bot is polling Telegram. Stop the other copy."
+                            "Telegram reports another copy of this bot running with the same token, so this one can miss messages. Stop the other copy."
                         ),
                         _ => tracing::warn!("Telegram polling failed: {}. Retrying.", e),
                     }
@@ -634,6 +879,5 @@ impl PollTask {
                 }
             }
         }
-        self.running.store(false, Ordering::SeqCst);
     }
 }
