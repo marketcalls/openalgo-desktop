@@ -2003,6 +2003,7 @@ async fn s03_forged_forwarding_headers_never_match_or_escape_a_ban() {
 }
 // --------------------------------------- S-08 the live port, fail closed
 
+#[cfg(feature = "desktop")]
 fn set_bind_host(h: &H, host: &str) {
     h.ctx()
         .sqlite
@@ -2018,6 +2019,7 @@ fn set_bind_host(h: &H, host: &str) {
 /// the listener stops and after a failed bind it is 0, and the window then
 /// trusts no page on this computer. The listener only ever binds an
 /// ephemeral port here (pinned to 0), never the app's own ports.
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn s08_the_live_port_is_the_bound_listener_and_fails_closed() {
     use crate::commands::main_window_may_load;

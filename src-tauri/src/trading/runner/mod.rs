@@ -108,7 +108,11 @@ pub const RUNNING_DELETE_REFUSAL: &str = "This strategy is running, so it has no
 pub const BUSY_DELETE_REFUSAL: &str =
     "This strategy is still being stopped or removed. Try again in a moment.";
 /// What a start is told when this copy of the app cannot open runner pages.
+#[cfg(feature = "desktop")]
 pub const NO_HOST_MESSAGE: &str = "Strategies cannot be run in this copy of OpenAlgo because it has no window to run them in. Start OpenAlgo Desktop normally and try again.";
+/// The server build has no runner host yet (docs/server-build.md, W4).
+#[cfg(not(feature = "desktop"))]
+pub const NO_HOST_MESSAGE: &str = "Live strategy runs are not available on the OpenAlgo server yet, so this strategy was not started. Backtests work as usual.";
 /// The end of every answer that leaves a close pending: what the run is
 /// doing and what the trader does next. It never says the run manages the
 /// position, because a close-pending run sends nothing.

@@ -9,6 +9,14 @@ fn main() {
     if e2e_feature && std::env::var("OPENALGO_E2E_BUILD").as_deref() == Ok("1") {
         println!("cargo:rustc-cfg=e2e_build_allowed");
     }
+    // The server build (feature `server` without `desktop`) has no window
+    // and so no Tauri context to generate.
+    #[cfg(feature = "desktop")]
+    tauri_app();
+}
+
+#[cfg(feature = "desktop")]
+fn tauri_app() {
     // App commands get explicit permissions (`allow-<command>`), so each one
     // is reachable only from a capability that names it: the bundled
     // start-up page (`default`) or the app's own server page (`remote-app`).

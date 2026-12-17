@@ -3,6 +3,12 @@
 //! The Rust process owns everything: one HTTP server (UI, session routes,
 //! broker callbacks, `/api/v1`, Socket.IO), the services, the event bus and
 //! the databases. The Tauri window is a browser pointed at that server.
+//!
+//! Two builds (docs/server-build.md, W1): `desktop` (the default) adds the
+//! Tauri window, its commands and the updater; `server` builds the
+//! `openalgo-server` binary with no window, no Tauri, GTK or WebKit. Only
+//! `commands`, `desktop`, `updater` and the runner's window host may use
+//! Tauri.
 
 // Code health (CLAUDE.md): no unwrap, expect, todo or print macros in
 // production code. Tests may use them. CI runs clippy with -D warnings, so
@@ -26,9 +32,12 @@ pub mod brokers;
 pub mod cache;
 pub mod chartink;
 pub mod clock;
+// The desktop app's Tauri commands, shell and updater (feature `desktop`).
+#[cfg(feature = "desktop")]
 pub mod commands;
 pub mod config;
 pub mod db;
+#[cfg(feature = "desktop")]
 mod desktop;
 pub mod device_auth;
 // CI's native E2E test build only; see src/e2e.rs. Its features do not
@@ -48,6 +57,9 @@ pub mod error;
 pub mod events;
 pub mod feed;
 pub mod flow;
+// The `openalgo-server` command line (feature `server`).
+#[cfg(feature = "server")]
+pub mod headless;
 pub mod historify;
 pub mod mcp;
 pub mod messaging;
@@ -58,11 +70,14 @@ pub mod security;
 pub mod server;
 pub mod services;
 pub mod session;
+#[cfg(any(feature = "desktop", feature = "server"))]
 mod startup;
 pub mod state;
 pub mod strategy;
 pub mod trading;
+#[cfg(feature = "desktop")]
 pub mod updater;
 pub mod websocket;
 
+#[cfg(feature = "desktop")]
 pub use desktop::run;

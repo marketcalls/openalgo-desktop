@@ -1,0 +1,236 @@
+//! Reading the `openalgo-server` command line into a [`Command`]. Flags
+//! only: nothing is read from the environment.
+
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+
+pub(super) const USAGE: &str = "\
+Usage:
+  openalgo-server serve  --data <folder> [--http <address:port>] [--ws <address:port>]
+  openalgo-server config --data <folder> show
+  openalgo-server config --data <folder> set host_server <https://your.domain>
+  openalgo-server config --data <folder> set websocket_url <wss://your.domain/ws>
+  openalgo-server status --data <folder> [--http <address:port>]
+  openalgo-server setup  --data <folder>
+  openalgo-server reset  --data <folder>
+  openalgo-server mcp    ...
+  openalgo-server --version
+
+--http defaults to 127.0.0.1:5000 and --ws to 127.0.0.1:8765. Both listen on
+the same address; use 0.0.0.0 for every network interface. Port 0 lets the
+system pick a free port.";
+
+const DEFAULT_HTTP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5000);
+const DEFAULT_WS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);
+
+#[derive(Debug, PartialEq)]
+pub(super) enum Command {
+    Help,
+    Version,
+    Serve(ServeArgs),
+    Config {
+        data: PathBuf,
+        change: ConfigChange,
+    },
+    Status {
+        data: PathBuf,
+        http: SocketAddr,
+    },
+    Setup {
+        data: PathBuf,
+    },
+    Reset {
+        data: PathBuf,
+    },
+    /// The MCP stdio server; its own arguments follow.
+    Mcp(Vec<String>),
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) struct ServeArgs {
+    pub data: PathBuf,
+    /// One address for both listeners (the app keeps one bind address).
+    pub bind: Ipv4Addr,
+    pub http_port: u16,
+    pub ws_port: u16,
+}
+
+#[derive(Debug, PartialEq)]
+pub(super) enum ConfigChange {
+    Show,
+    Set { key: PublicAddress, value: String },
+}
+
+/// The settings `config set` may write: where traders reach this server.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub(super) enum PublicAddress {
+    HostServer,
+    WebsocketUrl,
+}
+
+impl PublicAddress {
+    fn parse(key: &str) -> Result<Self, String> {
+        match key {
+            "host_server" => Ok(Self::HostServer),
+            "websocket_url" => Ok(Self::WebsocketUrl),
+            other => Err(format!(
+                "\"{}\" is not a setting this command changes. Use host_server or websocket_url.",
+                other
+            )),
+        }
+    }
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Self::HostServer => "host_server",
+            Self::WebsocketUrl => "websocket_url",
+        }
+    }
+}
+
+/// The flags of one command: `--name value` pairs, the rest positional.
+struct Flags {
+    named: Vec<(String, String)>,
+    positional: Vec<String>,
+}
+
+impl Flags {
+    fn read(args: &[String], known: &[&str]) -> Result<Self, String> {
+        let mut named = Vec::new();
+        let mut positional = Vec::new();
+        let mut it = args.iter();
+        while let Some(a) = it.next() {
+            if let Some(name) = a.strip_prefix("--") {
+                if !known.contains(&name) {
+                    return Err(format!("Unknown option --{}.", name));
+                }
+                let value = it
+                    .next()
+                    .ok_or_else(|| format!("--{} needs a value.", name))?;
+                if named.iter().any(|(n, _)| n == name) {
+                    return Err(format!("--{} is given twice.", name));
+                }
+                named.push((name.to_string(), value.clone()));
+            } else {
+                positional.push(a.clone());
+            }
+        }
+        Ok(Self { named, positional })
+    }
+
+    fn get(&self, name: &str) -> Option<&str> {
+        self.named
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+    }
+
+    /// `--data`, which every command needs: the server never guesses a
+    /// folder.
+    fn data(&self) -> Result<PathBuf, String> {
+        match self.get("data") {
+            Some(d) if !d.is_empty() => Ok(PathBuf::from(d)),
+            _ => Err("Give the data folder with --data <folder>.".into()),
+        }
+    }
+
+    fn address(&self, name: &str, default: SocketAddr) -> Result<SocketAddr, String> {
+        match self.get(name) {
+            None => Ok(default),
+            Some(v) => v.parse().map_err(|_| {
+                format!(
+                    "--{} must be an address and port such as 127.0.0.1:{}.",
+                    name,
+                    default.port()
+                )
+            }),
+        }
+    }
+
+    fn no_positional(&self) -> Result<(), String> {
+        match self.positional.first() {
+            None => Ok(()),
+            Some(p) => Err(format!("Unexpected argument \"{}\".", p)),
+        }
+    }
+}
+
+/// The command `args` (without the program name) ask for.
+pub(super) fn parse(args: &[String]) -> Result<Command, String> {
+    let Some((command, rest)) = args.split_first() else {
+        return Ok(Command::Help);
+    };
+    match command.as_str() {
+        "help" | "--help" | "-h" => Ok(Command::Help),
+        "--version" | "-V" => Ok(Command::Version),
+        "mcp" => Ok(Command::Mcp(rest.to_vec())),
+        "serve" => serve(rest),
+        "config" => config(rest),
+        "status" => {
+            let f = Flags::read(rest, &["data", "http"])?;
+            f.no_positional()?;
+            Ok(Command::Status {
+                data: f.data()?,
+                http: f.address("http", DEFAULT_HTTP)?,
+            })
+        }
+        "setup" | "reset" => {
+            let f = Flags::read(rest, &["data"])?;
+            f.no_positional()?;
+            let data = f.data()?;
+            Ok(if command == "setup" {
+                Command::Setup { data }
+            } else {
+                Command::Reset { data }
+            })
+        }
+        other => Err(format!("Unknown command \"{}\".", other)),
+    }
+}
+
+fn serve(rest: &[String]) -> Result<Command, String> {
+    let f = Flags::read(rest, &["data", "http", "ws"])?;
+    f.no_positional()?;
+    let http = f.address("http", DEFAULT_HTTP)?;
+    let ws = f.address("ws", DEFAULT_WS)?;
+    let bind = match (http.ip(), ws.ip()) {
+        (IpAddr::V4(h), IpAddr::V4(w)) if h == w => h,
+        (IpAddr::V4(_), IpAddr::V4(_)) => {
+            return Err(
+                "--http and --ws must use the same address (only their ports may differ).".into(),
+            )
+        }
+        _ => {
+            return Err(
+                "Use an IPv4 address such as 127.0.0.1, or 0.0.0.0 for every network interface."
+                    .into(),
+            )
+        }
+    };
+    if http.port() != 0 && http.port() == ws.port() {
+        return Err("--http and --ws need different ports.".into());
+    }
+    Ok(Command::Serve(ServeArgs {
+        data: f.data()?,
+        bind,
+        http_port: http.port(),
+        ws_port: ws.port(),
+    }))
+}
+
+fn config(rest: &[String]) -> Result<Command, String> {
+    let f = Flags::read(rest, &["data"])?;
+    let data = f.data()?;
+    let change = match f.positional.as_slice() {
+        [show] if show == "show" => ConfigChange::Show,
+        [set, key, value] if set == "set" => ConfigChange::Set {
+            key: PublicAddress::parse(key)?,
+            value: value.clone(),
+        },
+        _ => return Err("Use config show, or config set <setting> <value>.".into()),
+    };
+    Ok(Command::Config { data, change })
+}
+
+#[cfg(test)]
+mod tests;

@@ -2069,6 +2069,7 @@ async fn shutdown_stops_owned_tasks_and_the_bus() {
     assert_eq!(h.ctx().bus.subscriber_count(), 0);
 }
 
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn tauri_commands_require_the_signed_in_user() {
     let h = H::new();
@@ -3264,9 +3265,13 @@ async fn master_contract_routes_and_server_settings_status() {
         json!({"state": "port_in_use", "port": 8766,
                "message": "Port 8766 is already used by another program."})
     );
-    let st = crate::commands::startup_status_of(h.ctx());
-    let sv = serde_json::to_value(&st).unwrap();
-    assert_eq!(sv["ws"]["state"], "port_in_use");
-    assert!(sv.get("state").is_some());
+    // And the desktop's start-up page.
+    #[cfg(feature = "desktop")]
+    {
+        let st = crate::commands::startup_status_of(h.ctx());
+        let sv = serde_json::to_value(&st).unwrap();
+        assert_eq!(sv["ws"]["state"], "port_in_use");
+        assert!(sv.get("state").is_some());
+    }
     h.ctx().runtime.teardown(h.ctx()).await;
 }
