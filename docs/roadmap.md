@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-16. Web triaged up to `93dd8287f` (2026-12-15).
+Last updated 2026-12-17. Web triaged up to `e8f98bfda` (2026-12-17).
 
 ## Released
 
@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.14.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.15.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,15 +106,59 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.14 with the Agent. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.15 with the Agent. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
-## 1.0.14: the AI Agent
+## 1.0.14: OpenAlgo Desktop on your own server
 
-1.0.14 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 115 web pull requests from #2567 to #2799.
-- The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to 1.0.14.
-- The rest are web Agent work from 2026-12-08 onward.
+Decided by the maintainer on 2026-12-17: 1.0.14 is the server build, and the Agent work planned for 1.0.14 moves to 1.0.15. The plan is [server-build.md](server-build.md).
+
+A trader installs OpenAlgo Desktop on their own Ubuntu server, natively or in Docker, and opens it in a browser on their own domain over HTTPS, as with OpenAlgo web's server install. The same repository and the same release tag make the desktop installers, a server `.deb` for x64 and ARM64, and a Docker image for both. The desktop app does not change.
+
+The architecture is one headless instance per trader: the same Rust crate built without Tauri as `openalgo-server`, nginx and Let's Encrypt in front, one systemd instance per trader (`openalgo@<name>`), each with its own data folder and ports. After a restart the vault stays locked until the trader signs in, as on the desktop.
+
+### Phase 1: it runs without a window
+
+- `desktop` and `server` Cargo features: Tauri, its plugins and `webkit2gtk` become optional, so the server build needs no GTK or WebKit.
+- The `openalgo-server` binary (`serve`, `setup`, `reset`, `config`, `status`), grown from `examples/e2e_server.rs`, stopping cleanly on SIGTERM.
+- A keystore for the server that never touches the OS keychain.
+- OpenScript live runs open the runner page in headless Chromium, one browser with a tab per run, so backtest and live still run the same engine.
+
+### Phase 2: safe on the internet
+
+- A trusted proxy: behind nginx each visitor is their own caller for rate limits, sign-in budgets and bans, instead of everyone sharing one identity. The session cookie is `Secure` on the https domain.
+- Account setup and start fresh from the command line over SSH, so nobody on the internet can claim a fresh server.
+- Server wording on the pages: Server Settings shows the bind host, ports and domain read-only; no LAN toggle or ngrok tunnel.
+- Times on a UTC server: the four places that still read the computer's own time zone (alert times, the Telegram chart's dates, Groww's order reference date, system information) move to IST.
+- An alert on the trader's channels when the server has restarted and waits for a sign-in.
+
+### Phase 3: ship it
+
+- The `.deb` and a systemd template unit with hardening.
+- `install.sh`, `install-multi.sh`, `update.sh` (with rollback), `change-domain.sh` and `openalgo-ctl`, asking what the web's installers ask.
+- The Docker image (x64 and ARM64, Debian trixie, user 1000), compose with ports on `127.0.0.1` only, and `install-docker.sh`.
+- CI jobs for both builds, gated by `ci-ok`, and the release publishing both `.deb`s and the image.
+- The install guide and a user guide chapter.
+
+Open questions for the maintainer, before phase 2 is built, are listed at the end of [server-build.md](server-build.md#open-questions-for-the-maintainer).
+
+### Web changes since `93dd8287f`, outside the Agent
+
+- **Telegram (#2789):** the bot comes back after a restart even when Telegram cannot be reached at start, with the test fix in #2830. A server restarting at night makes this matter more.
+- **From the 2.0.4.3 cleanup (#2792), the parts outside the Agent:**
+  - Market timings and the session window counted from IST midnight on a server whose clock is not IST, and the admin Market Timings page in IST.
+  - Currency (CDS, BCD) expiry at 12:30 in the Strategy Builder's fallback and the straddle chart.
+  - No false gamma flip where every gamma rounds to zero.
+  - No-tick prices (CRYPTO, GLOBAL_INDEX) read to twelve significant digits.
+  - The premium chart's per-bar log lines at DEBUG.
+- **Test reference cases:** the web's new market timings and Nubra margin tests (#2824, #2813), and the CI flakes fixed in #2818 where the desktop has the same test.
+
+## 1.0.15: the AI Agent
+
+1.0.15 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17).
+- The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
+- The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
 
 It is one release in three parts, built in this order.
 
@@ -177,7 +221,7 @@ The engine work needs a design note the maintainer approves before it is built.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
 - **Safety:** an egress guard for the engines' own web tools, a safety test after each engine update, and saved agent keys sealed under the agent's own key.
 
-### Also in 1.0.14
+### Also in 1.0.15
 
 - Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
   - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
@@ -186,4 +230,4 @@ The engine work needs a design note the maintainer approves before it is built.
   - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
   - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
-- Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16). It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
+- Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16) and with the rest of the old 1.0.14 plan to 1.0.15 (2026-12-17). The server build's Cargo features (1.0.14) are written against the Tauri now pinned; the upgrade then touches only the `desktop` feature. It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
