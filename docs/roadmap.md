@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-15. Web triaged up to `b20f9d4bb` (2026-12-14).
+Last updated 2026-12-16. Web triaged up to `93dd8287f` (2026-12-15).
 
 ## Released
 
@@ -16,6 +16,8 @@ Last updated 2026-12-15. Web triaged up to `b20f9d4bb` (2026-12-14).
 See [CHANGELOG.md](../CHANGELOG.md) and [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md).
 
 ## 1.0.13: every web change since 1.0.12 except the AI Agent
+
+**Built, not released** (2026-12-16). Every lane below is built, reviewed and merged for integration; the full test run, the version and the release are still to come. The release notes are the 1.0.13 section of [CHANGELOG.md](../CHANGELOG.md), and [web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md) records every web commit up to `93dd8287f`.
 
 1.0.13 carries the web's changes since `847a0f9cb` that are not AI Agent work, together with the work left over from 1.0.12.
 
@@ -30,7 +32,7 @@ See [CHANGELOG.md](../CHANGELOG.md) and [web-sync/sync-2026-12-08.md](web-sync/s
 ### Options analytics (#2765, #2766, #2767, #2768, #2769, #2770, #2772, #2773, #2774, #2775, #2719)
 
 - **GEX:**
-  - NIFTY and SENSEX gamma exposure no longer reads 75 and 20 times too large: open interest the exchange already counts in units is not multiplied by the lot size again.
+  - NIFTY and SENSEX gamma exposure no longer reads the lot size times too large: open interest the exchange already counts in units is not multiplied by the lot size again.
   - Gamma is priced off the forward.
 - **MCX:**
   - A later-month MCX option is priced against the future of its own contract month, not the nearest one. This covers the option chain, `optionsymbol`, the synthetic future, Flow, the IV chart, straddles, the vol surface, Strategy Builder, OI Tracker, the scalping ladder and the strategy module.
@@ -57,7 +59,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - A GTT MARKET leg is sent as a market leg.
   - Streaming is capped by the API plan: 100 symbols on Standard and 5,000 on Prime, with a message that names the plan. The desktop already paces requests by plan.
 - **Nubra (#2798):**
-  - Master contract: indices typed as indices, each segment checked, and the newest listing of a duplicate symbol kept.
+  - Master contract: indices typed EQ as on the web, each segment checked, and the newest listing of a duplicate symbol kept.
   - History:
     - 1-second candles fetched a day at a time and daily candles in 10-year chunks.
     - Open interest on F&O candles.
@@ -65,6 +67,10 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
     - Candles before the open and after the close are trimmed.
   - The index quote's previous close.
   - Feed: F&O and MCX index-channel names, and timestamps in milliseconds.
+- **Nubra (#2810):**
+  - NIFTY, SENSEX and the other indices stream again, under the short name from the symbol master; Nubra refuses the display name.
+  - Margin in rupees: Nubra states it in paise, and it read 100 times too large.
+  - Token-free logs: Nubra's code logs no session token, now held by a test. The web's other websocket fixes were already the desktop's, or do not apply (the desktop feed never subscribes greeks).
 
 ### Orders, sign-in and the API Key page
 
@@ -75,6 +81,8 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 ### Remote MCP, alerts and the look of sandbox mode
 
 - **Remote MCP (#2734):**
+  - Built: order placement through Remote MCP is off by default. An AI client on another computer or through the tunnel can read but not place, change or cancel orders until the trader turns on "Allow order placement through Remote MCP" (Admin, Remote MCP). AI clients on this computer keep following "Allow order placement", as before.
+  - Existing installs keep remote order placement on only where Remote MCP was on with order placement allowed, as the web keeps an existing setup; every other install starts with it off. The kill switch turns it off too.
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
@@ -98,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, #2787, #2799) | The desktop is not deployed with Docker. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.14 with the Agent. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -171,4 +179,11 @@ The engine work needs a design note the maintainer approves before it is built.
 
 ### Also in 1.0.14
 
+- Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
+  - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
+  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 39 broker adapters to mark a definite session refusal apart from other failures.
+  - Blocking work started from a request (health, account, sign-in, admin, watchlist and device routes) is not yet routed through `AppState::off_runtime`, so shutdown does not wait for it.
+  - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
+  - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
+  - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
 - Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16). It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
