@@ -934,6 +934,24 @@ worktree onto master. CI builds fresh and is unaffected.
   (`https?://\S+`); `commands/open_link_tests.rs` pins it. A link that
   "does nothing" in the window is this kind of refusal: the page swallows
   the error.
+- **A job GitHub cancels for want of a runner is re-run alone, never the
+  whole run.** macOS arm64 runners run short of capacity: on 2026-12-17 the
+  1.0.13 run's macOS test and Intel Mac build were cancelled four times
+  with zero steps ("The job was not acquired by Runner of type hosted even
+  after multiple attempts"). That is not a failing test. Once the run has
+  completed (GitHub allows nothing earlier), `gh run rerun <id> --failed`
+  runs only the failed and cancelled jobs and the jobs that need them
+  (install smoke, native E2E, `ci-ok`); every job that passed keeps its
+  result, the Windows and Linux tests and bundles included. The new
+  attempt lists those kept jobs with their original times, and the
+  release takes its bundles from that attempt as they are
+  (`scripts/ci/release_bundles.py`, `attempt_jobs`), so nothing is built
+  again. Never "Re-run all jobs" and never push an empty commit for a
+  runner cancellation: either one repeats hours of Windows tests.
+  `ci-runner-retry.yml` does the same re-run on its own when it can.
+  Master runs never cancel each other (`ci.yml` `concurrency`), so a newer
+  push waits behind an older run; cancel a superseded run with
+  `gh run cancel` if it holds the queue.
 
 ### Tests that pass locally and fail in CI
 
