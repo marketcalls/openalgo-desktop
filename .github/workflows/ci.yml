@@ -345,6 +345,70 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # ------------------------------------------------------------ Server build
+  # The headless server build (docs/server-build.md, W1 and W2): the
+  # `openalgo-server` binary for Linux servers and Docker, with no Tauri,
+  # GTK or WebKit. These runners install no GUI package (no
+  # linux-tauri-deps), so a window crate that creeps into the server build
+  # fails here. x64 runs the whole suite on the server's feature set; ARM64
+  # (cold every run: no Rust cache fits the budget) builds, lints and runs
+  # the server's own tests, the HTTP server, /api/v1, the feed and MCP.
+  server-build:
+    name: server-build (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-22.04, ubuntu-22.04-arm]
+    env:
+      # ARM64 links its debug test binaries with lld, as rust-test does:
+      # GNU ld cannot bridge their size there.
+      RUSTFLAGS: ${{ matrix.os == 'ubuntu-22.04-arm' && '-D warnings -C link-arg=-fuse-ld=lld' || '-D warnings' }}
+    steps:
+      - uses: actions/checkout@v7
+      - if: matrix.os == 'ubuntu-22.04-arm'
+        name: lld for the ARM64 test binaries
+        uses: ./.github/actions/apt-cached
+        with:
+          name: lld
+          packages: lld
+          minutes: "10"
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+          components: clippy
+      - name: Frontend dist placeholder
+        run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
+      - if: matrix.os == 'ubuntu-22.04'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: src-tauri -> target
+          shared-key: server-build-${{ matrix.os }}
+          cache-on-failure: true
+      - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        with:
+          tool: cargo-nextest
+      - name: No window crate in the server build, on any target
+        working-directory: src-tauri
+        run: |
+          cargo tree --locked --no-default-features --features server -e normal --target all > "$RUNNER_TEMP/server-tree.txt"
+          if grep -E '(^|[^a-z0-9_-])(tauri|wry|tao|gtk|gdk|webkit2gtk|webview2-com|javascriptcore-rs|soup3)(-[a-z0-9_-]+)? v[0-9]' "$RUNNER_TEMP/server-tree.txt"; then
+            echo "::error::The server build depends on a window crate (above)."
+            exit 1
+          fi
+      - name: cargo clippy (server)
+        working-directory: src-tauri
+        run: cargo clippy --all-targets --locked --no-default-features --features server -- -D warnings
+      - name: Server tests (nextest, the whole suite)
+        if: matrix.os == 'ubuntu-22.04'
+        working-directory: src-tauri
+        run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci
+      - name: Server tests (nextest, the server's own, HTTP, /api/v1, feed, MCP)
+        if: matrix.os == 'ubuntu-22.04-arm'
+        working-directory: src-tauri
+        run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci -E 'test(/headless::|startup::|^server::|server_binary|api_v1|feed_app|feed_lifecycle|mcp_http|mcp_contract/)'
+
   # ------------------------------------------------------------ Frontend
   frontend:
     name: frontend (biome, tsc, build)
@@ -834,6 +898,7 @@ jobs:
       - rust-test
       - rust-test-windows-arm
       - rust-coverage
+      - server-build
       - frontend
       - frontend-test
       - frontend-react-doctor
