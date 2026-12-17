@@ -92,7 +92,7 @@ Docker, use [OpenAlgo web](https://github.com/marketcalls/openalgo)
 | Settings that lived in the web's `.env` | [user/moving-from-openalgo-web.md](user/moving-from-openalgo-web.md#settings-that-used-to-be-in-env) |
 | Broker integration (39 brokers, built by sign-in family) | [broker-integration-guide.md](broker-integration-guide.md) |
 | Release notes and changelog | [releases/README.md](releases/README.md) · [CHANGELOG.md](../CHANGELOG.md) |
-| What the next releases will carry (1.0.13, 1.0.14) | [roadmap.md](roadmap.md) |
+| What the next releases will carry (1.0.13, 1.0.14, 1.0.15) | [roadmap.md](roadmap.md) |
 
 ---
 

@@ -28,7 +28,7 @@ analyzer mode use their dark colours. If you run 1.0.12, OpenAlgo offers
 this update in the app; choose Update when no live strategy or active
 workflow is running. The update moves the stored F&O close and adds the
 Remote MCP order switch by itself, after its usual backup. OpenAlgo web's
-AI Agent work (chat, bots and engines) comes in 1.0.14.
+AI Agent work (chat, bots and engines) comes in 1.0.15; 1.0.14 is OpenAlgo Desktop on your own server.
 
 ### Compatibility with OpenAlgo web
 
@@ -57,13 +57,13 @@ to `93dd8287f` with what the desktop did with it.
 - marketcalls/openalgo#2735 (OpenAlgo web 745b24dd0): Fyers streaming,
   50-level depth and GTT (Brokers).
 - marketcalls/openalgo#2743 (OpenAlgo web 6d75ab61d): dark styles in
-  analyzer mode. The rest of that pull request is AI Agent work, for 1.0.14.
+  analyzer mode. The rest of that pull request is AI Agent work, for 1.0.15.
 - marketcalls/openalgo#2765, #2766, #2767, #2768, #2769, #2770, #2772,
   #2773, #2774 and #2775 (OpenAlgo web 83c959143 to 436d7e1b7): the options
   tools (Options tools), and #2719 (OpenAlgo web b0110e18f): the web's
   reference values for that maths, as tests.
 - marketcalls/openalgo#2781 (OpenAlgo web 81c21be19): the WhatsApp logout
-  notice (Alerts). Its Inbox notice comes with the AI Agent in 1.0.14.
+  notice (Alerts). Its Inbox notice comes with the AI Agent in 1.0.15.
 - marketcalls/openalgo#2798 (OpenAlgo web e1f14d521) and
   marketcalls/openalgo#2810 (OpenAlgo web 93dd8287f): Nubra (Brokers).
 - **`/api/v1/optiongreeks`** counts the real time left to the venue's
@@ -105,7 +105,7 @@ to `93dd8287f` with what the desktop did with it.
   apply: the desktop has no client registration or consent page.
 - OpenAlgo web's AI Agent work in these days, from
   marketcalls/openalgo#2678 to #2799, is not in this release, nor are the
-  75 Agent commits 1.0.12 left out: all of it comes in 1.0.14, not 1.0.13
+  75 Agent commits 1.0.12 left out: all of it comes in 1.0.15, not 1.0.13
   as the 1.0.12 notes said.
 - **Remote MCP, a difference from OpenAlgo web:** the desktop keeps two
   order switches. Allow order placement covers every AI client, those on
@@ -377,7 +377,7 @@ run.
 - css-what 8.1.0, for a Dependabot alert: before 8.1.0 it passed raw CSS
   delimiters through in selectors. It is used only when the app's pages are
   built, by the SVG optimiser, and does not ship in the app.
-- Tauri 2.13 comes in 1.0.14, as its own change tested on Linux, not in
+- Tauri 2.13 comes in 1.0.15, as its own change tested on Linux, not in
   this release.
 
 ### Known limitations

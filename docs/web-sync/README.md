@@ -1,7 +1,9 @@
 # Web sync checkpoints
 
 Next sync starts after 93dd8287fbe2cff76c69b3cfc2056fa0f825e75d (OpenAlgo web main, 2026-12-15 18:45 IST)
-The AI Agent work is NOT carried yet: the 41 Agent commits of `847a0f9cb..93dd8287f` are listed under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), a heading written before the Agent moved to 1.0.14. The 1.0.14 Agent port starts from both lists as well as from the line above.
+The AI Agent work is NOT carried yet: the 41 Agent commits of `847a0f9cb..93dd8287f` are listed under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from both lists as well as from the line above.
+
+`93dd8287f..e8f98bfda` (25 commits, to 2026-12-17 18:44 IST) is triaged in [../roadmap.md](../roadmap.md) but not carried: its changes outside the Agent are planned for 1.0.14 beside the server build, and its Agent commits for 1.0.15. The 1.0.14 sync records each commit and moves the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
