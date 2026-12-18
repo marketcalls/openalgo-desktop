@@ -3,7 +3,8 @@
 //! The runner owns the lifecycle and the host only does the two things only a
 //! shell can: open the runner page for a run, and close it. In the app the
 //! host is a hidden Tauri window (`window.rs`, behind the `runner-window`
-//! feature); tests and headless runs use [`RecordingHost`], which opens
+//! feature); the server build runs the engine in process (`embedded`, behind
+//! `embedded-runner`); tests use [`RecordingHost`], which opens
 //! nothing and records what it was asked, so a test can play the page itself
 //! over HTTP.
 
@@ -20,6 +21,8 @@ pub struct Launch {
     pub page: String,
     /// A short title for the window (never shown while hidden).
     pub title: String,
+    /// The strategy's file, for what a host tells the trader about the run.
+    pub script: String,
 }
 
 /// What opens and closes runner pages.
@@ -115,6 +118,7 @@ mod tests {
             run_id: "openscript_a".into(),
             page: "/openscript-runner.html#run=openscript_a&token=abc".into(),
             title: "a".into(),
+            script: "a.oscript".into(),
         };
         h.refuse_next("no");
         assert_eq!(h.open(&l), Err("no".into()));

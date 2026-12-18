@@ -12,7 +12,11 @@
 //! The `host/` routes below are not for the trader's pages. They are the
 //! runner page's own channel (program, bars, inbox, intents, log), public in
 //! the route table and authenticated by the per-run secret the runner handed
-//! that page in its URL fragment, as a webhook is by its token.
+//! that page in its URL fragment, as a webhook is by its token. Where no
+//! window runs pages (the server build, docs/server-build.md W4), the run's
+//! engine is embedded in this process and the `host/` routes answer only
+//! its in-process calls ([`InProcessRunnerCall`], [`page_router`]): no
+//! request from a socket reaches them.
 
 use super::{Access, RouteSpec};
 use crate::server::envelope::json_response;
@@ -129,26 +133,64 @@ fn page_routes() -> Vec<RouteSpec> {
     };
     vec![
         page("/openscript/runner/host/{run}/spec", Method::GET, || {
-            get(host_spec)
+            reachable(get(host_spec))
         }),
         page("/openscript/runner/host/{run}/bars", Method::GET, || {
-            get(host_bars)
+            reachable(get(host_bars))
         }),
         page("/openscript/runner/host/{run}/inbox", Method::GET, || {
-            get(host_inbox)
+            reachable(get(host_inbox))
         }),
         page(
             "/openscript/runner/host/{run}/intents",
             Method::POST,
-            || post(host_intents),
+            || reachable(post(host_intents)),
         ),
         page("/openscript/runner/host/{run}/log", Method::POST, || {
-            post(host_log)
+            reachable(post(host_log))
         }),
         page("/openscript/runner/host/{run}/ended", Method::POST, || {
-            post(host_ended)
+            reachable(post(host_ended))
         }),
     ]
+}
+
+/// Marks a request the embedded runner made in process
+/// (`trading::runner::embedded`), as `source::ThroughBuiltInTunnel` marks
+/// the tunnel's. Only this process can set a request extension.
+#[derive(Debug, Clone, Copy)]
+pub struct InProcessRunnerCall;
+
+/// The page's channel as a router of its own, for the embedded runner's
+/// in-process calls (as `mcp::dispatch` builds `/api/v1`'s).
+pub fn page_router(ctx: Arc<AppState>) -> axum::Router {
+    page_routes()
+        .into_iter()
+        .fold(axum::Router::new(), |r, spec| {
+            r.route(spec.path, (spec.make)())
+        })
+        .with_state(ctx)
+}
+
+/// The desktop's runner pages load in a window and call over HTTP.
+#[cfg(feature = "runner-window")]
+fn reachable(route: MethodRouter<Arc<AppState>>) -> MethodRouter<Arc<AppState>> {
+    route
+}
+
+/// Without a window the engine is in process: a socket never reaches the
+/// page's channel, whatever token it carries.
+#[cfg(not(feature = "runner-window"))]
+fn reachable(route: MethodRouter<Arc<AppState>>) -> MethodRouter<Arc<AppState>> {
+    route.route_layer(axum::middleware::from_fn(in_process_only))
+}
+
+#[cfg(not(feature = "runner-window"))]
+async fn in_process_only(req: axum::extract::Request, next: axum::middleware::Next) -> Response {
+    if req.extensions().get::<InProcessRunnerCall>().is_none() {
+        return crate::server::envelope::not_found(req.uri().path());
+    }
+    next.run(req).await
 }
 
 fn err(status: u16, message: impl Into<String>) -> Response {

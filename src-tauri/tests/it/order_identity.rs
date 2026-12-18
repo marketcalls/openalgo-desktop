@@ -15,6 +15,7 @@ use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::mock::{AfterSend, MockBroker, MockCall, PlaceGate};
 use openalgo_desktop_lib::brokers::types::{Order, Position, Quote};
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
+use openalgo_desktop_lib::server::routes::openscript_runner::InProcessRunnerCall;
 use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
 use openalgo_desktop_lib::services::broker_switch;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
@@ -319,7 +320,10 @@ impl Two {
         let mut b = Request::builder()
             .method(method)
             .uri(format!("/openscript/runner/host/{}/{}", run, tail))
-            .header("x-runner-token", self.token(run));
+            .header("x-runner-token", self.token(run))
+            // The embedded runner's mark: without a window (the server
+            // build) only the runner's in-process calls reach the channel.
+            .extension(InProcessRunnerCall);
         let body = match body {
             Some(v) => {
                 b = b.header("content-type", "application/json");

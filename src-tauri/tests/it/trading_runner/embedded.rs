@@ -1,0 +1,229 @@
+//! Live runs on the server build's embedded engine (docs/server-build.md,
+//! W4): the real runner bundle in QuickJS, a real compiled program, the
+//! runner and its page routes as the app has them, and the fake destination
+//! of this file's parent. Bars come in, the strategy's order goes to the
+//! sandbox, and Pause ends the run and its thread. A run that loops or
+//! grows without end is stopped with its sentence while another carries on.
+
+use super::*;
+use crate::embedded_runner::{compile, runner_bundle};
+use openalgo_desktop_lib::trading::runner::embedded::{EmbeddedHost, RunLimits};
+use std::time::Instant;
+
+/// Buys on every bar that closes up (every bar of the fake history).
+const UP_CLOSE: &str =
+    "version 1\n\nstrategy(\"Up close\", overlay = true, qty = 1)\n\nif close > open\n    buy()\n";
+
+/// Never finishes its first bar.
+const SPIN: &str = "version 1\n\nstrategy(\"Spin\", qty = 1)\n\nspins = 0.0\nwhile close > 0\n    spins += 1\nplot(spins, \"Spins\")\n";
+
+/// Holds an array at the engine's element ceiling from its first bar.
+const HOARD: &str = "version 1\n\nstrategy(\"Hoard\", qty = 1)\n\nvar kept: array<number> = []\nfor i = 1 to 1_000_000\n    push(kept, close)\nplot(size(kept), \"Held\")\n";
+
+const WAIT: Duration = Duration::from_secs(120);
+
+/// The runner with the embedded host instead of the recording one.
+async fn embedded(limits: RunLimits) -> (T, Arc<EmbeddedHost>) {
+    let t = setup().await;
+    let host = Arc::new(EmbeddedHost::with(
+        &t.h.ctx,
+        tokio::runtime::Handle::current(),
+        limits,
+        Some(runner_bundle()),
+    ));
+    t.h.ctx.trading.runner.set_host(host.clone());
+    (t, host)
+}
+
+/// Save `source` as `file` with its compiled program and deploy it on
+/// `symbol`; answers the deployment.
+async fn deploy_script(t: &T, file: &str, source: &str, symbol: &str) -> String {
+    let program = compile(file, source);
+    let (s, v) = t
+        .call(
+            Method::POST,
+            &format!("/openscript/{}", file),
+            Some(json!({"source": source, "program": program})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let (s, v) = t
+        .call(
+            Method::POST,
+            &format!("/openscript/runner/config/{}", file),
+            Some(json!({"symbol": symbol, "exchange": "NSE", "interval": "1m", "product": "MIS"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    v["settings"]["deployment"].as_str().unwrap().to_string()
+}
+
+/// Everything the run's logs say so far.
+fn log_of(t: &T, run: &str) -> String {
+    let dir = t.h.ctx.trading.runner.logs_dir().to_path_buf();
+    let mut text = String::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        if e.file_name().to_string_lossy().starts_with(run) {
+            text.push_str(&std::fs::read_to_string(e.path()).unwrap_or_default());
+        }
+    }
+    text
+}
+
+/// Wait, within `bound`, until `done` holds.
+async fn until(bound: Duration, what: &str, mut done: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !done() {
+        assert!(t.elapsed() < bound, "waited {:?} for {}", bound, what);
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// Start the up-close strategy on SBIN and wait for its replay.
+async fn replayed_good_run(t: &T) -> String {
+    let id = deploy_script(t, "t.oscript", UP_CLOSE, "SBIN").await;
+    assert_eq!(t.start(&id).await["run"]["mode"], "sandbox");
+    until(WAIT, "the replay", || {
+        log_of(t, &id).contains("Replayed 3 bars of history")
+    })
+    .await;
+    id
+}
+
+/// A new bar closes up: the run buys, and the order reaches the sandbox.
+async fn trades_its_next_bar(t: &T, id: &str) {
+    t.fake.more_bars.store(1, Ordering::SeqCst);
+    t.h.ctx.trading.runner.pump_once(id).await;
+    until(WAIT, "the order", || {
+        !t.fake.placed_on(RunMode::Sandbox).is_empty()
+    })
+    .await;
+    let placed = t.fake.placed_on(RunMode::Sandbox);
+    assert_eq!(placed.len(), 1, "{:?}", placed);
+    assert_eq!(placed[0]["symbol"], "SBIN");
+    assert_eq!(placed[0]["action"], "BUY");
+    assert!(t.fake.placed_on(RunMode::Live).is_empty());
+}
+
+/// Start `source` beside a good run, wait for the host to stop it, and
+/// answer its log; the good run still trades its next bar.
+async fn stopped_beside_a_good_run(limits: RunLimits, file: &str, source: &str) -> String {
+    let (t, host) = embedded(limits).await;
+    let good = replayed_good_run(&t).await;
+    let bad = deploy_script(&t, file, source, "INFY").await;
+    t.start(&bad).await;
+    until(WAIT, "the runaway run to be stopped", || {
+        !t.h.ctx.trading.runner.is_running(&bad)
+    })
+    .await;
+    let said = log_of(&t, &bad);
+    assert!(t.h.ctx.trading.runner.is_running(&good));
+    until(WAIT, "the stopped run's thread", || host.open_count() == 1).await;
+    trades_its_next_bar(&t, &good).await;
+    t.h.ctx.trading.runner.pause(&good).unwrap();
+    assert_eq!(host.open_count(), 0);
+    said
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_live_run_trades_its_new_bar_in_the_sandbox_and_pauses_cleanly() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    // History is replayed in the engine and nothing is sent for it.
+    let id = replayed_good_run(&t).await;
+    assert_eq!(host.open_count(), 1);
+    assert!(t.fake.placed.lock().is_empty());
+
+    trades_its_next_bar(&t, &id).await;
+
+    // Pause ends the run, its thread and nothing else.
+    let (s, v) = t
+        .call(
+            Method::POST,
+            &format!("/openscript/runner/pause/{}", id),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(host.open_count(), 0);
+    assert!(!t.h.ctx.trading.runner.is_running(&id));
+    assert_eq!(t.fake.placed.lock().len(), 1);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_endless_loop_is_stopped_with_its_sentence_while_another_run_carries_on() {
+    let said = stopped_beside_a_good_run(
+        RunLimits {
+            replay_budget: Duration::from_secs(3),
+            ..RunLimits::default()
+        },
+        "spin.oscript",
+        SPIN,
+    )
+    .await;
+    assert!(
+        said.contains(
+            "spin.oscript was stopped because loading it and replaying its history took longer than 3 seconds."
+        ),
+        "{}",
+        said
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_heap_without_end_is_stopped_with_its_sentence_while_another_run_carries_on() {
+    let said = stopped_beside_a_good_run(
+        RunLimits {
+            memory_bytes: HOARD_LIMIT,
+            ..RunLimits::default()
+        },
+        "hoard.oscript",
+        HOARD,
+    )
+    .await;
+    assert!(
+        said.contains(
+            "hoard.oscript was stopped because it needed more memory than one strategy may use on this server."
+        ),
+        "{}",
+        said
+    );
+}
+
+/// Room for a run of the up-close strategy, and not for a million numbers.
+const HOARD_LIMIT: usize = 24 * 1024 * 1024;
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn starts_and_pauses_leave_no_thread_or_task_behind() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    let id = deploy_script(&t, "t.oscript", UP_CLOSE, "SBIN").await;
+    let tasks = t.h.ctx.task_count();
+    for _ in 0..5 {
+        t.start(&id).await;
+        assert_eq!(host.open_count(), 1);
+        t.h.ctx.trading.runner.pause(&id).unwrap();
+        assert_eq!(host.open_count(), 0);
+    }
+    assert!(t.h.ctx.task_count() <= tasks);
+    assert!(t.fake.placed.lock().is_empty());
+}
+
+/// Without a window, nothing from outside the process reaches a run's
+/// channel, even with the run's own token; the runner's own call does.
+#[cfg(not(feature = "runner-window"))]
+#[tokio::test]
+async fn the_page_channel_answers_only_the_runner_itself() {
+    let t = setup().await;
+    let id = t.deploy("SBIN").await;
+    t.start(&id).await;
+    let outside = Request::builder()
+        .uri(format!("/openscript/runner/host/{}/spec", id))
+        .header("accept", "application/json")
+        .header("x-runner-token", t.token(&id))
+        .body(Body::empty())
+        .unwrap();
+    let (s, _) = t.h.json(outside).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, _) = t.page(Method::GET, &id, "spec", None).await;
+    assert_eq!(s, StatusCode::OK);
+    t.h.ctx.trading.runner.pause(&id).unwrap();
+}

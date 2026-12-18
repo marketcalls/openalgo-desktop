@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::NaiveDate;
+use openalgo_desktop_lib::server::routes::openscript_runner::InProcessRunnerCall;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, EntryGate, OrderOwner, ENTRIES_PAUSED,
@@ -69,6 +70,9 @@ struct Fake {
     gate: Mutex<Option<Arc<dyn EntryGate>>>,
     /// Order status reads that never answer (TIME-03).
     status_hangs: AtomicBool,
+    /// Bars the history holds after the first three, each closing up: a
+    /// new bar for a run already replaying.
+    more_bars: AtomicU64,
 }
 
 /// A placement the destination neither accepted nor refused.
@@ -236,7 +240,7 @@ impl RunnerServices for Fake {
         _a: NaiveDate,
         _b: NaiveDate,
     ) -> Result<Vec<Bar>, String> {
-        Ok((0..3)
+        Ok((0..3 + self.more_bars.load(Ordering::SeqCst) as i64)
             .map(|i| Bar {
                 time: 1_759_635_900_000 + i * 60_000,
                 open: 100.0,
@@ -484,7 +488,10 @@ impl T {
         let mut b = Request::builder()
             .method(method)
             .uri(format!("/openscript/runner/host/{}/{}", run, tail))
-            .header("x-runner-token", self.token(run));
+            .header("x-runner-token", self.token(run))
+            // The embedded runner's mark: without a window (the server
+            // build) only the runner's in-process calls reach the channel.
+            .extension(InProcessRunnerCall);
         let body = match body {
             Some(v) => {
                 b = b.header("content-type", "application/json");
@@ -641,6 +648,7 @@ async fn start_page_orders_books_and_pause() {
     let mut wrong = Request::builder()
         .uri(format!("/openscript/runner/host/{}/spec", id))
         .header("x-runner-token", "nope")
+        .extension(InProcessRunnerCall)
         .body(Body::empty())
         .unwrap();
     wrong
@@ -2873,3 +2881,7 @@ mod approvals {
         );
     }
 }
+
+// The server build's runner host: the same runs on the embedded engine.
+#[cfg(feature = "embedded-runner")]
+mod embedded;

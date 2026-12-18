@@ -2,7 +2,8 @@
 //! The data folder is opened as the desktop opens it (one running copy per
 //! folder, an older folder backed up before its migrations, a newer one
 //! refused), the listeners are pinned to the command line's addresses, and
-//! the same services start (`crate::startup`). The keys stay locked until
+//! the same services start (`crate::startup`), with OpenScript live runs on
+//! the embedded engine instead of a window. The keys stay locked until
 //! the trader signs in. A stop request (SIGTERM or SIGINT) stops the feed,
 //! the server and every service, as the desktop does when it quits.
 
@@ -11,6 +12,7 @@ use super::refuse;
 use crate::db::upgrade::{DataFolderLock, OpenError, Refusal};
 use crate::startup::{self, Started};
 use crate::state::{AppState, ServerStatus};
+use crate::trading::runner::embedded::EmbeddedHost;
 use std::io::IsTerminal;
 use std::process::ExitCode;
 use std::sync::Arc;
@@ -93,6 +95,12 @@ async fn open_and_serve(
         }
     };
     ctx.pin_listeners(Some(&args.bind.to_string()), args.http_port, args.ws_port);
+    // OpenScript live runs in this process, set before the services start
+    // so a scheduled start finds it (docs/server-build.md, W4).
+    ctx.trading.runner.set_host(Arc::new(EmbeddedHost::new(
+        &ctx,
+        tokio::runtime::Handle::current(),
+    )));
     let started = startup::start_services(&ctx).await;
     let code = match listener_problem(&ctx, &started) {
         Some(problem) => {

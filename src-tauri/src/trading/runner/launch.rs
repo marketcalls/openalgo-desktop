@@ -168,6 +168,7 @@ impl Runner {
                 entry.token
             ),
             title: format!("OpenScript {}", saved.script),
+            script: saved.script.clone(),
         };
         if let Err(why) = host.open(&launch) {
             self.reg.lock().runs.remove(&run_id);

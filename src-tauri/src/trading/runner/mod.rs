@@ -4,7 +4,8 @@
 //! **Where the engine runs.** A live run executes the compiled program on the
 //! same TypeScript engine (`openalgo-script`) the chart and the backtest use,
 //! in a runner page the shell opens for the run (a hidden Tauri window in the
-//! app, see `host.rs`). Backtest and live therefore run one engine and cannot
+//! app, see `host.rs`; in the server build, QuickJS in this process, see
+//! `embedded`). Backtest and live therefore run one engine and cannot
 //! drift. The page holds no API key and no session: it is handed a per-run
 //! secret in its URL fragment and talks only to the runner's host routes,
 //! which serve it the program, its bars and its order frames, and take its
@@ -55,6 +56,8 @@ mod batches;
 pub mod books;
 mod deployments;
 mod elsewhere;
+#[cfg(feature = "embedded-runner")]
+pub mod embedded;
 mod ending;
 mod follow;
 pub mod host;
@@ -110,9 +113,10 @@ pub const BUSY_DELETE_REFUSAL: &str =
 /// What a start is told when this copy of the app cannot open runner pages.
 #[cfg(feature = "desktop")]
 pub const NO_HOST_MESSAGE: &str = "Strategies cannot be run in this copy of OpenAlgo because it has no window to run them in. Start OpenAlgo Desktop normally and try again.";
-/// The server build has no runner host yet (docs/server-build.md, W4).
+/// The server build sets its embedded host at start (`headless::serve`);
+/// without one, its strategy engine did not start.
 #[cfg(not(feature = "desktop"))]
-pub const NO_HOST_MESSAGE: &str = "Live strategy runs are not available on the OpenAlgo server yet, so this strategy was not started. Backtests work as usual.";
+pub const NO_HOST_MESSAGE: &str = "This strategy was not started because the OpenAlgo server's strategy engine is not running. Restart the OpenAlgo server and try again.";
 /// The end of every answer that leaves a close pending: what the run is
 /// doing and what the trader does next. It never says the run manages the
 /// position, because a close-pending run sends nothing.

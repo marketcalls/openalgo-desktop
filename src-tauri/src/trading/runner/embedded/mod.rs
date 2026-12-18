@@ -1,0 +1,240 @@
+//! The server build's runner host: OpenScript live runs in QuickJS inside
+//! this process, with no window (docs/server-build.md, W4).
+//!
+//! The desktop runs each live run in a hidden window (`window.rs`) loading
+//! the runner page. The server has no window, so [`EmbeddedHost`] runs the
+//! same `openalgo-script` engine, the same version from the same lockfile,
+//! in QuickJS through `rquickjs`: the runner bundle (`src/runner/embedded.ts`
+//! built into `dist/runner-embedded.js`) drives the same `Driver` over the
+//! same transport as the page, and its requests reach the runner's channel
+//! in process. The rest of the runner (bars, orders, Pause and Stop, logs)
+//! is unchanged: it cannot tell the two hosts apart.
+//!
+//! One runtime and one thread per run (`openscript-<run>`): QuickJS sets the
+//! memory limit, the collector and the interrupt handler per runtime, and a
+//! runtime runs on one thread, so a run that loops or grows without end is
+//! stopped without touching any other. An interpreter running a bar is CPU
+//! work, kept off the async runtime that serves HTTP and judges ticks.
+//!
+//! - `script`: one runtime with its limits ([`ScriptRuntime`]), shared with
+//!   the conformance tests.
+//! - `budget`: the allocator that counts a run's memory.
+//! - `intl`: the `Intl.DateTimeFormat` the engine needs, from `chrono-tz`.
+//! - `event_loop`: timers and requests on the run's thread.
+//! - `requests`: a request to the run's channel, answered in process.
+//! - `run`: the thread's body.
+//! - `limits`: what a run may use, and what the trader is told.
+//! - `files`: read-only files for the conformance adapter (test support).
+
+mod budget;
+mod event_loop;
+#[cfg(feature = "test-support")]
+mod files;
+mod intl;
+mod limits;
+mod requests;
+mod run;
+mod script;
+
+pub use limits::{RunLimits, ScriptStop};
+pub use script::ScriptRuntime;
+
+use super::host::{fragment_of, Launch, RunnerHost};
+use crate::state::AppState;
+use event_loop::{Event, CHANNEL_SIZE};
+use parking_lot::Mutex;
+use requests::PageChannel;
+use run::RunStart;
+use script::Watch;
+use std::collections::HashMap;
+use std::sync::mpsc;
+use std::sync::{Arc, Weak};
+use tokio::runtime::Handle;
+use tokio::task::JoinHandle;
+
+/// The runner bundle's name in the built interface (`dist/`).
+pub const BUNDLE: &str = "runner-embedded.js";
+
+/// Native stack above what the interpreter may use, for the host's own
+/// frames on the run's thread.
+const THREAD_STACK_MARGIN: usize = 4 * 1024 * 1024;
+
+/// What a start is told when this build holds no runner bundle.
+const NO_BUNDLE: &str = "The strategy could not be started because this copy of the OpenAlgo server was built without its strategy engine. Install a release build of the OpenAlgo server.";
+
+/// One open run.
+struct RunSlot {
+    watch: Arc<Watch>,
+    wake: mpsc::SyncSender<Event>,
+    thread: std::thread::JoinHandle<()>,
+    /// Disconnected once the thread has ended.
+    ended: mpsc::Receiver<()>,
+    ending: Arc<Mutex<Option<JoinHandle<()>>>>,
+}
+
+/// Runs each live run's engine on a thread of its own.
+pub struct EmbeddedHost {
+    app: Weak<AppState>,
+    runtime: Handle,
+    limits: RunLimits,
+    bundle: Option<Arc<str>>,
+    runs: Mutex<HashMap<String, RunSlot>>,
+}
+
+impl EmbeddedHost {
+    /// The server's host: the default limits and the bundle built into
+    /// this binary. `runtime` answers the runs' requests.
+    pub fn new(app: &Arc<AppState>, runtime: Handle) -> Self {
+        let bundle = crate::server::spa::asset(BUNDLE)
+            .and_then(|bytes| String::from_utf8(bytes.into_owned()).ok())
+            .map(Arc::from);
+        Self::with(app, runtime, RunLimits::default(), bundle)
+    }
+
+    /// A host with these limits and this bundle (`None`: starts refused).
+    pub fn with(
+        app: &Arc<AppState>,
+        runtime: Handle,
+        limits: RunLimits,
+        bundle: Option<Arc<str>>,
+    ) -> Self {
+        Self {
+            app: Arc::downgrade(app),
+            runtime,
+            limits,
+            bundle,
+            runs: Mutex::new(HashMap::new()),
+        }
+    }
+
+    fn start(&self, launch: &Launch) -> Result<RunSlot, String> {
+        let Some((run_id, token)) = fragment_of(&launch.page) else {
+            return Err(
+                "The strategy could not be started because its page address is not valid."
+                    .to_string(),
+            );
+        };
+        let bundle = self.bundle.clone().ok_or_else(|| NO_BUNDLE.to_string())?;
+        let app = self.app.upgrade().ok_or_else(|| {
+            "The strategy could not be started because OpenAlgo is shutting down.".to_string()
+        })?;
+        let router = crate::server::routes::openscript_runner::page_router(app);
+        let channel = PageChannel::new(router, self.runtime.clone(), &run_id);
+        let (sender, events) = mpsc::sync_channel(CHANNEL_SIZE);
+        let (ended_tx, ended) = mpsc::channel::<()>();
+        let watch = Arc::new(Watch::default());
+        let ending = Arc::new(Mutex::new(None));
+        let start = RunStart {
+            run_id: run_id.clone(),
+            token,
+            file: launch.script.clone(),
+            bundle,
+            limits: self.limits.clone(),
+            channel,
+            watch: watch.clone(),
+            sender: sender.clone(),
+            events,
+            ending: ending.clone(),
+        };
+        let thread = std::thread::Builder::new()
+            .name(format!("openscript-{}", run_id))
+            .stack_size(self.limits.stack_bytes + THREAD_STACK_MARGIN)
+            .spawn(move || {
+                let _ended = ended_tx;
+                run::run(start);
+            })
+            .map_err(|e| {
+                tracing::error!("Could not start the thread for {}: {}", run_id, e);
+                "The strategy could not be started because the server could not start a thread for it. Check the server's free memory and try again.".to_string()
+            })?;
+        Ok(RunSlot {
+            watch,
+            wake: sender,
+            thread,
+            ended,
+            ending,
+        })
+    }
+
+    /// Stop a run and wait, within the bound, for its thread to end.
+    fn finish(&self, run_id: &str, slot: RunSlot) {
+        slot.watch.stop();
+        let _ = slot.wake.try_send(Event::Wake);
+        match slot.ended.recv_timeout(self.limits.close_within) {
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                tracing::warn!(
+                    "The strategy engine for {} did not stop within {} s; it stops on its own",
+                    run_id,
+                    self.limits.close_within.as_secs()
+                );
+            }
+            _ => {
+                if slot.thread.join().is_err() {
+                    tracing::error!("The strategy engine for {} failed as it stopped", run_id);
+                }
+            }
+        }
+        // The run's last word to the runner, if it is still on its way. Not
+        // when this close is that word's own end of the run: aborting it
+        // would cut the runner's teardown short.
+        if let Some(task) = slot.ending.lock().take() {
+            if tokio::task::try_id() != Some(task.id()) {
+                task.abort();
+            }
+        }
+    }
+
+    /// Forget runs whose threads ended on their own and nobody closed.
+    fn reap(&self) {
+        let ended: Vec<(String, RunSlot)> = {
+            let mut runs = self.runs.lock();
+            let ids: Vec<String> = runs
+                .iter()
+                .filter(|(_, s)| s.thread.is_finished())
+                .map(|(id, _)| id.clone())
+                .collect();
+            ids.into_iter()
+                .filter_map(|id| runs.remove(&id).map(|s| (id, s)))
+                .collect()
+        };
+        for (id, slot) in ended {
+            self.finish(&id, slot);
+        }
+    }
+}
+
+impl RunnerHost for EmbeddedHost {
+    fn open(&self, launch: &Launch) -> Result<(), String> {
+        self.reap();
+        let slot = self.start(launch)?;
+        let replaced = self.runs.lock().insert(launch.run_id.clone(), slot);
+        if let Some(old) = replaced {
+            self.finish(&launch.run_id, old);
+        }
+        Ok(())
+    }
+
+    fn close(&self, run_id: &str) {
+        let slot = self.runs.lock().remove(run_id);
+        if let Some(slot) = slot {
+            self.finish(run_id, slot);
+        }
+    }
+
+    fn open_count(&self) -> usize {
+        self.runs
+            .lock()
+            .values()
+            .filter(|s| !s.thread.is_finished())
+            .count()
+    }
+}
+
+impl Drop for EmbeddedHost {
+    fn drop(&mut self) {
+        let runs: Vec<(String, RunSlot)> = self.runs.lock().drain().collect();
+        for (id, slot) in runs {
+            self.finish(&id, slot);
+        }
+    }
+}

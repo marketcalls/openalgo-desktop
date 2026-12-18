@@ -380,6 +380,30 @@ jobs:
           components: clippy
       - name: Frontend dist placeholder
         run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
+      # The OpenScript engine the server runs live strategies on
+      # (docs/server-build.md, W4): the runner bundle the binary embeds,
+      # and, for its tests, the compiler and the openscript conformance
+      # cases at the tag of the engine version the lockfile pins.
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          check-latest: true
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - run: npm ci
+      - name: OpenScript runner bundle
+        run: npm run build:runner-embedded
+      - name: Pinned OpenScript engine version
+        id: openscript
+        run: echo "version=$(node -p "require('./package-lock.json').packages['node_modules/openalgo-script'].version")" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7
+        with:
+          repository: marketcalls/openscript
+          ref: v${{ steps.openscript.outputs.version }}
+          path: build/openscript-checkout
+          persist-credentials: false
+      - name: OpenScript test bundles
+        run: node scripts/openscript-embedded/build-test-bundles.mjs build/openscript-checkout
       - if: matrix.os == 'ubuntu-22.04'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -404,10 +428,10 @@ jobs:
         if: matrix.os == 'ubuntu-22.04'
         working-directory: src-tauri
         run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci
-      - name: Server tests (nextest, the server's own, HTTP, /api/v1, feed, MCP)
+      - name: Server tests (nextest, the server's own, HTTP, /api/v1, feed, MCP, OpenScript engine)
         if: matrix.os == 'ubuntu-22.04-arm'
         working-directory: src-tauri
-        run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci -E 'test(/headless::|startup::|^server::|server_binary|api_v1|feed_app|feed_lifecycle|mcp_http|mcp_contract/)'
+        run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci -E 'test(/headless::|startup::|^server::|server_binary|api_v1|feed_app|feed_lifecycle|mcp_http|mcp_contract|embedded_runner::|trading_runner::embedded::/)'
 
   # ------------------------------------------------------------ Frontend
   frontend:

@@ -166,6 +166,13 @@ pub fn is_spa_route(path: &str) -> bool {
 const FALLBACK_INDEX: &str = "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"><title>OpenAlgo</title></head>\
 <body><p>The OpenAlgo interface is not built in this copy of the app. Reinstall OpenAlgo Desktop.</p></body></html>";
 
+/// One file of the built interface, by its path under `dist/` (the server
+/// build's runner bundle, `trading::runner::embedded::BUNDLE`).
+#[cfg(feature = "embedded-runner")]
+pub fn asset(path: &str) -> Option<std::borrow::Cow<'static, [u8]>> {
+    Assets::get(path).map(|f| f.data)
+}
+
 pub fn index_response(status: StatusCode) -> Response {
     let body = Assets::get("index.html")
         .map(|f| Body::from(f.data.into_owned()))
