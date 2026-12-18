@@ -12,6 +12,7 @@ server {
     listen 80;
     listen [::]:80;
     server_name @DOMAIN@;
+    server_tokens off;
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set $openalgo_loggable 1;
@@ -34,6 +35,11 @@ server {
     listen 443 ssl;
     listen [::]:443 ssl;
     server_name @DOMAIN@;
+    server_tokens off;
+    limit_req_status 429;
+    # The app's largest request is a Historify upload (100 MiB of data plus
+    # 1 MiB of form); the app refuses anything over a route's own limit.
+    client_max_body_size 101m;
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set $openalgo_loggable 1;
