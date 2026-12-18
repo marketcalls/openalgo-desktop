@@ -397,6 +397,12 @@ jobs:
             echo "::error::The server build depends on a window crate (above)."
             exit 1
           fi
+          # W3: no keychain and no D-Bus: a server start never asks a
+          # Secret Service (docs/server-build.md).
+          if grep -E '(^|[^a-z0-9_-])(keyring|dbus|dbus-secret-service|secret-service|zbus|libdbus-sys)(-[a-z0-9_-]+)? v[0-9]' "$RUNNER_TEMP/server-tree.txt"; then
+            echo "::error::The server build depends on the keychain or D-Bus (above)."
+            exit 1
+          fi
       - name: cargo clippy (server)
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked --no-default-features --features server -- -D warnings

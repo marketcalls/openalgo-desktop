@@ -48,7 +48,10 @@ r2d2 = "0.8"
 scheduled-thread-pool = "0.2.7"
 
 # Security
-keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"] }
+# Earlier builds' OS keychain, read once to move their keys (KEY-01): the
+# desktop build only. The server build links no keychain and no D-Bus
+# (docs/server-build.md, W3).
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust", "vendored"], optional = true }
 # zeroize: the crate wipes its own intermediate hashes (H0, the final block).
 argon2 = { version = "0.5", features = ["zeroize"] }
 aes-gcm = "0.10"
@@ -244,6 +247,7 @@ desktop = [
     "dep:tauri-plugin-updater",
     "dep:webkit2gtk",
     "dep:tauri-build",
+    "dep:keyring",
 ]
 # The server build: the `openalgo-server` binary (src/headless), no window.
 # Built with `--no-default-features --features server`.

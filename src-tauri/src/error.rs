@@ -166,6 +166,7 @@ impl From<tokio_tungstenite::tungstenite::Error> for AppError {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl From<keyring::Error> for AppError {
     fn from(e: keyring::Error) -> Self {
         AppError::Keychain(e.to_string())

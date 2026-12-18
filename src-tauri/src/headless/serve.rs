@@ -77,7 +77,7 @@ async fn open_and_serve(
     };
     let ctx = match AppState::open_upgrading(
         &args.data,
-        startup::open_options(),
+        startup::server_open_options(),
         env!("CARGO_PKG_VERSION"),
     ) {
         Ok(ctx) => ctx,

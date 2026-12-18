@@ -111,6 +111,16 @@ While locked:
 | Broker resume | Runs only after a password sign-in has installed the keys; before that the stored session cannot be decrypted and nothing resumes. |
 | Telegram and WhatsApp bots | Not started until sign-in; stopped at logout. |
 
+## The OpenAlgo server (docs/server-build.md, W3)
+
+`openalgo-server` opens with `NoKeyStore`, a keystore that holds nothing:
+every read finds no key, so the move below never starts, and nothing asks
+a keychain or a Secret Service on D-Bus. The server build does not link
+the `keyring` crate at all (an optional dependency of the `desktop`
+feature; CI's `server-build` job fails if `keyring` or a D-Bus crate is in
+the server's `cargo tree`). The vault is the desktop's: the keys come with
+a sign-in and leave at the logout.
+
 ## Migration of existing installs
 
 The state at start-up is read from the folder and the database, never from

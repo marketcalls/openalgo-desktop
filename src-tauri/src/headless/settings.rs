@@ -60,10 +60,10 @@ pub(super) fn apply(data: &Path, change: ConfigChange) -> Result<String, String>
 }
 
 /// The data folder opened as the server opens it (migrated if older).
-fn open(data: &Path) -> Result<std::sync::Arc<AppState>, String> {
+pub(super) fn open(data: &Path) -> Result<std::sync::Arc<AppState>, String> {
     AppState::open_upgrading(
         data,
-        crate::startup::open_options(),
+        crate::startup::server_open_options(),
         env!("CARGO_PKG_VERSION"),
     )
     .map_err(|e| match e {
