@@ -92,15 +92,22 @@ else
 fi
 
 echo "== Names and addresses other than the domain get no answer from nginx"
-for target in "http://127.0.0.1/" "https://127.0.0.1/"; do
-    rc=0; curl -sk -m 10 -o /dev/null "$target" || rc=$?
-    [ "$rc" = 52 ] && ok "${target}: no answer" || bad "${target}: curl exit ${rc}, expected 52 (connection closed without an answer)."
-done
-for scheme in http https; do
-    rc=0; curl -sk -m 10 -o /dev/null --resolve "stranger.example:$([ $scheme = http ] && echo 80 || echo 443):127.0.0.1" \
-        "${scheme}://stranger.example/" || rc=$?
-    [ "$rc" = 52 ] && ok "${scheme}://stranger.example: no answer" || bad "${scheme}://stranger.example: curl exit ${rc}, expected 52."
-done
+# nginx's 444 closes the connection without an answer: curl reports an
+# empty reply (52) or, over TLS, an end without close_notify (56). A
+# refused connection (7) means nginx is not listening at all.
+no_answer() {
+    local what="$1" rc=0
+    shift
+    curl -sk -m 10 -o /dev/null "$@" || rc=$?
+    case "$rc" in
+        52 | 56) ok "${what}: no answer (curl exit ${rc})" ;;
+        *) bad "${what}: curl exit ${rc}, expected no answer (52 or 56)." ;;
+    esac
+}
+no_answer "http://127.0.0.1/" "http://127.0.0.1/"
+no_answer "https://127.0.0.1/" "https://127.0.0.1/"
+no_answer "http://stranger.example" --resolve "stranger.example:80:127.0.0.1" "http://stranger.example/"
+no_answer "https://stranger.example" --resolve "stranger.example:443:127.0.0.1" "https://stranger.example/"
 
 echo "== Directly at the app (127.0.0.1:${app_port})"
 app="http://127.0.0.1:${app_port}"
