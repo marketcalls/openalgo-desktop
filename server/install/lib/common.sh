@@ -605,8 +605,8 @@ render() {
 # Puts <content file> at <path> and reloads nginx; a failed `nginx -t`
 # puts the old file back. Returns 1 when nothing changed.
 install_nginx_file() {
-    local src="$1" dest="$2" backup=""
-    if [ -f "$dest" ] && cmp -s "$src" "$dest"; then
+    local src="$1" dest="$2" link="${3:-}" backup="" new_link=0
+    if [ -f "$dest" ] && cmp -s "$src" "$dest" && { [ -z "$link" ] || [ -L "$link" ]; }; then
         return 1
     fi
     if [ -f "$dest" ]; then
@@ -614,18 +614,35 @@ install_nginx_file() {
         cp -p "$dest" "$backup"
     fi
     install -m 0644 "$src" "$dest"
+    # The site is enabled before the test and the reload, so both see it.
+    if [ -n "$link" ] && [ ! -L "$link" ]; then
+        ln -s "$dest" "$link"
+        new_link=1
+    fi
     if ! nginx -t >> "$LOG_FILE" 2>&1; then
         if [ -n "$backup" ]; then mv "$backup" "$dest"; else rm -f "$dest"; fi
+        [ "$new_link" -eq 0 ] || rm -f "$link"
         die "nginx refused the new ${dest} (nginx -t), so the old one was kept. See ${LOG_FILE}."
     fi
     systemctl reload nginx 2>/dev/null || systemctl restart nginx || check_status "nginx did not reload."
     return 0
 }
 
+# Port 80 or 443 held by anything but nginx (another web server, a panel)
+# would leave nginx unable to listen: say which, before changing anything.
+check_web_ports() {
+    local port holders
+    for port in 80 443; do
+        holders=$(ss -H -ltnp "( sport = :${port} )" 2>/dev/null | grep -o 'users:(("[^"]*"' | cut -d'"' -f2 | sort -u | grep -vx nginx || true)
+        [ -z "$holders" ] || die "Port ${port} is already in use by ${holders//$'\n'/, }, and nginx needs it for OpenAlgo's site. Stop or remove that program and run the installer again."
+    done
+}
+
 # Once per host: request limits, the proxy snippet, and the site that closes
 # connections for every other name.
 setup_nginx_common() {
     local tmp
+    check_web_ports
     install -d -m 0755 "${OPENALGO_CONF_DIR}" "${OPENALGO_CONF_DIR}/tls" /etc/nginx/snippets
     if [ ! -f "${OPENALGO_CONF_DIR}/tls/default.key" ]; then
         openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=invalid" \
@@ -637,8 +654,7 @@ setup_nginx_common() {
     install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
     install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
     tmp=$(shared_file nginx/openalgo-default.conf)
-    install_nginx_file "$tmp" "${NGINX_AVAILABLE}/openalgo-default" || true
-    ln -sf "${NGINX_AVAILABLE}/openalgo-default" "${NGINX_ENABLED}/openalgo-default"
+    install_nginx_file "$tmp" "${NGINX_AVAILABLE}/openalgo-default" "${NGINX_ENABLED}/openalgo-default" || true
     systemctl enable --now nginx >> "$LOG_FILE" 2>&1 || check_status "nginx did not start."
     nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t). See ${LOG_FILE}."
     systemctl reload nginx || check_status "nginx did not reload."
@@ -651,9 +667,8 @@ write_site() {
     local template="$1" name="${2:-openalgo-${INSTANCE:?}}" out rc=0
     out=$(mktemp)
     render "$(shared_file "nginx/${template}")" > "$out"
-    install_nginx_file "$out" "${NGINX_AVAILABLE}/${name}" || rc=$?
+    install_nginx_file "$out" "${NGINX_AVAILABLE}/${name}" "${NGINX_ENABLED}/${name}" || rc=$?
     rm -f "$out"
-    ln -sf "${NGINX_AVAILABLE}/${name}" "${NGINX_ENABLED}/${name}"
     return "$rc"
 }
 

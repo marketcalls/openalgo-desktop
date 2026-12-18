@@ -306,6 +306,7 @@ jobs:
       - name: install-docker.sh with the CI image and a self-signed certificate
         run: |
           echo "127.0.0.1 openalgo.ci.test" | sudo tee -a /etc/hosts
+          sudo server/ci/free-web-ports.sh
           . server/ci/pending-proxy.sh
           if proxy_flag_pending docker run --rm "${IMAGE}:ci"; then
             sudo install -d -m 0750 /opt/openalgo-server/openalgo-ci-test
@@ -336,7 +337,9 @@ jobs:
             exit 1
           fi
           cat "${RUNNER_TEMP}/unsigned.txt"
-          grep -q "signature cannot be checked" "${RUNNER_TEMP}/unsigned.txt"
+          # Refused either way: no registry digest to check, or cosign finds
+          # no signature of the release workflow for it.
+          grep -Eq "signature cannot be checked|not signed by the OpenAlgo release workflow" "${RUNNER_TEMP}/unsigned.txt"
           test ! -e /opt/openalgo-server/unsigned-ci-test
           sudo test -x /usr/local/lib/openalgo-server/cosign
           sudo /usr/local/lib/openalgo-server/cosign version | grep -q 'v3\.1\.7'

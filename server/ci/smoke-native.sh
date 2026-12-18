@@ -36,6 +36,9 @@ ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i --http 127.
 UNIT
 fi
 
+step "Ports 80 and 443 free for nginx (the runner's own listeners stopped)"
+"${here}/free-web-ports.sh"
+
 step "install.sh, first run"
 "${install_dir}/install.sh" --yes --no-tls --deb "$deb" --domain "$domain"
 systemctl is-active --quiet openalgo@main || bad "openalgo@main is not running."
