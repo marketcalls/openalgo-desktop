@@ -1,0 +1,63 @@
+# The OpenAlgo server image, ghcr.io/marketcalls/openalgo-server
+# (docs/server-build.md, W10). Three stages on Debian 13 (trixie), as the
+# web's image, with a distroless runtime:
+#
+#   frontend    the React app (npm ci, npm run build)
+#   backend     openalgo-server, the app with no window, the app embedded
+#   production  distroless cc: glibc, libgcc_s, libstdc++ (the bundled
+#               DuckDB is C++) and CA certificates; no shell, no package
+#               manager, no setuid file
+#
+# Every base image is pinned by digest; Dependabot moves the digests. The
+# Rust image's version must equal rust-toolchain.toml's (server.yml checks).
+# No build argument, ENV or file carries a secret, and the app reads none
+# from the environment: settings live in its database in /data.
+#
+#   docker build -t openalgo-server .
+#   docker compose up -d                   (docker-compose.yaml)
+
+FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d971a3045abbaea4e1 AS frontend
+WORKDIR /build
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY index.html openscript-runner.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY public ./public
+COPY src ./src
+COPY src-tauri/tests/fixtures/agent/base_url_cases.json ./src-tauri/tests/fixtures/agent/
+RUN npm run build
+
+FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS backend
+ARG TARGETARCH
+WORKDIR /build
+COPY docs/prompt ./docs/prompt
+COPY src-tauri ./src-tauri
+COPY --from=frontend /build/dist ./dist
+WORKDIR /build/src-tauri
+# The binary leaves the cached target folder inside this step; /out/data is
+# the data folder's mount point, owned by the app's user.
+RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry,sharing=locked \
+    --mount=type=cache,id=server-target-${TARGETARCH},target=/build/src-tauri/target,sharing=locked \
+    cargo build --release --locked --no-default-features --features server --bin openalgo-server \
+    && install -D -m 0755 target/release/openalgo-server /out/openalgo-server \
+    && install -d -m 0700 -o 1000 -g 1000 /out/data
+
+FROM gcr.io/distroless/cc-debian13@sha256:d3060f1f46d2e4b2e11b5dfc1244df4402ec9f3e3cc2ecca5eae6bd1ee76890a AS production
+LABEL org.opencontainers.image.title="OpenAlgo server" \
+      org.opencontainers.image.description="OpenAlgo Desktop's server build: the OpenAlgo app for a Linux server, behind your own domain" \
+      org.opencontainers.image.source="https://github.com/marketcalls/openalgo-desktop" \
+      org.opencontainers.image.licenses="AGPL-3.0-only" \
+      org.opencontainers.image.vendor="OpenAlgo"
+COPY --from=backend --chown=1000:1000 --chmod=0700 /out/data /data
+COPY --from=backend /out/openalgo-server /usr/bin/openalgo-server
+# A pinned user and group (web issue #1394), not in /etc/passwd: the app
+# needs neither a name nor a home.
+USER 1000:1000
+VOLUME ["/data"]
+EXPOSE 5000 8765
+STOPSIGNAL SIGTERM
+# The binary is the healthcheck (no curl): it asks /api/v1/ping, and a
+# locked server, waiting for the trader to sign in, is healthy.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --start-interval=5s --retries=3 \
+    CMD ["openalgo-server", "status", "--health"]
+ENTRYPOINT ["openalgo-server"]
+CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]
