@@ -29,7 +29,11 @@ RUN npm run build
 FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS backend
 ARG TARGETARCH
 WORKDIR /build
+# Read at compile time besides src-tauri: the prompts and import format
+# (docs/prompt) and the two skills the Agent serves (.claude/skills).
 COPY docs/prompt ./docs/prompt
+COPY .claude/skills/openscript ./.claude/skills/openscript
+COPY .claude/skills/flow-builder ./.claude/skills/flow-builder
 COPY src-tauri ./src-tauri
 COPY --from=frontend /build/dist ./dist
 WORKDIR /build/src-tauri

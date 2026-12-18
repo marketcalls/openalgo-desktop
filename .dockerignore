@@ -17,7 +17,11 @@
 **/node_modules
 **/target
 dist/
-.claude/
+.claude/*
+!.claude/skills
+.claude/skills/*
+!.claude/skills/openscript
+!.claude/skills/flow-builder
 .cargo/
 .github/
 .lane/
