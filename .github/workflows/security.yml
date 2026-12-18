@@ -27,6 +27,12 @@ name: Security Scan
 #   trivy         report only (SARIF to Code Scanning); gating is done by the
 #                 language-native auditors above so there is one source of
 #                 truth per ecosystem.
+#   trivy-image   weekly (Monday) and on demand: the published server image
+#                 (ghcr.io/marketcalls/openalgo-server, edge and latest)
+#                 fails on a fixable HIGH or CRITICAL vulnerability outside
+#                 .trivyignore, as server.yml's build gate does
+#                 (docs/server-build.md, W12). A new Debian fix reaches the
+#                 image through Dependabot's base-image digest updates.
 
 on:
   schedule:
@@ -223,3 +229,47 @@ jobs:
           path: trivy.sarif
           if-no-files-found: ignore
           retention-days: 30
+
+  trivy-image:
+    name: trivy image (published server image)
+    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        tag: [edge, latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Is the tag published yet (scheduled runs scan on Mondays only)
+        id: exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ matrix.tag }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = schedule ] && [ "$(date -u +%u)" != 1 ]; then
+            echo "found=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin >/dev/null
+          if docker manifest inspect "ghcr.io/marketcalls/openalgo-server:${TAG}" >/dev/null 2>&1; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::ghcr.io/marketcalls/openalgo-server:${TAG} is not published yet."
+            echo "found=false" >> "$GITHUB_OUTPUT"
+          fi
+      - if: steps.exists.outputs.found == 'true'
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ghcr.io/marketcalls/openalgo-server:${{ matrix.tag }}
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+          format: table

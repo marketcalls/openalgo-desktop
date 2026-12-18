@@ -11,7 +11,8 @@
 #   - scripts/release/preflight.sh, on the maintainer's machine before
 #     tagging.
 #
-#   cargo-deny   advisories, bans, licenses and sources per .github/deny.toml
+#   cargo-deny   advisories, bans, licenses and sources per .github/deny.toml,
+#                for the desktop and the server feature sets
 #   cargo-audit  any vulnerability in src-tauri/Cargo.lock, except the
 #                advisories accepted in .github/deny.toml (every RUSTSEC id
 #                on a line that is not a comment: its [advisories] ignore)
@@ -30,9 +31,13 @@ accepted() {
   grep -vE '^[[:space:]]*#' .github/deny.toml | grep -oE 'RUSTSEC-[0-9]{4}-[0-9]{4}' | sort -u || true
 }
 
+# Both builds: the desktop's default features and the server's
+# (docs/server-build.md, W12), which may pull crates the desktop does not.
 cargo_deny() {
   cargo deny --manifest-path src-tauri/Cargo.toml --config .github/deny.toml --locked \
     check advisories bans licenses sources
+  cargo deny --manifest-path src-tauri/Cargo.toml --config .github/deny.toml --locked \
+    --no-default-features --features server check advisories bans licenses sources
 }
 
 cargo_audit() {

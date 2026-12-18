@@ -121,3 +121,32 @@ updates:
     groups:
       github-actions:
         patterns: ["*"]
+
+  # The server image's base images (Dockerfile, docs/server-build.md W10),
+  # pinned by digest: Dependabot moves the digests as the images are
+  # rebuilt, which is how the image picks up Debian's security fixes.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "03:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    labels: [dependencies, docker]
+    ignore:
+      # rust must equal rust-toolchain.toml (server.yml checks): a toolchain
+      # bump is its own change (CLAUDE.md). Its digest still moves.
+      - dependency-name: rust
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      # node follows NODE_VERSION in the workflows.
+      - dependency-name: node
+        update-types: ["version-update:semver-major"]
+    groups:
+      docker-images:
+        patterns: ["*"]
