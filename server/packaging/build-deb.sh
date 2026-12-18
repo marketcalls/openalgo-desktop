@@ -44,7 +44,7 @@ install -D -m 0644 "${repo}/docker-compose.yaml" "${root}/usr/share/openalgo-ser
 doc="${root}/usr/share/doc/openalgo-server"
 install -D -m 0644 "${here}/debian/copyright" "${doc}/copyright"
 date=$(date -R -u -d "@${SOURCE_DATE_EPOCH:-$(git -C "$repo" log -1 --format=%ct 2>/dev/null || date +%s)}")
-printf 'openalgo-server (%s) stable; urgency=medium\n\n  * Release %s: https://github.com/marketcalls/openalgo-desktop/releases/tag/v%s\n\n -- OpenAlgo <openalgo-desktop@users.noreply.github.com>  %s\n' \
+printf 'openalgo-server (%s) stable; urgency=medium\n\n  * Release %s, notes at\n    https://github.com/marketcalls/openalgo-desktop/releases/tag/v%s\n\n -- OpenAlgo <openalgo-desktop@users.noreply.github.com>  %s\n' \
     "$version" "$version" "$version" "$date" | gzip -9n > "${doc}/changelog.gz"
 chmod 0644 "${doc}/changelog.gz"
 install -D -m 0644 "${here}/debian/lintian-overrides" "${root}/usr/share/lintian/overrides/openalgo-server"

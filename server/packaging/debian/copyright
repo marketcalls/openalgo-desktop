@@ -3,7 +3,7 @@ Upstream-Name: openalgo-desktop
 Source: https://github.com/marketcalls/openalgo-desktop
 
 Files: *
-Copyright: OpenAlgo contributors
+Copyright: 2026 OpenAlgo contributors
 License: AGPL-3.0-only
  This program is free software: you can redistribute it and/or modify it
  under the terms of the GNU Affero General Public License as published by
