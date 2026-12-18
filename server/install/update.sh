@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# OpenAlgo server: update every instance on this host, native and Docker
+# (docs/server-build.md, W9).
+#
+#   sudo ./update.sh                    the latest release
+#   sudo ./update.sh --version 1.0.15   a given release (also to go back)
+#
+# 1. Finds every instance (systemd units and Docker compose projects).
+# 2. Refuses between 09:00 and 23:30 IST unless --force: an update restarts
+#    OpenAlgo, which then waits for you to sign in.
+# 3. Stops each instance and copies its data folder to
+#    /var/backups/openalgo/<instance>/<timestamp>.
+# 4. Installs the new package (checksum verified) or pulls the new image by
+#    digest (signature verified when cosign is installed).
+# 5. Starts each instance (the data is upgraded as it opens) and waits for
+#    it to answer.
+# 6. Rolls back what does not come up: the previous package or image, the
+#    backed-up data, started again, and says so.
+#
+# Options: --version <x.y.z>, --force, --yes; for tests --deb <file> (a
+# package file) and --image <ref> (an image already on this host).
+
+set -euo pipefail
+
+# lib/common.sh beside this script, installed by the package, or downloaded.
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
+        /usr/local/share/openalgo-server/lib/common.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    f=$(mktemp)
+    curl -fsSL -m 60 --retry 3 -o "$f" \
+        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
+        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
+    echo "$f"
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+VERSION="" DEB="" IMAGE="" FORCE=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
+        --deb) DEB="$(readlink -f "${2:?--deb needs a file}")"; shift 2 ;;
+        --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --force) FORCE=1; shift ;;
+        --yes) ASSUME_YES=1; shift ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
+    esac
+done
+
+refuse_market_hours() {
+    local now
+    now=$(TZ=Asia/Kolkata date +%H%M)
+    if [ "$FORCE" -eq 0 ] && [ "$((10#$now))" -ge 900 ] && [ "$((10#$now))" -lt 2330 ]; then
+        die "It is $(TZ=Asia/Kolkata date +%H:%M) IST. An update restarts OpenAlgo, which then waits for you to sign in, so it runs only between 23:30 and 09:00 IST. To update now anyway: --force."
+    fi
+}
+
+# Native instances share one package: all are stopped and backed up, the
+# package moves, and if any instance does not come up, the old package and
+# every instance's backup go back (they were all upgraded by the new one).
+update_native() {
+    local instances=("$@") old new_deb new old_deb i failed=()
+    declare -A backups=()
+    detect_arch
+    old=$(installed_version)
+    [ -n "$old" ] || die "Native instances exist but the openalgo-server package is not installed."
+    if [ -n "$DEB" ]; then
+        new_deb="$DEB"
+    else
+        new_deb=$(download_deb "${VERSION:-$(latest_version)}")
+    fi
+    new=$(dpkg-deb -f "$new_deb" Version)
+    if [ "$new" = "$old" ] && [ -z "$DEB" ]; then
+        log_message "openalgo-server ${old}: already this version." "$GREEN"
+        return 0
+    fi
+    old_deb="${OPENALGO_PACKAGE_CACHE}/openalgo-server_${old}_${ARCH}.deb"
+    [ -f "$old_deb" ] || old_deb=$(download_deb "$old")
+    log_message "\nUpdating openalgo-server ${old} to ${new} (${instances[*]})..." "$BLUE"
+    for i in "${instances[@]}"; do
+        stop_instance "$i"
+        backups[$i]=$(backup_instance "$i")
+        log_message "Backup of ${i}: ${backups[$i]}" "$GREEN"
+    done
+    install_deb "$new_deb"
+    for i in "${instances[@]}"; do
+        start_instance "$i" || true
+        wait_for_app "$(instance_http_port "$i")" 300 || failed+=("$i")
+    done
+    if [ ${#failed[@]} -eq 0 ]; then
+        log_message "openalgo-server ${new}: every native instance is up." "$GREEN"
+        return 0
+    fi
+    log_message "Not answering on ${new}: ${failed[*]}. Rolling back to ${old}..." "$RED"
+    for i in "${instances[@]}"; do stop_instance "$i" || true; done
+    install_deb "$old_deb"
+    for i in "${instances[@]}"; do
+        restore_instance "$i" "${backups[$i]}"
+        start_instance "$i" || true
+        wait_for_app "$(instance_http_port "$i")" 300 \
+            || log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i})." "$RED"
+    done
+    log_message "Rolled back to openalgo-server ${old}, with the data as it was before the update." "$YELLOW"
+    return 1
+}
+
+# A Docker instance moves on its own: image, backup and rollback are its own.
+update_docker() {
+    local i="$1" old new backup
+    old=$(docker_image_of "$i")
+    if [ -n "$IMAGE" ]; then
+        new="$IMAGE"
+    else
+        new=$(pull_image "${VERSION:-$(latest_version)}")
+    fi
+    if [ "$new" = "$old" ] && [ -z "$IMAGE" ]; then
+        log_message "${i}: already ${old}." "$GREEN"
+        return 0
+    fi
+    log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
+    stop_instance "$i"
+    backup=$(backup_instance "$i")
+    log_message "Backup of ${i}: ${backup}" "$GREEN"
+    set_docker_image "$i" "$new"
+    start_instance "$i" || true
+    if wait_for_app "$(instance_http_port "$i")" 300; then
+        log_message "${i}: up on ${new}." "$GREEN"
+        return 0
+    fi
+    log_message "${i} is not answering on ${new}. Rolling back to ${old}..." "$RED"
+    stop_instance "$i" || true
+    set_docker_image "$i" "$old"
+    restore_instance "$i" "$backup"
+    start_instance "$i" || true
+    wait_for_app "$(instance_http_port "$i")" 300 \
+        || log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i})." "$RED"
+    log_message "${i}: rolled back to ${old}, with the data as it was before the update." "$YELLOW"
+    return 1
+}
+
+require_root
+init_log update
+refuse_market_hours
+mapfile -t NATIVE < <(native_instances)
+mapfile -t DOCKER < <(docker_instances)
+[ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."
+rc=0
+if [ ${#NATIVE[@]} -gt 0 ]; then
+    update_native "${NATIVE[@]}" || rc=1
+fi
+for i in "${DOCKER[@]}"; do
+    update_docker "$i" || rc=1
+done
+log_message "\nSign in again on each instance: until then the API, webhooks and bots wait." "$YELLOW"
+exit "$rc"

@@ -1,0 +1,151 @@
+#!/bin/bash
+# openalgo-ctl: run the OpenAlgo server instances on this host, native and
+# Docker alike (docs/server-build.md, W9).
+#
+#   openalgo-ctl list                  every instance, its domain, ports and state
+#   openalgo-ctl status  [instance]    running or not, locked or signed in
+#   openalgo-ctl logs    [instance]    the instance's log (follows on a terminal)
+#   openalgo-ctl restart [instance]    restart (you sign in again afterwards)
+#   openalgo-ctl backup  [instance]    stop, copy the data folder, start
+#   openalgo-ctl setup   [instance]    create the OpenAlgo login (stops the instance meanwhile)
+#   openalgo-ctl reset   [instance]    start fresh after a forgotten password (stops it meanwhile)
+#
+# The instance may be left out when there is only one. Run it as root
+# (sudo): it reads the data folders and talks to systemd and Docker.
+
+set -euo pipefail
+
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+    for f in "${here}/lib/common.sh" "${here}/../share/openalgo-server/lib/common.sh"; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    echo "openalgo-ctl is missing its shared file (lib/common.sh). Reinstall the openalgo-server package." >&2
+    exit 1
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+usage() {
+    sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'
+}
+
+all_instances() {
+    native_instances
+    docker_instances
+}
+
+# The instance named, or the only one.
+pick_instance() {
+    local name="${1:-}" all
+    all=$(all_instances)
+    if [ -z "$name" ]; then
+        [ -n "$all" ] || die "There is no OpenAlgo instance on this server yet (install.sh sets one up)."
+        [ "$(echo "$all" | wc -l)" -eq 1 ] || die "Name the instance: $(echo "$all" | tr '\n' ' ')"
+        name="$all"
+    fi
+    instance_kind "$name" >/dev/null || die "There is no instance called ${name}. See: openalgo-ctl list"
+    echo "$name"
+}
+
+state_of() {
+    if instance_running "$1"; then echo running; else echo stopped; fi
+}
+
+cmd_list() {
+    local i
+    printf '%-24s %-7s %-32s %-11s %s\n' INSTANCE KIND DOMAIN PORTS STATE
+    for i in $(all_instances); do
+        printf '%-24s %-7s %-32s %-11s %s\n' "$i" "$(instance_kind "$i")" "$(instance_domain "$i")" \
+            "$(instance_http_port "$i")/$(instance_ws_port "$i")" "$(state_of "$i")"
+    done
+}
+
+cmd_status() {
+    local i="$1"
+    echo "Instance:     ${i} ($(instance_kind "$i"), $(instance_domain "$i"))"
+    if [ "$(instance_kind "$i")" = native ]; then
+        echo "Service:      openalgo@${i} $(systemctl is-active "openalgo@${i}" || true)"
+        as_service status --data "${OPENALGO_DATA_ROOT}/${i}" --http "127.0.0.1:$(instance_http_port "$i")"
+    elif instance_running "$i"; then
+        echo "Container:    $(docker inspect -f '{{.State.Status}}, {{.State.Health.Status}}' "$(compose "$i" ps -q openalgo-server)")"
+        compose "$i" exec -T openalgo-server openalgo-server status --data /data --http 127.0.0.1:5000
+    else
+        echo "Container:    stopped"
+    fi
+}
+
+cmd_logs() {
+    local i="$1" follow=()
+    [ -t 1 ] && follow=(-f)
+    if [ "$(instance_kind "$i")" = native ]; then
+        journalctl -u "openalgo@${i}" -n 200 --no-pager "${follow[@]}"
+    else
+        compose "$i" logs --tail 200 "${follow[@]}"
+    fi
+}
+
+confirm_stop() {
+    if instance_running "$1"; then
+        ask_yes_no "This stops ${1}; after it starts again you sign in again before the API, webhooks and bots work. Continue?" y \
+            || exit 0
+    fi
+}
+
+cmd_restart() {
+    local i="$1"
+    confirm_stop "$i"
+    stop_instance "$i"
+    start_instance "$i"
+    wait_for_app "$(instance_http_port "$i")" || die "${i} is not answering (see: openalgo-ctl logs ${i})."
+    log_message "${i} restarted. Sign in at https://$(instance_domain "$i")" "$GREEN"
+}
+
+cmd_backup() {
+    local i="$1" was_running=0 dest
+    confirm_stop "$i"
+    instance_running "$i" && was_running=1
+    [ "$was_running" -eq 1 ] && stop_instance "$i"
+    dest=$(backup_instance "$i")
+    [ "$was_running" -eq 1 ] && start_instance "$i"
+    log_message "Backup of ${i}: ${dest}" "$GREEN"
+}
+
+# setup and reset open the data folder themselves, so the instance is
+# stopped meanwhile.
+cmd_account() {
+    local command="$1" i="$2" was_running=0
+    confirm_stop "$i"
+    instance_running "$i" && was_running=1
+    [ "$was_running" -eq 1 ] && stop_instance "$i"
+    run_server_command "$(instance_kind "$i")" "$i" "$command" || log_message "Nothing was changed." "$YELLOW"
+    [ "$was_running" -eq 1 ] && start_instance "$i"
+    return 0
+}
+
+main() {
+    local command="${1:-}" i
+    [ $# -gt 0 ] && shift
+    case "$command" in
+        "" | -h | --help | help) usage; return 0 ;;
+    esac
+    require_root
+    case "$command" in
+        list) cmd_list ;;
+        status)
+            if [ $# -eq 0 ] && [ "$(all_instances | wc -l)" -gt 1 ]; then
+                for i in $(all_instances); do cmd_status "$i"; echo; done
+            else
+                cmd_status "$(pick_instance "${1:-}")"
+            fi
+            ;;
+        logs) cmd_logs "$(pick_instance "${1:-}")" ;;
+        restart) cmd_restart "$(pick_instance "${1:-}")" ;;
+        backup) cmd_backup "$(pick_instance "${1:-}")" ;;
+        setup | reset) cmd_account "$command" "$(pick_instance "${1:-}")" ;;
+        *) echo "Unknown command \"${command}\"." >&2; usage >&2; exit 2 ;;
+    esac
+}
+
+main "$@"

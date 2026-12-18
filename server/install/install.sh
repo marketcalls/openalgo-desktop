@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# OpenAlgo server: install on Ubuntu 22.04 or 24.04, Debian 12 or 13, x64 or
+# ARM64 (docs/server-build.md, W9).
+#
+#   wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh
+#   chmod +x install.sh
+#   sudo ./install.sh
+#
+# Asks for the domain, whether to switch the server to IST and whether to
+# turn on fail2ban for SSH; then installs the openalgo-server package from
+# the GitHub release (checksum verified), sets up instance "main" behind
+# nginx with a Let's Encrypt certificate, closes every port but SSH, HTTP and
+# HTTPS, and asks for your OpenAlgo login. Running it again changes nothing
+# and says so.
+#
+# Options for unattended runs:
+#   --domain <name>    the domain (its DNS must point at this server)
+#   --email <address>  for Let's Encrypt notices (default admin@<domain>)
+#   --version <x.y.z>  a release other than the latest
+#   --yes              take every default without asking
+#   --deb <file>       install this package file instead of downloading one
+#   --no-tls           a self-signed certificate instead of Let's Encrypt (tests)
+
+set -euo pipefail
+
+# lib/common.sh beside this script, installed by the package, or downloaded.
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
+        /usr/local/share/openalgo-server/lib/common.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    f=$(mktemp)
+    curl -fsSL -m 60 --retry 3 -o "$f" \
+        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
+        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
+    echo "$f"
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+DOMAIN_ARG="" EMAIL="" VERSION="" DEB="" NO_TLS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --domain) DOMAIN_ARG="${2:?--domain needs a value}"; shift 2 ;;
+        --email) EMAIL="${2:?--email needs a value}"; shift 2 ;;
+        --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
+        --deb) DEB="$(readlink -f "${2:?--deb needs a file}")"; shift 2 ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --no-tls) NO_TLS=1; shift ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
+    esac
+done
+
+require_root
+init_log install
+detect_os native
+detect_arch
+INSTANCE=main
+read_domain "$DOMAIN_ARG"
+EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+
+setup_timezone
+setup_swap
+install_host_packages
+ensure_package "$DEB" "$VERSION"
+create_native_instance "$INSTANCE" "$DOMAIN"
+setup_nginx_common
+setup_site "$EMAIL" "$NO_TLS"
+setup_firewall
+setup_fail2ban
+start_and_wait "$INSTANCE"
+report_changes
+print_summary "$INSTANCE" "$DOMAIN"

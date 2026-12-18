@@ -1,0 +1,178 @@
+#!/usr/bin/env bash
+# OpenAlgo server in Docker on an Ubuntu or Debian server
+# (docs/server-build.md, W10).
+#
+#   wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install-docker.sh
+#   chmod +x install-docker.sh
+#   sudo ./install-docker.sh
+#
+# The native install.sh with Docker in place of the package: installs Docker
+# (get.docker.com) when it is missing, and nginx, certbot and the firewall on
+# the host; pulls ghcr.io/marketcalls/openalgo-server by digest (no build on
+# the server) and, with cosign installed, verifies its signature; writes
+# /opt/openalgo-server/<instance>/docker-compose.yaml from the reference
+# compose file with the next free ports (5000+n, 8765+n) and network
+# (172.30.n.0/24); the same nginx site and certificate as install.sh; asks
+# for your OpenAlgo login; starts the container and waits until it is
+# healthy. Several domains on one server are several runs.
+#
+# The instance's name is its domain with dashes for dots. Changes of your
+# own go in docker-compose.override.yaml beside the compose file.
+#
+# Options for unattended runs:
+#   --domain <name>, --email <address>, --version <x.y.z>, --yes, --no-tls   as install.sh
+#   --image <ref>     use this image, already on the host, instead of pulling (tests)
+
+set -euo pipefail
+
+# lib/common.sh beside this script, installed by the package, or downloaded.
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
+        /usr/local/share/openalgo-server/lib/common.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    f=$(mktemp)
+    curl -fsSL -m 60 --retry 3 -o "$f" \
+        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
+        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
+    echo "$f"
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+DOMAIN_ARG="" EMAIL="" VERSION="" IMAGE="" NO_TLS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --domain) DOMAIN_ARG="${2:?--domain needs a value}"; shift 2 ;;
+        --email) EMAIL="${2:?--email needs a value}"; shift 2 ;;
+        --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
+        --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --no-tls) NO_TLS=1; shift ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
+    esac
+done
+
+install_docker() {
+    if ! command -v docker >/dev/null 2>&1; then
+        log_message "\nInstalling Docker (get.docker.com)..." "$BLUE"
+        curl -fsSL https://get.docker.com -o /tmp/get-docker.sh || check_status "Could not download Docker's installer."
+        sh /tmp/get-docker.sh >> "$LOG_FILE" 2>&1 || check_status "Docker did not install. See ${LOG_FILE}."
+        rm -f /tmp/get-docker.sh
+        CHANGED=1
+    fi
+    systemctl enable --now docker >> "$LOG_FILE" 2>&1 || check_status "Docker did not start."
+    docker compose version >/dev/null 2>&1 || die "Docker Compose is missing (the docker-compose-plugin package)."
+}
+
+# openalgo-ctl and the files it and update.sh use, for a host without the
+# native package.
+install_tools() {
+    local share=/usr/local/share/openalgo-server f
+    [ -x /usr/bin/openalgo-ctl ] && return 0
+    install -d -m 0755 "$share" "${share}/lib" "${share}/nginx"
+    install -m 0644 "$(shared_file install/lib/common.sh)" "${share}/lib/common.sh"
+    for f in openalgo-http.conf openalgo-proxy.conf openalgo-default.conf \
+        openalgo-challenge.conf.template openalgo.conf.template; do
+        install -m 0644 "$(shared_file "nginx/${f}")" "${share}/nginx/${f}"
+    done
+    install -m 0644 "$(shared_file docker-compose.yaml)" "${share}/docker-compose.yaml"
+    install -m 0755 "$(shared_file install/openalgo-ctl)" /usr/local/bin/openalgo-ctl
+}
+
+# The reference compose file with this instance's name, image, ports and
+# network; every substitution is checked.
+write_compose() {
+    local offset="$1" image="$2" dest="$3" http ws
+    http=$((OPENALGO_FIRST_HTTP_PORT + offset))
+    ws=$((OPENALGO_FIRST_WS_PORT + offset))
+    sed -e "s|^name: openalgo-server\$|name: openalgo-${INSTANCE}|" \
+        -e "s|^    image: .*|    image: ${image}|" \
+        -e "s|^    container_name: openalgo-server\$|    container_name: openalgo-${INSTANCE}|" \
+        -e "s|\"127.0.0.1:\${HTTP_PORT:-5000}:5000\"|\"127.0.0.1:${http}:5000\"|" \
+        -e "s|\"127.0.0.1:\${WS_PORT:-8765}:8765\"|\"127.0.0.1:${ws}:8765\"|" \
+        -e "s|172\.30\.0\.|172.30.${offset}.|g" \
+        "$(shared_file docker-compose.yaml)" > "${dest}.new"
+    if ! grep -q "^name: openalgo-${INSTANCE}\$" "${dest}.new" \
+        || ! grep -q "^    image: ${image}\$" "${dest}.new" \
+        || ! grep -q "\"127.0.0.1:${http}:5000\"" "${dest}.new" \
+        || ! grep -q "\"127.0.0.1:${ws}:8765\"" "${dest}.new" \
+        || ! grep -q "trusted-proxy\", \"172\.30\.${offset}\.1\"" "${dest}.new" \
+        || grep -q 'HTTP_PORT:-\|WS_PORT:-' "${dest}.new"; then
+        rm -f "${dest}.new"
+        die "The reference compose file did not take this instance's settings."
+    fi
+    mv "${dest}.new" "$dest"
+    chmod 0640 "$dest"
+}
+
+subnet_free() {
+    local net
+    for net in $(docker network ls -q); do
+        docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" \
+            | grep -q "172\.30\.${1}\.0/24" && return 1
+    done
+    return 0
+}
+
+create_docker_instance() {
+    local dir="${OPENALGO_DOCKER_ROOT}/${INSTANCE}" offset image
+    if [ -f "${dir}/docker-compose.yaml" ]; then
+        [ "$(instance_domain "$INSTANCE")" = "$DOMAIN" ] \
+            || die "${dir} already serves $(instance_domain "$INSTANCE")."
+        log_message "Instance ${INSTANCE} for ${DOMAIN}: already set up." "$GREEN"
+        return 0
+    fi
+    check_domain_free "$DOMAIN" "$INSTANCE"
+    offset=$(next_free_offset)
+    subnet_free "$offset" || die "Docker network 172.30.${offset}.0/24 is already in use on this host."
+    if [ -n "$IMAGE" ]; then
+        image="$IMAGE"
+    else
+        image=$(pull_image "${VERSION:-$(latest_version)}")
+    fi
+    install -d -m 0750 "$OPENALGO_DOCKER_ROOT" "$dir"
+    write_compose "$offset" "$image" "${dir}/docker-compose.yaml"
+    printf '%s\n' "$DOMAIN" > "${dir}/domain"
+    compose "$INSTANCE" config -q || die "docker compose refused ${dir}/docker-compose.yaml."
+    configure_public_address docker "$INSTANCE" "$DOMAIN"
+    create_account docker "$INSTANCE"
+    CHANGED=1
+    log_message "Instance ${INSTANCE}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)) on 127.0.0.1, network 172.30.${offset}.0/24, ${image}." "$GREEN"
+}
+
+wait_healthy() {
+    local i state
+    for ((i = 0; i < 240; i += 3)); do
+        state=$(docker inspect -f '{{.State.Health.Status}}' "$(compose "$INSTANCE" ps -q openalgo-server)" 2>/dev/null || true)
+        [ "$state" = healthy ] && return 0
+        sleep 3
+    done
+    die "The container did not become healthy (see: sudo openalgo-ctl logs ${INSTANCE})."
+}
+
+require_root
+init_log install-docker
+detect_os docker
+detect_arch
+read_domain "$DOMAIN_ARG"
+EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+INSTANCE=$(instance_for_domain "$DOMAIN")
+
+setup_timezone
+setup_swap
+install_host_packages
+install_docker
+install_tools
+create_docker_instance
+setup_nginx_common
+setup_site "$EMAIL" "$NO_TLS"
+setup_firewall
+setup_fail2ban
+start_and_wait "$INSTANCE"
+wait_healthy
+report_changes
+print_summary "$INSTANCE" "$DOMAIN"

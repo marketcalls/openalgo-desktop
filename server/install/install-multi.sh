@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+# OpenAlgo server: several traders on one Ubuntu or Debian server, each with
+# their own instance, domain, certificate, data and login
+# (docs/server-build.md, W9).
+#
+#   sudo ./install-multi.sh
+#
+# Asks how many instances and a name and domain for each. Instance <name>
+# runs as service openalgo@<name> with its data in /var/lib/openalgo/<name>
+# and the next free ports from 5000 and 8765. Instances are reached by their
+# own domain only, never by port, so their sign-in cookies never meet.
+#
+# Options for unattended runs:
+#   --site <name>=<domain>   an instance (repeat for each)
+#   --email <address>        for Let's Encrypt notices (default admin@<domain>)
+#   --version <x.y.z>, --yes, --deb <file>, --no-tls   as install.sh
+
+set -euo pipefail
+
+# lib/common.sh beside this script, installed by the package, or downloaded.
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
+        /usr/local/share/openalgo-server/lib/common.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    f=$(mktemp)
+    curl -fsSL -m 60 --retry 3 -o "$f" \
+        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
+        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
+    echo "$f"
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+SITES=() EMAIL_ARG="" VERSION="" DEB="" NO_TLS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --site) SITES+=("${2:?--site needs <name>=<domain>}"); shift 2 ;;
+        --email) EMAIL_ARG="${2:?--email needs a value}"; shift 2 ;;
+        --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
+        --deb) DEB="$(readlink -f "${2:?--deb needs a file}")"; shift 2 ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --no-tls) NO_TLS=1; shift ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
+    esac
+done
+
+require_root
+init_log install-multi
+detect_os native
+detect_arch
+
+# Asked when no --site was given.
+ask_sites() {
+    local count i name
+    read -r -p "How many OpenAlgo instances? " count || count=""
+    [[ "$count" =~ ^[1-9][0-9]?$ ]] || die "Give a number from 1 to 99."
+    for ((i = 1; i <= count; i++)); do
+        read -r -p "Instance ${i}: a short name (letters, digits, dashes, for example trader${i}): " name || name=""
+        valid_instance_name "$name" || die "\"${name}\" is not a usable name: lowercase letters, digits and dashes."
+        read_domain ""
+        SITES+=("${name}=${DOMAIN}")
+    done
+}
+
+if [ ${#SITES[@]} -eq 0 ]; then
+    [ -t 0 ] || die "Give each instance with --site <name>=<domain>."
+    ask_sites
+fi
+for site in "${SITES[@]}"; do
+    valid_instance_name "${site%%=*}" || die "\"${site%%=*}\" is not a usable instance name: lowercase letters, digits and dashes."
+    validate_domain "${site#*=}" || die "\"${site#*=}\" is not a domain name."
+done
+
+setup_timezone
+setup_swap
+install_host_packages
+ensure_package "$DEB" "$VERSION"
+setup_nginx_common
+for site in "${SITES[@]}"; do
+    INSTANCE="${site%%=*}"
+    DOMAIN="${site#*=}"
+    log_message "\n=== ${INSTANCE}: ${DOMAIN} ===" "$BLUE"
+    create_native_instance "$INSTANCE" "$DOMAIN"
+    setup_site "${EMAIL_ARG:-$(default_email "$DOMAIN")}" "$NO_TLS"
+done
+setup_firewall
+setup_fail2ban
+for site in "${SITES[@]}"; do
+    start_and_wait "${site%%=*}"
+done
+report_changes
+for site in "${SITES[@]}"; do
+    print_summary "${site%%=*}" "${site#*=}"
+done

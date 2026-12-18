@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+# OpenAlgo server: move an instance to a new domain (docs/server-build.md, W9).
+#
+#   sudo ./change-domain.sh <instance> --domain new.example.com
+#
+# Gets a certificate for the new domain first (nothing changes if that
+# fails), keeps a copy of the old nginx site, writes the site for the new
+# domain, sets the instance's server and feed addresses, and restarts it.
+# Afterwards change the redirect URL in your broker's developer console to
+# https://<new domain>/<broker>/callback, and the base URL in your SDK
+# scripts, TradingView alerts and other clients.
+#
+# Options: --domain <name>, --email <address>, --yes; --no-tls for tests.
+
+set -euo pipefail
+
+# lib/common.sh beside this script, installed by the package, or downloaded.
+common_sh() {
+    local here f
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
+        /usr/local/share/openalgo-server/lib/common.sh; do
+        [ -f "$f" ] && { echo "$f"; return 0; }
+    done
+    f=$(mktemp)
+    curl -fsSL -m 60 --retry 3 -o "$f" \
+        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
+        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
+    echo "$f"
+}
+# shellcheck source-path=SCRIPTDIR source=lib/common.sh
+. "$(common_sh)"
+
+INSTANCE="" DOMAIN_ARG="" EMAIL="" NO_TLS=0
+while [ $# -gt 0 ]; do
+    case "$1" in
+        --domain) DOMAIN_ARG="${2:?--domain needs a value}"; shift 2 ;;
+        --email) EMAIL="${2:?--email needs a value}"; shift 2 ;;
+        --yes) ASSUME_YES=1; shift ;;
+        --no-tls) NO_TLS=1; shift ;;
+        -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -*) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
+        *) INSTANCE="$1"; shift ;;
+    esac
+done
+
+require_root
+init_log change-domain
+[ -n "$INSTANCE" ] || die "Name the instance: sudo ./change-domain.sh <instance> --domain <new domain> (see: sudo openalgo-ctl list)."
+KIND=$(instance_kind "$INSTANCE") || die "There is no instance called ${INSTANCE} (see: sudo openalgo-ctl list)."
+OLD_DOMAIN=$(instance_domain "$INSTANCE")
+read_domain "$DOMAIN_ARG"
+[ "$DOMAIN" != "$OLD_DOMAIN" ] || die "${INSTANCE} already serves ${DOMAIN}."
+check_domain_free "$DOMAIN" "$INSTANCE"
+EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+ask_yes_no "Move ${INSTANCE} from ${OLD_DOMAIN} to ${DOMAIN}? It restarts, and you sign in again." y || exit 0
+
+site="${NGINX_AVAILABLE}/openalgo-${INSTANCE}"
+if [ -f "$site" ]; then
+    cp -p "$site" "${site}.${OLD_DOMAIN}.bak"
+    log_message "The old site is kept as ${site}.${OLD_DOMAIN}.bak" "$GREEN"
+fi
+setup_site "$EMAIL" "$NO_TLS"
+stop_instance "$INSTANCE"
+configure_public_address "$KIND" "$INSTANCE" "$DOMAIN"
+if [ "$KIND" = native ]; then
+    printf '%s\n' "$DOMAIN" > "${OPENALGO_CONF_DIR}/${INSTANCE}.domain"
+else
+    printf '%s\n' "$DOMAIN" > "${OPENALGO_DOCKER_ROOT}/${INSTANCE}/domain"
+fi
+start_and_wait "$INSTANCE"
+print_summary "$INSTANCE" "$DOMAIN"
+log_message "Change the redirect URL in your broker's developer console to https://${DOMAIN}/<broker>/callback, and the address in your SDK scripts and alerts." "$YELLOW"
