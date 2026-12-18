@@ -126,6 +126,25 @@ fn status_reads_the_server_address() {
 }
 
 #[test]
+fn the_healthcheck_needs_no_data_folder() {
+    assert_eq!(
+        parsed("status --health").unwrap(),
+        Command::Health {
+            http: "127.0.0.1:5000".parse().unwrap()
+        }
+    );
+    assert_eq!(
+        parsed("status --http 127.0.0.1:5001 --health").unwrap(),
+        Command::Health {
+            http: "127.0.0.1:5001".parse().unwrap()
+        }
+    );
+    // It opens no folder, so it takes none.
+    assert!(parsed("status --health --data d").is_err());
+    assert!(parsed("status --health now").is_err());
+}
+
+#[test]
 fn mcp_passes_its_own_arguments_through() {
     assert_eq!(
         parsed("mcp --port 5500").unwrap(),

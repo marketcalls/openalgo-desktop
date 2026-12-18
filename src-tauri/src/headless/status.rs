@@ -40,11 +40,26 @@ pub(super) fn run(data: &Path, http: SocketAddr) -> ExitCode {
     }
 }
 
+/// `status --health`, the image's `HEALTHCHECK` (no `curl` in the image):
+/// 0 when the server at `http` answers at all, the locked 503 included (a
+/// locked server is healthy: it waits for the trader), 1 otherwise.
+pub(super) fn health(http: SocketAddr) -> ExitCode {
+    match ping_status(http) {
+        Ok(code) => say(&format!("healthy: {}", answered(http, code))),
+        Err(_) => {
+            refuse(&format!(
+                "unhealthy: the server is not answering on {}",
+                http
+            ));
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// What the server at `http` says, in the operator's words.
 fn answer(http: SocketAddr) -> String {
     match ping_status(http) {
-        Ok(503) => format!("answering on {}, locked until you sign in", http),
-        Ok(_) => format!("answering on {}, signed in", http),
+        Ok(code) => answered(http, code),
         Err(e) => {
             tracing::debug!("Status probe of {} failed: {}", http, e);
             format!(
@@ -52,6 +67,15 @@ fn answer(http: SocketAddr) -> String {
                 http
             )
         }
+    }
+}
+
+/// A server that answered `/api/v1/ping` with `code`.
+fn answered(http: SocketAddr, code: u16) -> String {
+    if code == 503 {
+        format!("answering on {}, locked until you sign in", http)
+    } else {
+        format!("answering on {}, signed in", http)
     }
 }
 

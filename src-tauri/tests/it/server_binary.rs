@@ -205,6 +205,8 @@ fn serves_locked_refuses_a_second_copy_and_stops_on_request() {
     assert_eq!(v["status"], "error", "{}", body);
     let (status, _) = post(http, "/api/v1/funds", r#"{"apikey":"not-a-real-key"}"#);
     assert_eq!(status, 503);
+    // The image's healthcheck counts a locked server as healthy.
+    assert!(healthy(http), "status --health failed on a locked server");
 
     // A second copy on the same folder is refused, and says why.
     let mut second = Guard::serve(&data);
@@ -238,6 +240,19 @@ fn stop_and_check(g: &mut Guard, data: &Path) {
     // The folder is free again for the next start.
     let lock = openalgo_desktop_lib::db::upgrade::DataFolderLock::acquire(data);
     assert!(lock.is_ok());
+}
+
+/// Whether `openalgo-server status --health --http <http>` exits 0.
+fn healthy(http: SocketAddr) -> bool {
+    Command::new(env!("CARGO_BIN_EXE_openalgo-server"))
+        .args(["status", "--health", "--http", &http.to_string()])
+        .env_clear()
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .status()
+        .expect("openalgo-server status --health did not run")
+        .success()
 }
 
 /// Windows: a console control event cannot be sent to one child alone

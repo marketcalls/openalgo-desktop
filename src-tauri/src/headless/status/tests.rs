@@ -28,3 +28,12 @@ fn nobody_answering_is_said_plainly() {
         .unwrap();
     assert!(answer(free).starts_with("not answering on 127.0.0.1:"));
 }
+
+#[test]
+fn the_healthcheck_fails_when_nobody_answers() {
+    let free = std::net::TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap();
+    assert_eq!(health(free), ExitCode::FAILURE);
+}
