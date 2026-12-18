@@ -146,7 +146,7 @@ impl ServerConfig {
 /// A full URL with one of `schemes` and a host (`https://x.ngrok.app`,
 /// `wss://x.ngrok.app/ws`); not `http-not-a-url` or `ws:/x`. Anything that
 /// another parser could read differently is refused too (a broker reads the
-/// redirect address, a browser the feed address, `middleware::host_allowed`
+/// redirect address, a browser the feed address, `host::host_allowed`
 /// the host server address): a backslash (WHATWG parsing turns it into `/`
 /// for special schemes, other parsers keep it), white space or a control
 /// character, a user name or password, a query (it could carry a second

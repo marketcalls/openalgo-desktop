@@ -10,6 +10,8 @@ pub mod api_v1;
 mod csp;
 pub mod envelope;
 pub mod form;
+pub mod host;
+pub(crate) mod https;
 pub mod middleware;
 pub mod origin;
 pub mod ratelimit;
@@ -146,7 +148,7 @@ pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
             middleware::session_layer,
         ))
         .layer(DefaultBodyLimit::max(crate::config::BODY_LIMIT_BYTES))
-        .layer(mw::from_fn_with_state(ctx.clone(), middleware::host_check))
+        .layer(mw::from_fn_with_state(ctx.clone(), host::host_check))
         // Traffic, latency and blocked-address checks (services::monitor).
         .layer(mw::from_fn_with_state(
             ctx.clone(),

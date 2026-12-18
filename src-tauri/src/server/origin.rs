@@ -1,5 +1,5 @@
 //! Which browser origins the app trusts (NEW-SEC-01), apart from which
-//! `Host` names it answers to ([`super::middleware::host_allowed`], the
+//! `Host` names it answers to ([`super::host::host_allowed`], the
 //! DNS-rebinding guard).
 //!
 //! An origin is a scheme, a host and a port, and is compared whole. It is
