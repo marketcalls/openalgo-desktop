@@ -1,0 +1,230 @@
+# Running OpenAlgo on your own server
+
+From version 1.0.14, OpenAlgo Desktop also runs on your own Linux server
+(Ubuntu 22.04 or 24.04, Debian 12 or 13, natively or in Docker), opened in a
+browser on your own domain over HTTPS. It is the same app with the same
+screens, API and feed; this page covers what is different once it runs on a
+server. Installing it, updates, backups and the command-line tools are in the
+install guide, [server/README.md](../../server/README.md).
+
+- [DNS and Cloudflare](#dns-and-cloudflare)
+- [The first sign-in and two-factor sign-in](#the-first-sign-in-and-two-factor-sign-in)
+- [Signing in after every restart](#signing-in-after-every-restart)
+- [The broker redirect URL](#the-broker-redirect-url)
+- [The SDK, Amibroker and Excel: the base URL and the WebSocket URL](#the-sdk-amibroker-and-excel-the-base-url-and-the-websocket-url)
+- [TradingView, GoCharting, Chartink and Flow webhooks](#tradingview-gocharting-chartink-and-flow-webhooks)
+- [AI clients (MCP)](#ai-clients-mcp)
+- [What is different on a server](#what-is-different-on-a-server)
+
+Throughout, `algo.example.com` stands for your own domain.
+
+## DNS and Cloudflare
+
+Before you install, create a DNS record for your domain at your DNS provider:
+an `A` record from `algo.example.com` to the server's public IPv4 address,
+and an `AAAA` record to its IPv6 address if it has one. Check it from your
+own computer before you run the installer:
+
+```bash
+nslookup algo.example.com
+```
+
+It must answer with the server's address. Let's Encrypt checks it when the
+installer asks for the certificate, and the installer stops (changing
+nothing else) if the domain does not point at the server yet.
+
+**If your domain is on Cloudflare**, each record has a proxy switch:
+
+| Cloudflare setting | What happens |
+| --- | --- |
+| **DNS only** (grey cloud) | Visitors reach your server directly. This is the setting to use, at least for the install. |
+| **Proxied** (orange cloud) | Visitors reach Cloudflare, which forwards to your server. Cloudflare passes WebSockets, so the feed works. |
+
+Use **DNS only** in 1.0.14. Behind the orange cloud every request reaches
+your server from one of Cloudflare's addresses, and this version's nginx
+site does not read the visitor's own address from Cloudflare's headers. Then
+the request limits, sign-in attempts and bans count Cloudflare's addresses
+instead of your visitors': one bad client behind the same Cloudflare address
+can use up the attempts you need.
+
+If you turn the proxy on anyway:
+
+- Set **SSL/TLS** to **Full (strict)**. **Flexible** sends Cloudflare's
+  requests to your server over plain HTTP, which nginx sends back to HTTPS,
+  and the browser shows "too many redirects".
+- Leave **Always Use HTTPS** off, or the certificate's renewal checks are
+  sent to HTTPS too and fail. nginx already sends every page to HTTPS.
+- Cloudflare waits at most 100 seconds for an answer and refuses uploads
+  over 100 MB on its free plan, which can cut a slow broker sign-in or a
+  large Historify upload short.
+
+Cloudflare's **error 521** means Cloudflare reached your server's address and
+nothing answered on HTTPS: see
+[Troubleshooting](troubleshooting.md#cloudflare-shows-error-521).
+
+## The first sign-in and two-factor sign-in
+
+Your OpenAlgo login is created on the server, over SSH, while installing
+(or later with `sudo openalgo-ctl setup`). Nobody can create it from a
+browser: until it exists, the page at `https://algo.example.com` says to
+create it on the server. <!-- verify: lane114/keystore-cli -->
+
+At your first sign-in in the browser, OpenAlgo asks you to set up two-factor
+sign-in (TOTP) before anything else opens: scan the QR code with an
+authenticator app (Google Authenticator, Microsoft Authenticator, Authy or
+similar) and enter the six-digit code it shows. From then on every sign-in
+asks for the password and a fresh code. On the server this is required, not
+optional, because a password alone is one leak away from your broker
+account. <!-- verify: lane114/keystore-cli -->
+
+Then add your broker keys on **Broker Configuration** and log in to your
+broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.md)).
+
+**Forgot your password?** There is no **Forgot password** in the browser on
+a server. Run `sudo openalgo-ctl reset` over SSH: your account, settings and
+history stay; you enter your broker keys again, set up two-factor sign-in
+again and copy the new API key into your tools.
+<!-- verify: lane114/keystore-cli -->
+
+## Signing in after every restart
+
+As in the desktop app, your broker keys, API key and two-factor secret are
+encrypted with a key that only your password opens. The server never keeps
+that key on disk, so **every time OpenAlgo starts, it is locked until you
+sign in**. It starts again after:
+
+- a reboot of the server (including one your provider makes for
+  maintenance);
+- an update with `update.sh`;
+- a crash (the service starts again by itself, locked);
+- `openalgo-ctl restart`, `backup`, `setup` or `reset`, and a domain change.
+
+Until you sign in:
+
+- the API answers "Sign in to OpenAlgo to use the API" (as when the desktop
+  app has just started), so your scripts, Amibroker and Excel get no data
+  and place no orders;
+- TradingView, GoCharting, Chartink, strategy and Flow webhooks are refused,
+  and an alert refused then is not placed later;
+- the market data feed, AI clients (MCP), Telegram and WhatsApp bots and
+  your broker session wait.
+
+When you sign in, everything comes back: your broker session resumes if it
+is from today (before 03:00 IST), and the bots you had switched on start.
+Strategies and OpenScript runs that were running when the server stopped
+are paused, as when the desktop app quits. Check them after a restart.
+
+OpenAlgo tells you on your alert channels (Telegram, Slack, Discord) when it
+has started and is waiting for you to sign in, so a reboot at night is found
+before the market opens. <!-- verify: lane114/proxy -->
+
+`sudo openalgo-ctl status` shows whether an instance is locked or signed
+in. Updates refuse to run during market hours (09:00 to 23:30 IST) unless
+you force them, so that they do not lock you out mid-session.
+
+## The broker redirect URL
+
+In your broker's developer console, set the app's redirect URL to
+
+```text
+https://algo.example.com/<broker>/callback
+```
+
+for example `https://algo.example.com/zerodha/callback` or
+`https://algo.example.com/fyers/callback`. **Broker Configuration** in
+OpenAlgo shows the exact address for each broker; copy it from there.
+<!-- verify: lane114/proxy --> It must match exactly, `https` and all
+(Upstox refuses any difference). If you used OpenAlgo web on the same domain,
+it is the same address you already registered.
+
+If you [change the domain](../../server/README.md#changing-the-domain),
+change the redirect URL at your broker too.
+
+## The SDK, Amibroker and Excel: the base URL and the WebSocket URL
+
+| What | Address |
+| --- | --- |
+| The app and the REST API (`/api/v1`) | `https://algo.example.com` |
+| The market data WebSocket | `wss://algo.example.com/ws` |
+
+These are the addresses OpenAlgo web's server install uses, so tools set up
+for a web server on this domain only need the new API key from the **API
+Key** page.
+
+Python SDK:
+
+```python
+from openalgo import api
+
+client = api(
+    api_key="your-api-key",
+    host="https://algo.example.com",
+    ws_url="wss://algo.example.com/ws",
+)
+print(client.funds())
+```
+
+Amibroker, Excel and other tools that ask for a host or base URL take
+`https://algo.example.com`. Ports 5000 and 8765 are not reachable from the
+internet on a server: nginx is the only way in, on the standard HTTPS port.
+
+## TradingView, GoCharting, Chartink and Flow webhooks
+
+Alerts from TradingView, GoCharting and Chartink reach the server directly
+over HTTPS, all day, with your computer off. There is no tunnel to set up.
+
+Copy each address from its page in OpenAlgo, so it is exact:
+<!-- verify: lane114/proxy -->
+
+| Service | Where to copy it | It looks like |
+| --- | --- | --- |
+| TradingView, strategy alerts | **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placesmartorder` |
+| TradingView, line alerts | **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placeorder` |
+| GoCharting | **Platforms**, **GoCharting** | `https://algo.example.com/api/v1/placeorder` |
+| Chartink | **Platforms**, **Chartink**, the Chartink strategy | `https://algo.example.com/chartink/webhook/<secret>` |
+| A strategy | **Strategies**, the strategy's page | `https://algo.example.com/strategy/webhook/<secret>` |
+| A Flow workflow | The workflow's webhook trigger | `https://algo.example.com/flow/webhook/<token>` |
+
+Remember that the server must be signed in for an alert to be placed (see
+above).
+
+## AI clients (MCP)
+
+On a server every AI client is remote, even one running on the server
+itself, so the desktop's "this computer" exception never applies.
+<!-- verify: lane114/proxy -->
+
+- Turn on **Remote MCP** in **Admin**, **Remote MCP** (it is off by
+  default), and create a token on the **API Key** page.
+- The client connects to `https://algo.example.com/mcp`.
+- It can only read (quotes, holdings, positions, funds) until you also turn
+  on **Allow order placement through Remote MCP** on the same page.
+
+Leave Remote MCP off if you do not use an AI client. More in
+[Connecting Claude Desktop and Claude Code (MCP)](mcp.md#ai-clients-on-another-computer).
+
+## What is different on a server
+
+- **No ngrok tunnel and no "Allow access from other devices" switch.** They
+  are not in the server build: nginx on your domain is the way in.
+- **Server Settings is read-only.** The ports and the bind address come from
+  the installer, and the domain changes only with `change-domain.sh`.
+  <!-- verify: lane114/proxy -->
+- **Setup and password reset only from the command line**
+  (`openalgo-ctl setup` and `reset`), and two-factor sign-in is required.
+  <!-- verify: lane114/keystore-cli -->
+- **No update notice in the app.** Update with `update.sh` outside market
+  hours ([Updating](../../server/README.md#updating)).
+- **OpenScript live runs** use the same engine as the chart and the
+  backtest, run inside the server with no browser. Each run has limits: if
+  it needs more memory than one strategy may use (256 MB), if loading it
+  and replaying its history takes more than 120 seconds, or if one bar takes
+  more than 5 seconds, OpenAlgo stops that run and says why, and the others
+  carry on ([Troubleshooting](troubleshooting.md#a-strategy-was-stopped-for-memory-or-a-slow-bar)).
+  <!-- verify: lane114/embedded -->
+- **Market times are IST** whatever time zone the server's clock uses.
+  <!-- verify: lane114/proxy -->
+- **One trader per instance**, one broker logged in at a time, sandbox mode,
+  Semi-Auto and the Action Center work exactly as on the desktop. Several
+  traders share a server with one instance each, each on their own domain
+  ([Several traders on one server](../../server/README.md#several-traders-on-one-server)).

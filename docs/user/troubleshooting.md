@@ -9,6 +9,9 @@
 - [Another device, a firewall, or a tunnel](#another-device-a-firewall-or-a-tunnel)
 - [Your API client says the API key is invalid](#your-api-client-says-the-api-key-is-invalid)
 - [OpenAlgo could not open your data](#openalgo-could-not-open-your-data)
+- [On your own server](#on-your-own-server): locked after a restart, a port
+  in use, a strategy stopped for memory or a slow bar, the certificate,
+  Cloudflare 521, an image the installer refused
 
 ## Windows: "MSVCP140.dll was not found"
 
@@ -376,3 +379,139 @@ changed.
   data folder is not an ordinary folder (a link, or a file): remove it and
   start OpenAlgo again.
 
+## On your own server
+
+For OpenAlgo installed on your own Linux server (1.0.14 and later). The
+install guide is [server/README.md](../../server/README.md); using it is in
+[Running OpenAlgo on your own server](own-server.md). Run the commands below
+over SSH. Where a command names an instance (`main` here), use yours:
+`sudo openalgo-ctl list` shows them.
+
+### The server is locked after a restart
+
+Your scripts get "Sign in to OpenAlgo to use the API", alerts are refused
+and the bots are quiet, although the server runs. This is by design: after
+every start (a reboot, an update, a crash, `openalgo-ctl restart`) your keys
+stay locked until you sign in.
+
+- Open `https://<your domain>` and sign in, with your two-factor code. Your
+  broker session comes back if it is from today; otherwise log in to your
+  broker from **Select Broker**.
+- `sudo openalgo-ctl status main` says "locked until you sign in" while it
+  waits.
+- To find out why it restarted: `sudo openalgo-ctl logs main`, and
+  `last reboot` for reboots. Many providers reboot servers for maintenance;
+  their notices say when.
+- Update outside market hours. `update.sh` refuses to run between 09:00 and
+  23:30 IST unless you give it `--force`.
+
+### A port is already in use on the server
+
+**The installer stops with "Port 80 (or 443) is already in use by ...".**
+Another web server (Apache, Caddy, an older nginx setup) or a hosting panel
+holds the port nginx needs. Stop and disable that program (for Apache:
+`sudo systemctl disable --now apache2`), or use a server without it, and run
+the installer again. Nothing was changed.
+
+**An instance does not start**, and `sudo openalgo-ctl logs main` says "The
+OpenAlgo server did not start: ... Choose another port with --http or --ws,
+or stop the program that uses it." (or "The market data feed did not
+start"). The installer gave the instance free ports, and a program started
+since has taken one of them. Find it with `sudo ss -ltnp 'sport = :5000'`
+(use the port the log names; `sudo openalgo-ctl list` shows each instance's
+ports), stop it, then `sudo openalgo-ctl restart main`.
+
+**OpenAlgo web on the same server** is fine: the installer gives OpenAlgo
+the next free ports (5001 and 8766, for example) when web holds 5000 and
+8765. Install OpenAlgo web before this, or keep web off the ports
+`openalgo-ctl list` shows.
+
+### A strategy was stopped for memory or a slow bar
+
+On a server, OpenScript live runs run inside OpenAlgo with limits per run, so
+one script cannot slow or stop the others. <!-- verify: lane114/embedded -->
+The run's status and its log (in `openscript_logs` in the data folder, for
+example `/var/lib/openalgo/main/openscript_logs`) say which limit stopped
+it:
+
+- **"... was stopped because it needed more memory than one strategy may use
+  on this server"** (256 MB). Shorten its history (fewer days to replay at
+  start) or simplify the script, then start it again.
+- **"... was stopped because loading it and replaying its history took longer
+  than 120 seconds"**. Nothing was sent for it. Shorten its history or
+  simplify the script.
+- **"... was stopped because one bar took longer than 5 seconds to run"**.
+  Simplify the script: a loop over all history on every bar is the usual
+  cause.
+- **"... was stopped because the strategy engine on this server failed while
+  running it"**. Start it again; if it stops again, send the server's log
+  (`sudo openalgo-ctl logs main`) with your report.
+
+In each case nothing further was sent for that run, and other runs carry on.
+Orders it had already placed stay with your broker: check its position. A
+script runs more slowly on the server than on the chart in a browser, so a
+backtest that is quick on the chart does not prove a live run stays within
+the limits; start new scripts in sandbox mode first.
+
+### The certificate did not renew
+
+The browser says the connection is not private, or the certificate has
+expired. certbot renews Let's Encrypt certificates by itself about a month
+before they expire, and reloads nginx.
+
+- Check the timer: `systemctl list-timers certbot.timer`.
+- Try a renewal without changing anything: `sudo certbot renew --dry-run`.
+  Its message names the cause. Usually the domain no longer points at this
+  server, port 80 is closed in your cloud provider's firewall, or Cloudflare
+  redirects the check to HTTPS (turn off **Always Use HTTPS**; see
+  [DNS and Cloudflare](own-server.md#dns-and-cloudflare)).
+- Fix the cause, then `sudo certbot renew` and check the site again.
+- Let's Encrypt sends expiry warnings to the address the installer gave it
+  (`--email`, or `admin@` your domain): make sure that address reaches you.
+
+### Cloudflare shows error 521
+
+Error 521 ("Web server is down") means Cloudflare reached your server's
+address and nothing answered on HTTPS.
+
+- Is nginx running? `sudo systemctl status nginx`; start it with
+  `sudo systemctl start nginx`, and if it will not start, `sudo nginx -t`
+  says why.
+- Are ports 80 and 443 open in your cloud provider's firewall or security
+  group? The server's own firewall already allows them (`sudo ufw status`).
+- Does the DNS record point at this server's current address? A server that
+  was rebuilt or resized may have a new one.
+- **Error 502** (from nginx, or Cloudflare's 502 page) is different: nginx
+  answers but OpenAlgo does not. `sudo openalgo-ctl status` and
+  `sudo openalgo-ctl logs` say why.
+- **"Too many redirects"**: Cloudflare's SSL/TLS mode is **Flexible**. Set it
+  to **Full (strict)**.
+
+Behind Cloudflare's proxy every visitor arrives from a Cloudflare address in
+1.0.14; the user guide recommends **DNS only** for that reason.
+
+### The installer or update.sh refused the image
+
+The Docker install and `update.sh` use an image only after a pinned copy of
+`cosign` has checked that OpenAlgo's own release workflow signed it. When a
+check fails, nothing on the server was changed. The message says which:
+
+- **"Could not download cosign"**: the server cannot reach github.com.
+  Check its internet access and run it again.
+- **"The cosign download did not match its published checksum"**: the
+  download was damaged or altered on the way. Run it again later; if it
+  keeps happening, report it.
+- **"The signature check cannot run (cosign is missing or changed)"**: the
+  copy at `/usr/local/lib/openalgo-server/cosign` was removed or altered.
+  Run `install-docker.sh` again, which puts it back.
+- **"The image ... is not signed by the OpenAlgo release workflow, or its
+  signature could not be checked"**: the log the message names has cosign's
+  own reason. If the server cannot reach Sigstore's services
+  (`rekor.sigstore.dev`, `tuf-repo-cdn.sigstore.dev`), allow them. If the
+  image really is not signed by OpenAlgo, do not use it.
+- **"... was not pulled from ghcr.io/marketcalls/openalgo-server, so its
+  signature cannot be checked"**: `--image` named an image built or tagged
+  on this server.
+
+`--skip-verify` skips the check, with a warning that the install log
+records. Use it only for an image you built yourself from this repository.
