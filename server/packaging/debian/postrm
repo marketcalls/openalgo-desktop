@@ -1,0 +1,16 @@
+#!/bin/sh
+# openalgo-server: the traders' data is never deleted by the package
+# (docs/server-build.md, W8).
+set -e
+
+case "$1" in
+    purge)
+        echo "openalgo-server: /var/lib/openalgo (the data), /etc/openalgo and the user openalgo are kept. Delete them yourself once the data is no longer needed."
+        ;;
+esac
+
+if [ -d /run/systemd/system ]; then
+    systemctl --system daemon-reload >/dev/null || true
+fi
+
+exit 0

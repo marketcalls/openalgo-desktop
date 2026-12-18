@@ -1,0 +1,29 @@
+#!/bin/sh
+# openalgo-server: the service user and the data root (docs/server-build.md,
+# W8). No instance is created or started here: the installers do that, and
+# the trader chooses when (every start means signing in again).
+set -e
+
+case "$1" in
+    configure)
+        if ! getent group openalgo >/dev/null; then
+            addgroup --system --quiet openalgo
+        fi
+        if ! getent passwd openalgo >/dev/null; then
+            adduser --system --quiet --ingroup openalgo --home /var/lib/openalgo \
+                --no-create-home --shell /usr/sbin/nologin openalgo
+        fi
+        install -d -m 0700 -o openalgo -g openalgo /var/lib/openalgo
+        install -d -m 0755 /etc/openalgo
+        if [ -d /run/systemd/system ]; then
+            systemctl --system daemon-reload >/dev/null || true
+        fi
+        # An upgrade does not restart running instances: a restart locks
+        # them until the trader signs in, so update.sh or the trader does it.
+        if [ -n "$2" ]; then
+            echo "openalgo-server: running instances keep version $2 until they restart (sudo openalgo-ctl restart <instance>, then sign in again)."
+        fi
+        ;;
+esac
+
+exit 0
