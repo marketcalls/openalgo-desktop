@@ -6,7 +6,7 @@
 set -euo pipefail
 
 for port in 80 443; do
-    ss -H -ltnp "( sport = :${port} )" | grep -o 'pid=[0-9]*' | cut -d= -f2 | sort -u | while read -r pid; do
+    { ss -H -ltnp "( sport = :${port} )" | grep -o 'pid=[0-9]*' || true; } | cut -d= -f2 | sort -u | while read -r pid; do
         name=$(ps -o comm= -p "$pid" || true)
         [ "$name" != nginx ] || continue
         unit=$(ps -o unit= -p "$pid" | tr -d ' ' || true)
