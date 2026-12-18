@@ -1,10 +1,12 @@
-# OpenAlgo Desktop on an Ubuntu server: scope of the server build
+# OpenAlgo Desktop on your own Linux server: scope of the server build
 
 A plan, not a feature that ships today. It describes how this repository
 can produce, besides the desktop installers, a headless build that a trader
-installs on their own Ubuntu server, natively or in Docker, and opens in a
-browser on their own domain (`https://algo.example.com`). Written 17 December
-2026 against 1.0.13. Nothing here changes the desktop app or its release.
+installs on their own Linux server (Ubuntu or Debian), natively or in Docker,
+and opens in a browser on their own domain (`https://algo.example.com`).
+Written 17 December 2026 against 1.0.13 and revised 18 December 2026 with the
+maintainer's decisions of that day. Nothing here changes the desktop app or
+its release.
 
 **Decided (maintainer, 17 December 2026):** the server build is 1.0.14, and
 the Agent work planned for 1.0.14 moves to 1.0.15 (`docs/roadmap.md`). The
@@ -17,8 +19,38 @@ else, it now follows the diagram:
 
 - **OpenScript live runs open the runner page in headless Chromium** (W4),
   not a Node.js process, so live runs execute the same page as today and
-  backtest and live cannot drift.
+  backtest and live cannot drift. *Replaced on 18 December by an embedded
+  JavaScript engine (below).*
 - **Three phases**, not five ([Phasing](#phasing)).
+
+**Decided (maintainer, 18 December 2026):**
+
+1. **Linux and Docker, like OpenAlgo web's server install.** The server
+   build is a native `.deb` for Linux x64 and ARM64, installed through the
+   web-style installers (`install.sh`, `install-multi.sh`, `update.sh`,
+   `change-domain.sh`, `openalgo-ctl`) on Ubuntu 22.04 and 24.04 and Debian
+   12 and 13, and a multi-architecture Docker image (amd64, arm64). Docker
+   also lets a Windows or macOS host run it. On the trader's own computer
+   (Windows, macOS or a Linux desktop) the answer stays the desktop app, as
+   today, so no Windows or macOS server package is planned.
+2. **OpenScript live runs on an embedded JavaScript engine, not headless
+   Chromium** (W4). The server runs the same TypeScript engine the desktop
+   and the chart use (`openalgo-script` 0.9.0, pinned in `package.json`)
+   inside its own process through QuickJS (the `rquickjs` crate), one
+   runtime per run. No browser anywhere in the server build.
+3. **Locked after restart stays** (open question 1): nothing runs until the
+   trader signs in, and the restart-waiting alert stays.
+4. **Names** (open question 5): `openalgo-server` for the binary, the
+   package and the image; the image is published to the GitHub Container
+   Registry as `ghcr.io/marketcalls/openalgo-server` with GitHub's own
+   workflow token (W11).
+5. **Product identity** (open question 2): the server reports `server`
+   (W7, which records what OpenAlgo Mobile does with it).
+6. **Docker security practices, and a web app secure enough for the
+   internet.** Binding "Done when" items in W5, W6, W7 and W10 to W12,
+   gathered with the check that proves each in one checklist
+   ([Security on the open internet](#the-checklist)); phase 3 ends with a
+   security review.
 
 [Gaps against OpenAlgo web](#gaps-against-openalgo-web) lists what the web's
 server install does that this plan had not covered, and the review notes
@@ -50,8 +82,8 @@ so and why.
 
 ## Summary
 
-Some traders do not want a desktop app: they want OpenAlgo running on an
-Ubuntu server all day and open it in a browser from anywhere, as they do with
+Some traders do not want a desktop app: they want OpenAlgo running on a
+Linux server all day and open it in a browser from anywhere, as they do with
 OpenAlgo web. The desktop is already a browser pointed at its own server, so
 the server version is the same Rust crate built without Tauri, as a headless
 binary `openalgo-server`, behind nginx with a Let's Encrypt certificate, one
@@ -63,12 +95,14 @@ download:
 | From the same tag | For |
 | --- | --- |
 | `.exe`, `.dmg`, `.AppImage`, desktop `.deb` (as today) | Traders on their own computer |
-| `openalgo-server_<version>_amd64.deb`, `_arm64.deb` (new) | Native install on an Ubuntu server, through `install.sh` |
-| Docker image `marketcalls/openalgo-server:<version>` for amd64 and arm64 (new) | Docker on any Linux server, through `install-docker.sh` |
+| `openalgo-server_<version>_amd64.deb`, `_arm64.deb` (new) | Native install on an Ubuntu or Debian server, through `install.sh` |
+| Docker image `ghcr.io/marketcalls/openalgo-server:<version>` for amd64 and arm64 (new) | Docker on any Linux server, through `install-docker.sh` |
 
-Ubuntu 22.04 LTS and 24.04 LTS are the supported native targets. Docker
-covers other distributions. Like the web image, the Docker image is built
-natively for amd64 and arm64.
+Ubuntu 22.04 LTS and 24.04 LTS and Debian 12 and 13 are the supported native
+targets. Docker covers other distributions, and Docker Desktop on Windows or
+macOS runs the same image, with HTTPS left to the trader there (the installers
+are for Linux hosts). Like the web image, the Docker image is built natively
+for amd64 and arm64.
 
 ## Why this is a build, not a rewrite
 
@@ -103,10 +137,16 @@ What the code already does, checked against 1.0.13:
   implemented by the hidden Tauri window today and by `RecordingHost` in
   tests. All order logic for a live run is Rust (`trading/runner/`), not in
   the page.
-- **Charts for Telegram need no browser.** The web image installs Chromium
-  for Telegram `/chart`; the desktop draws those PNGs natively (`font8x8`).
-  The server build still carries a headless Chromium, but for OpenScript
-  live runs only (W4).
+- **No browser on the server.** The web image installs Chromium for
+  Telegram `/chart`; the desktop draws those PNGs natively (`font8x8`). With
+  OpenScript live runs on an embedded engine (W4), the server build needs no
+  browser at all.
+- **The runner page asks little of its host.** `src/runner/main.ts`,
+  `transport.ts` and `driver.ts` use `fetch` (through a fetcher the
+  transport already takes as a parameter), `setTimeout` and `clearTimeout`,
+  `Date.now`, `location.hash`, an optional `navigator.locks` and
+  `document.title`; the engine adds `Intl.DateTimeFormat` (W4). An
+  interpreter in the process can supply those.
 - **Migrations run at open.** `AppState::open_upgrading` migrates the data
   folder on start, so there is no separate `migrate_all.py` step as on the
   web.
@@ -236,9 +276,9 @@ while `install.sh` writes `openalgo.conf`).
 
 Goals:
 
-1. A trader runs one script on a fresh Ubuntu server, answers the same few
-   questions as the web's installer, and uses every screen of OpenAlgo
-   Desktop in a browser over HTTPS on their own domain.
+1. A trader runs one script on a fresh Ubuntu or Debian server, answers the
+   same few questions as the web's installer, and uses every screen of
+   OpenAlgo Desktop in a browser over HTTPS on their own domain.
 2. The same, in Docker, with one script.
 3. `/api/v1`, the feed, MCP and webhooks keep the web compatibility contract
    unchanged; only the base URL changes (`https://<domain>`,
@@ -260,11 +300,20 @@ Non-goals (first release):
   as with `install-multi.sh`.
 - Native installs on RHEL, Fedora, Arch or Raspberry Pi OS (Docker covers
   them; Raspberry Pi stays unsupported, CLAUDE.md).
+- A Windows or macOS server package or service. On the trader's own
+  computer (Windows, macOS or a Linux desktop) the answer is the desktop
+  app, as today; the server build is for Linux servers and Docker, as the
+  web's server install is (decided 18 December 2026). Docker Desktop on
+  those systems runs the Linux image.
 - Railway, Render or other platforms that configure through environment
   variables (the web's `start.sh` cloud mode).
-- Unlocking the key vault without the trader's password after a restart.
-- A Rust OpenScript engine (CLAUDE.md: not until a cross-engine conformance
-  corpus exists).
+- Unlocking the key vault without the trader's password after a restart
+  (decided 18 December 2026: the vault stays locked until the trader signs
+  in).
+- A Rust OpenScript engine. The shared conformance corpus CLAUDE.md waits
+  for now exists (`openscript/cases/`, see W4), so a Rust engine written
+  against `spec/compiled-program.md` is possible later; 1.0.14 runs the
+  TypeScript engine embedded (W4).
 - Portainer or other extras of the web's multi-instance Docker installer.
 
 ## Options considered
@@ -297,7 +346,8 @@ nginx on the host + Let's Encrypt  (ufw: 22, 80, 443 only; HSTS)
 openalgo-server = openalgo_desktop_lib built with feature "server" (no Tauri, no WebKit)
    axum HTTP (UI, /api/v1, Socket.IO, /mcp, callbacks, webhooks) + feed :8765
    services, brokers, sandbox, strategy and RMS, Flow, Agent, Telegram, WhatsApp
-   OpenScript live runs: the runner page in one headless Chromium, a tab per run (ChromiumHost)
+   OpenScript live runs: the same TypeScript engine in QuickJS, in process, one runtime
+     and one thread per run (EmbeddedHost); no browser
    data folder: openalgo.db, logs.db, sandbox.db, DuckDB, openscript/, openscript_logs/
 ```
 
@@ -324,7 +374,13 @@ server/
   systemd/openalgo@.service
   deb/                              # postinst, prerm, conffiles for cargo-deb
 src-tauri/src/bin/openalgo-server.rs
-src-tauri/src/trading/runner/chromium.rs
+src-tauri/src/trading/runner/embedded/   # EmbeddedHost (W4), feature "server"
+  mod.rs                            # the host: one QuickJS runtime and thread per run
+  globals.rs                        # fetch to the in-process router, timers, the Intl shim
+  limits.rs                         # memory limit, interrupt deadlines, the trader's sentences
+src-tauri/examples/openscript_conformance.rs   # test-only adapter for the openscript suite (W4, W12)
+src/runner/embedded.ts              # the embedded entry: Driver and httpTransport, no DOM
+vite.runner.config.ts               # builds dist/runner-embedded.js, one classic script
 .github/workflows/server.yml        # server CI jobs, called from ci.yml and gated by ci-ok
 ```
 
@@ -336,13 +392,20 @@ and the tests.
 ### W1. Two Cargo features: `desktop` and `server`
 
 **What.** Make everything that needs a window optional, so the server build
-links no Tauri, GTK or WebKit and installs on a minimal Ubuntu server.
+links no Tauri, GTK or WebKit and installs on a minimal Ubuntu or Debian
+server.
 
 - `Cargo.toml`: a `desktop` feature (in `default`, with `custom-protocol` and
   `runner-window`) that turns on `tauri`, `tauri-plugin-shell`,
   `tauri-plugin-dialog`, `tauri-plugin-updater` and, on Linux, `webkit2gtk`;
   each becomes `optional = true`. A `server` feature for the server-only
-  code (W2, W4). `tauri-build` in `build.rs` runs only with `desktop`.
+  code (W2, W4), which turns on `rquickjs` (optional, so the desktop build
+  does not compile QuickJS). `tauri-build` in `build.rs` runs only with
+  `desktop`.
+- What the server build must not offer is left out, not only hidden:
+  the built-in ngrok tunnel (`services::tunnel`, `server::tunnel`) and the
+  LAN toggle's routes are compiled for `desktop` only, so no setting or
+  request can start them on a server (nginx is the way in).
 - `lib.rs`: `run()`, `setup`, `open_main_window`, `enable_voice_webview`,
   `set_runner_host`, `on_run_event` behind `#[cfg(feature = "desktop")]`.
   `start_services` and `init_logging` move where both builds call them
@@ -354,10 +417,10 @@ links no Tauri, GTK or WebKit and installs on a minimal Ubuntu server.
   not needed by a fresh server install: optional, `desktop` only (W3).
 
 **Done when.** `cargo build --no-default-features --features server` succeeds
-on Ubuntu 22.04 with no `libwebkit2gtk`, `libgtk-3` or `libayatana` packages
-installed, and `cargo tree --no-default-features --features server` shows no
-`tauri`, `wry`, `webkit2gtk` or `gtk`. The default build has the same feature
-set as today.
+on Ubuntu 22.04 x64 and ARM64 with no `libwebkit2gtk`, `libgtk-3` or
+`libayatana` packages installed, and `cargo tree --no-default-features
+--features server` shows no `tauri`, `wry`, `webkit2gtk`, `gtk` or `ngrok`.
+The default build has the same feature set as today and no `rquickjs`.
 
 **Tests.** CI builds, tests and runs clippy for both feature sets (W12). The
 code-health gate passes for both (`#[cfg]` adds no `#[allow]`).
@@ -374,15 +437,22 @@ openalgo-server reset  --data <dir>     # start fresh after a forgotten password
 openalgo-server config --data <dir> set host_server https://algo.example.com
 openalgo-server config --data <dir> set websocket_url wss://algo.example.com/ws
 openalgo-server status --data <dir>     # version, ports, locked or unlocked, broker connected
+openalgo-server status --health [--http 127.0.0.1:5000]   # the container healthcheck (W10)
 openalgo-server mcp    ...              # the existing stdio MCP server, unchanged
 ```
+
+- `status --health` opens no data folder: it asks the running server's
+  `/api/v1/ping` on loopback and exits 0 on a reply, the locked 503 envelope
+  included (a locked server is healthy, it waits for the trader), and 1
+  otherwise. It is the image's `HEALTHCHECK`, so the image needs no `curl`
+  and no shell.
 
 - `serve` opens `AppState::open_upgrading` with `OpenOptions` for the server
   (system clock, every broker, the keystore of W3), takes the
   `DataFolderLock`, then starts what the desktop's `start_services` starts:
   session expiry, monitor, health, wake, the HTTP server, strategy,
   OpenScript schedules, Chartink, the Agent catalogue refresh, the feed.
-  Sets the runner host to `ChromiumHost` (W4).
+  Sets the runner host to `EmbeddedHost` (W4).
 - Stops cleanly on SIGTERM and SIGINT through `AppState::shutdown` (owned
   tasks aborted, runs paused, listeners closed), as the desktop does at quit,
   within 45 seconds (the web's `stop_grace_period`).
@@ -398,10 +468,10 @@ openalgo-server mcp    ...              # the existing stdio MCP server, unchang
 - A port already in use is reported on standard error with the fix, and the
   process exits non-zero so systemd and Docker show it.
 
-**Done when.** `openalgo-server serve --data <empty dir>` on Ubuntu serves the
+**Done when.** `openalgo-server serve --data <empty dir>` on Linux serves the
 first-run page at `http://127.0.0.1:5000`, `/api/v1/ping` answers the web's
-503 locked envelope, and SIGTERM ends it within 45 seconds with no "task
-still running" in the log.
+503 locked envelope, `status --health` exits 0 against it, and SIGTERM ends
+it within 45 seconds with no "task still running" in the log.
 
 **Tests.** An integration test that starts the binary on a temporary folder,
 waits for the listener, calls `/api/v1/ping` and sends SIGTERM (Linux only).
@@ -421,47 +491,138 @@ unchanged: keys wrapped with Argon2id(login password) in `openalgo.db`.
 **Done when.** A server start makes no D-Bus call (`strace -f -e connect`
 shows no `/run/user/*/bus`), and sign-in unlocks the vault as on desktop.
 
-### W4. OpenScript live runs without a window: `ChromiumHost`
+### W4. OpenScript live runs without a window: `EmbeddedHost`
 
 **What.** Today each live run is a hidden Tauri window loading
-`/openscript-runner.html#run=<id>&token=<secret>`. The page uses only
-`fetch`, `setTimeout`, `location.hash`, an optional `navigator.locks` and
-`document.title` (`src/runner/main.ts`, `transport.ts`). The server build
-opens the same page in headless Chromium (the maintainer's architecture):
-no new entry point, the same bundle and engine as the desktop window, so
-backtest and live cannot drift.
+`/openscript-runner.html#run=<id>&token=<secret>`, and the page runs the
+`openalgo-script` engine the chart and the backtest run. The server build
+runs that same engine, the same version from the same lockfile
+(`openalgo-script` 0.9.0), inside its own process with QuickJS through the
+`rquickjs` crate (maintainer, 18 December 2026). No browser, no second
+process, no new engine: backtest and live still run one engine, so they
+cannot drift.
 
-- `trading/runner/chromium.rs` (feature `server`): `ChromiumHost`
-  implements `RunnerHost`. It starts **one** headless Chromium process for
-  the instance on first use, with a fresh temporary profile, no extensions,
-  no sync, no first-run, and `--remote-debugging-pipe` (a pipe, never a
-  debugging port). `open` creates one target per run and navigates it to the
-  runner page over the pipe; `close` closes that target; `open_count` counts
-  live targets. When the last run closes, the browser exits. One browser with
-  a tab per run, not one browser per run, because each Chromium process costs
-  100 to 200 MB.
-- **The run token never appears in a command line.** The URL with its
-  `#token=` is sent over the DevTools pipe (`Target.createTarget`), so `ps`
-  shows nothing secret. The pipe is the process's own file descriptors 3
-  and 4; nothing else can reach it.
-- **A crash is a stopped page.** A target or browser that exits ends its runs
-  the same way a page that stops answering does today; the next start
-  launches a new browser. A browser that does not start (missing, wrong
-  architecture) refuses the start with a trader's sentence (below).
-- **Where Chromium comes from.**
-  - Docker (Debian trixie): `apt install chromium`, as the web's image does,
-    on amd64 and arm64.
-  - Native Ubuntu: Ubuntu ships Chromium only as a snap, which does not run
-    under the service's `ProtectHome` and `PrivateTmp`, and Chrome for
-    Testing has no Linux arm64 build. The `.deb` therefore bundles a pinned
-    `chrome-headless-shell` for amd64 and a pinned headless Chromium for
-    arm64 (Playwright publishes both, BSD-licensed), under
-    `/usr/lib/openalgo-server/chromium/`, with its checksum in the build.
-    About 100 MB more per package. This is the cost of the diagram's choice
-    and is open question 6.
+- **The bundle.** A small entry, `src/runner/embedded.ts`, builds the same
+  `Driver` and `httpTransport` that `main.ts` builds, but takes the run id
+  and token as arguments from Rust instead of reading `location.hash`, and
+  touches no DOM. Vite builds it with the driver and the engine into one
+  classic script (`dist/runner-embedded.js`, the dynamic
+  `import('openalgo-script')` inlined), which `rust-embed` already
+  embeds with `dist/`. The page entry `main.ts` stays for the desktop
+  window. A Vitest test pins that both entries use the one `Driver` and
+  `httpTransport` (no copy). Precompiling the bundle to QuickJS bytecode at
+  build, so a start does not parse it, is an option W4 measures.
+- **The globals the host supplies.** What the page uses, read from
+  `src/runner/main.ts`, `transport.ts` and `driver.ts`, and what the engine
+  uses, read from its `dist/core`:
+
+  | Used by | API | In QuickJS | Host |
+  | --- | --- | --- | --- |
+  | `transport.ts` | `fetch` (through the `fetcher` parameter `httpTransport` already takes), `response.status`, `.ok`, `.json()` | No | A Rust function: the request goes to the app's router in process (below) |
+  | `driver.ts`, `main.ts` | `setTimeout`, `clearTimeout` | No | Timers on the run's own event loop |
+  | `driver.ts` | `Date.now`, `Promise`, classes, getters | Yes | Nothing |
+  | `main.ts` | `location.hash`, `URLSearchParams` (in `readFragment`) | No | Not needed: `embedded.ts` takes the run and token as arguments |
+  | `main.ts` | `navigator.locks` (keeps a hidden page from being suspended) | No | Not needed: a thread is never suspended |
+  | `main.ts` | `document.title` | No | Not needed |
+  | the engine, `stdlib/calendar/zone.js` | `Intl.DateTimeFormat(..., {timeZone}).formatToParts` | **No** | A minimal shim backed by `chrono-tz` (below) |
+  | the engine | `BigInt`, `\p{L}` regular expressions, `Array.prototype.at`, `Object.hasOwn`, `replaceAll` | Yes (QuickJS-NG) | Nothing |
+
+  The "In QuickJS" column is for QuickJS-NG, which current `rquickjs`
+  releases bundle; W4 pins the crate version and a test runs each row's
+  API in the embedded runtime.
+
+  **`Intl` is the one the page never named, and every run needs it.** The
+  instrument facts the runner hands the engine carry
+  `timezone: "Asia/Kolkata"` (`trading/instrument.rs`), and the engine's
+  session, timeframe and calendar code reaches `zone.js` for it. Without
+  `Intl` the engine catches the failure and treats the zone as unknown (its
+  OS6005 path), which the chart never does. The shim implements
+  `new Intl.DateTimeFormat('en-US', {timeZone, hourCycle: 'h23', era,
+  year, month, day, hour, minute, second})` and `formatToParts`, answering
+  the era, year, month, day, hour, minute and second parts from `chrono-tz`
+  (already a dependency), and throws for a zone `chrono-tz` does not hold,
+  as a browser throws `RangeError`. Its tests compare its parts with
+  Node's for every zone the engine accepts, across daylight-saving changes
+  and before the common era. `chrono-tz` and the browser's ICU carry their
+  own copies of the time-zone database; for `Asia/Kolkata` (no change
+  since 1945) they agree on every bar a broker serves.
+- **`fetch` goes to the router in process.** The host's `fetch` builds an
+  `http::Request` and calls the app's own router with
+  `tower::ServiceExt::oneshot`, as `mcp/dispatch.rs` already does, marked
+  as the runner's own in-process call (an extension, as
+  `source::ThroughBuiltInTunnel` marks the tunnel). No socket, no port, and
+  the run token never appears in a command line, a URL a log could record
+  or a network packet. In the server build the
+  `/openscript/runner/host/` routes then answer only that in-process call,
+  so they are not reachable through nginx at all; the token stays, as
+  defence in depth and to name the run. The page routes, their answers and
+  the Rust runner are unchanged.
+- **One runtime and one thread per run.** `EmbeddedHost` implements
+  `RunnerHost`: `open` starts an owned thread (`openscript-<run>`, its
+  `JoinHandle` kept) that creates one `rquickjs` runtime with one context,
+  installs the globals, evaluates the bundle and starts the run; `close`
+  asks the run to stop (the interrupt handler below sees it), wakes its
+  loop and joins the thread with a bound; `open_count` counts live
+  threads. Why a runtime per run rather than one runtime with a context per
+  run: QuickJS sets the memory limit, the garbage collector and the
+  interrupt handler per runtime, not per context, and one runtime runs on
+  one thread. Contexts in one runtime share one heap and one thread, so one
+  run's runaway loop would stall every other run, and a run stopped for
+  memory would take the others with it. A runtime per run costs its own
+  heap and its own copy of the parsed bundle, a few megabytes each (W4
+  measures it); a trader runs a handful of strategies, so isolation wins.
+  Why a thread and not the async runtime: an interpreter executing a bar is
+  CPU work, and on Tokio's workers it would hold the threads that serve
+  HTTP and judge ticks (CLAUDE.md, "CPU-heavy work on the blocking pool can
+  starve the runtime"). Each thread drives its run's promise jobs and timers
+  with a current-thread event loop of its own.
+- **Warm-up and per-bar cost.** QuickJS is an interpreter with no JIT, so
+  the same script runs many times slower than in the browser. A run
+  replays `history_days` of bars first (5 days by default, about 1,900
+  one-minute bars on NSE), then executes one bar at a time as the runner's
+  10-second bar poll delivers them. W4 measures, on the CI ARM64 runner and
+  on a one-vCPU server: loading the program, the warm-up over the default
+  history, and the worst single bar, for the sample strategies and the
+  heaviest conformance cases. Targets: warm-up under 10 seconds, a bar well
+  under 1 second. A script slower than that is told in its run log, never
+  left to fall silently behind.
+- **Limits per run.** Each runtime gets a memory limit
+  (`set_memory_limit`, 256 MB to start, set from W4's measurements) and a
+  stack limit, and an interrupt handler that stops the run when the trader
+  stops it or when one call into the script runs past its deadline (one
+  bar: 5 seconds, half the bar poll; the history replay: 120 seconds). The
+  engine's own language limits (a million array elements and the rest of
+  its `DEFAULT_LIMITS`) are unchanged, so the host's limits are backstops
+  sized above any script that runs on the chart, never a second, stricter
+  language. A run stopped by either ends the way a page that stopped ends
+  today (`/ended` with the sentence), with a trader's sentence, for
+  example: "Supertrend breakout was stopped because it needed more memory
+  than one strategy may use on this server. Nothing further was sent for
+  it. Shorten its history or simplify the script, then start it again." and
+  "Supertrend breakout was stopped because one bar took longer than 5
+  seconds to run. Nothing further was sent for it."
+- **Determinism.** The same compiled program, the same engine version and
+  the same bars give the same numbers, because both runtimes use IEEE
+  doubles and the engine leaves nothing to the runtime's maths library: it
+  computes its transcendental functions itself in exact `BigInt`
+  arithmetic (`stdlib/maths/`), the `Math` functions it calls are exact
+  (`abs`, `floor`, `ceil`, `trunc`, `sign`, `min`, `max`, `sqrt`, `round`),
+  and `Math.pow` and `Math.log10` appear only in the suggested budget of an
+  error message. Dates are decomposed with UTC getters, never local time.
+  This is proven, not argued: the openscript conformance suite runs through
+  the embedded host in CI (W12), through a test-only adapter
+  (`examples/openscript_conformance.rs`) that speaks the adapter command
+  line of `spec/conformance.md` section 9. The cases are not in the npm
+  package; CI checks out `marketcalls/openscript` at the commit of the
+  pinned version's tag. The repository holds 127 cases (72 `core`, 47
+  `chart`, 8 `strategy`; 106 at the September numerical audit), and the
+  embedded host must pass every case the desktop's own run of the engine
+  passes. A second test replays the sample strategies over recorded bars
+  in the embedded host and in Node and compares every routed intent and
+  plotted value.
 - `NO_HOST_MESSAGE` (`trading/runner/mod.rs`) says "Start OpenAlgo Desktop
   normally", which is wrong on a server: the server build gets its own
-  sentence for when the browser cannot start.
+  sentence for when the engine cannot start.
 
 No order logic moves. The Rust runner keeps doing everything it does today:
 bars every 10 seconds, order mapping, `force_live`, Action Center following,
@@ -469,17 +630,25 @@ unconfirmed orders, per-run books, Pause and Stop, schedules, logs
 (`docs/openscript.md`). On the web the same job is done by a Python process
 (`openscript_host`); here it was already Rust.
 
+**Later, not 1.0.14.** A Rust engine implementing the compiled-program
+format (`openscript/spec/compiled-program.md`, the strategy runtime of
+`spec/stdlib.md` section 17, `docs/integrating/your-own-engine.md`) and
+proven by the same conformance cases, as the web's Python engine is, would
+remove the interpreter. It is a separate project.
+
 **Done when.** A sandbox run of a sample strategy started from `/trading` on
 the server places the same orders, at the same bars, as the same run in the
 desktop app, and a backtest of that script in the browser agrees with both.
-`lsof -p <server pid>` and the browser's resident set are flat after 100
-start and stop cycles (the `fd-audit` skill), and the browser is gone once
-the last run stops.
+The conformance suite passes through the embedded host. `lsof -p <server
+pid>`, the thread count and the resident set are flat after 100 start and
+stop cycles (the `fd-audit` skill), and every run's thread is gone once the
+run stops. A script with an endless loop and one that allocates without end
+are each stopped with their sentence while a second run carries on.
 
-**Tests.** The runner's Vitest suites run unchanged. A Rust test starts and
-closes a `ChromiumHost` run against a stub browser that speaks the pipe
-protocol (all platforms), and `server-test` runs one against the real
-browser on Linux.
+**Tests.** The runner's Vitest suites run unchanged. Rust tests start and
+close `EmbeddedHost` runs against the real bundle (all platforms CI builds
+the server feature on), the `Intl` shim against Node's answers, the two
+limits, and the conformance suite (W12).
 
 **Can wait.** Without W4 the server build has no runner host, and a live
 start is refused with a sentence (`NO_HOST_MESSAGE`). Backtests, studies,
@@ -525,16 +694,55 @@ installers always set.
 - `reachable_from_network` in device discovery: true when `host_server` is
   https and `websocket_url` is a `wss://` address on that host, so OpenAlgo
   Mobile uses the live feed on a server.
+- **A proxied caller is never this computer, whatever address it
+  carries.** `mcp/http.rs` decides "local" from the address alone
+  (`is_local(ip)`, through `ClientIp`): loopback reaches `/mcp` with Remote
+  MCP off and may place orders with the remote order switch off. Today a
+  proxied caller's address is `PROXIED_CALLER`, never loopback, but a
+  `Proxied(addr)` carries the visitor's own address, and a request through
+  nginx from the server itself carries `127.0.0.1`. Every check that means
+  "this computer" reads the `Source` (`Source::Local` only), never
+  `ip().is_loopback()`; W5 moves `mcp/http.rs` and any other such check
+  (found with `grep -rn "is_loopback\|is_local"` over `src-tauri/src`) to
+  it.
+- The five availability guarantees (CLAUDE.md, "Limits and bans keep five
+  availability guarantees") are checked again for `Source::Proxied`, with
+  its rows in `availability_guarantees_hold_on_every_surface`.
+
+**Hardening for the internet.** What the app already does, and what the
+server build adds or changes:
+
+| Control | Today (cited) | Server build |
+| --- | --- | --- |
+| Framing | `X-Frame-Options: DENY` on every response (`server/mod.rs`) and `frame-ancestors 'none'` in the CSP (`server/csp.rs`) | Kept |
+| MIME sniffing, referrer | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` on every response (`server/mod.rs`) | Kept |
+| `Permissions-Policy` | Not set | Set on every response: `camera=(), geolocation=(), payment=(), usb=(), microphone=(self)` (voice uses the microphone on the trader's own page) |
+| HSTS | Not set by the app | nginx sets it (W9), and the app sets it too on a response for the `https` `host_server` host, so a missing proxy header is not a gap |
+| CSP `connect-src` | `'self'`, loopback wildcards and the feed origin (`server/csp.rs`) | `'self'` and the `wss://<domain>` feed origin only: on a visitor's browser, loopback is the visitor's own computer |
+| Session cookie | `HttpOnly; SameSite=Lax; Path=/` (`server/middleware.rs`), `Secure` only through the HTTPS tunnel (`served_over_https`, `mark_cookies_secure`) | `Secure` for the `https` `host_server` host (above). `SameSite` stays `Lax`: `Strict` would break broker sign-in, because `oauth_callback` (`server/routes/broker.rs`) reads the browser session on the broker's redirect, a cross-site navigation on which a `Strict` cookie is not sent |
+| Host allowlist | `host_allowed` (`server/middleware.rs`): the `host_server` host, loopback names on the app's port, and any IP literal when the bind is not loopback (the LAN case) | The `host_server` host and loopback only. Docker binds `0.0.0.0`, which today admits any IP literal as `Host`; the server build never does. nginx adds a `default_server` that closes connections for any other name (W9) |
+| Feed `Origin` | `origin_allowed` (`feed/server/mod.rs`) admits the public host's origin, loopback and no `Origin` (a program such as the SDK) | Unchanged; proven through nginx: a `wss://<domain>/ws` upgrade with a foreign `Origin` is refused |
+| Remote MCP | Off by default; order placement through it off until the trader turns it on (`mcp/store.rs`, migration 106, 1.0.13) | Unchanged, and on a server every MCP caller is remote (the `Source` rule above) |
+| Tunnel and LAN toggle | Desktop features | Not compiled into the server build (W1) |
 
 **Done when.** Through nginx, natively and in Docker, two browsers on
 different addresses have separate sign-in budgets and rate limits; a forged
-`X-Forwarded-For` sent from any peer but the trusted one is ignored; the
-session cookie carries `Secure` on `https://<domain>`.
+`X-Forwarded-For` or `X-Real-IP` sent from any peer but the trusted one is
+ignored; the session cookie carries `Secure`, `HttpOnly` and `SameSite=Lax`
+on `https://<domain>`; every response carries HSTS, `nosniff`,
+`Referrer-Policy`, `X-Frame-Options`, the CSP with `frame-ancestors 'none'`
+and `Permissions-Policy`, from the app as well as from nginx; a request
+naming any other `Host` (the server's IP address included) is refused; a
+request through nginx from the server itself is not treated as this
+computer by `/mcp` or any other check; a feed upgrade with a foreign
+`Origin` is refused.
 
 **Tests.** Unit tests in `source.rs` for every combination (trusted peer,
-untrusted peer, missing header, several entries, IPv6, the Docker gateway).
-An HTTP test that a forged header from a non-trusted peer changes nothing.
-The `security-audit` skill on the change.
+untrusted peer, missing header, several entries, IPv6, the Docker gateway,
+a proxied loopback address). An HTTP test that a forged header from a
+non-trusted peer changes nothing. The availability-guarantees rows for
+`Proxied`. `host_allowed` and header tests for the server feature set. The
+`security-audit` skill on the change.
 
 ### W6. Account setup, password reset and start fresh from the command line
 
@@ -559,10 +767,22 @@ server cannot be claimed by whoever opens it first.
   `DataFolderLock` enforces.
 - Both run as the service's user, so the files keep their owner and mode
   (`security/fsperm.rs`).
+- **Two-factor sign-in is required on the server build** (the plan's
+  default; open question 9 lets the maintainer reverse it). The desktop's
+  existing TOTP for the OpenAlgo login (the Profile TOTP tab) becomes
+  mandatory: the first sign-in after `setup` goes to TOTP enrollment before
+  any other page, API key or broker opens, and every later sign-in asks for
+  the code. `reset` sets TOTP up again with the account, as Start fresh
+  does. A server is on the internet all day, and a password alone is one
+  leak away from the trader's broker account.
 
 **Done when.** A fresh server cannot be claimed from the browser; `setup`
-then sign-in in the browser works; `reset` followed by sign-in with the new
-password works and the old broker keys are gone.
+then sign-in in the browser works and lands on TOTP enrollment, and no
+other page, `/api/v1` key or broker sign-in is reachable until it is done;
+a later sign-in without the code is refused; `reset` followed by sign-in
+with the new password works, asks for TOTP enrollment again, and the old
+broker keys are gone. Start fresh and account setup are refused from every
+browser on the server build (command line only).
 
 ### W7. Frontend and wording for the server build
 
@@ -572,10 +792,25 @@ Small, because the pages already check `isDesktopShell()`.
   host and ports come from the command line: show them read-only with "Set
   by the installer". `host_server` and `websocket_url` are shown read-only
   too, with "Change with `change-domain.sh`". The LAN toggle and the ngrok
-  tunnel are hidden: nginx is the way in.
-- **Product identity.** `GET /api/app-info` (or its equivalent) reports which
-  build is running, so the pages and OpenAlgo Mobile can tell. See open
-  question 2.
+  tunnel are absent (W1): nginx is the way in.
+- **Product identity: `server`** (maintainer, 18 December 2026).
+  `GET /auth/app-info` and the device discovery document answer
+  `"product": "server"` (they answer `"desktop"` today,
+  `server/routes/auth.rs`), so the pages and OpenAlgo Mobile can tell the
+  builds apart. What OpenAlgo Mobile 0.2.x does with it, from
+  `docs/mobile.md` ("How the app tells Desktop from web"): `"desktop"` is
+  the only value it reads as Desktop, and any other string means OpenAlgo
+  web. Sign-in is the same device flow on both, so the phone still signs
+  in. But the app switches features on by server version, from a Desktop
+  table (floor `1.0.11`) or a web table (floors `2.0.x`), and read as web
+  a `1.0.14` is below every web floor: the order stream on the WebSocket,
+  the 15-second authentication deadline, option-chain Greeks, GTT, the
+  JSON 404 and the rest of that table would most likely be treated as
+  missing. So `server` needs an OpenAlgo Mobile release that reads it as
+  it reads `desktop`, before or with 1.0.14. If that release cannot come
+  first, the fallback is `"product": "desktop"` with a separate
+  `"edition": "server"`, which today's app ignores. Mobile's own code is
+  not in reach of this repository; `docs/mobile.md` is the source.
 - **Messages that say "desktop window" or "this computer".** Every
   trader-facing sentence that sends the trader to the desktop window gets a
   server wording (sign-in failure ways out, `NO_HOST_MESSAGE`, setup).
@@ -592,11 +827,15 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
 
 ### W8. The `.deb` and the systemd unit
 
-- **`.deb`** built with `cargo-deb` on Ubuntu 22.04 (the oldest glibc we
-  support) for amd64, and on `ubuntu-24.04-arm` for arm64 with the same
-  22.04 glibc baseline checked by `objdump -T`. Contents:
-  `/usr/bin/openalgo-server`, `/usr/bin/openalgo-ctl`,
-  `/usr/lib/openalgo-server/chromium/` (W4),
+- **`.deb`** built with `cargo-deb` on Ubuntu 22.04 (glibc 2.35, the
+  oldest we support; Debian 12 has 2.36 and Debian 13 2.41) for amd64, and
+  on `ubuntu-22.04-arm` for arm64, the runner the desktop's ARM64 tests
+  already use, with the 22.04 glibc baseline checked by `objdump -T`. The
+  same package serves Ubuntu 22.04 and 24.04 and Debian 12 and 13; its
+  dependencies are only what all four ship (`libc6`, `libgcc-s1`,
+  `libstdc++6` for DuckDB, `ca-certificates`). Contents:
+  `/usr/bin/openalgo-server` (the OpenScript engine is inside it, W4),
+  `/usr/bin/openalgo-ctl`,
   `/lib/systemd/system/openalgo@.service`,
   `/usr/share/openalgo-server/nginx/openalgo.conf.template`.
   `postinst` creates the system user `openalgo` and `/var/lib/openalgo`
@@ -635,18 +874,20 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   lines are new (the web's unit has none). The `EnvironmentFile` holds port
   numbers only; the desktop rule of no secrets in the environment stands.
 
-**Done when.** `apt install ./openalgo-server_<v>_amd64.deb` on fresh 22.04
-and 24.04 installs with no GUI packages pulled in, `systemctl start
-openalgo@main` serves the first-run page, and `apt install` of a newer
-`.deb` upgrades in place without touching `/var/lib/openalgo`.
+**Done when.** `apt install ./openalgo-server_<v>_<arch>.deb` on fresh
+Ubuntu 22.04 and 24.04 and Debian 12 and 13 installs with no GUI packages
+pulled in, `systemctl start openalgo@main` serves the first-run page, and
+`apt install` of a newer `.deb` upgrades in place without touching
+`/var/lib/openalgo`. `systemd-analyze security openalgo@main` reports no
+setting the unit above was meant to have and lacks.
 
 ### W9. Native installers that mirror the web's
 
 All scripts share `server/install/lib/common.sh`: timestamped logs in
 `/var/log/openalgo-install/`, the web's coloured `log_message`, a
-`check_status` helper, `set -euo pipefail`, and Ubuntu detection from
-`/etc/os-release` (22.04 or 24.04; any other release stops with a sentence
-pointing to Docker).
+`check_status` helper, `set -euo pipefail`, and detection from
+`/etc/os-release` (Ubuntu 22.04 or 24.04, Debian 12 or 13; any other
+distribution or release stops with a sentence pointing to Docker).
 
 **`install.sh`** (`sudo ./install.sh`, downloaded from
 `raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh`):
@@ -670,7 +911,11 @@ pointing to Docker).
 6. nginx in two phases, as the web: a temporary port 80 site for the
    challenge, `certbot --nginx` (email `admin@<domain>` unless `--email`),
    then the final site from `openalgo.conf.template`: the web's TLS
-   settings, security headers and HSTS, `/ws` and `/ws/` to 8765,
+   settings, security headers and HSTS (plus `Referrer-Policy` and
+   `Permissions-Policy`, the same values the app sends, W5), a
+   `default_server` on 80 and 443 that closes the connection (`return
+   444`) for any name but the domain, so the server's IP address or a
+   stranger's domain pointed at it reaches nothing, `/ws` and `/ws/` to 8765,
    `/socket.io/` and `/` to 5000 with the web's timeouts and
    `Connection ""`, the webhook access-log guard, plus
    `client_max_body_size` set to the app's own body limit, and
@@ -698,7 +943,9 @@ site and certificate; runs `setup` for each.
 3. Copies each data folder's databases to
    `/var/lib/openalgo/<instance>/backup_<timestamp>/` with the service
    stopped (the web copies `db/` the same way).
-4. Installs the new `.deb` (checksum verified) or pulls the new image tag.
+4. Installs the new `.deb` (checksum verified) or pulls the new image tag
+   and records its digest; with `cosign` installed it verifies the image's
+   signature first (W11).
 5. Starts each instance (migrations run at open), waits for `/api/v1/ping`.
 6. **Rolls back** an instance that does not come up: reinstall the previous
    `.deb` or image tag, restore its backup, start it, and say so. The web's
@@ -715,38 +962,59 @@ site by the instance name it was written with.
 `reset [instance]`, for native and Docker installs alike (the web's
 `openalgo-status`, `-logs`, `-restart`, `-backup` and `openalgo-ctl` in one).
 
-**Done when.** On fresh Ubuntu 22.04 and 24.04 VMs (amd64 and arm64):
-`install.sh` with a real domain gives a working `https://<domain>`; a second
+**Done when.** On fresh Ubuntu 22.04 and 24.04 and Debian 12 and 13 VMs
+(amd64 and arm64): `install.sh` with a real domain gives a working
+`https://<domain>`; a request by the server's IP address gets no answer; a second
 run changes nothing and says so; `update.sh` to a newer build keeps the
 account and data; a deliberately broken build is rolled back;
 `change-domain.sh` moves to a second domain. `shellcheck` is clean.
 
 ### W10. The Docker image and `install-docker.sh`
 
-**`Dockerfile`** at the repository root, three stages on Debian 13 (trixie),
-as the web's:
+**`Dockerfile`** at the repository root, three stages, built on Debian 13
+(trixie) as the web's is, with a distroless runtime:
 
 ```dockerfile
-FROM node:22-trixie-slim AS frontend          # npm ci; npm run build
-FROM rust:1.99.1-trixie AS backend            # cargo build --release --locked
-                                              #   --no-default-features --features server
-FROM debian:trixie-slim AS production         # ca-certificates, tzdata (Asia/Kolkata), curl,
-                                              #   chromium (OpenScript live runs, W4)
-#   COPY --from=backend   target/release/openalgo-server, openalgo-ctl
-#   appuser pinned to UID and GID 1000 (web issue #1394)
-#   /data owned by appuser, mode 700
+FROM node:22-trixie-slim@sha256:<digest> AS frontend     # npm ci; npm run build (dist/, dist/runner-embedded.js)
+FROM rust:1.99.1-trixie@sha256:<digest> AS backend       # cargo build --release --locked
+                                                         #   --no-default-features --features server
+                                                         # creates /data, owned 1000:1000, mode 700
+FROM gcr.io/distroless/cc-debian13@sha256:<digest> AS production
+#   COPY --from=backend --chown=1000:1000 /data /data
+#   COPY --from=backend target/release/openalgo-server /usr/bin/openalgo-server
+#   USER 1000:1000                                  (web issue #1394: pinned UID and GID)
 #   EXPOSE 5000 8765
-#   HEALTHCHECK curl -fsS http://127.0.0.1:5000/api/v1/ping (answers while locked)
-#   USER appuser
+#   HEALTHCHECK CMD ["openalgo-server", "status", "--health"]   (W2; answers while locked)
 #   ENTRYPOINT ["openalgo-server"]
 #   CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]
 ```
 
+**Why distroless and not `debian:trixie-slim`.** Nothing in the runtime
+needs a shell or a package manager: the binary is the entry point, the
+healthcheck is the binary (`status --health`, so no `curl`), `setup`,
+`reset` and `config` are the binary run with `docker compose exec`, and
+`openalgo-ctl` runs on the host. The binary needs only glibc, `libgcc_s`
+and `libstdc++` (the bundled DuckDB is C++), which distroless `cc`
+carries; its TLS roots are compiled in (rustls with the webpki roots), and
+its time zones come from `chrono-tz`, compiled in too. Distroless has no
+shell, no package manager and no setuid binaries, so a foothold in the
+container finds nothing to run. Its cost is debugging: there is no shell
+to `exec` into, and `openalgo-ctl logs` and `status` are the way in. The
+builder is trixie so the binary's glibc matches `cc-debian13`; if that
+image is not yet published when W10 starts, the builder and the runtime
+move together to bookworm and `cc-debian12`. The web's image keeps a full
+Debian with Python and Chromium; this one needs neither (no Chromium: W4).
+
+- **Base images pinned by digest** in all three `FROM` lines, and a
+  `docker` ecosystem entry in `.github/dependabot.yml` updates them (it
+  has `cargo`, `npm` and `github-actions` today).
+- **No secrets in the image**: no build argument, `ENV` or file carries a
+  key, token or password, and the image holds no data folder contents
+  (`.dockerignore` below). The app reads none from the environment.
+
 The frontend is embedded in the binary by `rust-embed`, so the `dist/` the
 `frontend` stage builds is copied into the `backend` stage before
-`cargo build`. No Python and no shell start script: the binary is
-the entry point and the healthcheck is in the image (the web keeps it in
-compose).
+`cargo build`. No Python and no shell start script.
 
 **`.dockerignore`**: `target/`, `node_modules/`, `dist/`, `.git/`, any data
 folder, `*.db`, `*.duckdb`, test fixtures not needed to build.
@@ -757,7 +1025,7 @@ writes):
 ```yaml
 services:
   openalgo-server:
-    image: marketcalls/openalgo-server:${OPENALGO_VERSION:-latest}
+    image: ghcr.io/marketcalls/openalgo-server:${OPENALGO_VERSION:-latest}
     container_name: openalgo-server
     command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000",
               "--ws", "0.0.0.0:8765", "--trusted-proxy", "172.30.0.1"]
@@ -767,6 +1035,22 @@ services:
     volumes:
       - openalgo_data:/data
     networks: [openalgo]
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 512
+    mem_limit: ${OPENALGO_MEMORY:-2g}
+    cpus: ${OPENALGO_CPUS:-2}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
     restart: unless-stopped
     stop_grace_period: 45s
 volumes:
@@ -779,6 +1063,22 @@ networks:
           gateway: 172.30.0.1
 ```
 
+- `/data` (the volume, owner-only 700) is the only writable path; the root
+  filesystem is read-only and `/tmp` a small `tmpfs`.
+- No capabilities: the app binds ports above 1024 and changes no owner.
+  `no-new-privileges` and Docker's default seccomp and AppArmor profiles
+  apply (the file never sets `seccomp:unconfined` or `apparmor:unconfined`,
+  and never `privileged`).
+- `init: true` reaps children and forwards SIGTERM; `pids_limit`, the
+  memory and CPU limits and `nofile` bound what one instance can take from
+  the host (the per-run limits of W4 sit inside the memory limit). The
+  `OPENALGO_MEMORY` and `OPENALGO_CPUS` values are compose's own
+  interpolation on the host, never read by the app.
+- Logs rotate (json-file, 10 MB, five files), so a long-running container
+  cannot fill the disk.
+- The Docker socket is never mounted, and no container of this setup gets
+  it.
+
 One volume holds the whole data folder (the web needs six because its data
 is spread over the tree). Ports are published on `127.0.0.1` only, as the
 web's installer does (the web's own reference compose publishes on every
@@ -790,49 +1090,92 @@ the `.deb`: installs Docker from `get.docker.com`, nginx, certbot and ufw on
 the host; writes `/opt/openalgo-server/<domain>/docker-compose.yaml` from the
 template with the next free port pair (`5000+n`, `8765+n`, kept across
 updates as the web's multi-instance installer does) and its own subnet;
-pulls the image (no build on the server); same nginx site and certbot flow
+pulls the image by its digest (no build on the server) and, with `cosign`
+installed, verifies its signature (W11); same nginx site and certbot flow
 with a renewal reload hook; `docker compose up -d`; waits for the
 healthcheck; runs `setup` in the container. Several domains on one server
 are several runs, each its own folder and compose project.
 
-**Done when.** `install-docker.sh` on a fresh Ubuntu 24.04 amd64 and arm64
-server gives a working `https://<domain>`; `docker compose down && up -d`
-keeps the account and data; `update.sh` moves to a newer tag and back.
+Docker Desktop on Windows or macOS runs the same image with this compose
+file; the installers and HTTPS set-up are for Linux hosts, so there HTTPS
+is the trader's own arrangement.
+
+**Done when.** `install-docker.sh` on a fresh Ubuntu 24.04 and Debian 13,
+amd64 and arm64, gives a working `https://<domain>`; `docker compose down
+&& up -d` keeps the account and data; `update.sh` moves to a newer tag and
+back. The running container's user is 1000:1000, its root filesystem is
+read-only, its effective capabilities are empty and `NoNewPrivs` is set
+(read from `docker inspect` and the host's `/proc/<pid>/status`, since the
+image has no shell); the image has no shell, package manager or setuid
+file; `hadolint` is clean; Trivy finds no fixable HIGH or CRITICAL
+vulnerability outside the reviewed ignore list.
 
 ### W11. Publishing the image
 
-- Docker Hub `marketcalls/openalgo-server` (see open question 5 for the
-  name), built natively per architecture as the web does.
+- **GitHub Container Registry, `ghcr.io/marketcalls/openalgo-server`**
+  (maintainer, 18 December 2026), built natively per architecture as the
+  web does. The workflow pushes with GitHub's own `GITHUB_TOKEN`
+  (`permissions: packages: write` on the push jobs only): no Docker Hub
+  account and no registry secret to hold. The
+  `org.opencontainers.image.source` label links the package to this
+  repository. One manual step after the first push: GHCR makes a new
+  package private, so the maintainer sets it public once, and `docker pull`
+  then needs no login. The web publishes to Docker Hub (`marketcalls/openalgo`).
 - Tags: on a release tag `v1.2.3`, the image gets `1.2.3`, `1.2` and
   `latest`; on `master`, `edge` and the short SHA. The web tags only
   `latest` and the SHA; a desktop release is a version, and `update.sh` pins
-  one, so version tags are needed.
-- The image carries OCI labels (version, revision, source) and a provenance
-  attestation and SBOM from Buildx.
+  one, so version tags are needed. A release tags the digest CI built and
+  tested for that commit (`docker buildx imagetools create`), never a
+  rebuild, as `release.yml` already does for the desktop bundles.
+- The image carries OCI labels (version, revision, source), and Buildx
+  attaches an SBOM and a provenance attestation.
+- **Signed with cosign, keyless**: the workflow signs each pushed digest
+  with GitHub's OIDC identity (`permissions: id-token: write`), no signing
+  key stored anywhere. The install guide gives the `cosign verify` command
+  with the workflow's identity and GitHub's issuer, and the release notes
+  give the image digest of each architecture and of the manifest.
+
+**Done when.** A release's image is pullable without login by tag and by
+digest, `cosign verify` succeeds against the workflow identity, the SBOM
+and provenance are attached (`docker buildx imagetools inspect`), and the
+release notes carry the digests.
 
 ### W12. CI and release
 
 New jobs in `.github/workflows/server.yml`, called from `ci.yml` and added
 to `ci-ok`'s `needs`, so a pull request cannot merge if the server build
-breaks:
+breaks. The server build runs on Linux only (Ubuntu 22.04 x64 and ARM64
+runners), so no Windows or macOS server job:
 
 | Job | Runner | What it proves |
 | --- | --- | --- |
 | `server-lint` | ubuntu-22.04, **without** `.github/actions/linux-tauri-deps` | `cargo fmt --check`, `cargo clippy --no-default-features --features server --all-targets --locked -- -D warnings`; the build needs no GTK or WebKit |
-| `server-test` | ubuntu-22.04 | `cargo test --no-default-features --features server,test-support --locked`: the HTTP contract tests against the golden fixtures, the WebSocket protocol tests, the runner and W5 and W6 tests, on the server feature set |
-| `server-deb` | ubuntu-22.04 (amd64), ubuntu-24.04-arm (arm64) | builds both `.deb`s, checks the glibc baseline, `dpkg-deb --info` shows no GUI dependency, uploads them as artifacts |
-| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, `setup` with a piped password, sign-in through nginx, an API key, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back |
-| `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test inside: healthcheck green, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; on `master` push by digest |
-| `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, Trivy (report only, as the web) |
+| `server-test` | ubuntu-22.04, ubuntu-22.04-arm | builds `dist/runner-embedded.js` first (the other Rust jobs embed a stand-in page with no engine in it, CLAUDE.md), then `cargo test --no-default-features --features server,test-support --locked`: the HTTP contract tests against the golden fixtures, the WebSocket protocol tests, the runner, `EmbeddedHost` and its `Intl` shim and limits (W4), and the W5 and W6 tests, on the server feature set |
+| `server-conformance` | ubuntu-22.04 | checks out `marketcalls/openscript` at the commit of the pinned `openalgo-script` version's tag and runs its conformance suite through the embedded host's adapter (W4); fails on any case the desktop's run of the engine passes and the embedded host does not |
+| `server-deb` | ubuntu-22.04 (amd64), ubuntu-22.04-arm (arm64) | builds both `.deb`s, checks the glibc baseline, `dpkg-deb --info` shows no GUI dependency, uploads them as artifacts |
+| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, `setup` with a piped password, TOTP enrollment, sign-in through nginx, an API key, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back. GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
+| `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | `hadolint`; Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test it with the compose file of W10: healthcheck green, user 1000:1000, read-only root, no capabilities, `NoNewPrivs`, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; Trivy, failing on a fixable HIGH or CRITICAL finding outside `.trivyignore`; on `master` push by digest to GHCR |
+| `server-web-scan` | ubuntu-latest | the CI image behind a TLS-terminating nginx in the job (a self-signed certificate, the W9 site): a script of `curl` checks (every security header of W5 on a page, an API answer and an error; the cookie's `Secure`, `HttpOnly` and `SameSite=Lax`; a refused foreign `Host` and IP address; the locked 503 on `/api/v1`; an anonymous request to every non-public route refused, read from the reviewed public-route list in `server/tests.rs`; a foreign `Origin` refused on `/ws`); then an OWASP ZAP baseline scan, failing on any high-risk finding |
+| `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, sign with cosign (keyless), attach SBOM and provenance |
 | `server-shellcheck` | ubuntu-latest | `shellcheck` on `server/install/*` |
+
+`.trivyignore` follows CLAUDE.md's rule for advisories: an entry only when
+the vulnerable code provably never runs, with the reason and a review date,
+and the same ID in `.github/deny.toml` where it is a Rust crate.
+
+**Where each check runs.** The maintainer's Mac (M1 Air, 8 GB, no Docker)
+builds the server feature and runs its Rust tests for quick iteration, one
+cargo command at a time; every Linux, packaging, install and Docker check
+runs in GitHub CI, which is the proof.
 
 Also:
 
 - `code_health.py` and React Doctor run for both builds.
-- `release.yml`: the same tag builds both `.deb`s (from the CI run it
+- `release.yml`: the same tag publishes both `.deb`s (from the CI run it
   verifies, as it already does for the desktop bundles), adds them and their
-  checksums to `SHA256SUMS`, and pushes the image tags of W11 after the
-  release gate passes. The release notes gain a "Server" section.
+  checksums to `SHA256SUMS`, and tags the image digests of W11 after the
+  release gate passes. The release notes gain a "Server" section with the
+  image digests and the `cosign verify` command.
 - `install-smoke.yml`: the server rows join its matrix with the same
   evidence standard ("installs, starts, signs a trader in").
 - `security.yml`: `cargo-deny` and `cargo-audit` for the server feature set
@@ -842,29 +1185,36 @@ Also:
 
 ### W13. Documentation
 
-- `server/README.md`: the install guide (native, several traders, Docker,
-  updates, domain change, backups, `openalgo-ctl`), written for traders as
-  the web's `install/README.md` is, and kept true to the scripts (the web's
-  README has drifted from its scripts in several places).
+- `server/README.md`: the install guide (native on Ubuntu or Debian,
+  several traders, Docker, updates, domain change, backups, `openalgo-ctl`,
+  verifying the image with `cosign`), written for traders as the web's
+  `install/README.md` is, and kept true to the scripts (the web's README
+  has drifted from its scripts in several places).
 - A user guide chapter: "Running OpenAlgo on your own server" (DNS and
   Cloudflare, the broker redirect URL, the SDK base URL, TradingView
-  webhooks, signing in after a restart).
+  webhooks, TOTP at the first sign-in, signing in after a restart).
 - `CLAUDE.md`: a "Server build" section: the two features, what may not use
-  Tauri, the trusted-proxy rule, and that a change is not done until both
-  builds pass.
+  Tauri, the trusted-proxy rule, that "this computer" is `Source::Local`
+  and never an address, that the runner's host routes answer only the
+  in-process engine on a server, and that a change is not done until both
+  builds pass. Its OpenScript decision ("no Rust OpenScript engine until a
+  cross-engine conformance corpus exists") gains the server's embedded
+  engine.
 - `docs/INDEX.md` ("Install and operate" says today there is no server
   install), `README.md`, `docs/architecture.md` (the runner host),
-  `docs/user/troubleshooting.md` (locked after restart, port in use, the browser
-  missing, certificate renewal, Cloudflare 521).
+  `docs/user/troubleshooting.md` (locked after restart, port in use, a
+  strategy stopped for memory or for a slow bar, certificate renewal,
+  Cloudflare 521).
 
 ## What stays the same for the trader
 
-- **Locked after every restart.** As on desktop, after the service starts
-  (a reboot, an upgrade, a crash) the vault is locked until the trader signs
-  in. Until then `/api/v1` answers 503, webhooks and bots do not run and
-  broker sessions do not resume. A trader who relies on TradingView alerts
-  must sign in after a server restart. This differs from the web, whose
-  keys sit in `.env` and work at once (see open question 1).
+- **Locked after every restart** (decided 18 December 2026). As on desktop,
+  after the service starts (a reboot, an upgrade, a crash) the vault is
+  locked until the trader signs in. Until then `/api/v1` answers 503,
+  webhooks and bots do not run and broker sessions do not resume. A trader
+  who relies on TradingView alerts must sign in after a server restart, and
+  the server tells them on their alert channels when it waits for that.
+  This differs from the web, whose keys sit in `.env` and work at once.
 - **One broker logged in at a time**, the 03:00 IST boundary, sandbox mode,
   Semi-Auto and the Action Center, exactly as on desktop.
 - **The same API, the same addresses as the web's server install.**
@@ -885,14 +1235,16 @@ otherwise.
 | Gap | The web | This plan, now |
 | --- | --- | --- |
 | **Time zone of the server.** A server often runs on UTC. | #2792 moved market timings and the session window to IST midnight after a UTC server showed NSE at 03:45 to 10:00. | The desktop's sessions, calendar and square-off already work in IST. Four places still read the computer's own zone (`chrono::Local`): the alert time (`messaging/alerts.rs` `local_time`), the Telegram chart's date window (`messaging/telegram/bot.rs`), the Groww order reference date (`brokers/groww/orders.rs`) and the system information page (`services/system_info.rs`). They move to IST, with a test that runs them on a UTC clock. The installer's "switch the server to IST" question stays, but correctness must not depend on it. |
-| **Sign in after every restart.** | Keys sit in `.env`; webhooks work at once after a reboot. | The vault stays locked until the trader signs in (open question 1). Until that is decided otherwise, the server tells the trader on their alert channels (Telegram, Slack, Discord) when it has started and is waiting for a sign-in, so a reboot at 02:00 is not found at 09:15. |
-| **Remote MCP on a server.** | `install.sh` asks whether Remote MCP is on and whether AI clients may place orders. | On a server every MCP client is remote, so the 1.0.13 default (order placement through Remote MCP off) applies to all of them. The installer does not ask; the user guide says where the switch is (Admin, Remote MCP). |
+| **Sign in after every restart.** | Keys sit in `.env`; webhooks work at once after a reboot. | The vault stays locked until the trader signs in (decided 18 December 2026). The server tells the trader on their alert channels (Telegram, Slack, Discord) when it has started and is waiting for a sign-in, so a reboot at 02:00 is not found at 09:15. |
+| **Remote MCP on a server.** | `install.sh` asks whether Remote MCP is on and whether AI clients may place orders. | On a server every MCP client is remote (W5: a proxied caller is never this computer), so the 1.0.13 defaults (Remote MCP off, order placement through it off) apply to all of them. The installer does not ask; the user guide says where the switch is (Admin, Remote MCP). |
 | **Agent engines' command sandbox.** | `install.sh` offers bubblewrap so an agent bot's commands run in a box. | Not needed in 1.0.14: the desktop's Agent runs no engine commands yet. When the engines arrive (1.0.15), the server installers offer bubblewrap as the web's does. |
 | **Several instances on one host.** | `install-multi.sh` gives each instance its own cookie names (`session<i>`, `csrf_token<i>`). | The desktop's cookie is host-only (`session`, no `Domain`), so instances on different subdomains never share it. Instances are reached by subdomain only, never by port on one host name; the installers enforce that. |
-| **Healthcheck.** | Compose checks `/auth/check-setup`. | The image's `HEALTHCHECK` calls `/api/v1/ping`, which answers while locked (W10). |
-| **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 and 24.04 natively, everything else through Docker. |
-| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6). |
-| **Chromium.** | In the image for Telegram `/chart`. | In the image and the `.deb` for OpenScript live runs (W4); Telegram charts stay native. |
+| **Healthcheck.** | Compose checks `/auth/check-setup` with `curl`. | The image's `HEALTHCHECK` is the binary itself, `openalgo-server status --health`, which asks `/api/v1/ping` and counts the locked answer as healthy (W2, W10). |
+| **Container hardening.** | A non-root user pinned to UID 1000; otherwise Docker's defaults (a writable root, default capabilities, no resource limits). | Distroless runtime, read-only root, no capabilities, `no-new-privileges`, resource and log limits, signed image (W10, W11). |
+| **Registry.** | Docker Hub, `marketcalls/openalgo`. | GHCR, `ghcr.io/marketcalls/openalgo-server`, pushed with GitHub's own token (W11). |
+| **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 and 24.04 and Debian 12 and 13 natively, everything else through Docker. |
+| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6), then TOTP at the first sign-in. |
+| **Chromium.** | In the image for Telegram `/chart`. | No browser anywhere: Telegram charts are native, and OpenScript live runs use the embedded engine (W4). |
 
 ## Security on the open internet
 
@@ -911,14 +1263,45 @@ of W5 and W6:
   (WebSockets are supported); then nginx takes the client address from
   `CF-Connecting-IP` only for Cloudflare's published ranges, and the app
   still trusts nginx alone.
-- TOTP on the OpenAlgo login is recommended on a server and the guide says
-  so.
-- Run the `security-audit` skill on W5, W6 and the installers before the
-  first release, and record the result in `docs/security/`.
+
+### The checklist
+
+Every line is a "Done when" of the item it names, and the check that proves
+it. Nothing ships while a line is open.
+
+**The container (W10, W11, W12)**
+
+- [ ] Multi-stage build, distroless `cc` runtime, base images pinned by digest and updated by Dependabot (W10): `hadolint` in `server-docker`; the `docker` entry in `.github/dependabot.yml`.
+- [ ] Runs as 1000:1000 with a read-only root, `/data` (700) the only writable path, no capabilities, `no-new-privileges` (W10): `server-docker` reads `docker inspect` and the host's `/proc/<pid>/status` of the running container.
+- [ ] No shell, package manager or setuid file in the image (W10): `server-docker` lists the image's files.
+- [ ] Compose sets `tmpfs`, `init`, `pids_limit`, memory and CPU limits, `nofile`, log rotation, `restart: unless-stopped`, ports on `127.0.0.1` only, no Docker socket (W10): `server-docker` runs that compose file and checks `docker inspect`.
+- [ ] Healthcheck without `curl`, healthy while locked (W2, W10): `server-docker` waits for "healthy" before `setup`.
+- [ ] No secrets in the image, build arguments or environment (W10): `gitleaks` on the tree and a check of the image's history and config in `server-docker`.
+- [ ] No fixable HIGH or CRITICAL vulnerability outside the reviewed `.trivyignore` (W12): Trivy in `server-docker` (failing) and weekly in `security.yml`.
+- [ ] SBOM and provenance attached, every pushed digest signed keyless with cosign, digests in the release notes (W11): `server-docker-manifest`; `cosign verify` in the release job.
+
+**The web app on the internet (W5, W6, W7, W12)**
+
+- [ ] HSTS, `nosniff`, `Referrer-Policy`, `X-Frame-Options DENY`, a CSP with `frame-ancestors 'none'` and loopback-free `connect-src`, and `Permissions-Policy` on every response, from nginx and from the app (W5, W9): `server-web-scan`'s header checks; unit tests on the server feature set.
+- [ ] Session cookie `Secure`, `HttpOnly`, `SameSite=Lax` on the domain (`Strict` would break broker sign-in, W5): `server-web-scan`.
+- [ ] Only the configured domain and loopback answer; the IP address and any other name are refused by nginx and by the app (W5, W9): `host_allowed` tests; `server-web-scan`; the W9 install smoke.
+- [ ] Client identity only from the trusted proxy; budgets, limits and bans per visitor; the five availability guarantees hold for `Proxied`; a proxied caller is never this computer, `/mcp` included (W5): `source.rs` tests, `availability_guarantees_hold_on_every_surface`, an `/mcp` test through the proxy path.
+- [ ] TOTP required: the first sign-in after `setup` enrolls it before anything else opens (W6): an HTTP test on the server feature set; the install smoke signs in with a code.
+- [ ] Setup and start fresh from the command line only; Remote MCP and its order placement off by default; no tunnel and no LAN toggle in the build (W1, W6, W7): HTTP tests; `cargo tree` in `server-lint`.
+- [ ] The feed reached as `wss://<domain>/ws` through nginx with `Origin` checked (W5): `server-web-scan` and the install smoke.
+- [ ] Every non-public route refused to an anonymous request, from the reviewed list in `server/tests.rs` (W12): `server-web-scan`.
+- [ ] OWASP ZAP baseline through TLS with no high-risk finding (W12): `server-web-scan`.
+- [ ] The runner's host routes answer only the in-process engine (W4): an HTTP test that they refuse a request from any socket.
+
+**The review that ends phase 3**
+
+- [ ] The `security-audit` skill run over the server surface (W1, W2, W4 to W12, the installers), its result recorded in `docs/security/`.
+- [ ] An independent review by a fresh agent handed the code and the scripts, not this plan's conclusions.
+- [ ] Every finding of both fixed, or accepted by the maintainer with its reason, before the release.
 
 ## The trader's install, end to end
 
-Native:
+Native, on Ubuntu 22.04 or 24.04 or Debian 12 or 13 (x64 or ARM64):
 
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh
@@ -926,7 +1309,7 @@ chmod +x install.sh
 sudo ./install.sh                 # asks: IST, domain, fail2ban; then your OpenAlgo login
 ```
 
-Docker:
+Docker, on any Linux server with Docker's supported distributions:
 
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install-docker.sh
@@ -935,47 +1318,59 @@ sudo ./install-docker.sh
 ```
 
 Then, either way: in the broker's developer console set the redirect URL to
-`https://<domain>/<broker>/callback`, open `https://<domain>`, sign in and
-connect the broker.
+`https://<domain>/<broker>/callback`, open `https://<domain>`, sign in, set
+up TOTP (asked at the first sign-in) and connect the broker. On a Windows or
+macOS computer the answer is the desktop app; Docker Desktop there can run
+the image with the reference compose file, with HTTPS left to the trader.
 
 ## Estimate
 
-In Claude Code working hours, for an agent working in this repository on a
-Linux machine or WSL (Windows builds of this crate are slow), plus the time
-that cannot be compressed.
+In Claude Code working hours, plus the time that cannot be compressed. The
+maintainer's Mac (M1 Air, 8 GB, no Docker) builds the server feature and runs
+its Rust tests; every Linux, packaging, install and Docker check runs in
+GitHub CI (W12), so CI time is part of the elapsed time.
 
 | Item | Claude hours |
 | --- | --- |
 | W1 Cargo features | 3 to 5 |
 | W2 `openalgo-server` binary and CLI | 1.5 to 2.5 |
 | W3 Server keystore | 0.5 to 1 |
-| W4 `ChromiumHost` for OpenScript live runs, and the bundled browser | 3 to 5 |
+| W4 `EmbeddedHost`: the engine in QuickJS, the `Intl` shim, limits, the conformance adapter | 4 to 6 |
 | W5 Trusted proxy (native and Docker), Secure cookie, feed | 2 to 3 |
 | W6 `setup` and `reset` from the command line | 1 to 2 |
 | W7 Frontend and wording | 1 to 2 |
 | W8 `.deb` and systemd unit | 1.5 to 2.5 |
 | W9 Native installers (`install`, `install-multi`, `update`, `change-domain`, `openalgo-ctl`) | 4 to 6 |
 | W10 Dockerfile, compose, `install-docker.sh` | 2.5 to 4 |
-| W11 Image publishing | 0.5 to 1 |
+| W11 Image publishing to GHCR | 0.5 to 1 |
 | W12 CI and release | 3 to 5 |
 | W13 Documentation | 1.5 to 2.5 |
-| Security review pass | 1 to 2 |
+| Container hardening and its CI (W10 to W12: distroless, compose limits, hadolint, Trivy gate, cosign, the container test) | 1.5 to 2.5 |
+| Web hardening and its CI scan (W5 to W7, W12: headers, Host allowlist, the `Source::Local` rule, required TOTP, `server-web-scan` with ZAP) | 3 to 4 |
+| Security review: the `security-audit` skill pass and the independent review that ends phase 3 | 3 to 5 |
 | Gaps against the web (above) | 1 to 2 |
-| **Total** | **27 to 45** |
+| **Total** | **34.5 to 56** |
+
+The 17 December estimate was 27 to 45. Since then: W4 became the embedded
+engine (4 to 6, was 3 to 5 with the Chromium bundling, now dropped), and
+the 18 December security requirements added container hardening (1.5 to
+2.5), web hardening (3 to 4) and a deeper review (2 to 3 on top of the
+existing 1 to 2).
 
 After W1 and W2 land, the Rust items (W3 to W7) and the packaging items (W8
 to W11) are independent and can run in parallel worktrees (the
-`parallel-work` skill), which brings the elapsed time to about 12 to 18
-hours.
+`parallel-work` skill), which brings the elapsed time to about 15 to 22
+hours, CI waits included.
 
 Not in Claude hours:
 
 - The maintainer's review of W5, W6 and the installers (who can reach a
   trading account over the internet): about 4 to 6 hours.
-- Real servers: a fresh Ubuntu VPS on amd64 and one on arm64 with a real
-  domain, for the certbot path CI cannot exercise.
+- Real servers: a fresh Ubuntu or Debian VPS on amd64 and one on arm64 with
+  a real domain, for the certbot path CI cannot exercise.
 - One full trading day on such a server with a real broker, in sandbox and
-  then Live, watching descriptors and memory (`perf::endurance`).
+  then Live, watching descriptors and memory (`perf::endurance`), with at
+  least one OpenScript run on the embedded engine.
 - CI time for every job on every platform.
 
 ## Phasing
@@ -984,37 +1379,44 @@ The maintainer's three phases, all in 1.0.14:
 
 | Phase | Items | Result |
 | --- | --- | --- |
-| 1. It runs without a window | W1, W2, W3, W4 | `openalgo-server serve` works on Ubuntu behind loopback, live OpenScript runs included |
-| 2. Safe on the internet | W5, W6, W7, and the time-zone fix in the gaps below | Usable through nginx on a domain |
-| 3. Ship it | W8 to W12 | `.deb` and Docker image for x64 and ARM64, installers, proven in CI |
+| 1. It runs without a window | W1, W2, W3, W4 (the embedded engine) | `openalgo-server serve` works on Linux behind loopback, live OpenScript runs included, the conformance suite green through the embedded host |
+| 2. Safe on the internet | W5, W6, W7, the web hardening of W5 and W6, and the time-zone fix in the gaps above | Usable through nginx on a domain, with TOTP required |
+| 3. Ship it | W8 to W12, then the security review | `.deb` for x64 and ARM64 on Ubuntu and Debian, the hardened and signed Docker image on GHCR, installers, proven in CI; every checklist line closed |
 | Throughout | W13 | Each phase ships with its docs |
 
 Within phase 1, W1 and W2 come first; W3 and W4 then run in parallel.
 
 ## Open questions for the maintainer
 
-1. **Locked after restart.** Keep the desktop rule (nothing runs until the
-   trader signs in), or allow an opt-in unlock for servers (for example a
-   key file readable only by the service user), closer to the web where keys
-   in `.env` work at once? The plan assumes the rule stays.
-2. **Product identity.** OpenAlgo Mobile tells desktop from web by `product`
-   in app-info (`docs/mobile.md`). Should the server build report
-   `desktop`, `server`, or `web`? It decides which features the phone
-   expects.
+1. **Locked after restart.** Decided (18 December 2026): the desktop rule
+   stays. Nothing runs until the trader signs in, and the restart-waiting
+   alert stays.
+2. **Product identity.** Decided (18 December 2026): `server`. W7 records
+   that OpenAlgo Mobile 0.2.x reads any value but `desktop` as OpenAlgo web
+   and would judge `1.0.14` against web's feature floors, so a Mobile
+   release that knows `server` goes first, or the fallback in W7 is used.
 3. **Release version.** Decided: 1.0.14 (maintainer, 17 December 2026).
 4. **Account setup.** Keep setup on the command line only (this plan), or
    allow a one-time setup link printed by the installer, closer to the web's
    first-visitor setup?
-5. **Names.** `openalgo-server` for the binary, the package and the image
-   (`marketcalls/openalgo-server`), or `openalgo-desktop-server`? The
-   Docker Hub repository has to exist before the first push.
-6. **Chromium on native Ubuntu.** Bundle a pinned headless Chromium in the
-   `.deb` (about 100 MB per architecture, updated with each release, this
-   plan), or require the trader to install one (Google Chrome on amd64; on
-   arm64 there is no non-snap package on Ubuntu)?
-7. **Native distributions.** Ubuntu 22.04 and 24.04 only, or Debian 12 and
-   13 as well (the `.deb` would install; it is a matter of testing them)?
+5. **Names.** Decided (18 December 2026): `openalgo-server` for the binary,
+   the package and the image, published as
+   `ghcr.io/marketcalls/openalgo-server` with GitHub's own token (W11).
+6. **Chromium.** Answered by the 18 December decision: no browser is
+   needed. OpenScript live runs use the embedded engine (W4) and Telegram
+   charts are native, so neither the `.deb` nor the image carries Chromium.
+7. **Native distributions.** Ubuntu 22.04 and 24.04 and Debian 12 and 13
+   are the native targets (18 December 2026), with Debian checked in CI
+   containers. Should `install.sh` also handle the RHEL family (dnf) as the
+   web's does, or do those stay Docker-only? And should the Debian rows get
+   real VMs before the release, beyond the CI containers?
 8. **The environment-variable rule.** CLAUDE.md says the app reads no
    environment variables but three. The server reads flags only; the
-   systemd `EnvironmentFile` is expanded by systemd into flags and never
-   read by the app. Confirm that is acceptable.
+   systemd `EnvironmentFile` is expanded by systemd into flags, and the
+   compose file's `OPENALGO_VERSION`, `HTTP_PORT`, `OPENALGO_MEMORY` and the
+   rest are interpolated by Docker Compose on the host; the app reads none
+   of them. Confirm that is acceptable.
+9. **TOTP required on the server.** This plan makes two-factor sign-in
+   mandatory on the server build (W6): the first sign-in after `setup`
+   enrolls TOTP before anything else opens. It is the plan's default and the
+   maintainer can reverse it, leaving TOTP optional as on the desktop.
