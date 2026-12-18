@@ -313,13 +313,34 @@ jobs:
               '    command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]' \
               | sudo tee /opt/openalgo-server/openalgo-ci-test/docker-compose.override.yaml
           fi
-          sudo server/install/install-docker.sh --yes --no-tls --domain openalgo.ci.test --image "${IMAGE}:ci"
+          # The CI image is built here and signed by nobody: --skip-verify,
+          # which the next step checks is warned about and logged.
+          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci"
           sudo openalgo-ctl list
           sudo openalgo-ctl status openalgo-ci-test
       - name: A second run changes nothing
         run: |
-          sudo server/install/install-docker.sh --yes --no-tls --domain openalgo.ci.test --image "${IMAGE}:ci" 2>&1 | tee "${RUNNER_TEMP}/second.txt"
+          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci" 2>&1 | tee "${RUNNER_TEMP}/second.txt"
           grep -q "Nothing changed" "${RUNNER_TEMP}/second.txt"
+      - name: The signature check fails closed
+        # Without --skip-verify an image the release workflow did not sign
+        # is refused before anything is created, by the pinned cosign the
+        # installer downloaded and checked by its SHA-256; --skip-verify
+        # was recorded in the install log.
+        run: |
+          # shellcheck disable=SC2024 # the output file is the runner's, written without sudo
+          if sudo server/install/install-docker.sh --yes --no-tls --domain unsigned.ci.test --image "${IMAGE}:ci" \
+              > "${RUNNER_TEMP}/unsigned.txt" 2>&1; then
+            cat "${RUNNER_TEMP}/unsigned.txt"
+            echo "::error::install-docker.sh used an unsigned image without --skip-verify."
+            exit 1
+          fi
+          cat "${RUNNER_TEMP}/unsigned.txt"
+          grep -q "signature cannot be checked" "${RUNNER_TEMP}/unsigned.txt"
+          test ! -e /opt/openalgo-server/unsigned-ci-test
+          sudo test -x /usr/local/lib/openalgo-server/cosign
+          sudo /usr/local/lib/openalgo-server/cosign version | grep -q 'v3\.1\.7'
+          sudo sh -c 'grep -l -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log' | grep -q .
       - name: Headers, cookie, names, anonymous routes, the feed's Origin check
         run: server/ci/web-checks.sh openalgo.ci.test 5000
       - name: OWASP ZAP baseline through TLS (fails on a high-risk finding)
@@ -341,7 +362,7 @@ jobs:
           retention-days: 14
       - name: update.sh to the same image and back
         run: |
-          sudo server/install/update.sh --image "${IMAGE}:ci" --force --yes
+          sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force --yes
           sudo openalgo-ctl status openalgo-ci-test
       - name: Logs
         if: failure()

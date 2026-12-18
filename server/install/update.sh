@@ -11,14 +11,15 @@
 # 3. Stops each instance and copies its data folder to
 #    /var/backups/openalgo/<instance>/<timestamp>.
 # 4. Installs the new package (checksum verified) or pulls the new image by
-#    digest (signature verified when cosign is installed).
+#    digest, refused unless the pinned cosign verifies its signature.
 # 5. Starts each instance (the data is upgraded as it opens) and waits for
 #    it to answer.
 # 6. Rolls back what does not come up: the previous package or image, the
 #    backed-up data, started again, and says so.
 #
-# Options: --version <x.y.z>, --force, --yes; for tests --deb <file> (a
-# package file) and --image <ref> (an image already on this host).
+# Options: --version <x.y.z>, --force, --yes; --deb <file> (a package
+# file) and --image <ref> (an image already on this host); --skip-verify
+# (do not check the image's signature: warns, and the log records it).
 
 set -euo pipefail
 
@@ -45,6 +46,7 @@ while [ $# -gt 0 ]; do
         --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
         --deb) DEB="$(readlink -f "${2:?--deb needs a file}")"; shift 2 ;;
         --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --skip-verify) SKIP_VERIFY=1; shift ;;
         --force) FORCE=1; shift ;;
         --yes) ASSUME_YES=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -63,28 +65,36 @@ refuse_market_hours() {
 # Native instances share one package: all are stopped and backed up, the
 # package moves, and if any instance does not come up, the old package and
 # every instance's backup go back (they were all upgraded by the new one).
+# Called as `update_native ... || rc=1`, where set -e does not apply, so
+# every step that fails returns by itself.
 update_native() {
     local instances=("$@") old new_deb new old_deb i failed=()
     declare -A backups=()
     detect_arch
-    old=$(installed_version)
+    old=$(installed_version) || old=""
     [ -n "$old" ] || die "Native instances exist but the openalgo-server package is not installed."
     if [ -n "$DEB" ]; then
         new_deb="$DEB"
     else
-        new_deb=$(download_deb "${VERSION:-$(latest_version)}")
+        new_deb=$(download_deb "${VERSION:-$(latest_version)}") || return 1
     fi
-    new=$(dpkg-deb -f "$new_deb" Version)
+    new=$(dpkg-deb -f "$new_deb" Version) || { log_message "${new_deb} is not a package." "$RED"; return 1; }
     if [ "$new" = "$old" ] && [ -z "$DEB" ]; then
         log_message "openalgo-server ${old}: already this version." "$GREEN"
         return 0
     fi
     old_deb="${OPENALGO_PACKAGE_CACHE}/openalgo-server_${old}_${ARCH}.deb"
-    [ -f "$old_deb" ] || old_deb=$(download_deb "$old")
+    [ -f "$old_deb" ] || old_deb=$(download_deb "$old") \
+        || { log_message "The installed version ${old} cannot be fetched again to roll back to, so nothing was updated." "$RED"; return 1; }
     log_message "\nUpdating openalgo-server ${old} to ${new} (${instances[*]})..." "$BLUE"
     for i in "${instances[@]}"; do
         stop_instance "$i"
-        backups[$i]=$(backup_instance "$i")
+        if ! backups[$i]=$(backup_instance "$i"); then
+            log_message "The backup of ${i} failed, so nothing was updated." "$RED"
+            local j
+            for j in "${instances[@]}"; do start_instance "$j" || true; done
+            return 1
+        fi
         log_message "Backup of ${i}: ${backups[$i]}" "$GREEN"
     done
     install_deb "$new_deb"
@@ -110,21 +120,28 @@ update_native() {
 }
 
 # A Docker instance moves on its own: image, backup and rollback are its own.
+# Called as `update_docker ... || rc=1` (no set -e): an image that is not
+# pulled or not verified returns before the instance is touched.
 update_docker() {
     local i="$1" old new backup
     old=$(docker_image_of "$i")
     if [ -n "$IMAGE" ]; then
-        new="$IMAGE"
+        new=$(local_image "$IMAGE") || return 1
     else
-        new=$(pull_image "${VERSION:-$(latest_version)}")
+        new=$(pull_image "${VERSION:-$(latest_version)}") || return 1
     fi
+    [ -n "$new" ] || return 1
     if [ "$new" = "$old" ] && [ -z "$IMAGE" ]; then
         log_message "${i}: already ${old}." "$GREEN"
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
     stop_instance "$i"
-    backup=$(backup_instance "$i")
+    if ! backup=$(backup_instance "$i"); then
+        log_message "The backup of ${i} failed, so it was not updated." "$RED"
+        start_instance "$i" || true
+        return 1
+    fi
     log_message "Backup of ${i}: ${backup}" "$GREEN"
     set_docker_image "$i" "$new"
     start_instance "$i" || true
@@ -145,6 +162,7 @@ update_docker() {
 
 require_root
 init_log update
+note_skip_verify
 refuse_market_hours
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
@@ -152,6 +170,10 @@ mapfile -t DOCKER < <(docker_instances)
 rc=0
 if [ ${#NATIVE[@]} -gt 0 ]; then
     update_native "${NATIVE[@]}" || rc=1
+fi
+if [ ${#DOCKER[@]} -gt 0 ]; then
+    detect_arch
+    install_cosign
 fi
 for i in "${DOCKER[@]}"; do
     update_docker "$i" || rc=1

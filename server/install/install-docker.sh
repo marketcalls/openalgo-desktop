@@ -9,7 +9,8 @@
 # The native install.sh with Docker in place of the package: installs Docker
 # (get.docker.com) when it is missing, and nginx, certbot and the firewall on
 # the host; pulls ghcr.io/marketcalls/openalgo-server by digest (no build on
-# the server) and, with cosign installed, verifies its signature; writes
+# the server) and refuses it unless a pinned cosign (installed here,
+# checked by its SHA-256) verifies its signature; writes
 # /opt/openalgo-server/<instance>/docker-compose.yaml from the reference
 # compose file with the next free ports (5000+n, 8765+n) and network
 # (172.30.n.0/24); the same nginx site and certificate as install.sh; asks
@@ -21,7 +22,9 @@
 #
 # Options for unattended runs:
 #   --domain <name>, --email <address>, --version <x.y.z>, --yes, --no-tls   as install.sh
-#   --image <ref>     use this image, already on the host, instead of pulling (tests)
+#   --image <ref>     use this image, already on the host, instead of pulling
+#   --skip-verify     do not check the image's signature (warns, and the
+#                     install log records it); needed for an image you built
 
 set -euo pipefail
 
@@ -49,6 +52,7 @@ while [ $# -gt 0 ]; do
         --email) EMAIL="${2:?--email needs a value}"; shift 2 ;;
         --version) VERSION="${2:?--version needs a value}"; VERSION="${VERSION#v}"; shift 2 ;;
         --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
+        --skip-verify) SKIP_VERIFY=1; shift ;;
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
@@ -130,7 +134,7 @@ create_docker_instance() {
     offset=$(next_free_offset)
     subnet_free "$offset" || die "Docker network 172.30.${offset}.0/24 is already in use on this host."
     if [ -n "$IMAGE" ]; then
-        image="$IMAGE"
+        image=$(local_image "$IMAGE")
     else
         image=$(pull_image "${VERSION:-$(latest_version)}")
     fi
@@ -156,6 +160,7 @@ wait_healthy() {
 
 require_root
 init_log install-docker
+note_skip_verify
 detect_os docker
 detect_arch
 read_domain "$DOMAIN_ARG"
@@ -165,6 +170,7 @@ INSTANCE=$(instance_for_domain "$DOMAIN")
 setup_timezone
 setup_swap
 install_host_packages
+install_cosign
 install_docker
 install_tools
 create_docker_instance

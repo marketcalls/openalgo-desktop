@@ -31,6 +31,13 @@ OPENALGO_FIRST_WS_PORT=8765
 # The identity that signs the image (W11): server.yml on master, keyless.
 OPENALGO_COSIGN_IDENTITY='^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$'
 OPENALGO_COSIGN_ISSUER='https://token.actions.githubusercontent.com'
+# The cosign that checks it: a pinned release, its SHA-256 per architecture
+# from the release's cosign_checksums.txt, kept apart from any cosign the
+# server already has. Moving the pin is a reviewed change of these lines.
+OPENALGO_COSIGN_VERSION=v3.1.7
+OPENALGO_COSIGN_SHA256_amd64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+OPENALGO_COSIGN_SHA256_arm64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
+OPENALGO_COSIGN=/usr/local/lib/openalgo-server/cosign
 
 if [ -t 2 ]; then
     RED='\033[0;31m'
@@ -45,6 +52,8 @@ LOG_FILE=/dev/null
 ASSUME_YES=0
 # Set to 1 by any step that changed the server; report_changes says so.
 CHANGED=0
+# 1 only with --skip-verify: the image's signature is not checked.
+SKIP_VERIFY=0
 
 # ---------------------------------------------------------------- messages
 
@@ -415,29 +424,99 @@ instance_data_path() {
     esac
 }
 
-# Verifies the image's signature (W11) when cosign is installed.
-verify_image() {
-    local ref="$1"
-    if ! command -v cosign >/dev/null 2>&1; then
-        log_message "cosign is not installed, so the image's signature was not checked (server/README.md shows how)." "$YELLOW"
-        return 0
-    fi
-    cosign verify --certificate-identity-regexp "$OPENALGO_COSIGN_IDENTITY" \
-        --certificate-oidc-issuer "$OPENALGO_COSIGN_ISSUER" "$ref" >/dev/null \
-        || check_status "The image ${ref} is not signed by the OpenAlgo release workflow. Nothing was changed."
-    log_message "Image signature verified." "$GREEN"
+# ------------------------------------------------- the image's signature
+# Fail closed (W11): an image is used only once the pinned cosign has checked
+# that server.yml on master signed it. Only --skip-verify skips the check,
+# and says so on the screen and in the install log.
+
+# --skip-verify, after init_log so the log records it.
+note_skip_verify() {
+    [ "$SKIP_VERIFY" -eq 1 ] || return 0
+    log_message "WARNING: --skip-verify: the image's signature will NOT be checked. Anyone who can change the image you pull, or the image on this server, can run their code with your broker session. Use it only for an image you built or checked yourself." "$RED"
 }
 
-# Pulls <image>:<version> and prints it pinned by digest.
+cosign_sum() {
+    case "${ARCH:?}" in
+        amd64) echo "$OPENALGO_COSIGN_SHA256_amd64" ;;
+        arm64) echo "$OPENALGO_COSIGN_SHA256_arm64" ;;
+    esac
+}
+
+# The pinned cosign at OPENALGO_COSIGN, downloaded and checked by its
+# SHA-256 unless already there and intact.
+install_cosign() {
+    local want tmp
+    [ "$SKIP_VERIFY" -eq 0 ] || return 0
+    want=$(cosign_sum)
+    if [ -x "$OPENALGO_COSIGN" ] && [ "$(sha256sum "$OPENALGO_COSIGN" | cut -d' ' -f1)" = "$want" ]; then
+        return 0
+    fi
+    log_message "\nInstalling cosign ${OPENALGO_COSIGN_VERSION}, which checks the image's signature..." "$BLUE"
+    tmp=$(mktemp)
+    if ! curl -fsSL -m 300 --retry 3 -o "$tmp" \
+        "https://github.com/sigstore/cosign/releases/download/${OPENALGO_COSIGN_VERSION}/cosign-linux-${ARCH}"; then
+        rm -f "$tmp"
+        die "Could not download cosign, which checks the image's signature, so no image was pulled. Check this server's internet access and run the installer again."
+    fi
+    if [ "$(sha256sum "$tmp" | cut -d' ' -f1)" != "$want" ]; then
+        rm -f "$tmp"
+        die "The cosign download did not match its published checksum, so it was not used and no image was pulled."
+    fi
+    install -D -m 0755 -o root -g root "$tmp" "$OPENALGO_COSIGN"
+    rm -f "$tmp"
+    echo "cosign ${OPENALGO_COSIGN_VERSION} at ${OPENALGO_COSIGN}" >> "$LOG_FILE"
+}
+
+# Refuses (exits) unless <image>@<digest> carries the release workflow's
+# keyless signature; with --skip-verify, warns and goes on.
+verify_image() {
+    local ref="$1"
+    if [ "$SKIP_VERIFY" -eq 1 ]; then
+        log_message "Signature of ${ref} NOT checked (--skip-verify)." "$RED"
+        return 0
+    fi
+    [ -x "$OPENALGO_COSIGN" ] && [ "$(sha256sum "$OPENALGO_COSIGN" | cut -d' ' -f1)" = "$(cosign_sum)" ] \
+        || die "The signature check cannot run (cosign is missing or changed), so ${ref} was not used. Nothing was changed."
+    if ! "$OPENALGO_COSIGN" verify --certificate-identity-regexp "$OPENALGO_COSIGN_IDENTITY" \
+        --certificate-oidc-issuer "$OPENALGO_COSIGN_ISSUER" "$ref" >> "$LOG_FILE" 2>&1; then
+        die "The image ${ref} is not signed by the OpenAlgo release workflow, or its signature could not be checked, so it was not used. Nothing was changed. Details: ${LOG_FILE}."
+    fi
+    log_message "Image signature verified: ${ref}" "$GREEN"
+}
+
+# <ref> pinned to its registry digest, for an image already on this host.
+image_digest_ref() {
+    local ref="$1" digest
+    digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
+        | grep -m1 "^${OPENALGO_IMAGE}@" | cut -d@ -f2 || true)
+    [ -n "$digest" ] && echo "${OPENALGO_IMAGE}@${digest}"
+}
+
+# Pulls <image>:<version>, checks its signature and prints it pinned by digest.
 pull_image() {
-    local version="$1" ref digest
+    local version="$1" ref pinned
     ref="${OPENALGO_IMAGE}:${version}"
     docker pull -q "$ref" >/dev/null || check_status "Could not download ${ref}."
-    digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" \
-        | grep -m1 "^${OPENALGO_IMAGE}@" | cut -d@ -f2)
-    [ -n "$digest" ] || die "Could not read the digest of ${ref}."
-    verify_image "${OPENALGO_IMAGE}@${digest}"
-    echo "${ref}@${digest}"
+    pinned=$(image_digest_ref "$ref") || die "Could not read the digest of ${ref}."
+    verify_image "$pinned"
+    echo "${ref}@${pinned#*@}"
+}
+
+# --image <ref>: an image already on this host. Used as is only with
+# --skip-verify; otherwise it must be a pulled release image, and its
+# digest is checked like a pulled one.
+local_image() {
+    local ref="$1" pinned
+    docker image inspect "$ref" >/dev/null 2>&1 || die "There is no image ${ref} on this server."
+    if [ "$SKIP_VERIFY" -eq 1 ]; then
+        verify_image "$ref"
+        echo "$ref"
+        return 0
+    fi
+    pinned=$(image_digest_ref "$ref") \
+        || die "${ref} was not pulled from ${OPENALGO_IMAGE}, so its signature cannot be checked. Nothing was changed. To use it anyway: --skip-verify."
+    verify_image "$pinned"
+    echo "$pinned"
 }
 
 # The image line of an instance's compose file.
