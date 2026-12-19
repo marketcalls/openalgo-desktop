@@ -337,14 +337,14 @@ fn spot_limit_payload() {
 #[test]
 fn unknown_exchange_and_option_orders_are_refused_with_a_way_forward() {
     let m = master();
-    let spot = m.by_symbol("BTCINR", "CRYPTO").unwrap();
+    let spot = m.by_symbol("CRYPTO", "BTCINR").unwrap();
     assert_eq!(
         tradable("BTCINR", Exchange::Crypto, &spot).unwrap(),
         Tradable::Spot
     );
     let e = tradable("BTCINR", Exchange::Nse, &spot).unwrap_err();
     assert!(e.to_string().contains("CRYPTO"), "{e}");
-    let ce = m.by_symbol("BTC17DEC2644250CE", "CRYPTO").unwrap();
+    let ce = m.by_symbol("CRYPTO", "BTC17DEC2644250CE").unwrap();
     let e = tradable("BTC17DEC2644250CE", Exchange::Crypto, &ce).unwrap_err();
     assert!(e.to_string().contains("CoinDCX app"), "{e}");
 }

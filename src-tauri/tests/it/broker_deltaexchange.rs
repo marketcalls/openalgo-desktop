@@ -1613,12 +1613,14 @@ async fn capabilities_advertise_crypto_and_leverage() {
     assert_eq!(b.broker_type(), "crypto");
     assert!(b.leverage_config());
     assert_eq!(b.supported_exchanges(), &[Exchange::Crypto]);
-    // Every other compiled adapter keeps the defaults.
+    // The crypto brokers (Delta Exchange, CoinDCX) take leverage; every
+    // other compiled adapter keeps the defaults.
     let reg = BrokerRegistry::new();
     for id in reg.ids() {
         let a = reg.get(&id).unwrap();
-        if id == "deltaexchange" {
-            assert!(a.leverage_config());
+        if openalgo_desktop_lib::brokers::catalog::is_crypto(&id) {
+            assert!(a.leverage_config(), "{}", id);
+            assert_eq!(a.broker_type(), "crypto", "{}", id);
         } else {
             assert!(!a.leverage_config(), "{}", id);
             assert_eq!(a.broker_type(), "IN_stock", "{}", id);
