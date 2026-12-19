@@ -144,6 +144,7 @@ impl SecurityManager {
                     Ok(false) => return Opened::WrongPassword,
                     Err(o) => return o,
                 }
+                Self::rehash_if_old(db, &keys, account.id, hash, password);
                 self.tidy_after_move(db, row.keychain_cleanup, from);
                 Opened::Keys(Unlocked(Arc::new(keys)))
             }
@@ -191,6 +192,34 @@ impl SecurityManager {
                 }
             },
             KeyState::NoAccount | KeyState::MoveInAppWindow => Opened::WrongPassword,
+        }
+    }
+
+    /// A password hash made otherwise than this build makes one
+    /// (`hashing::needs_rehash`) is stored again once the password is
+    /// proven (web login eval `password-rehashed-when-the-parameters-change`):
+    /// under the vault lock the sign-in holds, and only while it is still
+    /// the hash this sign-in checked. The password and the keys are
+    /// unchanged, so no session ends; a failure keeps the old hash, which
+    /// still works.
+    fn rehash_if_old(db: &SqliteDb, keys: &Keys, id: i64, old: &str, password: &str) {
+        if !hashing::needs_rehash(old) {
+            return;
+        }
+        let stored = hashing::hash_password(keys.pepper.expose(), password).and_then(|new| {
+            let conn = db.conn()?;
+            Ok(conn.execute(
+                "UPDATE users SET password_hash = ?1, updated_at = datetime('now')
+                 WHERE id = ?2 AND password_hash = ?3",
+                rusqlite::params![new, id, old],
+            )?)
+        });
+        match stored {
+            Ok(1) => {
+                tracing::info!("The password hash was stored again with the current parameters")
+            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!("The password hash could not be stored again: {}", e),
         }
     }
 

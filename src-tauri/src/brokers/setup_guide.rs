@@ -765,8 +765,21 @@ mod tests {
             ("dhan", "client_id:::api_key"),
             ("flattrade", "client_id:::api_key"),
             ("fivepaisa", "User_Key:::User_ID:::client_id"),
+            ("shoonya", "userid:::client_id"),
+            ("zebu", "userid:::client_id"),
+            ("tradesmart", "userid:::app_key"),
         ] {
             assert!(guide(b).fields[0].hint.contains(format), "{b}");
+            // Web login eval `credential-schema`: a key without the
+            // separator or with an extra part is refused at save, naming
+            // the layout.
+            for malformed in ["evalsplainkey", "a:::b:::c:::d"] {
+                let refused = crate::services::broker_config_service::BrokerConfigService::check_api_key_format(b, malformed);
+                assert!(
+                    refused.is_err_and(|m| m.contains(format)),
+                    "{b} {malformed}"
+                );
+            }
         }
     }
 

@@ -145,6 +145,64 @@ async fn non_public_destinations_are_refused() {
     );
 }
 
+/// Web security eval `ssrf-flow-http-node-refuses-internal` and its
+/// notation sweep: other ways of writing loopback and cloud metadata
+/// addresses (decimal, octal, hex, short forms, IPv4-mapped, NAT64 and 6to4
+/// IPv6, full-width digits, metadata host names) are refused and nothing is
+/// sent. The names resolve here as the system resolver would answer them,
+/// so the refusal is the address check, not an unknown name.
+#[tokio::test]
+async fn other_notations_of_internal_addresses_are_refused() {
+    let mut http = Arc::into_inner(stub(reply(200, "{}"))).unwrap();
+    let loopback: IpAddr = "127.0.0.1".parse().unwrap();
+    let metadata: IpAddr = "169.254.169.254".parse().unwrap();
+    for name in [
+        "2130706433",
+        "0177.0.0.1",
+        "0x7f.1",
+        "017700000001",
+        "0x7f000001",
+        "127.1",
+    ] {
+        http.names.insert(name.to_string(), vec![loopback]);
+    }
+    for name in [
+        "metadata.google.internal",
+        "metadata.goog",
+        "instance-data.ec2.internal",
+    ] {
+        http.names.insert(name.to_string(), vec![metadata]);
+    }
+    let http = Arc::new(http);
+    let c = ctx_with(http.clone());
+    for url in [
+        "http://2130706433/",
+        "http://0177.0.0.1/",
+        "http://0x7f.1/",
+        "http://017700000001/",
+        "http://0x7f000001/",
+        "http://127.1/",
+        "http://metadata.google.internal/computeMetadata/v1/",
+        "http://metadata.goog/",
+        "http://instance-data.ec2.internal/latest/",
+        "http://100.100.100.200/latest/meta-data/",
+        "http://169.254.170.2/v2/credentials",
+        "http://[::ffff:a9fe:a9fe]/",
+        "http://[::ffff:169.254.169.254]/",
+        "http://[64:ff9b::a9fe:a9fe]/",
+        "http://[2002:a9fe:a9fe::]/",
+        "http://[fd00:ec2::254]/",
+        "http://[::]/",
+        "http://0.0.0.0/",
+        "http://\u{ff11}\u{ff12}\u{ff17}.0.0.1/",
+    ] {
+        let out = run(&HttpRequest, &c, json!({"url": url, "method": "GET"})).await;
+        assert!(out.is_error(), "{}", url);
+        assert!(out.failure_message().contains("refusing"), "{}", url);
+    }
+    assert!(http.sent.lock().is_empty(), "something was sent");
+}
+
 /// N-httpRequest-07: carrier-grade NAT (the Tailscale range) is refused.
 /// Python counts 100.64.0.0/10 as public (fails on the web: it sends).
 #[tokio::test]

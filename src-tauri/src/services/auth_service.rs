@@ -315,8 +315,20 @@ impl AuthService {
         let Some(secret) = row.totp_secret(&state.security)? else {
             return Ok(false);
         };
+        Ok(Self::spend_code(
+            state,
+            &row.username,
+            secret.expose(),
+            code,
+        ))
+    }
+
+    /// Whether `code` is the account's code for about now and its time step
+    /// was not used before; a right one spends its step, so each code works
+    /// once (web login eval `totp-code-works-once`).
+    fn spend_code(state: &AppState, username: &str, secret: &str, code: &str) -> bool {
         let now = state.now().timestamp().max(0) as u64;
-        Ok(totp::verify(secret.expose(), code, now))
+        totp::verify(secret, code, now).is_some_and(|step| state.totp_steps.spend(username, step))
     }
 
     /// The authenticator code of a sign-in still waiting for it, checked
@@ -335,8 +347,12 @@ impl AuthService {
         let Some(secret) = row.totp_secret(&keys.manager())? else {
             return Ok(false);
         };
-        let now = state.now().timestamp().max(0) as u64;
-        Ok(totp::verify(secret.expose(), code, now))
+        Ok(Self::spend_code(
+            state,
+            &row.username,
+            secret.expose(),
+            code,
+        ))
     }
 
     /// The authenticator a sign-in waiting to enroll one (`EnrollTotp`)
@@ -587,6 +603,7 @@ impl AuthService {
     /// next sign-in brings them back (`messaging::autostart`).
     pub async fn lock_everything(ctx: &std::sync::Arc<AppState>) {
         ctx.security.lock_with(|| ctx.sessions.clear());
+        Self::void_broker_sign_ins(ctx);
         ctx.agent.stop_all();
         ctx.flow.stop_all(crate::flow::STOP_GRACE).await;
         ctx.messaging.shutdown().await;
@@ -597,6 +614,18 @@ impl AuthService {
         ctx.clear_symbol_cache();
         Self::forget_adapter_state(ctx).await;
         tracing::info!("Keys locked until the next sign-in");
+    }
+
+    /// Every broker sign-in started before the logout is voided: its
+    /// broker's answer cannot complete it afterwards.
+    fn void_broker_sign_ins(ctx: &AppState) {
+        let voided = ctx
+            .sqlite
+            .conn()
+            .and_then(|c| crate::db::sqlite::oauth_state::clear(&c));
+        if let Err(e) = voided {
+            tracing::error!("The broker sign-ins in progress could not be voided: {}", e);
+        }
     }
 
     /// `on_logout` of every broker adapter, not only the logged-in one: an

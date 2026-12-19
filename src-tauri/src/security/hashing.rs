@@ -14,12 +14,60 @@ use zeroize::Zeroize;
 pub const PEPPER_SIZE: usize = 32;
 
 /// OWASP baseline for Argon2id. Parameters are stored in the PHC string, so
-/// verification of older hashes keeps working if these change.
+/// verification of older hashes keeps working if these change, and a
+/// sign-in stores such a hash again with these ([`needs_rehash`]).
+fn account_params() -> Result<Params> {
+    Params::new(19456, 2, 1, None).map_err(|e| AppError::Internal(format!("argon2 params: {}", e)))
+}
+
 fn argon2() -> Result<Argon2<'static>> {
     ARGON2_RUNS.with(|n| n.set(n.get() + 1));
-    let params = Params::new(19456, 2, 1, None)
+    Ok(Argon2::new(
+        Algorithm::Argon2id,
+        Version::V0x13,
+        account_params()?,
+    ))
+}
+
+/// `password` hashed with other Argon2id parameters, as an older build
+/// would have stored it (tests of [`needs_rehash`] and the sign-in that
+/// acts on it).
+#[cfg(test)]
+pub(crate) fn hash_with_params(
+    pepper: &[u8],
+    password: &str,
+    m: u32,
+    t: u32,
+    p: u32,
+) -> Result<String> {
+    use argon2::PasswordHasher;
+    let params = Params::new(m, t, p, None)
         .map_err(|e| AppError::Internal(format!("argon2 params: {}", e)))?;
-    Ok(Argon2::new(Algorithm::Argon2id, Version::V0x13, params))
+    let salt = SaltString::generate(&mut OsRng);
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
+        .hash_password(peppered(pepper, password).as_bytes(), &salt)
+        .map(|h| h.to_string())
+        .map_err(phc_error)
+}
+
+/// Whether a password hash this build can read was made otherwise than it
+/// makes one now (another algorithm, version, memory, pass or lane count,
+/// or output length): a sign-in that proves its password stores it again
+/// (web login eval `password-rehashed-when-the-parameters-change`).
+pub fn needs_rehash(hash: &str) -> bool {
+    let (Ok(parsed), Ok(current)) = (PasswordHash::new(hash), account_params()) else {
+        return false;
+    };
+    let same_params = Params::try_from(&parsed).is_ok_and(|p| {
+        (p.m_cost(), p.t_cost(), p.p_cost())
+            == (current.m_cost(), current.t_cost(), current.p_cost())
+    });
+    !(parsed.algorithm == Algorithm::Argon2id.ident()
+        && parsed.version == Some(Version::V0x13.into())
+        && same_params
+        && parsed
+            .hash
+            .is_some_and(|h| h.len() == Params::DEFAULT_OUTPUT_LEN))
 }
 
 /// The password with the pepper appended, as the web hashes it. Zeroed when

@@ -82,12 +82,18 @@ fn code_now(ctx: &AppState, secret: &str) -> String {
     totp::generate(secret, ctx.now().timestamp() as u64).unwrap()
 }
 
+/// The code of the next time step: accepted (a step either side is), and
+/// not the step a code just spent (each step signs in once).
+fn next_code(ctx: &AppState, secret: &str) -> String {
+    totp::generate(secret, ctx.now().timestamp() as u64 + 30).unwrap()
+}
+
 /// A wrong code for `secret` now (and for the steps either side).
 fn wrong_code(ctx: &AppState, secret: &str) -> String {
     let now = ctx.now().timestamp() as u64;
     (0..1_000_000u32)
         .map(|n| format!("{:06}", n))
-        .find(|c| !totp::verify(secret, c, now))
+        .find(|c| totp::verify(secret, c, now).is_none())
         .unwrap()
 }
 
@@ -258,7 +264,7 @@ async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
         with_session(
             post_json(
                 "/auth/2fa/configure",
-                json!({"totp_code": code_now(&ctx, &secret), "totp_enabled": false}),
+                json!({"totp_code": next_code(&ctx, &secret), "totp_enabled": false}),
             ),
             &cookie,
             Some(&csrf),

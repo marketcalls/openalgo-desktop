@@ -103,11 +103,14 @@ pub fn table() -> Vec<RouteSpec> {
     .collect()
 }
 
+/// Flow's answers carry a workflow's webhook token and secret, so the
+/// browser keeps none of them (web security eval
+/// `secrets-key-bearing-responses-no-store`, openalgo#1850).
 fn send(r: Reply) -> Response {
-    json_response(
+    crate::server::routes::webui::no_store(json_response(
         StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         r.body,
-    )
+    ))
 }
 
 pub async fn list(State(ctx): Ctx) -> Response {

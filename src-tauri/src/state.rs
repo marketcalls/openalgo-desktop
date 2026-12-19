@@ -95,6 +95,9 @@ pub struct AppState {
     pub sessions: WebSessionStore,
     pub limiter: RateLimiter,
     pub api_keys: ApiKeyCache,
+    /// The authenticator time steps already used, per account: each code
+    /// signs in once (`security::totp::UsedSteps`).
+    pub totp_steps: crate::security::totp::UsedSteps,
     /// Market calendar windows the option tools read the MCX and NCO expiry
     /// cut-off from (`market_calendar_service::session_window`).
     pub session_windows: crate::services::market_calendar_service::SessionWindowCache,
@@ -490,6 +493,7 @@ impl AppState {
             sessions: WebSessionStore::new(),
             limiter: RateLimiter::new(),
             api_keys: ApiKeyCache::new(),
+            totp_steps: Default::default(),
             session_windows: crate::services::market_calendar_service::session_window_cache(),
             broker_session: RwLock::new(None),
             session_account: Default::default(),

@@ -51,25 +51,51 @@ pub fn generate(secret: &str, unix_time: u64) -> Result<String> {
     ))
 }
 
-/// Accepts the current step and one step either side for clock drift.
-pub fn verify(secret: &str, code: &str, unix_time: u64) -> bool {
+/// The time step `code` is the code of, when it is one of the current
+/// step and one step either side (clock drift); `None` otherwise. A caller
+/// that signs anyone in with it spends the step ([`UsedSteps::spend`]).
+pub fn verify(secret: &str, code: &str, unix_time: u64) -> Option<u64> {
     let code = code.trim();
     if code.len() != DIGITS as usize || !code.chars().all(|c| c.is_ascii_digit()) {
-        return false;
+        return None;
     }
-    let key = match decode_secret(secret) {
-        Ok(k) => k,
-        Err(_) => return false,
-    };
+    let key = decode_secret(secret).ok()?;
     let counter = unix_time / STEP;
-    let mut ok = false;
+    let mut matched = None;
     for c in [counter.saturating_sub(1), counter, counter + 1] {
         if let Ok(v) = code_at(&key, c) {
             let s = format!("{:0width$}", v, width = DIGITS as usize);
-            ok |= bool::from(s.as_bytes().ct_eq(code.as_bytes()));
+            if bool::from(s.as_bytes().ct_eq(code.as_bytes())) {
+                matched = Some(c);
+            }
         }
     }
-    ok
+    matched
+}
+
+/// The newest time step each account has had a code accepted for
+/// (RFC 6238 section 5.2): a code works once, so one read over a shoulder
+/// or from a log cannot sign in again, approve a device or change the
+/// two-factor settings within its window (web login eval
+/// `totp-code-works-once`). Kept in memory: a restart forgets it, and the
+/// window it guards is 90 seconds.
+#[derive(Default)]
+pub struct UsedSteps(parking_lot::Mutex<std::collections::HashMap<String, u64>>);
+
+impl UsedSteps {
+    /// Spend `step` for `account`: true when it is newer than every step
+    /// accepted before (it is recorded), false for a step already used or
+    /// older than one used.
+    pub fn spend(&self, account: &str, step: u64) -> bool {
+        let mut used = self.0.lock();
+        match used.get(account) {
+            Some(&last) if step <= last => false,
+            _ => {
+                used.insert(account.to_string(), step);
+                true
+            }
+        }
+    }
 }
 
 /// `otpauth://` URI in the same form pyotp produces.
@@ -136,11 +162,24 @@ mod tests {
         assert_eq!(s.len(), 32);
         let t = 1_800_000_000u64;
         let code = generate(&s, t).unwrap();
-        assert!(verify(&s, &code, t));
-        assert!(verify(&s, &code, t + 30));
-        assert!(!verify(&s, &code, t + 120));
-        assert!(!verify(&s, "12345", t));
-        assert!(!verify(&s, "abcdef", t));
+        assert_eq!(verify(&s, &code, t), Some(t / STEP));
+        assert_eq!(verify(&s, &code, t + 30), Some(t / STEP));
+        assert_eq!(verify(&s, &code, t + 120), None);
+        assert_eq!(verify(&s, &code, t - 120), None);
+        assert_eq!(verify(&s, "12345", t), None);
+        assert_eq!(verify(&s, "abcdef", t), None);
+    }
+
+    /// Web login eval `totp-code-works-once`: a step is spent once per
+    /// account, and an older step cannot follow a newer one.
+    #[test]
+    fn a_step_is_spent_once() {
+        let used = UsedSteps::default();
+        assert!(used.spend("trader", 100));
+        assert!(!used.spend("trader", 100));
+        assert!(!used.spend("trader", 99));
+        assert!(used.spend("trader", 101));
+        assert!(used.spend("other", 100));
     }
 
     #[test]

@@ -1097,6 +1097,15 @@ pub(super) async fn serve(h: &H) -> Served {
 /// A live update connection for the browser session `cookie`, joined to
 /// the default namespace. `None` when the server refuses it.
 pub(super) async fn live_updates(s: &Served, cookie: &str) -> Option<Ws> {
+    live_updates_from(s, cookie, None).await
+}
+
+/// [`live_updates`] from a page at `origin` (its `Origin` header).
+pub(super) async fn live_updates_from(
+    s: &Served,
+    cookie: &str,
+    origin: Option<&str>,
+) -> Option<Ws> {
     use futures_util::{SinkExt, StreamExt};
     use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
     let mut req = format!(
@@ -1107,6 +1116,9 @@ pub(super) async fn live_updates(s: &Served, cookie: &str) -> Option<Ws> {
     .unwrap();
     req.headers_mut()
         .insert(header::COOKIE, cookie.parse().unwrap());
+    if let Some(o) = origin {
+        req.headers_mut().insert(header::ORIGIN, o.parse().unwrap());
+    }
     req.headers_mut().insert(
         header::HOST,
         format!("127.0.0.1:{}", s.addr.port()).parse().unwrap(),
@@ -1605,7 +1617,8 @@ async fn s02_tunnel_guesses_with_new_names_and_passwords_share_one_budget() {
         failures(&h, SignInSource::Tunnel),
         BACKOFF_FREE_FAILURES + 1
     );
-    assert!(h.ctx().limiter.backoff.len() <= 1, "no budget per name");
+    // The tunnel's budget and the account's remote one; none per name.
+    assert!(h.ctx().limiter.backoff.len() <= 2, "no budget per name");
     // The flood spent nothing of this computer's budget.
     let (s, v) = h.json(right_login()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);

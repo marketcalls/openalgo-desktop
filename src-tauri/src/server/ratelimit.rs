@@ -211,6 +211,13 @@ pub const BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
 /// Failures are forgotten after this long without a new one.
 pub const BACKOFF_FORGET: Duration = Duration::from_secs(60 * 60);
 
+/// Failed sign-ins from every source but this computer together, the
+/// account's own budget across addresses, tolerated before its wait: a
+/// botnet's guesses at the account do not grow with its addresses (web login
+/// eval `guesses-at-one-account-are-bounded`: at most 25 checked a minute
+/// from 20 addresses). The wait then doubles as a source's does.
+pub const ACCOUNT_FREE_FAILURES: u32 = 20;
+
 /// Network sources tracked one by one; past this, new ones share
 /// [`SignInSource::Overflow`]. This computer and the tunnel never count
 /// toward it and are never dropped.
@@ -234,6 +241,9 @@ pub enum SignInSource {
     Network(IpAddr),
     /// Network sources beyond [`BACKOFF_NETWORK_SOURCES`], together.
     Overflow,
+    /// Not a source: the account's budget that every source but `Local`
+    /// also spends ([`ACCOUNT_FREE_FAILURES`]).
+    Remote,
 }
 
 /// One claimed sign-in attempt ([`LoginBackoff::claim`]).
@@ -243,6 +253,9 @@ pub struct Claim {
     pub key: SignInSource,
     /// The failure count right after it was claimed.
     count: u32,
+    /// The account's remote count right after it was claimed, for a source
+    /// that is not this computer.
+    remote: Option<u32>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -254,9 +267,9 @@ struct BackoffState {
     last_attempt: Instant,
 }
 
-/// The wait `failures` failures impose.
-fn backoff_wait(failures: u32) -> Duration {
-    match failures.saturating_sub(BACKOFF_FREE_FAILURES) {
+/// The wait `failures` failures impose when `free` are tolerated.
+fn backoff_wait(failures: u32, free: u32) -> Duration {
+    match failures.saturating_sub(free) {
         0 => Duration::ZERO,
         over => BACKOFF_FIRST
             .saturating_mul(1u32 << (over - 1).min(16))
@@ -285,7 +298,12 @@ fn backoff_wait(failures: u32) -> Duration {
 ///
 /// Keyed by source, never by the name typed, so a flood of made-up names
 /// spends only its own source's budget and cannot push another source's
-/// count out of the table. Cross-site requests are refused before they get
+/// count out of the table. Every source but this computer also spends the
+/// account's remote budget ([`SignInSource::Remote`], after
+/// [`ACCOUNT_FREE_FAILURES`]), so guesses from many addresses are bounded
+/// together; nothing remote ever delays a sign-in at this computer. A
+/// complete sign-in gives its own attempt back to the remote budget but
+/// does not clear it: only an hour without a failure does. Cross-site requests are refused before they get
 /// here, so a web page cannot spend the budget of this computer.
 #[derive(Default)]
 pub struct LoginBackoff {
@@ -324,13 +342,12 @@ impl LoginBackoff {
         }
     }
 
-    /// Claim an attempt from `source` before checking anything: `Err` with
-    /// the remaining wait while one runs; otherwise the attempt is counted
-    /// as a failure now, and the claim is returned for [`Self::succeed`] or
-    /// [`Self::release`].
-    pub fn claim(&self, source: SignInSource, now: Instant) -> Result<Claim, Duration> {
-        let mut map = self.map.lock();
-        let key = Self::slot(&mut map, source, now);
+    /// `key`'s state, started over when its failures are forgotten.
+    fn state(
+        map: &mut HashMap<SignInSource, BackoffState>,
+        key: SignInSource,
+        now: Instant,
+    ) -> &mut BackoffState {
         let s = map.entry(key).or_insert(BackoffState {
             failures: 0,
             until: None,
@@ -343,26 +360,61 @@ impl LoginBackoff {
                 last_attempt: now,
             };
         }
-        if let Some(wait) = s
-            .until
-            .map(|u| u.saturating_duration_since(now))
-            .filter(|d| !d.is_zero())
-        {
-            return Err(wait);
-        }
-        s.failures = s.failures.saturating_add(1);
-        s.last_attempt = now;
-        let wait = backoff_wait(s.failures);
-        s.until = (!wait.is_zero()).then(|| now + wait);
-        Ok(Claim {
-            key,
-            count: s.failures,
-        })
+        s
     }
 
-    /// The claimed attempt succeeded completely: the budget starts over.
+    /// The wait still running on `s`, if any.
+    fn running(s: &BackoffState, now: Instant) -> Option<Duration> {
+        s.until
+            .map(|u| u.saturating_duration_since(now))
+            .filter(|d| !d.is_zero())
+    }
+
+    /// Count a failure on `s`, starting its wait past `free`; the new count.
+    fn count(s: &mut BackoffState, now: Instant, free: u32) -> u32 {
+        s.failures = s.failures.saturating_add(1);
+        s.last_attempt = now;
+        let wait = backoff_wait(s.failures, free);
+        s.until = (!wait.is_zero()).then(|| now + wait);
+        s.failures
+    }
+
+    /// Claim an attempt from `source` before checking anything: `Err` with
+    /// the remaining wait while one runs (the source's, or the account's
+    /// remote one for a source that is not this computer); otherwise the
+    /// attempt is counted as a failure now, and the claim is returned for
+    /// [`Self::succeed`] or [`Self::release`].
+    pub fn claim(&self, source: SignInSource, now: Instant) -> Result<Claim, Duration> {
+        let mut map = self.map.lock();
+        let key = Self::slot(&mut map, source, now);
+        let remote = source != SignInSource::Local;
+        let account_wait = if remote {
+            Self::running(Self::state(&mut map, SignInSource::Remote, now), now)
+        } else {
+            None
+        };
+        if let Some(wait) = Self::running(Self::state(&mut map, key, now), now).or(account_wait) {
+            return Err(wait);
+        }
+        let count = Self::count(Self::state(&mut map, key, now), now, BACKOFF_FREE_FAILURES);
+        let remote = remote.then(|| {
+            Self::count(
+                Self::state(&mut map, SignInSource::Remote, now),
+                now,
+                ACCOUNT_FREE_FAILURES,
+            )
+        });
+        Ok(Claim { key, count, remote })
+    }
+
+    /// The claimed attempt succeeded completely: the source's budget starts
+    /// over, and the attempt is given back to the account's remote budget.
     pub fn succeed(&self, claim: &Claim) {
-        self.clear(claim.key);
+        let mut map = self.map.lock();
+        map.remove(&claim.key);
+        if let Some(n) = claim.remote {
+            Self::give_back(&mut map, SignInSource::Remote, n);
+        }
     }
 
     /// Clear `key`'s budget (a complete sign-in proven another way).
@@ -377,13 +429,22 @@ impl LoginBackoff {
     /// the later claims set are kept.
     pub fn release(&self, claim: &Claim) {
         let mut map = self.map.lock();
-        if let Some(s) = map.get_mut(&claim.key) {
-            if s.failures == claim.count {
+        Self::give_back(&mut map, claim.key, claim.count);
+        if let Some(n) = claim.remote {
+            Self::give_back(&mut map, SignInSource::Remote, n);
+        }
+    }
+
+    /// One attempt counted on `key` (its count was `count` right after the
+    /// claim) given back.
+    fn give_back(map: &mut HashMap<SignInSource, BackoffState>, key: SignInSource, count: u32) {
+        if let Some(s) = map.get_mut(&key) {
+            if s.failures == count {
                 s.until = None;
             }
             s.failures = s.failures.saturating_sub(1);
             if s.failures == 0 {
-                map.remove(&claim.key);
+                map.remove(&key);
             }
         }
     }
@@ -726,9 +787,12 @@ mod tests {
         fail_n(&b, Network(first), BACKOFF_FREE_FAILURES + 1, t0);
         for i in 0..10_000u32 {
             let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i));
+            // The account's remote budget would stop the flood after
+            // ACCOUNT_FREE_FAILURES; lifted here to fill the table.
+            b.clear(SignInSource::Remote);
             let _ = b.claim(Network(ip), t0);
         }
-        assert!(b.len() <= BACKOFF_NETWORK_SOURCES + 3);
+        assert!(b.len() <= BACKOFF_NETWORK_SOURCES + 4);
         for src in [Local, Tunnel, Network(first)] {
             assert_eq!(b.failures(src), BACKOFF_FREE_FAILURES + 1, "{:?}", src);
             assert!(b.wait(src, t0).is_some(), "{:?}", src);
@@ -739,6 +803,68 @@ mod tests {
         let later = t0 + BACKOFF_FORGET + Duration::from_secs(1);
         let fresh = IpAddr::V4(Ipv4Addr::new(172, 16, 0, 1));
         assert_eq!(b.claim(Network(fresh), later).unwrap().key, Network(fresh));
+    }
+
+    /// Web login eval `guesses-at-one-account-are-bounded`: 20 addresses
+    /// guessing 5 times each get at most 25 guesses checked in a minute,
+    /// and this computer is never delayed by them.
+    #[test]
+    fn guesses_from_many_addresses_share_the_accounts_budget() {
+        let b = LoginBackoff::default();
+        let t0 = Instant::now();
+        let mut checked = 0;
+        for a in 0..20u8 {
+            for _ in 0..5 {
+                if b.claim(Network(IpAddr::V4(Ipv4Addr::new(203, 0, 113, 100 + a))), t0)
+                    .is_ok()
+                {
+                    checked += 1;
+                }
+            }
+        }
+        assert_eq!(checked, ACCOUNT_FREE_FAILURES + 1);
+        assert!(checked <= 25);
+        let fresh = Network(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)));
+        assert_eq!(
+            b.claim(fresh, t0),
+            Err(BACKOFF_FIRST),
+            "a new address waits too"
+        );
+        assert_eq!(b.claim(Tunnel, t0), Err(BACKOFF_FIRST), "and the tunnel");
+        assert!(
+            b.claim(Local, t0).is_ok(),
+            "this computer never waits for them"
+        );
+        // The wait passes; the next failure doubles it.
+        let t1 = t0 + BACKOFF_FIRST;
+        b.claim(fresh, t1).unwrap();
+        assert_eq!(b.claim(Tunnel, t1), Err(BACKOFF_FIRST * 2));
+        // An hour without a failure forgets the account's count.
+        let t2 = t1 + BACKOFF_FORGET;
+        assert!(b.claim(Tunnel, t2).is_ok());
+        assert_eq!(b.failures(SignInSource::Remote), 1);
+    }
+
+    /// A complete or released sign-in gives its attempt back to the
+    /// account's budget; a success does not clear the failures before it.
+    #[test]
+    fn the_accounts_budget_counts_failures_only() {
+        let b = LoginBackoff::default();
+        let t0 = Instant::now();
+        let lan = Network("192.168.1.50".parse().unwrap());
+        fail_n(&b, Tunnel, 3, t0);
+        let ok = b.claim(lan, t0).unwrap();
+        b.succeed(&ok);
+        let pending = b.claim(lan, t0).unwrap();
+        b.release(&pending);
+        assert_eq!(b.failures(SignInSource::Remote), 3);
+        assert_eq!(b.failures(lan), 0);
+        b.claim(Local, t0).unwrap();
+        assert_eq!(
+            b.failures(SignInSource::Remote),
+            3,
+            "this computer's own budget"
+        );
     }
 
     #[test]

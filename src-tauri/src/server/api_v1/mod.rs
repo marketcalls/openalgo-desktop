@@ -183,11 +183,17 @@ pub async fn authorize(ctx: &AppState, key: &str, ip: IpAddr, auth: Auth) -> boo
     // for an invented key (Argon2 only on a hit). A logout that locked the
     // keys after the route's lock check refuses without counting: nothing
     // was checked (KEY-01).
+    // A key the invalid-key cache already refused is not counted again
+    // toward the address's tracker (web `verify_api_key`).
+    let known_invalid = ctx.api_keys.get(key, std::time::Instant::now()) == Some(KeyCheck::Invalid);
     let checked = ApiKeyService::check_off_runtime(ctx, key).await;
     if checked == KeyCheck::Locked {
         return false;
     }
     if checked == KeyCheck::Invalid {
+        if !known_invalid {
+            let _ = API_CALL.try_with(|c| c.invalid_checked.set(true));
+        }
         if !failures_exhausted(ctx, ip, Bucket::ApiKeyFail) {
             count_failure(ctx, ip, Bucket::ApiKeyFail);
         }

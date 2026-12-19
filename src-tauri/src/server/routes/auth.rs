@@ -153,6 +153,7 @@ pub(super) async fn finish_sign_in(
             x.password_verified_at = Some(now);
             x.forget_pending_sign_in();
         });
+        ctx.sessions.cap_signed_in(&s.id);
         s
     });
     let Some(s) = issued else {
@@ -653,6 +654,21 @@ pub async fn change_password_legacy(
     .await
 }
 
+/// A check of the account's password or authenticator code from a
+/// signed-in session: under the sign-in limits (5 a minute, 25 an hour per
+/// address) and spending the source's budget like a sign-in, so a stolen
+/// cookie cannot guess either there (web login eval
+/// `password-change-is-rate-limited`).
+fn claim_limited(
+    ctx: &AppState,
+    source: crate::server::middleware::Source,
+) -> Result<crate::server::middleware::SignInAttempt<'_>, EarlyReply> {
+    if let Some(r) = login_limited(ctx, source.ip()) {
+        return Err(Box::new(r));
+    }
+    claim_sign_in(ctx, source)
+}
+
 async fn change_password_common(
     ctx: &Arc<AppState>,
     source: crate::server::middleware::Source,
@@ -662,10 +678,8 @@ async fn change_password_common(
     confirm: &str,
     success: &str,
 ) -> Response {
-    // Checking the current password spends the account's budget from this
-    // source, so a signed-in session cannot be used to guess it. (The
-    // handler has already refused a request from another site.)
-    let attempt = match claim_sign_in(ctx, source) {
+    // The handler has already refused a request from another site.
+    let attempt = match claim_limited(ctx, source) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -836,9 +850,7 @@ pub async fn two_factor_configure(
             "TOTP code is required to change 2FA settings.",
         );
     }
-    // A signed-in session still cannot guess the code: it spends the
-    // source's budget like a sign-in.
-    let attempt = match claim_sign_in(&ctx, source) {
+    let attempt = match claim_limited(&ctx, source) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -893,12 +905,11 @@ fn two_factor_flags(form: &FormData) -> crate::db::sqlite::user::TwoFactorFlags 
     }
 }
 
-/// GET /auth/active-sessions
-pub async fn active_sessions(State(ctx): Ctx) -> Response {
-    ok(json!({
-        "status": "success",
-        "count": ctx.sessions.authenticated_count(),
-        "current_session_id": Value::Null,
-        "sessions": [],
-    }))
+/// GET /auth/active-sessions: the signed-in sessions in the web's shape
+/// (`count`, `current_session_id`, `sessions`), each named by a label that
+/// is not its cookie (`security_service::session_label`).
+pub async fn active_sessions(State(ctx): Ctx, User(u): User) -> Response {
+    let mut v = crate::services::security_service::active_sessions(&ctx, &u.session_id);
+    v["count"] = json!(v["sessions"].as_array().map_or(0, Vec::len));
+    ok(v)
 }

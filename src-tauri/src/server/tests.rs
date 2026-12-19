@@ -223,6 +223,12 @@ fn cookie_from(headers: &axum::http::HeaderMap) -> Option<String> {
 mod security;
 // A login from before the daily boundary is not a current one (web e2bdd061e).
 mod session_rollover;
+// The web's login evals (2fd24c272), case by case.
+mod evals_login;
+// The web's route inventory hard gate (security evals, 9db96ade9).
+mod route_inventory;
+// The rest of the web's security evals (9db96ade9) that map to Rust.
+mod evals_security;
 // The live-update socket admits only a signed-in session (web 471e1ddf7).
 mod socketio_connect;
 // No broker postback is accepted: the desktop serves none (web 76ebb8593).
