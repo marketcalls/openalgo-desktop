@@ -13,7 +13,7 @@ The full reference:
 - [Symbol format](../../prompt/symbol-format.md): every exchange, index and
   instrument rule.
 - [Crypto symbol format](../../prompt/crypto-symbol-format.md): Delta
-  Exchange contracts on the `CRYPTO` exchange.
+  Exchange and CoinDCX contracts on the `CRYPTO` exchange.
 
 ## The rules in short
 
@@ -35,7 +35,7 @@ The full reference:
 
 Exchange codes: `NSE` and `BSE` (equity), `NFO` and `BFO` (equity derivatives),
 `CDS` and `BCD` (currency), `MCX` (commodities), `NSE_INDEX` and `BSE_INDEX`
-(index values), `CRYPTO` (Delta Exchange). Which of them you can use depends
+(index values), `CRYPTO` (Delta Exchange and CoinDCX). Which of them you can use depends
 on your broker.
 
 Products: `MIS` (intraday), `CNC` (delivery, equity only), `NRML`

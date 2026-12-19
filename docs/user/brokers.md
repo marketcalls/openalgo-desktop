@@ -163,7 +163,7 @@ Notes:
 ## Brokers that sign in with saved keys
 
 The Symphony XTS brokers (5 Paisa (XTS), JainamXts, Ibulls, IIFL, Wisdom
-Capital), Delta Exchange, Sahi and Dhan (Sandbox) sign in with the keys you saved:
+Capital), CoinDCX, Delta Exchange, Sahi and Dhan (Sandbox) sign in with the keys you saved:
 **Login with** signs you in with one click, with nothing to type. For the
 XTS brokers (and CompositEdge and RMoney, which sign in on their own
 website), also fill in the **Market Data App Key** and **Market Data Secret
@@ -184,6 +184,21 @@ Delta Exchange is a crypto exchange: its symbols use the `CRYPTO` exchange.
 Its live feed carries the last price, open, high, low, close, volume, open
 interest and the best bid and ask, like every broker's feed. OpenAlgo does not read Delta's private account
 channels (OpenAlgo web opens them but passes nothing on from them).
+
+**CoinDCX** is a crypto exchange too: its symbols use the `CRYPTO` exchange.
+Create an API key and secret in your CoinDCX account (Settings, API
+Dashboard) and save them on the Broker Configuration page; **Login with**
+then signs you in with one click. OpenAlgo trades CoinDCX spot markets
+(`BTCINR`, `BTCUSDT`: MARKET and LIMIT orders) and USDT-margined perpetual
+futures (`BTCUSDFUT`: MARKET, LIMIT, SL and SL-M), with fractional sizes
+such as `0.001`. Options on BTC, ETH, SOL and XAUT (`BTC17DEC2644250CE`)
+show quotes, depth, the live feed and mark-price charts, but CoinDCX has no
+API for option orders: OpenAlgo refuses them with a note to use the CoinDCX
+app or website. Funds are shown in INR (USDT valued at the USDT/INR price).
+A spot modify changes the price only. Close All exits futures positions
+only; coins you hold on spot are left alone. When CoinDCX limits requests
+from your computer, OpenAlgo pauses its calls for a short while and asks
+you to try again in about a minute.
 
 **Dhan (Sandbox) streams simulated prices, not market prices.** Dhan's
 sandbox has no live feed, so OpenAlgo makes one up, exactly as OpenAlgo web
@@ -207,11 +222,11 @@ shows its progress.
 Indian brokers end API sessions every night, so OpenAlgo ends the broker
 session at about 03:00 IST, after which you log in again from Select Broker.
 A login made after 03:00 IST is kept, even if the computer was asleep at
-03:00. Delta Exchange trades around the clock and its keys do not expire,
-so its session stays connected across 03:00 IST (feeds, scalping
-protection and orders from your trading platforms keep working); its
-symbol list refreshes by itself after 00:00 UTC, when Delta lists the new
-day's contracts. You still sign in to OpenAlgo itself again after 03:00
+03:00. Delta Exchange and CoinDCX trade around the clock and their keys do
+not expire, so their sessions stay connected across 03:00 IST (feeds,
+scalping protection and orders from your trading platforms keep working);
+their symbol lists refresh by themselves after 00:00 UTC, when the
+exchanges list the new day's contracts. You still sign in to OpenAlgo itself again after 03:00
 IST, whichever broker you use.
 Logging out of OpenAlgo also ends the broker session and returns you to the
 sign-in page.

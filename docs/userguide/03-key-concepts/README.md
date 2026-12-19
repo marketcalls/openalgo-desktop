@@ -56,8 +56,8 @@ a session (an access token) that lets it trade for you.
 - Indian brokers end these sessions every night. OpenAlgo Desktop ends the
   broker session at about **03:00 IST**; after that you log in to your broker
   again from **Select Broker**.
-- Delta Exchange trades around the clock and its session stays connected
-  across 03:00 IST.
+- Delta Exchange and CoinDCX trade around the clock and their sessions stay
+  connected across 03:00 IST.
 
 ### 5. Symbol
 
@@ -86,7 +86,7 @@ for any symbol from the **Search** entry in the profile menu.
 | `CDS`, `BCD` | Currency derivatives |
 | `MCX`, `NCDEX` | Commodities |
 | `NSE_INDEX`, `BSE_INDEX` | Indices: quotes, charts, and the underlying of an options order |
-| `CRYPTO` | Delta Exchange |
+| `CRYPTO` | Delta Exchange and CoinDCX |
 
 ## Order concepts
 

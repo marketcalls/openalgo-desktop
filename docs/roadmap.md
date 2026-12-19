@@ -225,7 +225,7 @@ The engine work needs a design note the maintainer approves before it is built.
 
 - Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
   - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
-  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 39 broker adapters to mark a definite session refusal apart from other failures.
+  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 40 broker adapters to mark a definite session refusal apart from other failures.
   - Blocking work started from a request (health, account, sign-in, admin, watchlist and device routes) is not yet routed through `AppState::off_runtime`, so shutdown does not wait for it.
   - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.

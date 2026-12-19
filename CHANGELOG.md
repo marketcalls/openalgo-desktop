@@ -12,14 +12,28 @@ trying until it gets through; the Telegram Bot page shows when it tries
 next. **Currency options:** BSE currency options (BCD) expire at 12:30 like
 NSE's, and Strategy Builder and the straddle charts count a currency expiry
 to 12:30. **Strike Profile:** no gamma flip is shown where every gamma is
-zero. OpenAlgo web's AI Agent work comes in 1.0.15.
+zero. **CoinDCX:** a new crypto broker, the 40th: spot markets and USDT
+perpetual futures with fractional sizes, and option prices, depth and
+charts for BTC, ETH, SOL and XAUT. OpenAlgo web's AI Agent work comes in
+1.0.15.
 
 ### Compatibility with OpenAlgo web
 
 This release carries the OpenAlgo web pull requests below; the sections
 after this one describe what each changes for you.
 `docs/web-sync/sync-2026-12-18.md` lists every web commit from `93dd8287f`
-to `c3ebf2976` with what the desktop did with it.
+to `c3ebf2976` with what the desktop did with it, and
+`docs/web-sync/sync-2026-12-18b.md` those from `c3ebf2976` to `5a2b53c22`.
+
+- marketcalls/openalgo#2843 (OpenAlgo web 0535289d2): the CoinDCX broker
+  (CoinDCX, below). `coindcx` is in the broker list of `/api/v1` and of the
+  WebSocket's `get_supported_brokers`, it answers `broker_type: crypto`,
+  and its books, quotes, depth and history answer as the web's do, with
+  the differences listed in the sync record (whole units where the shared
+  rows carry whole numbers, and the shared rows' fixed keys).
+- marketcalls/openalgo#2837 (OpenAlgo web ef8b8f98c) steadies two of the
+  web's Telegram tests; the desktop's tests now hold the same bounds,
+  including a bot resumed at sign-in under Telegram's flood control.
 
 - marketcalls/openalgo#2789 (OpenAlgo web 7e10b5506), with its test fix
   #2830 (OpenAlgo web e8f98bfda): the Telegram bot keeps trying to reach
@@ -78,6 +92,33 @@ to `c3ebf2976` with what the desktop did with it.
 - **A token Telegram refuses ends the attempts** and the page says to copy
   it again from BotFather; your choice to keep the bot on is kept for the
   next sign-in.
+
+### CoinDCX
+
+- **CoinDCX is a new broker** (marketcalls/openalgo#2843). Save its API
+  key and secret on Broker Configuration and **Login with** signs you in
+  with one click; the session stays connected across 03:00 IST, as Delta
+  Exchange's does. Symbols are on the `CRYPTO` exchange: spot markets
+  (`BTCINR`, `BTCUSDT`), USDT-margined perpetual futures (`BTCUSDFUT`) and
+  options (`BTC17DEC2644250CE`). See `docs/prompt/crypto-symbol-format.md`.
+- **Orders**: place, modify, cancel, smart orders, Cancel All and Close
+  All, with fractional sizes such as `0.001` BTC in live mode. Spot takes
+  MARKET and LIMIT, and its modify changes the price only; futures take
+  MARKET, LIMIT, SL and SL-M, with the leverage from the Leverage page.
+  CoinDCX has no API for option orders, so an option order is refused with
+  a note to use the CoinDCX app or website. Close All exits futures
+  positions and leaves the coins you hold on spot alone.
+- **Market data**: quotes, depth, multiquotes and charts for spot,
+  perpetuals and options (option charts from CoinDCX's mark-price
+  candles), and the live feed in LTP, Quote and Depth (5 levels), with
+  options on CoinDCX's second stream.
+- **Funds** are in rupees: INR and USDT, on spot and in the futures
+  wallet, with USDT valued at the live USDT/INR price.
+- **Rate limits**: requests are paced per CoinDCX host, and when CoinDCX
+  limits your computer OpenAlgo pauses for 5, 20, then 60 seconds and
+  says so instead of retrying into the block.
+- Analyzer mode (the sandbox) trades CoinDCX's `CRYPTO` symbols like Delta
+  Exchange's.
 
 ### Options tools
 

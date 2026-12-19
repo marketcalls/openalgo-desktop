@@ -1,7 +1,7 @@
 # Web sync checkpoints
 
-Next sync starts after c3ebf297673c1ab8fd30be931158889fc557b83c (OpenAlgo web main, 2026-12-18 00:49 IST)
-The AI Agent work is NOT carried yet: the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from the three lists as well as from the line above.
+Next sync starts after 5a2b53c2239ddaed594c9231089ece33fd10f2d3 (OpenAlgo web main, 2026-12-18 13:32 IST)
+The AI Agent work is NOT carried yet: the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from the four lists as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
@@ -14,6 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-18 | `c3ebf2976..5a2b53c22` | 1.0.14 (CoinDCX; its Agent work deferred to 1.0.15) | [sync-2026-12-18b.md](sync-2026-12-18b.md) |
 | 2026-12-18 | `93dd8287f..c3ebf2976` | 1.0.14 (its Agent work deferred to 1.0.15) | [sync-2026-12-18.md](sync-2026-12-18.md) |
 | 2026-12-16 | `847a0f9cb..93dd8287f` | 1.0.13 (its Agent work deferred to 1.0.14) | [sync-2026-12-16.md](sync-2026-12-16.md) |
 | 2026-12-08 | `1c88438ec..847a0f9cb` | 1.0.12 (its Agent work deferred to 1.0.13) | [sync-2026-12-08.md](sync-2026-12-08.md) |
