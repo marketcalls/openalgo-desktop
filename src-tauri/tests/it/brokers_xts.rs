@@ -1580,11 +1580,16 @@ async fn rmoney_renews_a_refused_market_session_once() {
         2,
         "the sign-in and one renewal"
     );
+    let before = fake.lines("quotes|").len();
     b.get_quote(&t, &sbin).await.unwrap();
     assert_eq!(fake.lines("mdlogin|").len(), 2);
+    // The quote and its open interest, both on the renewed session.
     assert_eq!(
-        fake.lines("quotes|").last().unwrap(),
-        &format!("quotes|{}|1502|1", MARKET)
+        fake.lines("quotes|")[before..],
+        [
+            format!("quotes|{}|1502|1", MARKET),
+            format!("quotes|{}|1510|1", MARKET)
+        ]
     );
 }
 

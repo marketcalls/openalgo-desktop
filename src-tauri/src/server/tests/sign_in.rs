@@ -451,7 +451,7 @@ async fn a_bare_callback_starts_a_sign_in_only_from_inside_openalgo() {
             .iter()
             .filter(|m| m.last_auth.lock().is_some())
             .count(),
-        4
+        3
     );
     ctx.runtime.teardown(ctx).await;
 }
