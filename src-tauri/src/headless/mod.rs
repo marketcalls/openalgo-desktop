@@ -45,6 +45,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Command::Config { data, change } => settings::run(&data, change),
         Command::Status { data, http } => status::run(&data, http),
         Command::Health { http } => status::health(http),
+        Command::Setup { data } => account::setup(&data),
         Command::Reset { data } => account::reset(&data),
         Command::Mcp(rest) => {
             let code = crate::mcp::stdio::main(&rest);
