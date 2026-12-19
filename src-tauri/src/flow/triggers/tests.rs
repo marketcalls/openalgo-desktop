@@ -226,6 +226,10 @@ async fn start_up_restores_the_active_triggers() {
 #[tokio::test]
 async fn a_one_time_schedule_retires_its_workflow() {
     let t = app();
+    // The app's own trigger side restores on a task of its own and would
+    // run this missed fire first, standing the workflow down before the
+    // restore below reads it.
+    t.ctx.flow.triggers().stop().await;
     let id = save(
         &t.ctx,
         node(
