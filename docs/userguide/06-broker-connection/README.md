@@ -121,13 +121,14 @@ What happens next depends on how your broker signs in:
 
 | Kind | Brokers | What you do |
 | --- | --- | --- |
-| On the broker's website | Zerodha, Fyers, Upstox, Dhan, Arrow, Paytm Money, Pocketful, HDFC Sky, HDFC Securities, IIFL Capital, Alice Blue, CompositEdge, RMoney, Flattrade, Shoonya, Zebu, TradeSmart, Rupeezy, Nuvama | Log in on the broker's page and approve access; the broker sends you back to OpenAlgo |
+| On the broker's website | Zerodha, Fyers, Upstox, Dhan, Arrow, Paytm Money, Pocketful, HDFC Sky, HDFC Securities, IIFL Capital, Alice Blue, CompositEdge, Flattrade, Shoonya, Zebu, TradeSmart, Rupeezy, Nuvama | Log in on the broker's page and approve access; the broker sends you back to OpenAlgo |
 | A form in the app | Angel One, Kotak Securities, 5 Paisa, Firstock, Motilal Oswal, mStock, Tradejini, Nubra, IndMoney, Definedge, Groww; Samco on its own **Connect** page | Type the TOTP, PIN, OTP or password the card asks for. OpenAlgo uses them for that login only and does not save them |
-| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, Wisdom Capital, CoinDCX, Delta Exchange, Sahi, Dhan (Sandbox) | Nothing to type |
+| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, RMoney, Wisdom Capital, CoinDCX, Delta Exchange, Sahi, Dhan (Sandbox) | Nothing to type |
 
-For the XTS brokers (and CompositEdge and RMoney), also fill in the **Market
-Data App Key** and **Market Data Secret Key**: quotes and the live feed need
-them.
+For the XTS brokers (and CompositEdge), also fill in the **Market Data App
+Key** and **Market Data Secret Key**: quotes and the live feed need them.
+RMoney signs in with its **Interactive App Key** and **Interactive Secret
+Key**, and its Market Data keys must belong to the same RMoney account.
 
 When the login completes you reach the dashboard. If it fails, you come back
 to Select Broker with the reason on that broker's card. Always start from
@@ -214,7 +215,7 @@ Logging out of OpenAlgo also ends the broker session.
 | A message asks for your client ID or User ID | Fill in the field Broker Configuration names (see the table above) |
 | "This sign-in is for a different account than the one set up in OpenAlgo" | Log in with the configured account, or save the new account's keys first |
 | TOTP rejected | Wait for a fresh code; check that the computer's clock is set automatically |
-| Logged in but no quotes or feed | Data subscription (Zerodha, Dhan); Market Data keys (XTS brokers, CompositEdge, RMoney) |
+| Logged in but no quotes or feed | Data subscription (Zerodha, Dhan); Market Data keys (XTS brokers, CompositEdge) |
 | Samco refuses the login | Your internet address must be the static IP registered with Samco |
 | Sahi says the API key is not approved for today | Approve the key in Sahi web, Profile, API Dashboard, then log in again |
 | Sahi refuses orders from this computer | Register the internet address this computer's traffic leaves from as a static IP on your Sahi account (Sahi web, Profile, API Dashboard) |

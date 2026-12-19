@@ -113,6 +113,11 @@ struct H {
 
 impl H {
     fn new(broker: bool) -> Self {
+        Self::at(broker, ist(5, 10, 0))
+    }
+
+    /// The harness with the clock (and so both sessions) starting at `now`.
+    fn at(broker: bool, now: DateTime<Utc>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let symbols = SymbolResolver::new();
         let mock = Arc::new(MockBroker::with_symbols("zerodha", symbols.clone()));
@@ -120,7 +125,7 @@ impl H {
             dir.path(),
             OpenOptions {
                 keystore: Arc::new(MemoryKeyStore::new()),
-                clock: ManualClock::new(ist(5, 10, 0)),
+                clock: ManualClock::new(now),
                 brokers: Arc::new(BrokerRegistry::with_symbols(
                     symbols,
                     vec![mock.clone() as Arc<dyn Broker>],
@@ -1170,6 +1175,60 @@ async fn iv_chart_prices_each_candle_off_its_own_pairs_forward() {
     let (ce_iv, pe_iv) = (ce["iv"].as_f64().unwrap(), pe["iv"].as_f64().unwrap());
     assert!((ce_iv - pe_iv).abs() <= 0.011, "CE {ce_iv} PE {pe_iv}");
     assert_eq!(series[0]["iv_data"][2]["forward_price"], json!(25040.0));
+}
+
+/// Web test/test_custom_straddle_service.py (openalgo#2852): the Straddle
+/// PnL Simulator answers with its P&L series and the days to the
+/// contract's own cut-off. The web's simulator called the count with the
+/// expiry alone and failed; the desktop's always passed the contract
+/// (`history_tools_service::days_to_expiry`), so this holds the behaviour.
+/// At 13:00 IST the day before expiry a NIFTY option has 26 h 30 min to its
+/// 15:30 cut-off (1 day) and a USDINR option 23 h 30 min to its 12:30 one
+/// (0 days).
+#[tokio::test]
+async fn straddle_simulation_counts_days_to_the_contract_s_own_cut_off() {
+    let h = H::at(true, ist(29, 13, 0));
+    let mut rows = master();
+    rows.push(sym(
+        "USDINR30OCT26FUT",
+        "CDS",
+        "USDINR",
+        "30-OCT-26",
+        0.0,
+        "FUT",
+    ));
+    for k in ["83", "83.25", "83.5"] {
+        for t in ["CE", "PE"] {
+            rows.push(sym(
+                &format!("USDINR30OCT26{}{}", k, t),
+                "CDS",
+                "USDINR",
+                "30-OCT-26",
+                k.parse().unwrap(),
+                t,
+            ));
+            h.mock
+                .set_quote(quote(&format!("USDINR30OCT26{}{}", k, t), "CDS", 0.2, 10));
+        }
+    }
+    h.ctx.load_symbol_cache(rows);
+    h.mock.set_quote(quote("USDINR30OCT26FUT", "CDS", 83.2, 0));
+    for (body, days) in [
+        (nifty(), 1),
+        (
+            json!({"underlying": "USDINR", "exchange": "CDS", "expiry_date": "30OCT26"}),
+            0,
+        ),
+    ] {
+        let mut b = body.clone();
+        b["lot_size"] = json!(1);
+        b["lots"] = json!(1);
+        b["days"] = json!(1);
+        let (s, v) = h.post("/straddlepnl/api/simulate", b).await;
+        assert_eq!(s, StatusCode::OK, "{} {}", body, v);
+        assert_eq!(v["data"]["days_to_expiry"], json!(days), "{}", body);
+        assert!(!v["data"]["pnl_series"].as_array().unwrap().is_empty());
+    }
 }
 
 #[tokio::test]

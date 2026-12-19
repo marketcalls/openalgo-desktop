@@ -93,8 +93,9 @@ family.
 **The family is the code shape, not the sign-in.** How the trader signs in is
 decided per broker in `catalog.rs` and does not follow the table: Groww (TOTP
 or a pasted access token) and Definedge (OTP) sign in through the in-app
-form, while the Noren members, CompositEdge, RMoney and IIFL Capital
-redirect. Check the catalogue before wiring the login.
+form, while the Noren members, CompositEdge and IIFL Capital redirect, and
+RMoney, an XTS member, signs in from its saved keys like the others since
+web #2849. Check the catalogue before wiring the login.
 
 ## 4. The Broker trait
 
@@ -162,7 +163,7 @@ holds a `Secret`, read with `expose()` only where the request is built.
      the Client ID entered on Broker Configuration.
    - Special cases: `login_binding` and `callback_binding` (Dhan's
      `consentAppId`), `posts_callback` (the XTS `session=` form POST:
-     CompositEdge, RMoney), `sends_login_otp` (Definedge, Nubra),
+     CompositEdge), `sends_login_otp` (Definedge, Nubra),
      `pasted_token` (TradeSmart), `login_fields` and `credential_slot` (the
      in-app form's fields and which credential each fills).
    - `CRYPTO_BROKERS` and `has_daily_boundary` for a broker that trades

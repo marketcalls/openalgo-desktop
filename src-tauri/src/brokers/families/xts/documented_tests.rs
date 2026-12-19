@@ -35,7 +35,9 @@ fn only_fivepaisaxts_departs_from_the_template() {
     for cfg in others() {
         let h = &cfg.hooks;
         assert!(!h.answers_as_documented, "{}", cfg.id);
-        assert_eq!(h.history_window_days, 6, "{}", cfg.id);
+        // RMoney asks for intraday history in 90-day windows (web #2849).
+        let window = if cfg.id == "rmoney" { 90 } else { 6 };
+        assert_eq!(h.history_window_days, window, "{}", cfg.id);
     }
 }
 

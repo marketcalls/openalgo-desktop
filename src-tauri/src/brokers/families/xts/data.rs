@@ -1,7 +1,7 @@
 //! Quotes, multiquotes, depth and history (web `api/data.py`).
 
 use super::mapping::{self, f, i};
-use super::XtsBroker;
+use super::{history, XtsBroker};
 use crate::brokers::common::history::{chunks, sort_dedupe};
 use crate::brokers::common::mapping::Exchange;
 use crate::brokers::common::streaming::round2;
@@ -358,7 +358,13 @@ pub(crate) async fn get_history(
     // ends a six-day window at 00:00:00 of its sixth day and starts the next
     // a day later, losing that day; full days avoid the gap. 5paisa XTS's
     // asks 365 days at a time to the second (web #2490), which these are.
-    for (s, e) in chunks(req.start, req.end, b.cfg.hooks.history_window_days) {
+    // A member with checked history asks a daily series in one window.
+    let window_days = if b.cfg.hooks.checked_history && compression == "D" {
+        (req.end - req.start).num_days() + 1
+    } else {
+        b.cfg.hooks.history_window_days
+    };
+    for (s, e) in chunks(req.start, req.end, window_days) {
         let (from, to) = ohlc_window(s, e);
         let query = [
             ("exchangeSegment", segment.to_string()),
@@ -395,5 +401,21 @@ pub(crate) async fn get_history(
             oi: 0,
         }]);
     }
+    if b.cfg.hooks.checked_history {
+        return Ok(checked_candles(all, compression, ex, &req.key.symbol));
+    }
     Ok(normalise_candles(all, compression))
+}
+
+/// `normalise_candles` for a member with checked history (web rmoney
+/// #2849): intraday bars labelled on the session's grid, one per start,
+/// and undrawable candles dropped.
+fn checked_candles(all: Vec<Candle>, compression: &str, ex: Exchange, symbol: &str) -> Vec<Candle> {
+    let exchange = ex.to_string();
+    let candles = match compression.parse::<i64>() {
+        Ok(interval) if interval >= 60 => history::bar_starts(all, interval, &exchange),
+        _ => normalise_candles(all, compression),
+    };
+    let what = format!("{}:{} {}", exchange, symbol, compression);
+    history::drop_undrawable(candles, &what)
 }

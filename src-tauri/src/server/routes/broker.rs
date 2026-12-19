@@ -231,8 +231,8 @@ pub async fn oauth_callback(
     }
 }
 
-/// POST /<broker>/callback. For the XTS third-party login (compositedge,
-/// rmoney) this is the broker's redirect, a form POST carrying `session`
+/// POST /<broker>/callback. For the XTS third-party login (compositedge)
+/// this is the broker's redirect, a form POST carrying `session`
 /// with `state` on the query: public and state-verified, like the GET
 /// callback. For everyone else it is the in-app login form (with no fields
 /// for a saved-keys broker), which needs the signed-in user.

@@ -1,7 +1,7 @@
 # Web sync checkpoints
 
-Next sync starts after 5a2b53c2239ddaed594c9231089ece33fd10f2d3 (OpenAlgo web main, 2026-12-18 13:32 IST)
-The AI Agent work is NOT carried yet: the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from the four lists as well as from the line above.
+Next sync starts after 166c16afeff88e30836072901cc77f4f9f8b26df (OpenAlgo web main, 2026-12-19 05:37 IST)
+The AI Agent work is NOT carried yet: the 5 Agent commits of `5a2b53c22..166c16afe` are listed under "Deferred to 1.0.15" in [sync-2026-12-19.md](sync-2026-12-19.md) (its 4 eval-suite commits go to the evals lane of 1.0.14), the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from the five lists as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
 `web-sync` skill). Each sync covers the web commits after the line above,
@@ -14,6 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-19 | `5a2b53c22..166c16afe` | 1.0.14 (RMoney key login; its Agent work deferred to 1.0.15, its eval suites to the evals lane) | [sync-2026-12-19.md](sync-2026-12-19.md) |
 | 2026-12-18 | `c3ebf2976..5a2b53c22` | 1.0.14 (CoinDCX; its Agent work deferred to 1.0.15) | [sync-2026-12-18b.md](sync-2026-12-18b.md) |
 | 2026-12-18 | `93dd8287f..c3ebf2976` | 1.0.14 (its Agent work deferred to 1.0.15) | [sync-2026-12-18.md](sync-2026-12-18.md) |
 | 2026-12-16 | `847a0f9cb..93dd8287f` | 1.0.13 (its Agent work deferred to 1.0.14) | [sync-2026-12-16.md](sync-2026-12-16.md) |
@@ -51,5 +52,6 @@ stay behind the sync line when the later web commits change no adapter.
 Pins so far: `a1b9e3250` (1.0.7 and 1.0.8), `ee123273b` (1.0.9),
 `3f4c71e0f`, `5749d4126` and `249916b27` (during the 1.0.10 sync),
 `f83592a0b` for 1.0.10's release (`be38b42f`), and `1c88438ec` for 1.0.11
-(`8db21114`), which 1.0.12, 1.0.13 and 1.0.14 keep (1.0.13 changes only its
+(`8db21114`), which 1.0.12, 1.0.13 and 1.0.14 keep (the 1.0.14 third
+sync records why it stays: an RMoney order-update case is needed first) (1.0.13 changes only its
 `tool_sha256`, for the Nubra glue's docstring).

@@ -36,12 +36,16 @@ pub(crate) struct SharedSession {
 /// The one session slot an adapter and its feed share.
 pub(crate) struct MarketSessions {
     slot: TtlCache<(), SharedSession>,
+    /// One renewal at a time, for a member allowed one session per key
+    /// (`renew_unless_renewed`).
+    renewing: tokio::sync::Mutex<()>,
 }
 
 impl Default for MarketSessions {
     fn default() -> Self {
         Self {
             slot: TtlCache::new(1, Duration::from_secs(24 * 3600)),
+            renewing: tokio::sync::Mutex::new(()),
         }
     }
 }
@@ -65,6 +69,39 @@ impl MarketSessions {
         let ttl = until_session_boundary(chrono::Utc::now(), hour, minute);
         self.slot
             .fill_for((), session, generation, Instant::now(), ttl)
+    }
+
+    /// The session to use after `stale` was refused, for a member allowed
+    /// one market-data session per key (RMoney, web `shared_feed_token`,
+    /// #2849): every login there cancels the token before it, so quotes,
+    /// history and the feed each logging in knocked the others off. Under
+    /// one lock, a session renewed since `stale` (by the feed or another
+    /// request) is used as it is; only when there is none does `login` run,
+    /// and its session is kept for the others. The second value says
+    /// whether this call logged in.
+    pub(crate) async fn renew_unless_renewed<F, Fut>(
+        &self,
+        stale: Option<&str>,
+        login: F,
+    ) -> crate::error::Result<(SharedSession, bool)>
+    where
+        F: FnOnce() -> Fut,
+        Fut: std::future::Future<Output = crate::error::Result<SharedSession>>,
+    {
+        let _turn = self.renewing.lock().await;
+        let generation = self.generation();
+        if let Some(current) = self.current() {
+            if Some(current.token.expose()) != stale {
+                return Ok((current, false));
+            }
+        }
+        let session = login().await?;
+        if !self.renewed(session.clone(), generation) {
+            tracing::debug!(
+                "Renewed market data session not kept: the broker session changed meanwhile"
+            );
+        }
+        Ok((session, true))
     }
 
     /// Forget the renewed session (after the change that ends it).

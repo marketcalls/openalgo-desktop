@@ -33,6 +33,28 @@ pub fn is_no_data(emsg: &str) -> bool {
     NO_DATA_MARKERS.iter().any(|m| t.contains(m))
 }
 
+/// Whether an `emsg` is a whole empty-book answer, in the two forms Noren
+/// servers send: `no data` and `Error Occurred : 5 "no data"`, trimmed and
+/// in any case (web flattrade `_EMPTY_BOOK_EMSG`, openalgo#2250). Matched
+/// against the whole message, never as a substring, so a failure such as
+/// `no database connection` is a failed book read (BR-03), not an empty book.
+pub fn is_empty_book(emsg: &str) -> bool {
+    let t = emsg.trim().to_ascii_lowercase();
+    if t == "no data" {
+        return true;
+    }
+    let Some(rest) = t.strip_prefix("error occurred") else {
+        return false;
+    };
+    let Some(rest) = rest.trim_start().strip_prefix(':') else {
+        return false;
+    };
+    let Some(rest) = rest.trim_start().strip_prefix('5') else {
+        return false;
+    };
+    rest.trim_start() == "\"no data\""
+}
+
 /// A trader-facing error for a Noren `emsg`.
 pub fn noren_error(name: &str, emsg: &str) -> AppError {
     let lower = emsg.to_ascii_lowercase();
@@ -241,8 +263,8 @@ pub fn check(name: &str, endpoint: &str, v: Value) -> Result<Value> {
     Err(noren_error(name, &emsg))
 }
 
-/// A list answer, `[]` for `no data` (Noren's empty book), an error
-/// otherwise: a `null` answer is a book that was not read (BR-03).
+/// A list answer, `[]` for a whole empty-book `emsg` (`is_empty_book`), an
+/// error otherwise: a `null` answer is a book that was not read (BR-03).
 pub fn as_list(name: &str, endpoint: &str, v: Value) -> Result<Vec<Value>> {
     match v {
         Value::Array(a) => Ok(a),
@@ -255,7 +277,7 @@ pub fn as_list(name: &str, endpoint: &str, v: Value) -> Result<Vec<Value>> {
         }
         other => {
             let e = emsg(&other);
-            if is_no_data(&e) {
+            if is_empty_book(&e) {
                 return Ok(Vec::new());
             }
             tracing::warn!(
@@ -315,6 +337,43 @@ mod tests {
         assert!(e.client_message().contains("limiting requests"));
         let e = noren_error("Zebu", " RMS:Margin Exceeds ");
         assert_eq!(e.client_message(), "RMS:Margin Exceeds");
+    }
+
+    /// Web test/test_flattrade_issue_2205.py (openalgo#2250): every form
+    /// of an empty book is one, and a failure that only contains "no data"
+    /// is still a failure, on the order, trade and position books alike.
+    #[test]
+    fn an_empty_book_is_the_whole_emsg_not_a_substring() {
+        for e in [
+            "no data",
+            "No Data",
+            " no data ",
+            "Error Occurred : 5 \"no data\"",
+        ] {
+            assert!(is_empty_book(e), "{e}");
+            for book in ["/OrderBook", "/TradeBook", "/PositionBook"] {
+                let v = json!({"stat": "Not_Ok", "emsg": e});
+                assert!(
+                    as_list("Flattrade", book, v).unwrap().is_empty(),
+                    "{e} {book}"
+                );
+            }
+        }
+        for e in [
+            "no database connection",
+            "Error: no data feed configured",
+            "no datapoint",
+            "",
+            "Error Occurred : 2 \"no data\"",
+            "Error Occurred : 5 \"no data",
+            "\"no data",
+        ] {
+            assert!(!is_empty_book(e), "{e}");
+            for book in ["/OrderBook", "/TradeBook", "/PositionBook"] {
+                let v = json!({"stat": "Not_Ok", "emsg": e});
+                assert!(as_list("Flattrade", book, v).is_err(), "{e} {book}");
+            }
+        }
     }
 
     #[test]

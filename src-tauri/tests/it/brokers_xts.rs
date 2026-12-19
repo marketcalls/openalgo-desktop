@@ -7,7 +7,8 @@
 
 use axum::body::Bytes;
 use axum::extract::{OriginalUri, Query, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, StatusCode};
+use axum::response::IntoResponse;
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use chrono::NaiveDate;
@@ -91,6 +92,13 @@ struct Fake {
     ltp: Mutex<Option<f64>>,
     /// A quote call for this instrument id answers an XTS error.
     quote_fails_for: Mutex<Option<i64>>,
+    /// Margin calls left to answer 429 (RMoney's calculator inside about a
+    /// second of the previous call).
+    margin_429: Mutex<usize>,
+    /// Instrument files that replace the fixtures, by segment.
+    segments: Mutex<HashMap<String, String>>,
+    /// The index lists answer something that is not JSON.
+    index_fails: AtomicBool,
 }
 
 type S = State<Arc<Fake>>;
@@ -210,7 +218,13 @@ fn md_routes(prefix: &str) -> Router<Arc<Fake>> {
                 |State(s): S, h: HeaderMap, Json(b): Json<Value>| async move {
                     let seg = b["exchangeSegmentList"][0].as_str().unwrap().to_string();
                     s.log(format!("master|{}|{}", seg, auth(&h)));
-                    Json(json!({"type": "success", "result": segment_file(&seg)}))
+                    let body = s
+                        .segments
+                        .lock()
+                        .get(&seg)
+                        .cloned()
+                        .unwrap_or_else(|| segment_file(&seg).to_string());
+                    Json(json!({"type": "success", "result": body}))
                 },
             ),
         )
@@ -220,7 +234,10 @@ fn md_routes(prefix: &str) -> Router<Arc<Fake>> {
                 |State(s): S, Query(q): Query<HashMap<String, String>>| async move {
                     let seg = q["exchangeSegment"].clone();
                     s.log(format!("indexlist|{}", seg));
-                    Json(market()[format!("indexlist_{}", seg)].clone())
+                    if s.index_fails.load(Ordering::SeqCst) {
+                        return (StatusCode::BAD_GATEWAY, "upstream down").into_response();
+                    }
+                    Json(market()[format!("indexlist_{}", seg)].clone()).into_response()
                 },
             ),
         )
@@ -326,7 +343,17 @@ fn app(state: Arc<Fake>) -> Router {
             "/interactive/orders/margindetails",
             post(|State(s): S, Json(b): Json<Value>| async move {
                 s.log(format!("margin|{}", b));
-                Json(books()["margin_ok"].clone())
+                {
+                    let mut left = s.margin_429.lock();
+                    if *left > 0 {
+                        *left -= 1;
+                        return (
+                            StatusCode::TOO_MANY_REQUESTS,
+                            Json(json!({"type": "error", "description": "Too many requests"})),
+                        );
+                    }
+                }
+                (StatusCode::OK, Json(books()["margin_ok"].clone()))
             }),
         )
         .merge(md_routes("/apimarketdata"))
@@ -436,20 +463,6 @@ async fn oauth_variants() {
         b.authenticate(creds()).await.is_err(),
         "no callback session"
     );
-
-    let (b, fake, _) = broker(&rmoney::CONFIG).await;
-    let mut c = creds();
-    c.api_key = String::new();
-    c.api_secret = None;
-    c.auth_code = Some(r#""{\"token\":\"rm-token\",\"userID\":\"<USER_ID>\"}""#.into());
-    let r = b.authenticate(c).await.unwrap();
-    assert_eq!(r.auth_token, "rm-token");
-    assert_eq!(r.feed_token.as_deref(), Some(MARKET));
-    assert!(
-        fake.lines("session|").is_empty(),
-        "no /user/session for rmoney"
-    );
-    assert!(fake.lines("mdlogin|")[0].starts_with("mdlogin|/apibinarymarketdata/auth/login|"));
 }
 
 const OTHER_ACCOUNT: &str = "This login is for a different account than the market data keys saved for this broker. Log in with that account, or check the keys under Broker Configuration.";
@@ -480,43 +493,44 @@ async fn compositedge_refuses_a_session_of_another_account_than_the_market_keys(
     assert!(d.authenticate(c).await.is_ok());
 }
 
-/// Web broker/rmoney/api/auth_api.py `session_account` and the rmoney
-/// callback in blueprints/brlogin.py (marketcalls/openalgo#2337, eec700046):
-/// the `userID` posted beside the token is only a label; RMoney names the
-/// token's account from its own profile, an account RMoney does not confirm
-/// signs in nothing, and one other than the market data keys' is refused.
+/// Web broker/rmoney/api/auth_api.py `authenticate_broker` and
+/// test/test_rmoney_auth.py (openalgo#2849): RMoney signs in with the saved
+/// Interactive key and secret (no third-party redirect) and logs in to
+/// market data where quotes and history do; Market Data keys of another
+/// account are refused with the web's words.
 #[tokio::test]
-async fn rmoney_takes_the_account_from_the_tokens_own_profile() {
+async fn rmoney_signs_in_with_its_interactive_keys() {
     let (b, fake, _) = broker(&rmoney::CONFIG).await;
-    let posted = |token: &str, label: &str| {
-        let mut c = creds();
-        c.api_key = String::new();
-        c.api_secret = None;
-        c.auth_code = Some(json!({"token": token, "userID": label}).to_string());
-        c
-    };
-    // A label naming someone else does not decide the account.
-    let r = b.authenticate(posted("rm-token", "FORGED9")).await.unwrap();
+    let r = b.authenticate(creds()).await.unwrap();
+    assert_eq!(r.auth_token, INTERACTIVE);
+    assert_eq!(r.feed_token.as_deref(), Some(MARKET));
     assert_eq!(r.user_id, "<USER_ID>");
-    assert_eq!(fake.lines("profile|"), vec!["profile|rm-token".to_string()]);
-    // RMoney refuses the token, or names no account: nothing is stored.
-    for token in ["rm-refused", "rm-unnamed"] {
-        let e = b
-            .authenticate(posted(token, "<USER_ID>"))
-            .await
-            .unwrap_err();
-        assert_eq!(e.code(), "AUTH_ERROR");
-        assert_eq!(
-            e.client_message(),
-            "RMoney did not confirm which account this login is for, so it was not stored. Log in again."
-        );
-    }
-    // The token's account is not the market data keys' account.
-    let e = b
-        .authenticate(posted("rm-other", "<USER_ID>"))
-        .await
-        .unwrap_err();
-    assert_eq!(e.client_message(), OTHER_ACCOUNT);
+    let s: Value =
+        serde_json::from_str(fake.lines("session|")[0].trim_start_matches("session|")).unwrap();
+    assert_eq!(
+        s,
+        json!({"appKey": "ikey", "secretKey": "isecret", "source": "WebAPI"})
+    );
+    let m = &fake.lines("mdlogin|")[0];
+    assert!(m.starts_with("mdlogin|/apibinarymarketdata/auth/login|"));
+    assert!(m.contains("\"source\":\"WebAPI\""));
+    assert!(
+        fake.lines("profile|").is_empty(),
+        "the session names the account"
+    );
+
+    let mut c = creds();
+    c.api_key_market = Some("other".into());
+    let e = b.authenticate(c).await.unwrap_err();
+    assert_eq!(e.code(), "AUTH_ERROR");
+    assert_eq!(
+        e.client_message(),
+        "The Market Data keys belong to a different RMoney account than the Interactive keys. Check the keys under Broker Configuration."
+    );
+    // Without Market Data keys the trading session still stands.
+    let mut c = creds();
+    c.api_key_market = None;
+    assert_eq!(b.authenticate(c).await.unwrap().feed_token, None);
 }
 
 // ---------------------------------------------------------------------------
@@ -1391,5 +1405,230 @@ async fn feed_without_market_session_reports_why() {
     .await
     .unwrap();
     assert!(msg.contains("market data API key"));
+    m.disconnect().await.unwrap();
+}
+
+// ---------------------------------------------------------------------------
+// RMoney (web #2849)
+// ---------------------------------------------------------------------------
+
+fn nifty_option_leg() -> MarginLeg {
+    MarginLeg {
+        key: QuoteKey::new("NFO", "NIFTY25APR2422500CE"),
+        action: Action::Sell,
+        quantity: 50,
+        product: Product::Nrml,
+        pricetype: PriceType::Market,
+        price: 0.0,
+        trigger_price: 0.0,
+    }
+}
+
+/// Web test/test_rmoney_margin_api.py: RMoney's calculator answers 429
+/// inside about a second of the previous call. Calls go about 1.1 s
+/// apart, one 429 is sent again, and one that persists is told as the
+/// rate limit it is.
+#[tokio::test]
+async fn rmoney_paces_the_margin_calculator_and_retries_one_429() {
+    let (b, fake, _) = broker(&rmoney::CONFIG).await;
+    let t = token();
+    *fake.margin_429.lock() = 1;
+    let started = std::time::Instant::now();
+    let m = b.calculate_margin(&t, &[nifty_option_leg()]).await.unwrap();
+    assert_eq!(m.total_margin_required, 150.75);
+    assert_eq!(fake.lines("margin|").len(), 2, "one 429, sent once more");
+    assert!(
+        started.elapsed() >= Duration::from_millis(1000),
+        "the retry waited its turn: {:?}",
+        started.elapsed()
+    );
+    *fake.margin_429.lock() = 2;
+    let e = b
+        .calculate_margin(&t, &[nifty_option_leg()])
+        .await
+        .unwrap_err();
+    assert_eq!(e.code(), "BROKER_BUSY");
+    assert!(
+        e.client_message().contains("rate limited"),
+        "{}",
+        e.client_message()
+    );
+    assert_eq!(fake.lines("margin|").len(), 4);
+}
+
+/// Web test/test_rmoney_history_slices.py: a daily series in one request
+/// (30 years were about 1,500 seven-day requests), intraday in 90-day
+/// windows, and a single day's window ending after it starts.
+#[tokio::test]
+async fn rmoney_history_windows() {
+    let (b, fake, _) = broker(&rmoney::CONFIG).await;
+    let t = token();
+    let req = |interval: &str, start: (i32, u32, u32), end: (i32, u32, u32)| HistoryRequest {
+        key: QuoteKey::new("NSE", "RELIANCE"),
+        interval: interval.into(),
+        start: NaiveDate::from_ymd_opt(start.0, start.1, start.2).unwrap(),
+        end: NaiveDate::from_ymd_opt(end.0, end.1, end.2).unwrap(),
+    };
+    b.get_history(&t, &req("D", (1996, 12, 16), (2026, 12, 16)))
+        .await
+        .unwrap();
+    let lines = fake.lines("ohlc|");
+    assert_eq!(lines.len(), 1);
+    assert!(
+        lines[0].ends_with("|Dec 16 1996 000000|Dec 16 2026 235959|D"),
+        "{}",
+        lines[0]
+    );
+
+    fake.seen.lock().clear();
+    let c = b
+        .get_history(&t, &req("15m", (2026, 8, 18), (2026, 12, 16)))
+        .await
+        .unwrap();
+    assert_eq!(fake.lines("ohlc|").len(), 2, "120 days in two windows");
+    // The fixture's bars, on the 09:15 open's grid.
+    assert_eq!(c[0].timestamp, 1704273300 - 19800);
+
+    fake.seen.lock().clear();
+    b.get_history(&t, &req("D", (2025, 12, 24), (2025, 12, 24)))
+        .await
+        .unwrap();
+    assert!(fake.lines("ohlc|")[0].ends_with("|Dec 24 2025 000000|Dec 24 2025 235959|D"));
+}
+
+/// A BSE F&O file for RMoney's four segments: a future and its calendar
+/// spread.
+const RMONEY_BSEFO: &str = concat!(
+    "BSEFO|1001|1|SENSEX|SENSEX24APRFUT|IF|SENSEX-IF|1|1|1|1|0.05|10|1|1|SENSEX|2024-04-26T14:30:00|SENSEX 26APR FUT|1|1|SENSEX24APRFUT\n",
+    "BSEFO|1002|4|SENSEX|SENSEX24APRMAYFUT|IF|SENSEX-IF|1|1|1|1|0.05|10|1|1|SENSEX|2024-04-26T14:30:00|SENSEX SPD|1|1|SENSEXSPD\n",
+);
+
+/// Web test/test_rmoney_master_contract.py, through the download: spreads
+/// left out, cash and index rows typed EQ, and the stored index rows
+/// carried when an index list fails.
+#[tokio::test]
+async fn rmoney_master_drops_spreads_and_carries_stored_indices() {
+    let (b, fake, _) = broker(&rmoney::CONFIG).await;
+    fake.segments
+        .lock()
+        .insert("BSEFO".into(), RMONEY_BSEFO.into());
+    assert_eq!(b.carries_stored(), Some("EQ"));
+    let m = b
+        .download_master_carrying(&token(), Vec::new())
+        .await
+        .unwrap();
+    let sensex_fut: Vec<_> = m
+        .rows
+        .iter()
+        .filter(|r| r.exchange == "BFO" && r.instrument_type == "FUT")
+        .map(|r| r.token.as_str())
+        .collect();
+    assert_eq!(sensex_fut, ["1001"], "the spread is left out");
+    let nifty = m
+        .rows
+        .iter()
+        .find(|r| r.exchange == "NSE_INDEX" && r.symbol == "NIFTY")
+        .unwrap();
+    assert_eq!(nifty.instrument_type, "EQ");
+    assert!(m
+        .rows
+        .iter()
+        .filter(|r| r.exchange == "NSE")
+        .all(|r| r.instrument_type == "EQ"));
+
+    // The index list fails: the stored index rows are kept.
+    fake.index_fails.store(true, Ordering::SeqCst);
+    let stored: Vec<_> = m
+        .rows
+        .iter()
+        .filter(|r| r.instrument_type == "EQ")
+        .cloned()
+        .collect();
+    let again = b.download_master_carrying(&token(), stored).await.unwrap();
+    assert!(again
+        .rows
+        .iter()
+        .any(|r| r.exchange == "NSE_INDEX" && r.symbol == "NIFTY"));
+    // A segment with no usable rows stops the refresh.
+    fake.segments.lock().insert("BSEFO".into(), String::new());
+    let e = b
+        .download_master_carrying(&token(), Vec::new())
+        .await
+        .unwrap_err();
+    assert!(e
+        .client_message()
+        .contains("BSE F&O symbol file had no usable rows"));
+}
+
+/// Web test/test_rmoney_feed_session.py: RMoney allows one market-data
+/// session per key. A refused token is renewed once for every caller
+/// waiting on it, not once each, and the renewal is what the next calls
+/// use.
+#[tokio::test]
+async fn rmoney_renews_a_refused_market_session_once() {
+    let (b, fake, _) = broker(&rmoney::CONFIG).await;
+    b.authenticate(creds()).await.unwrap();
+    *fake.expired_feed.lock() = Some("old-feed".into());
+    let t = AuthToken::new(INTERACTIVE).with_feed(Some("old-feed"));
+    let sbin = QuoteKey::new("NSE", "SBIN");
+    let reliance = QuoteKey::new("NSE", "RELIANCE");
+    let (a, c) = tokio::join!(b.get_quote(&t, &sbin), b.get_quote(&t, &reliance));
+    assert_eq!(a.unwrap().ltp, 2500.25);
+    assert_eq!(c.unwrap().ltp, 2500.25);
+    assert_eq!(
+        fake.lines("mdlogin|").len(),
+        2,
+        "the sign-in and one renewal"
+    );
+    let before = fake.lines("quotes|").len();
+    b.get_quote(&t, &sbin).await.unwrap();
+    assert_eq!(fake.lines("mdlogin|").len(), 2);
+    // The quote and its open interest, both on the renewed session.
+    assert_eq!(
+        fake.lines("quotes|")[before..],
+        [
+            format!("quotes|{}|1502|1", MARKET),
+            format!("quotes|{}|1510|1", MARKET)
+        ]
+    );
+}
+
+/// A refused connect on the shared session renews it once and connects
+/// again; a token refused right after its own login needs the trader.
+#[tokio::test]
+async fn rmoney_feed_renews_a_refused_session_before_giving_up() {
+    let ws_log = Arc::new(Mutex::new(Vec::new()));
+    let sock = socket_server(ws_log.clone(), true).await;
+    let (b, fake, _) = broker(&rmoney::CONFIG).await;
+    b.authenticate(creds()).await.unwrap();
+    let b = b.with_socket_base(&sock);
+    let feed = b.create_feed(&token()).unwrap();
+    let m = manager();
+    let mut status = m.watch_status();
+    m.connect(feed).await.unwrap();
+    let failed = tokio::time::timeout(Duration::from_secs(10), async move {
+        loop {
+            if format!("{:?}", *status.borrow()).contains("AuthFailed") {
+                return true;
+            }
+            if status.changed().await.is_err() {
+                return false;
+            }
+        }
+    })
+    .await
+    .unwrap_or(false);
+    assert!(failed);
+    let connects = ws_log
+        .lock()
+        .iter()
+        .filter(|l| l.starts_with("ws|"))
+        .count();
+    assert_eq!(connects, 2, "the stored session, then the renewed one");
+    assert_eq!(
+        fake.lines("mdlogin|").len(),
+        2,
+        "the sign-in and one renewal"
+    );
     m.disconnect().await.unwrap();
 }

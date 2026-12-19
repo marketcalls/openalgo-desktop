@@ -26,10 +26,11 @@ fn jwt(claim: &str) -> String {
     )
 }
 
-/// Only 5paisa XTS's feed connects with the stored session (web #2484),
-/// and its own login, when it needs one, goes where history's does.
+/// 5paisa XTS's feed connects with the stored session (web #2484), and
+/// its own login, when it needs one, goes where history's does; RMoney's
+/// too, sharing its one session per key (web #2849).
 #[test]
-fn only_fivepaisaxts_feeds_on_the_stored_session() {
+fn fivepaisaxts_and_rmoney_feed_on_the_stored_session() {
     for cfg in [
         five(),
         &crate::brokers::jainamxts::CONFIG,
@@ -39,10 +40,20 @@ fn only_fivepaisaxts_feeds_on_the_stored_session() {
         &crate::brokers::wisdom::CONFIG,
         &crate::brokers::iifl::CONFIG,
     ] {
-        let expected = cfg.id == "fivepaisaxts";
+        let expected = matches!(cfg.id, "fivepaisaxts" | "rmoney");
         assert_eq!(cfg.hooks.feed_on_stored_session, expected, "{}", cfg.id);
+        assert_eq!(
+            cfg.hooks.one_market_session,
+            cfg.id == "rmoney",
+            "{}",
+            cfg.id
+        );
     }
     assert_eq!(five().socket_login_path, "/apimarketdata/auth/login");
+    assert_eq!(
+        crate::brokers::rmoney::CONFIG.socket_login_path,
+        "/apibinarymarketdata/auth/login"
+    );
 }
 
 /// Web `test_market_data_user_id_is_the_claim_before_the_underscore`.

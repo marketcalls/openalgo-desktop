@@ -146,13 +146,16 @@ fn member_deltas_match_the_audit_table() {
     assert!(c.supported_exchanges.contains(&Exchange::Mcx));
 
     let r = &rmoney::CONFIG;
-    assert_eq!(r.base_url, "https://xts.rmoneyindia.co.in:3000");
+    // Web #2849: hosts without a port, the Interactive key login, and the
+    // feed's login where quotes and history log in.
+    assert_eq!(r.base_url, "https://xts.rmoneyindia.co.in");
     assert_eq!(r.md_rest_path, "/apibinarymarketdata");
     assert_eq!(r.socket_path, "/apimarketdata/socket.io");
-    assert_eq!(r.socket_login_path, "/apimarketdata/auth/login");
-    assert!(!r.socket_login_source);
+    assert_eq!(r.socket_login_path, "/apibinarymarketdata/auth/login");
+    assert!(r.socket_login_source);
     assert_eq!(r.subscription_path, "/apimarketdata");
-    assert_eq!(r.login, XtsLogin::OAuthSessionToken);
+    assert_eq!(r.login, XtsLogin::Direct);
+    assert_eq!(r.hooks.history_window_days, 90);
     assert_eq!(r.stream_mode_codes, [1501, 1501, 1502]);
     assert_eq!(r.mode_code(1), 1501);
     assert_eq!(r.hooks.funds_balance_header, Some("ALL|ALL|ALL"));
@@ -190,15 +193,19 @@ fn thirdparty_url_carries_key_return_url_and_state() {
     assert!(u.contains(
         "returnURL=http%3A%2F%2F127.0.0.1%3A5000%2Fcompositedge%2Fcallback%3Fstate%3Dst1"
     ));
-    let r = thirdparty_url("rmoney", "k", "http://x/rmoney/callback", "s").unwrap();
-    assert!(r.starts_with("https://xts.rmoneyindia.co.in:3000/interactive/thirdparty?appKey=k"));
+    // RMoney signs in with its saved keys since web #2849: no redirect.
+    assert!(thirdparty_url("rmoney", "k", "http://x/rmoney/callback", "s").is_none());
     assert!(thirdparty_url("iifl", "k", "r", "s").is_none());
     use crate::brokers::catalog;
-    assert_eq!(catalog::auth_type("rmoney"), catalog::AuthType::OAuth);
+    assert_ne!(catalog::auth_type("rmoney"), catalog::AuthType::OAuth);
     assert!(catalog::authorize_url("compositedge", "k", "r", "s").is_some());
+    assert!(catalog::authorize_url("rmoney", "k", "r", "s").is_none());
     let p: std::collections::HashMap<String, String> =
         [("session".to_string(), "{}".to_string())].into();
-    assert_eq!(catalog::extract_code("rmoney", &p).as_deref(), Some("{}"));
+    assert_eq!(
+        catalog::extract_code("compositedge", &p).as_deref(),
+        Some("{}")
+    );
 }
 
 // ---------------------------------------------------------------------------

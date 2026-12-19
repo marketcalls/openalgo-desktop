@@ -109,7 +109,7 @@ fn broker_redirect(broker: &str, authorize: &str, cookie: &str) -> Request<Body>
             ("authCode".into(), "c1".into()),
             ("userId".into(), ACCOUNT.into()),
         ],
-        "compositedge" | "rmoney" => vec![],
+        "compositedge" => vec![],
         "rupeezy" => vec![("auth".into(), "c1".into())],
         "nuvama" => vec![("request_id".into(), "c1".into())],
         _ => vec![("code".into(), "c1".into())],
@@ -288,9 +288,9 @@ async fn every_broker_signs_in_the_way_the_server_tells_the_broker_page() {
             .unwrap();
         assert!(ctx.get_broker_session().is_none(), "{}", broker);
     }
-    // The four whose Connect the release review found broken start at the
-    // broker.
-    for b in ["shoonya", "zebu", "tradesmart", "rmoney"] {
+    // The three whose Connect the release review found broken start at the
+    // broker (RMoney signs in with saved keys since web #2849).
+    for b in ["shoonya", "zebu", "tradesmart"] {
         assert!(seen["redirect"].contains(&b), "{}", b);
     }
     assert_eq!(
@@ -303,6 +303,7 @@ async fn every_broker_signs_in_the_way_the_server_tells_the_broker_page() {
             "ibulls",
             "iifl",
             "jainamxts",
+            "rmoney",
             "wisdom"
         ]
     );
@@ -387,7 +388,7 @@ async fn a_bare_callback_starts_a_sign_in_only_from_inside_openalgo() {
     let ctx = &t.ctx;
     ctx.limiter.freeze(Some(std::time::Instant::now()));
     let (cookie, _, _) = user_session(ctx);
-    for b in ["shoonya", "zebu", "tradesmart", "rmoney"] {
+    for b in ["shoonya", "zebu", "tradesmart"] {
         activate(ctx, b);
         let before = pending(ctx);
         // Another site: the broker page, nothing recorded.
@@ -450,7 +451,7 @@ async fn a_bare_callback_starts_a_sign_in_only_from_inside_openalgo() {
             .iter()
             .filter(|m| m.last_auth.lock().is_some())
             .count(),
-        4
+        3
     );
     ctx.runtime.teardown(ctx).await;
 }

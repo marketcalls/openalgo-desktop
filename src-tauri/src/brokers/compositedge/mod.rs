@@ -47,6 +47,11 @@ pub static CONFIG: XtsConfig = XtsConfig {
         answers_as_documented: false,
         history_window_days: 6,
         feed_on_stored_session: false,
+        one_market_session: false,
+        market_account_must_match: false,
+        checked_master: false,
+        checked_history: false,
+        order_socket: false,
     },
 };
 

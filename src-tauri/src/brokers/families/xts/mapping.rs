@@ -365,7 +365,12 @@ pub(crate) fn exit_payload(
 
 /// OpenAlgo symbol for a book row: the master's symbol for the token,
 /// else the broker's `TradingSymbol` (`order_data.py:40-49`).
-fn oa_symbol(symbols: &SymbolResolver, exchange: &str, token: &str, fallback: String) -> String {
+pub(crate) fn oa_symbol(
+    symbols: &SymbolResolver,
+    exchange: &str,
+    token: &str,
+    fallback: String,
+) -> String {
     if token.is_empty() {
         return fallback;
     }

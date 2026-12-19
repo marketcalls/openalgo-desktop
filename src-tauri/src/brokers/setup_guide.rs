@@ -503,13 +503,17 @@ fn guide_r_to_t(broker: &str) -> Option<SetupGuide> {
             fields: const { &[
                 key(
                     "Interactive App Key",
-                    "The Interactive API app key from your RMoney XTS account. RMoney needs no Interactive secret.",
+                    "The Interactive API app key from your RMoney XTS account.",
+                ),
+                secret(
+                    "Interactive Secret Key",
+                    "The Interactive API secret key from your RMoney XTS account.",
                 ),
                 MARKET_KEY,
                 MARKET_SECRET,
             ] },
-            banner: "Login with RMoney takes you to RMoney's login page. Log in there and RMoney sends you back to OpenAlgo; your Market Data keys are then used for quotes and the live feed.",
-            redirect_hint: REDIRECT_SENT,
+            banner: "Login with RMoney signs you in with one click using your saved Interactive and Market Data keys.",
+            redirect_hint: "",
         },
         "rupeezy" => SetupGuide {
             name: "Rupeezy",

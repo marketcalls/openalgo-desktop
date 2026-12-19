@@ -69,6 +69,9 @@ mod pledged_holdings;
 /// Web test/test_zerodha_tick_time_2143.py (openalgo#2534).
 mod tick_time;
 
+/// Web test/test_zerodha_currency_price_divisor.py (openalgo#2829).
+mod currency_price_divisor;
+
 /// Web test/test_zerodha_modify_market_protection.py (openalgo#2706).
 mod modify_market_protection;
 

@@ -41,7 +41,13 @@
 //! `xts-binary-packet` attachments. Instruments are matched by
 //! `(segment, instrument id)` against the feed's own subscription book, so
 //! index tokens (NSE 26000, BSE 1, ...) resolve to their `*_INDEX` rows.
-//! No XTS member opens an order-update socket (web uses REST polling).
+//! Order updates come on a socket of their own (`order_feed`), for a
+//! member that asks for them (RMoney); the others poll the order book.
+//!
+//! A member allowed one market-data session per key (RMoney,
+//! `XtsHooks::one_market_session`) shares its session with quotes and
+//! history (`shared`): it logs in only when its token was refused and
+//! nobody renewed it since, and reconnects when another caller renewed it.
 
 use super::auth::{market_login_with, MarketSession};
 use super::binary;
@@ -69,6 +75,7 @@ use worker::{subscription_worker, WorkerSetup};
 mod calls;
 mod normalise;
 mod release;
+mod shared;
 mod sides;
 mod variants;
 pub(crate) mod worker;
@@ -193,7 +200,20 @@ impl Connector {
         })
     }
 
-    async fn session_token(&self) -> std::result::Result<MarketSession, PrepareError> {
+    /// The session to connect with, and whether this feed logged in for
+    /// it. `stale` is the token XTS just refused, for a member with one
+    /// session per key (`shared`).
+    async fn session_token(
+        &self,
+        stale: Option<String>,
+    ) -> std::result::Result<(MarketSession, bool), PrepareError> {
+        if self.cfg.hooks.one_market_session {
+            return self.shared_session(stale.as_deref()).await;
+        }
+        self.own_session().await.map(|s| (s, true))
+    }
+
+    async fn own_session(&self) -> std::result::Result<MarketSession, PrepareError> {
         if self.cfg.hooks.feed_on_stored_session {
             if let Some(known) = self.known_session() {
                 return Ok(known);
@@ -250,10 +270,17 @@ pub struct XtsFeed {
     /// When market data last arrived (epoch seconds), for the data-stall
     /// watchdog (`XtsHooks::data_stall_watchdog`).
     last_data: Option<i64>,
-    /// Set when the subscriptions may no longer match the book (the token
-    /// was refused, or the command queue was full): the feed reconnects,
-    /// which subscribes the whole book again (BF-03).
+    /// Set when the subscriptions may no longer match the book (the
+    /// command queue was full, or the server ended the session): the feed
+    /// reconnects, which subscribes the whole book again (BF-03).
     resync: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// Set when XTS refused the socket's token (a subscription call, or a
+    /// refused connect of a member with one session per key): the feed
+    /// reconnects, and that member renews the session first.
+    token_refused: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    /// The socket's token came from a login this feed made, not one
+    /// already known (a refusal then needs the trader).
+    fresh_login: bool,
 }
 
 /// Silence during an open session after which the feed reconnects (web
@@ -363,6 +390,8 @@ impl XtsFeed {
             pending_attachments: 0,
             last_data: None,
             resync: Default::default(),
+            token_refused: Default::default(),
+            fresh_login: false,
         }
     }
 
@@ -418,7 +447,7 @@ impl XtsFeed {
                     ),
                     token,
                     snapshots: self.snapshots_tx.clone(),
-                    resync: self.resync.clone(),
+                    token_refused: self.token_refused.clone(),
                 },
                 rx,
             )));
@@ -578,6 +607,12 @@ impl XtsFeed {
                     "Market data socket refused: {}",
                     socketio::error_message(&v)
                 );
+                if self.cfg.hooks.one_market_session && !self.fresh_login {
+                    // A token another login replaced: renew, then connect.
+                    self.token_refused
+                        .store(true, std::sync::atomic::Ordering::SeqCst);
+                    return vec![FeedEvent::Reply(Message::Close(None))];
+                }
                 return vec![FeedEvent::AuthFailed(format!(
                     "{} refused the live market data session. Log in to {} again.",
                     self.cfg.name, self.cfg.name
@@ -658,7 +693,14 @@ impl BrokerFeed for XtsFeed {
     /// Market-data login (web: on every connect) and the socket address.
     async fn prepare(&mut self) -> std::result::Result<(), PrepareError> {
         self.stop_worker();
-        let session = self.connector.session_token().await?;
+        let refused = self
+            .token_refused
+            .swap(false, std::sync::atomic::Ordering::SeqCst);
+        let stale = refused
+            .then(|| self.socket.as_ref().map(|(_, t)| t.expose().to_string()))
+            .flatten();
+        let (session, fresh) = self.connector.session_token(stale).await?;
+        self.fresh_login = fresh;
         let base = self
             .connector
             .socket_base
@@ -701,11 +743,15 @@ impl BrokerFeed for XtsFeed {
     }
 
     fn data_stalled(&mut self) -> bool {
-        if self.take_resync() {
+        let refused = self.token_refused.load(std::sync::atomic::Ordering::SeqCst);
+        if self.take_resync() || refused {
             tracing::warn!(
                 broker = self.cfg.id,
                 "Market data subscriptions need to be sent again; reconnecting"
             );
+            return true;
+        }
+        if self.renewed_elsewhere() {
             return true;
         }
         let now = now_secs();

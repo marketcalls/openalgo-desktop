@@ -195,11 +195,7 @@ impl KiteFeed {
         };
         let packet = Packet {
             bytes: p,
-            div: match token & 0xff {
-                3 => 10_000_000.0, // CDS
-                6 => 10_000.0,     // BCD
-                _ => 100.0,
-            },
+            div: price_divisor(token),
         };
         let mut t = NormalizedTick {
             symbol: sub.symbol.clone(),
@@ -285,6 +281,19 @@ impl KiteFeed {
                 String::new()
             },
         }
+    }
+}
+
+/// The divisor that turns a packet's int32 price into rupees, by the
+/// segment in the token's low byte (web `_price_divisor`, openalgo#2829, from
+/// Kite's websocket docs and its official tickers): currencies (cds) in
+/// 10^7, BCD and NCO in 10^4, everything else in paise. Quantities, volume
+/// and OI are never scaled.
+pub(crate) fn price_divisor(token: u32) -> f64 {
+    match token & 0xff {
+        3 => 10_000_000.0,  // CDS
+        6 | 12 => 10_000.0, // BCD, NCO
+        _ => 100.0,
     }
 }
 

@@ -1,5 +1,5 @@
 //! Interactive and market-data logins (web `api/auth_api.py`,
-//! `blueprints/brlogin.py` for the compositedge / rmoney callbacks).
+//! `blueprints/brlogin.py` for the compositedge callback).
 
 use super::mapping;
 use super::{MarketKeys, XtsBroker, XtsLogin};
@@ -104,65 +104,10 @@ fn session_field(session: &Value, key: &str) -> Option<String> {
     }
 }
 
-/// The account a posted session token belongs to, as the broker names it
-/// (web rmoney `session_account`, marketcalls/openalgo#2337). The session
-/// arrives from the broker's site with a `userID` beside the token, which
-/// is only a label anyone posting the form could write; the token is asked
-/// for its own profile (`GET /user/profile`, authorised by the token), which
-/// both checks it with the broker and names its account. A token the broker
-/// refuses, or a profile that names no account, signs in nothing.
-async fn confirmed_account(b: &XtsBroker, token: &str) -> Result<String> {
-    let resp = b
-        .http
-        .get(b.interactive_url("/user/profile"))
-        .header("authorization", token)
-        .header("Content-Type", "application/json")
-        .send()
-        .await;
-    let named = match resp {
-        Ok(r) if r.status().is_success() => match http::read_json::<Value>(b.cfg.id, r).await {
-            Ok((_, v)) => profile_account(&v),
-            Err(e) => {
-                tracing::warn!(
-                    broker = b.cfg.id,
-                    "Session profile unreadable: {}",
-                    e.code()
-                );
-                None
-            }
-        },
-        Ok(r) => {
-            tracing::warn!(
-                broker = b.cfg.id,
-                status = r.status().as_u16(),
-                "Session profile refused"
-            );
-            None
-        }
-        Err(e) => {
-            tracing::warn!(
-                broker = b.cfg.id,
-                "Session profile request failed: {}",
-                crate::brokers::common::redact::url_safe_error(&e)
-            );
-            None
-        }
-    };
-    named.ok_or_else(|| {
-        tracing::warn!(
-            broker = b.cfg.id,
-            "Sign-in refused: the broker did not confirm the session's account"
-        );
-        AppError::Auth(format!(
-            "{} did not confirm which account this login is for, so it was not stored. Log in again.",
-            b.cfg.name
-        ))
-    })
-}
-
 /// The account a `/user/profile` answer names (`result.ClientId`, in any of
-/// the casings XTS servers use), or `None`.
-fn profile_account(v: &Value) -> Option<String> {
+/// the casings XTS servers use), or `None` (web rmoney `fetch_xts_client_id`,
+/// the order socket's user id when the login stored none).
+pub(crate) fn profile_account(v: &Value) -> Option<String> {
     if v.get("type").and_then(Value::as_str) != Some("success") {
         return None;
     }
@@ -209,22 +154,6 @@ async fn interactive_session(b: &XtsBroker, creds: &BrokerCredentials) -> Result
             })?;
             json!({"appKey": creds.api_key, "secretKey": secret, "accessToken": access})
         }
-        XtsLogin::OAuthSessionToken => {
-            let session = parse_session(callback.ok_or_else(|| {
-                AppError::Auth(format!(
-                    "{} did not complete the sign-in. Try again.",
-                    cfg.name
-                ))
-            })?);
-            let token = session_field(&session, "token").ok_or_else(|| {
-                AppError::Auth(format!(
-                    "{} did not send a session token. Try the sign-in again.",
-                    cfg.name
-                ))
-            })?;
-            let user = confirmed_account(b, &token).await?;
-            return Ok((token, user));
-        }
     };
     let resp = b
         .http
@@ -264,8 +193,7 @@ async fn interactive_session(b: &XtsBroker, creds: &BrokerCredentials) -> Result
 
 /// web `authenticate_broker` -> `(token, feed_token, user_id)`.
 pub(crate) async fn authenticate(b: &XtsBroker, creds: BrokerCredentials) -> Result<AuthResponse> {
-    let needs_key = !matches!(b.cfg.login, XtsLogin::OAuthSessionToken);
-    if needs_key && (creds.api_key.trim().is_empty() || creds.api_secret.is_none()) {
+    if creds.api_key.trim().is_empty() || creds.api_secret.is_none() {
         return Err(AppError::Validation(
             "Add your interactive API key and secret on the Broker Configuration page, then try again."
                 .into(),
@@ -317,15 +245,15 @@ pub(crate) async fn authenticate(b: &XtsBroker, creds: BrokerCredentials) -> Res
 /// market data keys is refused (web `brlogin.py` `_xts_account_mismatch`,
 /// marketcalls/openalgo#2337). Both are the trader's own keys, so two
 /// different accounts mean the session that came back is not the trader's.
-/// Only the OAuth members are compared: a direct login makes its session
-/// with the trader's own interactive keys. A side that names no account is
-/// not a mismatch (the web leaves the case where the market data login
-/// failed as it was).
+/// The OAuth members are compared, and a direct member that asks for it
+/// (`XtsHooks::market_account_must_match`: RMoney's key login, web #2849);
+/// the other direct members make their session with the trader's own
+/// interactive keys and are not. A side that names no account is not a
+/// mismatch (the web leaves the case where the market data login failed as
+/// it was).
 fn refuse_another_account(b: &XtsBroker, session_user: &str, market_user: &str) -> Result<()> {
-    if !matches!(
-        b.cfg.login,
-        XtsLogin::OAuthAccessToken | XtsLogin::OAuthSessionToken
-    ) {
+    let oauth = matches!(b.cfg.login, XtsLogin::OAuthAccessToken);
+    if !oauth && !b.cfg.hooks.market_account_must_match {
         return Ok(());
     }
     let (a, m) = (session_user.trim(), market_user.trim());
@@ -336,8 +264,13 @@ fn refuse_another_account(b: &XtsBroker, session_user: &str, market_user: &str) 
         broker = b.cfg.id,
         "Sign-in refused: the session and the market data keys name different accounts"
     );
-    Err(AppError::Auth(
+    Err(AppError::Auth(if oauth {
         "This login is for a different account than the market data keys saved for this broker. Log in with that account, or check the keys under Broker Configuration."
-            .into(),
-    ))
+            .into()
+    } else {
+        format!(
+            "The Market Data keys belong to a different {} account than the Interactive keys. Check the keys under Broker Configuration.",
+            b.cfg.name
+        )
+    }))
 }
