@@ -30,10 +30,6 @@ name: Server
 
 on:
   workflow_call:
-  # LANE-ONLY: lets lane114/packaging run these jobs before ci.yml calls
-  # them on master. The integration lane removes this trigger.
-  push:
-    branches: [lane114/packaging]
 
 permissions:
   contents: read
