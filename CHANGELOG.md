@@ -45,7 +45,6 @@ zero. OpenAlgo web's AI Agent work comes in 1.0.15.
 - **OpenScript live runs on the server** use the same engine as the chart
   and the backtest, inside the server with no browser, with limits per run
   (memory, and time per bar) so one script cannot hold up the others.
-  <!-- verify: lane114/embedded -->
 - The desktop app does not change.
 
 ### Compatibility with OpenAlgo web

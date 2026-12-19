@@ -430,7 +430,7 @@ the next free ports (5001 and 8766, for example) when web holds 5000 and
 ### A strategy was stopped for memory or a slow bar
 
 On a server, OpenScript live runs run inside OpenAlgo with limits per run, so
-one script cannot slow or stop the others. <!-- verify: lane114/embedded -->
+one script cannot slow or stop the others.
 The run's status and its log (in `openscript_logs` in the data folder, for
 example `/var/lib/openalgo/main/openscript_logs`) say which limit stopped
 it:

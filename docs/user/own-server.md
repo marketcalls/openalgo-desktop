@@ -222,7 +222,6 @@ Leave Remote MCP off if you do not use an AI client. More in
   and replaying its history takes more than 120 seconds, or if one bar takes
   more than 5 seconds, OpenAlgo stops that run and says why, and the others
   carry on ([Troubleshooting](troubleshooting.md#a-strategy-was-stopped-for-memory-or-a-slow-bar)).
-  <!-- verify: lane114/embedded -->
 - **Market times are IST** whatever time zone the server's clock uses.
   <!-- verify: lane114/proxy -->
 - **One trader per instance**, one broker logged in at a time, sandbox mode,

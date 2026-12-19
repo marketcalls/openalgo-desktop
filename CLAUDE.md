@@ -425,7 +425,6 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 - **The runner's host routes answer only the in-process engine on a
   server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
   router in process; no socket, nginx included, reaches them.
-  <!-- verify: lane114/embedded -->
 - **Setup, start fresh and password reset are command-line only on a
   server** (`openalgo-server setup` and `reset`), and TOTP is required at
   the first sign-in. <!-- verify: lane114/keystore-cli -->
@@ -607,7 +606,7 @@ Decided:
   in QuickJS inside the process (`trading/runner/embedded`, `rquickjs`
   pinned; maintainer, 2026-12-18), a runtime and a thread per run with
   memory and time limits, and the openscript conformance suite runs through
-  it in CI. <!-- verify: lane114/embedded -->
+  it in CI.
   No Rust OpenScript engine until a cross-engine conformance corpus exists.
 - **MCP** is native Rust (`rmcp`): one tool registry mapping to services, served
   over stdio (the app binary with an `mcp` subcommand) and streamable HTTP at
