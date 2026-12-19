@@ -19,7 +19,9 @@ use super::ta;
 /// The text served in the `initialize` result, over HTTP and stdio.
 pub(crate) fn instructions() -> String {
     format!(
-        "OpenAlgo Desktop serves the tools of OpenAlgo web. Where it differs:\n\
+        concat!(
+            crate::product_name!(),
+            " serves the tools of OpenAlgo web. Where it differs:\n\
          \n\
          Indicators: calculate_indicator and the research tools compute {count} indicators: \
          {names}. Any other indicator name is refused with error_type \"not_available\".\n\
@@ -35,7 +37,8 @@ pub(crate) fn instructions() -> String {
          \n\
          Rate limits per token: {read} calls a minute to market data tools and as many to \
          account tools, {write} calls a minute to order tools, {dispatch} requests a minute \
-         in all.",
+         in all."
+        ),
         count = ta::supported().len(),
         names = ta::supported().join(", "),
         symbols = MAX_SCREEN_SYMBOLS,

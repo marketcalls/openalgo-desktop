@@ -19,7 +19,7 @@ use crate::server::middleware::{
     count_failure, failures_exhausted, foreign_origin, keyed_limiter_key, overflow_deferred,
 };
 use crate::server::ratelimit::Bucket;
-use crate::server::source::{Source, ThroughBuiltInTunnel};
+use crate::server::source::Source;
 use crate::state::AppState;
 use axum::body::Bytes;
 use axum::extract::rejection::BytesRejection;
@@ -63,10 +63,8 @@ impl FromRequestParts<Arc<AppState>> for Machine {
                 .and_then(|v| v.to_str().ok())
                 .map(String::from)
         };
-        let source = crate::server::middleware::source_of(&parts.extensions);
-        let tunnel = parts.extensions.get::<ThroughBuiltInTunnel>().is_some();
         Ok(Machine {
-            peer: Peer::new(source, tunnel),
+            peer: Peer::of_request(&parts.extensions),
             host: header_text(header::HOST)
                 .or_else(|| parts.uri.authority().map(|a| a.as_str().to_string())),
             user_agent: header_text(header::USER_AGENT),

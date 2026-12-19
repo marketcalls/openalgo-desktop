@@ -240,7 +240,7 @@ async fn off_or_locked_says_why() {
     assert_eq!(
         doc,
         json!({"device_sign_in": false, "device_auth_version": 1, "reason": "turned_off",
-               "product": "desktop"})
+               "product": "desktop", "edition": crate::edition::EDITION})
     );
     crate::device_auth::settings::change(fx.ctx(), &json!({"enabled": true}), "trader").unwrap();
     fx.ctx().security.lock();

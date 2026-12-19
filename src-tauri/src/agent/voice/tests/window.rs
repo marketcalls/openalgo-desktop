@@ -33,10 +33,22 @@ async fn the_page_policy_admits_no_speech_provider() {
         .map(str::trim)
         .find(|d| d.starts_with("connect-src"))
         .unwrap();
-    assert_eq!(
-        connect,
-        "connect-src 'self' ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*"
-    );
+    // The server build names no loopback wildcard (server::csp); either
+    // way, nothing but this app.
+    if crate::edition::SERVER {
+        assert!(
+            connect.split_whitespace().skip(1).all(|s| s == "'self'"
+                || s.starts_with("ws://127.0.0.1:")
+                || s.starts_with("ws://localhost:")),
+            "{}",
+            connect
+        );
+    } else {
+        assert_eq!(
+            connect,
+            "connect-src 'self' ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*"
+        );
+    }
     assert!(
         !policy.contains("media-src"),
         "media follows default-src 'self'"

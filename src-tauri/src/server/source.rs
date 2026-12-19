@@ -3,6 +3,12 @@
 //! handshake (`feed::server::handshake_source`) both use, with one list of
 //! forwarding headers, one `Host` parser and canonical addresses, so the
 //! two can never see different callers for the same connection.
+//!
+//! The server build runs behind nginx (docs/server-build.md, W5): there,
+//! and only there, the forwarding headers of one peer, the trusted proxy
+//! (`openalgo-server serve --trusted-proxy`), name the visitor
+//! ([`Source::Proxied`]). Every other peer's headers are never read as an
+//! address.
 
 use axum::http::{header, HeaderMap};
 use std::net::{IpAddr, Ipv4Addr};
@@ -28,6 +34,15 @@ pub enum Source {
     /// Its address is unknown: no forwarding header is ever read as one, so
     /// every tunnel caller is one shared identity ([`PROXIED_CALLER`]).
     Tunnel,
+    /// A visitor reaching the server build through its reverse proxy: the
+    /// socket peer is the trusted proxy, and the address is the one that
+    /// proxy wrote in `X-Real-IP` (else the last `X-Forwarded-For` entry,
+    /// the one it appended). Counted, limited and banned per address as a
+    /// device on the network is, but it is never this computer, whatever
+    /// address it carries (a request through nginx from the server itself
+    /// carries 127.0.0.1), and never a device on the trader's own network:
+    /// it is granted nothing `Lan` grants.
+    Proxied(IpAddr),
 }
 
 /// Set by the built-in tunnel (`server::tunnel`) on each request it hands
@@ -41,21 +56,31 @@ impl Source {
     /// monitoring and automatic bans) count this caller under: a device on
     /// the network by [`crate::server::addr::budget_key`] (its address;
     /// a foreign IPv6 device by its /64); every tunnel caller shares
-    /// [`PROXIED_CALLER`].
+    /// [`PROXIED_CALLER`]; a visitor through the trusted proxy by its
+    /// address as a device is, or, when the proxy reports this machine's
+    /// loopback, by [`PROXIED_CALLER`] too, so it never shares this
+    /// computer's windows or exemptions.
     pub fn ip(self) -> IpAddr {
         match self {
             Source::Local => IpAddr::V4(Ipv4Addr::LOCALHOST),
             Source::Lan(ip) => crate::server::addr::budget_key(ip),
+            Source::Proxied(ip) => match visitor_address(ip) {
+                Some(ip) => crate::server::addr::budget_key(ip),
+                None => PROXIED_CALLER,
+            },
             Source::Tunnel => PROXIED_CALLER,
         }
     }
 
     /// The device's own address, which IP allowlists match and bans are
     /// checked for (with its /64 too, `Monitor::is_banned_peer`): a device
-    /// on the network only. This computer and tunnel callers have none.
+    /// on the network, or a visitor through the trusted proxy (TradingView's
+    /// addresses on a strategy's allowlist, for example). This computer,
+    /// tunnel callers and a proxied loopback address have none.
     pub fn network_address(self) -> Option<IpAddr> {
         match self {
             Source::Lan(ip) => Some(ip),
+            Source::Proxied(ip) => visitor_address(ip),
             _ => None,
         }
     }
@@ -101,6 +126,61 @@ pub fn forwarded(headers: &HeaderMap) -> bool {
     })
 }
 
+/// A proxied visitor's address as an address of its own: `None` for this
+/// machine's loopback or an unspecified address, which name no visitor.
+fn visitor_address(ip: IpAddr) -> Option<IpAddr> {
+    let ip = crate::server::addr::canonical(ip);
+    (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
+}
+
+/// The visitor the trusted proxy names: `X-Real-IP`, which nginx sets to
+/// `$remote_addr`, sent exactly once; without it the last entry of
+/// `X-Forwarded-For`, the one the proxy appended (with nginx's
+/// `$proxy_add_x_forwarded_for`; the plan's site writes `$remote_addr`
+/// alone). `None` when neither names one address: such a caller is a
+/// tunnel caller, never an address picked from what the client wrote.
+fn proxied_visitor(headers: &HeaderMap) -> Option<IpAddr> {
+    let mut real = headers.get_all("x-real-ip").iter();
+    match (real.next(), real.next()) {
+        (Some(v), None) => return v.to_str().ok().and_then(crate::server::addr::parse),
+        (Some(_), Some(_)) => return None,
+        (None, _) => {}
+    }
+    let last = headers
+        .get_all("x-forwarded-for")
+        .iter()
+        .next_back()?
+        .to_str()
+        .ok()?
+        .rsplit(',')
+        .next()?;
+    crate::server::addr::parse(last)
+}
+
+/// Whether the browser reached the trusted proxy over https: the peer is
+/// that proxy, it named the visitor (a request it forwarded, so
+/// [`Source::Proxied`]) and it sent `X-Forwarded-Proto: https` exactly
+/// once. What any other peer, or a direct program on the proxy's
+/// address, says about its scheme is ignored.
+pub fn proxied_https(
+    peer: Option<IpAddr>,
+    trusted_proxy: Option<IpAddr>,
+    headers: &HeaderMap,
+) -> bool {
+    let from_proxy = peer
+        .map(crate::server::addr::canonical)
+        .is_some_and(|p| trusted_proxy == Some(p));
+    let mut proto = headers.get_all("x-forwarded-proto").iter();
+    from_proxy
+        && proxied_visitor(headers).is_some()
+        && match (proto.next(), proto.next()) {
+            (Some(v), None) => v
+                .to_str()
+                .is_ok_and(|v| v.trim().eq_ignore_ascii_case("https")),
+            _ => false,
+        }
+}
+
 /// `host[:port]` split into its name (lower case, IPv6 without brackets)
 /// and port. `None` for a malformed port or bracket.
 pub fn split_authority(host: &str) -> Option<(String, Option<u16>)> {
@@ -131,12 +211,25 @@ fn names_this_computer(host: &str, own_port: &dyn Fn(Option<u16>) -> bool) -> bo
     split_authority(host).is_some_and(|(name, port)| is_loopback_name(&name) && own_port(port))
 }
 
+/// What a caller is classified against: the listener's own ports, and the
+/// reverse proxy trusted to name visitors (the server build's
+/// `--trusted-proxy`; `None` in the desktop app).
+pub struct Listener<'a> {
+    /// Whether a port (or none) is the listener's own: the app's pages for
+    /// HTTP, the feed's port for the feed.
+    pub own_port: &'a dyn Fn(Option<u16>) -> bool,
+    pub trusted_proxy: Option<IpAddr>,
+}
+
 /// Who is calling. `peer` is the connection's socket peer (`None` for an
 /// in-process call with no connection, as in tests); `authority` the
 /// request target's authority (HTTP/2 `:authority`, or an absolute-form
-/// HTTP/1.1 target); `own_port` says whether a port (or none) is the
-/// listener's own: the app's pages for HTTP, the feed's port for the feed.
+/// HTTP/1.1 target).
 ///
+/// * The trusted proxy sending a forwarding-type header is
+///   [`Source::Proxied`] with the visitor it names, or [`Source::Tunnel`]
+///   when it names none it can be held to. Without one it is classified
+///   as any other peer (a program on the server reaching the app directly).
 /// * A peer that is not loopback is [`Source::Lan`], by canonical address
 ///   (one of this machine's own LAN addresses included); its headers are
 ///   never read (anyone can send them).
@@ -151,9 +244,13 @@ pub fn classify(
     peer: Option<IpAddr>,
     headers: &HeaderMap,
     authority: Option<&str>,
-    own_port: &dyn Fn(Option<u16>) -> bool,
+    listener: &Listener<'_>,
 ) -> Source {
+    let own_port = listener.own_port;
     if let Some(peer) = peer.map(crate::server::addr::canonical) {
+        if listener.trusted_proxy == Some(peer) && forwarded(headers) {
+            return proxied_visitor(headers).map_or(Source::Tunnel, Source::Proxied);
+        }
         if !peer.is_loopback() {
             return Source::Lan(peer);
         }
@@ -171,3 +268,6 @@ pub fn classify(
         Source::Local
     }
 }
+
+#[cfg(test)]
+mod tests;

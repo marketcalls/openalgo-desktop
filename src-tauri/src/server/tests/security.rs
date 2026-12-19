@@ -156,11 +156,11 @@ async fn s07_account_reset_revokes_every_outside_credential() {
 
 // ---------------------------------------------- S-02 cross-site lockouts
 
-const LAN: &str = "192.168.1.50";
+pub(super) const LAN: &str = "192.168.1.50";
 
 /// The port the test server's configuration names (development ports in
 /// debug builds).
-fn app_port() -> u16 {
+pub(super) fn app_port() -> u16 {
     if crate::config::dev_ports_enabled() {
         crate::config::DEV_HTTP_PORT
     } else {
@@ -169,7 +169,7 @@ fn app_port() -> u16 {
 }
 
 /// The request as if it came over a socket from `ip`, naming the app.
-fn from_peer(mut r: Request<Body>, ip: &str) -> Request<Body> {
+pub(super) fn from_peer(mut r: Request<Body>, ip: &str) -> Request<Body> {
     r.extensions_mut()
         .insert(axum::extract::ConnectInfo(std::net::SocketAddr::new(
             ip.parse().unwrap(),
@@ -1325,15 +1325,26 @@ async fn s05_setup_needs_the_page_token_and_this_computer() {
     let (s, _) = h.json(r).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert!(AuthService::needs_setup(h.ctx()).unwrap());
-    // The app's own page on this computer.
-    let (s, _) = h
+    // The app's own page on this computer: the desktop creates the
+    // account; the server build never from a browser (W6), only with
+    // `openalgo-server setup`.
+    let (s, v) = h
         .json(with_session(
             multipart("/setup", &fields),
             &cookie,
             Some(&csrf),
         ))
         .await;
-    assert_eq!(s, StatusCode::OK);
+    if crate::edition::SERVER {
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(
+            v["message"],
+            crate::server::routes::auth::SETUP_ON_THE_COMMAND_LINE
+        );
+        assert!(AuthService::needs_setup(h.ctx()).unwrap());
+    } else {
+        assert_eq!(s, StatusCode::OK);
+    }
 }
 
 /// S-14: no path under `/webhook/` skips the CSRF check (no route lives
@@ -1414,28 +1425,28 @@ async fn s16_session_cookie_is_secure_through_an_https_tunnel() {
 
 use crate::server::ratelimit::{SignInSource, BACKOFF_FIRST, BACKOFF_FREE_FAILURES, BACKOFF_MAX};
 
-fn advance(h: &H, by: std::time::Duration) {
+pub(super) fn advance(h: &H, by: std::time::Duration) {
     let now = h.ctx().limiter.now();
     h.ctx().limiter.freeze(Some(now + by));
 }
 
 /// Past the per-address request limit's one-minute window.
-const MINUTE: std::time::Duration = std::time::Duration::from_secs(61);
+pub(super) const MINUTE: std::time::Duration = std::time::Duration::from_secs(61);
 
-fn login_as(user: &str, password: &str) -> Request<Body> {
+pub(super) fn login_as(user: &str, password: &str) -> Request<Body> {
     multipart("/auth/login", &[("username", user), ("password", password)])
 }
 
-fn wrong_login() -> Request<Body> {
+pub(super) fn wrong_login() -> Request<Body> {
     login_as(USER, "Wrong@123")
 }
 
-fn right_login() -> Request<Body> {
+pub(super) fn right_login() -> Request<Body> {
     login_as(USER, PASSWORD)
 }
 
 /// A request from the app's own page in a browser: the page's `Origin`.
-fn from_page(mut r: Request<Body>) -> Request<Body> {
+pub(super) fn from_page(mut r: Request<Body>) -> Request<Body> {
     r.headers_mut().insert(
         header::ORIGIN,
         format!("http://127.0.0.1:{}", app_port()).parse().unwrap(),
@@ -1453,7 +1464,7 @@ fn lan_page(r: Request<Body>) -> Request<Body> {
     from_peer(from_page(r), LAN)
 }
 
-fn failures(h: &H, source: SignInSource) -> u32 {
+pub(super) fn failures(h: &H, source: SignInSource) -> u32 {
     h.ctx().limiter.backoff.failures(source)
 }
 
@@ -1463,7 +1474,7 @@ fn message(v: &Value) -> &str {
 
 /// Bring the account's budget from one source (through `via`) to its first
 /// wait: five free failures, then the sixth after the per-address minute.
-async fn start_the_wait(h: &H, via: impl Fn(Request<Body>) -> Request<Body>) {
+pub(super) async fn start_the_wait(h: &H, via: impl Fn(Request<Body>) -> Request<Body>) {
     for _ in 0..BACKOFF_FREE_FAILURES {
         let (s, v) = h.json(via(wrong_login())).await;
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{}", v);
@@ -2124,7 +2135,7 @@ fn s03_http_and_the_feed_classify_callers_identically() {
                     None,
                 );
                 let via_feed =
-                    crate::feed::server::handshake_source(ip, &build(host, ws, headers), ws);
+                    crate::feed::server::handshake_source(ip, &build(host, ws, headers), ws, None);
                 assert_eq!(via_http, via_feed, "{} {:?} {:?}", peer, host, headers);
                 let canonical = crate::server::addr::canonical(ip);
                 let local = headers.is_empty()

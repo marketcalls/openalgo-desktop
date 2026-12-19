@@ -107,8 +107,11 @@ pub fn route_to_pending(
 
 /// Fractional quantities pass the web schema on CRYPTO, but the order
 /// paths here carry whole units; refuse instead of truncating.
-pub const FRACTIONAL_REFUSED: &str =
-    "Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.";
+pub const FRACTIONAL_REFUSED: &str = concat!(
+    "Fractional quantities are not supported in ",
+    crate::product_name!(),
+    " yet. Use a whole-number quantity."
+);
 
 pub fn fractional_refusal(req: &Value) -> Option<Reply> {
     (f(req, "quantity").fract() != 0.0).then(|| Reply::error(400, FRACTIONAL_REFUSED))

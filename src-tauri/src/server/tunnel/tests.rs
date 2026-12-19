@@ -285,9 +285,11 @@ async fn the_device_page_through_the_tunnel_says_where_to_approve() {
         a.head
     );
     assert!(!head.contains("set-cookie"), "{}", a.head);
-    assert!(a
-        .text
-        .contains("Approve this sign-in on the computer where OpenAlgo Desktop runs."));
+    assert!(a.text.contains(concat!(
+        "Approve this sign-in on the computer where ",
+        crate::product_name!(),
+        " runs."
+    )));
     assert!(!a.text.contains("<script"), "{}", a.text);
     assert!(!a.text.contains("alert(1)"), "{}", a.text);
 }

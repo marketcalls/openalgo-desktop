@@ -40,6 +40,8 @@ pub mod db;
 #[cfg(feature = "desktop")]
 mod desktop;
 pub mod device_auth;
+// Which build this is: the desktop app or the server build.
+pub mod edition;
 // CI's native E2E test build only; see src/e2e.rs. Its features do not
 // build outside a debug build unless build.rs saw OPENALGO_E2E_BUILD=1.
 #[cfg(all(

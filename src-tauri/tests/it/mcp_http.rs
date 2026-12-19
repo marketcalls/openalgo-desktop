@@ -298,7 +298,7 @@ async fn kill_switch_revokes_tokens_and_refuses_writes() {
     assert_eq!(
         v["error"],
         json!({"code": -32000, "message": "order_placement_off",
-               "data": {"reason": "Placing, changing and cancelling orders by AI clients is turned off in OpenAlgo Desktop, so nothing was sent. The account owner can turn it on under Admin > Remote MCP.",
+               "data": {"reason": concat!("Placing, changing and cancelling orders by AI clients is turned off in ", openalgo_desktop_lib::product_name!(), ", so nothing was sent. The account owner can turn it on under Admin > Remote MCP."),
                         "retry_safe": false}})
     );
     assert_eq!(m.audit().last().unwrap().outcome, "order_placement_off");

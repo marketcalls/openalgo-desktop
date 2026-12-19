@@ -15,7 +15,7 @@ use crate::server::envelope::not_authenticated;
 use crate::server::middleware::{
     overflow_deferred, require_user, source_of, too_many_requests, AuthedUser,
 };
-use crate::server::source::{Source, ThroughBuiltInTunnel};
+use crate::server::source::Source;
 use crate::services::monitor::NotAnInvalidKey;
 use crate::state::AppState;
 use axum::extract::{FromRequestParts, Request, State};
@@ -99,10 +99,9 @@ async fn device_request(
     next: Next,
 ) -> Response {
     let token = bearer_token(req.headers()).map(str::to_string);
-    let source = source_of(req.extensions());
     let deferred = overflow_deferred(req.extensions());
-    let tunnel = req.extensions().get::<ThroughBuiltInTunnel>().is_some();
-    let peer = Peer::new(source, tunnel);
+    let peer = Peer::of_request(req.extensions());
+    let source = peer.source;
     let endpoint = req.uri().path().to_string();
     let worker = ctx.clone();
     let decided = tokio::task::spawn_blocking(move || {

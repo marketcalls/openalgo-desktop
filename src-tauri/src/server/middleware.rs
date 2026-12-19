@@ -42,9 +42,9 @@ fn app_port(cfg: &crate::config::ServerConfig, listening: u16, port: Option<u16>
 }
 
 /// Who is calling an HTTP route: [`crate::server::source::classify`] with
-/// the app's own page ports as the listener's ports. `socket` is the
-/// connection's peer (`None` for an in-process call); `authority` the
-/// request target's authority.
+/// the app's own page ports as the listener's ports and the configured
+/// trusted proxy. `socket` is the connection's peer (`None` for an
+/// in-process call); `authority` the request target's authority.
 pub fn classify(
     cfg: &crate::config::ServerConfig,
     listening: u16,
@@ -52,7 +52,12 @@ pub fn classify(
     headers: &HeaderMap,
     authority: Option<&str>,
 ) -> Source {
-    crate::server::source::classify(socket, headers, authority, &|p| app_port(cfg, listening, p))
+    let own_port = |p| app_port(cfg, listening, p);
+    let listener = crate::server::source::Listener {
+        own_port: &own_port,
+        trusted_proxy: cfg.trusted_proxy,
+    };
+    crate::server::source::classify(socket, headers, authority, &listener)
 }
 
 /// Per-process random key for [`limiter_key`], so the limiter never holds an
@@ -189,13 +194,8 @@ pub async fn peer_layer(
             return too_many_requests(req.uri().path());
         }
     }
-    let https = crate::server::https::served_over_https(&cfg, req.headers());
     req.extensions_mut().insert(source);
-    let mut resp = next.run(req).await;
-    if https {
-        crate::server::https::mark_cookies_secure(&mut resp);
-    }
-    resp
+    next.run(req).await
 }
 
 /// The resource guard's 429 (the OAuth shape on device sign-in's machine
@@ -770,20 +770,26 @@ pub fn sign_in_from(
 /// The sign-in budget a caller spends (see
 /// [`crate::server::ratelimit::LoginBackoff`]): this computer, every
 /// tunnel caller together (they cannot be told apart reliably), or the
-/// network address (IPv6 by its /64, which one device can rotate through).
+/// network address (IPv6 by its /64, which one device can rotate through)
+/// of a device on the network or of a visitor the trusted proxy names, so
+/// one visitor's failures never delay another's sign-in (W5). A proxied
+/// visitor at this machine's loopback has no address of its own and
+/// shares the tunnel's budget.
 pub fn sign_in_source(source: Source) -> SignInSource {
-    match source {
-        Source::Local => SignInSource::Local,
-        Source::Tunnel => SignInSource::Tunnel,
-        Source::Lan(ip) => match crate::server::addr::canonical(ip) {
-            IpAddr::V6(v6) => {
-                let s = v6.segments();
-                SignInSource::Network(IpAddr::V6(std::net::Ipv6Addr::new(
-                    s[0], s[1], s[2], s[3], 0, 0, 0, 0,
-                )))
-            }
-            v4 => SignInSource::Network(v4),
-        },
+    let address = match source {
+        Source::Local => return SignInSource::Local,
+        Source::Lan(_) | Source::Proxied(_) => source.network_address(),
+        Source::Tunnel => None,
+    };
+    match address.map(crate::server::addr::canonical) {
+        None => SignInSource::Tunnel,
+        Some(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            SignInSource::Network(IpAddr::V6(std::net::Ipv6Addr::new(
+                s[0], s[1], s[2], s[3], 0, 0, 0, 0,
+            )))
+        }
+        Some(v4) => SignInSource::Network(v4),
     }
 }
 

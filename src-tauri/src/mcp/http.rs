@@ -25,7 +25,7 @@
 use super::store::{self, AuditEntry, TokenRow};
 use super::{schema, tools, Scope, ToolDef};
 use crate::server::envelope::EarlyReply;
-use crate::server::middleware::ClientIp;
+use crate::server::middleware::Src;
 use crate::server::silent_json::SilentJson;
 use crate::state::AppState;
 use axum::{
@@ -68,8 +68,12 @@ pub const SSE_BUSY_MESSAGE: &str =
 /// What an AI client is told while OpenAlgo is locked (KEY-01): its token
 /// is fine, OpenAlgo has nobody signed in. Sent with 503 and the error code
 /// [`LOCKED_ERROR`]; the stdio bridge shows it as it is.
-pub const LOCKED_MESSAGE: &str = "OpenAlgo is locked: nobody has signed in since it started, or \
-you logged out. Sign in to OpenAlgo Desktop on this computer, then try again.";
+pub const LOCKED_MESSAGE: &str = concat!(
+    "OpenAlgo is locked: nobody has signed in since it started, or \
+you logged out. Sign in to ",
+    crate::product_name!(),
+    " on this computer, then try again."
+);
 pub const LOCKED_ERROR: &str = "locked";
 
 /// Why an order tool was refused through Remote MCP (web
@@ -80,9 +84,13 @@ it on under Admin > Remote MCP.";
 
 /// Why an order tool was refused to a program on this computer: order
 /// placement is off for every AI client (the kill switch, or the trader).
-pub const LOCAL_ORDER_PLACEMENT_OFF_MESSAGE: &str = "Placing, changing and cancelling orders by \
-AI clients is turned off in OpenAlgo Desktop, so nothing was sent. The account owner can turn it \
-on under Admin > Remote MCP.";
+pub const LOCAL_ORDER_PLACEMENT_OFF_MESSAGE: &str = concat!(
+    "Placing, changing and cancelling orders by \
+AI clients is turned off in ",
+    crate::product_name!(),
+    ", so nothing was sent. The account owner can turn it \
+on under Admin > Remote MCP."
+);
 
 /// Sweep idle rate-limit buckets this often.
 const SWEEP_EVERY: Duration = Duration::from_secs(300);
@@ -334,25 +342,22 @@ fn bearer(headers: &HeaderMap) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-fn is_local(ip: IpAddr) -> bool {
-    match ip {
-        IpAddr::V4(v) => v.is_loopback(),
-        IpAddr::V6(v) => v.is_loopback() || v.to_ipv4_mapped().is_some_and(|m| m.is_loopback()),
-    }
-}
-
-/// Whether order tools run for a caller at `ip` (a remote one needs the
-/// Remote MCP order switch too). Settings that cannot be read are off.
-fn orders_allowed(ctx: &AppState, ip: IpAddr) -> bool {
+/// Whether order tools run for a caller (`local`: this computer, the
+/// stored `Source::Local`; anyone else needs the Remote MCP order switch
+/// too). Settings that cannot be read are off.
+fn orders_allowed(ctx: &AppState, local: bool) -> bool {
     ctx.sqlite
         .conn()
         .and_then(|c| store::settings(&c))
-        .is_ok_and(|s| s.orders_allowed(!is_local(ip)))
+        .is_ok_and(|s| s.orders_allowed(!local))
 }
 
-/// Remote MCP off: a request from another machine finds no `/mcp`.
-fn reachable(ctx: &AppState, ip: IpAddr) -> bool {
-    is_local(ip)
+/// Remote MCP off: a request from anywhere but this computer finds no
+/// `/mcp`. "This computer" is the stored `Source::Local`, never an address:
+/// behind the server build's nginx every visitor's connection is loopback,
+/// and a visitor the proxy names may carry 127.0.0.1 (W5).
+fn reachable(ctx: &AppState, local: bool) -> bool {
+    local
         || ctx
             .sqlite
             .conn()
@@ -514,6 +519,8 @@ struct Call<'a> {
     scope: &'a str,
     hash: String,
     ip: IpAddr,
+    /// This computer (`Source::Local`).
+    local: bool,
 }
 
 impl Call<'_> {
@@ -543,12 +550,13 @@ impl Call<'_> {
 /// POST /mcp
 pub async fn post(
     State(ctx): Ctx,
-    ClientIp(ip): ClientIp,
+    Src(source): Src,
     crate::server::middleware::Deferred(deferred): crate::server::middleware::Deferred,
     headers: HeaderMap,
     body: SilentJson,
 ) -> Response {
-    if !reachable(&ctx, ip) {
+    let (ip, local) = (source.ip(), source.is_local());
+    if !reachable(&ctx, local) {
         return not_found();
     }
     if !origin_allowed(&ctx, &headers) {
@@ -602,7 +610,7 @@ pub async fn post(
         "tools/list" => {
             // Web `usable_scopes`: the order tools are hidden while order
             // placement is off for this caller.
-            let usable: Vec<Scope> = if orders_allowed(&ctx, ip) {
+            let usable: Vec<Scope> = if orders_allowed(&ctx, local) {
                 scopes.clone()
             } else {
                 scopes
@@ -617,7 +625,7 @@ pub async fn post(
                 .collect();
             rpc_result(&id, json!({"tools": list}))
         }
-        "tools/call" => call_tool(&ctx, &tok, &scopes, ip, &id, params).await,
+        "tools/call" => call_tool(&ctx, &tok, &scopes, (ip, local), &id, params).await,
         other => rpc_error(&id, -32601, &format!("Method not found: {}", other), None),
     }
 }
@@ -626,7 +634,7 @@ async fn call_tool(
     ctx: &Arc<AppState>,
     tok: &TokenRow,
     scopes: &[Scope],
-    ip: IpAddr,
+    (ip, local): (IpAddr, bool),
     id: &Value,
     params: Value,
 ) -> Response {
@@ -665,6 +673,7 @@ async fn call_tool(
         scope: needed,
         hash: params_hash(&Value::Object(args.clone())),
         ip,
+        local,
     };
     if let Err(r) = admit(&call, tool, scopes, id) {
         return *r;
@@ -705,9 +714,9 @@ async fn call_tool(
 /// the scope's rate limit. Each refusal is audited.
 fn admit(call: &Call<'_>, tool: &ToolDef, scopes: &[Scope], id: &Value) -> Result<(), EarlyReply> {
     let needed = call.scope;
-    if tool.scope == Scope::WriteOrders && !orders_allowed(call.ctx, call.ip) {
+    if tool.scope == Scope::WriteOrders && !orders_allowed(call.ctx, call.local) {
         call.audit("order_placement_off", 0);
-        let reason = if is_local(call.ip) {
+        let reason = if call.local {
             LOCAL_ORDER_PLACEMENT_OFF_MESSAGE
         } else {
             ORDER_PLACEMENT_OFF_MESSAGE
@@ -752,11 +761,12 @@ fn admit(call: &Call<'_>, tool: &ToolDef, scopes: &[Scope], id: &Value) -> Resul
 /// GET /mcp: keepalive-only event stream.
 pub async fn sse(
     State(ctx): Ctx,
-    ClientIp(ip): ClientIp,
+    Src(source): Src,
     crate::server::middleware::Deferred(deferred): crate::server::middleware::Deferred,
     headers: HeaderMap,
 ) -> Response {
-    if !reachable(&ctx, ip) {
+    let ip = source.ip();
+    if !reachable(&ctx, source.is_local()) {
         return not_found();
     }
     if !origin_allowed(&ctx, &headers) {

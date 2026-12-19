@@ -56,8 +56,12 @@ pub(crate) use serve::{App, Limits, Work};
 const TUNNEL_PEER: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0);
 
 /// The answer to anything else through the tunnel.
-pub(crate) const NOT_THROUGH_THE_TUNNEL: &str = "This address takes alerts and API calls for \
-OpenAlgo Desktop only. To use OpenAlgo, open it on the computer where it is installed.";
+pub(crate) const NOT_THROUGH_THE_TUNNEL: &str = concat!(
+    "This address takes alerts and API calls for \
+",
+    crate::product_name!(),
+    " only. To use OpenAlgo, open it on the computer where it is installed."
+);
 
 /// What a caller through the tunnel may reach at a path.
 #[derive(Debug, PartialEq, Eq)]

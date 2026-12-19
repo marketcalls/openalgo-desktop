@@ -103,29 +103,46 @@ pub struct Peer {
     /// `127.0.0.1`, a device's canonical address, or `unknown`.
     pub address: String,
     pub network: NetworkClass,
-    /// Over TLS: only a request through the built-in tunnel.
+    /// Over TLS: a request through the built-in tunnel, or one the
+    /// server build's trusted proxy says came over https.
     pub tls: bool,
 }
 
 impl Peer {
-    /// The peer of a request from `source`; `through_built_in_tunnel` when
-    /// the request carries `server::source::ThroughBuiltInTunnel`.
-    pub fn new(source: Source, through_built_in_tunnel: bool) -> Peer {
-        let address = match source {
-            Source::Local => "127.0.0.1".to_string(),
-            Source::Lan(ip) => crate::server::addr::canonical(ip).to_string(),
-            Source::Tunnel => UNKNOWN_ADDRESS.to_string(),
+    /// The peer of an HTTP request, from what the outer layers stored on
+    /// it (`server::middleware::source_of`, `ThroughBuiltInTunnel`,
+    /// `server::https::ProxiedHttps`).
+    pub fn of_request(ext: &axum::http::Extensions) -> Peer {
+        let tls = ext
+            .get::<crate::server::source::ThroughBuiltInTunnel>()
+            .is_some()
+            || crate::server::https::proxied_https(ext);
+        Peer::new(crate::server::middleware::source_of(ext), tls)
+    }
+
+    /// The peer of a request from `source`; `over_tls` when it came through
+    /// the built-in tunnel (`server::source::ThroughBuiltInTunnel`) or, for
+    /// a proxied visitor, when the trusted proxy says it came over https.
+    /// Ignored for any other source: a client's own word never makes it TLS.
+    pub fn new(source: Source, over_tls: bool) -> Peer {
+        // A proxied visitor is placed by the address the proxy reports, as
+        // a device is; one at this machine's loopback by none.
+        let address = match (source, source.network_address()) {
+            (Source::Local, _) => "127.0.0.1".to_string(),
+            (Source::Lan(_) | Source::Proxied(_), Some(ip)) => {
+                crate::server::addr::canonical(ip).to_string()
+            }
+            _ => UNKNOWN_ADDRESS.to_string(),
         };
         let network = match source {
             Source::Local => NetworkClass::Local,
-            Source::Lan(_) => network_class(&address),
-            Source::Tunnel => NetworkClass::Unknown,
+            _ => network_class(&address),
         };
         Peer {
             source,
             address,
             network,
-            tls: matches!(source, Source::Tunnel) && through_built_in_tunnel,
+            tls: matches!(source, Source::Tunnel | Source::Proxied(_)) && over_tls,
         }
     }
 
@@ -182,11 +199,20 @@ pub fn host_is_recognised(ctx: &AppState, host: &str) -> bool {
 }
 
 /// A device on a public address over plain HTTP.
-pub const HTTPS_REQUIRED: &str = "This device is not on your local network. Sign in through \
-OpenAlgo Desktop's ngrok address, which uses https.";
+pub const HTTPS_REQUIRED: &str = concat!(
+    "This device is not on your local network. Sign in through \
+",
+    crate::product_name!(),
+    "'s ngrok address, which uses https."
+);
 /// A caller behind a tunnel or proxy that is not the built-in one.
-pub const UNPLACED: &str = "OpenAlgo Desktop cannot tell which network this device connects \
-from. Sign in from your local network or through OpenAlgo Desktop's own ngrok address.";
+pub const UNPLACED: &str = concat!(
+    crate::product_name!(),
+    " cannot tell which network this device connects \
+from. Sign in from your local network or through ",
+    crate::product_name!(),
+    "'s own ngrok address."
+);
 
 #[cfg(test)]
 mod tests;

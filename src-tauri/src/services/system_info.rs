@@ -282,7 +282,7 @@ pub fn system_payload(
         "host": host_json(),
         "runtime": {
             "wsgi_hint": "desktop",
-            "worker_class": "OpenAlgo Desktop",
+            "worker_class": concat!(crate::product_name!()),
             "process_uptime_seconds": process_start().elapsed().as_secs(),
             "active_threads": crate::services::health_service::process_stats().threads,
             "background_tasks": ctx.task_count(),
@@ -307,9 +307,12 @@ pub fn system_payload(
         "records": crate::services::record_loss::json(ctx),
         "strategy_ticks": crate::services::strategy_ticks::json(ctx),
         "time": {
-            "server_time": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string(),
-            "server_tz": chrono::Local::now().format("%:z").to_string(),
+            // The app keeps IST whatever the computer's zone (a server
+            // often runs on UTC); the computer's own offset is shown apart.
+            "server_time": now.with_timezone(&Kolkata).format("%Y-%m-%d %H:%M:%S").to_string(),
+            "server_tz": now.with_timezone(&Kolkata).format("%:z").to_string(),
             "ist_time": now.with_timezone(&Kolkata).format("%Y-%m-%d %H:%M:%S IST").to_string(),
+            "machine_tz": chrono::Local::now().format("%:z").to_string(),
         },
     })
 }
@@ -487,7 +490,7 @@ pub fn render_report(ctx: &AppState, payload: &Value, md: bool) -> Result<String
     let all = errors(ctx)?;
     let mut l: Vec<String> = Vec::new();
     l.push(format!(
-        "{}OpenAlgo Desktop System Report",
+        concat!("{}", crate::product_name!(), " System Report"),
         if md { "# " } else { "" }
     ));
     l.push(String::new());
@@ -554,7 +557,7 @@ const REPORT_SECTIONS: &[Section<'static>] = &[
     (
         "Build",
         "build",
-        &[("OpenAlgo Desktop", "openalgo_version")],
+        &[(concat!(crate::product_name!()), "openalgo_version")],
     ),
     (
         "Brokers",
@@ -581,6 +584,7 @@ const REPORT_SECTIONS: &[Section<'static>] = &[
             ("Local time", "server_time"),
             ("IST time", "ist_time"),
             ("Local offset", "server_tz"),
+            ("This computer's offset", "machine_tz"),
         ],
     ),
 ];

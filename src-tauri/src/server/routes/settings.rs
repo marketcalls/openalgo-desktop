@@ -37,6 +37,9 @@ fn server_data(ctx: &AppState) -> Value {
         "ws_host": cfg.bind_host,
         "ws_port": cfg.ws_port,
         "lan_enabled": !cfg.is_loopback(),
+        // The server build: the addresses come from the installer's command
+        // line and nginx, and the page shows them read-only (W7).
+        "edition": crate::edition::EDITION,
         // The market data listener's state; a taken port carries the fix.
         "ws_status": ws_status(&ws),
         // Every part of the running app with its state, for the Profile
@@ -235,10 +238,21 @@ fn server_update(
     })
 }
 
+/// The server build's answer to a change of the listen addresses: they are
+/// the installer's (`openalgo-server serve --http --ws`), nginx is the way
+/// in, and there is no access-from-other-devices switch (W5, W7).
+pub const SET_BY_THE_INSTALLER: &str = "On the OpenAlgo server the app and market data \
+addresses are set by the installer, and visitors reach it through your domain. Change the \
+domain with change-domain.sh on the server.";
+
 /// POST /settings/api/server (json: http_host, http_port, ws_host, ws_port,
 /// lan_enabled). The market data feed moves at once; the app's listener
 /// after a restart. The answer lists which is which (`applied`, `pending`).
+/// Refused in the server build ([`SET_BY_THE_INSTALLER`]).
 pub async fn save_server(State(ctx): Ctx, body: JsonBody) -> Response {
+    if crate::edition::SERVER {
+        return error(StatusCode::FORBIDDEN, SET_BY_THE_INSTALLER);
+    }
     let cfg = ctx.server_config();
     let update = match server_update(&ctx, &cfg, &body) {
         Ok(u) => u,

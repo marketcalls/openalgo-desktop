@@ -3,7 +3,10 @@
 //!
 //! Layers, outermost first: trailing-slash normalisation, tracing (method
 //! and path only, never the query), CORS limited to the app origin, security
-//! headers, Host check (DNS rebinding), body limit, browser session + CSRF.
+//! headers (`Permissions-Policy`, `Cross-Origin-Opener-Policy`, the CSP,
+//! `X-Frame-Options`, `nosniff`, `Referrer-Policy`, and HSTS over https),
+//! the caller's class, Host check (DNS rebinding), body limit, browser
+//! session + CSRF.
 
 pub mod addr;
 pub mod api_v1;
@@ -123,6 +126,13 @@ fn cors(ctx: Arc<AppState>) -> CorsLayer {
         ])
 }
 
+/// What the pages may use of the browser (the web's `csp.py`
+/// `get_security_headers`): nothing but the microphone, which the Agent's
+/// voice input asks for on the app's own page.
+pub(crate) const PERMISSIONS_POLICY: &str =
+    "camera=(), microphone=(self), geolocation=(), payment=(), \
+usb=(), screen-wake-lock=(), web-share=()";
+
 /// The router with every layer, without trailing-slash normalisation.
 pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
     let (sio_layer, io) = socketio::layer(&ctx);
@@ -158,8 +168,20 @@ pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
         // tunnel caller), classified once before every per-caller control
         // (security review S-03).
         .layer(mw::from_fn_with_state(ctx.clone(), middleware::peer_layer))
+        // Inside the header layers, so a preflight answer carries them too.
+        .layer(cors(ctx.clone()))
+        // A request over https: `Secure` cookies and HSTS (`https`).
+        .layer(mw::from_fn_with_state(ctx.clone(), https::layer))
         // Content Security Policy, naming the feed's origin (`csp`).
         .layer(mw::from_fn_with_state(ctx.clone(), csp::layer))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("permissions-policy"),
+            HeaderValue::from_static(PERMISSIONS_POLICY),
+        ))
+        .layer(SetResponseHeaderLayer::if_not_present(
+            HeaderName::from_static("cross-origin-opener-policy"),
+            HeaderValue::from_static("same-origin"),
+        ))
         .layer(SetResponseHeaderLayer::if_not_present(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -172,7 +194,6 @@ pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
             header::REFERRER_POLICY,
             HeaderValue::from_static("same-origin"),
         ))
-        .layer(cors(ctx.clone()))
         .layer(
             TraceLayer::new_for_http().make_span_with(|req: &Request<Body>| {
                 // Webhook paths carry their credential: never logged whole.

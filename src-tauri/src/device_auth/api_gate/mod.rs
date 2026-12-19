@@ -31,7 +31,6 @@ use super::{audit, service, Scope};
 use crate::security::secret::Secret;
 use crate::server::envelope::error;
 use crate::server::middleware::{source_of, API_CALL};
-use crate::server::source::ThroughBuiltInTunnel;
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::monitor::NotAnInvalidKey;
 use crate::state::AppState;
@@ -68,11 +67,10 @@ impl DeviceCall {
             .get::<MatchedPath>()
             .map(|m| m.as_str().to_string())
             .unwrap_or_else(|| parts.uri.path().to_string());
-        let tunnel = parts.extensions.get::<ThroughBuiltInTunnel>().is_some();
         DeviceCall {
             required: required_scope(&rule, parts.method.as_str()),
             endpoint: normalize_rule(&rule),
-            peer: Peer::new(source_of(&parts.extensions), tunnel),
+            peer: Peer::of_request(&parts.extensions),
             token,
             body,
             is_get: parts.method == Method::GET,

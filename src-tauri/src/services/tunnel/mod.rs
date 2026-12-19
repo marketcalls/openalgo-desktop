@@ -45,6 +45,11 @@ use tokio_util::sync::CancellationToken;
 use crate::error::Result;
 use crate::state::AppState;
 
+/// The server build's answer to switching the tunnel on: nginx serves the
+/// app on the trader's own domain (docs/server-build.md, W5).
+pub const NOT_ON_THE_SERVER: &str = "The ngrok tunnel is not part of the OpenAlgo server: \
+TradingView, Chartink and other alerts reach it directly on your domain over https.";
+
 /// How long a stop waits for the supervisor: its drain of requests in
 /// flight and the close with ngrok, with room to spare.
 const STOP_WAIT: Duration = Duration::from_secs(20);
@@ -104,12 +109,14 @@ impl Tunnel {
     }
 
     /// Open tunnels through `provider` from now on (tests: a fake).
-    #[cfg(test)]
+    // The desktop's tunnel tests (`server::tests::tunnel`).
+    #[cfg(all(test, feature = "desktop"))]
     pub(crate) fn use_provider(&self, provider: Arc<dyn TunnelProvider>) {
         *self.provider.write() = provider;
     }
 
-    #[cfg(test)]
+    // The desktop's tunnel tests (`server::tests::tunnel`).
+    #[cfg(all(test, feature = "desktop"))]
     pub(crate) fn watch(&self) -> watch::Receiver<TunnelStatus> {
         self.status.subscribe()
     }

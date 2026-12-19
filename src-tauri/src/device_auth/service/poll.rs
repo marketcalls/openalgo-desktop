@@ -13,7 +13,7 @@ use serde_json::json;
 
 const INCOMPLETE: &str = "The sign-in request is incomplete.";
 const NOT_VALID: &str = "This sign-in is no longer valid. Start again.";
-const DENIED: &str = "The sign-in was denied on OpenAlgo Desktop.";
+const DENIED: &str = concat!("The sign-in was denied on ", crate::product_name!(), ".");
 const EXPIRED: &str = "The sign-in code expired. Start again.";
 const PENDING: &str = "Waiting for approval.";
 const SLOW_DOWN: &str = "Polling too often; wait longer between checks.";

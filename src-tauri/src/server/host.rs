@@ -14,7 +14,27 @@ use std::sync::Arc;
 /// Hosts the server answers to. Blocks DNS rebinding: a page on
 /// `evil.example` resolving to 127.0.0.1 sends `Host: evil.example`.
 pub fn host_allowed(ctx: &AppState, host: &str) -> bool {
-    let cfg = ctx.server_config();
+    host_allowed_for(
+        &ctx.server_config(),
+        ctx.listening_port(),
+        host,
+        crate::edition::SERVER,
+    )
+}
+
+/// [`host_allowed`] for the desktop app or the server build (`server`):
+/// the configured public host (`host_server`), and this computer's
+/// loopback names on the app's port. The desktop also answers any IP
+/// address once the trader bound beyond loopback (access from other
+/// devices); the server build never does, so the server's own IP address
+/// or a name other than the domain is refused even where Docker binds
+/// `0.0.0.0` (docs/server-build.md, W5).
+pub(crate) fn host_allowed_for(
+    cfg: &crate::config::ServerConfig,
+    listening: u16,
+    host: &str,
+    server: bool,
+) -> bool {
     let host = host.to_ascii_lowercase();
     let (name, port) = if let Some(rest) = host.strip_prefix('[') {
         // [v6]:port
@@ -46,9 +66,7 @@ pub fn host_allowed(ctx: &AppState, host: &str) -> bool {
     }
     let port_ok = match port {
         None => cfg.http_port == 80,
-        Some(p) => {
-            p == cfg.http_port || p == ctx.listening_port() || (cfg!(debug_assertions) && p == 5173)
-        }
+        Some(p) => p == cfg.http_port || p == listening || (cfg!(debug_assertions) && p == 5173),
     };
     if !port_ok {
         return false;
@@ -58,7 +76,7 @@ pub fn host_allowed(ctx: &AppState, host: &str) -> bool {
     }
     // LAN access by IP address is allowed when the trader bound beyond
     // loopback; hostnames other than localhost never are.
-    !cfg.is_loopback() && name.parse::<IpAddr>().is_ok()
+    !server && !cfg.is_loopback() && name.parse::<IpAddr>().is_ok()
 }
 
 pub async fn host_check(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -> Response {
@@ -85,3 +103,6 @@ pub async fn host_check(State(ctx): State<Arc<AppState>>, req: Request, next: Ne
     }
     next.run(req).await
 }
+
+#[cfg(test)]
+mod tests;

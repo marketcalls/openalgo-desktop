@@ -51,27 +51,45 @@ pub async fn check_setup(State(ctx): Ctx) -> Response {
 
 /// GET /auth/app-info. `product` is how OpenAlgo Mobile tells Desktop from
 /// the web (`docs/mobile.md`, "How the app tells Desktop from web"):
-/// `"desktop"` is the only value it reads as Desktop; `name` stays
-/// `"OpenAlgo"` as on the web.
+/// `"desktop"` is the only value it reads as Desktop, so the server build
+/// answers it too and says which build it is in `edition` (`"server"`,
+/// docs/server-build.md W7); `name` stays `"OpenAlgo"` as on the web.
 pub async fn app_info() -> Response {
     ok(json!({
         "status": "success",
         "version": env!("CARGO_PKG_VERSION"),
         "name": "OpenAlgo",
-        "product": "desktop",
+        "product": crate::device_auth::discovery::PRODUCT,
+        "edition": crate::edition::EDITION,
     }))
 }
+
+/// The server build's answer to a browser asking to create the account
+/// (docs/server-build.md, W6): a fresh server on the internet must not be
+/// claimed by whoever opens it first.
+pub const SETUP_ON_THE_COMMAND_LINE: &str = "The OpenAlgo account is created on the server \
+itself, not in a browser, so nobody else can claim a new server. On the server, run: \
+openalgo-server setup (the installer does this as its last step). Then sign in here.";
 
 /// POST /setup (form: username, email, password[, confirm_password]).
 /// The session layer requires the CSRF token and a same-origin request;
 /// from anywhere but this computer (a tunnel, a proxy, another device) the
-/// account cannot be created at all.
+/// account cannot be created at all, and in the server build not from any
+/// browser ([`SETUP_ON_THE_COMMAND_LINE`]).
 pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Response {
+    if crate::edition::SERVER {
+        tracing::warn!("Account setup refused: the server build creates it on the command line");
+        return error(StatusCode::FORBIDDEN, SETUP_ON_THE_COMMAND_LINE);
+    }
     if !source.is_local() {
         tracing::warn!("Account setup refused: request did not come from this computer");
         return error(
             StatusCode::FORBIDDEN,
-            "Create your account on the computer where OpenAlgo Desktop is installed.",
+            concat!(
+                "Create your account on the computer where ",
+                crate::product_name!(),
+                " is installed."
+            ),
         );
     }
     let username = form.non_empty("username").unwrap_or_default();
@@ -179,9 +197,13 @@ async fn finish_sign_in(
 /// while the keys of an earlier build still have to move into openalgo.db
 /// (KEY-01): the move happens at a sign-in in the app window only. The same
 /// answer, after the same work, for every name and password.
-pub const SIGN_IN_IN_APP_WINDOW_FIRST: &str = "Sign in once in the OpenAlgo Desktop window on \
+pub const SIGN_IN_IN_APP_WINDOW_FIRST: &str = concat!(
+    "Sign in once in the ",
+    crate::product_name!(),
+    " window on \
 the computer where it is installed: OpenAlgo is moving your saved keys into its own database. \
-After that you can sign in here too.";
+After that you can sign in here too."
+);
 
 /// Answer a sign-in that issued no session as the auth service decided
 /// (`LoginOutcome::refusal`), spending the caller's budget unless the app

@@ -185,7 +185,7 @@ pub fn sample_once(ctx: &AppState) -> Result<HealthRow> {
         thread_status: Some(thread_status.into()),
         process_details: Some(json!([{
             "pid": std::process::id(),
-            "name": "OpenAlgo Desktop",
+            "name": concat!(crate::product_name!()),
             "rss_mb": p.rss_mb.unwrap_or(0.0),
             "vms_mb": p.vms_mb.unwrap_or(0.0),
             "memory_percent": p.memory_percent.unwrap_or(0.0),
