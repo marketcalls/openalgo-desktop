@@ -17,16 +17,18 @@ const CALL_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum TgError {
     /// Telegram could not be reached, or the request timed out.
     Network(String),
-    /// Telegram answered `ok: false`.
-    Api { code: u16, description: String },
+    /// Telegram answered `ok: false`. `retry_after` is the wait in seconds
+    /// Telegram's flood control names (`parameters.retry_after` of a 429).
+    Api {
+        code: u16,
+        description: String,
+        retry_after: Option<u64>,
+    },
     /// The answer was not the Bot API's JSON.
     Decode,
 }
 
 impl TgError {
-    pub fn is_network(&self) -> bool {
-        matches!(self, TgError::Network(_))
-    }
     pub fn code(&self) -> Option<u16> {
         match self {
             TgError::Api { code, .. } => Some(*code),
@@ -35,7 +37,14 @@ impl TgError {
     }
     /// Telegram refused the Markdown (unbalanced `*`, `_` or backtick).
     pub fn is_parse_error(&self) -> bool {
-        matches!(self, TgError::Api { code: 400, description } if description.contains("can't parse entities"))
+        matches!(self, TgError::Api { code: 400, description, .. } if description.contains("can't parse entities"))
+    }
+    /// The wait Telegram's flood control names, when it names one.
+    pub fn retry_after(&self) -> Option<u64> {
+        match self {
+            TgError::Api { retry_after, .. } => *retry_after,
+            _ => None,
+        }
     }
 }
 
@@ -43,7 +52,9 @@ impl std::fmt::Display for TgError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             TgError::Network(e) => write!(f, "network: {}", e),
-            TgError::Api { code, description } => write!(f, "telegram {}: {}", code, description),
+            TgError::Api {
+                code, description, ..
+            } => write!(f, "telegram {}: {}", code, description),
             TgError::Decode => write!(f, "unexpected answer"),
         }
     }
@@ -92,6 +103,10 @@ impl BotApi {
                 .and_then(Value::as_str)
                 .unwrap_or_default()
                 .to_string(),
+            retry_after: body
+                .get("parameters")
+                .and_then(|p| p.get("retry_after"))
+                .and_then(Value::as_u64),
         })
     }
 

@@ -1,7 +1,9 @@
 # Timings
 
 Get the trading sessions of every exchange on one date, as epoch
-milliseconds. Holidays, weekends and special sessions are taken into account.
+milliseconds, counted from midnight IST whatever time zone the computer's
+clock is set to. Holidays, weekends and special sessions are taken into
+account.
 
 A valid API key is enough; no broker needs to be logged in.
 

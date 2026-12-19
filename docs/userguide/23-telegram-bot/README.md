@@ -20,7 +20,8 @@ less `/stoppython` (the desktop has no Python Strategy Host).
 
 Both bots run only while OpenAlgo Desktop is open and you are signed in. A bot
 you switched on starts again by itself when you sign in, and stops when you log
-out or quit.
+out or quit. If Telegram cannot be reached then (no internet yet, a firewall),
+the Telegram bot keeps trying on its own until it gets through.
 
 ## Telegram
 
@@ -38,7 +39,9 @@ out or quit.
    saved, the page shows "Token is configured" and the field becomes **Update
    Token (optional)**; leave it blank to keep the saved token.
 3. Back on the Telegram Bot page, choose **Start Bot**. The status card shows
-   your bot's `@username` and "Bot is running".
+   your bot's `@username` and "Bot is running". If Telegram has not answered
+   yet, the card says **Reconnecting** with the time of the next attempt: the
+   bot keeps trying by itself, and **Start Bot** tries again at once.
 
 ### Step 3: Link your Telegram account
 
@@ -258,6 +261,9 @@ account** unlinks all of them.
 | --- | --- |
 | **Start Bot** is greyed out | No token saved. Save it on Configuration. |
 | The bot does not answer | OpenAlgo is closed or you are not signed in; the bot is stopped; or you wrote in a group. Write to the bot in a private chat. |
+| The Telegram Bot page shows **Reconnecting** | This computer cannot reach Telegram yet. The bot keeps trying on its own, waiting longer each time up to five minutes, and **Start Bot** tries at once. Check the internet connection, a firewall or a VPN. |
+| "Telegram asked the bot to wait" | Telegram's flood control. The bot tries again when the wait ends; **Start Bot** cannot shorten it and says how long is left. |
+| "Telegram did not accept the bot token" | The token was revoked or mistyped. Copy it again from BotFather, save it on Configuration, then choose **Start Bot**. |
 | "Failed to validate API key" on `/link` | Wrong key, or a key from OpenAlgo web. Copy it from this desktop's API Key page. |
 | Too many link attempts | Wait, then try again with the right key. |
 | No order alerts on Telegram | The bot is stopped, or your account is not linked (the Users page lists who is linked and whether notifications are on). |

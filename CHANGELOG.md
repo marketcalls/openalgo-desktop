@@ -3,6 +3,98 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.14
+
+OpenAlgo web's changes outside the AI Agent from 15 to 18 December (the
+fixes of web release 2.0.4.3). **Telegram:** a bot you left running comes
+back when you sign in even if Telegram cannot be reached then, and keeps
+trying until it gets through; the Telegram Bot page shows when it tries
+next. **Currency options:** BSE currency options (BCD) expire at 12:30 like
+NSE's, and Strategy Builder and the straddle charts count a currency expiry
+to 12:30. **Strike Profile:** no gamma flip is shown where every gamma is
+zero. OpenAlgo web's AI Agent work comes in 1.0.15.
+
+### Compatibility with OpenAlgo web
+
+This release carries the OpenAlgo web pull requests below; the sections
+after this one describe what each changes for you.
+`docs/web-sync/sync-2026-12-18.md` lists every web commit from `93dd8287f`
+to `c3ebf2976` with what the desktop did with it.
+
+- marketcalls/openalgo#2789 (OpenAlgo web 7e10b5506), with its test fix
+  #2830 (OpenAlgo web e8f98bfda): the Telegram bot keeps trying to reach
+  Telegram (Telegram). Not carried: the web's second save of the bot's on
+  or off state 30 seconds after a failed one; the desktop refuses a start
+  or stop whose state cannot be saved and says so, as before.
+- marketcalls/openalgo#2792 (OpenAlgo web a3dc5eef3), its parts outside the
+  AI Agent: currency expiry at 12:30 and the gamma flip (Options tools).
+  Its market timings fix was already the desktop's: `/api/v1/market/timings`,
+  the session windows and Admin > Market Timings already counted from
+  midnight IST, whatever time zone the computer's clock is set to; the
+  web's cases for it are now desktop tests. Its premium chart log lines
+  were never written per bar on the desktop. Its price decimals for
+  CRYPTO and GLOBAL_INDEX change only the AI Agent's views, which come in
+  1.0.15, as do its seven other fixes.
+- marketcalls/openalgo#2813 and #2824 (OpenAlgo web c1d42b8f4, 7693809aa)
+  and #2818 (OpenAlgo web 0c641bab6) change the web's own tests and CI;
+  the desktop already runs the Nubra margin cases, and the Definedge pace
+  that #2818 steadies is tested here on a stopped clock.
+- **Telegram bot status** (`/telegram/bot/status` and `bot_status` in
+  `/telegram/api/index`) adds `connection`, as on the web: `state`
+  (`stopped`, `stopping`, `connecting`, `running`, `retrying`,
+  `flood_control` or `token_rejected`), `attempt` (failed attempts to
+  reach Telegram since the bot was started) and `retry_in_seconds` (the
+  wait to the next attempt while retrying or under flood control, else
+  null).
+- **Telegram Start Bot** (the page's `/telegram/bot/start` and
+  `/api/v1/telegram/start`) answers 500 with "Telegram has not answered
+  yet. The bot keeps trying and starts on its own once Telegram answers;
+  the Telegram page shows the next attempt." when Telegram does not answer
+  within five seconds, where it answered "Bot failed to start within
+  timeout" and the bot gave up. The token check before it refuses only a
+  token Telegram refuses; a server error or a "too many requests" there no
+  longer stops the start.
+
+### Telegram
+
+- **The bot comes back when Telegram cannot be reached at sign-in**
+  (marketcalls/openalgo#2789). A bot you left running starts again when
+  you sign in, as before, but it used to try five times over about two and
+  a half minutes and then stay stopped until you pressed Start Bot, and a
+  server error or a "too many requests" answer from Telegram stopped it at
+  once. It now keeps trying for as long as it is on: after 10 seconds, then
+  20, 40 and so on, up to every five minutes, or exactly as long as
+  Telegram's flood control asks. Stop Bot ends the wait at once.
+- **The Telegram Bot page shows the bot reconnecting**: "Reconnecting to
+  Telegram. Next attempt in 42 s; Start Bot tries now.", "Telegram asked
+  the bot to wait. Next attempt in 37 s.", "Stopping the bot..." or that
+  Telegram did not accept the token, and it reads the status again every
+  two seconds until the bot runs, stops or is refused. Stop Bot is offered
+  while it reconnects.
+- **Start Bot tries at once** while the bot waits after a network error,
+  on the same bot, so two copies never poll Telegram (Telegram then stops
+  answering both). Under flood control it leaves Telegram's wait as it is
+  and says how long is left.
+- **A token Telegram refuses ends the attempts** and the page says to copy
+  it again from BotFather; your choice to keep the bot on is kept for the
+  next sign-in.
+
+### Options tools
+
+- **Currency options expire at 12:30 on BSE too**
+  (marketcalls/openalgo#2792, OpenAlgo web a3dc5eef3). BCD options were
+  priced to 15:30 in the Greeks, the option chain and the other option
+  tools; like CDS options they now stop at 12:30, the exchanges' currency
+  close. Strategy Builder counts a currency leg that OpenAlgo has no expiry
+  time for to 12:30, where it counted every such leg to 15:30, and the
+  straddle charts count days to expiry to each contract's own cut-off, the
+  one its Greeks use (12:30 for currency, 17:30 for crypto and 21:30 for
+  XAUT, the close of the day's session for MCX and NCO, otherwise 15:30).
+- **No false gamma flip** (marketcalls/openalgo#2792): where every gamma
+  rounds to zero, as for strikes far from the price just before expiry,
+  Strike Profile showed a flip at the price nearest the underlying. A flip
+  is now shown only where total gamma exposure changes sign.
+
 ## 1.0.13
 
 OpenAlgo web's changes outside the AI Agent from 8 to 15 December (web

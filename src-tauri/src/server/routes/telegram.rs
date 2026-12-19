@@ -128,12 +128,16 @@ pub async fn bot_stop(State(ctx): Ctx, _u: User) -> Response {
     }
 }
 
+/// The bot status both status routes answer with (web `_bot_status`).
+/// `connection` says where the bot stands with Telegram: still connecting,
+/// waiting to try again and when, refused its token, running or stopped.
 fn bot_status_json(ctx: &AppState, cfg: &db::BotConfig) -> Value {
     json!({
         "is_running": ctx.messaging.telegram.is_running(),
         "is_configured": cfg.token.is_some(),
         "bot_username": cfg.bot_username,
         "is_active": cfg.is_active,
+        "connection": ctx.messaging.telegram.connection_status(),
     })
 }
 

@@ -54,11 +54,43 @@ fn now() -> DateTime<Utc> {
 
 // ------------------------------------------------------------ fake Bot API
 
+/// A scripted failure of the fake Bot API: an error code, or Telegram's
+/// flood control naming a wait in seconds.
+#[derive(Clone, Copy)]
+enum Ans {
+    Code(u16),
+    Flood(u64),
+}
+
+impl Ans {
+    fn reply(self) -> (StatusCode, Json<Value>) {
+        match self {
+            Ans::Code(c) => (
+                StatusCode::from_u16(c).unwrap(),
+                Json(json!({"ok": false, "error_code": c, "description": "scripted"})),
+            ),
+            Ans::Flood(secs) => (
+                StatusCode::TOO_MANY_REQUESTS,
+                Json(json!({
+                    "ok": false,
+                    "error_code": 429,
+                    "description": format!("Too Many Requests: retry after {}", secs),
+                    "parameters": {"retry_after": secs},
+                })),
+            ),
+        }
+    }
+}
+
 #[derive(Default)]
 struct Fake {
     updates: Mutex<VecDeque<Value>>,
     calls: Mutex<Vec<(String, Value)>>,
     fail_updates: AtomicUsize,
+    /// Answers to the next `deleteWebhook` calls (the bot reaching
+    /// Telegram) and `getMe` calls (the token check), in turn.
+    connect_answers: Mutex<VecDeque<Ans>>,
+    me_answers: Mutex<VecDeque<Ans>>,
     next_id: AtomicI64,
     wake: tokio::sync::Notify,
 }
@@ -111,6 +143,14 @@ async fn fake_handler(
     let parsed: Value = serde_json::from_slice(&body).unwrap_or(json!({"multipart": true}));
     if method != "getUpdates" {
         f.calls.lock().push((method.clone(), parsed.clone()));
+    }
+    let scripted = match method.as_str() {
+        "deleteWebhook" => f.connect_answers.lock().pop_front(),
+        "getMe" => f.me_answers.lock().pop_front(),
+        _ => None,
+    };
+    if let Some(a) = scripted {
+        return a.reply();
     }
     match method.as_str() {
         "getMe" => (
@@ -268,7 +308,8 @@ impl H {
             .set_emitter(Some(events.clone() as Arc<dyn UiEmitter>));
         ctx.messaging.telegram.set_timing(Timing {
             poll_timeout_secs: 1,
-            start_backoff: Duration::from_millis(5),
+            retry_first: Duration::from_millis(5),
+            retry_max: Duration::from_millis(40),
             poll_backoff: Duration::from_millis(10),
             poll_backoff_max: Duration::from_millis(40),
             ..Timing::default()
@@ -421,7 +462,13 @@ async fn telegram_polls_answers_commands_links_and_stops_cleanly() {
     let (_, st) = h.get("/telegram/bot/status").await;
     assert_eq!(
         st["data"],
-        json!({"is_running": true, "is_configured": true, "bot_username": "test_bot", "is_active": true})
+        json!({
+            "is_running": true,
+            "is_configured": true,
+            "bot_username": "test_bot",
+            "is_active": true,
+            "connection": {"state": "running", "attempt": 0, "retry_in_seconds": null},
+        })
     );
 
     fake.push(msg(42, 42, "/start"));
@@ -916,46 +963,115 @@ async fn telegram_alerts_keep_to_the_rate_limit_and_arrive_in_order() {
     h.ctx.messaging.telegram.shutdown().await;
 }
 
+fn connection(h: &H) -> Value {
+    h.ctx.messaging.telegram.connection_status()
+}
+
+fn state_of(h: &H) -> String {
+    connection(h)["state"].as_str().unwrap_or("").to_string()
+}
+
+/// Waits between attempts long enough that a test acts during one.
+fn long_waits(h: &H) {
+    h.ctx.messaging.telegram.set_timing(Timing {
+        retry_first: Duration::from_secs(60),
+        retry_max: Duration::from_secs(60),
+        ..h.ctx.messaging.telegram.timing()
+    });
+}
+
+/// The bot was left started before the app closed: token saved, `is_active`
+/// on, nothing running.
+fn left_started(h: &H, base: &str) {
+    h.ctx.messaging.telegram.set_api_base(base);
+    let c = h.ctx.sqlite.conn().unwrap();
+    tg_db::update_bot_config(
+        &c,
+        &h.ctx.security,
+        tg_db::ConfigUpdate {
+            token: Some(Some(TOKEN.to_string())),
+            is_active: Some(true),
+            ..Default::default()
+        },
+        h.ctx.now(),
+    )
+    .unwrap();
+}
+
+/// Web test_unreachable_longer_than_five_attempts_then_reachable_resumes
+/// (openalgo#2789), on its unreachable half: Telegram out of reach for more
+/// than the five attempts the bot used to make. The start says Telegram has
+/// not answered yet, and the task keeps trying, past five attempts, until
+/// stopped; the stop ends the wait at once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn telegram_backs_off_and_gives_up_or_recovers_and_stops_cleanly() {
+async fn telegram_keeps_trying_while_telegram_cannot_be_reached() {
     let _serial = SERIAL.lock().await;
-    // Nothing listening: the connect retries back off, then give up.
     let h = H::new(false);
     let (_n, port, probe_join) = spawn_probe().await;
     probe_join.abort();
     let _ = probe_join.await;
-    h.ctx
-        .messaging
-        .telegram
-        .set_api_base(&format!("http://127.0.0.1:{}", port));
+    let tg = &h.ctx.messaging.telegram;
+    tg.set_api_base(&format!("http://127.0.0.1:{}", port));
     h.post("/telegram/config", json!({"token": TOKEN})).await;
-    let (ok, why) = h.ctx.messaging.telegram.start(&h.ctx).await;
-    assert!(!ok, "{}", why);
-    assert!(wait_for(|| true, 0).await);
-    assert!(!h.ctx.messaging.telegram.is_running());
-    // The start can report its timeout while the task is still retrying:
-    // on Windows a refused loopback connect takes about two seconds, so the
-    // five attempts outlast the start's wait. Wait for the task itself to
-    // give up, without cancelling it.
-    assert!(
-        h.ctx
-            .messaging
-            .telegram
-            .wait_task_end(Duration::from_secs(60))
-            .await,
-        "the connect retries did not give up"
+    let (ok, why) = tg.start(&h.ctx).await;
+    assert_eq!(
+        (ok, why.as_str()),
+        (
+            false,
+            openalgo_desktop_lib::messaging::telegram::BOT_RECONNECTING_MESSAGE
+        )
     );
-    assert!(!h.ctx.messaging.telegram.task_alive().await);
-    assert!(!h.ctx.messaging.telegram.is_running());
+    // On Windows a refused loopback connect takes about two seconds.
+    assert!(
+        wait_for(
+            || connection(&h)["attempt"].as_u64().unwrap_or(0) >= 7,
+            60_000
+        )
+        .await,
+        "the attempts stopped: {}",
+        connection(&h)
+    );
+    assert!(tg.task_alive().await, "the bot gave up");
+    assert!(!tg.is_running());
+    let started = tokio::time::Instant::now();
+    assert!(tg.stop(&h.ctx).await.0);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the stop waited"
+    );
+    assert!(!tg.task_alive().await);
+    assert_eq!(state_of(&h), "stopped");
+}
 
-    // Failing polls are retried with backoff; the bot stays up.
+/// Web test_a_bad_gateway_at_boot_resumes_later: 5xx, 400 and a 429 that
+/// names no wait while connecting are tried again until Telegram answers;
+/// failing polls are retried with backoff and the bot stays up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_comes_back_after_server_errors_and_failing_polls() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
     let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    tg.set_api_base(&base);
+    h.post("/telegram/config", json!({"token": TOKEN})).await;
+    fake.connect_answers.lock().extend([
+        Ans::Code(502),
+        Ans::Code(500),
+        Ans::Code(400),
+        Ans::Code(429),
+    ]);
+    tg.start(&h.ctx).await;
+    assert!(
+        wait_for(|| tg.is_running(), 10_000).await,
+        "{}",
+        connection(&h)
+    );
+    assert_eq!(fake.count("deleteWebhook"), 5);
+    assert_eq!(state_of(&h), "running");
+
     fake.fail_updates.store(3, Ordering::SeqCst);
-    h.ctx.messaging.telegram.set_api_base(&base);
-    let (ok, _) = h.ctx.messaging.telegram.start(&h.ctx).await;
-    assert!(ok);
     assert!(wait_for(|| fake.fail_updates.load(Ordering::SeqCst) == 0, 5000).await);
-    let polls = h.ctx.messaging.telegram.poll_count();
+    let polls = tg.poll_count();
     fake.push(msg(5, 5, "/help"));
     assert!(
         wait_for(
@@ -967,10 +1083,248 @@ async fn telegram_backs_off_and_gives_up_or_recovers_and_stops_cleanly() {
         )
         .await
     );
-    assert!(h.ctx.messaging.telegram.poll_count() > polls);
-    assert!(h.ctx.messaging.telegram.is_running());
-    h.ctx.messaging.telegram.stop(&h.ctx).await;
-    assert!(!h.ctx.messaging.telegram.task_alive().await);
+    assert!(tg.poll_count() > polls);
+    assert!(tg.is_running());
+    tg.stop(&h.ctx).await;
+    assert!(!tg.task_alive().await);
+}
+
+/// Web test_flood_control_at_boot_waits_as_long_as_telegram_says,
+/// test_start_bot_told_to_wait_by_telegram_says_how_long and
+/// test_start_bot_during_flood_control_keeps_the_wait_and_says_how_long
+/// (with #2830's bound): the bot waits as long as Telegram's flood control
+/// names, Start Bot neither shortens the wait nor sends anything and says
+/// how long is left, and Stop ends the wait at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_flood_control_is_waited_out_and_start_says_how_long() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    tg.set_api_base(&base);
+    h.post("/telegram/config", json!({"token": TOKEN})).await;
+    fake.connect_answers.lock().push_back(Ans::Flood(300));
+    let seconds_named = |why: &str| -> u64 {
+        let rest = why
+            .strip_prefix(
+                "Telegram asked the bot to wait before connecting again. It tries again on its own in ",
+            )
+            .unwrap_or_else(|| panic!("{why}"));
+        rest.strip_suffix(" s.").unwrap().parse().unwrap()
+    };
+    let (ok, why) = tg.start(&h.ctx).await;
+    assert!(!ok);
+    let named = seconds_named(&why);
+    assert!((240..=300).contains(&named), "{why}");
+    let c = connection(&h);
+    assert_eq!(
+        (c["state"].as_str(), c["attempt"].as_u64()),
+        (Some("flood_control"), Some(1))
+    );
+    assert!(c["retry_in_seconds"].as_u64().unwrap() <= 300, "{c}");
+
+    let (ok, why) = tg.start(&h.ctx).await;
+    assert!(!ok);
+    assert!((240..=300).contains(&seconds_named(&why)), "{why}");
+    assert_eq!(
+        fake.count("deleteWebhook"),
+        1,
+        "Start cut Telegram's wait short"
+    );
+    assert_eq!(state_of(&h), "flood_control");
+
+    let started = tokio::time::Instant::now();
+    assert!(tg.stop(&h.ctx).await.0);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the stop waited"
+    );
+    assert_eq!(state_of(&h), "stopped");
+    assert_eq!(fake.count("deleteWebhook"), 1);
+}
+
+/// Web test_a_rejected_token_ends_the_attempts_and_is_never_logged and
+/// test_start_bot_refuses_a_token_telegram_refuses: a 401 or 404 ends the
+/// attempts, the page says why, and the trader's saved choice is left; the
+/// token check refuses the same codes, and only those.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_a_refused_token_ends_the_attempts() {
+    use openalgo_desktop_lib::messaging::telegram::TOKEN_REJECTED_MESSAGE;
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    left_started(&h, &base);
+    fake.connect_answers.lock().push_back(Ans::Code(401));
+    tg.resume(&h.ctx).await;
+    assert!(
+        wait_for(|| state_of(&h) == "token_rejected", 5000).await,
+        "{}",
+        connection(&h)
+    );
+    assert_eq!(fake.count("deleteWebhook"), 1);
+    assert!(!tg.task_alive().await);
+    let c = h.ctx.sqlite.conn().unwrap();
+    assert!(
+        tg_db::get_bot_config(&c, &h.ctx.security)
+            .unwrap()
+            .is_active
+    );
+    drop(c);
+
+    for code in [401, 404] {
+        fake.me_answers.lock().push_back(Ans::Code(code));
+        let (s, v) = h.post("/telegram/bot/start", json!({})).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{code}");
+        assert_eq!(v["message"], TOKEN_REJECTED_MESSAGE, "{code}");
+    }
+    assert_eq!(fake.count("deleteWebhook"), 1, "a refused token was tried");
+    fake.connect_answers.lock().push_back(Ans::Code(404));
+    let (s, v) = h.post("/telegram/bot/start", json!({})).await;
+    assert_eq!(
+        (s, v["message"].as_str()),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Some(TOKEN_REJECTED_MESSAGE)
+        )
+    );
+}
+
+/// Web test_start_bot_starts_a_stopped_bot_when_the_token_check_gets_no_answer:
+/// a 502, 500 or 429 to the token check is no refusal; the start goes on
+/// and the bot comes up.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_starts_when_the_token_check_gets_no_answer() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    tg.set_api_base(&base);
+    h.post("/telegram/config", json!({"token": TOKEN})).await;
+    for answer in [Ans::Code(502), Ans::Code(500), Ans::Flood(5)] {
+        fake.me_answers.lock().push_back(answer);
+        let (s, v) = h.post("/telegram/bot/start", json!({})).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        assert_eq!(v["message"], "Bot started successfully");
+        assert!(tg.stop(&h.ctx).await.0);
+    }
+}
+
+/// Web test_a_bot_the_trader_stopped_stays_stopped_after_a_restart and
+/// test_stop_during_a_wait_ends_it_at_once_and_no_attempt_follows, at
+/// sign-in: a bot left stopped is not started; one left started comes back
+/// without waiting for Telegram, and a stop during its wait ends the wait
+/// with no further attempt and saves it off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_resumes_at_sign_in_without_waiting_and_stops_during_a_wait() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    tg.set_api_base(&base);
+    h.post("/telegram/config", json!({"token": TOKEN})).await;
+    tg.resume(&h.ctx).await;
+    assert!(!tg.task_alive().await, "a bot left stopped was started");
+    assert_eq!(fake.count("deleteWebhook"), 0);
+    assert_eq!(state_of(&h), "stopped");
+
+    left_started(&h, &base);
+    long_waits(&h);
+    fake.connect_answers.lock().push_back(Ans::Code(502));
+    tg.resume(&h.ctx).await;
+    assert!(
+        wait_for(|| state_of(&h) == "retrying", 5000).await,
+        "{}",
+        connection(&h)
+    );
+    let (s, v) = h.get("/telegram/bot/status").await;
+    assert_eq!(s, StatusCode::OK);
+    let c = &v["data"]["connection"];
+    assert_eq!(
+        (c["state"].as_str(), c["attempt"].as_u64()),
+        (Some("retrying"), Some(1))
+    );
+    let left = c["retry_in_seconds"].as_u64().unwrap();
+    assert!(0 < left && left <= 60, "{c}");
+    assert_eq!(v["data"]["is_running"], json!(false));
+
+    let started = tokio::time::Instant::now();
+    assert!(tg.stop(&h.ctx).await.0);
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the stop waited out the retry"
+    );
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    assert_eq!(fake.count("deleteWebhook"), 1);
+    assert_eq!(state_of(&h), "stopped");
+    let c = h.ctx.sqlite.conn().unwrap();
+    assert!(
+        !tg_db::get_bot_config(&c, &h.ctx.security)
+            .unwrap()
+            .is_active
+    );
+}
+
+/// Web test_start_bot_during_a_wait_tries_at_once,
+/// test_start_bot_during_a_wait_says_so_when_telegram_still_does_not_answer,
+/// test_many_starts_during_a_wait_leave_one_poller and
+/// test_start_bot_tries_a_waiting_bot_now_when_the_token_check_gets_no_answer:
+/// Start Bot during a network wait tries at once on the same task, says so
+/// when Telegram still does not answer, and never makes a second poller.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_start_during_a_wait_tries_now_on_the_same_task() {
+    use openalgo_desktop_lib::messaging::telegram::{BOT_BUSY_MESSAGE, BOT_RECONNECTING_MESSAGE};
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    left_started(&h, &base);
+    long_waits(&h);
+    fake.connect_answers
+        .lock()
+        .extend([Ans::Code(502), Ans::Code(502)]);
+    tg.resume(&h.ctx).await;
+    assert!(wait_for(|| state_of(&h) == "retrying", 5000).await);
+
+    // Still no answer: the start says so and the bot waits again.
+    let (ok, why) = tg.start(&h.ctx).await;
+    assert_eq!((ok, why.as_str()), (false, BOT_RECONNECTING_MESSAGE));
+    let c = connection(&h);
+    assert_eq!(
+        (c["state"].as_str(), c["attempt"].as_u64()),
+        (Some("retrying"), Some(2))
+    );
+    assert_eq!(fake.count("deleteWebhook"), 2);
+
+    // Six presses at once, the token check unanswered for one: one task
+    // and one poller; each press is told it started, or that the bot runs
+    // or is busy starting.
+    fake.me_answers.lock().push_back(Ans::Code(502));
+    let presses = (0..6).map(|_| h.post("/telegram/bot/start", json!({})));
+    let answers = futures_util::future::join_all(presses).await;
+    assert!(
+        answers
+            .iter()
+            .any(|(s, v)| *s == StatusCode::OK && v["message"] == "Bot started successfully"),
+        "{answers:?}"
+    );
+    for (s, v) in &answers {
+        let m = v["message"].as_str().unwrap_or("");
+        assert!(
+            (*s == StatusCode::OK && m == "Bot started successfully")
+                || m == "Bot is already running"
+                || m == BOT_BUSY_MESSAGE,
+            "{s} {v}"
+        );
+    }
+    assert!(tg.is_running());
+    assert_eq!(
+        fake.count("deleteWebhook"),
+        3,
+        "a second poller was started"
+    );
+    assert_eq!(state_of(&h), "running");
+    assert!(tg.stop(&h.ctx).await.0);
 }
 
 #[cfg(unix)]
@@ -1309,6 +1663,21 @@ async fn route_shapes_match_the_web() {
             "users"
         ]
     );
+    // Web openalgo#2789: both status routes carry `connection`.
+    let status_keys = [
+        "bot_username",
+        "connection",
+        "is_active",
+        "is_configured",
+        "is_running",
+    ];
+    assert_eq!(keys(&v["data"]["bot_status"]), status_keys);
+    assert_eq!(
+        v["data"]["bot_status"]["connection"],
+        json!({"state": "stopped", "attempt": 0, "retry_in_seconds": null})
+    );
+    let (_, st) = h.get("/telegram/bot/status").await;
+    assert_eq!(keys(&st["data"]), status_keys);
     assert_eq!(
         keys(&v["data"]["config"]),
         [
