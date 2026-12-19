@@ -18,6 +18,8 @@
 //!   OI and circuits from 1502.
 //! * definedge: previous OI, total OI, best bid and ask, circuits, 52-week
 //!   range.
+//! * coindcx: best bid and ask (ticker and book), OI and volume on an
+//!   option's ticker, the book's totals in Depth (done).
 //! * deltaexchange: best bid and ask (ticker `q`), the last book's totals on
 //!   a ticker, `absent(Orders)` (done).
 //! * dhan: previous close as `close`, the packet's close as `day_close`,

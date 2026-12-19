@@ -100,8 +100,8 @@ pub(crate) fn not_found(broker: &str, key: &InstrumentKey, mode: Mode) -> String
         "arrow" | "hdfcsecurities" | "hdfcsky" | "rupeezy" | "nuvama" => {
             format!("No token for {e}:{s}")
         }
-        // delta_adapter.py:203.
-        "deltaexchange" => format!("{s} not found for exchange {e}"),
+        // delta_adapter.py:203, coindcx_adapter.py `subscribe`.
+        "deltaexchange" | "coindcx" => format!("{s} not found for exchange {e}"),
         // pocketful_adapter.py `subscribe` (a1d539764): SYMBOL_NOT_FOUND.
         "pocketful" => format!("{s} was not found on {e}."),
         // iiflcapital_adapter.py:249.

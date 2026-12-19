@@ -49,7 +49,7 @@ fn depth_ack(broker: &str) -> DepthAck {
     match broker {
         "zerodha" | "fyers" | "upstox" | "kotak" | "groww" | "aliceblue" | "shoonya"
         | "flattrade" | "zebu" | "tradesmart" | "firstock" | "fivepaisa" | "indmoney"
-        | "mstock" | "paytm" | "deltaexchange" => DepthAck::Echo,
+        | "mstock" | "paytm" | "deltaexchange" | "coindcx" => DepthAck::Echo,
         "arrow" | "hdfcsecurities" | "hdfcsky" | "rupeezy" | "nuvama" => DepthAck::FallbackElseNull,
         "iiflcapital" => DepthAck::Five,
         _ => DepthAck::Fallback,

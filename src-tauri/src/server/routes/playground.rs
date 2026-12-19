@@ -35,7 +35,7 @@ pub async fn api_key(State(ctx): Ctx, User(_u): User) -> Response {
 pub async fn endpoints(State(ctx): Ctx, headers: HeaderMap) -> Response {
     let crypto = ctx
         .get_broker_session()
-        .map(|b| b.broker_id == "deltaexchange")
+        .map(|b| crate::brokers::catalog::is_crypto(&b.broker_id))
         .unwrap_or(false);
     let raw = if crypto { CRYPTO } else { IN_STOCK };
     let ws = crate::server::routes::websocket_example::websocket_url(&ctx, &headers);

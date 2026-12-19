@@ -24,6 +24,7 @@ mod inventory;
 mod aliceblue;
 mod angel;
 mod arrow;
+mod coindcx;
 mod compositedge;
 mod definedge;
 mod deltaexchange;
@@ -68,6 +69,7 @@ const BROKERS: &[(&str, &[&str])] = &[
     ("aliceblue", aliceblue::CASES),
     ("angel", angel::CASES),
     ("arrow", arrow::CASES),
+    ("coindcx", coindcx::CASES),
     ("compositedge", compositedge::CASES),
     ("definedge", definedge::CASES),
     ("deltaexchange", deltaexchange::CASES),

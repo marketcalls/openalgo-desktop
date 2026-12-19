@@ -22,6 +22,7 @@ export const SUPPORTED_BROKERS: readonly SupportedBroker[] = [
   { id: 'aliceblue', name: 'Alice Blue' },
   { id: 'angel', name: 'Angel One' },
   { id: 'arrow', name: 'Arrow' },
+  { id: 'coindcx', name: 'CoinDCX', crypto: true },
   { id: 'compositedge', name: 'CompositEdge' },
   { id: 'definedge', name: 'Definedge' },
   { id: 'deltaexchange', name: 'Delta Exchange', crypto: true },
@@ -61,7 +62,7 @@ export const SUPPORTED_BROKERS: readonly SupportedBroker[] = [
 /** How many brokers there are in all. */
 export const BROKER_COUNT = SUPPORTED_BROKERS.length
 
-/** How many of them trade Indian markets (all but the crypto exchange). */
+/** How many of them trade Indian markets (all but the crypto exchanges). */
 export const SECURITIES_BROKER_COUNT = SUPPORTED_BROKERS.filter((b) => !b.crypto).length
 
 /** "A, B and C": the names in order, for a sentence. */

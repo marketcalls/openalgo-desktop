@@ -207,6 +207,15 @@ fn guide_a_to_d(broker: &str) -> Option<SetupGuide> {
             banner: "Login with Arrow takes you to Arrow's login page. Log in there and Arrow sends you back to OpenAlgo, which checks it is the client ID you saved.",
             redirect_hint: REDIRECT_REGISTER,
         },
+        "coindcx" => SetupGuide {
+            name: "CoinDCX",
+            fields: const { &[
+                key("API Key", "An API key from your CoinDCX account (Settings > API Dashboard)."),
+                secret("API Secret", "The secret of that API key."),
+            ] },
+            banner: "Login with CoinDCX signs you in with one click using the API key and secret you saved; there is nothing to type.",
+            redirect_hint: "",
+        },
         "compositedge" => SetupGuide {
             name: "CompositEdge",
             fields: const { &[
@@ -681,7 +690,7 @@ mod tests {
     /// fit how it signs in.
     #[test]
     fn every_broker_has_help_consistent_with_its_sign_in() {
-        assert_eq!(ALL_BROKERS.len(), 39);
+        assert_eq!(ALL_BROKERS.len(), 40);
         let mut names = std::collections::HashSet::new();
         for b in ALL_BROKERS {
             let g = guide(b);

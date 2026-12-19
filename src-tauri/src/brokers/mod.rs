@@ -10,6 +10,7 @@ pub mod aliceblue;
 pub mod angel;
 pub mod arrow;
 pub mod catalog;
+pub mod coindcx;
 pub mod common;
 pub mod compositedge;
 pub mod definedge;
@@ -817,6 +818,7 @@ impl BrokerRegistry {
             Arc::new(tradejini::TradejiniBroker::new(symbols.clone())),
             Arc::new(indmoney::IndmoneyBroker::new(symbols.clone())),
             Arc::new(deltaexchange::DeltaBroker::new(symbols.clone())),
+            Arc::new(coindcx::CoinDcxBroker::new(symbols.clone())),
             Arc::new(arrow::ArrowBroker::new(symbols.clone())),
             Arc::new(pocketful::PocketfulBroker::new(symbols.clone())),
             Arc::new(paytm::PaytmBroker::new(symbols.clone())),
@@ -913,6 +915,7 @@ mod tests {
                 "aliceblue",
                 "angel",
                 "arrow",
+                "coindcx",
                 "compositedge",
                 "definedge",
                 "deltaexchange",

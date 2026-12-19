@@ -1,0 +1,38 @@
+{
+  "broker": "coindcx",
+  "summary": "A spot market over the relay: LTP joins the spot price channel and is seeded from the spot ticker; Quote adds the statistics channel, whose change gives the previous close; leaving Quote leaves only that channel.",
+  "scenarios": [
+    "first-full-packet",
+    "partial-packet",
+    "absent-field",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "BTCINR",
+      "exchange": "CRYPTO",
+      "token": "S:I-BTC_INR",
+      "brsymbol": "BTCINR",
+      "brexchange": "COINDCX",
+      "name": "BTC",
+      "instrumenttype": "SPOT",
+      "tick_size": 0.1
+    }
+  ],
+  "upstream_ignore": [
+    "2"
+  ],
+  "provenance": {
+    "web_sha": "0535289d2619f2ff0214e5aaabd91975312d0c1f",
+    "method": "by-hand",
+    "sources": [
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._on_spot_prices",
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._on_spot_stats",
+      "broker/coindcx/streaming/coindcx_mapping.py::CoinDCXChannelMapper"
+    ],
+    "notes": [
+      "Worked by hand from the web adapter at 0535289d2 (the corpus pin predates CoinDCX)."
+    ]
+  },
+  "deviations": []
+}

@@ -1,0 +1,43 @@
+{
+  "broker": "coindcx",
+  "summary": "A USDT perpetual over the relay: Engine.IO open and connect, the price channel joined and the REST snapshot seeding Quote; a price widens the day's range and its change gives the previous close; LTP shares the channel; Depth joins the futures book, whose snapshot and updates go to the Depth holder.",
+  "scenarios": [
+    "first-full-packet",
+    "partial-packet",
+    "absent-field",
+    "mode-change",
+    "depth-update",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "BTCUSDFUT",
+      "exchange": "CRYPTO",
+      "token": "B-BTC_USDT",
+      "brsymbol": "B-BTC_USDT",
+      "brexchange": "COINDCX",
+      "name": "BTC",
+      "instrumenttype": "PERPFUT",
+      "tick_size": 0.1
+    }
+  ],
+  "upstream_ignore": [
+    "2"
+  ],
+  "provenance": {
+    "web_sha": "0535289d2619f2ff0214e5aaabd91975312d0c1f",
+    "method": "by-hand",
+    "sources": [
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._seed",
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._on_futures_prices",
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._on_depth",
+      "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._publish_for_ids",
+      "broker/coindcx/streaming/coindcx_mapping.py::CoinDCXChannelMapper"
+    ],
+    "notes": [
+      "The corpus is pinned to web 1c88438ec, before CoinDCX: the values are worked by hand from the web adapter at 0535289d2. _publish_for_ids widens high and low with each unseeded price, sets close = ltp / (1 + pc / 100) when a change comes and change = ltp - close; _on_depth keeps the book per (product, s), drops a 0 quantity, and publishes 5 levels a side with their sums to the Depth subscriptions.",
+      "Book quantities are coins; the shared feed carries whole units, so 2.5 is 2 (recorded for the maintainer in the lane report)."
+    ]
+  },
+  "deviations": []
+}
