@@ -55,8 +55,11 @@ pub const NOT_A_CLIENT: &str = "This app is not one that can sign in here.";
 pub const TURNED_OFF: &str = "Device sign-in is turned off on this server.";
 pub const NOT_READY: &str =
     "Device sign-in is not ready on this server. Admin, Device sign-in says why.";
-pub const NOT_READY_LOCKED: &str = "OpenAlgo Desktop is locked until you sign in on its \
-computer. Sign in there, then try again.";
+pub const NOT_READY_LOCKED: &str = concat!(
+    crate::product_name!(),
+    " is locked until you sign in on its \
+computer. Sign in there, then try again."
+);
 pub const TOO_MANY_REQUESTS: &str = "Too many sign-in requests. Wait a minute and try again.";
 
 /// A refusal of a machine endpoint in the RFC 6749 / RFC 8628 shape

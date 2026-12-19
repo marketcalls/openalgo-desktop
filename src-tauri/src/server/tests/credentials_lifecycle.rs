@@ -934,6 +934,7 @@ async fn settings(h: &H, cookie: &str) -> Value {
     v["data"].clone()
 }
 
+#[cfg(feature = "desktop")]
 async fn feed_address(h: &H, cookie: &str) -> Value {
     let (_, v) = h
         .json(with_session(get("/api/websocket/config"), cookie, None))
@@ -959,6 +960,9 @@ async fn flow01_a_client_id_alone_is_saved() {
 }
 
 /// CFG-02: an address must be a full URL with the right scheme and a host.
+/// The desktop's: the server build's addresses are the installer's
+/// (`proxy::the_server_build_refuses_what_only_the_desktop_offers`).
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn cfg02_addresses_must_be_full_urls() {
     let h = H::new();
@@ -1008,6 +1012,9 @@ async fn cfg02_addresses_must_be_full_urls() {
 
 /// CFG-01: a saved address sent back empty returns to the automatic one,
 /// which follows a later port change.
+/// The desktop's: the server build's addresses are the installer's
+/// (`proxy::the_server_build_refuses_what_only_the_desktop_offers`).
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn cfg01_an_emptied_address_goes_back_to_automatic() {
     let h = H::new();

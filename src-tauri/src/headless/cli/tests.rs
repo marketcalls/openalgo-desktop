@@ -1,4 +1,5 @@
 use super::*;
+use crate::server::source::ClientIpHeader;
 
 fn args(s: &str) -> Vec<String> {
     s.split_whitespace().map(String::from).collect()
@@ -16,6 +17,49 @@ fn serve_defaults_to_the_shipped_ports_on_loopback() {
     assert_eq!(a.data, PathBuf::from("/srv/openalgo"));
     assert_eq!(a.bind, Ipv4Addr::LOCALHOST);
     assert_eq!((a.http_port, a.ws_port), (5000, 8765));
+    assert_eq!(a.trusted_proxy.address, IpAddr::V4(Ipv4Addr::LOCALHOST));
+    assert_eq!(a.trusted_proxy.header, ClientIpHeader::RealIp);
+}
+
+#[test]
+fn serve_trusts_the_one_proxy_it_is_given() {
+    let Command::Serve(a) = parsed("serve --data d --trusted-proxy 172.30.0.1").unwrap() else {
+        panic!("not serve");
+    };
+    assert_eq!(
+        a.trusted_proxy.address,
+        "172.30.0.1".parse::<IpAddr>().unwrap()
+    );
+    // An IPv4 address written in IPv6 is the IPv4 address, as peers are
+    // compared.
+    let Command::Serve(a) = parsed("serve --data d --trusted-proxy ::ffff:127.0.0.1").unwrap()
+    else {
+        panic!("not serve");
+    };
+    assert_eq!(a.trusted_proxy.address, IpAddr::V4(Ipv4Addr::LOCALHOST));
+}
+
+#[test]
+fn serve_reads_the_visitor_from_the_one_header_it_is_told() {
+    for (flag, header) in [
+        ("x-real-ip", ClientIpHeader::RealIp),
+        ("X-Forwarded-For", ClientIpHeader::ForwardedFor),
+    ] {
+        let line = format!("serve --data d --client-ip-header {}", flag);
+        let Command::Serve(a) = parsed(&line).unwrap() else {
+            panic!("not serve");
+        };
+        assert_eq!(a.trusted_proxy.header, header, "{}", flag);
+    }
+    for bad in [
+        "forwarded",
+        "cf-connecting-ip",
+        "x-real-ip,x-forwarded-for",
+        "",
+    ] {
+        let line = format!("serve --data d --client-ip-header {}", bad);
+        assert!(parsed(&line).is_err(), "{:?}", bad);
+    }
 }
 
 #[test]
@@ -44,7 +88,10 @@ fn serve_refuses_what_the_app_cannot_bind() {
         "serve --data d --http 127.0.0.1:5000 --ws 127.0.0.1:5000",
         "serve --data d --http localhost:5000",
         "serve --data d --http 127.0.0.1",
-        "serve --data d --trusted-proxy 127.0.0.1",
+        "serve --data d --trusted-proxy 0.0.0.0",
+        "serve --data d --trusted-proxy 172.30.0.0/16",
+        "serve --data d --trusted-proxy nginx",
+        "serve --data d --trusted-proxy",
         "serve --data d --data e",
         "serve --data d extra",
     ] {

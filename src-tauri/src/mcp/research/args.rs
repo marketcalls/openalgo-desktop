@@ -218,7 +218,11 @@ pub(super) fn resolve_inputs(
 fn not_available(name: &str) -> Value {
     error(
         format!(
-            "The '{}' indicator is not available in OpenAlgo Desktop yet. Indicators available here: {}.",
+            concat!(
+                "The '{}' indicator is not available in ",
+                crate::product_name!(),
+                " yet. Indicators available here: {}."
+            ),
             name,
             ta::supported().join(", ")
         ),

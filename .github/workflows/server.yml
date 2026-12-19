@@ -44,13 +44,12 @@ env:
   CARGO_NET_RETRY: 10
   NODE_VERSION: "22"
   IMAGE: ghcr.io/marketcalls/openalgo-server
-  # "true" once lane114/proxy (W5: --trusted-proxy, the app's HSTS and
-  # Permissions-Policy, the Secure cookie, the Host allowlist) is merged.
-  # Until then the smokes start the app without --trusted-proxy and the
-  # header checks that need W5 warn instead of failing
+  # "true": W5 is in the binary (--trusted-proxy, the app's HSTS and
+  # Permissions-Policy, the Secure cookie, the Host allowlist), so the
+  # header checks that need it fail instead of warning
   # (server/ci/pending-proxy.sh, server/ci/web-checks.sh). The smokes fail
-  # if this says false and the binary already has the flag.
-  PROXY_LANE_MERGED: "false"
+  # if this disagrees with the binary.
+  PROXY_LANE_MERGED: "true"
 
 jobs:
   server-shellcheck:

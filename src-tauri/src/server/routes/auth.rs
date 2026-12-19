@@ -58,14 +58,16 @@ pub async fn check_setup(State(ctx): Ctx) -> Response {
 
 /// GET /auth/app-info. `product` is how OpenAlgo Mobile tells Desktop from
 /// the web (`docs/mobile.md`, "How the app tells Desktop from web"):
-/// `"desktop"` is the only value it reads as Desktop; `name` stays
-/// `"OpenAlgo"` as on the web.
+/// `"desktop"` is the only value it reads as Desktop, so the server build
+/// answers it too and says which build it is in `edition` (`"server"`,
+/// docs/server-build.md W7); `name` stays `"OpenAlgo"` as on the web.
 pub async fn app_info() -> Response {
     ok(json!({
         "status": "success",
         "version": env!("CARGO_PKG_VERSION"),
         "name": "OpenAlgo",
-        "product": "desktop",
+        "product": crate::device_auth::discovery::PRODUCT,
+        "edition": crate::edition::EDITION,
     }))
 }
 
@@ -83,7 +85,11 @@ pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Respons
         tracing::warn!("Account setup refused: request did not come from this computer");
         return error(
             StatusCode::FORBIDDEN,
-            "Create your account on the computer where OpenAlgo Desktop is installed.",
+            concat!(
+                "Create your account on the computer where ",
+                crate::product_name!(),
+                " is installed."
+            ),
         );
     }
     let username = form.non_empty("username").unwrap_or_default();
@@ -191,9 +197,13 @@ pub(super) async fn finish_sign_in(
 /// while the keys of an earlier build still have to move into openalgo.db
 /// (KEY-01): the move happens at a sign-in in the app window only. The same
 /// answer, after the same work, for every name and password.
-pub const SIGN_IN_IN_APP_WINDOW_FIRST: &str = "Sign in once in the OpenAlgo Desktop window on \
+pub const SIGN_IN_IN_APP_WINDOW_FIRST: &str = concat!(
+    "Sign in once in the ",
+    crate::product_name!(),
+    " window on \
 the computer where it is installed: OpenAlgo is moving your saved keys into its own database. \
-After that you can sign in here too.";
+After that you can sign in here too."
+);
 
 /// Answer a sign-in that issued no session as the auth service decided
 /// (`LoginOutcome::refusal`), spending the caller's budget unless the app

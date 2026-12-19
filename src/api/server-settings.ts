@@ -13,6 +13,8 @@ export interface ServerSettings {
   ws_host: string
   ws_port: number
   lan_enabled: boolean
+  /** `server` on the OpenAlgo server: the addresses are the installer's, shown read-only. */
+  edition?: 'desktop' | 'server'
   /** The market data feed's state; `message` names the cause and the fix. */
   ws_status?: MarketDataStatus
   /** Every part of the running app with its state (Profile, Server Status). */

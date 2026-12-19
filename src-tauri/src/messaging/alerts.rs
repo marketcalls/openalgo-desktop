@@ -424,10 +424,13 @@ pub fn is_analyze(meta: &OrderMeta) -> bool {
         || meta.response_data.get("mode").and_then(Value::as_str) == Some("analyze")
 }
 
-/// Local wall-clock time, as the web's `datetime.now().strftime("%H:%M:%S")`.
+/// The alert's time of day, as the web's `datetime.now().strftime("%H:%M:%S")`,
+/// in IST whatever the computer's own zone: a server often runs on UTC, and
+/// the trader reads exchange time (docs/server-build.md, "Time zone of the
+/// server").
 pub fn local_time(ctx: &AppState) -> String {
     ctx.now()
-        .with_timezone(&chrono::Local)
+        .with_timezone(&crate::clock::ist_offset())
         .format("%H:%M:%S")
         .to_string()
 }
@@ -436,6 +439,18 @@ pub fn local_time(ctx: &AppState) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    /// A server on UTC (docs/server-build.md, W5): the alert's time is
+    /// IST, never the computer's own zone.
+    #[tokio::test]
+    async fn an_alert_reads_ist_whatever_the_computer_zone() {
+        use chrono::TimeZone;
+        let at = chrono::Utc
+            .with_ymd_and_hms(2026, 12, 18, 3, 45, 7)
+            .unwrap();
+        let t = crate::state::testing::build(crate::brokers::BrokerRegistry::new(), at);
+        assert_eq!(local_time(&t.ctx), "09:15:07");
+    }
 
     #[test]
     fn telegram_placeorder_live_and_analyze() {

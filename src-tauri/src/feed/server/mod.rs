@@ -83,6 +83,10 @@ pub struct FeedConfig {
     /// Who may open a connection, read at each handshake (security
     /// review S-10).
     pub handshake: HandshakeGate,
+    /// The reverse proxy whose forwarding headers name the visitor (the
+    /// server build's `--trusted-proxy`, docs/server-build.md W5); `None`
+    /// in the desktop app.
+    pub trusted_proxy: Option<crate::server::source::TrustedProxy>,
 }
 
 /// Who may open the feed (security review S-10), worked out from the live
@@ -174,14 +178,20 @@ pub fn release_connection(counts: &mut HashMap<std::net::IpAddr, usize>, key: st
 /// ([`crate::server::source::classify`]), with the feed's port as the
 /// listener's own. So a connection through a tunnel (a forwarding header,
 /// or a host other than this computer) is the shared tunnel identity, a
-/// device on the network its address, and only a plain local connection
-/// this computer.
+/// device on the network its address, a visitor the trusted proxy names
+/// its own address, and only a plain local connection this computer.
 pub fn handshake_source(
     peer: std::net::IpAddr,
     headers: &axum::http::HeaderMap,
     ws_port: u16,
+    trusted_proxy: Option<crate::server::source::TrustedProxy>,
 ) -> crate::server::source::Source {
-    crate::server::source::classify(Some(peer), headers, None, &|p| p.unwrap_or(80) == ws_port)
+    let own_port = |p: Option<u16>| p.unwrap_or(80) == ws_port;
+    let listener = crate::server::source::Listener {
+        own_port: &own_port,
+        trusted_proxy,
+    };
+    crate::server::source::classify(Some(peer), headers, None, &listener)
 }
 
 impl HandshakePolicy {
@@ -216,6 +226,38 @@ impl HandshakePolicy {
     /// the feed listening on `ws_port`.
     pub fn allows(&self, origin: Option<&str>, host: Option<&str>, ws_port: u16) -> bool {
         self.host_allowed(host, ws_port) && self.origin_allowed(origin, ws_port)
+    }
+
+    /// [`Self::allows`] for a caller already classified: a visitor through
+    /// the trusted proxy may open the feed only from the public site's page
+    /// or from a program that sends no `Origin` (the SDK). Loopback and
+    /// interface origins name this machine, which a visitor's page is not
+    /// served from (docs/server-build.md, W5).
+    pub fn allows_from(
+        &self,
+        source: crate::server::source::Source,
+        origin: Option<&str>,
+        host: Option<&str>,
+        ws_port: u16,
+    ) -> bool {
+        if !matches!(source, crate::server::source::Source::Proxied(_)) {
+            return self.allows(origin, host, ws_port);
+        }
+        self.host_allowed(host, ws_port) && origin.is_none_or(|o| self.public_origin(o))
+    }
+
+    /// Whether `origin` is a configured public address's site.
+    fn public_origin(&self, origin: &str) -> bool {
+        let Ok(url) = url::Url::parse(origin.trim()) else {
+            return false;
+        };
+        let name = url.host_str().map(|h| h.to_ascii_lowercase());
+        matches!(url.scheme(), "http" | "https")
+            && url.username().is_empty()
+            && url.password().is_none()
+            && name
+                .zip(url.port_or_known_default())
+                .is_some_and(|(name, port)| self.public_host(&name, Some(port)))
     }
 
     fn host_allowed(&self, host: Option<&str>, ws_port: u16) -> bool {
@@ -302,6 +344,7 @@ impl Default for FeedConfig {
             frame_budget: FrameBudget::default(),
             op_timeout: Duration::from_secs(60),
             handshake: HandshakeGate::fixed(HandshakePolicy::default()),
+            trusted_proxy: None,
         }
     }
 }
@@ -481,7 +524,14 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, token: Cancella
                     }
                 };
                 let _ = stream.set_nodelay(true);
-                let loopback = crate::server::addr::canonical(peer.ip()).is_loopback();
+                let canonical = crate::server::addr::canonical(peer.ip());
+                // Loopback (this computer or the tunnel) and the trusted
+                // proxy (every visitor through nginx) are told apart only
+                // by the handshake: pending until then, with no per-address
+                // count or ban for the peer itself (`conn::admit_visitor`
+                // counts a proxied visitor by its own address).
+                let via_proxy = shared.cfg.trusted_proxy.is_some_and(|p| p.is(canonical));
+                let loopback = canonical.is_loopback() || via_proxy;
                 let full = if loopback {
                     shared.pending_loopback.load(Ordering::Relaxed)
                         >= shared.cfg.max_connections + shared.cfg.local_connections
@@ -502,12 +552,12 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, token: Cancella
                 }
                 // A banned address is closed before the handshake, as every
                 // HTTP surface refuses it.
-                if shared.auth.refused(peer.ip()) {
+                if !via_proxy && shared.auth.refused(peer.ip()) {
                     tracing::warn!("Market data feed refused a blocked address");
                     drop(stream);
                     continue;
                 }
-                let remote = connection_key(peer.ip());
+                let remote = if via_proxy { None } else { connection_key(peer.ip()) };
                 if let Some(ip) = remote {
                     if !admit_connection(&mut shared.per_address.lock(), ip) {
                         tracing::warn!("Market data feed: one network address opened too many connections");
@@ -523,8 +573,7 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, token: Cancella
                 shared.active.fetch_add(1, Ordering::Relaxed);
                 conns.spawn(serve_conn(
                     stream,
-                    peer.ip(),
-                    remote,
+                    conn::Arrival { peer: peer.ip(), remote, pending: loopback },
                     shared.clone(),
                     token.clone(),
                 ));
@@ -804,5 +853,42 @@ mod origin_tests {
         assert!(!lan.allows(Some("http://evil.example:5000"), ours, WS));
         // Without LAN access an interface address is not ours.
         assert!(!policy().allows(Some("http://192.168.1.5:5000"), ours, WS));
+    }
+
+    /// W5: a visitor nginx names (wss on the domain) opens the feed only
+    /// from the public site's page or from a program with no `Origin`;
+    /// a page on another site, or one claiming this machine's own
+    /// loopback page, is refused. Unproxied callers keep their rules.
+    #[test]
+    fn a_proxied_visitor_needs_the_public_sites_origin() {
+        use crate::server::source::Source;
+        let p = HandshakePolicy {
+            public: vec![("algo.example.com".into(), 443)],
+            ..policy()
+        };
+        let visitor = Source::Proxied("203.0.113.7".parse().unwrap());
+        let domain = Some("algo.example.com");
+        assert!(p.allows_from(visitor, Some("https://algo.example.com"), domain, WS));
+        assert!(p.allows_from(visitor, None, domain, WS));
+        for origin in [
+            "https://evil.example",
+            "http://algo.example.com",
+            "https://algo.example.com:8443",
+            "http://127.0.0.1:5000",
+            "http://localhost:5000",
+            "http://127.0.0.1:8765",
+            "null",
+        ] {
+            assert!(
+                !p.allows_from(visitor, Some(origin), domain, WS),
+                "{}",
+                origin
+            );
+        }
+        assert!(!p.allows_from(visitor, None, Some("evil.example"), WS));
+        assert!(!p.allows_from(visitor, None, None, WS));
+        // This computer's own page still opens it directly.
+        let local = Some("127.0.0.1:8765");
+        assert!(p.allows_from(Source::Local, Some("http://127.0.0.1:5000"), local, WS));
     }
 }

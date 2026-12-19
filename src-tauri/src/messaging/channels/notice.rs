@@ -106,6 +106,8 @@ mod tests {
 
     /// A saved Host Server URL is linked only while the tunnel is allowed;
     /// otherwise the link is this computer's, on the port it listens on.
+    /// The server build always links its domain: nginx serves it there
+    /// and it has no tunnel switch (W5).
     #[test]
     fn the_link_is_the_host_server_only_while_the_tunnel_is_allowed() {
         let cfg = ServerConfig {
@@ -116,7 +118,11 @@ mod tests {
         };
         assert_eq!(
             page_url_for(cfg.clone(), 5050),
-            "http://127.0.0.1:5050/whatsapp"
+            if crate::edition::SERVER {
+                "https://algo.example.com/whatsapp"
+            } else {
+                "http://127.0.0.1:5050/whatsapp"
+            }
         );
         let cfg = ServerConfig {
             ngrok_allow: true,

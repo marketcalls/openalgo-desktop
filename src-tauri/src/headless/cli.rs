@@ -7,6 +7,7 @@ use std::path::PathBuf;
 pub(super) const USAGE: &str = "\
 Usage:
   openalgo-server serve  --data <folder> [--http <address:port>] [--ws <address:port>]
+                         [--trusted-proxy <address>] [--client-ip-header <header>]
   openalgo-server config --data <folder> show
   openalgo-server config --data <folder> set host_server <https://your.domain>
   openalgo-server config --data <folder> set websocket_url <wss://your.domain/ws>
@@ -19,10 +20,20 @@ Usage:
 
 --http defaults to 127.0.0.1:5000 and --ws to 127.0.0.1:8765. Both listen on
 the same address; use 0.0.0.0 for every network interface. Port 0 lets the
-system pick a free port.";
+system pick a free port.
+
+--trusted-proxy (default 127.0.0.1) is the address nginx connects from; only
+its requests name a visitor. In Docker it is the network's gateway, for
+example 172.30.0.1.
+
+--client-ip-header (default x-real-ip) is the one header that names the
+visitor: x-real-ip, or x-forwarded-for (its last entry). The other is never
+read. The proxy must overwrite the chosen header with the address it saw.";
 
 const DEFAULT_HTTP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5000);
 const DEFAULT_WS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);
+/// nginx on the same machine (the systemd unit's `--trusted-proxy`).
+const DEFAULT_TRUSTED_PROXY: IpAddr = IpAddr::V4(Ipv4Addr::LOCALHOST);
 
 #[derive(Debug, PartialEq)]
 pub(super) enum Command {
@@ -58,6 +69,9 @@ pub(super) struct ServeArgs {
     pub bind: Ipv4Addr,
     pub http_port: u16,
     pub ws_port: u16,
+    /// The reverse proxy whose chosen header names the visitor
+    /// (docs/server-build.md, W5).
+    pub trusted_proxy: crate::server::source::TrustedProxy,
 }
 
 #[derive(Debug, PartialEq)]
@@ -187,7 +201,10 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
 }
 
 fn serve(rest: &[String]) -> Result<Command, String> {
-    let f = Flags::read(rest, &["data", "http", "ws"])?;
+    let f = Flags::read(
+        rest,
+        &["data", "http", "ws", "trusted-proxy", "client-ip-header"],
+    )?;
     f.no_positional()?;
     let http = f.address("http", DEFAULT_HTTP)?;
     let ws = f.address("ws", DEFAULT_WS)?;
@@ -213,6 +230,10 @@ fn serve(rest: &[String]) -> Result<Command, String> {
         bind,
         http_port: http.port(),
         ws_port: ws.port(),
+        trusted_proxy: crate::server::source::TrustedProxy {
+            address: trusted_proxy(f.get("trusted-proxy"))?,
+            header: client_ip_header(f.get("client-ip-header"))?,
+        },
     }))
 }
 
@@ -234,6 +255,32 @@ fn status(rest: &[String]) -> Result<Command, String> {
         data: f.data()?,
         http: f.address("http", DEFAULT_HTTP)?,
     })
+}
+
+/// `--client-ip-header`: `x-real-ip` (the installed nginx site's) unless
+/// the proxy names the visitor in `x-forwarded-for` instead.
+fn client_ip_header(value: Option<&str>) -> Result<crate::server::source::ClientIpHeader, String> {
+    use crate::server::source::ClientIpHeader;
+    match value {
+        None => Ok(ClientIpHeader::default()),
+        Some(v) => ClientIpHeader::parse(v)
+            .ok_or_else(|| "--client-ip-header must be x-real-ip or x-forwarded-for.".to_string()),
+    }
+}
+
+/// `--trusted-proxy`: one address nginx connects from, never a range or
+/// "any" (a wildcard would let every peer name itself).
+fn trusted_proxy(value: Option<&str>) -> Result<IpAddr, String> {
+    let Some(v) = value else {
+        return Ok(DEFAULT_TRUSTED_PROXY);
+    };
+    match v.parse::<IpAddr>().map(crate::server::addr::canonical) {
+        Ok(ip) if !ip.is_unspecified() && !ip.is_multicast() => Ok(ip),
+        _ => Err(
+            "--trusted-proxy must be the one address nginx connects from, such as 127.0.0.1."
+                .into(),
+        ),
+    }
 }
 
 fn config(rest: &[String]) -> Result<Command, String> {

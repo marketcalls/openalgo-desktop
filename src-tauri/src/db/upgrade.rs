@@ -210,16 +210,21 @@ impl Refusal {
     pub fn message(&self) -> String {
         match self {
             Refusal::Downgrade { recorded, current } => format!(
-                "Your OpenAlgo data was last opened by version {recorded}, which is newer than this copy ({current}). \
+                concat!("Your OpenAlgo data was last opened by version {recorded}, which is newer than this copy ({current}). \
 Opening it with an older version could damage it, so nothing was opened or changed. \
-Install OpenAlgo Desktop {recorded} or newer from the release page."
+Install ", crate::product_name!(), " {recorded} or newer from the release page."),
+                recorded = recorded,
+                current = current,
             ),
-            Refusal::InUse => "OpenAlgo Desktop is already running and has your data open. Close the other OpenAlgo window, then start it again.".into(),
+            Refusal::InUse => concat!(crate::product_name!(), " is already running and has your data open. Close the other OpenAlgo window, then start it again.").into(),
             Refusal::BackupFailed { .. } => "OpenAlgo backs up your data before an update changes it, and this backup could not be made, so nothing was changed. \
 Check that there is free disk space (about as much as your data folder) and that the backups folder inside the data folder is an ordinary folder, then start OpenAlgo again.".into(),
             Refusal::Restored { from, current, cause } => format!(
-                "OpenAlgo Desktop {current} could not open your data ({cause}). So that nothing is lost, your data was put back exactly as it was before this version opened it. \
-Start OpenAlgo again to retry. If this happens again, install version {from} from the release page, which opens this data as before."
+                concat!(crate::product_name!(), " {current} could not open your data ({cause}). So that nothing is lost, your data was put back exactly as it was before this version opened it. \
+Start OpenAlgo again to retry. If this happens again, install version {from} from the release page, which opens this data as before."),
+                from = from,
+                current = current,
+                cause = cause,
             ),
             Refusal::NotRecorded { .. } => "OpenAlgo writes a small file in your data folder (data-version.json) before it opens your data, so that an older version never opens data a newer one has changed. It could not write that file, so nothing was opened or changed. \
 Check that there is free disk space and that the data folder and that file are not read-only, then start OpenAlgo again.".into(),

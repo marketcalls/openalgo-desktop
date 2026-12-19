@@ -221,6 +221,8 @@ fn cookie_from(headers: &axum::http::HeaderMap) -> Option<String> {
 
 // Findings of the 2026-10-09 security review, one test group per finding.
 mod security;
+// The server build behind nginx: the trusted proxy, headers, https (W5).
+mod proxy;
 // A login from before the daily boundary is not a current one (web e2bdd061e).
 mod session_rollover;
 // The live-update socket admits only a signed-in session (web 471e1ddf7).
@@ -252,7 +254,9 @@ mod broker_busy;
 mod api_parity;
 // /api/v1/instruments from the master in memory (web #2406).
 mod instruments;
-// The built-in ngrok tunnel in the app (services::tunnel, server::tunnel).
+// The built-in ngrok tunnel in the app (services::tunnel, server::tunnel);
+// the server build has none (`proxy`).
+#[cfg(feature = "desktop")]
 mod tunnel;
 // The Agent's configuration routes (the config part of blueprints/agent.py).
 mod agent_config;
@@ -780,8 +784,9 @@ fn api_namespaces_are_told_apart_from_pages() {
 }
 
 /// `docs/mobile.md` build item 1: OpenAlgo Mobile reads `product` to tell
-/// Desktop from the web; every other key is the web's
-/// (`blueprints/auth.py::get_app_info`).
+/// Desktop from the web, in both builds (OpenAlgo Mobile 0.2.x reads any
+/// other product as the web); `edition` names the build (W7); every other
+/// key is the web's (`blueprints/auth.py::get_app_info`).
 #[tokio::test]
 async fn app_info_says_this_is_desktop() {
     let h = H::new();
@@ -794,6 +799,7 @@ async fn app_info_says_this_is_desktop() {
             "version": env!("CARGO_PKG_VERSION"),
             "name": "OpenAlgo",
             "product": "desktop",
+            "edition": if cfg!(feature = "desktop") { "desktop" } else { "server" },
         })
     );
 }
@@ -1096,7 +1102,9 @@ async fn csrf_is_enforced_by_header_or_form_field() {
         .await;
     assert_eq!((s, &v), (StatusCode::BAD_REQUEST, &csrf_refused));
     // A route that still reads forms: a field token lets the change
-    // complete, urlencoded and multipart alike.
+    // complete, urlencoded and multipart alike. (The tunnel's settings, the
+    // desktop's: the server build has no tunnel.)
+    #[cfg(feature = "desktop")]
     for (request, domain) in [
         (
             form(
@@ -1174,6 +1182,9 @@ async fn cors_allows_only_the_app_origin() {
 
 // ---------------------------------------------------- setup, login, sessions
 
+/// The desktop's browser setup; the server build creates the account on
+/// the command line only (`s05_setup_needs_the_page_token_and_this_computer`).
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn setup_login_logout_lifecycle_like_the_web() {
     let h = H::new();

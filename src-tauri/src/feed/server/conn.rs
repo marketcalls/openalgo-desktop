@@ -114,6 +114,7 @@ async fn handshake(
     // The policy as the settings are now, and the port this connection
     // came in on.
     let policy = (shared.cfg.handshake.0)();
+    let trusted_proxy = shared.cfg.trusted_proxy;
     let ws_port = stream.local_addr().map(|a| a.port()).unwrap_or(0);
     let source = Arc::new(parking_lot::Mutex::new(
         crate::server::source::Source::Tunnel,
@@ -123,8 +124,9 @@ async fn handshake(
         move |req: &tokio_tungstenite::tungstenite::handshake::server::Request,
               resp: tokio_tungstenite::tungstenite::handshake::server::Response| {
             let get = |n: &str| req.headers().get(n).and_then(|v| v.to_str().ok());
-            *seen.lock() = handshake_source(peer, req.headers(), ws_port);
-            if policy.allows(get("origin"), get("host"), ws_port) {
+            let caller = handshake_source(peer, req.headers(), ws_port, trusted_proxy);
+            *seen.lock() = caller;
+            if policy.allows_from(caller, get("origin"), get("host"), ws_port) {
                 Ok(resp)
             } else {
                 tracing::warn!(
@@ -199,6 +201,42 @@ async fn take_pool_place(
     }
     guard.pool = pool;
     true
+}
+
+/// A visitor through the trusted proxy, now that the handshake named it:
+/// closed when its own address is banned, and counted against the
+/// per-address cap by that address, as a device on the network is at
+/// accept (docs/server-build.md, W5: one visitor never fills another's
+/// share). Anything else was decided at accept. False when closed.
+async fn admit_visitor(
+    shared: &Shared,
+    guard: &mut ClientGuard,
+    ws: &mut WebSocketStream<TcpStream>,
+    source: crate::server::source::Source,
+) -> bool {
+    let crate::server::source::Source::Proxied(_) = source else {
+        return true;
+    };
+    let banned = source
+        .network_address()
+        .is_some_and(|ip| shared.auth.refused(ip));
+    let key = super::connection_key(source.ip());
+    let admitted =
+        !banned && key.is_none_or(|k| super::admit_connection(&mut shared.per_address.lock(), k));
+    if admitted {
+        guard.remote = key;
+        return true;
+    }
+    tracing::warn!("Market data feed refused a visitor: blocked, or too many connections");
+    let _ = timeout(
+        Duration::from_secs(2),
+        ws.close(Some(CloseFrame {
+            code: CloseCode::Policy,
+            reason: "Too many connections".into(),
+        })),
+    )
+    .await;
+    false
 }
 
 /// One frame from the client: an oversized one closes with 1009, one over
@@ -299,11 +337,7 @@ async fn wind_down(
 /// releases both and its place in a connection pool however the
 /// connection ends. A loopback connection's pool is decided after the
 /// handshake.
-fn register(
-    shared: &Arc<Shared>,
-    peer: std::net::IpAddr,
-    remote: Option<std::net::IpAddr>,
-) -> (ClientId, Arc<Outbox>, ClientGuard) {
+fn register(shared: &Arc<Shared>, arrival: &Arrival) -> (ClientId, Arc<Outbox>, ClientGuard) {
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
     let outbox = Arc::new(
         Outbox::new(
@@ -316,12 +350,12 @@ fn register(
     let guard = ClientGuard {
         shared: shared.clone(),
         id,
-        pool: if crate::server::addr::canonical(peer).is_loopback() {
+        pool: if arrival.pending {
             Pool::Pending
         } else {
             Pool::Network
         },
-        remote,
+        remote: arrival.remote,
     };
     (id, outbox, guard)
 }
@@ -352,20 +386,32 @@ fn new_session(
     }
 }
 
+/// How a connection arrived, as the accept loop saw it.
+pub(super) struct Arrival {
+    pub peer: std::net::IpAddr,
+    /// The per-address key it was counted under (`connection_key`), if any.
+    pub remote: Option<std::net::IpAddr>,
+    /// A loopback or trusted-proxy peer, placed in a pool only once the
+    /// handshake has told who it is.
+    pub pending: bool,
+}
+
 pub(super) async fn serve_conn(
     stream: TcpStream,
-    peer: std::net::IpAddr,
-    remote: Option<std::net::IpAddr>,
+    arrival: Arrival,
     shared: Arc<Shared>,
     token: CancellationToken,
 ) {
-    let (id, outbox, mut guard) = register(&shared, peer, remote);
+    let (id, outbox, mut guard) = register(&shared, &arrival);
     let Some((mut ws, source)) =
-        handshake(stream, peer, &shared, guard.pool == Pool::Pending).await
+        handshake(stream, arrival.peer, &shared, guard.pool == Pool::Pending).await
     else {
         return;
     };
     if guard.pool == Pool::Pending && !take_pool_place(&shared, &mut guard, &mut ws, source).await {
+        return;
+    }
+    if !admit_visitor(&shared, &mut guard, &mut ws, source).await {
         return;
     }
     let (sink, mut stream) = ws.split();

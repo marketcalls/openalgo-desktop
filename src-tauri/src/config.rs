@@ -42,6 +42,13 @@ pub struct ServerConfig {
     pub session_expiry_hour: u32,
     pub session_expiry_minute: u32,
     pub dev_ports: bool,
+    /// The reverse proxy whose forwarding headers name the visitor
+    /// (`openalgo-server serve --trusted-proxy`, the server build only):
+    /// never stored, pinned from the command line for the process
+    /// (`AppState::pin_listeners`). `None` in the desktop app, where no
+    /// forwarding header is ever read as an address.
+    #[serde(skip)]
+    pub trusted_proxy: Option<crate::server::source::TrustedProxy>,
 }
 
 impl Default for ServerConfig {
@@ -58,6 +65,7 @@ impl Default for ServerConfig {
             session_expiry_hour: 3,
             session_expiry_minute: 0,
             dev_ports: false,
+            trusted_proxy: None,
         }
     }
 }
@@ -100,6 +108,7 @@ impl ServerConfig {
                     session_expiry_hour: r.get::<_, u32>(8)?,
                     session_expiry_minute: r.get::<_, u32>(9)?,
                     dev_ports: false,
+                    trusted_proxy: None,
                 })
             },
         )?;
@@ -115,10 +124,15 @@ impl ServerConfig {
         matches!(self.bind_host.as_str(), "127.0.0.1" | "localhost" | "::1")
     }
 
-    /// Base URL the broker redirects back to.
+    /// Base URL the broker redirects back to: the Host Server URL while
+    /// the tunnel is on, and always on the server build, where nginx serves
+    /// the app on that address (docs/server-build.md, W5); otherwise this
+    /// computer's own address.
     pub fn public_base_url(&self) -> String {
-        match (&self.host_server, self.ngrok_allow) {
-            (Some(h), true) => h.trim_end_matches('/').to_string(),
+        match &self.host_server {
+            Some(h) if self.ngrok_allow || crate::edition::SERVER => {
+                h.trim_end_matches('/').to_string()
+            }
             _ => format!("http://127.0.0.1:{}", self.http_port),
         }
     }
@@ -146,7 +160,7 @@ impl ServerConfig {
 /// A full URL with one of `schemes` and a host (`https://x.ngrok.app`,
 /// `wss://x.ngrok.app/ws`); not `http-not-a-url` or `ws:/x`. Anything that
 /// another parser could read differently is refused too (a broker reads the
-/// redirect address, a browser the feed address, `middleware::host_allowed`
+/// redirect address, a browser the feed address, `host::host_allowed`
 /// the host server address): a backslash (WHATWG parsing turns it into `/`
 /// for special schemes, other parsers keep it), white space or a control
 /// character, a user name or password, a query (it could carry a second

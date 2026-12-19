@@ -207,7 +207,8 @@ pub async fn place_order(
     o: &ResolvedOrder,
 ) -> Result<OrderResponse> {
     validate(core, o)?;
-    let reference = mapping::new_reference_id(chrono::Local::now().date_naive());
+    // The trading day in IST, whatever the computer's own zone.
+    let reference = mapping::new_reference_id(crate::brokers::common::ratelimit::today_ist());
     let body = place_order_body(o, &reference)?;
     let r = core
         .send(

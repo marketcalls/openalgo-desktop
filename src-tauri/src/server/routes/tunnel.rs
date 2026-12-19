@@ -20,8 +20,13 @@ use std::sync::Arc;
 
 type Ctx = State<Arc<AppState>>;
 
-/// The tunnel's routes, for the signed-in user.
+/// The tunnel's routes, for the signed-in user. None in the server build,
+/// which has no tunnel (docs/server-build.md, W1 and W5): nginx serves the
+/// app on the trader's domain, and `/api/tunnel` is the JSON 404.
 pub fn table() -> Vec<RouteSpec> {
+    if crate::edition::SERVER {
+        return Vec::new();
+    }
     let user = |path, method, make: fn() -> MethodRouter<Arc<AppState>>| RouteSpec {
         path,
         method,

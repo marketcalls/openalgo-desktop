@@ -15,6 +15,8 @@ use std::sync::Arc;
 /// only whether one is saved.
 #[derive(Debug, Serialize)]
 pub struct TunnelView {
+    /// False in the server build, which has no tunnel: the page hides it.
+    pub available: bool,
     pub enabled: bool,
     pub authtoken_saved: bool,
     pub domain: Option<String>,
@@ -97,7 +99,8 @@ fn stored(state: &AppState) -> Result<StoredTunnel> {
 pub async fn view(ctx: &Arc<AppState>) -> Result<TunnelView> {
     let s = ctx.blocking(stored).await?;
     Ok(TunnelView {
-        enabled: s.enabled,
+        available: !crate::edition::SERVER,
+        enabled: s.enabled && !crate::edition::SERVER,
         authtoken_saved: s.authtoken.is_some(),
         domain: s.domain,
         tunnel: ctx.tunnel.status(),
@@ -106,6 +109,9 @@ pub async fn view(ctx: &Arc<AppState>) -> Result<TunnelView> {
 
 /// Check and store `change`. Nothing is stored when a field is refused.
 pub(super) async fn store_change(ctx: &Arc<AppState>, change: TunnelChange) -> Result<()> {
+    if crate::edition::SERVER {
+        return Err(AppError::Validation(super::NOT_ON_THE_SERVER.into()));
+    }
     if let Some(t) = &change.authtoken {
         check_authtoken(t)?;
     }
@@ -145,6 +151,10 @@ pub(super) async fn store_change(ctx: &Arc<AppState>, change: TunnelChange) -> R
 /// stopped for this reason. The authtoken opens only while the keys are
 /// in memory (signed in, KEY-01).
 pub(super) async fn wanted(ctx: &Arc<AppState>) -> std::result::Result<OpenRequest, Off> {
+    // Never in the server build, whatever a data folder carried over says.
+    if crate::edition::SERVER {
+        return Err(Off::Disabled);
+    }
     let s = match ctx.blocking(stored).await {
         Ok(s) => s,
         Err(e) => {

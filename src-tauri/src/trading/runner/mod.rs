@@ -112,7 +112,7 @@ pub const BUSY_DELETE_REFUSAL: &str =
     "This strategy is still being stopped or removed. Try again in a moment.";
 /// What a start is told when this copy of the app cannot open runner pages.
 #[cfg(feature = "desktop")]
-pub const NO_HOST_MESSAGE: &str = "Strategies cannot be run in this copy of OpenAlgo because it has no window to run them in. Start OpenAlgo Desktop normally and try again.";
+pub const NO_HOST_MESSAGE: &str = concat!("Strategies cannot be run in this copy of OpenAlgo because it has no window to run them in. Start ", crate::product_name!(), " normally and try again.");
 /// The server build sets its embedded host at start (`headless::serve`);
 /// without one, its strategy engine did not start.
 #[cfg(not(feature = "desktop"))]

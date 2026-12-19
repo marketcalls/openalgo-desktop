@@ -74,6 +74,9 @@ async fn host_config_and_analyze_mode() {
     assert!(v["analyze_mode"].is_boolean());
 }
 
+/// The desktop's: the server build's addresses are the installer's and
+/// it has no LAN switch (`server::tests::proxy`).
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn server_settings_read_save_and_refuse() {
     let (h, c, t) = signed_in();
@@ -183,6 +186,9 @@ async fn server_settings_read_save_and_refuse() {
     assert!(!msg.contains("Errno") && !msg.contains("os error"));
 }
 
+/// The desktop's: the server build's addresses are the installer's and
+/// it has no LAN switch (`server::tests::proxy`).
+#[cfg(feature = "desktop")]
 #[tokio::test]
 async fn lan_toggle_binds_all_interfaces() {
     let (h, c, t) = signed_in();

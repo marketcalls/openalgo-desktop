@@ -53,12 +53,22 @@ async fn only_this_apps_exact_origins_are_trusted() {
         assert!(!ok(bad, None), "{:?}", bad);
     }
     // The app on this computer: its port, plain http, loopback names.
+    let here = format!("127.0.0.1:{}", port);
     for local in [
         format!("http://127.0.0.1:{}", port),
         format!("http://localhost:{}", port),
         format!("http://[::1]:{}", port),
     ] {
         assert!(ok(&local, None), "{}", local);
+        assert!(ok(&local, Some(&here)), "{}", local);
+        // A request to the public name carrying a loopback page's origin:
+        // in the server build that page is on the visitor's computer (W5).
+        assert_eq!(
+            ok(&local, Some("trader.example")),
+            !crate::edition::SERVER,
+            "{}",
+            local
+        );
     }
     assert!(!ok(&format!("https://127.0.0.1:{}", port), None));
     assert!(!ok(
@@ -73,7 +83,9 @@ async fn only_this_apps_exact_origins_are_trusted() {
     let to_other = format!("192.168.1.5:{}", port);
     assert!(!ok(&lan, Some(&to_lan)));
     set_settings(&h, "bind_host", "0.0.0.0");
-    assert!(ok(&lan, Some(&to_lan)));
+    // The server build answers no IP address, Docker's 0.0.0.0 bind
+    // included (W5).
+    assert_eq!(ok(&lan, Some(&to_lan)), !crate::edition::SERVER);
     assert!(!ok(&lan, Some(&to_other)), "another machine's page");
     assert!(!ok(&lan, None));
     assert!(!ok(

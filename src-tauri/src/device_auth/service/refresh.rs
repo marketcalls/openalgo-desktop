@@ -18,8 +18,11 @@ use rusqlite::Transaction;
 use serde_json::json;
 
 const INCOMPLETE: &str = "The sign-in refresh is incomplete.";
-const TRADING_ENDED: &str =
-    "This device's Trading period ended. Approve it again on OpenAlgo Desktop.";
+const TRADING_ENDED: &str = concat!(
+    "This device's Trading period ended. Approve it again on ",
+    crate::product_name!(),
+    "."
+);
 const ONLY_NARROW: &str = "A refresh can only keep or narrow permissions.";
 const COULD_NOT_REFRESH: &str = "The server could not refresh the sign-in. Try again.";
 

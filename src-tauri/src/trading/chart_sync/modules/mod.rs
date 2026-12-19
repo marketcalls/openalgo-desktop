@@ -64,8 +64,11 @@ pub(crate) const NOT_ON_OPENALGO_MESSAGE: &str = "This indicator is not on OpenA
 /// The reason a device's listing gives each custom JavaScript indicator.
 pub(crate) const NOT_ON_DEVICES: &str = "not_on_devices";
 /// The web's sentence names the web; this one names this app.
-pub(crate) const NOT_ON_DEVICES_MESSAGE: &str =
-    "Custom JavaScript indicators are not sent to devices yet. They run in OpenAlgo Desktop.";
+pub(crate) const NOT_ON_DEVICES_MESSAGE: &str = concat!(
+    "Custom JavaScript indicators are not sent to devices yet. They run in ",
+    crate::product_name!(),
+    "."
+);
 
 const MODULE_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 

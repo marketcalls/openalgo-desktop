@@ -19,8 +19,13 @@ use std::sync::Arc;
 
 const BEFORE_CONNECT: &str =
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
-img-src 'self' data: blob:; font-src 'self' data:; \
-connect-src 'self' ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*";
+img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self'";
+
+/// Loopback on any port, which the desktop's pages reach the feed and the
+/// app on. Never in the server build's policy: in a visitor's browser
+/// loopback is the visitor's own computer (docs/server-build.md, W5).
+const LOOPBACK_CONNECT: &str =
+    " ws://127.0.0.1:* ws://localhost:* http://127.0.0.1:* http://localhost:*";
 
 const AFTER_CONNECT: &str =
     "; worker-src 'self' blob:; frame-ancestors 'none'; object-src 'none'; \
@@ -28,17 +33,24 @@ base-uri 'self'; form-action 'self'";
 
 /// The policy for a page loaded with this `Host` header.
 pub(crate) fn policy(cfg: &ServerConfig, host_header: Option<&str>) -> String {
-    match feed_origin(&feed_url(cfg, host_header)) {
-        Some(origin) => format!("{BEFORE_CONNECT} {origin}{AFTER_CONNECT}"),
-        None => format!("{BEFORE_CONNECT}{AFTER_CONNECT}"),
-    }
+    policy_for(cfg, host_header, crate::edition::SERVER)
+}
+
+/// [`policy`] for the desktop app or the server build (`server`).
+fn policy_for(cfg: &ServerConfig, host_header: Option<&str>, server: bool) -> String {
+    let loopback = if server { "" } else { LOOPBACK_CONNECT };
+    let feed = feed_origin(&feed_url(cfg, host_header), server)
+        .map(|origin| format!(" {origin}"))
+        .unwrap_or_default();
+    format!("{BEFORE_CONNECT}{loopback}{feed}{AFTER_CONNECT}")
 }
 
 /// `scheme://host[:port]` of a feed address that loopback does not already
-/// cover, or `None`. Anything but a plain `ws`/`wss` host is left out rather
+/// cover (in the server build, which admits no loopback, any plain one),
+/// or `None`. Anything but a plain `ws`/`wss` host is left out rather
 /// than written into the header: the address comes from a setting or from the
 /// request's `Host`, and a policy is no place for a wildcard or a `;`.
-fn feed_origin(address: &str) -> Option<String> {
+fn feed_origin(address: &str, server: bool) -> Option<String> {
     let url = url::Url::parse(address).ok()?;
     let scheme = url.scheme();
     if !matches!(scheme, "ws" | "wss") || !url.username().is_empty() || url.password().is_some() {
@@ -51,7 +63,7 @@ fn feed_origin(address: &str) -> Option<String> {
     if !plain || host.is_empty() {
         return None;
     }
-    if scheme == "ws" && matches!(host, "127.0.0.1" | "localhost") {
+    if !server && scheme == "ws" && matches!(host, "127.0.0.1" | "localhost") {
         return None;
     }
     Some(match url.port() {
@@ -85,6 +97,11 @@ pub(crate) async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The desktop app's policy, in either build.
+    fn policy(cfg: &ServerConfig, host_header: Option<&str>) -> String {
+        policy_for(cfg, host_header, false)
+    }
 
     fn lan() -> ServerConfig {
         ServerConfig {
@@ -137,6 +154,28 @@ mod tests {
         // LAN on, but the page itself opened on loopback.
         assert_eq!(policy(&lan(), Some("127.0.0.1:5000")), p);
         assert_eq!(policy(&lan(), None), p);
+    }
+
+    /// W5: in the server build the page may reach only its own origin and
+    /// the feed's public address, never loopback (the visitor's computer).
+    #[test]
+    fn the_server_build_admits_no_loopback() {
+        let cfg = ServerConfig {
+            host_server: Some("https://algo.example.com".into()),
+            websocket_url: Some("wss://algo.example.com/ws".into()),
+            ..ServerConfig::default()
+        };
+        let p = policy_for(&cfg, Some("algo.example.com"), true);
+        assert_eq!(connect_src(&p), "connect-src 'self' wss://algo.example.com");
+        assert!(p.contains("frame-ancestors 'none'"), "{}", p);
+        assert!(
+            !p.contains("127.0.0.1") && !p.contains("localhost"),
+            "{}",
+            p
+        );
+        // The same settings in the desktop app keep loopback.
+        let d = policy_for(&cfg, Some("algo.example.com"), false);
+        assert!(connect_src(&d).contains("ws://127.0.0.1:*"), "{}", d);
     }
 
     #[test]

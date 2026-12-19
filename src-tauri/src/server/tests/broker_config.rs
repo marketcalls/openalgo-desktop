@@ -537,7 +537,8 @@ async fn flow03_a_save_naming_no_broker_never_writes_a_stale_active_broker() {
     );
     let (s, v) = h
         .json(with_session(
-            post_json("/api/broker/credentials", json!({"websocket_url": ""})),
+            // A save naming no broker (the server build takes no addresses).
+            post_json("/api/broker/credentials", json!({"ngrok_allow": "FALSE"})),
             &cookie,
             Some(&csrf),
         ))
@@ -573,7 +574,7 @@ async fn flow03_concurrent_saves_keep_the_switch_and_end_the_old_session() {
             tokio::spawn(async move { app.oneshot(req).await.unwrap().status() })
         };
         let switch = send(json!({"broker": "fyers"}));
-        let tunnel = send(json!({"websocket_url": "", "ngrok_allow": "FALSE"}));
+        let tunnel = send(json!({"ngrok_allow": "FALSE"}));
         assert_eq!(switch.await.unwrap(), StatusCode::OK);
         assert_eq!(tunnel.await.unwrap(), StatusCode::OK);
         let conn = h.ctx().sqlite.conn().unwrap();

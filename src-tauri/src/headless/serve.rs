@@ -94,7 +94,12 @@ async fn open_and_serve(
             return ExitCode::FAILURE;
         }
     };
-    ctx.pin_listeners(Some(&args.bind.to_string()), args.http_port, args.ws_port);
+    ctx.pin_listeners(
+        Some(&args.bind.to_string()),
+        args.http_port,
+        args.ws_port,
+        Some(args.trusted_proxy),
+    );
     // Before any listener starts: the account only from the command line,
     // and two-factor sign-in required (W6).
     ctx.account_rules.use_server_rules();
@@ -111,10 +116,7 @@ async fn open_and_serve(
             ExitCode::FAILURE
         }
         None => {
-            tracing::info!(
-                "OpenAlgo server ready; the keys stay locked until you sign in. Stop it with Ctrl+C \
-                 or your service manager."
-            );
+            waiting_for_sign_in(&ctx);
             let why = stop_request.await.unwrap_or("the stop listener ended");
             tracing::info!("Stopping OpenAlgo server ({})", why);
             ExitCode::SUCCESS
@@ -214,4 +216,27 @@ async fn or_never<F: std::future::Future>(f: Option<F>) {
         }
         None => std::future::pending::<()>().await,
     }
+}
+
+/// The restart-waiting notice (docs/server-build.md, "Locked after every
+/// restart"). The alert channels cannot carry it: their tokens and webhook
+/// addresses are sealed with the data key, which stays locked until the
+/// trader signs in (KEY-01), and nothing is stored outside the vault to
+/// send it. So it goes where a locked server can still speak: a WARN line
+/// in the service journal (`openalgo-server logs`, `journalctl`), beside
+/// `openalgo-server status` ("locked until you sign in") and the 503 that
+/// `/api/v1` and the webhooks answer until then.
+pub(crate) const WAITING_FOR_SIGN_IN: &str = "OpenAlgo server started and is waiting for you to \
+sign in. Until then /api/v1 answers 503, TradingView, Chartink, GoCharting and Flow alerts are \
+refused, the bots do not run and the broker session does not resume.";
+
+fn waiting_for_sign_in(ctx: &crate::state::AppState) {
+    let cfg = ctx.server_config();
+    let at = cfg
+        .host_server
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+        .unwrap_or("this server's address");
+    tracing::warn!("{} Sign in at {}.", WAITING_FOR_SIGN_IN, at);
 }

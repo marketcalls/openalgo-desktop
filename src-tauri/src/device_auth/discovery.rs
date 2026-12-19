@@ -9,8 +9,12 @@
 //!   tunnel ([`Peer::tls`]). The web's `HOST_SERVER` rule is not ported: a
 //!   device on the network that names the tunnel's host still gets `http`
 //!   links, because only the tunnel's own requests are known to be TLS.
+//! - The scheme is `https` too for a visitor the server build's trusted
+//!   proxy says came over https (W5).
 //! - `product` is `desktop` in both answers, so the app tells Desktop from
-//!   the web (`docs/mobile.md`).
+//!   the web (`docs/mobile.md`); `edition` says which build answers
+//!   (`desktop` or `server`, `crate::edition`), which OpenAlgo Mobile 0.2.x
+//!   ignores.
 //! - The live feed is not offered through the tunnel: a tunnel caller gets
 //!   `reachable_from_network: false` before any other `websocket` rule.
 
@@ -170,6 +174,7 @@ pub fn document(ctx: &AppState, peer: &Peer, host: Option<&str>) -> Result<Value
             "device_auth_version": DEVICE_AUTH_VERSION,
             "reason": reason,
             "product": PRODUCT,
+            "edition": crate::edition::EDITION,
         }));
     }
     let (base, name) = device_facing_base(peer, host)
@@ -182,6 +187,7 @@ pub fn document(ctx: &AppState, peer: &Peer, host: Option<&str>) -> Result<Value
         "device_sign_in": true,
         "device_auth_version": DEVICE_AUTH_VERSION,
         "product": PRODUCT,
+        "edition": crate::edition::EDITION,
         "openalgo_version": major_minor(env!("CARGO_PKG_VERSION")),
         "device_authorization_endpoint": format!("{}/oauth/device/code", base),
         "token_endpoint": format!("{}/oauth/device/token", base),

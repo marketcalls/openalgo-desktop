@@ -1,5 +1,5 @@
 //! Which browser origins the app trusts (NEW-SEC-01), apart from which
-//! `Host` names it answers to ([`super::middleware::host_allowed`], the
+//! `Host` names it answers to ([`super::host::host_allowed`], the
 //! DNS-rebinding guard).
 //!
 //! An origin is a scheme, a host and a port, and is compared whole. It is
@@ -7,11 +7,15 @@
 //!
 //! - the app on this computer: `http://127.0.0.1`, `http://localhost` or
 //!   `http://[::1]` on the app's port (and, in a debug build, the Vite dev
-//!   server's 5173);
+//!   server's 5173). In the server build only for a request that itself
+//!   names a loopback `Host`: a visitor through nginx names the domain, and
+//!   a loopback origin on its request is a page on the visitor's own
+//!   computer, not this app;
 //! - the configured public origin (`host_server`, a tunnel's https address
 //!   for example), exactly as configured: the same name on another port or
 //!   scheme is another site, which may serve someone else's pages;
-//! - with access from other devices on: `http://<IP address>:<app port>`
+//! - with access from other devices on (the desktop app only):
+//!   `http://<IP address>:<app port>`
 //!   where that address is the one the request itself was sent to (its
 //!   `Host`), so the page came from this app at that address. Another
 //!   machine's address is not.
@@ -51,19 +55,33 @@ pub fn allowed(ctx: &AppState, origin: &str, request_host: Option<&str>) -> bool
     if o.scheme() != "http" || !app_port {
         return false;
     }
+    let here = !crate::edition::SERVER || request_host.is_none_or(names_loopback);
     match o.host() {
-        Some(Host::Domain(d)) => d == "localhost",
-        Some(Host::Ipv4(ip)) if ip.is_loopback() => true,
-        Some(Host::Ipv6(ip)) if ip.is_loopback() => true,
-        // Another device: the address the request was sent to.
+        Some(Host::Domain(d)) => d == "localhost" && here,
+        Some(Host::Ipv4(ip)) if ip.is_loopback() => here,
+        Some(Host::Ipv6(ip)) if ip.is_loopback() => here,
+        // Another device: the address the request was sent to. Never in
+        // the server build, which answers no IP address (`host`).
         Some(Host::Ipv4(_)) | Some(Host::Ipv6(_)) => {
-            !cfg.is_loopback()
+            !crate::edition::SERVER
+                && !cfg.is_loopback()
                 && request_host
                     .and_then(|h| Url::parse(&format!("http://{}", h.trim())).ok())
                     .is_some_and(|r| same_origin(&r, &o))
         }
         None => false,
     }
+}
+
+/// Whether a `Host` names this computer's loopback (the server build's
+/// direct callers, never a visitor through nginx).
+fn names_loopback(host: &str) -> bool {
+    crate::server::source::split_authority(host).is_some_and(|(name, _)| {
+        name == "localhost"
+            || name
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(|ip| ip.is_loopback())
+    })
 }
 
 /// [`allowed`] for the origin of a `Referer` (a full page address).

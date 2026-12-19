@@ -75,6 +75,20 @@ struct ListenerPin {
     ws_port: u16,
     /// `None` keeps the stored bind address (the tests' pin).
     bind_host: Option<String>,
+    /// The reverse proxy trusted to name visitors (`--trusted-proxy`).
+    trusted_proxy: Option<crate::server::source::TrustedProxy>,
+}
+
+impl ListenerPin {
+    /// Put the pinned values over settings read from the database.
+    fn apply(&self, c: &mut ServerConfig) {
+        c.http_port = self.http_port;
+        c.ws_port = self.ws_port;
+        if let Some(host) = &self.bind_host {
+            c.bind_host = host.clone();
+        }
+        c.trusted_proxy = self.trusted_proxy;
+    }
 }
 
 pub struct AppState {
@@ -718,11 +732,7 @@ impl AppState {
             ServerConfig::load(&conn)?
         };
         if let Some(pin) = &*self.port_pin.read() {
-            c.http_port = pin.http_port;
-            c.ws_port = pin.ws_port;
-            if let Some(host) = &pin.bind_host {
-                c.bind_host = host.clone();
-            }
+            pin.apply(&mut c);
         }
         *self.config.write() = c.clone();
         Ok(c)
@@ -736,28 +746,29 @@ impl AppState {
     /// it.
     #[cfg(feature = "test-support")]
     pub fn pin_listener_ports(&self, http_port: u16, ws_port: u16) {
-        self.pin_listeners(None, http_port, ws_port);
+        self.pin_listeners(None, http_port, ws_port, None);
         self.config.write().bind_host = "127.0.0.1".into();
     }
 
     /// Fix the listeners over the stored settings for this context's
-    /// lifetime: both ports and, when given, the bind address. The server
-    /// build's command line (`openalgo-server serve --http --ws`) and the
-    /// tests' `pin_listener_ports` (`None`: the stored address).
-    pub fn pin_listeners(&self, bind_host: Option<&str>, http_port: u16, ws_port: u16) {
+    /// lifetime: both ports, when given the bind address, and the reverse
+    /// proxy trusted to name visitors. The server build's command line
+    /// (`openalgo-server serve --http --ws --trusted-proxy`) and the tests'
+    /// `pin_listener_ports` (`None`: the stored address, no proxy).
+    pub fn pin_listeners(
+        &self,
+        bind_host: Option<&str>,
+        http_port: u16,
+        ws_port: u16,
+        trusted_proxy: Option<crate::server::source::TrustedProxy>,
+    ) {
         let pin = ListenerPin {
             http_port,
             ws_port,
             bind_host: bind_host.map(str::to_string),
+            trusted_proxy,
         };
-        {
-            let mut c = self.config.write();
-            c.http_port = pin.http_port;
-            c.ws_port = pin.ws_port;
-            if let Some(host) = &pin.bind_host {
-                c.bind_host = host.clone();
-            }
-        }
+        pin.apply(&mut self.config.write());
         *self.port_pin.write() = Some(pin);
     }
 

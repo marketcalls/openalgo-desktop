@@ -493,6 +493,19 @@ fn settings_form(form: &FormData) -> Result<(SettingsSave, Vec<&'static str>), S
     let host_server = form.get("host_server").map(|v| v.trim().to_string());
     let websocket_url = form.get("websocket_url").map(|v| v.trim().to_string());
     crate::config::check_addresses(host_server.as_deref(), websocket_url.as_deref())?;
+    let ngrok_allow = form
+        .get("ngrok_allow")
+        .map(|v| v.eq_ignore_ascii_case("true"));
+    if crate::edition::SERVER {
+        // The server's addresses are the installer's and nginx is the way
+        // in (W5, W7): neither changes from a browser.
+        if ngrok_allow == Some(true) {
+            return Err(crate::services::tunnel::NOT_ON_THE_SERVER.into());
+        }
+        if host_server.is_some() || websocket_url.is_some() {
+            return Err(super::settings::SET_BY_THE_INSTALLER.into());
+        }
+    }
     let save = SettingsSave {
         broker,
         update: CredentialUpdate {
@@ -505,9 +518,7 @@ fn settings_form(form: &FormData) -> Result<(SettingsSave, Vec<&'static str>), S
         redirect_url,
         host_server,
         websocket_url,
-        ngrok_allow: form
-            .get("ngrok_allow")
-            .map(|v| v.eq_ignore_ascii_case("true")),
+        ngrok_allow,
     };
     let updated = updated_fields(&save);
     if updated.is_empty() && form.non_empty("broker").is_none() {

@@ -505,7 +505,7 @@ impl Bot {
                 tracing::info!("Telegram user linked to the OpenAlgo account");
                 self.send(
                     chat,
-                    "Account linked successfully!\nYou can now use all bot features.\nType /menu to see available options.\n\nCommands run on this OpenAlgo Desktop; the host address you gave is not used.",
+                    concat!("Account linked successfully!\nYou can now use all bot features.\nType /menu to see available options.\n\nCommands run on this ", crate::product_name!(), "; the host address you gave is not used."),
                     true,
                     None,
                 )
@@ -655,7 +655,11 @@ impl Bot {
         daily: bool,
     ) -> Option<Vec<u8>> {
         let client = Self::client(ctx, id)?;
-        let now = ctx.now().with_timezone(&chrono::Local).date_naive();
+        // The chart's days are exchange days, in IST on any server zone.
+        let now = ctx
+            .now()
+            .with_timezone(&crate::clock::ist_offset())
+            .date_naive();
         let back = if daily {
             (days as f64 * 1.5) as i64
         } else {

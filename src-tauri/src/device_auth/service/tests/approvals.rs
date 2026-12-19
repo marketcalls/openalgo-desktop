@@ -441,7 +441,7 @@ async fn deny() {
         (e.error, e.description),
         (
             "access_denied",
-            "The sign-in was denied on OpenAlgo Desktop."
+            concat!("The sign-in was denied on ", crate::product_name!(), ".")
         )
     );
 }

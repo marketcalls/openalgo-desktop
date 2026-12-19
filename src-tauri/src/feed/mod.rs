@@ -110,6 +110,7 @@ pub fn config_from(ctx: &Arc<AppState>) -> FeedConfig {
             c.bind_host.clone()
         },
         port: c.ws_port,
+        trusted_proxy: c.trusted_proxy,
         handshake: server::HandshakeGate(Arc::new(move || match weak.upgrade() {
             Some(ctx) => handshake_policy(&ctx),
             None => server::HandshakePolicy::closed(),
@@ -135,7 +136,8 @@ pub fn handshake_policy(ctx: &AppState) -> server::HandshakePolicy {
         .collect();
     server::HandshakePolicy {
         app_port: ctx.live_port(),
-        interfaces: if c.is_loopback() {
+        // The server build answers no IP address (`server::host`).
+        interfaces: if c.is_loopback() || crate::edition::SERVER {
             Vec::new()
         } else {
             crate::server::addr::own_addresses()

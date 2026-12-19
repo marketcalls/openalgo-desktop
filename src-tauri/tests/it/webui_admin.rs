@@ -595,7 +595,10 @@ async fn system_info_diagnostics_and_report_have_no_secrets() {
         cd.starts_with("attachment; filename=\"openalgo-system-report-") && cd.ends_with(".txt\"")
     );
     let body = String::from_utf8(b).unwrap();
-    assert!(body.contains("OpenAlgo Desktop System Report"));
+    assert!(body.contains(concat!(
+        openalgo_desktop_lib::product_name!(),
+        " System Report"
+    )));
     assert!(!body.contains(&key));
     let (_, hd, b) = h
         .send(with(get("/admin/api/system/report"), &c, None))

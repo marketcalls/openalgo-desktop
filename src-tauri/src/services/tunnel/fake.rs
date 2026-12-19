@@ -4,7 +4,7 @@
 //! it.
 
 use super::provider::{OpenError, OpenRequest, OpenTunnel, TunnelIo, TunnelProvider};
-use super::{Tunnel, TunnelStatus};
+use super::TunnelStatus;
 use async_trait::async_trait;
 use parking_lot::Mutex;
 use std::collections::VecDeque;
@@ -113,9 +113,11 @@ impl OpenTunnel for FakeTunnel {
     }
 }
 
-/// The tunnel's status once `pred` holds (at most 10 s).
+/// The tunnel's status once `pred` holds (at most 10 s). The desktop's
+/// tunnel tests only (the server build has no tunnel).
+#[cfg(feature = "desktop")]
 pub(crate) async fn wait_for(
-    tunnel: &Tunnel,
+    tunnel: &super::Tunnel,
     pred: impl Fn(&TunnelStatus) -> bool,
 ) -> TunnelStatus {
     wait_status(tunnel.watch(), Duration::from_secs(10), pred).await

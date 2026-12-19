@@ -877,7 +877,11 @@ impl BrokerRegistry {
         }
         self.get(id).ok_or_else(|| {
             AppError::Validation(format!(
-                "Signing in to {} is not available in this version of OpenAlgo Desktop yet.",
+                concat!(
+                    "Signing in to {} is not available in this version of ",
+                    crate::product_name!(),
+                    " yet."
+                ),
                 setup_guide::display_name(id)
             ))
         })

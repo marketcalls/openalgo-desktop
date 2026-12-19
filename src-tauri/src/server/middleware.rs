@@ -1,5 +1,6 @@
-//! Request middleware: Host check, browser session + CSRF, the signed-in
-//! user guard, and the `/api/v1` rate limit.
+//! Request middleware: the caller's class, browser session + CSRF, the
+//! signed-in user guard, and the `/api/v1` rate limit. The Host check is in
+//! `server::host`, the https rules in `server::https`.
 
 use crate::server::envelope::{error, json_response, not_authenticated, EarlyReply};
 use crate::server::form::{csrf_rejected, tokens_match, FormData};
@@ -29,7 +30,6 @@ pub struct AuthedUser {
     pub session_id: String,
 }
 
-use crate::server::source::split_authority;
 use crate::server::source::ThroughBuiltInTunnel;
 pub use crate::server::source::{forwarded, Source, PROXIED_CALLER};
 
@@ -42,9 +42,9 @@ fn app_port(cfg: &crate::config::ServerConfig, listening: u16, port: Option<u16>
 }
 
 /// Who is calling an HTTP route: [`crate::server::source::classify`] with
-/// the app's own page ports as the listener's ports. `socket` is the
-/// connection's peer (`None` for an in-process call); `authority` the
-/// request target's authority.
+/// the app's own page ports as the listener's ports and the configured
+/// trusted proxy. `socket` is the connection's peer (`None` for an
+/// in-process call); `authority` the request target's authority.
 pub fn classify(
     cfg: &crate::config::ServerConfig,
     listening: u16,
@@ -52,20 +52,12 @@ pub fn classify(
     headers: &HeaderMap,
     authority: Option<&str>,
 ) -> Source {
-    crate::server::source::classify(socket, headers, authority, &|p| app_port(cfg, listening, p))
-}
-
-/// The configured tunnel host (`host_server`), lower case.
-fn tunnel_host(cfg: &crate::config::ServerConfig) -> Option<String> {
-    cfg.host_server
-        .as_deref()
-        .and_then(|h| url::Url::parse(h).ok())
-        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()))
-}
-
-fn host_name(headers: &HeaderMap) -> Option<String> {
-    let host = headers.get(header::HOST)?.to_str().ok()?;
-    split_authority(host).map(|(name, _)| name)
+    let own_port = |p| app_port(cfg, listening, p);
+    let listener = crate::server::source::Listener {
+        own_port: &own_port,
+        trusted_proxy: cfg.trusted_proxy,
+    };
+    crate::server::source::classify(socket, headers, authority, &listener)
 }
 
 /// Per-process random key for [`limiter_key`], so the limiter never holds an
@@ -202,13 +194,8 @@ pub async fn peer_layer(
             return too_many_requests(req.uri().path());
         }
     }
-    let https = served_over_https(&cfg, req.headers());
     req.extensions_mut().insert(source);
-    let mut resp = next.run(req).await;
-    if https {
-        mark_cookies_secure(&mut resp);
-    }
-    resp
+    next.run(req).await
 }
 
 /// The resource guard's 429 (the OAuth shape on device sign-in's machine
@@ -222,43 +209,6 @@ pub(crate) fn too_many_requests(path: &str) -> Response {
             )
         },
     )
-}
-
-/// The page was served to the browser over HTTPS by the configured tunnel
-/// (the request names the tunnel host and the tunnel address is https).
-fn served_over_https(cfg: &crate::config::ServerConfig, headers: &HeaderMap) -> bool {
-    let https_tunnel = cfg
-        .host_server
-        .as_deref()
-        .and_then(|h| url::Url::parse(h).ok())
-        .is_some_and(|u| u.scheme() == "https");
-    https_tunnel
-        && tunnel_host(cfg).is_some_and(|t| host_name(headers).as_deref() == Some(t.as_str()))
-}
-
-/// Add `Secure` to the session cookie of a response served through an
-/// HTTPS tunnel, so the browser never sends it over plain HTTP (security
-/// review S-16). Plain loopback keeps the cookie as it is.
-fn mark_cookies_secure(resp: &mut Response) {
-    let cookies: Vec<HeaderValue> = resp
-        .headers()
-        .get_all(header::SET_COOKIE)
-        .iter()
-        .cloned()
-        .collect();
-    if cookies.is_empty() {
-        return;
-    }
-    resp.headers_mut().remove(header::SET_COOKIE);
-    for c in cookies {
-        let v = match c.to_str() {
-            Ok(s) if !s.to_ascii_lowercase().contains("; secure") => {
-                HeaderValue::from_str(&format!("{}; Secure", s)).unwrap_or(c)
-            }
-            _ => c,
-        };
-        resp.headers_mut().append(header::SET_COOKIE, v);
-    }
 }
 
 /// The stored [`Source`]. A request that did not pass [`peer_layer`] (the
@@ -379,83 +329,6 @@ pub fn session_cookie(id: &str) -> HeaderValue {
 
 pub fn clear_session_cookie() -> HeaderValue {
     HeaderValue::from_static("session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
-}
-
-// ------------------------------------------------------------------ Host check
-
-/// Hosts the server answers to. Blocks DNS rebinding: a page on
-/// `evil.example` resolving to 127.0.0.1 sends `Host: evil.example`.
-pub fn host_allowed(ctx: &AppState, host: &str) -> bool {
-    let cfg = ctx.server_config();
-    let host = host.to_ascii_lowercase();
-    let (name, port) = if let Some(rest) = host.strip_prefix('[') {
-        // [v6]:port
-        match rest.split_once(']') {
-            Some((n, p)) => (
-                n.to_string(),
-                p.strip_prefix(':').and_then(|p| p.parse::<u16>().ok()),
-            ),
-            None => return false,
-        }
-    } else {
-        match host.rsplit_once(':') {
-            Some((n, p)) => (n.to_string(), Some(p.parse::<u16>().unwrap_or(0))),
-            None => (host.clone(), None),
-        }
-    };
-    if let Some(public) = cfg
-        .host_server
-        .as_deref()
-        .and_then(|h| url::Url::parse(h).ok())
-    {
-        if public
-            .host_str()
-            .map(|h| h.eq_ignore_ascii_case(&name))
-            .unwrap_or(false)
-        {
-            return true;
-        }
-    }
-    let port_ok = match port {
-        None => cfg.http_port == 80,
-        Some(p) => {
-            p == cfg.http_port || p == ctx.listening_port() || (cfg!(debug_assertions) && p == 5173)
-        }
-    };
-    if !port_ok {
-        return false;
-    }
-    if matches!(name.as_str(), "127.0.0.1" | "localhost" | "::1") {
-        return true;
-    }
-    // LAN access by IP address is allowed when the trader bound beyond
-    // loopback; hostnames other than localhost never are.
-    !cfg.is_loopback() && name.parse::<IpAddr>().is_ok()
-}
-
-pub async fn host_check(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -> Response {
-    // HTTP/1.1 names the host in `Host`; HTTP/2 in `:authority`, which
-    // arrives as the URI's authority.
-    let named = match req.headers().get(header::HOST) {
-        Some(h) => Some(h.to_str().ok()),
-        None => req.uri().authority().map(|a| Some(a.as_str())),
-    };
-    match named {
-        Some(Some(host)) if host_allowed(&ctx, host) => {}
-        // A request over a real connection must name the host (security
-        // review S-13); in-process callers (the tests) have no connection
-        // and no `Host`.
-        None if req.extensions().get::<ConnectInfo<SocketAddr>>().is_none() => {}
-        _ => {
-            tracing::warn!("Rejected request with a missing or unexpected Host header");
-            return crate::device_auth::reply::machine_refusal(
-                req.uri().path(),
-                StatusCode::BAD_REQUEST,
-            )
-            .unwrap_or_else(|| error(StatusCode::BAD_REQUEST, "Request blocked."));
-        }
-    }
-    next.run(req).await
 }
 
 // --------------------------------------------------------- session and CSRF
@@ -897,20 +770,26 @@ pub fn sign_in_from(
 /// The sign-in budget a caller spends (see
 /// [`crate::server::ratelimit::LoginBackoff`]): this computer, every
 /// tunnel caller together (they cannot be told apart reliably), or the
-/// network address (IPv6 by its /64, which one device can rotate through).
+/// network address (IPv6 by its /64, which one device can rotate through)
+/// of a device on the network or of a visitor the trusted proxy names, so
+/// one visitor's failures never delay another's sign-in (W5). A proxied
+/// visitor at this machine's loopback has no address of its own and
+/// shares the tunnel's budget.
 pub fn sign_in_source(source: Source) -> SignInSource {
-    match source {
-        Source::Local => SignInSource::Local,
-        Source::Tunnel => SignInSource::Tunnel,
-        Source::Lan(ip) => match crate::server::addr::canonical(ip) {
-            IpAddr::V6(v6) => {
-                let s = v6.segments();
-                SignInSource::Network(IpAddr::V6(std::net::Ipv6Addr::new(
-                    s[0], s[1], s[2], s[3], 0, 0, 0, 0,
-                )))
-            }
-            v4 => SignInSource::Network(v4),
-        },
+    let address = match source {
+        Source::Local => return SignInSource::Local,
+        Source::Lan(_) | Source::Proxied(_) => source.network_address(),
+        Source::Tunnel => None,
+    };
+    match address.map(crate::server::addr::canonical) {
+        None => SignInSource::Tunnel,
+        Some(IpAddr::V6(v6)) => {
+            let s = v6.segments();
+            SignInSource::Network(IpAddr::V6(std::net::Ipv6Addr::new(
+                s[0], s[1], s[2], s[3], 0, 0, 0, 0,
+            )))
+        }
+        Some(v4) => SignInSource::Network(v4),
     }
 }
 
