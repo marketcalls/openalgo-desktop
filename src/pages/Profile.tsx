@@ -27,6 +27,7 @@ import TwoFactorEnforcement from '@/components/auth/TwoFactorEnforcement'
 import { NgrokTunnelSettings } from '@/components/desktop/NgrokTunnelSettings'
 // Desktop: where the web's SMTP and System tabs are answered instead.
 import { ProfileDesktopNote } from '@/components/desktop/ProfileDesktopNote'
+import { ServerAddressesCard } from '@/components/desktop/ServerAddressesCard'
 import { ServerStatusCard } from '@/components/desktop/ServerStatusCard'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import {
@@ -55,6 +56,7 @@ import {
 import { Switch } from '@/components/ui/switch'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { DESKTOP_BROKER_SETUP_PATH, desktopInitialProfileTab } from '@/lib/desktop'
+import { useEdition } from '@/lib/edition'
 import { type AlertCategories, type ToastPosition, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 import { type ThemeColor, type ThemeMode, useThemeStore } from '@/stores/themeStore'
@@ -238,6 +240,8 @@ export default function ProfilePage() {
   const user = useAuthStore((s) => s.user)
   const { mode, color, appMode, setMode, setColor } = useThemeStore()
   const alertStore = useAlertStore()
+  // Desktop: the OpenAlgo server has no tunnel and its addresses are the installer's (W7).
+  const edition = useEdition()
   // Desktop: the broker page links here with ?tab=broker.
   const [activeTab, setActiveTab] = useState(() => desktopInitialProfileTab('account'))
   const [isLoading, setIsLoading] = useState(true)
@@ -729,8 +733,15 @@ export default function ProfilePage() {
           {/* Desktop: the parts the desktop runs, with their real state (docs-35). */}
           <ServerStatusCard />
 
-          {/* Ngrok Configuration - Separate Card */}
-          <Card>
+          {edition === 'server' && (
+            <ServerAddressesCard
+              hostServer={brokerCredentials?.host_server ?? ''}
+              websocketUrl={brokerCredentials?.websocket_url ?? ''}
+            />
+          )}
+
+          {/* Ngrok Configuration - Separate Card (desktop: not on the OpenAlgo server) */}
+          <Card hidden={edition === 'server'}>
             <CardHeader>
               <CardTitle>Server Configuration</CardTitle>
               <CardDescription>
@@ -754,7 +765,8 @@ export default function ProfilePage() {
                 )}
               </div>
 
-              <NgrokTunnelSettings />
+              {/* Desktop: mounted only once the build is known to have a tunnel (W5). */}
+              {edition === 'desktop' && <NgrokTunnelSettings />}
 
               <div className="space-y-2">
                 <Label htmlFor="profile-host-server">Host Server URL</Label>

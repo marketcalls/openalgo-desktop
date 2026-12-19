@@ -80,6 +80,8 @@ export default function ServerSettings() {
   const [isSaving, setIsSaving] = useState(false)
   const [fetchError, setFetchError] = useState(false)
   const [feedStatus, setFeedStatus] = useState<MarketDataStatus | undefined>()
+  // The OpenAlgo server: the installer set these and nginx is the way in (W7).
+  const [setByInstaller, setSetByInstaller] = useState(false)
 
   const fetchCurrent = useCallback(async () => {
     setIsLoading(true)
@@ -87,6 +89,7 @@ export default function ServerSettings() {
     try {
       const settings = await serverSettingsApi.get()
       setFeedStatus(settings.ws_status)
+      setSetByInstaller(settings.edition === 'server')
       const current = toForm(settings)
       setSaved(current)
       setForm(current)
@@ -170,9 +173,9 @@ export default function ServerSettings() {
             <div>
               <CardTitle>Server Settings</CardTitle>
               <CardDescription>
-                Where OpenAlgo Desktop listens for the app, the API, broker logins and the market
-                data feed. Your trading platforms, the Python SDK and broker redirect URLs use these
-                addresses.
+                {setByInstaller
+                  ? 'Where the OpenAlgo server listens behind nginx. Set by the installer: your trading platforms, the Python SDK and broker redirect URLs use your domain. Change the domain with change-domain.sh on the server.'
+                  : 'Where OpenAlgo Desktop listens for the app, the API, broker logins and the market data feed. Your trading platforms, the Python SDK and broker redirect URLs use these addresses.'}
               </CardDescription>
             </div>
           </div>
@@ -203,18 +206,20 @@ export default function ServerSettings() {
                 handleSave()
               }}
             >
-              <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
-                <div className="space-y-1">
-                  <Label htmlFor="lan-enabled">Allow access from other devices</Label>
-                  <p className="text-xs text-muted-foreground">
-                    Off keeps OpenAlgo Desktop reachable only from this computer. Turn it on to
-                    reach it from another device on your network.
-                  </p>
+              {!setByInstaller && (
+                <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
+                  <div className="space-y-1">
+                    <Label htmlFor="lan-enabled">Allow access from other devices</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Off keeps OpenAlgo Desktop reachable only from this computer. Turn it on to
+                      reach it from another device on your network.
+                    </p>
+                  </div>
+                  <Switch id="lan-enabled" checked={form.lan_enabled} onCheckedChange={setLan} />
                 </div>
-                <Switch id="lan-enabled" checked={form.lan_enabled} onCheckedChange={setLan} />
-              </div>
+              )}
 
-              {form.lan_enabled && (
+              {form.lan_enabled && !setByInstaller && (
                 <Alert variant="warning">
                   <AlertTriangle className="h-4 w-4" />
                   <AlertTitle>Anyone on your network can reach the login page</AlertTitle>
@@ -233,6 +238,7 @@ export default function ServerSettings() {
                     id="http-host"
                     value={form.http_host}
                     onChange={(e) => update({ http_host: e.target.value })}
+                    readOnly={setByInstaller}
                     autoComplete="off"
                   />
                 </div>
@@ -243,6 +249,7 @@ export default function ServerSettings() {
                     inputMode="numeric"
                     value={form.http_port}
                     onChange={(e) => update({ http_port: e.target.value })}
+                    readOnly={setByInstaller}
                     autoComplete="off"
                   />
                 </div>
@@ -252,6 +259,7 @@ export default function ServerSettings() {
                     id="ws-host"
                     value={form.ws_host}
                     onChange={(e) => update({ ws_host: e.target.value })}
+                    readOnly={setByInstaller}
                     autoComplete="off"
                   />
                 </div>
@@ -262,6 +270,7 @@ export default function ServerSettings() {
                     inputMode="numeric"
                     value={form.ws_port}
                     onChange={(e) => update({ ws_port: e.target.value })}
+                    readOnly={setByInstaller}
                     autoComplete="off"
                   />
                 </div>
@@ -278,24 +287,28 @@ export default function ServerSettings() {
                 </Alert>
               )}
 
-              <div className="flex items-center gap-2">
-                <Button type="submit" disabled={isSaving || !isModified}>
-                  {isSaving ? (
-                    <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                  ) : (
-                    <Save className="h-4 w-4 mr-1" />
-                  )}
-                  Save
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={isSaving || !isModified}
-                  onClick={() => setForm(saved)}
-                >
-                  Discard changes
-                </Button>
-              </div>
+              {setByInstaller ? (
+                <p className="text-sm text-muted-foreground">Set by the installer.</p>
+              ) : (
+                <div className="flex items-center gap-2">
+                  <Button type="submit" disabled={isSaving || !isModified}>
+                    {isSaving ? (
+                      <Loader2 className="h-4 w-4 animate-spin mr-1" />
+                    ) : (
+                      <Save className="h-4 w-4 mr-1" />
+                    )}
+                    Save
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={isSaving || !isModified}
+                    onClick={() => setForm(saved)}
+                  >
+                    Discard changes
+                  </Button>
+                </div>
+              )}
             </form>
           )}
         </CardContent>

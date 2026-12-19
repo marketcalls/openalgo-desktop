@@ -183,4 +183,14 @@ describe('market data feed status', () => {
     await waitFor(() => expect(screen.queryByText('Live market data is not running')).toBeNull())
     expect(feedProblem({ state: 'port_in_use', port: 8765, message: taken }, '8765')).toBe(true)
   })
+
+  it('shows the OpenAlgo server addresses read-only, set by the installer, with no LAN switch', async () => {
+    api.get.mockResolvedValue({ ...LOOPBACK, edition: 'server' })
+    render(<ServerSettings />)
+    const port = await screen.findByLabelText('App port')
+    expect(port).toHaveAttribute('readonly')
+    expect(screen.getByText('Set by the installer.')).toBeInTheDocument()
+    expect(screen.queryByLabelText('Allow access from other devices')).toBeNull()
+    expect(screen.queryByRole('button', { name: /save/i })).toBeNull()
+  })
 })

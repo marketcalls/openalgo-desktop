@@ -2,12 +2,14 @@ import { Check, Info, Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { ServerSetupNotice } from '@/components/desktop/ServerSetupNotice'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { useEdition } from '@/lib/edition'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -58,6 +60,8 @@ function RequirementItem({ met, children }: { met: boolean; children: React.Reac
 
 export default function Setup() {
   const navigate = useNavigate()
+  // Desktop: the OpenAlgo server creates the account on its command line (W6).
+  const edition = useEdition()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({
@@ -153,6 +157,8 @@ export default function Setup() {
       setIsLoading(false)
     }
   }
+
+  if (edition === 'server') return <ServerSetupNotice />
 
   return (
     <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">
