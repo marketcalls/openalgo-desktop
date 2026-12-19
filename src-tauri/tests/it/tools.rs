@@ -106,7 +106,6 @@ fn quote(symbol: &str, exchange: &str, ltp: f64, oi: i64) -> Quote {
 struct H {
     ctx: Arc<AppState>,
     mock: Arc<MockBroker>,
-    clock: Arc<ManualClock>,
     cookie: String,
     csrf: String,
     _dir: tempfile::TempDir,
@@ -114,15 +113,19 @@ struct H {
 
 impl H {
     fn new(broker: bool) -> Self {
+        Self::at(broker, ist(5, 10, 0))
+    }
+
+    /// The harness with the clock (and so both sessions) starting at `now`.
+    fn at(broker: bool, now: DateTime<Utc>) -> Self {
         let dir = tempfile::tempdir().unwrap();
         let symbols = SymbolResolver::new();
         let mock = Arc::new(MockBroker::with_symbols("zerodha", symbols.clone()));
-        let clock = ManualClock::new(ist(5, 10, 0));
         let ctx = AppState::open(
             dir.path(),
             OpenOptions {
                 keystore: Arc::new(MemoryKeyStore::new()),
-                clock: clock.clone(),
+                clock: ManualClock::new(now),
                 brokers: Arc::new(BrokerRegistry::with_symbols(
                     symbols,
                     vec![mock.clone() as Arc<dyn Broker>],
@@ -188,7 +191,6 @@ impl H {
         H {
             ctx,
             mock,
-            clock,
             cookie: format!("session={}", s.id),
             csrf: s.csrf_token,
             _dir: dir,
@@ -1185,7 +1187,7 @@ async fn iv_chart_prices_each_candle_off_its_own_pairs_forward() {
 /// (0 days).
 #[tokio::test]
 async fn straddle_simulation_counts_days_to_the_contract_s_own_cut_off() {
-    let h = H::new(true);
+    let h = H::at(true, ist(29, 13, 0));
     let mut rows = master();
     rows.push(sym(
         "USDINR30OCT26FUT",
@@ -1211,7 +1213,6 @@ async fn straddle_simulation_counts_days_to_the_contract_s_own_cut_off() {
     }
     h.ctx.load_symbol_cache(rows);
     h.mock.set_quote(quote("USDINR30OCT26FUT", "CDS", 83.2, 0));
-    h.clock.set(ist(29, 13, 0));
     for (body, days) in [
         (nifty(), 1),
         (
