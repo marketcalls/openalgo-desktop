@@ -4,9 +4,10 @@
 //! the case speaks Engine.IO to the relay (`0{..}` open, `40` connect) and
 //! reads the relay's `join` and `leave` events. A new subscription is
 //! seeded from the REST price snapshot, which the fake broker API serves.
-//! The options stream is a second socket the harness does not have; the
-//! option cases are unit and integration tests (`brokers::coindcx`,
-//! `tests/it/broker_coindcx.rs`).
+//! The options stream is a second socket the harness does not have: the
+//! relay opens it only for an options channel, which no case joins, so it
+//! points at a closed loopback port. The option cases are unit and
+//! integration tests (`brokers::coindcx`, `tests/it/broker_coindcx.rs`).
 
 use super::harness::{corpus_cases, Env, Feeds};
 use openalgo_desktop_lib::brokers::coindcx::client::Rest;
@@ -35,7 +36,7 @@ fn feeds(env: &Env) -> Feeds {
         env.symbols(),
         Endpoints {
             main: env.url("main"),
-            options: env.url("options"),
+            options: "ws://127.0.0.1:9/socket.io/?EIO=3&transport=websocket".into(),
             origin: "https://coindcx.com".into(),
         },
     ));
@@ -44,4 +45,12 @@ fn feeds(env: &Env) -> Feeds {
     Feeds::boxed(market).with_broker(broker, &auth)
 }
 
-corpus_cases!("coindcx", feeds, [futures_quote_ltp_depth, spot_ltp_quote]);
+corpus_cases!(
+    "coindcx",
+    feeds,
+    [
+        futures_quote_ltp_depth,
+        spot_ltp_quote,
+        depth_reconnect_book_clear
+    ]
+);

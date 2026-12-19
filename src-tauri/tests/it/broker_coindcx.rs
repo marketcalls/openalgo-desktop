@@ -45,7 +45,6 @@ fn clock() -> i64 {
 
 #[derive(Debug, Clone)]
 struct Seen {
-    method: String,
     path: String,
     query: String,
     headers: HashMap<String, String>,
@@ -107,7 +106,6 @@ async fn handle(
     body: Bytes,
 ) -> Response {
     m.seen.lock().push(Seen {
-        method: method.to_string(),
         path: uri.path().to_string(),
         query: uri.query().unwrap_or("").to_string(),
         headers: headers

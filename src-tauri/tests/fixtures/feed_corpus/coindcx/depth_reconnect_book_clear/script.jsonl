@@ -1,0 +1,19 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "BTCUSDFUT", "exchange": "CRYPTO"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "status": "success", "mode": "Depth", "depth": 5, "broker": "coindcx"}], "message": "Subscription processing complete", "broker": "coindcx"}}
+{"step": "push", "frame": {"text": "0{\"sid\":\"corpus\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":60000}"}}
+{"step": "push", "frame": {"text": "40"}}
+{"step": "upstream_receives", "frames": [{"text": "42[\"join\", {\"channelName\": \"currentPrices@futures@rt\"}]"}, {"text": "42[\"join\", {\"channelName\": \"B-BTC_USDT@orderbook@10-futures\"}]"}], "note": "Depth joins the price channel and the futures book."}
+{"step": "receive", "client": "a", "frame": "expected/seed.json", "note": "The REST snapshot reaches the Depth holder before any book, its frame without depth (web _publish_for_ids publishes to every subscription)."}
+{"step": "push", "frame": {"text": "42[\"depth-snapshot\",{\"data\":\"{\\\"s\\\":\\\"BTCUSDT\\\",\\\"pr\\\":\\\"futures\\\",\\\"bids\\\":{\\\"94.5\\\":\\\"2\\\"},\\\"asks\\\":{\\\"95.5\\\":\\\"3\\\"}}\"}]"}}
+{"step": "receive", "client": "a", "frame": "expected/book.json"}
+{"step": "push", "frame": {"text": "42[\"depth-update\",{\"data\":\"{\\\"s\\\":\\\"BTCUSDT\\\",\\\"pr\\\":\\\"futures\\\",\\\"bids\\\":{\\\"94.5\\\":\\\"0\\\"},\\\"asks\\\":{\\\"95.5\\\":\\\"0\\\"}}\"}]"}, "note": "Every level goes: the book is empty."}
+{"step": "receive", "client": "a", "frame": "expected/book_cleared.json"}
+{"step": "drop_upstream"}
+{"step": "upstream_connected", "connection": 2}
+{"step": "push", "frame": {"text": "0{\"sid\":\"corpus\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":60000}"}, "connection": 2}
+{"step": "push", "frame": {"text": "40"}, "connection": 2}
+{"step": "upstream_receives", "frames": [{"text": "42[\"join\", {\"channelName\": \"currentPrices@futures@rt\"}]"}, {"text": "42[\"join\", {\"channelName\": \"B-BTC_USDT@orderbook@10-futures\"}]"}], "connection": 2, "note": "The main stream ended the session: the manager connects again and subscribes again."}
+{"step": "receive", "client": "a", "frame": "expected/seed_after_reconnect.json", "note": "The new session starts afresh and is seeded again from REST."}
+{"step": "push", "frame": {"text": "42[\"currentPrices@futures#update\",{\"data\":\"{\\\"vs\\\":4,\\\"ts\\\":4,\\\"prices\\\":{\\\"B-BTC_USDT\\\":{\\\"ls\\\":101.0}}}\"}]"}, "connection": 2}
+{"step": "receive", "client": "a", "frame": "expected/price_after_reconnect.json"}
+{"step": "send", "client": "a", "message": {"action": "unsubscribe", "symbols": [{"symbol": "BTCUSDFUT", "exchange": "CRYPTO"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "mode": "Depth", "status": "success", "broker": "coindcx"}], "failed": [], "broker": "coindcx"}}
+{"step": "upstream_receives", "frames": [{"text": "42[\"leave\", {\"channelName\": \"currentPrices@futures@rt\"}]"}, {"text": "42[\"leave\", {\"channelName\": \"B-BTC_USDT@orderbook@10-futures\"}]"}], "any_order": true, "connection": 2}

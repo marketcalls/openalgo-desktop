@@ -31,7 +31,8 @@
       "broker/coindcx/streaming/coindcx_mapping.py::CoinDCXChannelMapper"
     ],
     "notes": [
-      "Worked by hand from the web adapter at 0535289d2 (the corpus pin predates CoinDCX)."
+      "Worked by hand from the web adapter at 0535289d2 (the corpus pin predates CoinDCX).",
+      "The web seeds each new subscription from REST (_seed per corr_id), so client b's Quote would first get the snapshot; the desktop seeds an instrument once, when it is first held, and b hears its first frame with the next price (recorded for the maintainer in the lane report)."
     ]
   },
   "deviations": []

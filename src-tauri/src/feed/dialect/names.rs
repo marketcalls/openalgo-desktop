@@ -418,6 +418,8 @@ const DELTA: &[WebName] = &[
 /// (coindcx_adapter.py `_publish_for_ids`).
 const COINDCX: &[WebName] = &[
     n("close", S::Close, L),
+    n("change", S::Change, L),
+    n("change_percent", S::ChangePercent, L),
     n("high", S::High, L),
     n("low", S::Low, L),
     n("oi", S::Oi, L),

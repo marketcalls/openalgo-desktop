@@ -414,10 +414,17 @@ impl CoinDcxFeed {
 
     fn tick(&self, sub: &Sub, m: &Merged, book: Option<&Book>, now: i64) -> NormalizedTick {
         let f = m.f;
+        // A Depth holder hears every price, its frame without `depth` until
+        // the first book (web `_publish_for_ids` publishes to every
+        // subscription); with a book, the book's own event carries it.
+        let mode = match (sub.mode, book) {
+            (FeedMode::Depth, None) => FeedMode::Depth,
+            _ => FeedMode::Quote,
+        };
         let mut t = NormalizedTick {
             symbol: sub.symbol.clone(),
             exchange: sub.exchange.clone(),
-            mode: FeedMode::Quote.code(),
+            mode: mode.code(),
             ltp: f.ltp.unwrap_or(0.0),
             high: f.high.unwrap_or(0.0),
             low: f.low.unwrap_or(0.0),
@@ -647,20 +654,31 @@ impl CoinDcxFeed {
         // The best bid and ask join the instrument's values, and the book
         // goes to its Depth holders only (web `_on_depth` publishes to the
         // depth subscriptions); a Quote holder sees the new bid and ask
-        // with the next price.
+        // with the next price. The tick in front is marked as carrying no
+        // price, so the bridge publishes nothing for it and only takes its
+        // bid, ask and totals into the snapshot the book's frame is built
+        // from.
         let m = {
             let m = self.cache.entry(price_key).or_default();
             m.merge(fields, false);
             *m
         };
         let now = now_ms();
-        holders
-            .iter()
-            .filter_map(|sub| {
-                let b = self.books.get(&sub.depth_key())?;
-                Some(FeedEvent::Depth(Self::depth(sub, Some(&m), b, now)))
+        let mut out: Vec<FeedEvent> = self
+            .books
+            .get(&first.depth_key())
+            .map(|b| {
+                let mut t = self.tick(first, &m, Some(b), now);
+                t.mark_absent(QuoteField::Ltp);
+                FeedEvent::Tick(t)
             })
-            .collect()
+            .into_iter()
+            .collect();
+        out.extend(holders.iter().filter_map(|sub| {
+            let b = self.books.get(&sub.depth_key())?;
+            Some(FeedEvent::Depth(Self::depth(sub, Some(&m), b, now)))
+        }));
+        out
     }
 
     fn on_seed(&mut self, v: &Value) -> Vec<FeedEvent> {
@@ -740,11 +758,14 @@ impl BrokerFeed for CoinDcxFeed {
 
     /// A new connection starts afresh: the manager sends every
     /// subscription again, and the relay's new session joins nothing yet.
+    /// A new session starts afresh: the manager subscribes again, and each
+    /// instrument is seeded again from REST, so its first frames are whole.
     fn on_connected(&mut self) -> Vec<Message> {
         self.subs.clear();
         self.channel_users.clear();
         self.cache.clear();
         self.books.clear();
+        self.seeded.clear();
         Vec::new()
     }
 
