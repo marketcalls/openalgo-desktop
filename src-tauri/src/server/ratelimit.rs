@@ -3,7 +3,7 @@
 //! | Bucket       | Limit           | Applies to                                        |
 //! |--------------|-----------------|---------------------------------------------------|
 //! | Api          | per endpoint    | each `/api/v1` route in its own window, at the web's limit on it ([`api_limits`]) |
-//! | LoginMinute  | 5 per minute    | `/auth/login`, `/auth/login/totp`, broker logins  |
+//! | LoginMinute  | 5 per minute    | `/auth/login`, `/auth/login/totp` (and `-setup`), broker logins |
 //! | LoginHour    | 25 per hour     | same                                              |
 //! | ApiKeyFail   | 10 per minute   | failed API-key checks; over it the key is not even tried |
 //! | StrategyWebhook | 100 per minute | `/strategy/webhook/<token>` per caller address |

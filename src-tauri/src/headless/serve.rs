@@ -93,6 +93,9 @@ async fn open_and_serve(
         }
     };
     ctx.pin_listeners(Some(&args.bind.to_string()), args.http_port, args.ws_port);
+    // Before any listener starts: the account only from the command line,
+    // and two-factor sign-in required (W6).
+    ctx.account_rules.use_server_rules();
     let started = startup::start_services(&ctx).await;
     let code = match listener_problem(&ctx, &started) {
         Some(problem) => {

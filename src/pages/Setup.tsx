@@ -8,6 +8,7 @@ import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
+import { useAccountOnCommandLine } from '@/hooks/useAccountOnCommandLine'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -56,8 +57,36 @@ function RequirementItem({ met, children }: { met: boolean; children: React.Reac
   )
 }
 
+/**
+ * Server: the account is created on the server's command line, never in a
+ * browser, so a fresh server cannot be claimed by its first visitor (W6).
+ */
+function CommandLineSetup() {
+  return (
+    <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">
+      <Card className="w-full max-w-lg">
+        <CardContent className="p-6 space-y-4">
+          <h1 className="text-2xl font-bold">Create your account on the server</h1>
+          <p className="text-muted-foreground">
+            On the OpenAlgo server the account is created on the server's command line, not in a
+            browser. Connect to the server (for example over SSH) and run:
+          </p>
+          <pre className="rounded bg-muted p-3 font-mono text-sm overflow-x-auto">
+            openalgo-server setup --data &lt;your data folder&gt;
+          </pre>
+          <p className="text-muted-foreground">
+            It asks for your user name, email and password. Then sign in here: the first sign-in
+            sets up two-factor sign-in with an authenticator app.
+          </p>
+        </CardContent>
+      </Card>
+    </div>
+  )
+}
+
 export default function Setup() {
   const navigate = useNavigate()
+  const onCommandLine = useAccountOnCommandLine()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({
@@ -94,6 +123,8 @@ export default function Setup() {
   }
 
   const strengthInfo = getStrengthLabel()
+
+  if (onCommandLine) return <CommandLineSetup />
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target

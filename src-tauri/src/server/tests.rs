@@ -237,6 +237,9 @@ mod sign_in_failure;
 mod credentials_lifecycle;
 // KEY-01: no OS keychain; the keys locked with the password in openalgo.db.
 mod key_vault;
+// W3, W6: the server's rules: no keychain, the account from the command
+// line only, two-factor sign-in required and enrolled first.
+mod server_rules;
 // NEW-SEC-01: browser origins compared whole, apart from Host names.
 mod origin;
 // docs-35: Server Status shows the desktop's parts with their real state.
@@ -876,6 +879,8 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /auth/login",
             "POST /auth/login",
             "POST /auth/login/totp",
+            "GET /auth/login/totp-setup",
+            "POST /auth/login/totp-setup",
             "GET /auth/logout",
             "POST /auth/logout",
             // Secret-verified webhook (the URL token is the credential).

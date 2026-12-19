@@ -40,7 +40,13 @@ pub fn validate_password_strength(password: &str) -> std::result::Result<(), &'s
     Ok(())
 }
 
-fn valid_email(email: &str) -> bool {
+/// The user name rule of account setup.
+pub(crate) fn valid_username(username: &str) -> bool {
+    let username = username.trim();
+    !username.is_empty() && username.len() <= 80
+}
+
+pub(crate) fn valid_email(email: &str) -> bool {
     let mut parts = email.split('@');
     match (parts.next(), parts.next(), parts.next()) {
         (Some(local), Some(domain), None) => {
@@ -58,13 +64,17 @@ fn valid_email(email: &str) -> bool {
 /// (`SecurityManager::install`, inside `issue_if_current`), so a sign-in
 /// still waiting for its authenticator code unlocks nothing (KEY-01).
 ///
-/// Only `Success` and `TotpRequired` prove the password. The route answers
-/// every other outcome with "Invalid credentials" to anyone but the app
-/// window (KEY-01 security review); see `Opened` for what each means.
+/// Only `Success`, `TotpRequired` and `EnrollTotp` prove the password. The
+/// route answers every other outcome with "Invalid credentials" to anyone
+/// but the app window (KEY-01 security review); see `Opened` for what each
+/// means.
 #[derive(Debug)]
 pub enum LoginOutcome {
     Success(String, Unlocked),
     TotpRequired(String, Unlocked),
+    /// Two-factor sign-in is required (the server's rules) and the account
+    /// has no authenticator yet: it enrolls one before any session.
+    EnrollTotp(String, Unlocked),
     Invalid,
     /// An earlier build's keys still have to move: only a sign-in in the
     /// app window moves them. The same for every name and password.
@@ -80,9 +90,22 @@ impl LoginOutcome {
     pub fn signed_in(&self) -> bool {
         matches!(
             self,
-            LoginOutcome::Success(..) | LoginOutcome::TotpRequired(..)
+            LoginOutcome::Success(..)
+                | LoginOutcome::TotpRequired(..)
+                | LoginOutcome::EnrollTotp(..)
         )
     }
+    /// The sign-in a right password leaves pending for its second step:
+    /// the account, the keys it opened, and whether it enrolls an
+    /// authenticator first. `None` for every other outcome.
+    pub fn into_pending(self) -> Option<(String, Unlocked, bool)> {
+        match self {
+            LoginOutcome::TotpRequired(u, k) => Some((u, k, false)),
+            LoginOutcome::EnrollTotp(u, k) => Some((u, k, true)),
+            _ => None,
+        }
+    }
+
     /// What the caller of a sign-in that issued no session is told
     /// (KEY-01 security review): the app window hears why the keys could
     /// not be opened, with the ways out; anyone else the answer to a wrong
@@ -96,6 +119,38 @@ impl LoginOutcome {
                 Refusal::Explain(e)
             }
             _ => Refusal::InvalidCredentials,
+        }
+    }
+}
+
+/// What a sign-in asks for after its password.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecondStep {
+    /// Nothing: the session is issued.
+    None,
+    /// The authenticator code.
+    Code,
+    /// Enrolling an authenticator, then its code (two-factor sign-in
+    /// required and none set up yet).
+    Enroll,
+}
+
+impl SecondStep {
+    /// What `row` asks for under the app's account rules: with two-factor
+    /// sign-in required, an account with an authenticator always gives
+    /// its code and one without enrolls first; otherwise the account's own
+    /// choice.
+    fn of(state: &AppState, row: &user::UserRow) -> Self {
+        if state.account_rules.two_factor_required() {
+            if row.totp_enabled {
+                SecondStep::Code
+            } else {
+                SecondStep::Enroll
+            }
+        } else if row.is_totp_required_for("login") {
+            SecondStep::Code
+        } else {
+            SecondStep::None
         }
     }
 }
@@ -142,7 +197,7 @@ impl AuthService {
             ));
         }
         let username = username.trim();
-        if username.is_empty() || username.len() > 80 {
+        if !valid_username(username) {
             return Err(AppError::Validation("Enter a username.".into()));
         }
         if !valid_email(email.trim()) {
@@ -165,6 +220,12 @@ impl AuthService {
         state.api_keys.clear();
         tracing::info!("Account created");
         Ok(())
+    }
+
+    /// The name of the one account, if there is one.
+    pub fn account_name(state: &AppState) -> Result<Option<String>> {
+        let conn = state.sqlite.conn()?;
+        Ok(user::find_first(&conn)?.map(|r| r.username))
     }
 
     /// Check a username and password. Does not create a web session and
@@ -199,8 +260,9 @@ impl AuthService {
             Opened::FailedAfterProof(e) => return LoginOutcome::FailedAfterProof(e),
         };
         match Self::after_proof(state, username, &keys) {
-            Ok((name, true)) => LoginOutcome::TotpRequired(name, keys),
-            Ok((name, false)) => LoginOutcome::Success(name, keys),
+            Ok((name, SecondStep::Code)) => LoginOutcome::TotpRequired(name, keys),
+            Ok((name, SecondStep::Enroll)) => LoginOutcome::EnrollTotp(name, keys),
+            Ok((name, SecondStep::None)) => LoginOutcome::Success(name, keys),
             Err(e) => {
                 tracing::error!("Sign-in failed after the password was checked: {}", e);
                 LoginOutcome::FailedAfterProof(e)
@@ -211,9 +273,13 @@ impl AuthService {
     /// The steps of a sign-in once the password is proven: rows an early
     /// build stored without associated data are re-encrypted (a no-op once
     /// done), `secrets.dat` goes, and an account from an earlier desktop
-    /// build gets its TOTP secret. Returns the account's name and whether
-    /// it needs the authenticator code.
-    fn after_proof(state: &AppState, username: &str, keys: &Unlocked) -> Result<(String, bool)> {
+    /// build gets its TOTP secret. Returns the account's name and what it
+    /// asks for next.
+    fn after_proof(
+        state: &AppState,
+        username: &str,
+        keys: &Unlocked,
+    ) -> Result<(String, SecondStep)> {
         let row = {
             let conn = state.sqlite.conn()?;
             user::find_by_username(&conn, username)?
@@ -223,8 +289,8 @@ impl AuthService {
         crate::db::sqlite::data_migrations::run(&state.sqlite, &with)?;
         state.security.finish_legacy_migration(&state.sqlite)?;
         Self::ensure_totp_secret(state, &with, &row)?;
-        let totp = row.is_totp_required_for("login");
-        Ok((row.username, totp))
+        let step = SecondStep::of(state, &row);
+        Ok((row.username, step))
     }
 
     /// Accounts created by earlier desktop builds have no TOTP secret.
@@ -271,6 +337,60 @@ impl AuthService {
         };
         let now = state.now().timestamp().max(0) as u64;
         Ok(totp::verify(secret.expose(), code, now))
+    }
+
+    /// The authenticator a sign-in waiting to enroll one (`EnrollTotp`)
+    /// set up, proven by its first code: checked with the keys its
+    /// password opened, then switched on for every sign-in. The account's
+    /// other two-factor choices stay as they were. False when the code is
+    /// wrong (nothing changes).
+    pub fn enroll_totp_with(
+        state: &AppState,
+        username: &str,
+        code: &str,
+        keys: &Unlocked,
+    ) -> Result<bool> {
+        if !Self::verify_totp_with(state, username, code, keys)? {
+            return Ok(false);
+        }
+        let conn = state.sqlite.conn()?;
+        let row = user::find_by_username(&conn, username)?
+            .ok_or_else(|| AppError::Internal("the account went away during its sign-in".into()))?;
+        user::set_two_factor(
+            &conn,
+            row.id,
+            user::TwoFactorFlags {
+                enabled: true,
+                login: true,
+                password_reset: row.totp_required_for_password_reset,
+                mcp: row.totp_required_for_mcp,
+            },
+        )?;
+        tracing::info!("Two-factor sign-in set up");
+        Ok(true)
+    }
+
+    /// The TOTP enrollment seed of a sign-in waiting to enroll one, read
+    /// with the keys its password opened (not installed yet).
+    pub fn enrollment_seed(
+        state: &AppState,
+        username: &str,
+        keys: &Unlocked,
+    ) -> Result<Option<(String, Secret)>> {
+        let row = {
+            let conn = state.sqlite.conn()?;
+            user::find_by_username(&conn, username)?
+        };
+        let Some(row) = row else { return Ok(None) };
+        let account = row.email.clone().unwrap_or_else(|| row.username.clone());
+        Ok(row.totp_secret(&keys.manager())?.map(|s| (account, s)))
+    }
+
+    /// Whether the two-factor choices `f` may be saved: where two-factor
+    /// sign-in is required, it can be neither switched off nor taken off
+    /// the sign-in.
+    pub fn two_factor_choice_allowed(state: &AppState, f: user::TwoFactorFlags) -> bool {
+        !state.account_rules.two_factor_required() || (f.enabled && f.login)
     }
 
     pub fn change_password(

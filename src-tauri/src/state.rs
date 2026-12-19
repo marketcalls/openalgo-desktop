@@ -184,6 +184,10 @@ pub struct AppState {
     /// Device sign-in: its caches, its signing key while unlocked, the
     /// approval lock and the change notifier (`device_auth`).
     pub device_auth: crate::device_auth::DeviceAuth,
+    /// Where the account is created and whether two-factor sign-in is
+    /// required: the desktop's rules unless the server switched on its own
+    /// (`security::account_rules`, docs/server-build.md W6).
+    pub account_rules: crate::security::account_rules::AccountRules,
 }
 
 /// Health alert type raised when Historify had to drop an unreplayable WAL.
@@ -515,6 +519,7 @@ impl AppState {
             agent: crate::agent::AgentModule::configured(),
             flow: crate::flow::FlowModule::new(),
             device_auth: Default::default(),
+            account_rules: Default::default(),
         }
     }
 

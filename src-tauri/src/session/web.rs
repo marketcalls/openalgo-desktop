@@ -41,6 +41,9 @@ pub struct WebSession {
     /// the signed-in session, dropped (and zeroed) when this session ends
     /// (KEY-01).
     pub pending_keys: Option<crate::security::Unlocked>,
+    /// The pending sign-in enrolls an authenticator before its code is
+    /// taken (two-factor sign-in required; `LoginOutcome::EnrollTotp`).
+    pub pending_enrollment: bool,
 }
 
 impl std::fmt::Debug for WebSession {
@@ -68,6 +71,7 @@ impl WebSession {
         self.pending_totp_started = None;
         self.pending_epoch = None;
         self.pending_keys = None;
+        self.pending_enrollment = false;
     }
 }
 
