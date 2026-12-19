@@ -367,6 +367,29 @@ async fn place_refusal_over_http_200_is_an_error() {
     );
 }
 
+/// An answer that says neither yes nor no may be a placed order: a 2xx
+/// without an id is uncertain, and a server error stays an unmarked error,
+/// which a placement treats as uncertain; neither is a refusal (CLAUDE.md,
+/// three outcomes).
+#[tokio::test]
+async fn place_without_an_id_or_a_failure_is_never_a_refusal() {
+    for (status, reply) in [(201, json!({})), (200, json!([])), (503, json!({}))] {
+        let m = Mock::default();
+        m.json("POST", "/exchange/v1/orders/create", status, reply.clone());
+        let s = serve(&m).await;
+        let e = broker(&s)
+            .place_order_exact(&auth(), &order("BTCINR", "LIMIT", 1.0), &qty("1"))
+            .await
+            .unwrap_err();
+        let unknown = if status >= 500 {
+            matches!(e, AppError::Broker(_))
+        } else {
+            matches!(e, AppError::Uncertain(_))
+        };
+        assert!(unknown, "{status} {reply}: {e:?}");
+    }
+}
+
 #[tokio::test]
 async fn futures_order_is_wrapped_and_carries_the_leverage_set_before() {
     let m = Mock::default();

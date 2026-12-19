@@ -181,16 +181,15 @@ pub fn created_id(r: &Reply) -> Option<String> {
 }
 
 /// A placement answer without an order id: a refusal on a 4xx or on a
-/// 200 that carries CoinDCX's own failure (the web's refusal over 200),
-/// unknown on a server error or a 200 that says nothing.
+/// 2xx that carries CoinDCX's own failure (the web's refusal over 200),
+/// unknown on a server error or a 2xx that says nothing.
 fn not_placed(r: &Reply) -> AppError {
-    let failed = r.status != 200
-        || r.data.as_ref().is_some_and(|d| {
-            let status = d.get("status").and_then(Value::as_str).unwrap_or("");
-            matches!(status, "error" | "failed" | "failure")
-                || d.get("message").is_some()
-                || d.get("error").is_some()
-        });
+    let failed = r.data.as_ref().is_some_and(|d| {
+        let status = d.get("status").and_then(Value::as_str).unwrap_or("");
+        matches!(status, "error" | "failed" | "failure")
+            || d.get("message").is_some()
+            || d.get("error").is_some()
+    });
     outcome::not_accepted(r.status, failed, r.message())
 }
 
