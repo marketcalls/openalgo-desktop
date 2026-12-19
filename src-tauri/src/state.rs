@@ -76,7 +76,7 @@ struct ListenerPin {
     /// `None` keeps the stored bind address (the tests' pin).
     bind_host: Option<String>,
     /// The reverse proxy trusted to name visitors (`--trusted-proxy`).
-    trusted_proxy: Option<std::net::IpAddr>,
+    trusted_proxy: Option<crate::server::source::TrustedProxy>,
 }
 
 impl ListenerPin {
@@ -740,7 +740,7 @@ impl AppState {
         bind_host: Option<&str>,
         http_port: u16,
         ws_port: u16,
-        trusted_proxy: Option<std::net::IpAddr>,
+        trusted_proxy: Option<crate::server::source::TrustedProxy>,
     ) {
         let pin = ListenerPin {
             http_port,

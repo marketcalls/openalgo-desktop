@@ -47,7 +47,8 @@ pub struct ServerConfig {
     /// never stored, pinned from the command line for the process
     /// (`AppState::pin_listeners`). `None` in the desktop app, where no
     /// forwarding header is ever read as an address.
-    pub trusted_proxy: Option<std::net::IpAddr>,
+    #[serde(skip)]
+    pub trusted_proxy: Option<crate::server::source::TrustedProxy>,
 }
 
 impl Default for ServerConfig {

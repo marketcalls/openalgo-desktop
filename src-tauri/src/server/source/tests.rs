@@ -26,9 +26,32 @@ fn classify_behind(trusted: Option<&str>, peer: &str, pairs: &[(&str, &str)]) ->
     let own = |p: Option<u16>| p == Some(APP_PORT);
     let listener = Listener {
         own_port: &own,
-        trusted_proxy: trusted.map(ip),
+        trusted_proxy: trusted.map(|t| TrustedProxy {
+            address: ip(t),
+            header: ClientIpHeader::RealIp,
+        }),
     };
     classify(Some(ip(peer)), &headers(pairs), None, &listener)
+}
+
+/// [`classify_behind`] with the visitor read from `header`.
+fn classify_reading(header: ClientIpHeader, peer: &str, pairs: &[(&str, &str)]) -> Source {
+    let own = |p: Option<u16>| p == Some(APP_PORT);
+    let listener = Listener {
+        own_port: &own,
+        trusted_proxy: Some(TrustedProxy {
+            address: ip("127.0.0.1"),
+            header,
+        }),
+    };
+    classify(Some(ip(peer)), &headers(pairs), None, &listener)
+}
+
+fn real_ip_proxy() -> Option<TrustedProxy> {
+    Some(TrustedProxy {
+        address: ip("127.0.0.1"),
+        header: ClientIpHeader::RealIp,
+    })
 }
 
 const NGINX: &[(&str, &str)] = &[
@@ -102,27 +125,76 @@ fn the_trusted_proxy_without_a_visitor_it_can_be_held_to_is_the_tunnel_identity(
     }
 }
 
+/// The default header, X-Real-IP (the installed nginx site overwrites
+/// it): an X-Forwarded-For the client wrote, which a proxy may pass
+/// through, names nobody.
 #[test]
-fn x_forwarded_for_counts_only_the_entry_the_proxy_appended() {
-    let pairs = [
+fn by_default_only_x_real_ip_names_the_visitor() {
+    let spoofed_xff = [
+        ("host", "algo.example.com"),
+        ("x-forwarded-for", "198.51.100.23"),
+    ];
+    assert_eq!(
+        classify_reading(ClientIpHeader::RealIp, "127.0.0.1", &spoofed_xff),
+        Source::Tunnel
+    );
+    let both = [
+        ("host", "algo.example.com"),
+        ("x-forwarded-for", "10.0.0.1, 198.51.100.99"),
+        ("x-real-ip", "198.51.100.23"),
+    ];
+    assert_eq!(
+        classify_reading(ClientIpHeader::RealIp, "127.0.0.1", &both),
+        Source::Proxied(ip("198.51.100.23"))
+    );
+}
+
+/// `--client-ip-header x-forwarded-for`: only the entry the proxy
+/// appended counts, and an X-Real-IP the client wrote names nobody.
+#[test]
+fn with_x_forwarded_for_chosen_only_its_last_entry_counts() {
+    let appended = [
         ("host", "algo.example.com"),
         ("x-forwarded-for", "10.0.0.1, 192.0.2.44"),
         ("x-forwarded-for", "198.51.100.23"),
     ];
     assert_eq!(
-        classify_behind(Some("127.0.0.1"), "127.0.0.1", &pairs),
+        classify_reading(ClientIpHeader::ForwardedFor, "127.0.0.1", &appended),
         Source::Proxied(ip("198.51.100.23"))
     );
-    // X-Real-IP, set by the proxy, wins over what a client may have sent.
-    let pairs = [
+    let spoofed_real_ip = [
         ("host", "algo.example.com"),
-        ("x-forwarded-for", "10.0.0.1"),
-        ("x-real-ip", "198.51.100.23"),
+        ("x-real-ip", "10.9.9.9"),
+        ("x-forwarded-for", "10.0.0.1, 198.51.100.23"),
     ];
     assert_eq!(
-        classify_behind(Some("127.0.0.1"), "127.0.0.1", &pairs),
+        classify_reading(ClientIpHeader::ForwardedFor, "127.0.0.1", &spoofed_real_ip),
         Source::Proxied(ip("198.51.100.23"))
     );
+    let real_ip_only = [("host", "algo.example.com"), ("x-real-ip", "10.9.9.9")];
+    assert_eq!(
+        classify_reading(ClientIpHeader::ForwardedFor, "127.0.0.1", &real_ip_only),
+        Source::Tunnel
+    );
+}
+
+/// Whichever header is chosen, a peer that is not the trusted proxy is
+/// never classified from headers.
+#[test]
+fn no_header_choice_lets_another_peer_name_itself() {
+    let forged = [
+        ("host", "127.0.0.1:5000"),
+        ("x-real-ip", "203.0.113.7"),
+        ("x-forwarded-for", "203.0.113.7"),
+    ];
+    for header in [ClientIpHeader::RealIp, ClientIpHeader::ForwardedFor] {
+        assert_eq!(
+            classify_reading(header, "192.168.1.50", &forged),
+            Source::Lan(ip("192.168.1.50")),
+            "{:?}",
+            header
+        );
+    }
 }
 
 #[test]
@@ -176,7 +248,7 @@ fn a_program_on_the_server_reaching_the_app_directly_stays_this_computer() {
 #[test]
 fn only_the_trusted_proxy_says_the_browser_used_https() {
     let h = headers(&[("x-real-ip", "203.0.113.7"), ("x-forwarded-proto", "https")]);
-    let proxy = Some(ip("127.0.0.1"));
+    let proxy = real_ip_proxy();
     assert!(proxied_https(Some(ip("127.0.0.1")), proxy, &h));
     // A program on the proxy's own address that names no visitor.
     let direct = headers(&[("x-forwarded-proto", "https")]);

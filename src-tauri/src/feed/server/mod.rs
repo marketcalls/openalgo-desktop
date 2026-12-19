@@ -86,7 +86,7 @@ pub struct FeedConfig {
     /// The reverse proxy whose forwarding headers name the visitor (the
     /// server build's `--trusted-proxy`, docs/server-build.md W5); `None`
     /// in the desktop app.
-    pub trusted_proxy: Option<std::net::IpAddr>,
+    pub trusted_proxy: Option<crate::server::source::TrustedProxy>,
 }
 
 /// Who may open the feed (security review S-10), worked out from the live
@@ -184,7 +184,7 @@ pub fn handshake_source(
     peer: std::net::IpAddr,
     headers: &axum::http::HeaderMap,
     ws_port: u16,
-    trusted_proxy: Option<std::net::IpAddr>,
+    trusted_proxy: Option<crate::server::source::TrustedProxy>,
 ) -> crate::server::source::Source {
     let own_port = |p: Option<u16>| p.unwrap_or(80) == ws_port;
     let listener = crate::server::source::Listener {
@@ -530,7 +530,7 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, token: Cancella
                 // by the handshake: pending until then, with no per-address
                 // count or ban for the peer itself (`conn::admit_visitor`
                 // counts a proxied visitor by its own address).
-                let via_proxy = shared.cfg.trusted_proxy == Some(canonical);
+                let via_proxy = shared.cfg.trusted_proxy.is_some_and(|p| p.is(canonical));
                 let loopback = canonical.is_loopback() || via_proxy;
                 let full = if loopback {
                     shared.pending_loopback.load(Ordering::Relaxed)

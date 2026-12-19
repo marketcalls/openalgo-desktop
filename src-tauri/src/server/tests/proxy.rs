@@ -30,7 +30,15 @@ fn behind_proxy(h: &H) {
         .unwrap()
         .execute("UPDATE settings SET host_server = ?1 WHERE id = 1", [SITE])
         .unwrap();
-    h.ctx().pin_listeners(None, app_port(), 0, Some(ip(PROXY)));
+    h.ctx().pin_listeners(
+        None,
+        app_port(),
+        0,
+        Some(crate::server::source::TrustedProxy {
+            address: ip(PROXY),
+            header: crate::server::source::ClientIpHeader::RealIp,
+        }),
+    );
     h.ctx().reload_config().unwrap();
 }
 

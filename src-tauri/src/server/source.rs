@@ -133,28 +133,74 @@ fn visitor_address(ip: IpAddr) -> Option<IpAddr> {
     (!ip.is_loopback() && !ip.is_unspecified()).then_some(ip)
 }
 
-/// The visitor the trusted proxy names: `X-Real-IP`, which nginx sets to
-/// `$remote_addr`, sent exactly once; without it the last entry of
-/// `X-Forwarded-For`, the one the proxy appended (with nginx's
-/// `$proxy_add_x_forwarded_for`; the plan's site writes `$remote_addr`
-/// alone). `None` when neither names one address: such a caller is a
-/// tunnel caller, never an address picked from what the client wrote.
-fn proxied_visitor(headers: &HeaderMap) -> Option<IpAddr> {
-    let mut real = headers.get_all("x-real-ip").iter();
-    match (real.next(), real.next()) {
-        (Some(v), None) => return v.to_str().ok().and_then(crate::server::addr::parse),
-        (Some(_), Some(_)) => return None,
-        (None, _) => {}
+/// The one header the trusted proxy names the visitor in
+/// (`openalgo-server serve --client-ip-header`). The other is never read:
+/// a proxy that overwrites one header and passes the other through as the
+/// client wrote it would otherwise let a visitor pick its own identity,
+/// and with it a fresh rate limit and sign-in budget.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClientIpHeader {
+    /// `X-Real-IP`, sent exactly once. The installed nginx site sets it to
+    /// `$remote_addr`, overwriting what the client sent.
+    #[default]
+    RealIp,
+    /// The last entry of `X-Forwarded-For`: the one the trusted proxy
+    /// appended (nginx's `$proxy_add_x_forwarded_for`, or a proxy that
+    /// overwrites the header). Earlier entries are the client's words.
+    ForwardedFor,
+}
+
+impl ClientIpHeader {
+    /// The option's value, as the header is named.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value.trim().to_ascii_lowercase().as_str() {
+            "x-real-ip" => Some(Self::RealIp),
+            "x-forwarded-for" => Some(Self::ForwardedFor),
+            _ => None,
+        }
     }
-    let last = headers
-        .get_all("x-forwarded-for")
-        .iter()
-        .next_back()?
-        .to_str()
-        .ok()?
-        .rsplit(',')
-        .next()?;
-    crate::server::addr::parse(last)
+
+    /// The visitor this header names, or `None` when it names no one
+    /// address (missing, sent twice, unreadable): such a caller is a
+    /// tunnel caller, never an address picked from what the client wrote.
+    fn visitor(self, headers: &HeaderMap) -> Option<IpAddr> {
+        match self {
+            Self::RealIp => {
+                let mut real = headers.get_all("x-real-ip").iter();
+                match (real.next(), real.next()) {
+                    (Some(v), None) => v.to_str().ok().and_then(crate::server::addr::parse),
+                    _ => None,
+                }
+            }
+            Self::ForwardedFor => {
+                let last = headers
+                    .get_all("x-forwarded-for")
+                    .iter()
+                    .next_back()?
+                    .to_str()
+                    .ok()?
+                    .rsplit(',')
+                    .next()?;
+                crate::server::addr::parse(last)
+            }
+        }
+    }
+}
+
+/// The reverse proxy trusted to name visitors (the server build's
+/// `--trusted-proxy` and `--client-ip-header`; never in the desktop app).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TrustedProxy {
+    /// The one address it connects from, canonical.
+    pub address: IpAddr,
+    pub header: ClientIpHeader,
+}
+
+impl TrustedProxy {
+    /// Whether the socket peer is this proxy.
+    pub fn is(&self, peer: IpAddr) -> bool {
+        crate::server::addr::canonical(peer) == self.address
+    }
 }
 
 /// Whether the browser reached the trusted proxy over https: the peer is
@@ -164,15 +210,14 @@ fn proxied_visitor(headers: &HeaderMap) -> Option<IpAddr> {
 /// address, says about its scheme is ignored.
 pub fn proxied_https(
     peer: Option<IpAddr>,
-    trusted_proxy: Option<IpAddr>,
+    trusted_proxy: Option<TrustedProxy>,
     headers: &HeaderMap,
 ) -> bool {
-    let from_proxy = peer
-        .map(crate::server::addr::canonical)
-        .is_some_and(|p| trusted_proxy == Some(p));
+    let Some(proxy) = trusted_proxy.filter(|p| peer.is_some_and(|peer| p.is(peer))) else {
+        return false;
+    };
     let mut proto = headers.get_all("x-forwarded-proto").iter();
-    from_proxy
-        && proxied_visitor(headers).is_some()
+    proxy.header.visitor(headers).is_some()
         && match (proto.next(), proto.next()) {
             (Some(v), None) => v
                 .to_str()
@@ -218,7 +263,7 @@ pub struct Listener<'a> {
     /// Whether a port (or none) is the listener's own: the app's pages for
     /// HTTP, the feed's port for the feed.
     pub own_port: &'a dyn Fn(Option<u16>) -> bool,
-    pub trusted_proxy: Option<IpAddr>,
+    pub trusted_proxy: Option<TrustedProxy>,
 }
 
 /// Who is calling. `peer` is the connection's socket peer (`None` for an
@@ -227,7 +272,8 @@ pub struct Listener<'a> {
 /// HTTP/1.1 target).
 ///
 /// * The trusted proxy sending a forwarding-type header is
-///   [`Source::Proxied`] with the visitor it names, or [`Source::Tunnel`]
+///   [`Source::Proxied`] with the visitor its chosen header names
+///   ([`ClientIpHeader`]), or [`Source::Tunnel`]
 ///   when it names none it can be held to. Without one it is classified
 ///   as any other peer (a program on the server reaching the app directly).
 /// * A peer that is not loopback is [`Source::Lan`], by canonical address
@@ -248,8 +294,13 @@ pub fn classify(
 ) -> Source {
     let own_port = listener.own_port;
     if let Some(peer) = peer.map(crate::server::addr::canonical) {
-        if listener.trusted_proxy == Some(peer) && forwarded(headers) {
-            return proxied_visitor(headers).map_or(Source::Tunnel, Source::Proxied);
+        if let Some(proxy) = listener.trusted_proxy.filter(|p| p.is(peer)) {
+            if forwarded(headers) {
+                return proxy
+                    .header
+                    .visitor(headers)
+                    .map_or(Source::Tunnel, Source::Proxied);
+            }
         }
         if !peer.is_loopback() {
             return Source::Lan(peer);
