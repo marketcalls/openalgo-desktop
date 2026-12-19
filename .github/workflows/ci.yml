@@ -20,6 +20,9 @@ name: CI
 #   secret-scan (gitleaks, full history)
 #   code-health (size, dead code and suppression ratchet; CLAUDE.md "Code health")
 #   web-oracle (the feed corpus's web.json against the web at its pinned commit)
+#   server-build (the server feature: lint and tests without GUI packages)
+#   server-packages (server.yml: the .deb and its install, the Docker image,
+#                    its scans, GHCR on master)
 #
 #   ci-ok needs every job above and fails unless all of them succeeded.
 #   Branch protection should require only the "ci-ok" check
@@ -408,6 +411,18 @@ jobs:
         if: matrix.os == 'ubuntu-22.04-arm'
         working-directory: src-tauri
         run: cargo nextest run --locked --all-targets --no-default-features --features server --config-file ../.github/nextest.toml --profile ci -E 'test(/headless::|startup::|^server::|server_binary|api_v1|feed_app|feed_lifecycle|mcp_http|mcp_contract/)'
+
+  # The server build's packages (docs/server-build.md, W8 to W12): the .deb
+  # and its native install, the Docker image, its scans and, on master, its
+  # publishing to GHCR (server.yml). The permissions are for the master push
+  # and the keyless signature; pull requests push nothing.
+  server-packages:
+    name: server
+    uses: ./.github/workflows/server.yml
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
 
   # ------------------------------------------------------------ Frontend
   frontend:
@@ -899,6 +914,7 @@ jobs:
       - rust-test-windows-arm
       - rust-coverage
       - server-build
+      - server-packages
       - frontend
       - frontend-test
       - frontend-react-doctor

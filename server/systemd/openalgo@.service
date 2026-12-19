@@ -1,0 +1,75 @@
+# OpenAlgo server, one instance per trader (docs/server-build.md, W8).
+#
+#   systemctl enable --now openalgo@main
+#
+# The instance's ports are in /etc/openalgo/<instance>.conf (HTTP_PORT and
+# WS_PORT, nothing else: no secret ever goes in the environment), its data
+# in /var/lib/openalgo/<instance>. The app listens on loopback only; nginx
+# is the way in, and the only proxy the app trusts.
+#
+# After every start the keys stay locked until the trader signs in, as on
+# the desktop, so a restart (this unit's, a reboot, a package upgrade) means
+# a new sign-in. The package therefore never restarts an instance by itself.
+#
+# Hardening: `systemd-analyze security openalgo@main` (CI records its
+# score). MemoryDenyWriteExecute holds because nothing in the app generates
+# code at run time: the OpenScript engine (QuickJS) interprets, with no JIT.
+
+[Unit]
+Description=OpenAlgo server (%i)
+Documentation=https://github.com/marketcalls/openalgo-desktop/blob/master/server/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=openalgo
+Group=openalgo
+EnvironmentFile=/etc/openalgo/%i.conf
+ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1
+# A crash or a failed start is retried; a stop by the operator is not.
+Restart=on-failure
+RestartSec=5
+# The app stops within 40 s plus 5 s for blocking work.
+KillSignal=SIGTERM
+TimeoutStopSec=50
+LimitNOFILE=65536
+UMask=0077
+
+# The data folder: created owner-only for the service user, the only
+# writable path.
+StateDirectory=openalgo/%i
+StateDirectoryMode=0700
+ReadWritePaths=/var/lib/openalgo/%i
+
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+PrivateUsers=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+ProtectProc=invisible
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RemoveIPC=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+KeyringMode=private
+# Brokers and the feed over IPv4 and IPv6; AF_UNIX for the system's own
+# services (name resolution).
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+[Install]
+WantedBy=multi-user.target

@@ -329,7 +329,7 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
         self.assertEqual(job_if(self.text, "ci-bundles"), "needs.verify.outputs.mode == 'ci-bundles'")
         self.assertEqual(job_if(self.text, "build"), "needs.verify.outputs.mode == 'rebuild'")
         checksums = job_text(self.text, "checksums")
-        self.assertIn("needs: [verify, create-release, ci-bundles, build]", checksums)
+        self.assertIn("needs: [verify, create-release, ci-bundles, build, server]", checksums)
         self.assertIn("needs.ci-bundles.result == 'success' || needs.build.result == 'success'", checksums)
         self.assertIn("--minisign minisign", checksums)
 

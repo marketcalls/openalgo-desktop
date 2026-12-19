@@ -1,0 +1,41 @@
+# The build context of the server image (Dockerfile): only what the frontend
+# and the server binary are built from. No secrets, data folders, build
+# output or local tool state.
+**/.git
+**/.env
+**/.env.*
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.db
+**/*.db-*
+**/*.duckdb
+**/*.duckdb.wal
+**/*.sqlite
+**/*.log
+**/node_modules
+**/target
+dist/
+.claude/*
+!.claude/skills
+.claude/skills/*
+!.claude/skills/openscript
+!.claude/skills/flow-builder
+.cargo/
+.github/
+.lane/
+coverage/
+e2e/
+playwright-report/
+test-results/
+tests/
+tools/
+scripts/
+server/
+src-tauri/tests/**
+!src-tauri/tests/fixtures/agent/base_url_cases.json
+src-tauri/proptest-regressions/
+src-tauri/icons/
+docs/*
+!docs/prompt

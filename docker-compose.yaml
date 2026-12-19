@@ -1,0 +1,65 @@
+# OpenAlgo server in Docker: the reference compose file
+# (docs/server-build.md, W10). server/install/install-docker.sh writes each
+# instance's copy from this file, with its own name, image digest, ports and
+# network; on Docker Desktop it runs as it is: docker compose up -d.
+#
+# Hardening: the image is distroless (no shell, no package manager), runs as
+# 1000:1000 with a read-only root, no capabilities and no-new-privileges;
+# /data (owner-only) is the only writable path besides a small /tmp; ports
+# are published on 127.0.0.1 only, for nginx on the host; processes,
+# memory, CPU, open files and logs are bounded. Never add privileged,
+# seccomp:unconfined, apparmor:unconfined or the Docker socket.
+#
+# No .env: the app reads no environment variable. Its settings are in its
+# database, changed with the instance stopped:
+#   docker compose run --rm openalgo-server config --data /data show
+# OPENALGO_VERSION, HTTP_PORT, WS_PORT, OPENALGO_MEMORY and OPENALGO_CPUS
+# below are Compose's own defaults, read on the host by Compose only.
+#
+# The app trusts visitor addresses only from the network's gateway (the
+# host's nginx): keep --trusted-proxy equal to the gateway below.
+
+name: openalgo-server
+
+services:
+  openalgo-server:
+    image: ghcr.io/marketcalls/openalgo-server:${OPENALGO_VERSION:-latest}
+    container_name: openalgo-server
+    command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765",
+              "--trusted-proxy", "172.30.0.1"]
+    ports:
+      - "127.0.0.1:${HTTP_PORT:-5000}:5000"
+      - "127.0.0.1:${WS_PORT:-8765}:8765"
+    volumes:
+      - openalgo_data:/data
+    networks: [openalgo]
+    user: "1000:1000"
+    read_only: true
+    tmpfs:
+      - /tmp:size=64m,mode=1777,noexec,nosuid,nodev
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
+    init: true
+    pids_limit: 512
+    mem_limit: ${OPENALGO_MEMORY:-2g}
+    cpus: ${OPENALGO_CPUS:-2}
+    ulimits:
+      nofile: { soft: 65536, hard: 65536 }
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "5" }
+    restart: unless-stopped
+    # The app stops within 40 s plus 5 s for blocking work.
+    stop_signal: SIGTERM
+    stop_grace_period: 45s
+
+volumes:
+  openalgo_data:
+
+networks:
+  openalgo:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
+          gateway: 172.30.0.1

@@ -1,0 +1,133 @@
+# OpenAlgo server: the site for @DOMAIN@, instance @INSTANCE@
+# (docs/server-build.md, W9). Written by the installers from
+# /usr/share/openalgo-server/nginx/openalgo.conf.template; edit the template,
+# not this file, since change-domain.sh and the installers rewrite it.
+#
+# The web's TLS settings and headers, plus Referrer-Policy and
+# Permissions-Policy with the values the app sends. The app sends its own
+# security headers too, so nginx hides those and sends one copy of each.
+# What reaches the app about the visitor: snippets/openalgo-proxy.conf.
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name @DOMAIN@;
+    server_tokens off;
+
+    # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
+    set $openalgo_loggable 1;
+    if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {
+        set $openalgo_loggable 0;
+    }
+    access_log /var/log/nginx/@DOMAIN@_access.log combined if=$openalgo_loggable;
+
+    # Certificate renewals.
+    location /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name @DOMAIN@;
+    server_tokens off;
+    limit_req_status 429;
+    # The app's largest request is a Historify upload (100 MiB of data plus
+    # 1 MiB of form); the app refuses anything over a route's own limit.
+    client_max_body_size 101m;
+
+    # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
+    set $openalgo_loggable 1;
+    if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {
+        set $openalgo_loggable 0;
+    }
+    access_log /var/log/nginx/@DOMAIN@_access.log combined if=$openalgo_loggable;
+    error_log /var/log/nginx/@DOMAIN@_error.log;
+
+    ssl_certificate @CERT@;
+    ssl_certificate_key @KEY@;
+
+    # The web's TLS settings. No OCSP stapling: Let's Encrypt certificates
+    # no longer name an OCSP responder.
+    ssl_protocols TLSv1.2 TLSv1.3;
+    ssl_prefer_server_ciphers on;
+    ssl_ciphers EECDH+AESGCM:EDH+AESGCM;
+    ssl_ecdh_curve secp384r1;
+    ssl_session_timeout 10m;
+    ssl_session_cache shared:SSL:10m;
+    ssl_session_tickets off;
+
+    # One copy of each security header, on every answer.
+    proxy_hide_header Strict-Transport-Security;
+    proxy_hide_header X-Frame-Options;
+    proxy_hide_header X-Content-Type-Options;
+    proxy_hide_header Referrer-Policy;
+    proxy_hide_header Permissions-Policy;
+    add_header Strict-Transport-Security "max-age=63072000" always;
+    add_header X-Frame-Options "DENY" always;
+    add_header X-Content-Type-Options "nosniff" always;
+    add_header Referrer-Policy "same-origin" always;
+    add_header Permissions-Policy "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)" always;
+
+    # The feed, with and without the trailing slash.
+    location = /ws {
+        proxy_pass http://127.0.0.1:@WS_PORT@;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+        proxy_buffering off;
+        include snippets/openalgo-proxy.conf;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    location /ws/ {
+        proxy_pass http://127.0.0.1:@WS_PORT@/;
+        proxy_read_timeout 86400s;
+        proxy_send_timeout 86400s;
+        proxy_buffering off;
+        include snippets/openalgo-proxy.conf;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+    }
+
+    # The REST API (/api/v1, the SDK, Amibroker, Excel).
+    location /api/ {
+        limit_req zone=openalgo_api burst=100 nodelay;
+        proxy_pass http://127.0.0.1:@HTTP_PORT@;
+        proxy_read_timeout 300s;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        include snippets/openalgo-proxy.conf;
+        # Plain HTTP only (web issue #1807).
+        proxy_set_header Connection "";
+    }
+
+    # The page's own files: a first visit loads dozens at once, so they are
+    # outside the page rate.
+    location /assets/ {
+        proxy_pass http://127.0.0.1:@HTTP_PORT@;
+        include snippets/openalgo-proxy.conf;
+        proxy_set_header Connection "";
+    }
+
+    # Pages, sign-in, broker callbacks and webhooks. Broker sign-in can take
+    # 60 to 90 s on a cold start, as on the web.
+    location / {
+        limit_req zone=openalgo_general burst=20 nodelay;
+        proxy_pass http://127.0.0.1:@HTTP_PORT@;
+        proxy_read_timeout 300s;
+        proxy_connect_timeout 300s;
+        proxy_send_timeout 300s;
+        proxy_buffer_size 128k;
+        proxy_buffers 4 256k;
+        proxy_busy_buffers_size 256k;
+        include snippets/openalgo-proxy.conf;
+        # Plain HTTP only (web issue #1807).
+        proxy_set_header Connection "";
+    }
+}

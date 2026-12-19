@@ -1,0 +1,14 @@
+# openalgo-server: lintian findings accepted, each with its reason
+# (docs/server-build.md, W8). server.yml runs lintian on every build.
+
+# The binary bundles the C libraries its Rust crates build from source
+# (SQLite, DuckDB, zlib and others), as every Rust binary of the app does;
+# the desktop's own package ships the same build.
+openalgo-server: embedded-library *
+
+# The manual is server/README.md and `openalgo-server --help`; no man pages.
+openalgo-server: no-manual-page *
+
+# The maintainer scripts stop and disable the openalgo@ template's instances,
+# whose names deb-systemd-helper cannot know: it handles fixed unit names.
+openalgo-server: maintainer-script-calls-systemctl *

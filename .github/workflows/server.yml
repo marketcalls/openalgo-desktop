@@ -1,0 +1,435 @@
+name: Server
+
+# The server build's packages: the .deb, the native installers, the Docker
+# image and its publishing (docs/server-build.md, W8 to W12). Called from
+# ci.yml, whose ci-ok needs it, so a pull request cannot merge if a package
+# or an install breaks. The Rust build and tests of the server feature are
+# ci.yml's server-build job.
+#
+#   server-shellcheck        shellcheck on every script; the compose file parses
+#   server-deb               openalgo-server_<v>_<arch>.deb on Ubuntu 22.04 (glibc
+#   (amd64, arm64)           2.35, the oldest supported), its libraries and
+#                            Depends, lintian
+#   server-install-smoke     install.sh on fresh Ubuntu 22.04, 24.04 and 24.04
+#                            ARM64 runners (systemd, nginx, firewall, headers,
+#                            a second run, update.sh, a rollback, removal);
+#                            the package on Debian 12 and 13 in containers
+#   server-docker            hadolint, the image built natively per
+#   (amd64, arm64)           architecture (no QEMU), its files and config, the
+#                            reference compose file run and inspected, Trivy;
+#                            on master, pushed to GHCR by digest with an SBOM
+#                            and a provenance attestation
+#   server-web-scan          install-docker.sh with the CI image behind nginx
+#                            and TLS; the curl checks; an OWASP ZAP baseline
+#   server-docker-manifest   master only: the two digests as one image tagged
+#                            edge and sha-<commit>, signed keyless with cosign
+#
+# Docker is not available on the maintainer's Mac: these jobs are the proof.
+# Release tags reuse what this workflow built and pushed for the tagged
+# commit (release.yml, job server).
+
+on:
+  workflow_call:
+  # LANE-ONLY: lets lane114/packaging run these jobs before ci.yml calls
+  # them on master. The integration lane removes this trigger.
+  push:
+    branches: [lane114/packaging]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  CARGO_NET_RETRY: 10
+  NODE_VERSION: "22"
+  IMAGE: ghcr.io/marketcalls/openalgo-server
+  # "true" once lane114/proxy (W5: --trusted-proxy, the app's HSTS and
+  # Permissions-Policy, the Secure cookie, the Host allowlist) is merged.
+  # Until then the smokes start the app without --trusted-proxy and the
+  # header checks that need W5 warn instead of failing
+  # (server/ci/pending-proxy.sh, server/ci/web-checks.sh). The smokes fail
+  # if this says false and the binary already has the flag.
+  PROXY_LANE_MERGED: "false"
+
+jobs:
+  server-shellcheck:
+    name: server-shellcheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - name: shellcheck
+        run: |
+          shellcheck --version
+          shellcheck -x server/install/*.sh server/install/openalgo-ctl server/install/lib/common.sh \
+            server/packaging/build-deb.sh server/packaging/debian/postinst server/packaging/debian/prerm \
+            server/packaging/debian/postrm server/ci/*.sh
+      - name: The CI scripts compile
+        run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
+      - name: The reference compose file parses
+        run: OPENALGO_VERSION=ci docker compose -f docker-compose.yaml config -q
+
+  server-deb:
+    name: server-deb (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    # A cold release build (LTO, one codegen unit) of the whole app: no Rust
+    # cache, which would not survive a source change and would push other
+    # jobs' caches out of the repository's budget.
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-22.04, arch: amd64 }
+          - { os: ubuntu-22.04-arm, arch: arm64 }
+    env:
+      RUSTFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          check-latest: true
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Frontend (embedded in the binary)
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        with:
+          toolchain: 1.99.1
+      - name: cargo build --release (server)
+        working-directory: src-tauri
+        run: cargo build --release --locked --no-default-features --features server --bin openalgo-server
+      - name: Built on the oldest supported glibc (2.35)
+        run: |
+          newest=$(objdump -T src-tauri/target/release/openalgo-server | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)
+          echo "Newest glibc symbol: ${newest}"
+          if [ "$(printf '%s\n2.35\n' "$newest" | sort -V | tail -n 1)" != "2.35" ]; then
+            echo "::error::The binary needs glibc ${newest}, newer than Ubuntu 22.04's 2.35."
+            exit 1
+          fi
+      - uses: ./.github/actions/apt-cached
+        with:
+          name: lintian
+          packages: lintian
+          minutes: "10"
+      - name: Build the .deb
+        id: deb
+        run: |
+          deb=$(server/packaging/build-deb.sh src-tauri/target/release/openalgo-server "${RUNNER_TEMP}/deb")
+          echo "deb=${deb}" >> "$GITHUB_OUTPUT"
+          dpkg-deb --info "$deb"
+          dpkg-deb --contents "$deb"
+          if dpkg-deb -f "$deb" Depends Recommends | grep -Ei 'gtk|webkit|x11|wayland|libgl|soup|javascriptcore'; then
+            echo "::error::The package depends on a GUI library."
+            exit 1
+          fi
+          echo "$(basename "$deb"): $(dpkg-deb -f "$deb" Depends)" >> "$GITHUB_STEP_SUMMARY"
+      - name: lintian
+        run: lintian --fail-on error,warning --info --display-info "${{ steps.deb.outputs.deb }}"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: server-deb-${{ matrix.arch }}
+          path: ${{ steps.deb.outputs.deb }}
+          if-no-files-found: error
+          retention-days: 7
+
+  server-install-smoke:
+    name: server-install-smoke (${{ matrix.name }})
+    needs: server-deb
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
+          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback }
+          - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: "" }
+          - { name: debian-12, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:12" }
+          - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
+          - { name: debian-13-arm, os: ubuntu-24.04-arm, arch: arm64, kind: debian, image: "debian:13" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-deb-${{ matrix.arch }}
+          path: ${{ runner.temp }}/deb
+      - name: install.sh, the site, update.sh and removal
+        if: matrix.kind == 'native'
+        env:
+          EXTRA: ${{ matrix.extra }}
+        run: |
+          deb=$(ls "${RUNNER_TEMP}"/deb/*.deb)
+          # shellcheck disable=SC2086
+          sudo --preserve-env=PROXY_LANE_MERGED,GITHUB_STEP_SUMMARY server/ci/smoke-native.sh "$deb" $EXTRA
+      - name: The package on ${{ matrix.image }}
+        if: matrix.kind == 'debian'
+        env:
+          IMAGE_UNDER_TEST: ${{ matrix.image }}
+        run: |
+          deb=$(basename "$(ls "${RUNNER_TEMP}"/deb/*.deb)")
+          docker run --rm -v "${GITHUB_WORKSPACE}/server/ci:/ci:ro" -v "${RUNNER_TEMP}/deb:/deb:ro" \
+            "$IMAGE_UNDER_TEST" bash /ci/smoke-deb-container.sh "/deb/${deb}"
+      - name: Installer logs
+        if: failure() && matrix.kind == 'native'
+        run: sudo sh -c 'tail -n 200 /var/log/openalgo-install/*.log; tail -n 50 /var/log/nginx/error.log' || true
+
+  server-docker:
+    name: server-docker (${{ matrix.arch }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 150
+    permissions:
+      contents: read
+      # Used only by the push to GHCR on master.
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, arch: amd64, platform: linux/amd64 }
+          - { os: ubuntu-24.04-arm, arch: arm64, platform: linux/arm64 }
+    steps:
+      - uses: actions/checkout@v7
+      - name: The Rust image is the pinned toolchain
+        run: |
+          want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
+          grep -q "^FROM rust:${want}-trixie@sha256:" Dockerfile \
+            || { echo "::error::Dockerfile's rust image is not rust:${want} (rust-toolchain.toml)."; exit 1; }
+      - name: Every base image is pinned by digest
+        run: |
+          if grep -E '^FROM ' Dockerfile | grep -v '@sha256:[0-9a-f]\{64\}'; then
+            echo "::error::A FROM line above is not pinned by digest."
+            exit 1
+          fi
+      - name: hadolint
+        run: docker run --rm -i hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint --failure-threshold info - < Dockerfile
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ env.IMAGE }}
+          labels: |
+            org.opencontainers.image.title=OpenAlgo server
+            org.opencontainers.image.licenses=AGPL-3.0-only
+      - name: Build for the tests
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          load: true
+          push: false
+          provenance: false
+          sbom: false
+          tags: ${{ env.IMAGE }}:ci
+          labels: ${{ steps.meta.outputs.labels }}
+      - name: The image's files and config
+        run: server/ci/check-image.sh "${IMAGE}:ci"
+      - name: The reference compose file, run and inspected
+        run: server/ci/smoke-docker.sh
+      - name: Trivy (fails on a fixable HIGH or CRITICAL vulnerability)
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: ${{ env.IMAGE }}:ci
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          exit-code: "1"
+          format: table
+      - name: Keep the image for the web scan
+        if: matrix.arch == 'amd64'
+        run: docker save "${IMAGE}:ci" | gzip -1 > "${RUNNER_TEMP}/server-image.tar.gz"
+      - if: matrix.arch == 'amd64'
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-image-amd64
+          path: ${{ runner.temp }}/server-image.tar.gz
+          retention-days: 3
+      # master only: the same build pushed by digest, with an SBOM and a
+      # provenance attestation; server-docker-manifest tags and signs it.
+      - name: Sign in to GHCR
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Push by digest
+        id: push
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          platforms: ${{ matrix.platform }}
+          provenance: mode=max
+          sbom: true
+          labels: ${{ steps.meta.outputs.labels }}
+          outputs: type=image,name=${{ env.IMAGE }},push-by-digest=true,name-canonical=true,push=true
+      - name: Record the digest
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        env:
+          DIGEST: ${{ steps.push.outputs.digest }}
+        run: |
+          mkdir -p "${RUNNER_TEMP}/digests"
+          echo "$DIGEST" > "${RUNNER_TEMP}/digests/${{ matrix.arch }}"
+          echo "${{ matrix.arch }}: ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+      - if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-digest-${{ matrix.arch }}
+          path: ${{ runner.temp }}/digests/${{ matrix.arch }}
+          if-no-files-found: error
+          retention-days: 30
+
+  server-web-scan:
+    name: server-web-scan (install-docker.sh, curl checks, ZAP)
+    needs: server-docker
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: server-image-amd64
+          path: ${{ runner.temp }}/image
+      - name: Load the CI image
+        run: gunzip -c "${RUNNER_TEMP}/image/server-image.tar.gz" | docker load
+      - name: install-docker.sh with the CI image and a self-signed certificate
+        run: |
+          echo "127.0.0.1 openalgo.ci.test" | sudo tee -a /etc/hosts
+          sudo server/ci/free-web-ports.sh
+          . server/ci/pending-proxy.sh
+          if proxy_flag_pending docker run --rm "${IMAGE}:ci"; then
+            sudo install -d -m 0750 /opt/openalgo-server/openalgo-ci-test
+            printf '%s\n' 'services:' '  openalgo-server:' \
+              '    command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]' \
+              | sudo tee /opt/openalgo-server/openalgo-ci-test/docker-compose.override.yaml
+          fi
+          # The CI image is built here and signed by nobody: --skip-verify,
+          # which the next step checks is warned about and logged.
+          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci"
+          sudo openalgo-ctl list
+          sudo openalgo-ctl status openalgo-ci-test
+      - name: A second run changes nothing
+        run: |
+          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci" 2>&1 | tee "${RUNNER_TEMP}/second.txt"
+          grep -q "Nothing changed" "${RUNNER_TEMP}/second.txt"
+      - name: The signature check fails closed
+        # Without --skip-verify an image the release workflow did not sign
+        # is refused before anything is created, by the pinned cosign the
+        # installer downloaded and checked by its SHA-256; --skip-verify
+        # was recorded in the install log.
+        run: |
+          # shellcheck disable=SC2024 # the output file is the runner's, written without sudo
+          if sudo server/install/install-docker.sh --yes --no-tls --domain unsigned.ci.test --image "${IMAGE}:ci" \
+              > "${RUNNER_TEMP}/unsigned.txt" 2>&1; then
+            cat "${RUNNER_TEMP}/unsigned.txt"
+            echo "::error::install-docker.sh used an unsigned image without --skip-verify."
+            exit 1
+          fi
+          cat "${RUNNER_TEMP}/unsigned.txt"
+          # Refused either way: no registry digest to check, or cosign finds
+          # no signature of the release workflow for it.
+          grep -Eq "signature cannot be checked|not signed by the OpenAlgo release workflow" "${RUNNER_TEMP}/unsigned.txt"
+          test ! -e /opt/openalgo-server/unsigned-ci-test
+          sudo test -x /usr/local/lib/openalgo-server/cosign
+          sudo /usr/local/lib/openalgo-server/cosign version | grep -q 'v3\.1\.7'
+          sudo sh -c 'grep -l -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log' | grep -q .
+      - name: Headers, cookie, names, anonymous routes, the feed's Origin check
+        run: server/ci/web-checks.sh openalgo.ci.test 5000
+      - name: OWASP ZAP baseline through TLS (fails on a high-risk finding)
+        run: |
+          mkdir -p "${RUNNER_TEMP}/zap"
+          chmod 0777 "${RUNNER_TEMP}/zap"
+          # Host networking: the container reads this runner's /etc/hosts.
+          # -I: warnings do not fail; zap_report.py fails on High.
+          docker run --rm --network host -v "${RUNNER_TEMP}/zap:/zap/wrk:rw" \
+            ghcr.io/zaproxy/zaproxy:stable@sha256:d0fa70b1d435b883ed66ab97f8b50a5406dc75e9fbaeef80a8884293c8f9437c \
+            zap-baseline.py -t https://openalgo.ci.test/ -J zap-report.json -r zap-report.html -I -m 3 || rc=$?
+          [ "${rc:-0}" -le 2 ] || { echo "::error::ZAP did not complete (exit ${rc})."; exit 1; }
+          python3 -I server/ci/zap_report.py "${RUNNER_TEMP}/zap/zap-report.json"
+      - if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: server-zap-report
+          path: ${{ runner.temp }}/zap/
+          retention-days: 14
+      - name: update.sh to the same image and back
+        run: |
+          sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force --yes
+          sudo openalgo-ctl status openalgo-ci-test
+      - name: Logs
+        if: failure()
+        run: |
+          sudo sh -c 'tail -n 200 /var/log/openalgo-install/*.log; tail -n 50 /var/log/nginx/error.log' || true
+          sudo openalgo-ctl logs openalgo-ci-test || true
+
+  server-docker-manifest:
+    name: server-docker-manifest (edge, signed)
+    needs: [server-docker, server-web-scan, server-install-smoke]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/master'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+      # cosign's keyless signature: GitHub's OIDC identity, no stored key.
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: server-digest-*
+          path: ${{ runner.temp }}/digests
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: One image for both architectures, tagged edge and sha-<commit>
+        id: manifest
+        run: |
+          amd64=$(cat "${RUNNER_TEMP}/digests/amd64")
+          arm64=$(cat "${RUNNER_TEMP}/digests/arm64")
+          short="${GITHUB_SHA::7}"
+          docker buildx imagetools create -t "${IMAGE}:edge" -t "${IMAGE}:sha-${short}" \
+            "${IMAGE}@${amd64}" "${IMAGE}@${arm64}"
+          index=$(docker buildx imagetools inspect "${IMAGE}:sha-${short}" --format '{{json .Manifest}}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
+          echo "index=${index}" >> "$GITHUB_OUTPUT"
+          {
+            echo "### Server image ${IMAGE}:sha-${short}"
+            echo "- index: ${IMAGE}@${index}"
+            echo "- amd64: ${IMAGE}@${amd64}"
+            echo "- arm64: ${IMAGE}@${arm64}"
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Sign every digest (cosign, keyless)
+        env:
+          INDEX: ${{ steps.manifest.outputs.index }}
+        run: |
+          for digest in "$INDEX" "$(cat "${RUNNER_TEMP}/digests/amd64")" "$(cat "${RUNNER_TEMP}/digests/arm64")"; do
+            cosign sign --yes "${IMAGE}@${digest}"
+          done
+      - name: The signature verifies, the SBOM and provenance are attached
+        env:
+          INDEX: ${{ steps.manifest.outputs.index }}
+        run: |
+          cosign verify "${IMAGE}@${INDEX}" \
+            --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          for part in SBOM Provenance; do
+            docker buildx imagetools inspect "${IMAGE}@${INDEX}" --format "{{json .${part}}}" > "${RUNNER_TEMP}/${part}.json"
+            [ -s "${RUNNER_TEMP}/${part}.json" ] && [ "$(cat "${RUNNER_TEMP}/${part}.json")" != "null" ] \
+              || { echo "::error::No ${part} attached to ${IMAGE}@${INDEX}."; exit 1; }
+          done

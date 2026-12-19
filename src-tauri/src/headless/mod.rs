@@ -5,7 +5,7 @@
 //! |----------|--------------|
 //! | `serve`  | open the data folder and run the app's server, feed and services until stopped ([`serve`]) |
 //! | `config` | show or set the public addresses while the server is stopped ([`settings`]) |
-//! | `status` | whether a server has the folder open, and whether it is waiting for a sign-in ([`status`]) |
+//! | `status` | whether a server has the folder open, and whether it is waiting for a sign-in ([`status`]); with `--health`, the container healthcheck |
 //! | `setup`, `reset` | refused with a sentence until the account set-up from the command line lands (W6) |
 //! | `mcp`    | the MCP stdio server for AI clients, as `openalgo-desktop mcp` |
 //!
@@ -42,6 +42,7 @@ pub fn main(args: &[String]) -> ExitCode {
         Command::Serve(a) => serve::run(a),
         Command::Config { data, change } => settings::run(&data, change),
         Command::Status { data, http } => status::run(&data, http),
+        Command::Health { http } => status::health(http),
         Command::Setup { data } | Command::Reset { data } => {
             refuse(&format!(
                 "{} Nothing was changed in {}.",

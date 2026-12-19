@@ -1,0 +1,883 @@
+# shellcheck shell=bash
+# Shared by the OpenAlgo server installers (install.sh, install-multi.sh,
+# install-docker.sh, update.sh, change-domain.sh) and openalgo-ctl
+# (docs/server-build.md, W9). Sourced, never run.
+#
+# Where things live on a server:
+#   /etc/openalgo/<instance>.conf       ports of a native instance (HTTP_PORT, WS_PORT; no secrets)
+#   /etc/openalgo/<instance>.domain     its domain
+#   /var/lib/openalgo/<instance>        its data folder (owner openalgo, 0700)
+#   /opt/openalgo-server/<instance>     a Docker instance: docker-compose.yaml and domain
+#   /var/backups/openalgo/<instance>    backups (root, 0700), outside the data
+#                                       folder so a backup never copies the last one
+#   /var/log/openalgo-install           installer logs
+#   /etc/nginx/sites-available/openalgo-<instance>   the instance's site
+
+set -euo pipefail
+
+OPENALGO_REPO="marketcalls/openalgo-desktop"
+OPENALGO_IMAGE="ghcr.io/marketcalls/openalgo-server"
+OPENALGO_RAW="https://raw.githubusercontent.com/${OPENALGO_REPO}/master"
+OPENALGO_CONF_DIR=/etc/openalgo
+OPENALGO_DATA_ROOT=/var/lib/openalgo
+OPENALGO_DOCKER_ROOT=/opt/openalgo-server
+OPENALGO_BACKUP_ROOT=/var/backups/openalgo
+OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
+OPENALGO_LOG_DIR=/var/log/openalgo-install
+OPENALGO_BIN=/usr/bin/openalgo-server
+OPENALGO_USER=openalgo
+OPENALGO_FIRST_HTTP_PORT=5000
+OPENALGO_FIRST_WS_PORT=8765
+# The identity that signs the image (W11): server.yml on master, keyless.
+OPENALGO_COSIGN_IDENTITY='^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$'
+OPENALGO_COSIGN_ISSUER='https://token.actions.githubusercontent.com'
+# The cosign that checks it: a pinned release, its SHA-256 per architecture
+# from the release's cosign_checksums.txt, kept apart from any cosign the
+# server already has. Moving the pin is a reviewed change of these lines.
+OPENALGO_COSIGN_VERSION=v3.1.7
+OPENALGO_COSIGN_SHA256_amd64=51c91de4d1a42872db0067b48518175e8cb08f6c1d53c21bdc8cb1c552f53afe
+OPENALGO_COSIGN_SHA256_arm64=c84ae4e7cf6e53144927a255cc74f160d737d916332d2e78eec681ec33b90977
+OPENALGO_COSIGN=/usr/local/lib/openalgo-server/cosign
+
+if [ -t 2 ]; then
+    RED='\033[0;31m'
+    GREEN='\033[0;32m'
+    YELLOW='\033[1;33m'
+    BLUE='\033[0;34m'
+    NC='\033[0m'
+else
+    RED='' GREEN='' YELLOW='' BLUE='' NC=''
+fi
+LOG_FILE=/dev/null
+ASSUME_YES=0
+# Set to 1 by any step that changed the server; report_changes says so.
+CHANGED=0
+# 1 only with --skip-verify: the image's signature is not checked.
+SKIP_VERIFY=0
+
+# ---------------------------------------------------------------- messages
+
+# Starts this run's log, /var/log/openalgo-install/<name>_<timestamp>.log.
+init_log() {
+    install -d -m 0700 "$OPENALGO_LOG_DIR"
+    LOG_FILE="${OPENALGO_LOG_DIR}/${1}_$(date +%Y%m%d_%H%M%S).log"
+    : > "$LOG_FILE"
+    chmod 0600 "$LOG_FILE"
+}
+
+# A line for the operator, in colour on a terminal, plain in the log. On
+# standard error, so a function whose output is captured can still talk.
+log_message() {
+    local message="$1" color="${2:-}"
+    printf '%b\n' "${color}${message}${NC}" >&2
+    printf '%b\n' "$message" >> "$LOG_FILE"
+}
+
+die() {
+    log_message "Error: $1" "$RED"
+    exit 1
+}
+
+# Use after a command that may fail: `some_command || check_status "what failed"`.
+check_status() {
+    local rc=$?
+    if [ "$rc" -ne 0 ]; then
+        die "$1"
+    fi
+}
+
+require_root() {
+    [ "$(id -u)" -eq 0 ] || die "Run this as root, for example: sudo $0"
+}
+
+# y or n for a question; the default answers an unattended run (--yes) and
+# a run without a terminal.
+ask_yes_no() {
+    local question="$1" default="$2" hint answer=""
+    if [ "$ASSUME_YES" -eq 1 ] || [ ! -t 0 ]; then
+        [ "$default" = y ]
+        return
+    fi
+    if [ "$default" = y ]; then hint="Y/n"; else hint="y/N"; fi
+    read -r -p "$question [$hint]: " answer || answer=""
+    answer="${answer:-$default}"
+    case "$answer" in
+        [Yy] | [Yy][Ee][Ss]) return 0 ;;
+        *) return 1 ;;
+    esac
+}
+
+# ---------------------------------------------------------------- the host
+
+# Ubuntu 22.04 or 24.04, Debian 12 or 13 for the native install; Docker
+# installs also accept other Ubuntu and Debian releases, with a warning.
+detect_os() {
+    local mode="$1"
+    [ -r /etc/os-release ] || die "This server does not say which Linux it runs (/etc/os-release)."
+    # shellcheck disable=SC1091
+    OS_ID=$(. /etc/os-release && echo "${ID:-}")
+    # shellcheck disable=SC1091
+    OS_VERSION=$(. /etc/os-release && echo "${VERSION_ID:-}")
+    case "${OS_ID} ${OS_VERSION}" in
+        "ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13")
+            log_message "System: ${OS_ID} ${OS_VERSION}" "$GREEN"
+            return 0
+            ;;
+    esac
+    if [ "$mode" = docker ] && { [ "$OS_ID" = ubuntu ] || [ "$OS_ID" = debian ]; }; then
+        log_message "System: ${OS_ID} ${OS_VERSION}, not one OpenAlgo is tested on (Ubuntu 22.04 or 24.04, Debian 12 or 13). Continuing." "$YELLOW"
+        return 0
+    fi
+    if [ "$mode" = docker ]; then
+        die "This installer sets up Ubuntu or Debian servers, and this one runs ${OS_ID} ${OS_VERSION}. Run the image with docker-compose.yaml yourself (server/README.md)."
+    fi
+    die "The OpenAlgo server package is for Ubuntu 22.04 or 24.04 and Debian 12 or 13, and this server runs ${OS_ID} ${OS_VERSION}. Use the Docker install instead: install-docker.sh."
+}
+
+detect_arch() {
+    ARCH=$(dpkg --print-architecture)
+    case "$ARCH" in
+        amd64 | arm64) ;;
+        *) die "OpenAlgo server runs on x64 (amd64) and ARM64 servers, and this one is ${ARCH}." ;;
+    esac
+}
+
+apt_ready=0
+apt_install() {
+    if [ "$apt_ready" -eq 0 ]; then
+        DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 update -q \
+            || check_status "Could not read the package lists (apt-get update)."
+        apt_ready=1
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q "$@" \
+        || check_status "Could not install: $*"
+}
+
+install_host_packages() {
+    log_message "\nInstalling nginx, certbot, the firewall and tools..." "$BLUE"
+    apt_install nginx certbot python3-certbot-nginx ufw curl jq openssl ca-certificates
+}
+
+# Market hours are in IST. The app keeps its own clock in IST whatever the
+# server's zone, so this only makes logs and the shell easier to read.
+setup_timezone() {
+    local current
+    current=$(timedatectl show -p Timezone --value 2>/dev/null || echo unknown)
+    if [ "$current" = "Asia/Kolkata" ]; then
+        log_message "Time zone: already IST." "$GREEN"
+        return 0
+    fi
+    if ask_yes_no "The server's time zone is ${current}. Switch it to IST (Asia/Kolkata)?" y; then
+        timedatectl set-timezone Asia/Kolkata || check_status "Could not set the time zone."
+        log_message "Time zone: IST." "$GREEN"
+    fi
+}
+
+# A 3 GB swap file below 2 GB of memory, as the web's installer. Safe to run
+# again: nothing is appended twice.
+setup_swap() {
+    local mem_mb swap_mb
+    mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
+    swap_mb=$(awk '/SwapTotal/ {print int($2 / 1024)}' /proc/meminfo)
+    if [ "$mem_mb" -ge 2048 ] || [ "$swap_mb" -ge 2048 ]; then
+        return 0
+    fi
+    log_message "\nThis server has ${mem_mb} MB of memory and ${swap_mb} MB of swap. Adding a 3 GB swap file..." "$YELLOW"
+    if [ ! -f /swapfile ]; then
+        fallocate -l 3G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=3072 \
+            || check_status "Could not create /swapfile."
+        chmod 600 /swapfile
+        mkswap /swapfile >/dev/null || check_status "Could not prepare /swapfile."
+    fi
+    swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile \
+        || check_status "Could not turn on /swapfile."
+    grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
+    printf 'vm.swappiness=10\n' > /etc/sysctl.d/90-openalgo-swap.conf
+    sysctl -q -p /etc/sysctl.d/90-openalgo-swap.conf || true
+    log_message "Swap file on." "$GREEN"
+}
+
+# ---------------------------------------------------------------- the domain
+
+validate_domain() {
+    [[ "$1" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*\.[a-zA-Z]{2,}$ ]]
+}
+
+# The domain from --domain, or asked for.
+read_domain() {
+    local d="${1:-}"
+    while true; do
+        if [ -z "$d" ]; then
+            [ -t 0 ] || die "Give the domain with --domain."
+            read -r -p "Your domain for OpenAlgo (for example algo.example.com): " d || d=""
+        fi
+        d=$(printf '%s' "$d" | tr '[:upper:]' '[:lower:]')
+        if validate_domain "$d"; then
+            DOMAIN="$d"
+            return 0
+        fi
+        log_message "\"$d\" is not a domain name. Use one such as algo.example.com." "$RED"
+        [ -t 0 ] || exit 1
+        d=""
+    done
+}
+
+# Let's Encrypt's address for expiry notices: --email, else admin@ the
+# registered domain (the web's rule).
+default_email() {
+    local d="$1"
+    if [[ "$d" =~ ^[^.]+\.[^.]+\.[^.]+$ ]]; then
+        echo "admin@${d#*.}"
+    else
+        echo "admin@${d}"
+    fi
+}
+
+valid_instance_name() {
+    [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]]
+}
+
+# The instance name a domain gets in a Docker install: dots become dashes.
+instance_for_domain() {
+    printf '%s' "$1" | tr '.' '-'
+}
+
+# ---------------------------------------------------------------- instances
+
+native_instances() {
+    local f n
+    for f in "$OPENALGO_CONF_DIR"/*.conf; do
+        [ -f "$f" ] || continue
+        n=$(basename "$f" .conf)
+        valid_instance_name "$n" && echo "$n"
+    done
+    return 0
+}
+
+docker_instances() {
+    local f
+    for f in "$OPENALGO_DOCKER_ROOT"/*/docker-compose.yaml; do
+        [ -f "$f" ] || continue
+        basename "$(dirname "$f")"
+    done
+    return 0
+}
+
+instance_kind() {
+    if [ -f "${OPENALGO_CONF_DIR}/${1}.conf" ]; then
+        echo native
+    elif [ -f "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml" ]; then
+        echo docker
+    else
+        return 1
+    fi
+}
+
+instance_domain() {
+    case "$(instance_kind "$1")" in
+        native) cat "${OPENALGO_CONF_DIR}/${1}.domain" 2>/dev/null || true ;;
+        docker) cat "${OPENALGO_DOCKER_ROOT}/${1}/domain" 2>/dev/null || true ;;
+    esac
+}
+
+# The HTTP port of an instance, from its file.
+instance_http_port() {
+    case "$(instance_kind "$1")" in
+        native) sed -n 's/^HTTP_PORT=\([0-9]*\)$/\1/p' "${OPENALGO_CONF_DIR}/${1}.conf" ;;
+        docker) sed -n 's/.*"127\.0\.0\.1:\([0-9]*\):5000".*/\1/p' "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml" ;;
+    esac
+}
+
+instance_ws_port() {
+    case "$(instance_kind "$1")" in
+        native) sed -n 's/^WS_PORT=\([0-9]*\)$/\1/p' "${OPENALGO_CONF_DIR}/${1}.conf" ;;
+        docker) sed -n 's/.*"127\.0\.0\.1:\([0-9]*\):8765".*/\1/p' "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml" ;;
+    esac
+}
+
+port_listening() {
+    ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+}
+
+# The first offset n whose ports (5000+n, 8765+n) no instance uses and
+# nothing listens on. Docker instances also take subnet 172.30.n.0/24.
+next_free_offset() {
+    local n used i
+    used=" "
+    for i in $(native_instances) $(docker_instances); do
+        used="${used}$(instance_http_port "$i") $(instance_ws_port "$i") "
+    done
+    for n in $(seq 0 200); do
+        case "$used" in *" $((OPENALGO_FIRST_HTTP_PORT + n)) "* | *" $((OPENALGO_FIRST_WS_PORT + n)) "*) continue ;; esac
+        port_listening $((OPENALGO_FIRST_HTTP_PORT + n)) && continue
+        port_listening $((OPENALGO_FIRST_WS_PORT + n)) && continue
+        echo "$n"
+        return 0
+    done
+    die "No free pair of ports from ${OPENALGO_FIRST_HTTP_PORT} and ${OPENALGO_FIRST_WS_PORT}."
+}
+
+# Whether the app at 127.0.0.1:<port> answers /api/v1/ping (a locked 503
+# counts: it waits for the trader).
+app_answers() {
+    local code
+    code=$(curl -s -o /dev/null -m 5 -w '%{http_code}' -X POST -H 'Content-Type: application/json' \
+        -d '{}' "http://127.0.0.1:${1}/api/v1/ping" || true)
+    [ -n "$code" ] && [ "$code" != "000" ]
+}
+
+wait_for_app() {
+    local port="$1" seconds="${2:-180}" i
+    for ((i = 0; i < seconds; i += 2)); do
+        app_answers "$port" && return 0
+        sleep 2
+    done
+    return 1
+}
+
+# ---------------------------------------------------------------- native instances
+
+# The server binary as the service user, so every file it writes keeps the
+# service's owner and mode.
+as_service() {
+    runuser -u "$OPENALGO_USER" -- "$OPENALGO_BIN" "$@"
+}
+
+# Sets where traders reach the instance. The instance must be stopped.
+configure_public_address() {
+    local kind="$1" instance="$2" domain="$3"
+    run_server_command "$kind" "$instance" config set host_server "https://${domain}" \
+        || check_status "Could not set the server's address."
+    run_server_command "$kind" "$instance" config set websocket_url "wss://${domain}/ws" \
+        || check_status "Could not set the feed's address."
+}
+
+# `openalgo-server <command> --data <folder> <rest>` for a stopped instance,
+# native or Docker.
+run_server_command() {
+    local kind="$1" instance="$2" command="$3"
+    shift 3
+    if [ "$kind" = native ]; then
+        as_service "$command" --data "${OPENALGO_DATA_ROOT}/${instance}" "$@"
+    else
+        compose "$instance" run --rm --no-deps openalgo-server "$command" --data /data "$@"
+    fi
+}
+
+# Creates the account (W6) on a stopped instance. A run without a terminal,
+# or a build that cannot do it yet, leaves it for `openalgo-ctl setup`.
+create_account() {
+    local kind="$1" instance="$2"
+    if [ ! -t 0 ]; then
+        log_message "Create your OpenAlgo account later with: sudo openalgo-ctl setup ${instance}" "$YELLOW"
+        return 0
+    fi
+    log_message "\nCreate your OpenAlgo login (user name, email and password):" "$BLUE"
+    if ! run_server_command "$kind" "$instance" setup; then
+        log_message "The account was not created. Run this to create it: sudo openalgo-ctl setup ${instance}" "$YELLOW"
+    fi
+}
+
+stop_instance() {
+    case "$(instance_kind "$1")" in
+        native) systemctl stop "openalgo@${1}" ;;
+        docker) compose "$1" stop ;;
+    esac
+}
+
+start_instance() {
+    case "$(instance_kind "$1")" in
+        native) systemctl start "openalgo@${1}" ;;
+        docker) compose "$1" up -d ;;
+    esac
+}
+
+instance_running() {
+    case "$(instance_kind "$1")" in
+        native) systemctl is-active --quiet "openalgo@${1}" ;;
+        docker) [ -n "$(compose "$1" ps --status running -q openalgo-server 2>/dev/null)" ] ;;
+    esac
+}
+
+# ---------------------------------------------------------------- Docker instances
+
+# docker compose in the instance's folder, so a docker-compose.override.yaml
+# there (the operator's own changes) applies as Compose documents.
+compose() {
+    local instance="$1"
+    shift
+    (cd "${OPENALGO_DOCKER_ROOT}/${instance}" && docker compose "$@")
+}
+
+# The host folder behind an instance's data volume.
+docker_data_path() {
+    local volume
+    volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' \
+        "$(compose "$1" ps -a -q openalgo-server | head -n 1)")
+    docker volume inspect -f '{{.Mountpoint}}' "$volume"
+}
+
+instance_data_path() {
+    case "$(instance_kind "$1")" in
+        native) echo "${OPENALGO_DATA_ROOT}/${1}" ;;
+        docker) docker_data_path "$1" ;;
+    esac
+}
+
+# ------------------------------------------------- the image's signature
+# Fail closed (W11): an image is used only once the pinned cosign has checked
+# that server.yml on master signed it. Only --skip-verify skips the check,
+# and says so on the screen and in the install log.
+
+# --skip-verify, after init_log so the log records it.
+note_skip_verify() {
+    [ "$SKIP_VERIFY" -eq 1 ] || return 0
+    log_message "WARNING: --skip-verify: the image's signature will NOT be checked. Anyone who can change the image you pull, or the image on this server, can run their code with your broker session. Use it only for an image you built or checked yourself." "$RED"
+}
+
+cosign_sum() {
+    case "${ARCH:?}" in
+        amd64) echo "$OPENALGO_COSIGN_SHA256_amd64" ;;
+        arm64) echo "$OPENALGO_COSIGN_SHA256_arm64" ;;
+    esac
+}
+
+# The pinned cosign at OPENALGO_COSIGN, downloaded and checked by its
+# SHA-256 unless already there and intact.
+install_cosign() {
+    local want tmp
+    [ "$SKIP_VERIFY" -eq 0 ] || return 0
+    want=$(cosign_sum)
+    if [ -x "$OPENALGO_COSIGN" ] && [ "$(sha256sum "$OPENALGO_COSIGN" | cut -d' ' -f1)" = "$want" ]; then
+        return 0
+    fi
+    log_message "\nInstalling cosign ${OPENALGO_COSIGN_VERSION}, which checks the image's signature..." "$BLUE"
+    tmp=$(mktemp)
+    if ! curl -fsSL -m 300 --retry 3 -o "$tmp" \
+        "https://github.com/sigstore/cosign/releases/download/${OPENALGO_COSIGN_VERSION}/cosign-linux-${ARCH}"; then
+        rm -f "$tmp"
+        die "Could not download cosign, which checks the image's signature, so no image was pulled. Check this server's internet access and run the installer again."
+    fi
+    if [ "$(sha256sum "$tmp" | cut -d' ' -f1)" != "$want" ]; then
+        rm -f "$tmp"
+        die "The cosign download did not match its published checksum, so it was not used and no image was pulled."
+    fi
+    install -D -m 0755 -o root -g root "$tmp" "$OPENALGO_COSIGN"
+    rm -f "$tmp"
+    echo "cosign ${OPENALGO_COSIGN_VERSION} at ${OPENALGO_COSIGN}" >> "$LOG_FILE"
+}
+
+# Refuses (exits) unless <image>@<digest> carries the release workflow's
+# keyless signature; with --skip-verify, warns and goes on.
+verify_image() {
+    local ref="$1"
+    if [ "$SKIP_VERIFY" -eq 1 ]; then
+        log_message "Signature of ${ref} NOT checked (--skip-verify)." "$RED"
+        return 0
+    fi
+    [ -x "$OPENALGO_COSIGN" ] && [ "$(sha256sum "$OPENALGO_COSIGN" | cut -d' ' -f1)" = "$(cosign_sum)" ] \
+        || die "The signature check cannot run (cosign is missing or changed), so ${ref} was not used. Nothing was changed."
+    if ! "$OPENALGO_COSIGN" verify --certificate-identity-regexp "$OPENALGO_COSIGN_IDENTITY" \
+        --certificate-oidc-issuer "$OPENALGO_COSIGN_ISSUER" "$ref" >> "$LOG_FILE" 2>&1; then
+        die "The image ${ref} is not signed by the OpenAlgo release workflow, or its signature could not be checked, so it was not used. Nothing was changed. Details: ${LOG_FILE}."
+    fi
+    log_message "Image signature verified: ${ref}" "$GREEN"
+}
+
+# <ref> pinned to its registry digest, for an image already on this host.
+image_digest_ref() {
+    local ref="$1" digest
+    digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
+        | grep -m1 "^${OPENALGO_IMAGE}@" | cut -d@ -f2 || true)
+    [ -n "$digest" ] && echo "${OPENALGO_IMAGE}@${digest}"
+}
+
+# Pulls <image>:<version>, checks its signature and prints it pinned by digest.
+pull_image() {
+    local version="$1" ref pinned
+    ref="${OPENALGO_IMAGE}:${version}"
+    docker pull -q "$ref" >/dev/null || check_status "Could not download ${ref}."
+    pinned=$(image_digest_ref "$ref") || die "Could not read the digest of ${ref}."
+    verify_image "$pinned"
+    echo "${ref}@${pinned#*@}"
+}
+
+# --image <ref>: an image already on this host. Used as is only with
+# --skip-verify; otherwise it must be a pulled release image, and its
+# digest is checked like a pulled one.
+local_image() {
+    local ref="$1" pinned
+    docker image inspect "$ref" >/dev/null 2>&1 || die "There is no image ${ref} on this server."
+    if [ "$SKIP_VERIFY" -eq 1 ]; then
+        verify_image "$ref"
+        echo "$ref"
+        return 0
+    fi
+    pinned=$(image_digest_ref "$ref") \
+        || die "${ref} was not pulled from ${OPENALGO_IMAGE}, so its signature cannot be checked. Nothing was changed. To use it anyway: --skip-verify."
+    verify_image "$pinned"
+    echo "$pinned"
+}
+
+# The image line of an instance's compose file.
+docker_image_of() {
+    sed -n 's/^    image: //p' "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml"
+}
+
+set_docker_image() {
+    local file="${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml"
+    sed -i "s|^    image: .*|    image: ${2}|" "$file"
+}
+
+# ---------------------------------------------------------------- releases
+
+latest_version() {
+    curl -fsSL -m 30 "https://api.github.com/repos/${OPENALGO_REPO}/releases/latest" \
+        | jq -r '.tag_name' | sed 's/^v//'
+}
+
+# Downloads openalgo-server_<version>_<arch>.deb and checks it against the
+# release's SHA256SUMS.txt; prints the file's path.
+download_deb() {
+    local version="$1" name dir base
+    name="openalgo-server_${version}_${ARCH}.deb"
+    dir="${OPENALGO_PACKAGE_CACHE}"
+    base="https://github.com/${OPENALGO_REPO}/releases/download/v${version}"
+    install -d -m 0755 "$dir"
+    curl -fsSL -m 600 --retry 3 -o "${dir}/${name}.part" "${base}/${name}" \
+        || check_status "Could not download ${name}."
+    curl -fsSL -m 60 --retry 3 -o "${dir}/SHA256SUMS.txt" "${base}/SHA256SUMS.txt" \
+        || check_status "Could not download the release's checksums."
+    mv "${dir}/${name}.part" "${dir}/${name}"
+    (cd "$dir" && grep -E "^[0-9a-f]{64}  ${name}\$" SHA256SUMS.txt | sha256sum -c --quiet -) \
+        || check_status "${name} does not match the release's checksum. Nothing was installed."
+    echo "${dir}/${name}"
+}
+
+installed_version() {
+    dpkg-query -W -f='${Version}' openalgo-server 2>/dev/null || true
+}
+
+install_deb() {
+    local file="$1"
+    # A copy for rolling back later (update.sh).
+    install -d -m 0755 "$OPENALGO_PACKAGE_CACHE"
+    if [ "$(dirname "$(readlink -f "$file")")" != "$OPENALGO_PACKAGE_CACHE" ]; then
+        cp "$file" "$OPENALGO_PACKAGE_CACHE/"
+    fi
+    DEBIAN_FRONTEND=noninteractive apt-get -o DPkg::Lock::Timeout=600 install -y -q \
+        --allow-downgrades "$(readlink -f "$file")" || check_status "Could not install $(basename "$file")."
+}
+
+# ---------------------------------------------------------------- files shipped beside the scripts
+
+# The path of one of the server's shared files (nginx/..., or
+# docker-compose.yaml): beside this script in a checkout, installed by the
+# package or by install-docker.sh, or downloaded from the repository.
+shared_file() {
+    local rel="$1" here candidate tmp
+    here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" \
+        "/usr/share/openalgo-server/${rel}" "/usr/local/share/openalgo-server/${rel}"; do
+        if [ -f "$candidate" ]; then
+            echo "$candidate"
+            return 0
+        fi
+    done
+    tmp=$(mktemp -d)
+    curl -fsSL -m 60 --retry 3 -o "${tmp}/$(basename "$rel")" "${OPENALGO_RAW}/server/${rel}" \
+        || curl -fsSL -m 60 --retry 3 -o "${tmp}/$(basename "$rel")" "${OPENALGO_RAW}/${rel}" \
+        || check_status "Could not download ${rel}."
+    echo "${tmp}/$(basename "$rel")"
+}
+
+# ---------------------------------------------------------------- nginx and TLS
+
+NGINX_AVAILABLE=/etc/nginx/sites-available
+NGINX_ENABLED=/etc/nginx/sites-enabled
+
+render() {
+    sed -e "s|@DOMAIN@|${DOMAIN:?}|g" -e "s|@INSTANCE@|${INSTANCE:?}|g" \
+        -e "s|@HTTP_PORT@|${HTTP_PORT:-}|g" -e "s|@WS_PORT@|${WS_PORT:-}|g" \
+        -e "s|@CERT@|${TLS_CERT:-}|g" -e "s|@KEY@|${TLS_KEY:-}|g" "$1"
+}
+
+# Puts <content file> at <path> and reloads nginx; a failed `nginx -t`
+# puts the old file back. Returns 1 when nothing changed.
+install_nginx_file() {
+    local src="$1" dest="$2" link="${3:-}" backup="" new_link=0
+    if [ -f "$dest" ] && cmp -s "$src" "$dest" && { [ -z "$link" ] || [ -L "$link" ]; }; then
+        return 1
+    fi
+    if [ -f "$dest" ]; then
+        backup="${dest}.bak.$(date +%Y%m%d_%H%M%S)"
+        cp -p "$dest" "$backup"
+    fi
+    install -m 0644 "$src" "$dest"
+    # The site is enabled before the test and the reload, so both see it.
+    if [ -n "$link" ] && [ ! -L "$link" ]; then
+        ln -s "$dest" "$link"
+        new_link=1
+    fi
+    if ! nginx -t >> "$LOG_FILE" 2>&1; then
+        if [ -n "$backup" ]; then mv "$backup" "$dest"; else rm -f "$dest"; fi
+        [ "$new_link" -eq 0 ] || rm -f "$link"
+        die "nginx refused the new ${dest} (nginx -t), so the old one was kept. See ${LOG_FILE}."
+    fi
+    systemctl reload nginx 2>/dev/null || systemctl restart nginx || check_status "nginx did not reload."
+    return 0
+}
+
+# Port 80 or 443 held by anything but nginx (another web server, a panel)
+# would leave nginx unable to listen: say which, before changing anything.
+check_web_ports() {
+    local port holders
+    for port in 80 443; do
+        holders=$(ss -H -ltnp "( sport = :${port} )" 2>/dev/null | grep -o 'users:(("[^"]*"' | cut -d'"' -f2 | sort -u | grep -vx nginx || true)
+        [ -z "$holders" ] || die "Port ${port} is already in use by ${holders//$'\n'/, }, and nginx needs it for OpenAlgo's site. Stop or remove that program and run the installer again."
+    done
+}
+
+# Once per host: request limits, the proxy snippet, and the site that closes
+# connections for every other name.
+setup_nginx_common() {
+    local tmp
+    check_web_ports
+    install -d -m 0755 "${OPENALGO_CONF_DIR}" "${OPENALGO_CONF_DIR}/tls" /etc/nginx/snippets
+    if [ ! -f "${OPENALGO_CONF_DIR}/tls/default.key" ]; then
+        openssl req -x509 -newkey rsa:2048 -nodes -days 3650 -subj "/CN=invalid" \
+            -keyout "${OPENALGO_CONF_DIR}/tls/default.key" -out "${OPENALGO_CONF_DIR}/tls/default.crt" \
+            >> "$LOG_FILE" 2>&1 || check_status "Could not make the fallback certificate."
+        chmod 0600 "${OPENALGO_CONF_DIR}/tls/default.key"
+    fi
+    rm -f "${NGINX_ENABLED}/default"
+    install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
+    install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
+    tmp=$(shared_file nginx/openalgo-default.conf)
+    install_nginx_file "$tmp" "${NGINX_AVAILABLE}/openalgo-default" "${NGINX_ENABLED}/openalgo-default" || true
+    systemctl enable --now nginx >> "$LOG_FILE" 2>&1 || check_status "nginx did not start."
+    nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t). See ${LOG_FILE}."
+    systemctl reload nginx || check_status "nginx did not reload."
+}
+
+# Writes a site from <template> as sites-available/<name> (default
+# openalgo-<instance>), with DOMAIN, INSTANCE, HTTP_PORT, WS_PORT, TLS_CERT
+# and TLS_KEY filled in. Returns 1 when it was already so.
+write_site() {
+    local template="$1" name="${2:-openalgo-${INSTANCE:?}}" out rc=0
+    out=$(mktemp)
+    render "$(shared_file "nginx/${template}")" > "$out"
+    install_nginx_file "$out" "${NGINX_AVAILABLE}/${name}" "${NGINX_ENABLED}/${name}" || rc=$?
+    rm -f "$out"
+    return "$rc"
+}
+
+remove_site() {
+    rm -f "${NGINX_ENABLED}/${1}" "${NGINX_AVAILABLE}/${1}"
+    nginx -t >> "$LOG_FILE" 2>&1 && systemctl reload nginx
+}
+
+# Sets TLS_CERT and TLS_KEY for DOMAIN: Let's Encrypt through certbot, or
+# with --no-tls (CI) a self-signed certificate.
+obtain_certificate() {
+    local email="$1" no_tls="$2"
+    if [ "$no_tls" -eq 1 ]; then
+        TLS_CERT="${OPENALGO_CONF_DIR}/tls/${DOMAIN}.crt"
+        TLS_KEY="${OPENALGO_CONF_DIR}/tls/${DOMAIN}.key"
+        if [ ! -f "$TLS_KEY" ]; then
+            openssl req -x509 -newkey rsa:2048 -nodes -days 365 -subj "/CN=${DOMAIN}" \
+                -addext "subjectAltName=DNS:${DOMAIN}" -keyout "$TLS_KEY" -out "$TLS_CERT" \
+                >> "$LOG_FILE" 2>&1 || check_status "Could not make a self-signed certificate."
+            chmod 0600 "$TLS_KEY"
+        fi
+        log_message "Using a self-signed certificate for ${DOMAIN} (--no-tls)." "$YELLOW"
+        return 0
+    fi
+    TLS_CERT="/etc/letsencrypt/live/${DOMAIN}/fullchain.pem"
+    TLS_KEY="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
+    if [ -f "$TLS_CERT" ]; then
+        log_message "Certificate for ${DOMAIN}: already there." "$GREEN"
+        return 0
+    fi
+    # A site of its own for the challenge, so an instance's live site (when
+    # changing its domain) is untouched whatever certbot does.
+    write_site openalgo-challenge.conf.template "openalgo-challenge-${INSTANCE:?}" || true
+    log_message "\nGetting a certificate for ${DOMAIN} from Let's Encrypt..." "$BLUE"
+    if ! certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos --email "$email" \
+        --deploy-hook "systemctl reload nginx" >> "$LOG_FILE" 2>&1; then
+        remove_site "openalgo-challenge-${INSTANCE}"
+        die "Let's Encrypt did not issue a certificate for ${DOMAIN}. Check that the domain's DNS points at this server and that ports 80 and 443 are open. Nothing else was changed. Details: ${LOG_FILE}."
+    fi
+    remove_site "openalgo-challenge-${INSTANCE}"
+}
+
+# ---------------------------------------------------------------- firewall and SSH
+
+setup_firewall() {
+    log_message "\nFirewall: only SSH, HTTP and HTTPS in..." "$BLUE"
+    {
+        ufw default deny incoming
+        ufw default allow outgoing
+        ufw allow OpenSSH || ufw allow 22/tcp
+        ufw allow 'Nginx Full'
+        ufw --force enable
+    } >> "$LOG_FILE" 2>&1 || check_status "Could not set up the firewall (ufw)."
+}
+
+# fail2ban for SSH, the web's settings: 5 failures in 10 minutes, a 1 hour
+# ban, the address running this installer exempt. Nothing here stops the
+# installation.
+setup_fail2ban() {
+    local ip ignore="127.0.0.1/8 ::1"
+    ask_yes_no "Set up fail2ban to block repeated failed SSH logins?" n || return 0
+    apt_install fail2ban || return 0
+    ip="${SSH_CLIENT%% *}"
+    if [ -n "$ip" ] && python3 -c 'import ipaddress, sys; ipaddress.ip_address(sys.argv[1])' "$ip" 2>/dev/null; then
+        ignore="${ignore} ${ip}"
+    fi
+    install -d -m 0755 /etc/fail2ban/jail.d
+    printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore" \
+        > /etc/fail2ban/jail.d/openalgo.conf
+    if systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban; then
+        log_message "fail2ban is on for SSH logins." "$GREEN"
+    else
+        log_message "fail2ban did not start (see: sudo journalctl -u fail2ban). The installation continues." "$YELLOW"
+    fi
+}
+
+# ---------------------------------------------------------------- backups
+
+# Copies an instance's data folder, which must be stopped, to
+# /var/backups/openalgo/<instance>/<timestamp>; prints the copy's path.
+backup_instance() {
+    local instance="$1" src dest
+    src=$(instance_data_path "$instance")
+    [ -d "$src" ] || die "The data folder of ${instance} (${src}) is missing."
+    dest="${OPENALGO_BACKUP_ROOT}/${instance}/$(date +%Y%m%d_%H%M%S)"
+    install -d -m 0700 "${OPENALGO_BACKUP_ROOT}" "${OPENALGO_BACKUP_ROOT}/${instance}"
+    cp -a "$src" "$dest" || check_status "Could not back up ${instance}."
+    echo "$dest"
+}
+
+# Puts a backup back in place of the instance's data folder (stopped).
+restore_instance() {
+    local instance="$1" backup="$2" dest
+    dest=$(instance_data_path "$instance")
+    find "$dest" -mindepth 1 -delete
+    cp -a "${backup}/." "$dest/" || check_status "Could not restore ${instance} from ${backup}."
+}
+
+# ---------------------------------------------------------------- native install steps
+
+# Installs the package: the given .deb (--deb), else the release's
+# (--version, or the latest) when none is installed yet. An installed
+# package is left alone: update.sh moves it.
+ensure_package() {
+    local deb="$1" version="$2" have want
+    have=$(installed_version)
+    if [ -n "$deb" ]; then
+        [ -f "$deb" ] || die "No package at ${deb}."
+        want=$(dpkg-deb -f "$deb" Version)
+        if [ "$have" = "$want" ]; then
+            log_message "openalgo-server ${have}: already installed." "$GREEN"
+            return 0
+        fi
+        [ -z "$have" ] || die "openalgo-server ${have} is installed. Move to ${want} with update.sh, which backs up and can roll back."
+        install_deb "$deb"
+        CHANGED=1
+        return 0
+    fi
+    if [ -n "$have" ]; then
+        if [ -n "$version" ] && [ "$version" != "$have" ]; then
+            die "openalgo-server ${have} is installed. Move to ${version} with update.sh, which backs up and can roll back."
+        fi
+        log_message "openalgo-server ${have}: already installed." "$GREEN"
+        return 0
+    fi
+    version="${version:-$(latest_version)}"
+    [ -n "$version" ] && [ "$version" != null ] || die "Could not find the latest OpenAlgo release."
+    log_message "\nInstalling openalgo-server ${version}..." "$BLUE"
+    install_deb "$(download_deb "$version")"
+    CHANGED=1
+}
+
+# Refuses a domain another instance already serves.
+check_domain_free() {
+    local domain="$1" instance="$2" other
+    for other in $(native_instances) $(docker_instances); do
+        [ "$other" = "$instance" ] && continue
+        if [ "$(instance_domain "$other")" = "$domain" ]; then
+            die "${domain} is already served by instance ${other}."
+        fi
+    done
+}
+
+# Creates native instance <instance> for <domain> with the next free ports,
+# sets its public address and offers to create the account. An instance
+# that exists is kept as it is (its domain must match).
+create_native_instance() {
+    local instance="$1" domain="$2" offset
+    if [ -f "${OPENALGO_CONF_DIR}/${instance}.conf" ]; then
+        [ "$(instance_domain "$instance")" = "$domain" ] \
+            || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
+        log_message "Instance ${instance} for ${domain}: already set up." "$GREEN"
+        return 0
+    fi
+    check_domain_free "$domain" "$instance"
+    offset=$(next_free_offset)
+    install -d -m 0755 "$OPENALGO_CONF_DIR"
+    printf '# OpenAlgo server instance %s: its ports. No secrets belong here.\nHTTP_PORT=%s\nWS_PORT=%s\n' \
+        "$instance" $((OPENALGO_FIRST_HTTP_PORT + offset)) $((OPENALGO_FIRST_WS_PORT + offset)) \
+        > "${OPENALGO_CONF_DIR}/${instance}.conf"
+    printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain"
+    install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
+    configure_public_address native "$instance" "$domain"
+    create_account native "$instance"
+    CHANGED=1
+    log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
+}
+
+# The instance's nginx site with its certificate (DOMAIN and INSTANCE set).
+setup_site() {
+    local email="$1" no_tls="$2"
+    HTTP_PORT=$(instance_http_port "$INSTANCE")
+    WS_PORT=$(instance_ws_port "$INSTANCE")
+    obtain_certificate "$email" "$no_tls"
+    if write_site openalgo.conf.template; then
+        CHANGED=1
+    fi
+}
+
+# Starts the instance if it is not running, then waits for it to answer.
+start_and_wait() {
+    local instance="$1" port
+    port=$(instance_http_port "$instance")
+    if ! instance_running "$instance"; then
+        log_message "\nStarting ${instance}..." "$BLUE"
+        if [ "$(instance_kind "$instance")" = native ]; then
+            systemctl enable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 \
+                || check_status "openalgo@${instance} did not start (see: sudo journalctl -u openalgo@${instance})."
+        else
+            compose "$instance" up -d >> "$LOG_FILE" 2>&1 || check_status "${instance} did not start (see: sudo openalgo-ctl logs ${instance})."
+        fi
+        CHANGED=1
+    fi
+    wait_for_app "$port" || die "${instance} is not answering on port ${port} (see: sudo openalgo-ctl logs ${instance})."
+}
+
+print_summary() {
+    local instance="$1" domain="$2"
+    log_message "\nOpenAlgo for ${domain} is running." "$GREEN"
+    log_message "  Open:                  https://${domain}" "$NC"
+    log_message "  Broker redirect URL:   https://${domain}/<broker>/callback (for example https://${domain}/zerodha/callback)" "$NC"
+    log_message "  SDK and API base URL:  https://${domain}   feed: wss://${domain}/ws" "$NC"
+    log_message "  Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup|reset ${instance}" "$NC"
+    log_message "After every restart of the server, sign in again: until then the API, webhooks and bots wait." "$YELLOW"
+}
+
+# A run that changed nothing says so (a second install.sh run).
+report_changes() {
+    if [ "$CHANGED" -eq 0 ]; then
+        log_message "Nothing changed: this server was already set up this way." "$GREEN"
+    fi
+}

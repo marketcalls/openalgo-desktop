@@ -11,6 +11,7 @@ Usage:
   openalgo-server config --data <folder> set host_server <https://your.domain>
   openalgo-server config --data <folder> set websocket_url <wss://your.domain/ws>
   openalgo-server status --data <folder> [--http <address:port>]
+  openalgo-server status --health [--http <address:port>]
   openalgo-server setup  --data <folder>
   openalgo-server reset  --data <folder>
   openalgo-server mcp    ...
@@ -34,6 +35,10 @@ pub(super) enum Command {
     },
     Status {
         data: PathBuf,
+        http: SocketAddr,
+    },
+    /// `status --health`: the container healthcheck. Opens no data folder.
+    Health {
         http: SocketAddr,
     },
     Setup {
@@ -166,14 +171,7 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
         "mcp" => Ok(Command::Mcp(rest.to_vec())),
         "serve" => serve(rest),
         "config" => config(rest),
-        "status" => {
-            let f = Flags::read(rest, &["data", "http"])?;
-            f.no_positional()?;
-            Ok(Command::Status {
-                data: f.data()?,
-                http: f.address("http", DEFAULT_HTTP)?,
-            })
-        }
+        "status" => status(rest),
         "setup" | "reset" => {
             let f = Flags::read(rest, &["data"])?;
             f.no_positional()?;
@@ -216,6 +214,26 @@ fn serve(rest: &[String]) -> Result<Command, String> {
         http_port: http.port(),
         ws_port: ws.port(),
     }))
+}
+
+/// `status`, or with `--health` (a switch, not a `--name value` pair) the
+/// healthcheck, which needs no data folder.
+fn status(rest: &[String]) -> Result<Command, String> {
+    let health = rest.iter().any(|a| a == "--health");
+    let rest: Vec<String> = rest.iter().filter(|a| *a != "--health").cloned().collect();
+    if health {
+        let f = Flags::read(&rest, &["http"])?;
+        f.no_positional()?;
+        return Ok(Command::Health {
+            http: f.address("http", DEFAULT_HTTP)?,
+        });
+    }
+    let f = Flags::read(&rest, &["data", "http"])?;
+    f.no_positional()?;
+    Ok(Command::Status {
+        data: f.data()?,
+        http: f.address("http", DEFAULT_HTTP)?,
+    })
 }
 
 fn config(rest: &[String]) -> Result<Command, String> {

@@ -1,0 +1,20 @@
+# OpenAlgo server: the temporary site for @DOMAIN@ while certbot gets its
+# certificate (docs/server-build.md, W9). Replaced by openalgo.conf.template.
+server {
+    listen 80;
+    listen [::]:80;
+    server_name @DOMAIN@;
+    server_tokens off;
+    root /var/www/html;
+
+    # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
+    set $openalgo_loggable 1;
+    if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {
+        set $openalgo_loggable 0;
+    }
+    access_log /var/log/nginx/@DOMAIN@_access.log combined if=$openalgo_loggable;
+
+    location / {
+        return 404;
+    }
+}

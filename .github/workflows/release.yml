@@ -540,6 +540,153 @@ jobs:
             echo "${name}: ${size} bytes ${digest:-(no digest reported)}"
           done
 
+  server:
+    # The server build's packages and image (docs/server-build.md, W11 and
+    # W12), from the same CI run as the installers: the two .debs that run
+    # built and its install smoke installed, and the image server.yml pushed
+    # and signed for the tagged commit on master, tagged with the version.
+    # Nothing is rebuilt. `latest` moves when the release is published
+    # (server-image-latest.yml), not while it is a draft.
+    name: server packages and image
+    needs: [verify, create-release]
+    if: needs.verify.outputs.mode == 'ci-bundles'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      actions: read
+      packages: write
+    env:
+      TAG: ${{ needs.verify.outputs.tag }}
+      SHA: ${{ needs.verify.outputs.sha }}
+      RUN_ID: ${{ needs.verify.outputs.ci_run_id }}
+      IMAGE: ghcr.io/marketcalls/openalgo-server
+    steps:
+      - name: Download the .debs of the CI run the gate approved
+        # Each artifact's zip must hash to the digest GitHub recorded when
+        # CI uploaded it; each package must carry this version.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          out="${RUNNER_TEMP}/server"
+          mkdir -p "$out"
+          for arch in amd64 arm64; do
+            name="server-deb-${arch}"
+            line=$(gh api --paginate "repos/${GITHUB_REPOSITORY}/actions/runs/${RUN_ID}/artifacts" \
+              --jq ".artifacts[] | select(.name == \"${name}\" and .expired == false) | \"\(.id) \(.digest)\"")
+            read -r id digest <<< "$line"
+            [ -n "${id:-}" ] || { echo "::error::CI run ${RUN_ID} has no unexpired ${name}."; exit 1; }
+            gh api "repos/${GITHUB_REPOSITORY}/actions/artifacts/${id}/zip" > "${RUNNER_TEMP}/${name}.zip"
+            [ "$digest" = "sha256:$(sha256sum "${RUNNER_TEMP}/${name}.zip" | cut -d' ' -f1)" ] \
+              || { echo "::error::${name} is not the file CI uploaded (${digest})."; exit 1; }
+            unzip -o -q "${RUNNER_TEMP}/${name}.zip" -d "$out"
+            deb="${out}/openalgo-server_${TAG#v}_${arch}.deb"
+            [ -f "$deb" ] || { echo "::error::${name} holds no $(basename "$deb")."; exit 1; }
+            [ "$(dpkg-deb -f "$deb" Version) $(dpkg-deb -f "$deb" Architecture)" = "${TAG#v} ${arch}" ] \
+              || { echo "::error::$(basename "$deb") is not version ${TAG#v} for ${arch}."; exit 1; }
+          done
+          ls -l "$out"
+      - name: The release is still a draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          draft=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .draft)
+          if [ "$draft" != "true" ]; then
+            echo "::error title=Release::Release ${RELEASE_ID} is no longer a draft, and this workflow changes only a draft. Release a new version instead."
+            exit 1
+          fi
+      - name: Attach the .debs to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          assets="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets"
+          upload_url=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .upload_url)
+          upload_url="${upload_url%%\{*}"
+          for file in "${RUNNER_TEMP}"/server/*.deb; do
+            name=$(basename "$file")
+            for id in $(gh api --paginate "$assets" --jq ".[] | select(.name == \"${name}\") | .id"); do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}"
+            done
+            gh api -X POST "${upload_url}?name=${name}" -H "Content-Type: application/octet-stream" \
+              --input "$file" --jq .name
+          done
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Tag the image CI built and signed for this commit
+        # The digest server.yml pushed for the tagged commit (sha-<commit>),
+        # verified against the workflow's keyless signature before it gets
+        # the version's tags.
+        id: image
+        run: |
+          set -euo pipefail
+          src="${IMAGE}:sha-${SHA::7}"
+          index=$(docker buildx imagetools inspect "$src" --format '{{json .Manifest}}' \
+            | python3 -c 'import json, sys; print(json.load(sys.stdin)["digest"])')
+          cosign verify "${IMAGE}@${index}" \
+            --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
+          version="${TAG#v}"
+          tags=(-t "${IMAGE}:${version}")
+          case "$version" in *-*) ;; *) tags+=(-t "${IMAGE}:${version%.*}") ;; esac
+          docker buildx imagetools create "${tags[@]}" "${IMAGE}@${index}"
+          docker buildx imagetools inspect "${IMAGE}@${index}" --format '{{json .Manifest}}' \
+            | python3 -c '
+          import json, sys
+          m = json.load(sys.stdin)
+          print("index", m["digest"])
+          for p in m.get("manifests", []):
+              plat = p.get("platform") or {}
+              if plat.get("architecture") in ("amd64", "arm64"):
+                  print(plat["architecture"], p["digest"])
+          ' > "${RUNNER_TEMP}/digests.txt"
+          cat "${RUNNER_TEMP}/digests.txt"
+      - name: The Server section of the release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          section=$(
+            echo "<!-- server:start -->"
+            echo "## Server"
+            echo
+            echo "OpenAlgo on your own Linux server: openalgo-server_${version}_amd64.deb and _arm64.deb for Ubuntu 22.04 and 24.04 and Debian 12 and 13 (SHA256SUMS.txt has their checksums), installed by server/install/install.sh; or the image ${IMAGE}:${version}, installed by server/install/install-docker.sh."
+            echo
+            echo "Image digests:"
+            while read -r what digest; do echo "- ${what}: \`${IMAGE}@${digest}\`"; done < "${RUNNER_TEMP}/digests.txt"
+            echo
+            echo "Verify the image's signature:"
+            echo
+            echo '```'
+            echo "cosign verify ${IMAGE}:${version} \\"
+            echo "  --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo "<!-- server:end -->"
+          )
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .body > "${RUNNER_TEMP}/body.md"
+          SECTION="$section" python3 - "${RUNNER_TEMP}/body.md" <<'PY'
+          import os, re, sys
+          path = sys.argv[1]
+          body = open(path, encoding="utf-8").read()
+          section = os.environ["SECTION"]
+          pattern = re.compile(r"<!-- server:start -->.*?<!-- server:end -->", re.S)
+          body = pattern.sub(lambda _: section, body) if pattern.search(body) else body.rstrip() + "\n\n" + section + "\n"
+          open(path, "w", encoding="utf-8").write(body)
+          PY
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" -F "body=@${RUNNER_TEMP}/body.md" --jq .id
+
   build:
     # The fallback, by hand (build: rebuild): every platform built again,
     # signed in its own build.
@@ -902,11 +1049,14 @@ jobs:
 
   checksums:
     name: update manifest, checksums and signing notes
-    needs: [verify, create-release, ci-bundles, build]
-    # After whichever of ci-bundles and build ran, once it succeeded.
+    needs: [verify, create-release, ci-bundles, build, server]
+    # After whichever of ci-bundles and build ran, once it succeeded, and
+    # after the server's packages are attached (ci-bundles only), so
+    # SHA256SUMS.txt covers them.
     if: >-
       !cancelled() && needs.create-release.result == 'success' &&
-      (needs.ci-bundles.result == 'success' || needs.build.result == 'success')
+      (needs.ci-bundles.result == 'success' || needs.build.result == 'success') &&
+      (needs.server.result == 'success' || needs.server.result == 'skipped')
     runs-on: ubuntu-latest
     timeout-minutes: 20
     permissions:

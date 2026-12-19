@@ -1,0 +1,17 @@
+#!/bin/sh
+# openalgo-server: stop every instance when the package is removed, never on
+# an upgrade (docs/server-build.md, W8).
+set -e
+
+case "$1" in
+    remove | deconfigure)
+        if [ -d /run/systemd/system ]; then
+            for unit in $(systemctl list-units --all --plain --no-legend 'openalgo@*.service' | awk '{print $1}'); do
+                systemctl stop "$unit" || true
+                systemctl disable "$unit" >/dev/null 2>&1 || true
+            done
+        fi
+        ;;
+esac
+
+exit 0
