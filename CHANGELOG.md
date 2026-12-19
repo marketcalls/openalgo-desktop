@@ -14,8 +14,10 @@ NSE's, and Strategy Builder and the straddle charts count a currency expiry
 to 12:30. **Strike Profile:** no gamma flip is shown where every gamma is
 zero. **CoinDCX:** a new crypto broker, the 40th: spot markets and USDT
 perpetual futures with fractional sizes, and option prices, depth and
-charts for BTC, ETH, SOL and XAUT. OpenAlgo web's AI Agent work comes in
-1.0.15.
+charts for BTC, ETH, SOL and XAUT. **RMoney:** signs in with your saved
+Interactive keys, with one market data session for quotes, charts and the
+live feed, and live order updates. **Zerodha:** NSE commodity (NCO) prices
+in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
 
 ### Compatibility with OpenAlgo web
 
@@ -23,7 +25,26 @@ This release carries the OpenAlgo web pull requests below; the sections
 after this one describe what each changes for you.
 `docs/web-sync/sync-2026-12-18.md` lists every web commit from `93dd8287f`
 to `c3ebf2976` with what the desktop did with it, and
-`docs/web-sync/sync-2026-12-18b.md` those from `c3ebf2976` to `5a2b53c22`.
+`docs/web-sync/sync-2026-12-18b.md` those from `c3ebf2976` to `5a2b53c22`,
+and `docs/web-sync/sync-2026-12-19.md` those from `5a2b53c22` to
+`166c16afe`.
+
+- marketcalls/openalgo#2849 (OpenAlgo web f0aa8904e): RMoney's key login,
+  market data session, history, margin, master contract and order updates
+  (RMoney, below). RMoney is a saved-keys broker in `GET /api/broker/list`
+  and its `/rmoney/callback` takes no `session=` post-back any more. Its
+  index rows in the master, and so in `/api/v1/search`, carry
+  `instrumenttype` `EQ`, as on the web. A margin request RMoney keeps
+  refusing as too fast answers 429 with a sentence that says so.
+- marketcalls/openalgo#2829 (OpenAlgo web 486fae864): Zerodha currency and
+  commodity feed prices by segment. The desktop already scaled CDS and BCD;
+  NCO is new.
+- marketcalls/openalgo#2250 (OpenAlgo web f5858122e): an empty Flattrade
+  book is told by the whole broker message. Shoonya, Zebu and TradeSmart,
+  which share Flattrade's transport, follow the same rule.
+- marketcalls/openalgo#2852 (OpenAlgo web dfd839c7f): the Straddle PnL
+  Simulator's days to expiry. The desktop's simulator already counted each
+  contract to its own cut-off; a test now holds it.
 
 - marketcalls/openalgo#2843 (OpenAlgo web 0535289d2): the CoinDCX broker
   (CoinDCX, below). `coindcx` is in the broker list of `/api/v1` and of the
@@ -68,6 +89,43 @@ to `c3ebf2976` with what the desktop did with it, and
   timeout" and the bot gave up. The token check before it refuses only a
   token Telegram refuses; a server error or a "too many requests" there no
   longer stops the start.
+
+### RMoney
+
+- **Sign in with your saved keys** (marketcalls/openalgo#2849). RMoney no
+  longer sends you to its website: save the **Interactive App Key**,
+  **Interactive Secret Key** and the Market Data keys on Broker
+  Configuration, and **Login with RMoney** signs you in with one click.
+  Market Data keys from another RMoney account are refused with a message
+  that says so. RMoney's old addresses with a port (`:3000`, `:4000`) no
+  longer answer; OpenAlgo uses the new ones.
+- **One market data session.** RMoney allows one market data session per
+  key, and quotes, charts and the live feed used to log each other out.
+  They now share one, a new login is made only when RMoney refused the
+  current session, and the live feed reconnects with a session renewed
+  elsewhere instead of going quiet.
+- **Charts** load long ranges quickly (daily history in one request), bars
+  sit on the session's grid with no repeated times, a candle RMoney sends
+  with a price outside its own range is left out, and trades after the
+  close go into the day's last bar.
+- **Symbols**: calendar spreads no longer take the real future's symbol,
+  one row is kept per symbol (the newest listing), a failed download keeps
+  your existing symbols, and a failed index list keeps the stored indices.
+- **Margin**: requests are spaced about a second apart, as RMoney's margin
+  calculator requires, and one refused as too fast is sent again.
+- **Order updates** arrive live over RMoney's order stream.
+
+### Zerodha
+
+- **Commodity (NCO) prices** in the live feed are divided by the segment's
+  unit, as Kite documents (marketcalls/openalgo#2829); they were 100 times
+  too large.
+
+### Flattrade, Shoonya, Zebu and TradeSmart
+
+- **A book that could not be read is no longer shown as empty**
+  (marketcalls/openalgo#2250): only the broker's exact "no data" answer
+  means an empty order, trade or position book.
 
 ### Telegram
 
