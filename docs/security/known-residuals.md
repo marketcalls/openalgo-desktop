@@ -15,10 +15,10 @@ tries each one the way a forger would.
 | --- | --- |
 | `GET /<broker>/callback` with `state` | Single-use `state` (only its hash stored), matched to the broker, 10-minute expiry |
 | `GET /<broker>/callback` without `state` (dhan, shoonya, zebu, tradesmart, flattrade, arrow, hdfcsky, hdfcsecurities, aliceblue, rupeezy, nuvama) | Only the newest pending sign-in of that broker started by the same browser session, within 3 minutes, once; all other pending rows of that broker and session dropped with it. Dhan: a repeated `consentAppId` must be the one this sign-in created |
-| `POST /<broker>/callback` (compositedge, rmoney `session=`) | Public and CSRF-exempt, so it needs the single-use `state` on its query; without a valid one it is refused |
+| `POST /<broker>/callback` (compositedge `session=`) | Public and CSRF-exempt, so it needs the single-use `state` on its query; without a valid one it is refused |
 | `POST /auth/broker/oauth/manual` (pasted address, tradesmart pasted token) | Signed-in user, CSRF token and same-origin check, and a pending sign-in for that broker started by the same browser session (by its `state`, else the newest one) |
 | `POST /<broker>/callback` (in-app login form, TOTP brokers) | Signed-in user, CSRF token and same-origin check |
-| `POST /<broker>/callback` with no fields (saved-key brokers: fivepaisaxts, ibulls, iifl, jainamxts, wisdom, deltaexchange, sahi, dhan_sandbox) | As the login form: signed-in user, CSRF token and same-origin check. The web signs these in on a `GET` of the callback; here that `GET` returns to the broker page and signs in nothing |
+| `POST /<broker>/callback` with no fields (saved-key brokers: fivepaisaxts, ibulls, iifl, jainamxts, rmoney, wisdom, coindcx, deltaexchange, sahi, dhan_sandbox) | As the login form: signed-in user, CSRF token and same-origin check. The web signs these in on a `GET` of the callback; here that `GET` returns to the broker page and signs in nothing |
 | `GET /<broker>/callback` without a query (definedge, nubra: the login OTP is texted as the page opens) | Signed-in user, a same-origin navigation only (`Sec-Fetch-Site` `same-origin` or `none`, else the app's own `Origin` or `Referer`), and the login limit. A cross-site open sends nothing, keeps a pending OTP and uses no login attempt; the page then offers Send OTP, the CSRF-checked `POST` above |
 | `GET /<broker>/initiate-oauth`, and `GET /<broker>/callback` without a query (redirect brokers; the web's first visit) | Creates no session; records a pending sign-in (what a state-less callback completes) only for the signed-in user on a same-origin navigation (`Sec-Fetch-Site` `same-origin` or `none`, else the app's own `Origin` or `Referer`; the app sends `Referrer-Policy: same-origin`). Any other open, another site's included, goes to the broker page and changes nothing: no pending row, none used up |
 | Session resume after restart | Only the encrypted stored session of this install, checked with the broker |
@@ -32,10 +32,9 @@ mismatch is refused and the live session and its stored row are left as they
 were. That account is the one the broker itself names for the session
 (marketcalls/openalgo#2337): Dhan's consent answer or its fund limits for a
 pasted token, never the client id saved here, and a token whose account Dhan
-does not name is refused; RMoney's profile of the posted session token, never
-the `userID` posted beside it, refused when RMoney does not confirm it. A
-CompositEdge or RMoney session whose account is not the market data keys'
-account is refused too. Saving a broker's settings again forgets an ended session's account,
+does not name is refused. A CompositEdge session whose account is not the
+market data keys' account is refused too, and so is an RMoney sign-in whose
+Market Data keys belong to another account than its Interactive keys. Saving a broker's settings again forgets an ended session's account,
 which is how a trader switches accounts. A state-less callback with no known
 account is refused.
 

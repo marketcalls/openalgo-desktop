@@ -68,8 +68,8 @@ in. Brokers fall into three groups.
 ## Brokers that sign in on their own website
 
 Zerodha, Fyers, Upstox, Dhan, Arrow, Paytm Money, Pocketful, HDFC Sky, HDFC
-Securities, IIFL Capital, Alice Blue, CompositEdge, RMoney, Flattrade,
-Shoonya, Zebu, TradeSmart, Rupeezy and Nuvama.
+Securities, IIFL Capital, Alice Blue, CompositEdge, Flattrade, Shoonya,
+Zebu, TradeSmart, Rupeezy and Nuvama.
 
 **Login with** takes you to the broker's login page. Log in there, approve
 access, and the broker sends you back to OpenAlgo, which finishes the sign-in
@@ -157,18 +157,27 @@ Notes:
 - **Samco** signs in with the saved API key and secret on its own **Connect**
   page, which also checks that your computer's internet address matches the
   static IP registered with Samco.
-- **Angel One, RMoney and Tradejini** need no API secret; Broker
-  Configuration does not ask for one.
+- **Angel One and Tradejini** need no API secret; Broker Configuration does
+  not ask for one.
 
 ## Brokers that sign in with saved keys
 
-The Symphony XTS brokers (5 Paisa (XTS), JainamXts, Ibulls, IIFL, Wisdom
-Capital), CoinDCX, Delta Exchange, Sahi and Dhan (Sandbox) sign in with the keys you saved:
+The Symphony XTS brokers (5 Paisa (XTS), JainamXts, Ibulls, IIFL, RMoney,
+Wisdom Capital), CoinDCX, Delta Exchange, Sahi and Dhan (Sandbox) sign in with the keys you saved:
 **Login with** signs you in with one click, with nothing to type. For the
-XTS brokers (and CompositEdge and RMoney, which sign in on their own
-website), also fill in the **Market Data App Key** and **Market Data Secret
-Key** on the Broker Configuration page; they are the market data keys from
-the same XTS account, and quotes and the live feed need them.
+XTS brokers (and CompositEdge, which signs in on its own website), also fill
+in the **Market Data App Key** and **Market Data Secret Key** on the Broker
+Configuration page; they are the market data keys from the same XTS account,
+and quotes and the live feed need them.
+
+**RMoney** signs in with the **Interactive App Key** and **Interactive Secret
+Key** from your RMoney XTS account; it no longer sends you to RMoney's
+website. The Market Data keys must belong to the same RMoney account as the
+Interactive keys, or the login is refused. RMoney allows one market data
+session per key, so quotes, charts and the live feed share one; RMoney's own
+platform or another program signing in with the same Market Data keys ends
+it, and OpenAlgo signs in to market data again on its own. Order updates
+come over RMoney's live order stream.
 
 **Sahi**: the API key is the key id (`pk_...`) and the API secret the
 `sahi_sk_...` secret from Sahi web, Profile, API Dashboard. Approve the key
