@@ -2112,15 +2112,16 @@ async fn page_on_a_post_only_route_serves_the_app() {
 
 /// A context with mock adapters standing in for brokers whose sign-in
 /// differs: Dhan (state-less consent redirect, pasted token), the Noren
-/// pages (may drop state), tradesmart (pasted token address), rmoney (XTS
-/// form-POST redirect), Kotak (form fields), jainamxts (signs in from the
+/// pages (may drop state), tradesmart (pasted token address),
+/// compositedge (XTS form-POST redirect; RMoney's until web #2849 moved it
+/// to its saved keys), Kotak (form fields), jainamxts (signs in from the
 /// saved keys alone).
 fn family_harness() -> (TestCtx, Vec<Arc<MockBroker>>) {
     let ids = [
         "dhan",
         "shoonya",
         "tradesmart",
-        "rmoney",
+        "compositedge",
         "kotak",
         "aliceblue",
         "nuvama",
@@ -2368,9 +2369,12 @@ async fn every_way_to_create_a_broker_session_refuses_a_forged_attempt() {
             "shoonya",
         ),
         ("GET callback without state, other account", "shoonya"),
-        ("XTS POST callback, no state", "rmoney"),
-        ("XTS POST callback, forged state", "rmoney"),
-        ("XTS POST callback, valid state, other account", "rmoney"),
+        ("XTS POST callback, no state", "compositedge"),
+        ("XTS POST callback, forged state", "compositedge"),
+        (
+            "XTS POST callback, valid state, other account",
+            "compositedge",
+        ),
         ("Pasted address, no CSRF token", "tradesmart"),
         ("Pasted address, cross-site", "tradesmart"),
         ("Pasted address, no pending sign-in", "tradesmart"),
@@ -2382,7 +2386,10 @@ async fn every_way_to_create_a_broker_session_refuses_a_forged_attempt() {
         ("Form login, no session", "kotak"),
         ("Form login, no CSRF token", "kotak"),
         ("Form login, cross-site", "kotak"),
-        ("XTS POST callback carrying login-form fields", "rmoney"),
+        (
+            "XTS POST callback carrying login-form fields",
+            "compositedge",
+        ),
         ("Form login, other account", "kotak"),
         ("AliceBlue callback, forged state", "aliceblue"),
         ("AliceBlue callback, no session cookie", "aliceblue"),
@@ -2446,7 +2453,7 @@ async fn every_way_to_create_a_broker_session_refuses_a_forged_attempt() {
         let xts = |q: &str| {
             Request::builder()
                 .method(Method::POST)
-                .uri(format!("/rmoney/callback{}", q))
+                .uri(format!("/compositedge/callback{}", q))
                 .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .header("sec-fetch-site", "cross-site")
                 .body(Body::from("session=%7B%22token%22%3A%22t1%22%7D"))
@@ -2553,7 +2560,7 @@ async fn every_way_to_create_a_broker_session_refuses_a_forged_attempt() {
                 *mock.auth_user_id.lock() = "U1".into();
                 with_session(
                     form(
-                        "/rmoney/callback",
+                        "/compositedge/callback",
                         &[("userid", "U1"), ("password", "p"), ("totp", "123456")],
                     ),
                     &cookie,
@@ -2839,7 +2846,7 @@ async fn xts_form_post_redirect_is_public_and_state_verified() {
     let form = |state: &str| {
         Request::builder()
             .method(Method::POST)
-            .uri(format!("/rmoney/callback?state={}", state))
+            .uri(format!("/compositedge/callback?state={}", state))
             .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
             .header("sec-fetch-site", "cross-site")
             .body(Body::from("session=%7B%22token%22%3A%22t1%22%7D"))
@@ -2849,8 +2856,8 @@ async fn xts_form_post_redirect_is_public_and_state_verified() {
     // reach the check.
     let (_, headers, _) = send_to(ctx, form("forged")).await;
     assert!(location(&headers).starts_with("/broker?error="));
-    let url = BrokerAuthService::start_oauth(ctx, "rmoney", None).await;
-    // The mock rmoney adapter has no authorize URL of its own; the catalogue
+    let url = BrokerAuthService::start_oauth(ctx, "compositedge", None).await;
+    // The mock compositedge adapter has no authorize URL of its own; the catalogue
     // builds the XTS one with the state on the return address.
     let url = url.unwrap();
     let ret = url::Url::parse(&url)

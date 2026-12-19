@@ -15,6 +15,10 @@
 //! option (`OptionType` 3 CE, 4 PE), anything else (4, a spread) is no
 //! contract.
 
+mod checked;
+#[cfg(test)]
+mod checked_tests;
+
 use super::{XtsBroker, XtsHooks};
 use crate::brokers::common::http;
 use crate::brokers::common::master_contract::{format_expiry, format_strike, parse_broker_expiry};
@@ -360,8 +364,11 @@ pub fn parse_index_list(code: u8, result: &Value) -> Vec<SymToken> {
 
 /// Download every configured segment plus both index lists. A segment
 /// download failure aborts (the web raises before truncating the table);
-/// a failing index list is logged and skipped (`mc:146-151`).
-pub(crate) async fn download(b: &XtsBroker) -> Result<Vec<SymToken>> {
+/// a failing index list is logged and skipped (`mc:146-151`). A member with
+/// a checked master (`XtsHooks::checked_master`, RMoney #2849) follows
+/// `checked`: its index rows come from `stored` when a list fails.
+pub(crate) async fn download(b: &XtsBroker, stored: Vec<SymToken>) -> Result<Vec<SymToken>> {
+    let checked = b.cfg.hooks.checked_master;
     let mut out = Vec::new();
     for seg in b.cfg.master_segments {
         let resp = b
@@ -392,7 +399,10 @@ pub(crate) async fn download(b: &XtsBroker) -> Result<Vec<SymToken>> {
                 b.cfg.name
             )));
         };
-        let rows = parse_segment(seg, body, &b.cfg.hooks);
+        let mut rows = parse_segment(seg, body, &b.cfg.hooks);
+        if checked {
+            rows = checked::segment(b.cfg.name, seg, body, rows)?;
+        }
         tracing::info!(
             broker = b.cfg.id,
             "Master segment {}: {} instruments",
@@ -401,6 +411,8 @@ pub(crate) async fn download(b: &XtsBroker) -> Result<Vec<SymToken>> {
         );
         out.extend(rows);
     }
+    let mut indices = Vec::new();
+    let mut index_failed = false;
     for code in [1u8, 11] {
         let url = format!(
             "{}?exchangeSegment={}",
@@ -419,17 +431,24 @@ pub(crate) async fn download(b: &XtsBroker) -> Result<Vec<SymToken>> {
         }
         .await;
         match res {
-            Ok(v) => out.extend(parse_index_list(
+            Ok(v) => indices.extend(parse_index_list(
                 code,
                 v.get("result").unwrap_or(&Value::Null),
             )),
-            Err(e) => tracing::warn!(
-                broker = b.cfg.id,
-                "Index list {} unavailable: {}",
-                code,
-                e.code()
-            ),
+            Err(e) => {
+                index_failed = true;
+                tracing::warn!(
+                    broker = b.cfg.id,
+                    "Index list {} unavailable: {}",
+                    code,
+                    e.code()
+                )
+            }
         }
     }
+    if checked {
+        indices = checked::indices(b.cfg.id, indices, index_failed, stored);
+    }
+    out.extend(indices);
     Ok(out)
 }

@@ -23,10 +23,16 @@ mod data;
 #[cfg(test)]
 mod documented_tests;
 mod funds;
+mod history;
+#[cfg(test)]
+mod history_tests;
 pub mod mapping;
 pub mod master_contract;
 #[cfg(test)]
 mod order_data_tests;
+pub mod order_feed;
+#[cfg(test)]
+mod order_feed_tests;
 mod orders;
 #[cfg(test)]
 mod parity_tests;
@@ -44,7 +50,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
-use crate::brokers::common::streaming::BrokerFeed;
+use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
@@ -67,10 +73,9 @@ pub enum XtsLogin {
     /// Redirect to `{interactive}/thirdparty?appKey&returnURL`; the callback
     /// `session` JSON carries `accessToken`, then
     /// `POST /user/session {appKey, secretKey, accessToken}` (compositedge).
+    /// RMoney used the same redirect, with a callback that held the session
+    /// token itself, until it moved to its key and secret (web #2849).
     OAuthAccessToken,
-    /// Same redirect; the callback `session` JSON already holds `token` and
-    /// `userID`; no `/user/session` call (rmoney).
-    OAuthSessionToken,
 }
 
 /// Which `xts-binary-packet` decoder a member uses.
@@ -151,6 +156,33 @@ pub struct XtsHooks {
     /// used, and every reconnect cancelled it again). The others log in at
     /// every connect, as their web clients do.
     pub feed_on_stored_session: bool,
+    /// One market-data session per key (RMoney, web #2849: every login
+    /// cancels the token before it). With `feed_on_stored_session`, the
+    /// feed's own login is shared with quotes and history; a refused token
+    /// is renewed only when nobody renewed it since (REST and feed alike);
+    /// a socket whose token was renewed meanwhile reconnects with the new
+    /// one; and a plain disconnect reconnects without a login.
+    pub one_market_session: bool,
+    /// A sign-in whose market data keys name another account than the
+    /// interactive keys is refused (RMoney, web #2849). The OAuth members
+    /// are always compared (web #2337).
+    pub market_account_must_match: bool,
+    /// The master as RMoney's web reads it since #2849: calendar spreads
+    /// (`InstrumentType` 4) are left out, cash and index rows are typed
+    /// `EQ`, one row per (symbol, exchange) is kept, the newest listing (the
+    /// highest token), and a failed index list carries the stored index
+    /// rows forward.
+    pub checked_master: bool,
+    /// History as RMoney's web reads it since #2849: a daily series in one
+    /// request, intraday bars labelled by their own start (a finished bar
+    /// is stamped with its last second, the forming one with its latest
+    /// tick), candles that cannot be drawn left out, and bars at or after
+    /// the session close folded into the session's last bar (the history
+    /// service, against the market calendar).
+    pub checked_history: bool,
+    /// Order updates over the XTS Interactive socket's `order` event
+    /// (RMoney, web #2849; `order_feed`).
+    pub order_socket: bool,
 }
 
 /// Which subscribe batches of several instruments a member's web client
@@ -255,9 +287,10 @@ pub(crate) fn timeframes(cfg: &XtsConfig) -> &'static [(&'static str, &'static s
     }
 }
 
-/// XTS third-party (OAuth) login URL for compositedge / rmoney
+/// XTS third-party (OAuth) login URL for compositedge
 /// (`frontend/src/pages/BrokerSelect.tsx:174`, `brlogin.py:967-979`). The
-/// `state` rides on the return URL so the callback can be verified.
+/// `state` rides on the return URL so the callback can be verified. RMoney
+/// left this sign-in for its key and secret (web #2849).
 pub fn thirdparty_url(
     broker: &str,
     api_key: &str,
@@ -266,7 +299,6 @@ pub fn thirdparty_url(
 ) -> Option<String> {
     let cfg: &XtsConfig = match broker {
         "compositedge" => &crate::brokers::compositedge::CONFIG,
-        "rmoney" => &crate::brokers::rmoney::CONFIG,
         _ => return None,
     };
     let enc = |s: &str| urlencoding::encode(s).into_owned();
@@ -298,6 +330,9 @@ pub struct XtsBroker {
     /// renewed, shared with the feed (`session`).
     market_session: Arc<session::MarketSessions>,
     order_pacer: Pacer,
+    /// RMoney's margin calculator answers 429 inside about a second of the
+    /// previous call (web #2849 `MARGIN_MIN_INTERVAL`).
+    margin_pacer: Pacer,
     socket_base: Option<String>,
 }
 
@@ -320,6 +355,7 @@ impl XtsBroker {
             market_keys: parking_lot::Mutex::new(None),
             market_session: Arc::default(),
             order_pacer: Pacer::per_second(10.0),
+            margin_pacer: Pacer::with_interval(funds::MARGIN_MIN_INTERVAL),
             socket_base: None,
         }
     }
@@ -394,6 +430,18 @@ impl XtsBroker {
         auth: &AuthToken,
         body: Option<&Value>,
     ) -> Result<Value> {
+        let (status, v) = self.interactive_answer(method, path, auth, body).await?;
+        self.check(status, v, path)
+    }
+
+    /// One interactive call's status and body, unchecked.
+    pub(crate) async fn interactive_answer(
+        &self,
+        method: Method,
+        path: &str,
+        auth: &AuthToken,
+        body: Option<&Value>,
+    ) -> Result<(reqwest::StatusCode, Value)> {
         let token = self.interactive_token(auth)?;
         let mut req = self
             .http
@@ -404,8 +452,43 @@ impl XtsBroker {
             req = req.json(b);
         }
         let resp = req.send().await?;
-        let (status, v): (_, Value) = http::read_json(self.cfg.id, resp).await?;
-        self.check(status, v, path)
+        http::read_json(self.cfg.id, resp).await
+    }
+
+    /// The session after `stale` was refused, for a member with one
+    /// market-data session per key: one another caller renewed since, else
+    /// a login of its own (`MarketSessions::renew_unless_renewed`). `None`
+    /// without market keys or when the login fails.
+    async fn renew_shared(&self, stale: &str) -> Option<Secret> {
+        let keys = self.market_keys()?;
+        let url = self.md_url("/auth/login");
+        let login = move || async move {
+            let s = auth::market_login(self, &keys, &url, true).await?;
+            Ok(session::SharedSession {
+                token: Secret::new(s.token.as_str()),
+                user_id: s.user_id,
+            })
+        };
+        match self
+            .market_session
+            .renew_unless_renewed(Some(stale), login)
+            .await
+        {
+            Ok((s, logged_in)) => {
+                if logged_in {
+                    tracing::info!(broker = self.cfg.id, "Market data session renewed");
+                }
+                Some(s.token)
+            }
+            Err(e) => {
+                tracing::warn!(
+                    broker = self.cfg.id,
+                    "Market data session could not be renewed: {}",
+                    e.code()
+                );
+                None
+            }
+        }
     }
 
     /// Envelope check shared by both APIs.
@@ -467,6 +550,7 @@ impl XtsBroker {
                 Some(t) => t.expose().to_string(),
                 None => self.md_token(auth),
             };
+            let token_used = token.clone();
             let mut req = self
                 .http
                 .request(method.clone(), self.md_url(path))
@@ -482,6 +566,13 @@ impl XtsBroker {
             let (status, v): (_, Value) = http::read_json(self.cfg.id, resp).await?;
             let invalid = v.get("type").and_then(Value::as_str) != Some("success")
                 && mapping::is_token_error(&mapping::error_text(&v));
+            if invalid && !retried && self.cfg.hooks.one_market_session {
+                retried = true;
+                if let Some(token) = self.renew_shared(&token_used).await {
+                    renewed = Some(token);
+                    continue;
+                }
+            }
             if invalid && !retried {
                 // Read before the keys and the login (TtlCache rule): a
                 // sign-in, resume or sign-out meanwhile clears the slot, and
@@ -583,7 +674,7 @@ impl Broker for XtsBroker {
             margin: self.cfg.hooks.margin_details,
             gtt: false,
             streaming: true,
-            order_feed: false,
+            order_feed: self.cfg.hooks.order_socket,
             depth_levels: &[5, 20],
         }
     }
@@ -696,8 +787,32 @@ impl Broker for XtsBroker {
         data::get_history(self, auth, req).await
     }
 
+    /// RMoney sends 1m bars after the close (NSE and BSE cash at
+    /// 15:38-15:39, indices from 15:30); their trades join the session's
+    /// last bar (web rmoney `_fit_to_session`, #2849).
+    fn history_folds_after_close(&self, req: &HistoryRequest) -> bool {
+        self.cfg.hooks.checked_history && req.interval != "D"
+    }
+
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {
-        master_contract::download(self).await
+        master_contract::download(self, Vec::new()).await
+    }
+
+    /// A member with a checked master carries its stored index rows (typed
+    /// `EQ`) into a download whose index list fails (web rmoney
+    /// `stored_index_rows`, #2849).
+    fn carries_stored(&self) -> Option<&'static str> {
+        self.cfg.hooks.checked_master.then_some("EQ")
+    }
+
+    async fn download_master_carrying(
+        &self,
+        _auth: &AuthToken,
+        stored: Vec<SymbolData>,
+    ) -> Result<MasterContract> {
+        Ok(MasterContract::new(
+            master_contract::download(self, stored).await?,
+        ))
     }
 
     /// After an app restart the market keys are not in memory: the feed
@@ -716,6 +831,22 @@ impl Broker for XtsBroker {
 
     async fn on_logout(&self) {
         self.remember_market_keys(None);
+    }
+
+    fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {
+        if !self.cfg.hooks.order_socket {
+            return Err(AppError::Unsupported("order_feed"));
+        }
+        let token = self.interactive_token(auth)?;
+        Ok(OrderFeed::Socket(Box::new(order_feed::XtsOrderFeed::new(
+            self.cfg,
+            self.http.clone(),
+            self.base_url.clone(),
+            self.socket_base.clone(),
+            Secret::new(token),
+            auth.user_id().map(str::to_string),
+            self.symbols.clone(),
+        ))))
     }
 
     fn create_feed(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {

@@ -197,7 +197,7 @@ fn old_code_to_release(cmd: &Command, report: &CommandReport) -> Option<Command>
 }
 
 /// What the worker task owns: where its calls go, and where it hands the
-/// subscribe answers' snapshots and a needed resync back to the feed.
+/// subscribe answers' snapshots and a refused token back to the feed.
 pub(super) struct WorkerSetup {
     pub(super) broker: &'static str,
     /// `XtsHooks::split_refused_batch` of the member.
@@ -206,7 +206,8 @@ pub(super) struct WorkerSetup {
     pub(super) url: String,
     pub(super) token: Secret,
     pub(super) snapshots: mpsc::Sender<String>,
-    pub(super) resync: Arc<AtomicBool>,
+    /// Set when XTS refuses the token (`CommandReport::reconnect`).
+    pub(super) token_refused: Arc<AtomicBool>,
 }
 
 /// The task the feed spawns: runs its commands until the feed drops the
@@ -220,5 +221,12 @@ pub(super) async fn subscription_worker(setup: WorkerSetup, rx: mpsc::Receiver<C
         gap: SUBSCRIBE_GAP,
         split: setup.split,
     };
-    run_commands(&target, rx, &setup.snapshots, &setup.resync, RETRY_BASE).await;
+    run_commands(
+        &target,
+        rx,
+        &setup.snapshots,
+        &setup.token_refused,
+        RETRY_BASE,
+    )
+    .await;
 }

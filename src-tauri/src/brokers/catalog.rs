@@ -79,8 +79,8 @@ pub fn has_daily_boundary(broker: &str) -> bool {
 pub fn auth_type(broker: &str) -> AuthType {
     match broker {
         "zerodha" | "fyers" | "upstox" | "dhan" | "arrow" | "paytm" | "pocketful" | "hdfcsky"
-        | "hdfcsecurities" | "flattrade" | "compositedge" | "iiflcapital" | "rmoney"
-        | "shoonya" | "zebu" | "tradesmart" | "aliceblue" | "rupeezy" | "nuvama" => AuthType::OAuth,
+        | "hdfcsecurities" | "flattrade" | "compositedge" | "iiflcapital" | "shoonya" | "zebu"
+        | "tradesmart" | "aliceblue" | "rupeezy" | "nuvama" => AuthType::OAuth,
         _ => AuthType::Form,
     }
 }
@@ -88,7 +88,9 @@ pub fn auth_type(broker: &str) -> AuthType {
 /// Brokers that sign in from the saved API key and secret alone, with no
 /// extra input (web brlogin signs these in on the first visit to
 /// `/<broker>/callback`): the XTS direct logins, CoinDCX, Delta Exchange and Dhan's
-/// sandbox, whose access token is the saved secret. Samco also needs no
+/// sandbox, whose access token is the saved secret. RMoney joined them when
+/// it left the XTS third-party (OAuth) redirect for its Interactive key and
+/// secret (web #2849). Samco also needs no
 /// input but has its own connect page (the static IP check). Sahi left
 /// this list with its TOTP keys (web #2441): its login card asks for the
 /// code, blank for a Regular key.
@@ -100,6 +102,7 @@ pub const SAVED_KEY_BROKERS: &[&str] = &[
     "ibulls",
     "iifl",
     "jainamxts",
+    "rmoney",
     "wisdom",
 ];
 
@@ -242,7 +245,7 @@ pub fn callback_binding(broker: &str, params: &HashMap<String, String>) -> Optio
 /// (XTS third-party login: `session=` in the body, `state` on the return
 /// URL's query).
 pub fn posts_callback(broker: &str) -> bool {
-    matches!(broker, "compositedge" | "rmoney")
+    matches!(broker, "compositedge")
 }
 
 /// Brokers that send a login OTP when their login page opens (web GET
@@ -361,7 +364,7 @@ fn authorize_url_string(
             enc(state)
         )),
         // XTS third-party login; the session comes back as `session`.
-        "compositedge" | "rmoney" => {
+        "compositedge" => {
             crate::brokers::families::xts::thirdparty_url(broker, api_key, redirect_url, state)
         }
         // Noren family: the authorize URL takes the app key (the half
@@ -592,7 +595,7 @@ pub fn extract_code(broker: &str, params: &HashMap<String, String>) -> Option<St
         "dhan" | "dhan_sandbox" => get("tokenId")
             .or_else(|| get("token_id"))
             .or_else(|| get("token")),
-        "compositedge" | "rmoney" => get("session"),
+        "compositedge" => get("session"),
         "paytm" => get("requestToken")
             .or_else(|| get("request_token"))
             .or_else(|| get("code")),
@@ -742,7 +745,10 @@ mod tests {
         assert!(!callback_carries_state("dhan"));
         assert!(!callback_carries_state("shoonya"));
         assert!(callback_carries_state("upstox"));
-        assert!(posts_callback("rmoney") && !posts_callback("zerodha"));
+        assert!(posts_callback("compositedge") && !posts_callback("zerodha"));
+        // RMoney left the third-party redirect for its key and secret
+        // (web #2849): nothing comes back to its callback.
+        assert!(!posts_callback("rmoney"));
         let p = q(&[("access_token", "tok"), ("uid", "U1")]);
         assert_eq!(
             pasted_token("tradesmart", &p),
@@ -1113,12 +1119,20 @@ mod tests {
                 }
             }
         }
-        // The page's own list missed these four, so their Connect went to
-        // the callback with no sign-in started.
-        for b in ["shoonya", "zebu", "tradesmart", "rmoney"] {
+        // The page's own list missed these (and RMoney, a saved-keys broker
+        // since web #2849), so their Connect went to the callback with no
+        // sign-in started.
+        for b in ["shoonya", "zebu", "tradesmart"] {
             assert_eq!(sign_in(b), SignIn::Redirect, "{}", b);
         }
-        for b in ["fivepaisaxts", "jainamxts", "ibulls", "iifl", "wisdom"] {
+        for b in [
+            "fivepaisaxts",
+            "jainamxts",
+            "ibulls",
+            "iifl",
+            "rmoney",
+            "wisdom",
+        ] {
             assert_eq!(sign_in(b), SignIn::SavedKeys, "{}", b);
         }
         // Sahi's card asks for a TOTP key's code (web #2441).

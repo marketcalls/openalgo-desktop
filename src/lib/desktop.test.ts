@@ -57,9 +57,9 @@ describe('isExternalHttpUrl', () => {
 
 describe('desktopBrokerLoginUrl', () => {
   it('sends every broker the server calls a redirect to the server-side sign-in start', () => {
-    // Shoonya, Zebu, TradeSmart and RMoney were missing from a list the page
-    // used to keep, so their Connect went to /<broker>/callback and failed.
-    for (const b of ['zerodha', 'dhan', 'aliceblue', 'shoonya', 'zebu', 'tradesmart', 'rmoney']) {
+    // Shoonya, Zebu and TradeSmart were missing from a list the page used to
+    // keep, so their Connect went to /<broker>/callback and failed.
+    for (const b of ['zerodha', 'dhan', 'aliceblue', 'shoonya', 'zebu', 'tradesmart']) {
       expect(desktopBrokerLoginUrl(b, 'redirect')).toBe(`/${b}/initiate-oauth`)
     }
   })
