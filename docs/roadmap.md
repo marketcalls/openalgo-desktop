@@ -112,36 +112,38 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 
 ## 1.0.14: OpenAlgo Desktop on your own server
 
-Decided by the maintainer on 2026-12-17: 1.0.14 is the server build, and the Agent work planned for 1.0.14 moves to 1.0.15. The plan is [server-build.md](server-build.md).
+Decided by the maintainer on 2026-12-17: 1.0.14 is the server build, and the Agent work planned for 1.0.14 moves to 1.0.15. Decided on 2026-12-18: Linux and Docker, like OpenAlgo web's server install; OpenScript live runs on an embedded JavaScript engine instead of headless Chromium; locked after restart stays; `openalgo-server` on GHCR; product identity `server`; Docker and web security requirements binding on the plan. The plan is [server-build.md](server-build.md).
 
-A trader installs OpenAlgo Desktop on their own Ubuntu server, natively or in Docker, and opens it in a browser on their own domain over HTTPS, as with OpenAlgo web's server install. The same repository and the same release tag make the desktop installers, a server `.deb` for x64 and ARM64, and a Docker image for both. The desktop app does not change.
+A trader installs OpenAlgo Desktop on their own Linux server (Ubuntu 22.04 or 24.04, Debian 12 or 13), natively or in Docker, and opens it in a browser on their own domain over HTTPS, as with OpenAlgo web's server install. The same repository and the same release tag make the desktop installers, a server `.deb` for x64 and ARM64, and a Docker image for both (`ghcr.io/marketcalls/openalgo-server`, signed). Docker also lets a Windows or macOS host run it; on the trader's own computer the answer stays the desktop app, so no Windows or macOS server package is planned. The desktop app does not change.
 
 The architecture is one headless instance per trader: the same Rust crate built without Tauri as `openalgo-server`, nginx and Let's Encrypt in front, one systemd instance per trader (`openalgo@<name>`), each with its own data folder and ports. After a restart the vault stays locked until the trader signs in, as on the desktop.
 
 ### Phase 1: it runs without a window
 
-- `desktop` and `server` Cargo features: Tauri, its plugins and `webkit2gtk` become optional, so the server build needs no GTK or WebKit.
-- The `openalgo-server` binary (`serve`, `setup`, `reset`, `config`, `status`), grown from `examples/e2e_server.rs`, stopping cleanly on SIGTERM.
+- `desktop` and `server` Cargo features: Tauri, its plugins and `webkit2gtk` become optional, so the server build needs no GTK or WebKit; the ngrok tunnel and the LAN toggle are not compiled into it.
+- The `openalgo-server` binary (`serve`, `setup`, `reset`, `config`, `status`, `status --health`), grown from `examples/e2e_server.rs`, stopping cleanly on SIGTERM.
 - A keystore for the server that never touches the OS keychain.
-- OpenScript live runs open the runner page in headless Chromium, one browser with a tab per run, so backtest and live still run the same engine.
+- OpenScript live runs on the same TypeScript engine (`openalgo-script` 0.9.0) embedded in the process through QuickJS, one runtime and one thread per run, with a memory limit and a time limit per run. The host supplies the few globals the runner uses, `Intl.DateTimeFormat` among them, and its requests go to the app's router in process. The openscript conformance suite runs through it in CI, so backtest and live still run the same engine. No browser anywhere.
 
 ### Phase 2: safe on the internet
 
-- A trusted proxy: behind nginx each visitor is their own caller for rate limits, sign-in budgets and bans, instead of everyone sharing one identity. The session cookie is `Secure` on the https domain.
-- Account setup and start fresh from the command line over SSH, so nobody on the internet can claim a fresh server.
+- A trusted proxy: behind nginx each visitor is their own caller for rate limits, sign-in budgets and bans, instead of everyone sharing one identity, and never "this computer" (Remote MCP included). The session cookie is `Secure` on the https domain.
+- Web hardening: HSTS, `Permissions-Policy` and the existing security headers from the app as well as nginx, a CSP without loopback, and only the configured domain answered.
+- Account setup and start fresh from the command line over SSH, so nobody on the internet can claim a fresh server; TOTP required at the first sign-in (reversible by the maintainer).
 - Server wording on the pages: Server Settings shows the bind host, ports and domain read-only; no LAN toggle or ngrok tunnel.
 - Times on a UTC server: the four places that still read the computer's own time zone (alert times, the Telegram chart's dates, Groww's order reference date, system information) move to IST.
 - An alert on the trader's channels when the server has restarted and waits for a sign-in.
 
 ### Phase 3: ship it
 
-- The `.deb` and a systemd template unit with hardening.
+- The `.deb` (Ubuntu and Debian) and a systemd template unit with hardening.
 - `install.sh`, `install-multi.sh`, `update.sh` (with rollback), `change-domain.sh` and `openalgo-ctl`, asking what the web's installers ask.
-- The Docker image (x64 and ARM64, Debian trixie, user 1000), compose with ports on `127.0.0.1` only, and `install-docker.sh`.
-- CI jobs for both builds, gated by `ci-ok`, and the release publishing both `.deb`s and the image.
+- The Docker image (x64 and ARM64, distroless, user 1000, read-only root, no capabilities), compose with ports on `127.0.0.1` only and resource limits, and `install-docker.sh`; published to GHCR with GitHub's own token, signed with cosign, with SBOM and provenance.
+- CI jobs for both builds on Linux, gated by `ci-ok`: the server build and tests on x64 and ARM64, the conformance suite, install smoke on Ubuntu and Debian, the container checks (hadolint, Trivy, the hardening test), and a web scan (headers, cookies, Host refusal, anonymous routes, OWASP ZAP baseline); the release publishing both `.deb`s and the image digests.
+- A security review: the `security-audit` skill and an independent review, findings fixed before release.
 - The install guide and a user guide chapter.
 
-Open questions for the maintainer, before phase 2 is built, are listed at the end of [server-build.md](server-build.md#open-questions-for-the-maintainer).
+Estimate: 34.5 to 56 Claude hours ([server-build.md](server-build.md#estimate)). Open questions for the maintainer are listed at the end of [server-build.md](server-build.md#open-questions-for-the-maintainer).
 
 ### Web changes since `93dd8287f`, outside the Agent
 

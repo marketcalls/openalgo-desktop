@@ -14,6 +14,40 @@ NSE's, and Strategy Builder and the straddle charts count a currency expiry
 to 12:30. **Strike Profile:** no gamma flip is shown where every gamma is
 zero. OpenAlgo web's AI Agent work comes in 1.0.15.
 
+### OpenAlgo on your own server
+
+- **OpenAlgo Desktop now runs on your own Linux server**, as
+  `openalgo-server`: the same app with no window, opened in a browser at
+  `https://<your domain>`, trading with your computer off. Ubuntu 22.04 or
+  24.04 or Debian 12 or 13, on x64 or ARM64: a `.deb` installed by
+  `server/install/install.sh` (one trader) or `install-multi.sh` (several),
+  or the Docker image `ghcr.io/marketcalls/openalgo-server`, installed by
+  `install-docker.sh`. The installers set up nginx, a Let's Encrypt
+  certificate and the firewall; `update.sh` updates outside market hours
+  and rolls back what does not come up; `change-domain.sh` moves an
+  instance; `openalgo-ctl` shows, restarts and backs up instances. The
+  install guide is `server/README.md`; using it is in
+  `docs/user/own-server.md`.
+- **The same addresses as OpenAlgo web's server install**: the API and the
+  app at `https://<your domain>`, the feed at `wss://<your domain>/ws`, the
+  broker redirect URL `https://<your domain>/<broker>/callback`.
+  TradingView, GoCharting, Chartink and Flow webhooks reach the server
+  directly, with no tunnel. <!-- verify: lane114/proxy -->
+- **Locked after every restart, as on the desktop.** After a reboot, an
+  update or a crash, the API, webhooks and bots wait until you sign in.
+- **Safe on the open internet by default**: your login is created over SSH,
+  never from a browser, and two-factor sign-in is required
+  <!-- verify: lane114/keystore-cli -->; each visitor has their own
+  request limits and sign-in attempts <!-- verify: lane114/proxy -->;
+  Remote MCP is off; there is no ngrok tunnel or network-access switch;
+  the app listens only behind nginx; the image is signed, and the
+  installers refuse one whose signature does not check out.
+- **OpenScript live runs on the server** use the same engine as the chart
+  and the backtest, inside the server with no browser, with limits per run
+  (memory, and time per bar) so one script cannot hold up the others.
+  <!-- verify: lane114/embedded -->
+- The desktop app does not change.
+
 ### Compatibility with OpenAlgo web
 
 This release carries the OpenAlgo web pull requests below; the sections

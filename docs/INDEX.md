@@ -12,8 +12,10 @@ OpenAlgo Desktop is the single-user desktop version of
 [OpenAlgo web](https://github.com/marketcalls/openalgo): the same screens, the
 same `/api/v1` on `http://127.0.0.1:5000` and the same market data feed on
 `ws://127.0.0.1:8765`, installed on one computer with no server, no Python
-and no `.env` file. Where a page below describes something the desktop does
-differently from the web, it says so.
+and no `.env` file. From 1.0.14 the same app also runs on the trader's own
+Linux server as `openalgo-server`, behind nginx on their own domain. Where a
+page below describes something the desktop does differently from the web, it
+says so.
 
 ---
 
@@ -70,17 +72,23 @@ page per endpoint.
 
 ## Install and operate
 
-There is no server install in the desktop. The installers for Windows and
-Linux (x64 and ARM64) and macOS (Apple Silicon and Intel) replace OpenAlgo web's Ubuntu server install, its
-Docker image and its optional gthread web server: one person installs the app
-on their own computer, signs in and connects a broker, and every setting is
-made inside the app. To run OpenAlgo on a server, a VPS, a Raspberry Pi or in
-Docker, use [OpenAlgo web](https://github.com/marketcalls/openalgo)
+Two builds. The desktop app's installers for Windows and Linux (x64 and
+ARM64) and macOS (Apple Silicon and Intel): one person installs the app on
+their own computer, signs in and connects a broker, and every setting is made
+inside the app. And from 1.0.14 the server build, `openalgo-server`, which
+takes the place of OpenAlgo web's server install: a `.deb` for Ubuntu 22.04
+and 24.04 and Debian 12 and 13 (x64 and ARM64) with installers, or a signed
+Docker image, behind nginx and Let's Encrypt on the trader's own domain, one
+instance per trader. On a Raspberry Pi, use
+[OpenAlgo web](https://github.com/marketcalls/openalgo)
 ([docs.openalgo.in](https://docs.openalgo.in)).
 
 | Topic | Entry point |
 | --- | --- |
-| Supported systems (and what is not supported: headless Linux, Docker, Raspberry Pi, running as a service) | README, [Supported systems](../README.md#supported-systems) |
+| Supported systems for the desktop app (and what it does not support: headless Linux, Docker, Raspberry Pi, running as a service) | README, [Supported systems](../README.md#supported-systems) |
+| OpenAlgo on your own Linux server: native install (one trader or several), Docker, updates and rollback, domain change, backups, `openalgo-ctl`, verifying the image with cosign, the security defaults | [server/README.md](../server/README.md) |
+| Using it on a server: DNS and Cloudflare, two-factor sign-in, signing in after every restart, the broker redirect URL, the SDK and WebSocket addresses, webhooks, Remote MCP | [user/own-server.md](user/own-server.md) |
+| A server problem: locked after a restart, a port in use, a strategy stopped for memory or a slow bar, certificate renewal, Cloudflare 521, an image the installer refused | [user/troubleshooting.md](user/troubleshooting.md#on-your-own-server) |
 | Download, check and install; opening the unsigned app the first time | README, [Download and install](../README.md#download-and-install) and [Opening the app the first time](../README.md#opening-the-app-the-first-time-unsigned-installers) |
 | Starting, quitting, and what stops when the app is closed or the computer sleeps | README, [Running the app](../README.md#running-the-app) · [user/troubleshooting.md](user/troubleshooting.md#quitting-openalgo-and-when-the-computer-sleeps) |
 | Ports 5000 and 8765, changing them, a port already in use | README, [Ports](../README.md#ports) · [user/troubleshooting.md](user/troubleshooting.md#the-app-says-a-port-is-already-in-use) |
@@ -111,7 +119,7 @@ Docker, use [OpenAlgo web](https://github.com/marketcalls/openalgo)
 | Telegram and WhatsApp (native in the desktop, no Python) | [api/telegram-services/](api/telegram-services/) · [api/whatsapp-services/](api/whatsapp-services/) · [port/messaging-manual-test.md](port/messaging-manual-test.md) |
 | The market data feed: how broker ticks reach the app, your scripts and the sandbox | [websocket-architecture.md](websocket-architecture.md) |
 | OpenAlgo Mobile: what the desktop must build (device sign-in, `product` in app-info) before the phone app can sign in to it | [mobile.md](mobile.md) |
-| A headless server build for Ubuntu and Docker on the trader's own domain (a plan: scope, installers, CI, estimate) | [server-build.md](server-build.md) |
+| The server build for Ubuntu, Debian and Docker on the trader's own domain: its design, scope, security checklist and decisions | [server-build.md](server-build.md) · the install guide [server/README.md](../server/README.md) |
 
 Not in the desktop: the Python Strategy Host (`/python`) and the pandas
 backtesters (Portfolio Backtester, SIP Backtester, Portfolio Analyzer). The app has no pages for them; README,
@@ -128,7 +136,7 @@ desktop counterpart.
 | --- | --- |
 | First-time contributor setup: dev ports, the `dev_server` example, the shared build folder, the CI gates, code health | [contributing.md](contributing.md) |
 | The rules every change follows: the web compatibility contract, invariants, conventions, code health, known pitfalls | [CLAUDE.md](../CLAUDE.md) |
-| System design: processes, the axum server, the 8765 feed, services, the event bus, the sandbox engine, databases, the key vault, the order reconciler, the OpenScript runner window | [architecture.md](architecture.md) |
+| System design: the two builds, processes, the axum server, the 8765 feed, services, the event bus, the sandbox engine, databases, the key vault, the order reconciler, the OpenScript runner host (a window on desktop, embedded QuickJS on a server) | [architecture.md](architecture.md) |
 | The market data path in detail: broker feeds, fan-out on 8765, folding and skips under load, Socket.IO pushes | [websocket-architecture.md](websocket-architecture.md) |
 | Adding or changing a broker in Rust | [broker-integration-guide.md](broker-integration-guide.md) · the `broker-integration` skill ([.claude/skills/broker-integration/SKILL.md](../.claude/skills/broker-integration/SKILL.md)) |
 | Every route and Socket.IO event the frontend uses, page by page | [port/frontend-backend-contract.md](port/frontend-backend-contract.md) |

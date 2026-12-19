@@ -1,8 +1,9 @@
 # Architecture
 
-How OpenAlgo Desktop is built: one process on the trader's computer that
-holds the window, the HTTP server, the market data feed, the services, the
-sandbox engine and the databases. Written for contributors; module paths are
+How OpenAlgo Desktop is built: one process on the trader's computer (or, in
+the server build, on their own server) that holds the window, the HTTP
+server, the market data feed, the services, the sandbox engine and the
+databases. Written for contributors; module paths are
 under `src-tauri/src/` unless they start with `src/` (the React frontend).
 
 The rules every change follows (the web compatibility contract, the order
@@ -10,6 +11,7 @@ path invariants, code health) are in [CLAUDE.md](../CLAUDE.md). This page
 describes the shape they apply to.
 
 - [The 30-second version](#the-30-second-version)
+- [Two builds: the desktop app and the server](#two-builds-the-desktop-app-and-the-server)
 - [One process](#one-process)
 - [The HTTP server](#the-http-server)
 - [The market data feed on 8765](#the-market-data-feed-on-8765)
@@ -19,7 +21,7 @@ describes the shape they apply to.
 - [Databases](#databases)
 - [The key vault](#the-key-vault)
 - [The order reconciler](#the-order-reconciler)
-- [The OpenScript runner window](#the-openscript-runner-window)
+- [The OpenScript runner host](#the-openscript-runner-host)
 - [MCP](#mcp)
 - [Other modules](#other-modules)
 - [How this differs from OpenAlgo web](#how-this-differs-from-openalgo-web)
@@ -53,6 +55,28 @@ Tauri window ---- loads ----> http://127.0.0.1:5000  (the React app, as on the w
   ZeroMQ bus between them and its Python bots are all replaced by Rust code in
   one process.
 
+## Two builds: the desktop app and the server
+
+The same crate builds two programs (`docs/server-build.md`):
+
+| | The desktop app | The server build (from 1.0.14) |
+| --- | --- | --- |
+| Cargo features | default: `desktop`, `custom-protocol`, `runner-window` | `--no-default-features --features server` |
+| Binary | `openalgo-desktop` (`main.rs`, the shell in `desktop.rs`) | `openalgo-server` (`bin/openalgo-server.rs`, `headless/`) |
+| Window | Tauri, WebView2 / WKWebView / WebKitGTK | None: no Tauri, GTK or WebKit is linked |
+| Reached at | `http://127.0.0.1:5000`, the feed on 8765 | `https://<domain>` through nginx, which proxies to `127.0.0.1` (native) or a container's published loopback ports (Docker) |
+| Visitor identity | `Source::Local`, `Lan`, or the tunnel | `Source::Local` or a proxied visitor, named only by the `--trusted-proxy` peer's headers <!-- verify: lane114/proxy --> |
+| OpenScript runner host | A hidden window per run | QuickJS embedded in the process, a runtime and a thread per run <!-- verify: lane114/embedded --> |
+| Account setup, start fresh | The desktop window | `openalgo-server setup` and `reset` on the command line <!-- verify: lane114/keystore-cli --> |
+| Not in the build | | The ngrok tunnel and the LAN toggle <!-- verify: lane114/proxy -->, the in-app updater, Tauri commands |
+| Packaging | NSIS, `.dmg`, `.deb`, AppImage | A `.deb` with a systemd template unit (`server/`), and a Docker image (`Dockerfile`, `docker-compose.yaml`) |
+
+Everything below the shell is shared: start-up (`startup.rs`: opening the
+data folder, `start_services`), the HTTP server, the feed, the services, the
+databases and the key vault. Both lock the vault until the trader signs in
+after every start. `openalgo-server` reads flags only (`--data` on every
+command), never the environment.
+
 ## One process
 
 **Start.** `main.rs` checks for the `mcp` subcommand first: `openalgo-desktop
@@ -74,6 +98,14 @@ plugins, and runs `setup`:
    (OpenScript runs and schedules), Chartink, and the 8765 feed service.
 3. **Open the main window** and register the OpenScript runner host.
 
+The server build's start is `headless/serve.rs`: it takes the folder lock,
+opens the data folder through the same `open_upgrading`, pins the listeners
+to the command line's addresses, calls the same `start_services`, sets the
+embedded runner host, and stops the same way on SIGTERM or SIGINT, within 40
+seconds plus 5 for blocking work. A port in use or a refused data folder is a
+sentence on standard error and a non-zero exit, which systemd and Docker
+show.
+
 Everything runs on the Tauri-owned tokio multi-thread runtime
 (`tauri::async_runtime`). Every spawned task is owned (a `JoinHandle` or
 `JoinSet` aborted on shutdown); see "Resource hygiene" in CLAUDE.md.
@@ -83,7 +115,7 @@ Everything runs on the Tauri-owned tokio multi-thread runtime
 | Window | Loads | Notes |
 | --- | --- | --- |
 | `main` | `http://127.0.0.1:<port>/` in a release build; Vite on `http://localhost:5173` in a debug build | While the server is not running it shows `src-tauri/bootstrap/index.html` ("OpenAlgo is starting", or the port-in-use page with a **Port** box and **Try again**). Navigation to other local ports is blocked (`commands::main_window_may_load`). |
-| `openscript-runner-<n>` | `/openscript-runner.html#run=<id>&token=<secret>` | One hidden window per live OpenScript run: not visible, not in the taskbar, background throttling off, no capability (no IPC). See [below](#the-openscript-runner-window). |
+| `openscript-runner-<n>` | `/openscript-runner.html#run=<id>&token=<secret>` | One hidden window per live OpenScript run: not visible, not in the taskbar, background throttling off, no capability (no IPC). See [below](#the-openscript-runner-host). |
 
 **Tauri commands** (`commands/mod.rs`) are the shell-only actions:
 `startup_status` and `retry_server` (the start-up page), `restart_server`
@@ -382,11 +414,13 @@ The rules and the per-broker status are in
 [Order placement outcomes](port/order-outcomes.md); what the trader sees is in
 [Health monitoring](health-monitoring.md#unconfirmed-orders).
 
-## The OpenScript runner window
+## The OpenScript runner host
 
 OpenScript runs on the TypeScript engine (`openalgo-script`) that the chart
 and the backtest use, so backtest and live cannot drift. There is no Rust
-OpenScript engine.
+OpenScript engine. What hosts a live run's copy of that engine is the
+`RunnerHost` (`trading/runner/host.rs`): a hidden window in the desktop app,
+the engine embedded in the process in the server build.
 
 - **Backtests** run in a Web Worker in the page
   (`src/lib/trading/backtestWorker.ts`, entry `backtestWorkerEntry.ts`).
@@ -396,6 +430,18 @@ OpenScript engine.
   no session: it gets a per-run secret in its URL fragment and talks only to
   the runner's host routes, `/openscript/runner/host/<run>/...`
   (`server/routes/openscript_runner.rs`), with the `X-Runner-Token` header.
+- **On the server** (no window), the same engine, bundled with the page's
+  run driver into `dist/runner-embedded.js` (`src/runner/embedded.ts`), runs
+  in QuickJS through `rquickjs` (`trading/runner/embedded/`): one runtime
+  and one owned thread per run, with the few globals the page used supplied
+  by the host (timers, `fetch`, an `Intl.DateTimeFormat` shim on
+  `chrono-tz`). Its requests go to the app's router in process, never
+  through a socket, and in the server build the host routes answer only
+  that in-process call. Each run has a memory limit (256 MB) and time
+  limits (120 seconds to load and replay history, 5 seconds a bar); a run
+  over one ends with a sentence that says which, and the others carry on.
+  The openscript conformance suite runs through this host in CI.
+  <!-- verify: lane114/embedded -->
 - **What feeds it.** Not the event bus and not the 8765 feed: a pump task per
   run in Rust reads history for new bars every 10 seconds and the run's open
   orders every 2 seconds, and queues frames in the run's inbox
@@ -469,5 +515,6 @@ reference](mcp-tool-reference.md).
 | Strategies in Python, pandas backtesters | Present | Not in the desktop |
 | Flow (`/flow`) | Python executor; APScheduler jobs in server-local time | Native Rust (`src-tauri/src/flow/`); schedules in IST, run while the app is open; nodes call `/api/v1` in process |
 | Agent | Python, on agno | Native Rust (`src-tauri/src/agent/`), from 1.0.4 |
-| OpenScript live runs | In the browser page that started them | In a hidden window per run, fed by Rust |
+| OpenScript live runs | In the browser page that started them | In a hidden window per run (desktop) or embedded QuickJS (server), fed by Rust |
+| Server install | `install/install.sh`, Docker Hub image, `.env` | `server/install/install.sh`, a `.deb`, a signed GHCR image; no `.env`; account setup over SSH; locked until sign-in after every restart |
 | Order outcomes | Accepted or failed | Accepted, refused or uncertain, settled by the order reconciler |

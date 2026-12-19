@@ -13,7 +13,9 @@ with Tauri 2, a Rust backend and the OpenAlgo React frontend.
 
 One person installs it on their own machine, signs in, connects one broker and
 trades. There is no server to set up and **no `.env` file**: every credential
-and setting is entered and managed inside the app.
+and setting is entered and managed inside the app. From 1.0.14 the same crate
+also builds `openalgo-server`, the app without a window for the trader's own
+Linux server (see Server build); it is still one trader per instance.
 
 Target platforms, all first-class:
 
@@ -24,6 +26,7 @@ Target platforms, all first-class:
 | macOS Intel and Apple Silicon | `.dmg` |
 | Linux x64 | AppImage and `.deb` |
 | Linux ARM64 (aarch64) | AppImage and `.deb`. Every native dependency must compile on ARM64 Linux; CI builds it. |
+| Linux server, x64 and ARM64 | `openalgo-server` `.deb` (Ubuntu 22.04 and 24.04, Debian 12 and 13) and the Docker image `ghcr.io/marketcalls/openalgo-server`. See Server build. |
 
 Raspberry Pi is not supported (maintainer, 2026-10-16): it is not a tested or
 targeted device, and Pi users run OpenAlgo web, which supports the Pi. The
@@ -388,6 +391,52 @@ unchanged:
   keeps the stop (and alerts once); exit orders that cannot be saved, or
   were saved in a form that cannot be read back, stop further exits.
 
+## Server build
+
+One crate, two builds (`docs/server-build.md`; install guide
+`server/README.md`): the desktop app (default features `desktop`,
+`custom-protocol`, `runner-window`) and `openalgo-server`
+(`--no-default-features --features server`: `src/headless/`,
+`bin/openalgo-server.rs`), packaged by `server/` (the `.deb`, the systemd
+unit, the installers), `Dockerfile` and `docker-compose.yaml`.
+
+- **Only `desktop` code may use Tauri.** Tauri, its plugins, `webkit2gtk`,
+  `desktop.rs`, `commands/`, `updater.rs`, the ngrok tunnel and the LAN
+  toggle <!-- verify: lane114/proxy --> are behind `desktop`. Start-up
+  (`startup.rs`), services, routes and the runner core compile without it:
+  no Tauri type in code both builds reach. What the server must not offer is left out of its build, not
+  hidden. CI's `server-build` fails on any window crate in `cargo tree`.
+- **A change is done only when both builds pass**: clippy and tests with
+  the default features and with `--no-default-features --features server`
+  (CI's `rust-test` and `server-build`), and the Server workflow
+  (`server.yml`) for a change under `server/`, `Dockerfile` or
+  `docker-compose.yaml`. A `#[cfg(feature = ...)]` adds no `#[allow]`.
+- **The trusted-proxy rule.** Forwarding headers name a visitor only when
+  the socket peer is exactly the `--trusted-proxy` address (nginx on
+  loopback natively, the compose network's gateway in Docker); that caller
+  is `Source::Proxied(addr)`, never `Lan`. Any other peer's headers are
+  ignored. HTTP and the feed's handshake classify alike.
+  <!-- verify: lane114/proxy -->
+- **"This computer" is `Source::Local`, never an address.** A request
+  through nginx from the server itself carries 127.0.0.1. Every check that
+  means this computer (account setup, `/mcp` with Remote MCP off, remote
+  order placement) reads the `Source`, never `ip().is_loopback()` or
+  `is_local(ip)`. <!-- verify: lane114/proxy -->
+- **The runner's host routes answer only the in-process engine on a
+  server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
+  router in process; no socket, nginx included, reaches them.
+  <!-- verify: lane114/embedded -->
+- **Setup, start fresh and password reset are command-line only on a
+  server** (`openalgo-server setup` and `reset`), and TOTP is required at
+  the first sign-in. <!-- verify: lane114/keystore-cli -->
+- **Flags only.** `openalgo-server` reads no environment variable, needs
+  `--data` on every command, and takes no secret as an argument. Installers
+  write ports into `/etc/openalgo/<instance>.conf` or the compose
+  `command:`, and settings through `openalgo-server config`.
+- **Nothing restarts an instance behind the trader's back.** Every start
+  locks the vault until sign-in, so the package never restarts one;
+  `update.sh` refuses market hours and rolls back what does not come up.
+
 ## Security model
 
 Single user, local machine. Whoever controls the OS account controls the app;
@@ -554,7 +603,11 @@ Decided:
   Backtests already run in a Web Worker. Live runs use the same engine in a
   hidden Tauri window: the app reads new bars every 10 s (`bar_poll`) and
   passes them, with order frames, through the run's inbox, so backtest and
-  live cannot drift.
+  live cannot drift. The server build has no window: the same bundle runs
+  in QuickJS inside the process (`trading/runner/embedded`, `rquickjs`
+  pinned; maintainer, 2026-12-18), a runtime and a thread per run with
+  memory and time limits, and the openscript conformance suite runs through
+  it in CI. <!-- verify: lane114/embedded -->
   No Rust OpenScript engine until a cross-engine conformance corpus exists.
 - **MCP** is native Rust (`rmcp`): one tool registry mapping to services, served
   over stdio (the app binary with an `mcp` subcommand) and streamable HTTP at
@@ -920,8 +973,11 @@ worktree onto master. CI builds fresh and is unaffected.
   test pins it): pages reach updates through `/api/update/*` and the
   `restart_to_update` command. `docs/release/updates.md` has the whole
   chain.
-- `tauri` carries its `test` feature as a dev-dependency off Windows (the
-  mock runtime the updater tests drive the real plugin with), so
+- `tauri` gets its `test` feature off Windows (the mock runtime the updater
+  tests drive the real plugin with) through the crate's own `tauri-mock`
+  feature (`tauri?/test`), turned on by a dev-dependency of the crate on
+  itself, never a dev-dependency on `tauri`: with `desktop` off it adds
+  nothing, so the server build's tests link no Tauri and need no GTK.
   `clippy --all-targets` and the test builds compile `tauri` a second time.
   Not on Windows: an app built on the mock runtime links window code that
   needs the common-controls v6 manifest, and a test executable without it
