@@ -87,7 +87,6 @@ It asks:
    never blocked). The default is no.
 5. **Your OpenAlgo login**: user name, email and password, typed on the
    server. Nobody can create the account from a browser.
-   <!-- verify: lane114/keystore-cli -->
 
 Then it:
 
@@ -251,7 +250,7 @@ file. <!-- verify: lane114/proxy -->
 2. Open `https://<your domain>` and sign in with the login you created.
 3. Set up two-factor sign-in (TOTP) with an authenticator app when OpenAlgo
    asks. On the server it is required, and nothing else opens until it is
-   done. <!-- verify: lane114/keystore-cli -->
+   done.
 4. Enter your broker keys on **Broker Configuration** and log in to your
    broker from **Select Broker**, as in the desktop app.
 
@@ -425,18 +424,19 @@ update.
 
 On the server, the account is created and reset only from the command line,
 over SSH, so nobody who finds your domain can claim a fresh server or reset
-your password from a browser. <!-- verify: lane114/keystore-cli -->
+your password from a browser.
 
 - **`sudo openalgo-ctl setup [instance]`** creates the login (user name,
   email, password) if the installer did not. It refuses when the instance
-  already has an account. <!-- verify: lane114/keystore-cli -->
+  already has an account.
 - **`sudo openalgo-ctl reset [instance]`**, after a forgotten password, does
   what **Forgot password** does in the desktop app: you confirm by typing,
   choose a new password, and your account, settings, strategies and history
-  stay. Your broker keys, API key and two-factor sign-in are set up again,
-  because nothing locked with the old password can be opened without it.
+  stay. Your broker keys, API key, two-factor sign-in and the other saved
+  secrets (Telegram and WhatsApp bots, AI model keys) are set up again, and
+  every signed-in browser and device is signed out, because nothing locked
+  with the old password can be opened without it.
   Copy the new API key into your tools afterwards.
-  <!-- verify: lane114/keystore-cli -->
 
 Both stop the instance while they run and start it again afterwards.
 
@@ -484,7 +484,7 @@ it up so that only you can use it:
 | Request limits at nginx (50 a second for the API, 10 a second for pages, per visitor) in front of OpenAlgo's own limits | One noisy client cannot flood the app |
 | Webhook addresses, which carry their secret, are never written to nginx's logs | A log file does not give away a webhook |
 | OpenAlgo takes the visitor's address only from nginx, so limits, sign-in attempts and bans count per visitor <!-- verify: lane114/proxy --> | One bad client cannot use up everyone's sign-in attempts or get you banned |
-| The login is created and reset only over SSH; two-factor sign-in (TOTP) is required <!-- verify: lane114/keystore-cli --> | A fresh server cannot be claimed by whoever opens it first, and a leaked password alone does not open your broker account |
+| The login is created and reset only over SSH; two-factor sign-in (TOTP) is required | A fresh server cannot be claimed by whoever opens it first, and a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
 | Remote MCP off; no ngrok tunnel and no "Allow access from other devices" switch in the server build <!-- verify: lane114/proxy --> | AI clients reach the server only once you turn them on, and nginx is the only way in |
 | The service runs as the user `openalgo` with systemd's sandboxing (no capabilities, read-only system, private temporary files); the data folder is readable by that user only | A fault in the app reaches nothing else on the server |

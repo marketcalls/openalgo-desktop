@@ -67,7 +67,7 @@ nothing answered on HTTPS: see
 Your OpenAlgo login is created on the server, over SSH, while installing
 (or later with `sudo openalgo-ctl setup`). Nobody can create it from a
 browser: until it exists, the page at `https://algo.example.com` says to
-create it on the server. <!-- verify: lane114/keystore-cli -->
+create it on the server.
 
 At your first sign-in in the browser, OpenAlgo asks you to set up two-factor
 sign-in (TOTP) before anything else opens: scan the QR code with an
@@ -75,16 +75,16 @@ authenticator app (Google Authenticator, Microsoft Authenticator, Authy or
 similar) and enter the six-digit code it shows. From then on every sign-in
 asks for the password and a fresh code. On the server this is required, not
 optional, because a password alone is one leak away from your broker
-account. <!-- verify: lane114/keystore-cli -->
+account.
 
 Then add your broker keys on **Broker Configuration** and log in to your
 broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.md)).
 
 **Forgot your password?** There is no **Forgot password** in the browser on
 a server. Run `sudo openalgo-ctl reset` over SSH: your account, settings and
-history stay; you enter your broker keys again, set up two-factor sign-in
+history stay; you enter your broker keys again (and your Telegram,
+WhatsApp and AI model keys, if you used them), set up two-factor sign-in
 again and copy the new API key into your tools.
-<!-- verify: lane114/keystore-cli -->
 
 ## Signing in after every restart
 
@@ -213,7 +213,6 @@ Leave Remote MCP off if you do not use an AI client. More in
   <!-- verify: lane114/proxy -->
 - **Setup and password reset only from the command line**
   (`openalgo-ctl setup` and `reset`), and two-factor sign-in is required.
-  <!-- verify: lane114/keystore-cli -->
 - **No update notice in the app.** Update with `update.sh` outside market
   hours ([Updating](../../server/README.md#updating)).
 - **OpenScript live runs** use the same engine as the chart and the

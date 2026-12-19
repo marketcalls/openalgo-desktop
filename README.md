@@ -241,7 +241,6 @@ sudo ./install.sh
 
 The server stays locked after every restart until you sign in, as the
 desktop app does, and two-factor sign-in is required.
-<!-- verify: lane114/keystore-cli -->
 The install guide
 (updates and rollback, several traders, Docker, backups, `openalgo-ctl`,
 checking the image's signature, the security defaults) is

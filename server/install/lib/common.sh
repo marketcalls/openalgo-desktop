@@ -387,19 +387,25 @@ configure_public_address() {
 }
 
 # `openalgo-server <command> --data <folder> <rest>` for a stopped instance,
-# native or Docker.
+# native or Docker, as the service's user (the data folder's owner; setup
+# refuses a folder another user owns). setup and reset ask on the terminal,
+# so in Docker they get one (-it); they refuse while a server holds the
+# folder, which is why the instance is stopped first.
 run_server_command() {
-    local kind="$1" instance="$2" command="$3"
+    local kind="$1" instance="$2" command="$3" tty=()
     shift 3
     if [ "$kind" = native ]; then
         as_service "$command" --data "${OPENALGO_DATA_ROOT}/${instance}" "$@"
     else
-        compose "$instance" run --rm --no-deps openalgo-server "$command" --data /data "$@"
+        case "$command" in setup | reset) tty=(-it) ;; esac
+        compose "$instance" run --rm --no-deps ${tty[@]+"${tty[@]}"} openalgo-server "$command" --data /data "$@"
     fi
 }
 
-# Creates the account (W6) on a stopped instance. A run without a terminal,
-# or a build that cannot do it yet, leaves it for `openalgo-ctl setup`.
+# Creates the account (W6) on a stopped instance, before its first start:
+# `openalgo-server setup` asks for the user name, email and password on the
+# terminal. A run without a terminal leaves it for `openalgo-ctl setup`; a
+# setup that fails is not fatal and says how to run it again.
 create_account() {
     local kind="$1" instance="$2"
     if [ ! -t 0 ]; then

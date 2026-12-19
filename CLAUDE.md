@@ -426,8 +426,31 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
   router in process; no socket, nginx included, reaches them.
 - **Setup, start fresh and password reset are command-line only on a
-  server** (`openalgo-server setup` and `reset`), and TOTP is required at
-  the first sign-in. <!-- verify: lane114/keystore-cli -->
+  server** (`openalgo-server setup` and `reset`, run with the server
+  stopped, from a terminal, as the user that owns the data folder; never a
+  password in an argument or the environment). The rules live in one
+  place, `security::account_rules` (`AccountRules` on `AppState`): the
+  desktop keeps its defaults, and `serve` calls `use_server_rules()`
+  before any listener starts. Then `POST /setup` answers 403 from every
+  browser (window proof included) with the command to run, start fresh
+  has no route, and two-factor sign-in is required: the first sign-in
+  after setup or a reset answers `totp_setup_required` and enrolls an
+  authenticator (`/auth/login/totp-setup`) before any session, key, broker
+  or feed opens; every later sign-in asks for the code, and
+  `/auth/2fa/configure` refuses switching it off.
+  `SERVER_REQUIRES_TWO_FACTOR` in that module is the only switch for
+  reversing the requirement (the maintainer's call); there is no switch
+  for the command-line-only account. A new way to create, reset or sign in
+  to the account reads `AccountRules`, never the build.
+- **The server opens without a keychain.** `openalgo-server` opens its data
+  folder with `startup::server_open_options()` (`OpenOptions::server()`,
+  `security::keystore::NoKeyStore`: finds nothing, refuses writes, never
+  opens unlocked), so the one-time move of an earlier build's keychain
+  keys never starts. The `keyring` crate is optional and enabled by
+  `desktop` only; CI's `server-build` fails if `keyring`, `dbus`,
+  `secret-service` or `zbus` appear in the server's `cargo tree`
+  (`docs/port/no-keychain.md`, "The OpenAlgo server"). New server code that
+  opens the folder uses these options, never `OpenOptions::production()`.
 - **Flags only.** `openalgo-server` reads no environment variable, needs
   `--data` on every command, and takes no secret as an argument. Installers
   write ports into `/etc/openalgo/<instance>.conf` or the compose
@@ -440,7 +463,9 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 
 Single user, local machine. Whoever controls the OS account controls the app;
 the job is to keep secrets off disk in usable form, out of logs, and away from
-anything that is not the signed-in user.
+anything that is not the signed-in user. These are the desktop's rules; where
+the server build differs (account setup and reset, two-factor sign-in, the
+keystore), the "Server build" section above says so.
 
 - **No `.env`, no plaintext secrets on disk, no OS keychain** (maintainer
   decision 2026-10-13, KEY-01, `docs/port/no-keychain.md`). The
