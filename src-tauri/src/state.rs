@@ -68,6 +68,15 @@ pub enum ServerStatus {
     Failed { message: String },
 }
 
+/// Listener addresses fixed over the stored settings
+/// ([`AppState::reload_config`] keeps them).
+struct ListenerPin {
+    http_port: u16,
+    ws_port: u16,
+    /// `None` keeps the stored bind address (the tests' pin).
+    bind_host: Option<String>,
+}
+
 pub struct AppState {
     pub sqlite: Arc<SqliteDb>,
     pub logs: Arc<LogsDb>,
@@ -80,8 +89,9 @@ pub struct AppState {
     pub clock: Arc<dyn Clock>,
     pub config: RwLock<ServerConfig>,
     /// Listener ports fixed for this context's lifetime over the stored
-    /// settings and the development override (tests on ephemeral ports).
-    port_pin: RwLock<Option<(u16, u16)>>,
+    /// settings and the development override (tests on ephemeral ports,
+    /// and the server build's command line).
+    port_pin: RwLock<Option<ListenerPin>>,
     pub sessions: WebSessionStore,
     pub limiter: RateLimiter,
     pub api_keys: ApiKeyCache,
@@ -687,9 +697,12 @@ impl AppState {
             let conn = self.sqlite.conn()?;
             ServerConfig::load(&conn)?
         };
-        if let Some((http_port, ws_port)) = *self.port_pin.read() {
-            c.http_port = http_port;
-            c.ws_port = ws_port;
+        if let Some(pin) = &*self.port_pin.read() {
+            c.http_port = pin.http_port;
+            c.ws_port = pin.ws_port;
+            if let Some(host) = &pin.bind_host {
+                c.bind_host = host.clone();
+            }
         }
         *self.config.write() = c.clone();
         Ok(c)
@@ -703,11 +716,29 @@ impl AppState {
     /// it.
     #[cfg(feature = "test-support")]
     pub fn pin_listener_ports(&self, http_port: u16, ws_port: u16) {
-        *self.port_pin.write() = Some((http_port, ws_port));
-        let mut c = self.config.write();
-        c.http_port = http_port;
-        c.ws_port = ws_port;
-        c.bind_host = "127.0.0.1".into();
+        self.pin_listeners(None, http_port, ws_port);
+        self.config.write().bind_host = "127.0.0.1".into();
+    }
+
+    /// Fix the listeners over the stored settings for this context's
+    /// lifetime: both ports and, when given, the bind address. The server
+    /// build's command line (`openalgo-server serve --http --ws`) and the
+    /// tests' `pin_listener_ports` (`None`: the stored address).
+    pub fn pin_listeners(&self, bind_host: Option<&str>, http_port: u16, ws_port: u16) {
+        let pin = ListenerPin {
+            http_port,
+            ws_port,
+            bind_host: bind_host.map(str::to_string),
+        };
+        {
+            let mut c = self.config.write();
+            c.http_port = pin.http_port;
+            c.ws_port = pin.ws_port;
+            if let Some(host) = &pin.bind_host {
+                c.bind_host = host.clone();
+            }
+        }
+        *self.port_pin.write() = Some(pin);
     }
 
     /// Port the listener is actually bound to (falls back to the setting).

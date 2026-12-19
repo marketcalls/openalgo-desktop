@@ -1,0 +1,246 @@
+//! The real `openalgo-server serve` process (docs/server-build.md, W2): it
+//! opens a data folder of its own, listens on the ports its command line
+//! names, keeps the keys locked until a sign-in, refuses a second copy on
+//! the same folder, and stops cleanly when asked.
+//!
+//! As in `mcp_subcommand`, every child runs with an empty environment whose
+//! home and app-data variables point at a fresh temporary folder, on
+//! ephemeral ports, held by a [`Guard`] that kills and reaps it on every
+//! path, with a timeout on every wait. A child that logs the desktop app's
+//! start line is another checkout's build and is stopped at once.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+const DESKTOP_START_LINE: &str = "Starting OpenAlgo Desktop";
+const SERVER_START_LINE: &str = "Starting OpenAlgo server";
+const LISTENING: &str = "OpenAlgo server listening on http://";
+/// macOS examines a freshly linked binary before its first run (CLAUDE.md:
+/// up to 9 s on a loaded Mac), and the first open creates every database.
+const FIRST_START: Duration = Duration::from_secs(120);
+
+struct Guard {
+    child: Child,
+    _home: tempfile::TempDir,
+    lines: mpsc::Receiver<String>,
+    seen: Vec<String>,
+}
+
+impl Drop for Guard {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+impl Guard {
+    /// `openalgo-server serve` on `data` with ephemeral ports.
+    fn serve(data: &Path) -> Guard {
+        let home = tempfile::tempdir().unwrap();
+        let h = home.path();
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_openalgo-server"));
+        cmd.arg("serve")
+            .arg("--data")
+            .arg(data)
+            .args(["--http", "127.0.0.1:0", "--ws", "127.0.0.1:0"])
+            .env_clear()
+            .env("HOME", h)
+            .env("USERPROFILE", h)
+            .env("APPDATA", h)
+            .env("LOCALAPPDATA", h)
+            .env("XDG_DATA_HOME", h)
+            .env("XDG_CONFIG_HOME", h)
+            .env("TMPDIR", h)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        // Windows sockets do not initialise without SystemRoot.
+        #[cfg(windows)]
+        for var in ["SystemRoot", "windir"] {
+            if let Some(v) = std::env::var_os(var) {
+                cmd.env(var, v);
+            }
+        }
+        let mut child = cmd.spawn().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let out = child.stdout.take().unwrap();
+        let tx_out = tx.clone();
+        std::thread::spawn(move || {
+            for l in BufReader::new(out).lines().map_while(Result::ok) {
+                let _ = tx_out.send(l);
+            }
+        });
+        let err = child.stderr.take().unwrap();
+        std::thread::spawn(move || {
+            for l in BufReader::new(err).lines().map_while(Result::ok) {
+                let _ = tx.send(l);
+            }
+        });
+        Guard {
+            child,
+            _home: home,
+            lines: rx,
+            seen: Vec::new(),
+        }
+    }
+
+    fn collect(&mut self) {
+        while let Ok(l) = self.lines.try_recv() {
+            if l.contains(DESKTOP_START_LINE) {
+                let _ = self.child.kill();
+                panic!(
+                    "{} started the desktop app; it was stopped at once. The shared target \
+                     directory probably holds another checkout's build: rebuild and rerun.",
+                    env!("CARGO_BIN_EXE_openalgo-server")
+                );
+            }
+            self.seen.push(l);
+        }
+    }
+
+    /// The HTTP address the server logged, within `limit`.
+    fn listening(&mut self, limit: Duration) -> SocketAddr {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            self.collect();
+            if let Some(addr) = self.seen.iter().find_map(|l| {
+                let rest = &l[l.find(LISTENING)? + LISTENING.len()..];
+                rest.split_whitespace().next()?.parse().ok()
+            }) {
+                return addr;
+            }
+            if let Ok(Some(s)) = self.child.try_wait() {
+                self.collect();
+                panic!(
+                    "the server exited ({}) before listening: {:#?}",
+                    s, self.seen
+                );
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        panic!(
+            "the server did not listen within {:?}: {:#?}",
+            limit, self.seen
+        );
+    }
+
+    /// Wait for exit; `None` after `limit` (the guard then kills it).
+    fn wait(&mut self, limit: Duration) -> Option<ExitStatus> {
+        let end = Instant::now() + limit;
+        while Instant::now() < end {
+            if let Ok(Some(s)) = self.child.try_wait() {
+                // The reader threads end with the pipes; take what is left.
+                std::thread::sleep(Duration::from_millis(100));
+                self.collect();
+                return Some(s);
+            }
+            self.collect();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        None
+    }
+
+    fn said(&self, text: &str) -> bool {
+        self.seen.iter().any(|l| l.contains(text))
+    }
+}
+
+/// Status and body of a `POST` of `body` to `path`.
+fn post(addr: SocketAddr, path: &str, body: &str) -> (u16, String) {
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(30))).unwrap();
+    write!(
+        s,
+        "POST {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         Connection: close\r\n\r\n{}",
+        path,
+        addr,
+        body.len(),
+        body
+    )
+    .unwrap();
+    let mut reply = String::new();
+    s.read_to_string(&mut reply).unwrap();
+    let status = reply
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let body = reply
+        .split_once("\r\n\r\n")
+        .map(|(_, b)| b.to_string())
+        .unwrap_or_default();
+    (status, body)
+}
+
+fn data_folder(root: &tempfile::TempDir) -> PathBuf {
+    root.path().join("instance")
+}
+
+/// Ask the server to stop as a service manager does.
+#[cfg(unix)]
+fn request_stop(g: &Guard) {
+    let pid = libc::pid_t::try_from(g.child.id()).unwrap();
+    assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+}
+
+#[test]
+fn serves_locked_refuses_a_second_copy_and_stops_on_request() {
+    let root = tempfile::tempdir().unwrap();
+    let data = data_folder(&root);
+    let mut g = Guard::serve(&data);
+    let http = g.listening(FIRST_START);
+    assert!(g.said(SERVER_START_LINE));
+    assert_ne!(http.port(), 5000);
+
+    // Locked until the trader signs in: the web's 503 envelope, with or
+    // without a key.
+    let (status, body) = post(http, "/api/v1/ping", "{}");
+    assert_eq!(status, 503, "{}", body);
+    let v: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(v["status"], "error", "{}", body);
+    let (status, _) = post(http, "/api/v1/funds", r#"{"apikey":"not-a-real-key"}"#);
+    assert_eq!(status, 503);
+
+    // A second copy on the same folder is refused, and says why.
+    let mut second = Guard::serve(&data);
+    let st = second
+        .wait(FIRST_START)
+        .expect("a second server on the same folder kept running");
+    assert!(!st.success());
+    assert!(
+        second.said("already running with the data folder"),
+        "{:#?}",
+        second.seen
+    );
+
+    stop_and_check(&mut g, &data);
+}
+
+#[cfg(unix)]
+fn stop_and_check(g: &mut Guard, data: &Path) {
+    request_stop(g);
+    // Inside Docker's 45 s grace period.
+    let st = g
+        .wait(Duration::from_secs(45))
+        .expect("the server did not stop within 45 s of SIGTERM");
+    assert!(st.success(), "{}: {:#?}", st, g.seen);
+    assert!(
+        g.said("Stopping OpenAlgo server (SIGTERM)"),
+        "{:#?}",
+        g.seen
+    );
+    assert!(g.said("OpenAlgo server stopped"), "{:#?}", g.seen);
+    // The folder is free again for the next start.
+    let lock = openalgo_desktop_lib::db::upgrade::DataFolderLock::acquire(data);
+    assert!(lock.is_ok());
+}
+
+/// Windows: a console control event cannot be sent to one child alone
+/// from a test; the guard stops it.
+#[cfg(not(unix))]
+fn stop_and_check(_: &mut Guard, _: &Path) {}

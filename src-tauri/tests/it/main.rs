@@ -235,6 +235,7 @@ mod mcp_http;
 mod mcp_outputs;
 mod mcp_research;
 mod mcp_security;
+#[cfg(feature = "desktop")]
 mod mcp_subcommand;
 mod mcp_transport;
 mod messaging;
@@ -264,6 +265,8 @@ mod sandbox_stop_loss_cancel_modify;
 mod sandbox_web_scenarios;
 mod scalping;
 mod security_memory;
+#[cfg(feature = "server")]
+mod server_binary;
 mod soak;
 mod sqlite_version;
 mod strategy;

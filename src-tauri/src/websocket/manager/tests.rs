@@ -734,7 +734,7 @@ async fn mstock_socket_address_never_reaches_the_log() {
     const KEY: &str = "SENTINELKEY71c2";
     const JWT: &str = "SENTINELJWT5d0e";
     for development in [true, false] {
-        let filter = tracing_subscriber::EnvFilter::new(crate::log_filter(development));
+        let filter = tracing_subscriber::EnvFilter::new(crate::startup::log_filter(development));
         let subscriber = tracing_subscriber::fmt()
             .with_env_filter(filter)
             .with_writer(std::io::sink)
@@ -752,7 +752,10 @@ async fn mstock_socket_address_never_reaches_the_log() {
 
     let buf = LogBuf::default();
     let writer = buf.clone();
-    let filter = format!("{},openalgo_desktop_lib=trace", crate::log_filter(true));
+    let filter = format!(
+        "{},openalgo_desktop_lib=trace",
+        crate::startup::log_filter(true)
+    );
     let subscriber = tracing_subscriber::fmt()
         .with_env_filter(tracing_subscriber::EnvFilter::new(filter))
         .with_ansi(false)

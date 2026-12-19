@@ -492,7 +492,7 @@ fn settings_form(form: &FormData) -> Result<(SettingsSave, Vec<&'static str>), S
     // be cleared; the web keeps the old value.
     let host_server = form.get("host_server").map(|v| v.trim().to_string());
     let websocket_url = form.get("websocket_url").map(|v| v.trim().to_string());
-    check_addresses(host_server.as_deref(), websocket_url.as_deref())?;
+    crate::config::check_addresses(host_server.as_deref(), websocket_url.as_deref())?;
     let save = SettingsSave {
         broker,
         update: CredentialUpdate {
@@ -534,32 +534,6 @@ fn broker_of_redirect_url(url: &str) -> Result<String, String> {
         ));
     }
     Ok(b)
-}
-
-/// A server address must be a full URL with the right scheme and a host
-/// (CFG-01, CFG-02); empty means the automatic one.
-fn check_addresses(host_server: Option<&str>, websocket_url: Option<&str>) -> Result<(), String> {
-    for (value, schemes, any_path, message) in [
-        (
-            host_server,
-            ["http", "https"],
-            false,
-            "Invalid HOST_SERVER format. Must start with http:// or https://",
-        ),
-        (
-            websocket_url,
-            ["ws", "wss"],
-            true,
-            "Invalid WEBSOCKET_URL format. Must start with ws:// or wss://",
-        ),
-    ] {
-        if let Some(v) = value.filter(|v| !v.is_empty()) {
-            if !url_with_scheme(v, &schemes, any_path) {
-                return Err(message.into());
-            }
-        }
-    }
-    Ok(())
 }
 
 /// The web's names of the fields a save changes.
