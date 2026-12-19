@@ -93,11 +93,37 @@ pub struct PositionNow {
     pub pnl: f64,
 }
 
-/// Position book rows keyed `SYMBOL_EXCHANGE`, in book order.
-pub fn positions_from(rows: &[Value]) -> Vec<(String, PositionNow)> {
+/// One position: a symbol on an exchange under one product. A carried
+/// NRML position and an MIS round trip on the same contract are two
+/// positions (web cache eval `position-keys-carry-product`, openalgo#2180;
+/// the web keys them by symbol and exchange alone and merges them).
+#[derive(Debug, Clone, PartialEq)]
+struct PositionKey {
+    symbol: String,
+    exchange: String,
+    product: String,
+}
+
+impl PositionKey {
+    fn of(row: &Value) -> Self {
+        Self {
+            symbol: text(row.get("symbol")),
+            exchange: text(row.get("exchange")),
+            product: text(row.get("product")),
+        }
+    }
+
+    /// The position's column in the P&L frame.
+    fn column(&self) -> String {
+        format!("{}_{}_{}_pnl", self.symbol, self.exchange, self.product)
+    }
+}
+
+/// Position book rows by position, in book order.
+fn positions_from(rows: &[Value]) -> Vec<(PositionKey, PositionNow)> {
     rows.iter()
         .map(|p| {
-            let key = format!("{}_{}", text(p.get("symbol")), text(p.get("exchange")));
+            let key = PositionKey::of(p);
             let all = (
                 num(p.get("quantity")),
                 num(p.get("average_price")),
@@ -243,19 +269,18 @@ fn first_trade(trades: &[Value], today: NaiveDate, now: Ist) -> Ist {
     first.unwrap_or_else(|| at_915(now).unwrap_or(now))
 }
 
-/// A symbol's trades, keyed `SYMBOL_EXCHANGE`.
-type TradeGroup = (String, String, String, Vec<Trade>);
+/// A position's trades.
+type TradeGroup = (PositionKey, Vec<Trade>);
 
-/// Trades grouped by SYMBOL_EXCHANGE, first-seen order, each group in time
+/// Trades grouped by position, first-seen order, each group in time
 /// order. A missing quantity is read from the trade value.
 fn group_trades(trades: &[Value], today: NaiveDate) -> Vec<TradeGroup> {
     let mut groups: Vec<TradeGroup> = Vec::new();
     for t in trades {
-        let (sym, ex) = (text(t.get("symbol")), text(t.get("exchange")));
-        if sym.is_empty() || ex.is_empty() {
+        let key = PositionKey::of(t);
+        if key.symbol.is_empty() || key.exchange.is_empty() {
             continue;
         }
-        let key = format!("{}_{}", sym, ex);
         let price = num(t.get("average_price")).unwrap_or(0.0);
         let mut qty = num(t.get("quantity")).unwrap_or(0.0);
         if qty == 0.0 && price > 0.0 {
@@ -273,11 +298,11 @@ fn group_trades(trades: &[Value], today: NaiveDate) -> Vec<TradeGroup> {
             time: trade_stamp(t).and_then(|v| parse_trade_timestamp(&v, today)),
         };
         match groups.iter_mut().find(|g| g.0 == key) {
-            Some(g) => g.3.push(trade),
-            None => groups.push((key, sym, ex, vec![trade])),
+            Some(g) => g.1.push(trade),
+            None => groups.push((key, vec![trade])),
         }
     }
-    for (_, _, _, list) in groups.iter_mut() {
+    for (_, list) in groups.iter_mut() {
         list.sort_by_key(|t| t.time);
     }
     groups
@@ -483,7 +508,11 @@ fn closed_leg_series(leg: &ClosedLeg, c: &Candles, now: Ist, pnl: f64) -> Vec<(i
 
 /// A flat line at the current P&L, minute by minute from 09:00 to now (at
 /// least one minute).
-fn flat_line(current: &[(String, PositionNow)], today: NaiveDate, now: Ist) -> Vec<(i64, f64)> {
+fn flat_line(
+    current: &[(PositionKey, PositionNow)],
+    today: NaiveDate,
+    now: Ist,
+) -> Vec<(i64, f64)> {
     let total: f64 = current.iter().map(|(_, p)| p.pnl).sum();
     let start = Kolkata
         .from_local_datetime(&today.and_hms_opt(9, 0, 0).unwrap_or_default())
@@ -565,7 +594,7 @@ fn summary(totals: &[(i64, f64)]) -> Value {
 /// The open positions' P&L from market open, one column each (a
 /// position without candles is left out).
 async fn open_positions_frame<F, Fut>(
-    current: &[(String, PositionNow)],
+    current: &[(PositionKey, PositionNow)],
     history: &F,
     date: NaiveDate,
     now: Ist,
@@ -576,22 +605,16 @@ where
 {
     let mut frame2 = Frame::default();
     for (key, pos) in current {
-        let Some((symbol, exchange)) = key.rsplit_once('_') else {
-            continue;
-        };
         if pos.quantity == 0.0 {
             continue;
         }
-        let Some(c) = history(symbol.into(), exchange.into(), date)
+        let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
             .await
             .filter(|c| !c.is_empty())
         else {
             continue;
         };
-        frame2.join(
-            &format!("{}_pnl", symbol),
-            &open_position_series(&c, now, pos),
-        );
+        frame2.join(&key.column(), &open_position_series(&c, now, pos));
     }
     frame2
 }
@@ -620,9 +643,9 @@ where
     let groups = group_trades(trades, today);
 
     let mut frame = Frame::default();
-    for (_, symbol, exchange, list) in &groups {
+    for (key, list) in &groups {
         let windows = windows_of(list);
-        let Some(candles) = history(symbol.clone(), exchange.clone(), date)
+        let Some(candles) = history(key.symbol.clone(), key.exchange.clone(), date)
             .await
             .filter(|c| !c.is_empty())
         else {
@@ -631,19 +654,16 @@ where
         let bars = bars_between(&candles, first, now);
         let pnl = bars_pnl(&bars, &windows, now);
         let series: Vec<(i64, f64)> = bars.iter().zip(&pnl).map(|(b, p)| (b.1, *p)).collect();
-        frame.join(&format!("{}_pnl", symbol), &series);
+        frame.join(&key.column(), &series);
     }
 
     // Carried-forward positions.
     let mut carried = false;
     for (key, pos) in &current {
-        let Some((symbol, exchange)) = key.rsplit_once('_') else {
-            continue;
-        };
-        let col = format!("{}_pnl", symbol);
+        let col = key.column();
         let traded = groups.iter().find(|g| &g.0 == key);
         if pos.quantity != 0.0 && traded.is_none() {
-            let Some(c) = history(symbol.into(), exchange.into(), date)
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
                 .await
                 .filter(|c| !c.is_empty())
             else {
@@ -653,10 +673,10 @@ where
                 carried = true;
             }
         } else if pos.quantity == 0.0 && pos.pnl != 0.0 {
-            let Some(leg) = traded.and_then(|g| closed_leg(&g.3, pos.pnl)) else {
+            let Some(leg) = traded.and_then(|g| closed_leg(&g.1, pos.pnl)) else {
                 continue;
             };
-            let Some(c) = history(symbol.into(), exchange.into(), date)
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
                 .await
                 .filter(|c| !c.is_empty())
             else {
@@ -757,6 +777,42 @@ mod tests {
         assert_eq!(d["current_mtm"], 30.0);
         assert_eq!(d["max_mtm"], 30.0);
         assert_eq!(d["max_drawdown"], 0.0);
+    }
+
+    /// Web cache eval `position-keys-carry-product` (openalgo#2180): a
+    /// carried NRML position and an MIS round trip on one contract are two
+    /// positions. Keyed by symbol and exchange alone, the round trip's
+    /// trades were taken for the carried position's, which then was not
+    /// drawn, and its 50 of P&L went missing from the curve.
+    #[tokio::test]
+    async fn a_carried_position_and_an_intraday_trip_are_two_positions() {
+        let now = Kolkata
+            .with_ymd_and_hms(2026, 10, 5, 9, 25, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let trades = vec![
+            json!({"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "action": "BUY",
+                   "quantity": 10, "average_price": 100.0, "timestamp": "2026-10-05 09:17:00"}),
+            json!({"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "action": "SELL",
+                   "quantity": 10, "average_price": 103.0, "timestamp": "2026-10-05 09:20:00"}),
+        ];
+        let positions = vec![
+            json!({"symbol": "SBIN", "exchange": "NSE", "product": "NRML", "quantity": 5,
+                   "average_price": 97.0, "ltp": 107.0, "pnl": 50.0}),
+            json!({"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "quantity": 0,
+                   "average_price": 0.0, "ltp": 107.0, "pnl": 30.0}),
+        ];
+        let candles: Candles = (15..=25)
+            .map(|m| (ist(9, m), 100.0 + f64::from(m.saturating_sub(17))))
+            .collect();
+        let v = compute(&trades, &positions, now, |_, _, _| {
+            let c = candles.clone();
+            async move { Some(c) }
+        })
+        .await;
+        // At 09:25 the close is 108: the carried 5 from 97 are worth 55,
+        // and the round trip realized 30.
+        assert_eq!(v["data"]["current_mtm"], 85.0, "{}", v);
     }
 
     #[tokio::test]

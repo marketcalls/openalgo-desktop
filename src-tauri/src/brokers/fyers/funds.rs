@@ -34,10 +34,14 @@ struct Entry {
     backoff: Duration,
 }
 
-/// One-entry funds cache keyed by a hash of the session token.
+/// One-entry funds cache keyed by a hash of the session token. Cleared by
+/// every order call (web cache eval `fyers-funds-invalidated-by-orders`,
+/// openalgo#2275) and at logout; a read that began before a clear stores
+/// nothing (its generation is gone).
 #[derive(Debug, Default)]
 pub struct FundsCache {
     entry: Mutex<Option<Entry>>,
+    generation: std::sync::atomic::AtomicU64,
 }
 
 fn session_key(auth: &AuthToken) -> [u8; 32] {
@@ -52,9 +56,18 @@ enum Cached {
 }
 
 impl FundsCache {
-    /// Forget the cached funds and any backoff (logout, KEY-01).
+    /// Forget the cached funds and any backoff (an order call, a logout:
+    /// KEY-01).
     pub fn clear(&self) {
-        *self.entry.lock() = None;
+        let mut guard = self.entry.lock();
+        *guard = None;
+        self.generation
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The generation a read takes before it asks the broker.
+    fn generation(&self) -> u64 {
+        self.generation.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Whether anything is cached (tests).
@@ -80,8 +93,12 @@ impl FundsCache {
         Cached::Miss
     }
 
-    fn store(&self, auth: &AuthToken, now: Instant, funds: &Funds) {
-        *self.entry.lock() = Some(Entry {
+    fn store(&self, auth: &AuthToken, now: Instant, funds: &Funds, generation: u64) {
+        let mut guard = self.entry.lock();
+        if self.generation() != generation {
+            return;
+        }
+        *guard = Some(Entry {
             session: session_key(auth),
             data: Some((now, funds.clone())),
             backoff_until: None,
@@ -163,6 +180,7 @@ pub fn m2m(positions: &[FyersPosition]) -> (f64, f64) {
 
 pub async fn get_funds(b: &FyersBroker, auth: &AuthToken) -> Result<Funds> {
     let now = Instant::now();
+    let generation = b.funds_cache.generation();
     match b.funds_cache.lookup(auth, now) {
         Cached::Fresh(f) => return Ok(f),
         Cached::Backoff(Some(f)) => return Ok(f),
@@ -196,7 +214,7 @@ pub async fn get_funds(b: &FyersBroker, auth: &AuthToken) -> Result<Funds> {
     let limits: Vec<FundLimit> = mapping::rows(&v, "fund_limit", Book::Funds)?;
     let positions = raw_positions(b, auth).await?;
     let funds = funds_from_limits(&limits, &positions);
-    b.funds_cache.store(auth, now, &funds);
+    b.funds_cache.store(auth, now, &funds, generation);
     Ok(funds)
 }
 
@@ -243,7 +261,7 @@ mod tests {
             available_cash: 10.0,
             ..Default::default()
         };
-        c.store(&a, t0, &f);
+        c.store(&a, t0, &f, c.generation());
         assert!(matches!(
             c.lookup(&a, t0 + Duration::from_secs(59)),
             Cached::Fresh(_)
@@ -263,7 +281,20 @@ mod tests {
         let e = c.entry.lock().clone().unwrap();
         assert_eq!(e.backoff, MAX_BACKOFF);
         // A new session replaces the one entry.
-        c.store(&other, t1, &f);
+        c.store(&other, t1, &f, c.generation());
         assert!(matches!(c.lookup(&a, t1), Cached::Miss));
+    }
+
+    /// A funds read that asked before an order cleared the cache answers
+    /// its caller but is not kept.
+    #[test]
+    fn a_read_from_before_an_order_is_not_kept() {
+        let c = FundsCache::default();
+        let a = AuthToken::new("APP:tok");
+        let t0 = Instant::now();
+        let asked_at = c.generation();
+        c.clear();
+        c.store(&a, t0, &Funds::default(), asked_at);
+        assert!(c.is_empty());
     }
 }

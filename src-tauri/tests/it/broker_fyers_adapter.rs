@@ -400,6 +400,11 @@ async fn funds_are_cached_and_errors_are_never_zeros() {
     b.get_funds(&auth()).await.unwrap();
     // Second read within 60 s comes from the cache.
     assert_eq!(fake.requests("GET", "/api/v3/funds").len(), 1);
+    // Web cache eval `fyers-funds-invalidated-by-orders` (openalgo#2275):
+    // an order call, refused here, still clears them; the next read asks.
+    let _ = b.cancel_order(&auth(), "26100300000009").await;
+    b.get_funds(&auth()).await.unwrap();
+    assert_eq!(fake.requests("GET", "/api/v3/funds").len(), 2);
 
     let fake = Fake::default();
     fake.on(

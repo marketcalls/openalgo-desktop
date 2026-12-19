@@ -451,8 +451,12 @@ impl Broker for FyersBroker {
         auth::authenticate(self, credentials).await
     }
 
+    // Every order call ends by forgetting the cached funds, whatever its
+    // outcome (an uncertain placement may have filled).
     async fn place_order(&self, auth: &AuthToken, order: &ResolvedOrder) -> Result<OrderResponse> {
-        orders::place_order(self, auth, order).await
+        let r = orders::place_order(self, auth, order).await;
+        self.funds_cache.clear();
+        r
     }
 
     async fn modify_order(
@@ -460,19 +464,27 @@ impl Broker for FyersBroker {
         auth: &AuthToken,
         order: &ResolvedModify,
     ) -> Result<OrderResponse> {
-        orders::modify_order(self, auth, order).await
+        let r = orders::modify_order(self, auth, order).await;
+        self.funds_cache.clear();
+        r
     }
 
     async fn cancel_order(&self, auth: &AuthToken, order_id: &str) -> Result<OrderResponse> {
-        orders::cancel_order(self, auth, order_id).await
+        let r = orders::cancel_order(self, auth, order_id).await;
+        self.funds_cache.clear();
+        r
     }
 
     async fn cancel_all_orders(&self, auth: &AuthToken) -> Result<CancelAllResult> {
-        orders::cancel_all_orders(self, auth).await
+        let r = orders::cancel_all_orders(self, auth).await;
+        self.funds_cache.clear();
+        r
     }
 
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
-        orders::close_all_positions(self, auth).await
+        let r = orders::close_all_positions(self, auth).await;
+        self.funds_cache.clear();
+        r
     }
 
     async fn get_open_position(
