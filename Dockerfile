@@ -2,7 +2,8 @@
 # (docs/server-build.md, W10). Three stages on Debian 13 (trixie), as the
 # web's image, with a distroless runtime:
 #
-#   frontend    the React app (npm ci, npm run build)
+#   frontend    the React app and the OpenScript runner bundle (npm ci,
+#               npm run build)
 #   backend     openalgo-server, the app with no window, the app embedded
 #   production  distroless cc: glibc, libgcc_s, libstdc++ (the bundled
 #               DuckDB is C++) and CA certificates; no shell, no package
@@ -20,11 +21,14 @@ FROM node:22-trixie-slim@sha256:8aab0e10f343ab58893adc2250a47ec2bd1d3bf0d255e2d9
 WORKDIR /build
 COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
-COPY index.html openscript-runner.html vite.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
+COPY index.html openscript-runner.html vite.config.ts vite.runner-embedded.config.ts tsconfig.json tsconfig.app.json tsconfig.node.json ./
 COPY public ./public
 COPY src ./src
 COPY src-tauri/tests/fixtures/agent/base_url_cases.json ./src-tauri/tests/fixtures/agent/
-RUN npm run build
+# npm run build also makes dist/runner-embedded.js, the OpenScript strategy
+# engine the server runs live strategies on (docs/server-build.md, W4); a
+# binary built without it refuses every live start.
+RUN npm run build && test -s dist/runner-embedded.js
 
 FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS backend
 ARG TARGETARCH

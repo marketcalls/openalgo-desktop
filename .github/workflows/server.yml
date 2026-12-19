@@ -103,6 +103,8 @@ jobs:
       - name: cargo build --release (server)
         working-directory: src-tauri
         run: cargo build --release --locked --no-default-features --features server --bin openalgo-server
+      - name: The binary carries the strategy engine (dist/runner-embedded.js)
+        run: server/ci/check-engine.sh src-tauri/target/release/openalgo-server dist/runner-embedded.js
       - name: Built on the oldest supported glibc (2.35)
         run: |
           newest=$(objdump -T src-tauri/target/release/openalgo-server | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -V | tail -n 1)

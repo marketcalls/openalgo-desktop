@@ -45,4 +45,12 @@ grep -E ' usr/bin/openalgo-server$' "$listing" | grep -q '^-rwxr-xr-x 0/0 ' \
     || bad "The binary is not root's and 0755: $(grep -E ' usr/bin/openalgo-server$' "$listing")"
 echo "Image files: $(wc -l < "$listing") entries"
 
+# The binary carries the OpenScript strategy engine (the frontend stage's
+# npm run build makes dist/runner-embedded.js; without it every live
+# strategy start is refused).
+binary_copy=$(mktemp)
+docker cp "${cid}:/usr/bin/openalgo-server" "$binary_copy"
+"$(dirname "$0")/check-engine.sh" "$binary_copy" || fail=1
+rm -f "$binary_copy"
+
 exit "$fail"
