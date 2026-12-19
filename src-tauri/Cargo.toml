@@ -132,6 +132,14 @@ serde_path_to_error = "0.1"
 chrono = { version = "0.4", features = ["serde"] }
 chrono-tz = "0.10"
 
+# The server build's OpenScript runner (docs/server-build.md, W4): QuickJS-NG
+# through rquickjs runs the same `openalgo-script` bundle the desktop runs in
+# its hidden window. Pinned: the engine's numbers are checked against this
+# exact interpreter by the conformance cases. `allocator` lets each run's
+# memory budget be counted, so a run that outgrows it is told apart from a
+# script error.
+rquickjs = { version = "=0.15.0", default-features = false, features = ["std", "allocator"], optional = true }
+
 # Error handling
 thiserror = "1.0"
 anyhow = "1.0"
@@ -247,7 +255,10 @@ desktop = [
 ]
 # The server build: the `openalgo-server` binary (src/headless), no window.
 # Built with `--no-default-features --features server`.
-server = []
+server = ["embedded-runner"]
+# OpenScript live runs in QuickJS inside this process, no window
+# (trading/runner/embedded). The server build's runner host.
+embedded-runner = ["dep:rquickjs"]
 custom-protocol = ["desktop", "tauri/custom-protocol"]
 # The OpenScript runner's hidden Tauri window (the app's runner host). Off,
 # runs are refused with a sentence; tests drive the runner with a fake host.
@@ -316,6 +327,12 @@ opt-level = 3
 opt-level = 3
 
 [profile.dev.package.zeroize]
+opt-level = 3
+
+# QuickJS optimized in debug and test builds too: the conformance cases and
+# the runner tests execute the engine in it, and unoptimized C interprets
+# several times slower.
+[profile.dev.package.rquickjs-sys]
 opt-level = 3
 
 # genai 0.7.1 as published, without serde_json's `preserve_order` feature,

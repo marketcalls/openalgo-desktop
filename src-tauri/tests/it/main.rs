@@ -214,6 +214,9 @@ mod chart_sync_bounds;
 mod chartink;
 mod data_upgrade;
 mod e2e_scripted_broker;
+// The server build's embedded OpenScript engine.
+#[cfg(feature = "embedded-runner")]
+mod embedded_runner;
 mod feed_app;
 mod feed_behaviour;
 mod feed_bridge;

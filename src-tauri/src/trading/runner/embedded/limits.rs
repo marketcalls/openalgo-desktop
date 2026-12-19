@@ -1,0 +1,94 @@
+//! What one run may use, and what the trader is told when it uses more.
+//!
+//! The host's limits are backstops sized above any script that runs on the
+//! chart, never a second, stricter language: the engine's own limits (a
+//! million array elements and the rest of its `DEFAULT_LIMITS`) are what a
+//! script meets first.
+
+use std::time::Duration;
+
+/// One run's limits.
+#[derive(Debug, Clone)]
+pub struct RunLimits {
+    /// Bytes the run's heap may hold at once.
+    pub memory_bytes: usize,
+    /// Bytes of native stack the interpreter may use (deep expressions):
+    /// past it a script gets a `RangeError`, as in a browser. The thread
+    /// running the runtime needs this much and room for its own frames
+    /// (a run's thread is made with both).
+    pub stack_bytes: usize,
+    /// How long one call into the run may take while it loads the program
+    /// and replays history.
+    pub replay_budget: Duration,
+    /// How long one call into the run may take once it is live: one bar,
+    /// or one answer from the app.
+    pub bar_budget: Duration,
+    /// How long closing a run waits for its thread to end.
+    pub close_within: Duration,
+}
+
+impl Default for RunLimits {
+    fn default() -> Self {
+        Self {
+            // About 30 times what the heaviest conformance case holds; a
+            // run of a sample strategy over five days of minute bars holds
+            // a few megabytes (docs/server-build.md, W4 measurements).
+            memory_bytes: 256 * 1024 * 1024,
+            // QuickJS's own default; a test thread's 2 MiB holds it too.
+            stack_bytes: 1024 * 1024,
+            replay_budget: Duration::from_secs(120),
+            // Half the bar poll (`RunnerOptions::bar_poll`, 10 s).
+            bar_budget: Duration::from_secs(5),
+            close_within: Duration::from_secs(5),
+        }
+    }
+}
+
+/// Why a run's engine was stopped by the host rather than by its script.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ScriptStop {
+    /// The run was closed (Pause, Stop, logout, shutdown).
+    Stopped,
+    /// It needed more memory than [`RunLimits::memory_bytes`].
+    OutOfMemory,
+    /// One call into it ran past its budget, while it loaded and replayed
+    /// history (`replaying`) or on a live bar.
+    OverBudget { budget: Duration, replaying: bool },
+    /// The script, the bundle or the engine failed; the detail is for the
+    /// log, never for the trader.
+    Failed(String),
+}
+
+impl ScriptStop {
+    /// What the trader reads in the run's log and status, naming the
+    /// strategy (`file`); `None` for a run the trader stopped.
+    pub fn sentence(&self, file: &str) -> Option<String> {
+        match self {
+            Self::Stopped => None,
+            Self::OutOfMemory => Some(format!(
+                "{} was stopped because it needed more memory than one strategy may use on this server. Nothing further was sent for it. Shorten its history or simplify the script, then start it again.",
+                file
+            )),
+            Self::OverBudget {
+                budget,
+                replaying: true,
+            } => Some(format!(
+                "{} was stopped because loading it and replaying its history took longer than {} seconds. Nothing was sent for it. Shorten its history or simplify the script, then start it again.",
+                file,
+                budget.as_secs()
+            )),
+            Self::OverBudget {
+                budget,
+                replaying: false,
+            } => Some(format!(
+                "{} was stopped because one bar took longer than {} seconds to run. Nothing further was sent for it. Simplify the script, then start it again.",
+                file,
+                budget.as_secs()
+            )),
+            Self::Failed(_) => Some(format!(
+                "{} was stopped because the strategy engine on this server failed while running it. Nothing further was sent for it. Start it again; if it stops again, send the server's log to support.",
+                file
+            )),
+        }
+    }
+}
