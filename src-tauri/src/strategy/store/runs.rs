@@ -257,6 +257,41 @@ impl Store {
         })
     }
 
+    /// Record the realized P&L the fills of `run_id` settled.
+    pub fn set_run_realized(&self, run_id: i64, realized: f64) -> Result<()> {
+        self.conn()?.execute(
+            "UPDATE sm_strategy_run SET pnl_realized = ?1 WHERE id = ?2",
+            params![realized, run_id],
+        )?;
+        Ok(())
+    }
+
+    /// Reopen run `run_id`, stopped at `stopped_at`, as one asked to stop
+    /// (`reason` at `requested_at`), and give its strategy back to it if
+    /// nothing else took the strategy meanwhile (recovery of a late entry
+    /// fill). Each change applies only to the state it was decided on.
+    pub fn reopen_stopped_run(
+        &self,
+        run: &RunRow,
+        stopped_at: &str,
+        requested_at: &str,
+        reason: &str,
+    ) -> Result<()> {
+        let conn = self.conn()?;
+        conn.execute(
+            "UPDATE sm_strategy_run SET stopped_at = NULL, stop_reason = NULL, \
+             stop_requested_at = ?1, stop_requested_reason = ?2 \
+             WHERE id = ?3 AND stopped_at = ?4",
+            params![requested_at, reason, run.id, stopped_at],
+        )?;
+        conn.execute(
+            "UPDATE sm_strategy SET status = 'running', current_run_id = ?1 \
+             WHERE id = ?2 AND current_run_id IS NULL AND status = 'stopped'",
+            params![run.id, run.strategy_id],
+        )?;
+        Ok(())
+    }
+
     /// What earlier runs banked since `since` (a daily loss limit's session).
     pub fn realized_pnl_since(
         &self,

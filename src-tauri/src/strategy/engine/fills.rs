@@ -402,10 +402,13 @@ impl StrategyModule {
             return None;
         }
         let realized = (realized * 100.0).round() / 100.0;
-        let _ = self.store.execute_raw(&format!(
-            "UPDATE sm_strategy_run SET pnl_realized = {} WHERE id = {}",
-            realized, run_id
-        ));
+        if let Err(e) = self.store.set_run_realized(run_id, realized) {
+            tracing::warn!(
+                "Run {}: the reconciled realized P&L was not saved: {}",
+                run_id,
+                e
+            );
+        }
         Some(realized)
     }
 }
