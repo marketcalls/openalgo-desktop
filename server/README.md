@@ -345,7 +345,7 @@ sudo openalgo-ctl backup main                  # the current state, just in case
 sudo systemctl stop openalgo@main
 ls /var/backups/openalgo/main/                 # pick the copy made just before the update
 sudo find /var/lib/openalgo/main -mindepth 1 -delete
-sudo cp -a /var/backups/openalgo/main/20261220_233512/. /var/lib/openalgo/main/
+sudo cp -a /var/backups/openalgo/main/20261221_013512/. /var/lib/openalgo/main/
 ls /var/cache/openalgo-server/                 # the package files update.sh kept
 sudo apt-get install --allow-downgrades /var/cache/openalgo-server/openalgo-server_1.0.14_amd64.deb
 sudo systemctl start openalgo@main
@@ -360,7 +360,7 @@ sudo docker compose stop
 sudo grep -h 'Updating algo-example-com' /var/log/openalgo-install/update_*.log   # the old image, before "to"
 data=$(sudo docker volume inspect -f '{{.Mountpoint}}' openalgo-algo-example-com_openalgo_data)
 sudo find "$data" -mindepth 1 -delete
-sudo cp -a /var/backups/openalgo/algo-example-com/20261220_233512/. "$data"/
+sudo cp -a /var/backups/openalgo/algo-example-com/20261221_013512/. "$data"/
 sudo sed -i 's|^    image: .*|    image: <the old image, as the log names it>|' docker-compose.yaml
 sudo docker compose up -d
 ```
@@ -410,7 +410,7 @@ update.
   to time, for example:
 
   ```bash
-  sudo tar -C /var/backups/openalgo -czf /root/openalgo-main-backup.tar.gz main/20261220_233512
+  sudo tar -C /var/backups/openalgo -czf /root/openalgo-main-backup.tar.gz main/20261221_013512
   ```
 
   then fetch `/root/openalgo-main-backup.tar.gz` with `scp` and delete it on
