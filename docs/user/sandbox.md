@@ -79,7 +79,7 @@ on each order; set either to 0 to leave it out.
 The statutory rates are the published ones, the same at every broker, and
 cannot be changed. STT and stamp duty are rounded to the nearest rupee on
 each fill, the other lines to the paisa. A trader logged in to a crypto
-venue (Delta Exchange) sees the crypto segments only, as a venue fee and a
+venue (Delta Exchange or CoinDCX) sees the crypto segments only, as a venue fee and a
 Fee Calculator; a crypto trade pays that fee and nothing else.
 
 Not charged: depository (DP) charges on a delivery sell, and STT on an

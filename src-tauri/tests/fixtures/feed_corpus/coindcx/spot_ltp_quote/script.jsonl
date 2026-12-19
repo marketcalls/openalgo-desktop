@@ -1,0 +1,15 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "BTCINR", "exchange": "CRYPTO"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "BTCINR", "exchange": "CRYPTO", "status": "success", "mode": "LTP", "depth": 5, "broker": "coindcx"}], "message": "Subscription processing complete", "broker": "coindcx"}}
+{"step": "push", "frame": {"text": "0{\"sid\":\"corpus\",\"upgrades\":[],\"pingInterval\":25000,\"pingTimeout\":60000}"}}
+{"step": "push", "frame": {"text": "40"}}
+{"step": "upstream_receives", "frames": [{"text": "42[\"join\", {\"channelName\": \"currentPrices@spot@1s\"}]"}]}
+{"step": "receive", "client": "a", "frame": "expected/ltp_seed.json", "note": "The spot ticker seeds it: last price 200."}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "BTCINR", "exchange": "CRYPTO"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "BTCINR", "exchange": "CRYPTO", "status": "success", "mode": "Quote", "depth": 5, "broker": "coindcx"}], "message": "Subscription processing complete", "broker": "coindcx"}}
+{"step": "upstream_receives", "frames": [{"text": "42[\"join\", {\"channelName\": \"priceStats@spot@60s\"}]"}], "note": "Quote adds the spot statistics channel for the change."}
+{"step": "push", "frame": {"text": "42[\"currentPrices@spot#update\",{\"data\":\"{\\\"prices\\\":{\\\"BTCINR\\\":\\\"205\\\",\\\"ETHINR\\\":\\\"10\\\"}}\"}]"}, "note": "Spot prices are a market -> price table."}
+{"step": "receive", "client": "b", "frame": "expected/quote_price.json"}
+{"step": "receive", "client": "a", "frame": "expected/ltp_price.json"}
+{"step": "push", "frame": {"text": "42[\"priceStats@spot#update\",{\"data\":\"{\\\"stats\\\":{\\\"BTCINR\\\":{\\\"pc\\\":2.5}}}\"}]"}, "note": "The statistics give the change: previous close 205 / 1.025 = 200."}
+{"step": "receive", "client": "b", "frame": "expected/quote_change.json"}
+{"step": "receive", "client": "a", "frame": "expected/ltp_change.json"}
+{"step": "send", "client": "b", "message": {"action": "unsubscribe", "symbols": [{"symbol": "BTCINR", "exchange": "CRYPTO"}], "mode": 2}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "BTCINR", "exchange": "CRYPTO", "mode": "Quote", "status": "success", "broker": "coindcx"}], "failed": [], "broker": "coindcx"}}
+{"step": "upstream_receives", "frames": [{"text": "42[\"leave\", {\"channelName\": \"priceStats@spot@60s\"}]"}]}

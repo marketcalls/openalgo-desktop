@@ -1,0 +1,47 @@
+{
+  "broker": "coindcx",
+  "data": {
+    "ask_price": 95.5,
+    "ask_qty": 3,
+    "bid_price": 94.8,
+    "bid_qty": 1,
+    "change": -5.0,
+    "change_percent": 20.0,
+    "close": 100.0,
+    "depth": {
+      "buy": [
+        {
+          "price": 94.8,
+          "quantity": 1
+        },
+        {
+          "price": 94.0,
+          "quantity": 1
+        }
+      ],
+      "sell": [
+        {
+          "price": 95.5,
+          "quantity": 3
+        },
+        {
+          "price": 96.0,
+          "quantity": 0
+        }
+      ]
+    },
+    "exchange": "CRYPTO",
+    "high": 120.0,
+    "low": 90.0,
+    "ltp": 95.0,
+    "mode": 3,
+    "symbol": "BTCUSDFUT",
+    "timestamp": "<receipt_ms>",
+    "totalbuyqty": 2,
+    "totalsellqty": 3
+  },
+  "exchange": "CRYPTO",
+  "mode": 3,
+  "symbol": "BTCUSDFUT",
+  "type": "market_data"
+}

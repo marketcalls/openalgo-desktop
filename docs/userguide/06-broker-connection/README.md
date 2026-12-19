@@ -2,8 +2,8 @@
 
 ## Overview
 
-OpenAlgo Desktop works with 39 brokers, including Rupeezy and Delta Exchange
-(crypto). You enter each broker's keys inside the app, there is no `.env`
+OpenAlgo Desktop works with 40 brokers, including Rupeezy, and Delta Exchange
+and CoinDCX (crypto). You enter each broker's keys inside the app, there is no `.env`
 file, and:
 
 - **one set of keys per broker**, for as many brokers as you like;
@@ -123,7 +123,7 @@ What happens next depends on how your broker signs in:
 | --- | --- | --- |
 | On the broker's website | Zerodha, Fyers, Upstox, Dhan, Arrow, Paytm Money, Pocketful, HDFC Sky, HDFC Securities, IIFL Capital, Alice Blue, CompositEdge, RMoney, Flattrade, Shoonya, Zebu, TradeSmart, Rupeezy, Nuvama | Log in on the broker's page and approve access; the broker sends you back to OpenAlgo |
 | A form in the app | Angel One, Kotak Securities, 5 Paisa, Firstock, Motilal Oswal, mStock, Tradejini, Nubra, IndMoney, Definedge, Groww; Samco on its own **Connect** page | Type the TOTP, PIN, OTP or password the card asks for. OpenAlgo uses them for that login only and does not save them |
-| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, Wisdom Capital, Delta Exchange, Sahi, Dhan (Sandbox) | Nothing to type |
+| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, Wisdom Capital, CoinDCX, Delta Exchange, Sahi, Dhan (Sandbox) | Nothing to type |
 
 For the XTS brokers (and CompositEdge and RMoney), also fill in the **Market
 Data App Key** and **Market Data Secret Key**: quotes and the live feed need
@@ -199,9 +199,9 @@ session and takes you straight to the dashboard. If the broker session ended
 while you were working, the dashboard shows **Broker Session Expired** with a
 **Reconnect Broker** button.
 
-**Delta Exchange** trades around the clock and its keys do not expire: its
-session stays connected across 03:00 IST, and its symbol list refreshes after
-00:00 UTC. You still sign in to OpenAlgo itself again after 03:00 IST.
+**Delta Exchange** and **CoinDCX** trade around the clock and their keys do
+not expire: their sessions stay connected across 03:00 IST, and their symbol
+lists refresh after 00:00 UTC. You still sign in to OpenAlgo itself again after 03:00 IST.
 
 Logging out of OpenAlgo also ends the broker session.
 

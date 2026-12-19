@@ -1,0 +1,19 @@
+{
+  "broker": "coindcx",
+  "data": {
+    "change": -5.0,
+    "change_percent": 20.0,
+    "close": 100.0,
+    "exchange": "CRYPTO",
+    "high": 120.0,
+    "low": 90.0,
+    "ltp": 95.0,
+    "mode": 2,
+    "symbol": "BTCUSDFUT",
+    "timestamp": "<receipt_ms>"
+  },
+  "exchange": "CRYPTO",
+  "mode": 2,
+  "symbol": "BTCUSDFUT",
+  "type": "market_data"
+}

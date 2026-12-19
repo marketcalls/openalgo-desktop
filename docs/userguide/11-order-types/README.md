@@ -196,9 +196,10 @@ or COVER: sell with no position to go short, buy to cover.
 - **F&O and commodities**: a whole number of lots. "Quantity must be in
   multiples of lot size 65" means the lot is 65. **Search** shows each
   contract's lot size.
-- **Crypto (Delta Exchange)**: quantities are in contracts.
+- **Crypto**: quantities are in contracts on Delta Exchange, and in coins on
+  CoinDCX (`0.001` BTC).
 - **Fractional quantities** are accepted only on the `CRYPTO` exchange. In
-  the desktop they are sent to Delta Exchange live; in analyzer mode, and on
+  the desktop they are sent to Delta Exchange and CoinDCX live; in analyzer mode, and on
   every other exchange, orders take whole numbers.
 - **Very large quantities**: in the desktop a quantity above 2,147,483,647 is
   refused before anything is sent ("Quantity is larger than any exchange

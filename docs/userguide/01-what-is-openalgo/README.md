@@ -101,25 +101,25 @@ opens in a browser on the same computer at `http://127.0.0.1:5000`.
 
 ## Brokers and exchanges
 
-OpenAlgo Desktop supports all 39 brokers of OpenAlgo web, including Rupeezy
-and Delta Exchange (crypto):
+OpenAlgo Desktop supports all 40 brokers of OpenAlgo web, including Rupeezy,
+and Delta Exchange and CoinDCX (crypto):
 
 | | | | |
 | --- | --- | --- | --- |
 | 5 Paisa | 5 Paisa (XTS) | Alice Blue | Angel One |
-| Arrow | CompositEdge | Definedge | Delta Exchange |
-| Dhan | Dhan (Sandbox) | Firstock | Flattrade |
-| Fyers | Groww | HDFC Securities | HDFC Sky |
-| Ibulls | IIFL | IIFL Capital | IndMoney |
-| JainamXts | Kotak Securities | Motilal Oswal | mStock by Mirae Asset |
-| Nubra | Nuvama | Paytm Money | Pocketful |
-| RMoney | Rupeezy | Sahi | Samco |
-| Shoonya | Tradejini | TradeSmart | Upstox |
-| Wisdom Capital | Zebu | Zerodha | |
+| Arrow | CoinDCX | CompositEdge | Definedge |
+| Delta Exchange | Dhan | Dhan (Sandbox) | Firstock |
+| Flattrade | Fyers | Groww | HDFC Securities |
+| HDFC Sky | Ibulls | IIFL | IIFL Capital |
+| IndMoney | JainamXts | Kotak Securities | Motilal Oswal |
+| mStock by Mirae Asset | Nubra | Nuvama | Paytm Money |
+| Pocketful | RMoney | Rupeezy | Sahi |
+| Samco | Shoonya | Tradejini | TradeSmart |
+| Upstox | Wisdom Capital | Zebu | Zerodha |
 
 Exchanges use OpenAlgo's codes: `NSE` and `BSE` (equity), `NFO` and `BFO`
 (F&O), `CDS` and `BCD` (currency), `MCX` and `NCDEX` (commodity), the index
-codes `NSE_INDEX` and `BSE_INDEX`, and `CRYPTO` for Delta Exchange. Which
+codes `NSE_INDEX` and `BSE_INDEX`, and `CRYPTO` for Delta Exchange and CoinDCX. Which
 exchanges you can trade depends on your broker: each broker's card on the
 **Select Broker** page lists them.
 

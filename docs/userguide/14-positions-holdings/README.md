@@ -141,7 +141,7 @@ Profile menu, **Holdings** (the page is titled **Investor Summary**).
   in with the symbol and quantity.
 - **Refresh** and **Export**.
 
-With a crypto broker (Delta Exchange) there are no holdings: the menu entry
+With a crypto broker (Delta Exchange or CoinDCX) there are no holdings: the menu entry
 is hidden and the page opens the dashboard.
 
 ### The holdings answer

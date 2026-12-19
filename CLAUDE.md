@@ -230,7 +230,7 @@ Tauri window ---- loads ----> http://127.0.0.1:5000  (React app, same as web)
 
 ### Brokers
 
-All 39 web brokers are in scope, Delta Exchange (crypto) among them. They are built by
+All 40 web brokers are in scope, Delta Exchange and CoinDCX (crypto) among them. They are built by
 **auth family**, not one by one:
 
 | Family | Implementation | Members |
@@ -239,7 +239,7 @@ All 39 web brokers are in scope, Delta Exchange (crypto) among them. They are bu
 | Symphony XTS | generic `XtsBroker<Config>` | fivepaisaxts, jainamxts, compositedge, rmoney, ibulls, wisdom, and others per the audit |
 | OAuth redirect | per broker | zerodha, upstox, fyers, dhan, groww, arrow, paytm, aliceblue, definedge, pocketful, hdfcsky, hdfcsecurities, rupeezy, nuvama (its feed is plain TCP, through a loopback line relay) |
 | Direct login + TOTP | per broker | angel, kotak, mstock, motilal, samco, sahi, tradejini, fivepaisa, nubra, indmoney |
-| Bespoke | per broker | iiflcapital (REST + MQTT), deltaexchange (HMAC, `CRYPTO` exchange, leverage) |
+| Bespoke | per broker | iiflcapital (REST + MQTT), deltaexchange (HMAC, `CRYPTO` exchange, leverage), coindcx (HMAC, `CRYPTO`, leverage, a Socket.IO relay) |
 
 Priority order: zerodha, fyers, upstox, dhan, kotak, groww, angel, then the
 families. The broker's only job is translation between its shapes and the
@@ -503,7 +503,7 @@ anything that is not the signed-in user.
   password login until that boundary, then is revoked; the boundary ends
   only what was authenticated before it, so a sign-in made just after it
   survives a late poll. Logout revokes it. The broker session of a crypto
-  broker (`catalog::has_daily_boundary`, Delta Exchange) has no daily boundary
+  broker (`catalog::has_daily_boundary`, Delta Exchange and CoinDCX) has no daily boundary
   and its master refreshes when the UTC day turns; the app's own sessions
   expire at the boundary for every broker.
 

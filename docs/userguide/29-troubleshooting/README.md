@@ -90,8 +90,8 @@ session at about **03:00 IST** and your sign-in session with it.
   broker session, not a wrong key: log in to the broker first.
 - A broker login made after 03:00 IST is kept, even if the computer was
   asleep at 03:00.
-- Delta Exchange trades around the clock: its broker session stays connected
-  across 03:00 IST (you still sign in to OpenAlgo again).
+- Delta Exchange and CoinDCX trade around the clock: their broker sessions
+  stay connected across 03:00 IST (you still sign in to OpenAlgo again).
 - A Chartink square-off or strategy action whose time passed while the
   computer slept runs late if it is still the same session, and is skipped
   (and noted in the log) if a new session has begun.

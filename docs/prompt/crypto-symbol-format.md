@@ -1,19 +1,20 @@
 # Crypto Symbol Format
 
-OpenAlgo Desktop trades crypto through one broker, Delta Exchange (India).
-Crypto contracts use the same symbol grammar as Indian futures and options, so
+OpenAlgo Desktop trades crypto through two brokers, Delta Exchange (India)
+and CoinDCX. Crypto contracts use the same symbol grammar as Indian futures and options, so
 a strategy written for `NIFTY...FUT` or `...CE` carries over with no new
 syntax. Only perpetual futures and spot pairs have crypto-only shapes.
 
-The desktop builds these symbols exactly as OpenAlgo web does, from Delta's
-live product list. For signing in to Delta Exchange and its daily session,
-see [docs/user/brokers.md](../user/brokers.md).
+The desktop builds these symbols exactly as OpenAlgo web does, from each
+exchange's live product list. Most of this page describes Delta Exchange;
+CoinDCX has [its own section](#coindcx). For signing in and the daily
+session, see [docs/user/brokers.md](../user/brokers.md).
 
 ## Exchange code
 
 Every crypto contract is on the exchange `CRYPTO`: perpetuals, dated futures,
 options and spot. In the master contract, `brexchange` is `DELTAIN` (Delta
-Exchange India).
+Exchange India) or `COINDCX`.
 
 ## Perpetual futures
 
@@ -134,7 +135,7 @@ margin; live P&L comes from Delta.
 
 ## Leverage
 
-When Delta Exchange is your broker, a **Leverage** entry appears in the profile
+When Delta Exchange or CoinDCX is your broker, a **Leverage** entry appears in the profile
 menu (the page is `/leverage`). It holds one value for every crypto order:
 1x, 2x, 3x, 5x, 10x, 20x or 50x, or **Default (Broker Setting)**. Before each
 new order is placed, the desktop sets that leverage on the contract at Delta.
@@ -159,6 +160,43 @@ to know:
 - Quantities are whole numbers only (see Quantity above).
 
 See [docs/user/sandbox.md](../user/sandbox.md) for analyzer mode in general.
+
+## CoinDCX
+
+`brexchange` is `COINDCX`, exchange `CRYPTO`. CoinDCX lists spot markets,
+USDT-margined perpetual futures and options on BTC, ETH, SOL and XAUT.
+
+| Instrument | CoinDCX symbol (`brsymbol`) | Token | OpenAlgo symbol | `instrumenttype` |
+| --- | --- | --- | --- | --- |
+| BTC/INR spot | `BTCINR` | `S:I-BTC_INR` | `BTCINR` | `SPOT` |
+| BTC/USDT spot | `BTCUSDT` | `S:B-BTC_USDT` | `BTCUSDT` | `SPOT` |
+| BTC perpetual (USDT margin) | `B-BTC_USDT` | `B-BTC_USDT` | `BTCUSDFUT` | `PERPFUT` |
+| BTC call, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-C-USDT` | same | `BTC17DEC2644250CE` | `CE` |
+| BTC put, 17 Dec 2026, strike 44250 | `BTC-17DEC26-44250-P-USDT` | same | `BTC17DEC2644250PE` | `PE` |
+
+- A spot token is `S:` plus the pair, because a spot market and a futures
+  contract can share the pair string (`B-BTC_USDT`).
+- Quantities are coins (`0.001` BTC), for spot and futures alike, and
+  `lotsize` is the instrument's quantity step. A fractional quantity goes to
+  CoinDCX exactly in live mode, through `placeorder` and `modifyorder`, as
+  for Delta.
+- The perpetual is named `{underlying}USDFUT`, because the option chain,
+  expiry and Greeks tools find a crypto underlying's perpetual by that name;
+  the contract is USDT margined.
+- An option's expiry is read from CoinDCX's expiry time in IST (options
+  expire at 13:30 IST), so `1JAN27` becomes `01JAN27`.
+- Options are market data only: prices, depth, the option chain, the live
+  feed and mark-price candles (1m, 5m, 1h and D natively, the rest built
+  from those, with no volume). CoinDCX has no API for option orders, so an
+  option order is refused with a note to use the CoinDCX app.
+- Spot takes MARKET and LIMIT orders, and its modify changes the price only;
+  futures take MARKET, LIMIT, SL and SL-M. Spot order ids are numbers and
+  futures order ids are UUIDs; pass them as they come back.
+- The leverage set on the Leverage page is sent with the next futures order,
+  so CoinDCX refuses an order whose leverage does not match the position
+  instead of trading at a leverage nobody chose.
+- The books report `CNC` for spot and `NRML` for futures. Spot balances show
+  as positions; there are no holdings.
 
 ## Master contract columns for crypto
 

@@ -32,7 +32,7 @@ describe('the broker catalogue the FAQ shows', () => {
     expect(ids.length).toBeGreaterThan(30)
     expect(SUPPORTED_BROKERS.map((b) => b.id).sort()).toEqual([...ids].sort())
     expect(BROKER_COUNT).toBe(ids.length)
-    expect(SECURITIES_BROKER_COUNT).toBe(ids.length - 1)
+    expect(SECURITIES_BROKER_COUNT).toBe(ids.length - 2)
   })
 
   it('names Rupeezy and reads as one list', () => {

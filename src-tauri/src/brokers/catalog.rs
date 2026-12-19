@@ -19,6 +19,7 @@ pub const ALL_BROKERS: &[&str] = &[
     "aliceblue",
     "angel",
     "arrow",
+    "coindcx",
     "compositedge",
     "definedge",
     "deltaexchange",
@@ -60,7 +61,7 @@ pub const ALL_BROKERS: &[&str] = &[
 /// Brokers that trade crypto around the clock (web `CRYPTO_BROKERS`): the
 /// one list. Their master follows the UTC day and their session has no
 /// daily boundary (`has_daily_boundary`).
-pub const CRYPTO_BROKERS: &[&str] = &["deltaexchange"];
+pub const CRYPTO_BROKERS: &[&str] = &["coindcx", "deltaexchange"];
 
 pub fn is_crypto(broker: &str) -> bool {
     CRYPTO_BROKERS.contains(&broker)
@@ -86,12 +87,13 @@ pub fn auth_type(broker: &str) -> AuthType {
 
 /// Brokers that sign in from the saved API key and secret alone, with no
 /// extra input (web brlogin signs these in on the first visit to
-/// `/<broker>/callback`): the XTS direct logins, Delta Exchange and Dhan's
+/// `/<broker>/callback`): the XTS direct logins, CoinDCX, Delta Exchange and Dhan's
 /// sandbox, whose access token is the saved secret. Samco also needs no
 /// input but has its own connect page (the static IP check). Sahi left
 /// this list with its TOTP keys (web #2441): its login card asks for the
 /// code, blank for a Regular key.
 pub const SAVED_KEY_BROKERS: &[&str] = &[
+    "coindcx",
     "deltaexchange",
     "dhan_sandbox",
     "fivepaisaxts",
@@ -1194,7 +1196,7 @@ mod tests {
 
     #[test]
     fn catalogue_has_all_web_brokers() {
-        assert_eq!(ALL_BROKERS.len(), 39);
+        assert_eq!(ALL_BROKERS.len(), 40);
         assert_eq!(auth_type("angel"), AuthType::Form);
         assert_eq!(auth_type("zerodha"), AuthType::OAuth);
     }

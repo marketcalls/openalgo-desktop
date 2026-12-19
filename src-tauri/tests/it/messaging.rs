@@ -1121,7 +1121,10 @@ async fn telegram_flood_control_is_waited_out_and_start_says_how_long() {
         (c["state"].as_str(), c["attempt"].as_u64()),
         (Some("flood_control"), Some(1))
     );
-    assert!(c["retry_in_seconds"].as_u64().unwrap() <= 300, "{c}");
+    // The wait left when the status answered, rounded up as Start Bot's
+    // answer rounds it, so never more than Start Bot named (#2837).
+    let left = c["retry_in_seconds"].as_u64().unwrap();
+    assert!(0 < left && left <= named, "{c} after {named} s named");
 
     let (ok, why) = tg.start(&h.ctx).await;
     assert!(!ok);
@@ -1139,6 +1142,49 @@ async fn telegram_flood_control_is_waited_out_and_start_says_how_long() {
         started.elapsed() < Duration::from_secs(5),
         "the stop waited"
     );
+    assert_eq!(state_of(&h), "stopped");
+    assert_eq!(fake.count("deleteWebhook"), 1);
+}
+
+/// Web test_flood_control_at_boot_waits_as_long_as_telegram_says and
+/// test_the_status_route_says_when_the_next_attempt_is, with #2837's
+/// bound: a bot resumed at sign-in under Telegram's flood control waits as
+/// long as Telegram names, and the status route names the wait left at the
+/// moment it answered, rounded up: never more than Telegram named, never
+/// less than what was left by the time the answer came, never 0.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_flood_control_at_sign_in_waits_as_long_as_telegram_says() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(false);
+    let (fake, base, _j) = spawn_fake().await;
+    let tg = &h.ctx.messaging.telegram;
+    left_started(&h, &base);
+    fake.connect_answers.lock().push_back(Ans::Flood(300));
+    let before = tokio::time::Instant::now();
+    tg.resume(&h.ctx).await;
+    assert!(
+        wait_for(|| state_of(&h) == "flood_control", 5000).await,
+        "{}",
+        connection(&h)
+    );
+    let (s, v) = h.get("/telegram/bot/status").await;
+    let after = before.elapsed();
+    assert_eq!(s, StatusCode::OK);
+    let c = &v["data"]["connection"];
+    assert_eq!(
+        (c["state"].as_str(), c["attempt"].as_u64()),
+        (Some("flood_control"), Some(1))
+    );
+    let left = c["retry_in_seconds"].as_u64().unwrap();
+    assert!(left > 0, "{c}");
+    assert!(left <= 300, "longer than Telegram named: {c}");
+    assert!(
+        left as f64 >= 300.0 - after.as_secs_f64(),
+        "shorter than the wait left: {c} after {after:?}"
+    );
+    assert_eq!(fake.count("deleteWebhook"), 1, "the wait was cut short");
+
+    assert!(tg.stop(&h.ctx).await.0);
     assert_eq!(state_of(&h), "stopped");
     assert_eq!(fake.count("deleteWebhook"), 1);
 }

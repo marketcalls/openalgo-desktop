@@ -413,6 +413,24 @@ const DELTA: &[WebName] = &[
     n("totalsellqty", S::TotalSellQuantity, D),
 ];
 
+/// CoinDCX publishes one merged dict in every mode: the best bid and ask
+/// in any mode once known, the book's totals in Depth only
+/// (coindcx_adapter.py `_publish_for_ids`).
+const COINDCX: &[WebName] = &[
+    n("close", S::Close, L),
+    n("change", S::Change, L),
+    n("change_percent", S::ChangePercent, L),
+    n("high", S::High, L),
+    n("low", S::Low, L),
+    n("oi", S::Oi, L),
+    n("bid_price", S::Extra(E::BidPrice), L),
+    n("bid_qty", S::Extra(E::BidQuantity), L),
+    n("ask_price", S::Extra(E::AskPrice), L),
+    n("ask_qty", S::Extra(E::AskQuantity), L),
+    n("totalbuyqty", S::TotalBuyQuantity, D),
+    n("totalsellqty", S::TotalSellQuantity, D),
+];
+
 const DHAN: &[WebName] = &[
     n("last_trade_time", S::TradeTime(Unit::Seconds), L),
     n("day_close", S::Extra(E::DayClose), Q),
@@ -850,6 +868,16 @@ fn numbered_modes(broker: &str) -> Dialect {
             .key(Key::TotalBuyQuantity, Modes::NEVER)
             .key(Key::TotalSellQuantity, Modes::NEVER)
             .floats(&["oi"]),
+        // coindcx_adapter.py `_publish_for_ids`: one merged dict per
+        // subscription, with its mode; numbers are floats (`to_number`);
+        // the book's totals only as `totalbuyqty` / `totalsellqty`.
+        "coindcx" => d(Number, COINDCX)
+            .no_ltt()
+            .richer()
+            .mode_of_holder()
+            .key(Key::TotalBuyQuantity, Modes::NEVER)
+            .key(Key::TotalSellQuantity, Modes::NEVER)
+            .floats(&["oi", "volume"]),
         // dhan_adapter.py `_normalize_*`: no change keys on an index.
         "dhan" => d(Number, DHAN).richer().no_index_change(),
         // dhan_sandbox_adapter.py `_mock_streaming_loop`: one dict for any
@@ -921,6 +949,7 @@ pub(crate) const BROKERS: &[&str] = &[
     "aliceblue",
     "angel",
     "arrow",
+    "coindcx",
     "compositedge",
     "definedge",
     "deltaexchange",

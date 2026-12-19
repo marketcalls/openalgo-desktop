@@ -181,6 +181,7 @@ mod api_v1_quantity;
 mod api_v1_sector_rotation;
 mod api_v1_telegram;
 mod broker_angel_http;
+mod broker_coindcx;
 mod broker_contract;
 mod broker_deltaexchange;
 mod broker_dhan_adapter;

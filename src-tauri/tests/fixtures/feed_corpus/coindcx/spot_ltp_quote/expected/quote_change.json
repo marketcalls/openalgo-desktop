@@ -1,0 +1,21 @@
+{
+  "broker": "coindcx",
+  "data": {
+    "ask_price": 201.0,
+    "bid_price": 199.0,
+    "change": 4.999999999999972,
+    "change_percent": 2.5,
+    "close": 200.00000000000003,
+    "exchange": "CRYPTO",
+    "high": 210.0,
+    "low": 190.0,
+    "ltp": 205.0,
+    "mode": 2,
+    "symbol": "BTCINR",
+    "timestamp": "<receipt_ms>"
+  },
+  "exchange": "CRYPTO",
+  "mode": 2,
+  "symbol": "BTCINR",
+  "type": "market_data"
+}

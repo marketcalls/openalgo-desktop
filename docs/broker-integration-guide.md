@@ -4,7 +4,7 @@ How to add a broker to OpenAlgo Desktop, or change one, in Rust. Written for a
 contributor who knows the broker's API and wants it to work in the desktop
 exactly as it works in OpenAlgo web.
 
-The desktop has 39 brokers, all of OpenAlgo web's, built by **sign-in family**
+The desktop has 40 brokers, all of OpenAlgo web's, built by **sign-in family**
 rather than one by one. A new broker is usually a port of the web's
 `broker/<name>/` Python plugin. This guide is the desktop's *mechanics*: where
 each piece goes and how it is tested. For a broker's *behaviour* (rate limits,
@@ -82,7 +82,7 @@ streams) so tests can point it at a local fake.
 | Symphony XTS | `families::xts::XtsBroker` with a `&'static XtsConfig` (login, paths, master segments, stream mode codes, binary decoder, `XtsHooks`). A member is one `mod.rs` with `CONFIG` and `pub fn broker` | fivepaisaxts, jainamxts, compositedge, rmoney, ibulls, wisdom, iifl | `fivepaisaxts/mod.rs` |
 | OAuth redirect | Own module | zerodha, upstox, fyers, dhan (and dhan_sandbox, a variant of it), groww, arrow, paytm, aliceblue, definedge, pocketful, hdfcsky, hdfcsecurities, rupeezy, nuvama (its feed is plain TCP, through a loopback line relay) | `zerodha/` |
 | Direct login + TOTP | Own module | angel, kotak, mstock, motilal, samco, sahi, tradejini, fivepaisa, nubra, indmoney, firstock | `angel/` |
-| Bespoke | Own module | iiflcapital (REST, and MQTT through the relay), deltaexchange (HMAC signing, the `CRYPTO` exchange, leverage) | as named |
+| Bespoke | Own module | iiflcapital (REST, and MQTT through the relay), deltaexchange (HMAC signing, the `CRYPTO` exchange, leverage), coindcx (HMAC signing, `CRYPTO`, leverage, a Socket.IO relay to two streams) | as named |
 
 **A white label of Noren or XTS is a new `CONFIG`, not new code.** Look for
 `/NorenWClientTP/` or `/interactive/user/session` in its API documentation
@@ -129,7 +129,7 @@ Defaults you override only when the broker differs:
 | `get_multiquotes` | One `get_quote` per symbol | The broker has a batch endpoint; set `multiquotes_batch`. The options tools ask for 180 or more symbols at once |
 | `cancel_all_orders`, `close_all_positions`, `get_open_position` | Built from the books | The broker has a native call |
 | `calculate_margin`, the GTT methods | Unsupported | The broker supports them; set the capability. For basket margin never sum legs when a basket endpoint exists |
-| `place_order_exact`, `leverage_config`, `broker_type`, `set_leverage` | Whole units, Indian stocks | Crypto only (Delta Exchange) |
+| `place_order_exact`, `leverage_config`, `broker_type`, `set_leverage` | Whole units, Indian stocks | Crypto only (Delta Exchange, CoinDCX) |
 | `as_any` | `None` | A sign-in helper needs the concrete type (Definedge OTP, Samco IP check) |
 
 `BrokerCredentials` and `AuthResponse` have redacted `Debug`; `AuthToken`
@@ -204,7 +204,7 @@ send their login OTP when the card opens, and only for a same-origin
 navigation. Samco has its own connect page, `/broker/samco/auth`.
 
 **Saved-key brokers** (`SavedKeys`: the XTS brokers that need no redirect,
-Delta Exchange, Dhan (Sandbox)). One CSRF-checked `POST /<broker>/callback`
+CoinDCX, Delta Exchange, Dhan (Sandbox)). One CSRF-checked `POST /<broker>/callback`
 with no fields signs in with the saved keys. A `GET` of that callback signs in
 nothing (the web signs these in on a GET). XTS brokers also need the market
 data key pair (`api_key_market`, `api_secret_market`) for quotes and the feed.
@@ -452,7 +452,7 @@ Tests against fakes cannot prove that a real sign-in, the books, the feed and
 an order behave. Before Live trading is offered for a broker, run the
 certification kit against a running app signed in to a real account:
 [Broker certification](release/broker-certification.md)
-(`scripts/certify/broker_certify.py`). Its sign-off table lists all 39
+(`scripts/certify/broker_certify.py`). Its sign-off table lists all 40
 brokers.
 
 ## 16. Porting map from the web plugin
