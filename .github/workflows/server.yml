@@ -363,7 +363,7 @@ jobs:
           retention-days: 14
       - name: update.sh to the same image and back
         run: |
-          sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force --yes
+          sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force
           sudo openalgo-ctl status openalgo-ci-test
       - name: Logs
         if: failure()

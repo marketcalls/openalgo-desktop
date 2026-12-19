@@ -6,16 +6,18 @@
 #   chmod +x install-docker.sh
 #   sudo ./install-docker.sh
 #
-# The native install.sh with Docker in place of the package: installs Docker
-# (get.docker.com) when it is missing, and nginx, certbot and the firewall on
-# the host; pulls ghcr.io/marketcalls/openalgo-server by digest (no build on
-# the server) and refuses it unless a pinned cosign (installed here,
-# checked by its SHA-256) verifies its signature; writes
+# The native install.sh with Docker in place of the package. In order: asks
+# for the domain and the email address for Let's Encrypt; the time zone
+# (asked) and swap as install.sh; installs nginx, certbot and the firewall
+# tools on the host; installs a pinned cosign (checked by its SHA-256);
+# installs Docker (get.docker.com) when it is missing; pulls
+# ghcr.io/marketcalls/openalgo-server by digest (no build on the server) and
+# refuses it unless cosign verifies its signature; writes
 # /opt/openalgo-server/<instance>/docker-compose.yaml from the reference
 # compose file with the next free ports (5000+n, 8765+n) and network
-# (172.30.n.0/24); the same nginx site and certificate as install.sh; asks
-# for your OpenAlgo login; starts the container and waits until it is
-# healthy. Several domains on one server are several runs.
+# (172.30.n.0/24); asks for your OpenAlgo login; sets up the same nginx site,
+# certificate, firewall and fail2ban (asked) as install.sh; starts the container and waits
+# until it is healthy. Several domains on one server are several runs.
 #
 # The instance's name is its domain with dashes for dots. Changes of your
 # own go in docker-compose.override.yaml beside the compose file.
@@ -164,7 +166,7 @@ note_skip_verify
 detect_os docker
 detect_arch
 read_domain "$DOMAIN_ARG"
-EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+read_email "$EMAIL" "$DOMAIN" "$NO_TLS"
 INSTANCE=$(instance_for_domain "$DOMAIN")
 
 setup_timezone

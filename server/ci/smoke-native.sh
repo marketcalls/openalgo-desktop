@@ -87,10 +87,25 @@ echo "Stopped in ${took} s" | tee -a "$summary"
 systemctl start openalgo@main
 
 step "update.sh to the same build"
-"${install_dir}/update.sh" --deb "$deb" --force --yes || bad "update.sh to the same build failed."
+"${install_dir}/update.sh" --deb "$deb" --force || bad "update.sh to the same build failed."
 curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' http://127.0.0.1:5000/api/v1/ping \
     | grep -qx 503 || bad "The instance is not answering after update.sh."
 [ -n "$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d)" ] || bad "update.sh left no backup."
+
+step "update.sh to an older version: refused, nothing stopped"
+older=$(mktemp -d)
+dpkg-deb -R "$deb" "${older}/root"
+sed -i 's/^Version: .*/Version: 0.0.1/' "${older}/root/DEBIAN/control"
+dpkg-deb --root-owner-group --build "${older}/root" "${older}/openalgo-server_0.0.1_$(dpkg --print-architecture).deb" >/dev/null
+started=$(systemctl show openalgo@main -p ActiveEnterTimestampMonotonic --value)
+backups=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d | wc -l)
+rc=0
+"${install_dir}/update.sh" --deb "${older}/openalgo-server_0.0.1_$(dpkg --print-architecture).deb" --force || rc=$?
+[ "$rc" = 1 ] || bad "update.sh to an older version exited ${rc}, not 1."
+[ "$(dpkg-query -W -f='${Version}' openalgo-server)" != 0.0.1 ] || bad "update.sh installed an older version."
+[ "$(systemctl show openalgo@main -p ActiveEnterTimestampMonotonic --value)" = "$started" ] || bad "update.sh restarted the instance for an older version."
+[ "$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d | wc -l)" = "$backups" ] || bad "update.sh made a backup for an older version."
+rm -rf "$older"
 
 if [ "$rollback" = --rollback ]; then
     step "update.sh to a build that does not start: rolled back"
@@ -102,7 +117,7 @@ if [ "$rollback" = --rollback ]; then
     (cd "${broken}/root" && find . -type f ! -path './DEBIAN/*' -printf '%P\0' | sort -z | xargs -0 md5sum > DEBIAN/md5sums)
     dpkg-deb --root-owner-group --build "${broken}/root" "${broken}/openalgo-server_999.0.0_$(dpkg --print-architecture).deb" >/dev/null
     rc=0
-    "${install_dir}/update.sh" --deb "${broken}/openalgo-server_999.0.0_$(dpkg --print-architecture).deb" --force --yes || rc=$?
+    "${install_dir}/update.sh" --deb "${broken}/openalgo-server_999.0.0_$(dpkg --print-architecture).deb" --force || rc=$?
     [ "$rc" = 1 ] || bad "update.sh to a broken build exited ${rc}, not 1."
     [ "$(dpkg-query -W -f='${Version}' openalgo-server)" = "$have" ] || bad "The package was not rolled back to ${have}."
     curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' http://127.0.0.1:5000/api/v1/ping \

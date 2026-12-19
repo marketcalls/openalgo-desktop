@@ -3,11 +3,18 @@
 # (docs/server-build.md, W9).
 #
 #   sudo ./update.sh                    the latest release
-#   sudo ./update.sh --version 1.0.15   a given release (also to go back)
+#   sudo ./update.sh --version 1.0.15   a given release, newer than the installed one
+#
+# It only moves forward. A version older than the installed one is refused
+# before anything stops: an older version refuses data a newer one has
+# opened. Going back is the manual restore in the install guide
+# (server/README.md, "Going back to an earlier version").
 #
 # 1. Finds every instance (systemd units and Docker compose projects).
-# 2. Refuses between 09:00 and 23:30 IST unless --force: an update restarts
-#    OpenAlgo, which then waits for you to sign in.
+# 2. Runs only between 00:30 and 08:00 IST unless --force: an update
+#    restarts OpenAlgo, which then waits for you to sign in, and that window
+#    is after MCX's evening session (to 23:55) and before the morning's
+#    pre-open.
 # 3. Stops each instance and copies its data folder to
 #    /var/backups/openalgo/<instance>/<timestamp>.
 # 4. Installs the new package (checksum verified) or pulls the new image by
@@ -17,9 +24,10 @@
 # 6. Rolls back what does not come up: the previous package or image, the
 #    backed-up data, started again, and says so.
 #
-# Options: --version <x.y.z>, --force, --yes; --deb <file> (a package
-# file) and --image <ref> (an image already on this host); --skip-verify
-# (do not check the image's signature: warns, and the log records it).
+# Options: --version <x.y.z>, --force; --deb <file> (a package file) and
+# --image <ref> (an image already on this host); --skip-verify (do not
+# check the image's signature: warns, and the log records it). It asks no
+# questions, so it runs the same from a terminal or a scheduled job.
 
 set -euo pipefail
 
@@ -48,18 +56,39 @@ while [ $# -gt 0 ]; do
         --image) IMAGE="${2:?--image needs a value}"; shift 2 ;;
         --skip-verify) SKIP_VERIFY=1; shift ;;
         --force) FORCE=1; shift ;;
-        --yes) ASSUME_YES=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
 done
 
+# The update window, 00:30 to 08:00 IST: after MCX's evening session, which
+# runs to 23:55, and before the 09:00 pre-open, with time to sign in again.
+# Crypto trades around the clock, so a crypto run is interrupted whenever it
+# runs.
 refuse_market_hours() {
     local now
     now=$(TZ=Asia/Kolkata date +%H%M)
-    if [ "$FORCE" -eq 0 ] && [ "$((10#$now))" -ge 900 ] && [ "$((10#$now))" -lt 2330 ]; then
-        die "It is $(TZ=Asia/Kolkata date +%H:%M) IST. An update restarts OpenAlgo, which then waits for you to sign in, so it runs only between 23:30 and 09:00 IST. To update now anyway: --force."
+    if [ "$FORCE" -eq 0 ] && { [ "$((10#$now))" -lt 30 ] || [ "$((10#$now))" -ge 800 ]; }; then
+        die "It is $(TZ=Asia/Kolkata date +%H:%M) IST. An update restarts OpenAlgo, which then waits for you to sign in, so it runs only between 00:30 and 08:00 IST, after MCX closes and before the market opens. To update now anyway: --force."
     fi
+}
+
+# update.sh only moves forward: the data folder records the version that
+# last opened it, and an older version refuses it. Compares release
+# versions only (x.y.z); an image given by --image is not compared.
+refuse_older() {
+    local have="$1" want="$2" what="$3" release='^[0-9]+\.[0-9]+\.[0-9]+$'
+    [[ "$have" =~ $release ]] && [[ "$want" =~ $release ]] || return 0
+    if dpkg --compare-versions "$want" lt "$have"; then
+        log_message "${what} runs ${have}, and ${want} is older, so nothing was changed. update.sh only moves forward: an older version refuses data a newer one has opened. To go back, see \"Going back to an earlier version\" in the install guide." "$RED"
+        return 1
+    fi
+}
+
+# The release version in an image reference (<image>:<x.y.z>@sha256:...).
+image_version() {
+    local ref="${1%@*}"
+    [ "$ref" != "${ref##*:}" ] && echo "${ref##*:}"
 }
 
 # Native instances share one package: all are stopped and backed up, the
@@ -79,6 +108,7 @@ update_native() {
         new_deb=$(download_deb "${VERSION:-$(latest_version)}") || return 1
     fi
     new=$(dpkg-deb -f "$new_deb" Version) || { log_message "${new_deb} is not a package." "$RED"; return 1; }
+    refuse_older "$old" "$new" "This server" || return 1
     if [ "$new" = "$old" ] && [ -z "$DEB" ]; then
         log_message "openalgo-server ${old}: already this version." "$GREEN"
         return 0
@@ -128,7 +158,9 @@ update_docker() {
     if [ -n "$IMAGE" ]; then
         new=$(local_image "$IMAGE") || return 1
     else
-        new=$(pull_image "${VERSION:-$(latest_version)}") || return 1
+        local want="${VERSION:-$(latest_version)}"
+        refuse_older "$(image_version "$old" || true)" "$want" "$i" || return 1
+        new=$(pull_image "$want") || return 1
     fi
     [ -n "$new" ] || return 1
     if [ "$new" = "$old" ] && [ -z "$IMAGE" ]; then

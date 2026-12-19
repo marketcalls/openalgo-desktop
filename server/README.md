@@ -73,13 +73,19 @@ sudo ./install.sh
 It asks:
 
 1. **Your domain**, for example `algo.example.com`.
-2. **Whether to switch the server's time zone to IST** (Asia/Kolkata), when
+2. **An email address for Let's Encrypt**, the contact of the server's
+   Let's Encrypt account; Let's Encrypt's notices about the account go
+   there. Press Enter for `admin@` your registered domain. Not asked again
+   once the server has a Let's Encrypt account (`sudo certbot show_account`
+   shows its address; `sudo certbot update_account --email <address>`
+   changes it).
+3. **Whether to switch the server's time zone to IST** (Asia/Kolkata), when
    it is not already. OpenAlgo keeps market times in IST whatever the
    server's zone; IST only makes the logs easier to read.
-3. **Whether to turn on fail2ban** for SSH logins (5 failures in 10 minutes
+4. **Whether to turn on fail2ban** for SSH logins (5 failures in 10 minutes
    block the address for an hour; the address you run the installer from is
    never blocked). The default is no.
-4. **Your OpenAlgo login**: user name, email and password, typed on the
+5. **Your OpenAlgo login**: user name, email and password, typed on the
    server. Nobody can create the account from a browser.
    <!-- verify: lane114/keystore-cli -->
 
@@ -123,9 +129,9 @@ this server was already set up this way." To move to a newer version, use
 | Option | What it does |
 | --- | --- |
 | `--domain <name>` | The domain, instead of asking |
-| `--email <address>` | Where Let's Encrypt sends expiry notices. Without it: `admin@` your registered domain (`admin@example.com` for `algo.example.com`) |
+| `--email <address>` | The email address for Let's Encrypt, instead of asking. Without it and without a terminal (or with `--yes`): `admin@` your registered domain (`admin@example.com` for `algo.example.com`) |
 | `--version <x.y.z>` | A release other than the latest |
-| `--yes` | Answer every yes-or-no question with its default (switch to IST: yes; fail2ban: no) |
+| `--yes` | Answer every question with its default (switch to IST: yes; fail2ban: no; the Let's Encrypt address: `admin@` your domain) |
 | `--deb <file>` | Install this package file instead of downloading one |
 | `--no-tls` | A self-signed certificate instead of Let's Encrypt. For tests only: browsers and your tools will not trust it |
 
@@ -290,16 +296,22 @@ sudo ./update.sh
 ```
 
 1. It finds every instance.
-2. It refuses to run between 09:00 and 23:30 IST, because an update restarts
-   OpenAlgo, which then waits for you to sign in. `--force` runs it anyway.
-3. It stops each instance and copies its data folder to
+2. It runs only between 00:30 and 08:00 IST, because an update restarts
+   OpenAlgo, which then waits for you to sign in: after MCX's evening
+   session (to 23:55) and before the morning's pre-open. `--force` runs it
+   anyway. Crypto trades around the clock, so stop crypto strategies
+   yourself before updating.
+3. It refuses a version older than the installed one, before stopping
+   anything: it only moves forward (see
+   [Going back to an earlier version](#going-back-to-an-earlier-version)).
+4. It stops each instance and copies its data folder to
    `/var/backups/openalgo/<instance>/<date>_<time>`.
-4. It installs the new package (checked against the release's checksums) or
+5. It installs the new package (checked against the release's checksums) or
    pulls the new image by digest, which it uses only if cosign verifies its
    signature.
-5. It starts each instance (the new version upgrades the data as it opens
+6. It starts each instance (the new version upgrades the data as it opens
    it) and waits until it answers.
-6. **What does not come up is rolled back**: the previous package or image
+7. **What does not come up is rolled back**: the previous package or image
    and the backed-up data are put back and started again, and it says so.
    Native instances share the package, so if one does not come up, all of
    them go back together. Each Docker instance moves on its own.
@@ -308,9 +320,8 @@ Then sign in again on each instance.
 
 | Option | What it does |
 | --- | --- |
-| `--version <x.y.z>` | A given release instead of the latest |
-| `--force` | Run during market hours |
-| `--yes` | Answer any question with its default |
+| `--version <x.y.z>` | A given release instead of the latest; not older than the installed one |
+| `--force` | Run outside the update window (00:30 to 08:00 IST) |
 | `--deb <file>` | Install this package file |
 | `--image <ref>` | Use this image, already on the server |
 | `--skip-verify` | Do not check the image's signature (warns, and the log records it) |
@@ -319,9 +330,8 @@ Then sign in again on each instance.
 
 The data folder records the version that last opened it, and an older
 version refuses data a newer one has opened, because it could damage data in
-the newer format. So once a new version has started, `update.sh --version
-<older>` cannot go back on its own: the older version refuses the data,
-`update.sh` sees it does not come up, and it rolls forward again.
+the newer format. So `update.sh` only moves forward: `update.sh --version
+<older>` (or `--deb` with an older package) says so and changes nothing.
 
 To go back, put back the backup `update.sh` made just before the update,
 together with the older version. Everything that happened since that backup

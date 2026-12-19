@@ -402,8 +402,9 @@ stay locked until you sign in.
 - To find out why it restarted: `sudo openalgo-ctl logs main`, and
   `last reboot` for reboots. Many providers reboot servers for maintenance;
   their notices say when.
-- Update outside market hours. `update.sh` refuses to run between 09:00 and
-  23:30 IST unless you give it `--force`.
+- Update outside market hours. `update.sh` runs only between 00:30 and
+  08:00 IST (after MCX closes, before the market opens) unless you give it
+  `--force`.
 
 ### A port is already in use on the server
 
@@ -466,8 +467,10 @@ before they expire, and reloads nginx.
   redirects the check to HTTPS (turn off **Always Use HTTPS**; see
   [DNS and Cloudflare](own-server.md#dns-and-cloudflare)).
 - Fix the cause, then `sudo certbot renew` and check the site again.
-- Let's Encrypt sends expiry warnings to the address the installer gave it
-  (`--email`, or `admin@` your domain): make sure that address reaches you.
+- Let's Encrypt no longer emails expiry warnings, so check the timer above
+  after any change to the domain or the firewall. Its other notices go to
+  the server's Let's Encrypt account address (`sudo certbot show_account`;
+  change it with `sudo certbot update_account --email <address>`).
 
 ### Cloudflare shows error 521
 

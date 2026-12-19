@@ -52,7 +52,7 @@ OLD_DOMAIN=$(instance_domain "$INSTANCE")
 read_domain "$DOMAIN_ARG"
 [ "$DOMAIN" != "$OLD_DOMAIN" ] || die "${INSTANCE} already serves ${DOMAIN}."
 check_domain_free "$DOMAIN" "$INSTANCE"
-EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+read_email "$EMAIL" "$DOMAIN" "$NO_TLS"
 ask_yes_no "Move ${INSTANCE} from ${OLD_DOMAIN} to ${DOMAIN}? It restarts, and you sign in again." y || exit 0
 
 site="${NGINX_AVAILABLE}/openalgo-${INSTANCE}"

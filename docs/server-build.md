@@ -938,8 +938,10 @@ site and certificate; runs `setup` for each.
 **`update.sh`** (native and Docker):
 
 1. Finds every instance (systemd units or compose projects).
-2. Refuses between 09:00 and 23:30 IST without `--force`, as the web's
-   `switch-worker.sh`.
+2. Runs only between 00:30 and 08:00 IST without `--force` (after MCX's
+   session, which runs to 23:55; the web's `switch-worker.sh` refuses
+   09:00 to 23:30), and refuses a version older than the installed one
+   (forward only; going back is the manual restore in `server/README.md`).
 3. Copies each data folder's databases to
    `/var/lib/openalgo/<instance>/backup_<timestamp>/` with the service
    stopped (the web copies `db/` the same way).

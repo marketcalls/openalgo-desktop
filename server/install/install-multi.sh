@@ -12,7 +12,7 @@
 #
 # Options for unattended runs:
 #   --site <name>=<domain>   an instance (repeat for each)
-#   --email <address>        for Let's Encrypt notices (default admin@<domain>)
+#   --email <address>        the Let's Encrypt account's address (as install.sh)
 #   --version <x.y.z>, --yes, --deb <file>, --no-tls   as install.sh
 
 set -euo pipefail
@@ -85,7 +85,8 @@ for site in "${SITES[@]}"; do
     DOMAIN="${site#*=}"
     log_message "\n=== ${INSTANCE}: ${DOMAIN} ===" "$BLUE"
     create_native_instance "$INSTANCE" "$DOMAIN"
-    setup_site "${EMAIL_ARG:-$(default_email "$DOMAIN")}" "$NO_TLS"
+    read_email "$EMAIL_ARG" "$DOMAIN" "$NO_TLS"
+    setup_site "$EMAIL" "$NO_TLS"
 done
 setup_firewall
 setup_fail2ban

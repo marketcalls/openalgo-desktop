@@ -222,8 +222,8 @@ read_domain() {
     done
 }
 
-# Let's Encrypt's address for expiry notices: --email, else admin@ the
-# registered domain (the web's rule).
+# The address offered when no --email is given: admin@ the registered
+# domain (the web's rule).
 default_email() {
     local d="$1"
     if [[ "$d" =~ ^[^.]+\.[^.]+\.[^.]+$ ]]; then
@@ -231,6 +231,40 @@ default_email() {
     else
         echo "admin@${d}"
     fi
+}
+
+valid_email() {
+    [[ "$1" =~ ^[^@[:space:]]+@[^@[:space:]]+\.[a-zA-Z]{2,}$ ]]
+}
+
+# Sets EMAIL, the contact address of this server's Let's Encrypt account:
+# --email (<given>), else asked on a terminal, else admin@ the domain, so an
+# unattended run (--yes, or no terminal) still installs. Let's Encrypt keeps
+# one account per server, made with the first certificate; a later address
+# does not replace it, so with an account already there nothing is asked.
+# With --no-tls (tests) no certificate is requested and nothing is asked.
+read_email() {
+    local given="$1" domain="$2" no_tls="$3" fallback answer
+    fallback=$(default_email "$domain")
+    EMAIL="${given:-$fallback}"
+    [ "$no_tls" -eq 0 ] || return 0
+    if [ -n "$given" ] && ! valid_email "$given"; then
+        die "\"${given}\" is not an email address (--email)."
+    fi
+    if compgen -G "/etc/letsencrypt/accounts/*/directory/*/regr.json" >/dev/null; then
+        log_message "This server already has a Let's Encrypt account; its notices go to the address it was made with (see: sudo certbot show_account; change: sudo certbot update_account --email <address>)." "$NC"
+        return 0
+    fi
+    while [ -z "$given" ] && [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ]; do
+        read -r -p "Email address for Let's Encrypt's notices [${fallback}]: " answer || answer=""
+        answer="${answer:-$fallback}"
+        if valid_email "$answer"; then
+            EMAIL="$answer"
+            break
+        fi
+        log_message "\"${answer}\" is not an email address." "$RED"
+    done
+    log_message "Let's Encrypt's notices go to ${EMAIL} (change later: sudo certbot update_account --email <address>). certbot renews the certificate on its own." "$NC"
 }
 
 valid_instance_name() {

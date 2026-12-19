@@ -119,8 +119,9 @@ has started and is waiting for you to sign in, so a reboot at night is found
 before the market opens. <!-- verify: lane114/proxy -->
 
 `sudo openalgo-ctl status` shows whether an instance is locked or signed
-in. Updates refuse to run during market hours (09:00 to 23:30 IST) unless
-you force them, so that they do not lock you out mid-session.
+in. Updates run only between 00:30 and 08:00 IST (after MCX closes, before
+the market opens) unless you force them, so that they do not lock you out
+mid-session.
 
 ## The broker redirect URL
 

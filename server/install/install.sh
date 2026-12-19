@@ -6,8 +6,8 @@
 #   chmod +x install.sh
 #   sudo ./install.sh
 #
-# Asks for the domain, whether to switch the server to IST and whether to
-# turn on fail2ban for SSH; then installs the openalgo-server package from
+# Asks for the domain, the email address for Let's Encrypt, whether to
+# switch the server to IST and whether to turn on fail2ban for SSH; then installs the openalgo-server package from
 # the GitHub release (checksum verified), sets up instance "main" behind
 # nginx with a Let's Encrypt certificate, closes every port but SSH, HTTP and
 # HTTPS, and asks for your OpenAlgo login. Running it again changes nothing
@@ -15,7 +15,8 @@
 #
 # Options for unattended runs:
 #   --domain <name>    the domain (its DNS must point at this server)
-#   --email <address>  for Let's Encrypt notices (default admin@<domain>)
+#   --email <address>  the Let's Encrypt account's address for notices about
+#                      the certificate (asked on a terminal; else admin@<domain>)
 #   --version <x.y.z>  a release other than the latest
 #   --yes              take every default without asking
 #   --deb <file>       install this package file instead of downloading one
@@ -60,7 +61,7 @@ detect_os native
 detect_arch
 INSTANCE=main
 read_domain "$DOMAIN_ARG"
-EMAIL="${EMAIL:-$(default_email "$DOMAIN")}"
+read_email "$EMAIL" "$DOMAIN" "$NO_TLS"
 
 setup_timezone
 setup_swap
