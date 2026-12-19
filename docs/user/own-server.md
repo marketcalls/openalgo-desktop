@@ -114,9 +114,13 @@ is from today (before 03:00 IST), and the bots you had switched on start.
 Strategies and OpenScript runs that were running when the server stopped
 are paused, as when the desktop app quits. Check them after a restart.
 
-OpenAlgo tells you on your alert channels (Telegram, Slack, Discord) when it
-has started and is waiting for you to sign in, so a reboot at night is found
-before the market opens. <!-- verify: lane114/proxy -->
+OpenAlgo cannot message you on Telegram, Slack or Discord while it is
+locked: their keys are locked with your password too. It writes one line to
+the server's log when it has started and is waiting for you to sign in
+("OpenAlgo server started and is waiting for you to sign in ... Sign in at
+https://algo.example.com."); see it with `sudo openalgo-ctl logs`. Check
+`sudo openalgo-ctl status` before the market opens if the server may have
+restarted at night.
 
 `sudo openalgo-ctl status` shows whether an instance is locked or signed
 in. Updates run only between 00:30 and 08:00 IST (after MCX closes, before
@@ -133,8 +137,8 @@ https://algo.example.com/<broker>/callback
 
 for example `https://algo.example.com/zerodha/callback` or
 `https://algo.example.com/fyers/callback`. **Broker Configuration** in
-OpenAlgo shows the exact address for each broker; copy it from there.
-<!-- verify: lane114/proxy --> It must match exactly, `https` and all
+OpenAlgo shows the exact address for each broker; copy it from there. It
+must match exactly, `https` and all
 (Upstox refuses any difference). If you used OpenAlgo web on the same domain,
 it is the same address you already registered.
 
@@ -175,7 +179,6 @@ Alerts from TradingView, GoCharting and Chartink reach the server directly
 over HTTPS, all day, with your computer off. There is no tunnel to set up.
 
 Copy each address from its page in OpenAlgo, so it is exact:
-<!-- verify: lane114/proxy -->
 
 | Service | Where to copy it | It looks like |
 | --- | --- | --- |
@@ -191,9 +194,11 @@ above).
 
 ## AI clients (MCP)
 
-On a server every AI client is remote, even one running on the server
-itself, so the desktop's "this computer" exception never applies.
-<!-- verify: lane114/proxy -->
+On a server every AI client that connects through your domain is remote,
+even one running on the server itself, so the desktop's "this computer"
+exception does not apply to it. (A program on the server that connects
+straight to the app's own port, `127.0.0.1:5000`, counts as this computer,
+as on the desktop: keep the server's user accounts to yourself.)
 
 - Turn on **Remote MCP** in **Admin**, **Remote MCP** (it is off by
   default), and create a token on the **API Key** page.
@@ -207,10 +212,9 @@ Leave Remote MCP off if you do not use an AI client. More in
 ## What is different on a server
 
 - **No ngrok tunnel and no "Allow access from other devices" switch.** They
-  are not in the server build: nginx on your domain is the way in.
+  are switched off on a server: nginx on your domain is the way in.
 - **Server Settings is read-only.** The ports and the bind address come from
   the installer, and the domain changes only with `change-domain.sh`.
-  <!-- verify: lane114/proxy -->
 - **Setup and password reset only from the command line**
   (`openalgo-ctl setup` and `reset`), and two-factor sign-in is required.
 - **No update notice in the app.** Update with `update.sh` outside market
@@ -222,7 +226,8 @@ Leave Remote MCP off if you do not use an AI client. More in
   more than 5 seconds, OpenAlgo stops that run and says why, and the others
   carry on ([Troubleshooting](troubleshooting.md#a-strategy-was-stopped-for-memory-or-a-slow-bar)).
 - **Market times are IST** whatever time zone the server's clock uses.
-  <!-- verify: lane114/proxy -->
+- **The restart notice is a log line**, not a Telegram, Slack or Discord
+  message (see [Signing in after every restart](#signing-in-after-every-restart)).
 - **One trader per instance**, one broker logged in at a time, sandbox mode,
   Semi-Auto and the Action Center work exactly as on the desktop. Several
   traders share a server with one instance each, each on their own domain

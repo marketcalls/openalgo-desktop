@@ -793,7 +793,10 @@ Small, because the pages already check `isDesktopShell()`.
   by the installer". `host_server` and `websocket_url` are shown read-only
   too, with "Change with `change-domain.sh`". The LAN toggle and the ngrok
   tunnel are absent (W1): nginx is the way in.
-- **Product identity: `server`** (maintainer, 18 December 2026).
+- **Product identity** (as built in 1.0.14, lane114/proxy): `"product":
+  "desktop"` with `"edition": "server"`, the fallback below, until an
+  OpenAlgo Mobile release reads `server`. The maintainer's decision of
+  18 December 2026 was `server`:
   `GET /auth/app-info` and the device discovery document answer
   `"product": "server"` (they answer `"desktop"` today,
   `server/routes/auth.rs`), so the pages and OpenAlgo Mobile can tell the

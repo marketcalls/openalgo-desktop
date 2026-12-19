@@ -401,8 +401,12 @@ One crate, two builds (`docs/server-build.md`; install guide
 unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 
 - **Only `desktop` code may use Tauri.** Tauri, its plugins, `webkit2gtk`,
-  `desktop.rs`, `commands/`, `updater.rs`, the ngrok tunnel and the LAN
-  toggle <!-- verify: lane114/proxy --> are behind `desktop`. Start-up
+  `desktop.rs`, `commands/` and `updater.rs` are behind `desktop`. The
+  ngrok tunnel and the LAN toggle are still compiled into the server but
+  switched off there (`crate::edition::SERVER`: no `/api/tunnel` route, the
+  tunnel service reports off, listener and public-address settings answer
+  "set by the installer"); moving `ngrok` behind `desktop` is a follow-up.
+  Start-up
   (`startup.rs`), services, routes and the runner core compile without it:
   no Tauri type in code both builds reach. What the server must not offer is left out of its build, not
   hidden. CI's `server-build` fails on any window crate in `cargo tree`.
@@ -414,14 +418,24 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 - **The trusted-proxy rule.** Forwarding headers name a visitor only when
   the socket peer is exactly the `--trusted-proxy` address (nginx on
   loopback natively, the compose network's gateway in Docker); that caller
-  is `Source::Proxied(addr)`, never `Lan`. Any other peer's headers are
-  ignored. HTTP and the feed's handshake classify alike.
-  <!-- verify: lane114/proxy -->
+  is `Source::Proxied(addr)`, never `Lan` or `Local`. Only the one header
+  `--client-ip-header` chooses is read (`x-real-ip`, the default and the
+  installed site's, or the last `x-forwarded-for` entry); the other is
+  ignored, and a forwarded request without it is `Tunnel`. Any other
+  peer's headers are ignored. HTTP and the feed's handshake classify alike
+  (`server::source::classify`).
 - **"This computer" is `Source::Local`, never an address.** A request
   through nginx from the server itself carries 127.0.0.1. Every check that
   means this computer (account setup, `/mcp` with Remote MCP off, remote
   order placement) reads the `Source`, never `ip().is_loopback()` or
-  `is_local(ip)`. <!-- verify: lane114/proxy -->
+  `is_local(ip)`. A program on the server that connects straight to the
+  app's loopback port, with no forwarding header and the app's own `Host`,
+  is still `Local`, as on the desktop.
+- **The server answers as product `desktop`, edition `server`.**
+  `/auth/app-info` and the device discovery document keep `"product":
+  "desktop"` (the only value OpenAlgo Mobile 0.2.x reads as Desktop) and
+  add `"edition"` (`crate::edition::EDITION`); pages tell the builds apart
+  by `edition`, never by `product`.
 - **The runner's host routes answer only the in-process engine on a
   server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
   router in process; no socket, nginx included, reaches them.

@@ -37,13 +37,13 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   app at `https://<your domain>`, the feed at `wss://<your domain>/ws`, the
   broker redirect URL `https://<your domain>/<broker>/callback`.
   TradingView, GoCharting, Chartink and Flow webhooks reach the server
-  directly, with no tunnel. <!-- verify: lane114/proxy -->
+  directly, with no tunnel.
 - **Locked after every restart, as on the desktop.** After a reboot, an
   update or a crash, the API, webhooks and bots wait until you sign in.
 - **Safe on the open internet by default**: your login is created over SSH,
   never from a browser, and two-factor sign-in is required; each visitor
-  has their own request limits and sign-in attempts <!-- verify: lane114/proxy -->;
-  Remote MCP is off; there is no ngrok tunnel or network-access switch;
+  has their own request limits and sign-in attempts; Remote MCP is off;
+  the ngrok tunnel and the network-access switch are switched off;
   the app listens only behind nginx; the image is signed, and the
   installers refuse one whose signature does not check out.
 - **OpenScript live runs on the server** use the same engine as the chart

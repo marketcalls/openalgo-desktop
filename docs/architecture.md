@@ -65,10 +65,11 @@ The same crate builds two programs (`docs/server-build.md`):
 | Binary | `openalgo-desktop` (`main.rs`, the shell in `desktop.rs`) | `openalgo-server` (`bin/openalgo-server.rs`, `headless/`) |
 | Window | Tauri, WebView2 / WKWebView / WebKitGTK | None: no Tauri, GTK or WebKit is linked |
 | Reached at | `http://127.0.0.1:5000`, the feed on 8765 | `https://<domain>` through nginx, which proxies to `127.0.0.1` (native) or a container's published loopback ports (Docker) |
-| Visitor identity | `Source::Local`, `Lan`, or the tunnel | `Source::Local` or a proxied visitor, named only by the `--trusted-proxy` peer's headers <!-- verify: lane114/proxy --> |
+| Visitor identity | `Source::Local`, `Lan`, or the tunnel | `Source::Local` or a proxied visitor, named only by the `--trusted-proxy` peer's chosen header (`--client-ip-header`) |
 | OpenScript runner host | A hidden window per run | QuickJS embedded in the process, a runtime and a thread per run |
 | Account setup, start fresh | The desktop window | `openalgo-server setup` and `reset` on the command line |
-| Not in the build | | The ngrok tunnel and the LAN toggle <!-- verify: lane114/proxy -->, the in-app updater, Tauri commands |
+| Not in the build | | The in-app updater, Tauri commands. The ngrok tunnel and the LAN toggle are compiled in but switched off |
+| Identity it answers | `"product": "desktop"`, `"edition": "desktop"` | `"product": "desktop"`, `"edition": "server"` (`/auth/app-info`, device discovery) |
 | Packaging | NSIS, `.dmg`, `.deb`, AppImage | A `.deb` with a systemd template unit (`server/`), and a Docker image (`Dockerfile`, `docker-compose.yaml`) |
 
 Everything below the shell is shared: start-up (`startup.rs`: opening the

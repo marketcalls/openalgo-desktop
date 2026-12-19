@@ -237,16 +237,47 @@ docker compose up -d
 The app is then on `127.0.0.1:5000` and the feed on `127.0.0.1:8765`, with
 no HTTPS. Put your own reverse proxy with TLS in front (the installers' nginx
 site, [server/nginx/openalgo.conf.template](nginx/openalgo.conf.template), is
-a model). The app trusts the visitor's address only from the compose
-network's gateway, `172.30.0.1`, given as `--trusted-proxy` in the compose
-file. <!-- verify: lane114/proxy -->
+a model). See [Your own reverse proxy](#your-own-reverse-proxy) for what it
+must do.
+
+### Your own reverse proxy
+
+OpenAlgo reads a visitor's address from one header, and only on a
+connection from the one address given as `--trusted-proxy` (the systemd
+unit passes `127.0.0.1`; the compose file passes the compose network's
+gateway, `172.30.0.1`, since Docker's published ports reach the container
+from there). From any other address the headers are ignored. So a proxy of
+your own must:
+
+- **Overwrite the header, never append to it.** `--client-ip-header
+  x-real-ip` (the default, as the installers' nginx site sends) reads
+  `X-Real-IP`, which the proxy sets to the address that connected to it
+  (`proxy_set_header X-Real-IP $remote_addr;`). With `--client-ip-header
+  x-forwarded-for`, OpenAlgo reads the last `X-Forwarded-For` entry, the
+  one your proxy appended. A proxy that passes a visitor's own header on
+  lets anyone pick the address their limits and bans count against.
+- **Be the only way to the app.** Keep the app's ports on `127.0.0.1` (the
+  systemd unit and the compose file do) and closed in the firewall. In
+  Docker, every program on the server that connects to `127.0.0.1:5000`
+  reaches the container from the gateway, so it counts as the proxy; that
+  is safe only because the ports are published on `127.0.0.1` alone.
+- **Pass `Host` and `X-Forwarded-Proto: https`** as the installers' site
+  does: OpenAlgo answers only its own domain, and marks the session cookie
+  `Secure` and sends HSTS only on https.
+
+**Cloudflare.** With the domain's record **Proxied** (orange cloud), every
+request reaches nginx from a Cloudflare address, and the installers' site
+does not take the visitor's address from Cloudflare's headers (nginx's
+`real_ip` module), so limits, sign-in attempts and bans count Cloudflare's
+addresses. Use **DNS only** (grey cloud) for 1.0.14
+([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
 ## The first sign-in
 
 1. In your broker's developer console, set the redirect URL to
    `https://<your domain>/<broker>/callback`, for example
-   `https://algo.example.com/zerodha/callback`.
-   <!-- verify: lane114/proxy -->
+   `https://algo.example.com/zerodha/callback`. **Broker Configuration**
+   shows the exact address for each broker.
 2. Open `https://<your domain>` and sign in with the login you created.
 3. Set up two-factor sign-in (TOTP) with an authenticator app when OpenAlgo
    asks. On the server it is required, and nothing else opens until it is
@@ -258,7 +289,10 @@ file. <!-- verify: lane114/proxy -->
 `openalgo-ctl restart` leaves OpenAlgo locked: your broker keys and API key
 stay encrypted with your password until you sign in. Until then the API
 answers "Sign in to OpenAlgo to use the API", and webhooks and bots wait.
-More in the user guide:
+OpenAlgo cannot send a Telegram, Slack or Discord message while locked
+(their keys are locked too); it writes one line to its log instead ("...
+waiting for you to sign in ... Sign in at https://<your domain>.", in
+`sudo openalgo-ctl logs`). More in the user guide:
 [Signing in after every restart](../docs/user/own-server.md#signing-in-after-every-restart).
 
 ## Managing instances: openalgo-ctl
@@ -483,10 +517,10 @@ it up so that only you can use it:
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |
 | Request limits at nginx (50 a second for the API, 10 a second for pages, per visitor) in front of OpenAlgo's own limits | One noisy client cannot flood the app |
 | Webhook addresses, which carry their secret, are never written to nginx's logs | A log file does not give away a webhook |
-| OpenAlgo takes the visitor's address only from nginx, so limits, sign-in attempts and bans count per visitor <!-- verify: lane114/proxy --> | One bad client cannot use up everyone's sign-in attempts or get you banned |
+| OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
 | The login is created and reset only over SSH; two-factor sign-in (TOTP) is required | A fresh server cannot be claimed by whoever opens it first, and a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
-| Remote MCP off; no ngrok tunnel and no "Allow access from other devices" switch in the server build <!-- verify: lane114/proxy --> | AI clients reach the server only once you turn them on, and nginx is the only way in |
+| Remote MCP off; the ngrok tunnel and the "Allow access from other devices" switch are switched off on the server | AI clients reach the server only once you turn them on, and nginx is the only way in |
 | The service runs as the user `openalgo` with systemd's sandboxing (no capabilities, read-only system, private temporary files); the data folder is readable by that user only | A fault in the app reaches nothing else on the server |
 | The container: no shell or package manager in the image, user 1000, read-only root, no capabilities, `no-new-privileges`, limits on processes, memory (2 GB), CPUs (2) and log size | The same, for Docker |
 | The image is signed and verified before use | A tampered image is refused |
