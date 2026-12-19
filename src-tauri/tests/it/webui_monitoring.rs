@@ -878,27 +878,41 @@ async fn health_sampler_endpoints_and_alerts() {
     assert_eq!(s, StatusCode::OK);
     assert_eq!(v["checks"]["database:connectivity"][0]["status"], "pass");
 
-    // An alert raised and handled.
+    // An alert raised and handled. Its metric is one the sampler does not
+    // measure: the samples above may have raised alerts of their own from
+    // this process's readings (a Windows runner's test process crossed a
+    // level, the sampler's alert came first in the list, and the test
+    // resolved that one instead of its own).
     {
         let conn = h.ctx.logs.conn().unwrap();
         store::raise_alert(
             &conn,
             &store::AlertRow {
-                alert_type: "memory_rss_mb_warn".into(),
+                alert_type: "websocket_connections_warn".into(),
                 severity: "warn".into(),
-                metric_name: "memory_rss_mb".into(),
-                metric_value: 600.0,
-                threshold_value: 500.0,
-                message: "Memory use is high".into(),
+                metric_name: "websocket_connections".into(),
+                metric_value: 12.0,
+                threshold_value: 10.0,
+                message: "Market data connections are high".into(),
                 ..Default::default()
             },
             h.ctx.now(),
         )
         .unwrap();
     }
+    let ours = |v: &serde_json::Value| -> Vec<serde_json::Value> {
+        v.as_array()
+            .unwrap()
+            .iter()
+            .filter(|a| a["alert_type"] == "websocket_connections_warn")
+            .cloned()
+            .collect()
+    };
     let (_, v) = h.json(with(get("/health/api/alerts"), &c, None)).await;
-    let id = v[0]["id"].as_i64().unwrap();
-    assert_eq!(v[0]["acknowledged"], false);
+    let raised = ours(&v);
+    assert_eq!(raised.len(), 1, "{v}");
+    let id = raised[0]["id"].as_i64().unwrap();
+    assert_eq!(raised[0]["acknowledged"], false);
     let (s, v) = h
         .json(with(
             req(
@@ -928,7 +942,20 @@ async fn health_sampler_endpoints_and_alerts() {
         .await;
     assert_eq!(s, StatusCode::OK);
     let (_, v) = h.json(with(get("/health/api/alerts"), &c, None)).await;
-    assert_eq!(v.as_array().unwrap().len(), 0);
+    assert!(ours(&v).is_empty(), "{v}");
+    // Anything still open is the sampler's, from this process's readings.
+    for a in v.as_array().unwrap() {
+        assert!(
+            [
+                "fd_count",
+                "memory_rss_mb",
+                "db_connections_total",
+                "thread_count"
+            ]
+            .contains(&a["metric_name"].as_str().unwrap_or_default()),
+            "{v}"
+        );
+    }
     let (s, v) = h
         .json(with(
             req(Method::POST, "/health/api/alerts/9999/resolve", None),
