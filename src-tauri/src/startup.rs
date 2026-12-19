@@ -34,13 +34,21 @@ pub(crate) fn init_logging(development: bool, plain: bool) {
         .try_init();
 }
 
-/// The stores and brokers the app opens with: the installed app's.
+/// The stores and brokers the desktop app opens with: the installed app's.
+#[cfg(feature = "desktop")]
 pub(crate) fn open_options() -> state::OpenOptions {
     with_test_brokers(state::OpenOptions::production())
 }
 
+/// The stores and brokers `openalgo-server` opens with: no keychain (W3).
+#[cfg(feature = "server")]
+pub(crate) fn server_open_options() -> state::OpenOptions {
+    with_test_brokers(state::OpenOptions::server())
+}
+
 /// `options` as they are, except in CI's native E2E test build, which puts
 /// its scripted broker in the Dhan (Sandbox) slot (src/e2e.rs).
+#[cfg(any(feature = "desktop", feature = "server"))]
 fn with_test_brokers(options: state::OpenOptions) -> state::OpenOptions {
     #[cfg(feature = "e2e-broker")]
     let options = crate::e2e::with_scripted_broker(options);

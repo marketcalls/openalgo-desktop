@@ -79,7 +79,7 @@ async fn open_and_serve(
     };
     let ctx = match AppState::open_upgrading(
         &args.data,
-        startup::open_options(),
+        startup::server_open_options(),
         env!("CARGO_PKG_VERSION"),
     ) {
         Ok(ctx) => ctx,
@@ -95,6 +95,9 @@ async fn open_and_serve(
         }
     };
     ctx.pin_listeners(Some(&args.bind.to_string()), args.http_port, args.ws_port);
+    // Before any listener starts: the account only from the command line,
+    // and two-factor sign-in required (W6).
+    ctx.account_rules.use_server_rules();
     // OpenScript live runs in this process, set before the services start
     // so a scheduled start finds it (docs/server-build.md, W4).
     ctx.trading.runner.set_host(Arc::new(EmbeddedHost::new(

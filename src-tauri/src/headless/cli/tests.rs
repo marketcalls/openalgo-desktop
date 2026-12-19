@@ -159,3 +159,25 @@ fn help_version_and_unknown_commands() {
     assert_eq!(parsed("--version").unwrap(), Command::Version);
     assert!(parsed("start").is_err());
 }
+
+/// W6: `setup` and `reset` take no secret on the command line: a password
+/// is typed at the terminal only.
+#[test]
+fn setup_and_reset_take_no_password_argument() {
+    for c in [
+        "setup --data d --password Secret@123",
+        "reset --data d --password Secret@123",
+        "setup --data d --username trader",
+        "setup --data d Secret@123",
+    ] {
+        assert!(parsed(c).is_err(), "{}", c);
+    }
+    assert_eq!(
+        parsed("setup --data d").unwrap(),
+        Command::Setup { data: "d".into() }
+    );
+    assert_eq!(
+        parsed("reset --data d").unwrap(),
+        Command::Reset { data: "d".into() }
+    );
+}

@@ -13,6 +13,11 @@
 //! opened with it starts unlocked with keys it keeps (`harness_keys`), so
 //! feature tests need no sign-in. The KEY-01 tests use `CountingKeyStore`,
 //! which behaves like the OS keychain.
+//!
+//! The OpenAlgo server opens with `NoKeyStore` (docs/server-build.md, W3):
+//! a server never ran an earlier build, and usually has no Secret Service
+//! on D-Bus, where the keychain crate could hang or fail. The server build
+//! does not link the keychain crate at all (`KeyringStore` is desktop-only).
 
 use crate::security::Secret;
 use parking_lot::Mutex;
@@ -54,11 +59,13 @@ pub trait KeyStore: Send + Sync {
     }
 }
 
-/// OS keychain.
+/// OS keychain (the desktop build only).
+#[cfg(feature = "desktop")]
 pub struct KeyringStore {
     service: String,
 }
 
+#[cfg(feature = "desktop")]
 impl KeyringStore {
     pub fn new() -> Self {
         Self {
@@ -71,12 +78,14 @@ impl KeyringStore {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl Default for KeyringStore {
     fn default() -> Self {
         Self::new()
     }
 }
 
+#[cfg(feature = "desktop")]
 fn classify(e: keyring::Error) -> KeyStoreError {
     match e {
         keyring::Error::NoStorageAccess(_) | keyring::Error::PlatformFailure(_) => {
@@ -86,6 +95,7 @@ fn classify(e: keyring::Error) -> KeyStoreError {
     }
 }
 
+#[cfg(feature = "desktop")]
 impl KeyStore for KeyringStore {
     fn get(&self, name: &str) -> Result<Option<Secret>, KeyStoreError> {
         match self.entry(name)?.get_password() {
@@ -106,6 +116,28 @@ impl KeyStore for KeyringStore {
 
     fn kind(&self) -> &'static str {
         "keychain"
+    }
+}
+
+/// The server's store: it holds nothing and touches nothing. Every read
+/// finds no key, so the move of an earlier build's keys never starts, and
+/// the keys come with a sign-in from the vault, as on the desktop.
+#[derive(Default)]
+pub struct NoKeyStore;
+
+impl KeyStore for NoKeyStore {
+    fn get(&self, _: &str) -> Result<Option<Secret>, KeyStoreError> {
+        Ok(None)
+    }
+
+    // No `set`: the trait's refuses.
+
+    fn delete(&self, _: &str) -> Result<(), KeyStoreError> {
+        Ok(())
+    }
+
+    fn kind(&self) -> &'static str {
+        "none"
     }
 }
 
@@ -322,6 +354,7 @@ mod tests {
 
     /// KEY-01: the OS keychain store has no write: `set` refuses before
     /// any keychain call (this test makes none).
+    #[cfg(feature = "desktop")]
     #[test]
     fn the_os_keychain_is_never_written() {
         let r = KeyringStore::new().set(DATA_KEY, "x");
@@ -330,6 +363,22 @@ mod tests {
             "{:?}",
             r
         );
+    }
+
+    /// W3: the server's store finds nothing, removes nothing that is
+    /// there, refuses every write, and does not open the app unlocked.
+    #[test]
+    fn the_server_store_holds_nothing() {
+        let s = NoKeyStore;
+        assert_eq!(s.get(DATA_KEY).unwrap(), None);
+        assert_eq!(s.get(PEPPER).unwrap(), None);
+        assert!(s.delete(DATA_KEY).is_ok());
+        assert!(matches!(
+            s.set(DATA_KEY, "x"),
+            Err(KeyStoreError::Failure(m)) if m == NEVER_WRITTEN
+        ));
+        assert_eq!(s.get(DATA_KEY).unwrap(), None);
+        assert!(!s.harness_keys());
     }
 
     #[test]

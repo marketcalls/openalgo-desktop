@@ -26,9 +26,12 @@
 //! - `key_changes`: account setup, a password change, a fresh start and an
 //!   account reset;
 //! - `window`: the proof that a sign-in comes from the app window;
+//! - `account_rules`: where the account is created and whether two-factor
+//!   sign-in is required (the desktop's rules, or the server's);
 //! - `crypto`, `hashing`, `secret`, `keystore`, `legacy`, `totp`, `fsperm`:
 //!   the primitives.
 
+pub mod account_rules;
 pub mod crypto;
 pub mod fsperm;
 pub mod hashing;

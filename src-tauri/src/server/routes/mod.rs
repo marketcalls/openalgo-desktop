@@ -69,6 +69,7 @@ pub mod strategy_portfolio;
 pub mod telegram;
 pub mod traffic;
 pub mod tunnel;
+pub mod two_factor_setup;
 pub mod update;
 pub mod watchlist;
 pub mod websocket_example;
@@ -167,6 +168,20 @@ fn public() -> Vec<RouteSpec> {
         r!(GET, "/auth/login", Public, auth::login_page),
         r!(POST, "/auth/login", Public, auth::login),
         r!(POST, "/auth/login/totp", Public, auth::login_totp),
+        // The authenticator a sign-in enrolls where two-factor sign-in is
+        // required (the server's rules); the pending sign-in only.
+        r!(
+            GET,
+            "/auth/login/totp-setup",
+            Public,
+            two_factor_setup::seed
+        ),
+        r!(
+            POST,
+            "/auth/login/totp-setup",
+            Public,
+            two_factor_setup::confirm
+        ),
         r!(GET, "/auth/logout", Public, auth::logout),
         r!(POST, "/auth/logout", Public, auth::logout),
         // Strategy webhook: public, the URL token is the credential.

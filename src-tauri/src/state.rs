@@ -184,6 +184,10 @@ pub struct AppState {
     /// Device sign-in: its caches, its signing key while unlocked, the
     /// approval lock and the change notifier (`device_auth`).
     pub device_auth: crate::device_auth::DeviceAuth,
+    /// Where the account is created and whether two-factor sign-in is
+    /// required: the desktop's rules unless the server switched on its own
+    /// (`security::account_rules`, docs/server-build.md W6).
+    pub account_rules: crate::security::account_rules::AccountRules,
 }
 
 /// Health alert type raised when Historify had to drop an unreplayable WAL.
@@ -217,10 +221,25 @@ pub struct OpenOptions {
 }
 
 impl OpenOptions {
-    /// The installed app's: OS keychain, system clock, every broker adapter.
+    /// The installed desktop app's: the OS keychain (read once, to move an
+    /// earlier build's keys), system clock, every broker adapter.
+    #[cfg(feature = "desktop")]
     pub fn production() -> Self {
+        Self::with_keystore(Arc::new(crate::security::keystore::KeyringStore::new()))
+    }
+
+    /// The OpenAlgo server's (docs/server-build.md, W3): a keystore that
+    /// holds nothing, so no keychain or D-Bus is ever touched and no
+    /// earlier build's keys are looked for; system clock, every broker.
+    #[cfg(feature = "server")]
+    pub fn server() -> Self {
+        Self::with_keystore(Arc::new(crate::security::keystore::NoKeyStore))
+    }
+
+    #[cfg(any(feature = "desktop", feature = "server"))]
+    fn with_keystore(keystore: Arc<dyn KeyStore>) -> Self {
         Self {
-            keystore: Arc::new(crate::security::keystore::KeyringStore::new()),
+            keystore,
             clock: Arc::new(SystemClock),
             brokers: Arc::new(BrokerRegistry::new()),
         }
@@ -500,6 +519,7 @@ impl AppState {
             agent: crate::agent::AgentModule::configured(),
             flow: crate::flow::FlowModule::new(),
             device_auth: Default::default(),
+            account_rules: Default::default(),
         }
     }
 

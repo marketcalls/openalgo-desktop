@@ -6,7 +6,7 @@
 //! | `serve`  | open the data folder and run the app's server, feed and services until stopped ([`serve`]) |
 //! | `config` | show or set the public addresses while the server is stopped ([`settings`]) |
 //! | `status` | whether a server has the folder open, and whether it is waiting for a sign-in ([`status`]); with `--health`, the container healthcheck |
-//! | `setup`, `reset` | refused with a sentence until the account set-up from the command line lands (W6) |
+//! | `setup`, `reset` | create the account, or start it fresh with a new password, while the server is stopped ([`account`]) |
 //! | `mcp`    | the MCP stdio server for AI clients, as `openalgo-desktop mcp` |
 //!
 //! Everything comes from flags: no environment variable and no `.env`
@@ -15,10 +15,12 @@
 //! the desktop, the keys stay locked after every start until the trader
 //! signs in.
 
+mod account;
 mod cli;
 mod serve;
 mod settings;
 mod status;
+mod terminal;
 
 use cli::Command;
 use std::io::Write;
@@ -43,26 +45,13 @@ pub fn main(args: &[String]) -> ExitCode {
         Command::Config { data, change } => settings::run(&data, change),
         Command::Status { data, http } => status::run(&data, http),
         Command::Health { http } => status::health(http),
-        Command::Setup { data } | Command::Reset { data } => {
-            refuse(&format!(
-                "{} Nothing was changed in {}.",
-                NOT_YET,
-                data.display()
-            ));
-            ExitCode::FAILURE
-        }
+        Command::Reset { data } => account::reset(&data),
         Command::Mcp(rest) => {
             let code = crate::mcp::stdio::main(&rest);
             ExitCode::from(u8::try_from(code).unwrap_or(1))
         }
     }
 }
-
-/// `setup` and `reset` wait for the account set-up from the command line
-/// (docs/server-build.md, W6).
-const NOT_YET: &str = "Creating or resetting the OpenAlgo account from the command line is not \
-available in this build yet. To create the account, start the server and open its page in a \
-browser on this computer (for example http://127.0.0.1:5000).";
 
 /// A line for the operator on standard output.
 fn say(text: &str) -> ExitCode {

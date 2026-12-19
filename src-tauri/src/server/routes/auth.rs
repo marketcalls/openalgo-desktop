@@ -1,6 +1,7 @@
 //! `/auth/*` and `/setup` (web `blueprints/auth.py`, `blueprints/core.py`).
 
 use crate::events::Event;
+use crate::security::account_rules::SETUP_ON_COMMAND_LINE;
 use crate::security::{totp, Secret};
 use crate::server::envelope::{error, json_response, EarlyReply};
 use crate::server::form::FormData;
@@ -41,10 +42,16 @@ pub async fn csrf_token(State(ctx): Ctx, Sess(sess): Sess) -> Response {
     }
 }
 
-/// GET /auth/check-setup
+/// GET /auth/check-setup. `setup_on_command_line`: the account is created
+/// on the server's command line, so the setup page shows how instead of
+/// its form (W6).
 pub async fn check_setup(State(ctx): Ctx) -> Response {
     match AuthService::needs_setup(&ctx) {
-        Ok(n) => ok(json!({"status": "success", "needs_setup": n})),
+        Ok(n) => ok(json!({
+            "status": "success",
+            "needs_setup": n,
+            "setup_on_command_line": ctx.account_rules.account_on_command_line(),
+        })),
         Err(e) => e.into_response(),
     }
 }
@@ -65,8 +72,13 @@ pub async fn app_info() -> Response {
 /// POST /setup (form: username, email, password[, confirm_password]).
 /// The session layer requires the CSRF token and a same-origin request;
 /// from anywhere but this computer (a tunnel, a proxy, another device) the
-/// account cannot be created at all.
+/// account cannot be created at all. On the OpenAlgo server it is never
+/// created from a browser: `openalgo-server setup` does it (W6).
 pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Response {
+    if ctx.account_rules.account_on_command_line() {
+        tracing::warn!("Account setup refused: the server creates it on the command line");
+        return error(StatusCode::FORBIDDEN, SETUP_ON_COMMAND_LINE);
+    }
     if !source.is_local() {
         tracing::warn!("Account setup refused: request did not come from this computer");
         return error(
@@ -119,7 +131,7 @@ pub const PASSWORD_CHANGED_DURING_SIGN_IN: &str =
 /// logout happened since, no session is issued and nothing is installed,
 /// even though the password checked out against the hash read before the
 /// change (`SecurityManager::issue_if_current`; security review of SEC-02).
-async fn finish_sign_in(
+pub(super) async fn finish_sign_in(
     ctx: &Arc<AppState>,
     old_session: Option<&str>,
     username: &str,
@@ -253,14 +265,25 @@ fn setup_or_signed_in(ctx: &AppState, sess: Option<&WebSession>) -> Option<Respo
 }
 
 /// The password was right and the account has 2FA: a session (rotated, or
-/// new) holds the pending sign-in until the code step.
+/// new) holds the pending sign-in until the code step. An account without
+/// an authenticator where two-factor sign-in is required sets one up first
+/// (`LoginOutcome::EnrollTotp`, `routes::two_factor_setup`).
 fn ask_for_code(
     ctx: &AppState,
     sess: Option<&WebSession>,
-    user: String,
+    attempt: crate::server::middleware::SignInAttempt<'_>,
     epoch: u64,
-    keys: crate::security::Unlocked,
+    outcome: LoginOutcome,
 ) -> Response {
+    // The password was right: this attempt is given back. Earlier failures stay
+    // until the code is right too, so the password cannot clear them between guesses.
+    attempt.released();
+    let Some((user, keys, enroll)) = outcome.into_pending() else {
+        return error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Login failed. Please try again.",
+        );
+    };
     let now = ctx.now();
     let s = match sess {
         Some(s) => ctx.sessions.rotate(&s.id, now),
@@ -276,13 +299,14 @@ fn ask_for_code(
         // The keys the password opened, used only to check the
         // code and installed only with the session (KEY-01).
         x.pending_keys = Some(keys);
+        x.pending_enrollment = enroll;
     });
-    with_cookie(
-        ok(
-            json!({"status": "totp_required", "message": "Enter the 6-digit code from your authenticator app."}),
-        ),
-        &s.id,
-    )
+    let body = if enroll {
+        json!({"status": "totp_setup_required", "message": super::two_factor_setup::ENROLL_FIRST})
+    } else {
+        json!({"status": "totp_required", "message": "Enter the 6-digit code from your authenticator app."})
+    };
+    with_cookie(ok(body), &s.id)
 }
 
 /// POST /auth/login (form: username, password)
@@ -336,11 +360,8 @@ pub async fn login(
             let old = sess.as_ref().map(|s| s.id.as_str());
             finish_sign_in(&ctx, old, &user, epoch, keys).await
         }
-        Ok(LoginOutcome::TotpRequired(user, keys)) => {
-            // The password was right: this attempt is given back. Earlier failures stay
-            // until the code is right too, so the password cannot clear them between guesses.
-            attempt.released();
-            ask_for_code(&ctx, sess.as_ref(), user, epoch, keys)
+        Ok(o @ (LoginOutcome::TotpRequired(..) | LoginOutcome::EnrollTotp(..))) => {
+            ask_for_code(&ctx, sess.as_ref(), attempt, epoch, o)
         }
         Ok(other) => refuse(&ctx, attempt, other.refusal(from), &username, ip),
         Err(_) => refuse(&ctx, attempt, Refusal::sign_in_broke(from), &username, ip),
@@ -362,7 +383,7 @@ pub async fn login_page(State(ctx): Ctx, Sess(sess): Sess) -> Response {
 /// The sign-in a code completes: this session's pending one, while it is
 /// fresh (an expired one is forgotten), with the user and the keys its
 /// password opened.
-fn pending_code_step(
+pub(super) fn pending_code_step(
     ctx: &AppState,
     sess: Option<WebSession>,
     now: chrono::DateTime<chrono::Utc>,
@@ -413,6 +434,12 @@ pub async fn login_totp(
         Ok(p) => p,
         Err(r) => return *r,
     };
+    if s.pending_enrollment {
+        return error(
+            StatusCode::BAD_REQUEST,
+            super::two_factor_setup::ENROLL_FIRST,
+        );
+    }
     let code = form.non_empty("totp_code").unwrap_or_default();
     if code.is_empty() {
         return error(StatusCode::BAD_REQUEST, "TOTP code is required.");
@@ -487,7 +514,7 @@ fn session_status_body(ctx: &AppState, sess: Option<crate::session::web::WebSess
     }
 }
 
-fn foreign(headers: &HeaderMap) -> bool {
+pub(super) fn foreign(headers: &HeaderMap) -> bool {
     headers
         .get("sec-fetch-site")
         .and_then(|v| v.to_str().ok())
@@ -827,6 +854,9 @@ pub async fn two_factor_configure(
         }
     }
     let f = two_factor_flags(&form);
+    if !AuthService::two_factor_choice_allowed(&ctx, f) {
+        return error(StatusCode::BAD_REQUEST, TWO_FACTOR_STAYS_ON);
+    }
     let row = match AuthService::profile(&ctx, &u.username) {
         Ok(Some((r, _))) => r,
         Ok(None) => return error(StatusCode::NOT_FOUND, "User not found."),
@@ -846,6 +876,10 @@ pub async fn two_factor_configure(
         "totp_required_for_password_reset": f.password_reset,
     }))
 }
+
+/// What switching two-factor sign-in off answers where it is required.
+pub const TWO_FACTOR_STAYS_ON: &str =
+    "Two-factor sign-in is required on the OpenAlgo server and cannot be switched off.";
 
 /// The two-factor choices the form asks for; each requirement needs 2FA on.
 fn two_factor_flags(form: &FormData) -> crate::db::sqlite::user::TwoFactorFlags {

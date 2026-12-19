@@ -259,3 +259,214 @@ fn healthy(http: SocketAddr) -> bool {
 /// from a test; the guard stops it.
 #[cfg(not(unix))]
 fn stop_and_check(_: &mut Guard, _: &Path) {}
+
+// ------------------------------------------------- W6: the account on the command line
+
+/// A request with the session cookie and CSRF token when given: status,
+/// the session cookie it set, and the JSON body.
+fn call(
+    addr: SocketAddr,
+    method: &str,
+    path: &str,
+    session: Option<(&str, &str)>,
+    body: &str,
+) -> (u16, Option<String>, serde_json::Value) {
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(10)).unwrap();
+    s.set_read_timeout(Some(Duration::from_secs(60))).unwrap();
+    let extra = session
+        .map(|(cookie, csrf)| format!("Cookie: {}\r\nX-CSRFToken: {}\r\n", cookie, csrf))
+        .unwrap_or_default();
+    write!(
+        s,
+        "{} {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
+         {}Connection: close\r\n\r\n{}",
+        method,
+        path,
+        addr,
+        body.len(),
+        extra,
+        body
+    )
+    .unwrap();
+    let mut reply = String::new();
+    s.read_to_string(&mut reply).unwrap();
+    let (head, body) = reply.split_once("\r\n\r\n").unwrap_or((&reply, ""));
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|c| c.parse().ok())
+        .unwrap_or(0);
+    let cookie = head
+        .lines()
+        .filter_map(|l| {
+            l.strip_prefix("set-cookie: ")
+                .or_else(|| l.strip_prefix("Set-Cookie: "))
+        })
+        .find(|c| c.starts_with("session=") && !c.contains("Max-Age=0"))
+        .map(|c| c.split(';').next().unwrap_or_default().to_string());
+    (
+        status,
+        cookie,
+        serde_json::from_str(body).unwrap_or_default(),
+    )
+}
+
+/// `openalgo-server <command> --data <data>` with no terminal on standard
+/// input: its exit status and what it said.
+fn run_without_terminal(command: &str, data: &Path) -> (ExitStatus, String) {
+    let home = tempfile::tempdir().unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_openalgo-server"))
+        .arg(command)
+        .arg("--data")
+        .arg(data)
+        .env_clear()
+        .env("HOME", home.path())
+        .stdin(Stdio::null())
+        .output()
+        .unwrap();
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&out.stdout),
+        String::from_utf8_lossy(&out.stderr)
+    );
+    (out.status, said)
+}
+
+/// W6: `setup` and `reset` read the password from a terminal only: with
+/// standard input from anywhere else (a pipe, a file, nothing) they refuse
+/// with a sentence and touch nothing.
+#[test]
+fn setup_and_reset_refuse_without_a_terminal() {
+    let root = tempfile::tempdir().unwrap();
+    let data = data_folder(&root);
+    for command in ["setup", "reset"] {
+        let (status, said) = run_without_terminal(command, &data);
+        assert!(!status.success(), "{}: {}", command, said);
+        assert!(
+            said.contains(&format!(
+                "openalgo-server {} asks for the password on the terminal",
+                command
+            )),
+            "{}: {}",
+            command,
+            said
+        );
+        assert!(said.contains("Nothing was changed."), "{}", said);
+        assert!(!data.exists(), "{} created the data folder", command);
+    }
+}
+
+/// An account made in `data` as `openalgo-server setup` makes it: the
+/// app opened with the server's keystore (none), then closed.
+fn account_in(data: &Path) {
+    use openalgo_desktop_lib::brokers::BrokerRegistry;
+    use openalgo_desktop_lib::services::auth_service::AuthService;
+    use openalgo_desktop_lib::state::{AppState, OpenOptions};
+    use std::sync::Arc;
+    let rt = tokio::runtime::Runtime::new().unwrap();
+    rt.block_on(async {
+        let ctx = AppState::open(
+            data,
+            OpenOptions {
+                keystore: Arc::new(openalgo_desktop_lib::security::keystore::NoKeyStore),
+                clock: Arc::new(openalgo_desktop_lib::clock::SystemClock),
+                brokers: Arc::new(BrokerRegistry::with(vec![])),
+            },
+        )
+        .unwrap();
+        AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+        ctx.shutdown().await;
+        let weak = Arc::downgrade(&ctx);
+        drop(ctx);
+        for _ in 0..1000 {
+            if weak.upgrade().is_none() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        panic!("the app context was still held after shutdown");
+    });
+}
+
+/// W6, the real server: no browser can create the account (the setup
+/// page is told it is made on the command line, and `POST /setup` names
+/// the command), and the first sign-in after setup enrolls an
+/// authenticator before any session: the keys stay locked until its first
+/// code, which completes the sign-in.
+#[test]
+fn the_server_takes_its_account_from_the_command_line_and_enrolls_two_factor() {
+    let root = tempfile::tempdir().unwrap();
+    let data = data_folder(&root);
+    account_in(&data);
+    let mut g = Guard::serve(&data);
+    let http = g.listening(FIRST_START);
+
+    let (_, _, v) = call(http, "GET", "/auth/check-setup", None, "");
+    assert_eq!(v["setup_on_command_line"], true, "{}", v);
+    let (_, cookie, v) = call(http, "GET", "/auth/csrf-token", None, "");
+    let (cookie, csrf) = (
+        cookie.unwrap(),
+        v["csrf_token"].as_str().unwrap().to_string(),
+    );
+    let (status, _, v) = call(
+        http,
+        "POST",
+        "/setup",
+        Some((&cookie, &csrf)),
+        r#"{"username":"other","email":"other@example.com","password":"Other@1234"}"#,
+    );
+    assert_eq!(status, 403, "{}", v);
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap()
+            .contains("openalgo-server setup"),
+        "{}",
+        v
+    );
+
+    let (status, cookie, v) = call(
+        http,
+        "POST",
+        "/auth/login",
+        None,
+        r#"{"username":"trader","password":"Secret@123"}"#,
+    );
+    assert_eq!(
+        (status, v["status"].as_str()),
+        (200, Some("totp_setup_required")),
+        "{}",
+        v
+    );
+    let cookie = cookie.unwrap();
+    let (status, _) = post(http, "/api/v1/ping", r#"{"apikey":"not-a-real-key"}"#);
+    assert_eq!(status, 503, "the keys opened before enrollment");
+    let (_, _, v) = call(http, "GET", "/auth/csrf-token", Some((&cookie, "")), "");
+    let csrf = v["csrf_token"].as_str().unwrap().to_string();
+    let (status, _, seed) = call(
+        http,
+        "GET",
+        "/auth/login/totp-setup",
+        Some((&cookie, &csrf)),
+        "",
+    );
+    assert_eq!(status, 200, "{}", seed);
+    let secret = seed["totp_secret"].as_str().unwrap();
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let code = openalgo_desktop_lib::security::totp::generate(secret, now).unwrap();
+    let (status, _, v) = call(
+        http,
+        "POST",
+        "/auth/login/totp-setup",
+        Some((&cookie, &csrf)),
+        &format!(r#"{{"totp_code":"{}"}}"#, code),
+    );
+    assert_eq!(status, 200, "{}", v);
+    let (status, _) = post(http, "/api/v1/ping", r#"{"apikey":"not-a-real-key"}"#);
+    assert_ne!(status, 503, "the keys stayed locked after the sign-in");
+
+    stop_and_check(&mut g, &data);
+}
