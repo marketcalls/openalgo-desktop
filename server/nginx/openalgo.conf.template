@@ -72,7 +72,10 @@ server {
     add_header X-Frame-Options "DENY" always;
     add_header X-Content-Type-Options "nosniff" always;
     add_header Referrer-Policy "same-origin" always;
-    add_header Permissions-Policy "camera=(), geolocation=(), payment=(), usb=(), microphone=(self)" always;
+    # The app's own value (server::PERMISSIONS_POLICY), so a page reached
+    # through nginx is allowed what the app allows; server/ci/web-checks.sh
+    # fails when the two differ.
+    add_header Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), screen-wake-lock=(), web-share=()" always;
 
     # The feed, with and without the trailing slash.
     location = /ws {

@@ -716,7 +716,7 @@ server build adds or changes:
 | --- | --- | --- |
 | Framing | `X-Frame-Options: DENY` on every response (`server/mod.rs`) and `frame-ancestors 'none'` in the CSP (`server/csp.rs`) | Kept |
 | MIME sniffing, referrer | `X-Content-Type-Options: nosniff`, `Referrer-Policy: same-origin` on every response (`server/mod.rs`) | Kept |
-| `Permissions-Policy` | Not set | Set on every response: `camera=(), geolocation=(), payment=(), usb=(), microphone=(self)` (voice uses the microphone on the trader's own page) |
+| `Permissions-Policy` | Not set | Set on every response: `camera=(), microphone=(self), geolocation=(), payment=(), usb=(), screen-wake-lock=(), web-share=()` (voice uses the microphone on the trader's own page) |
 | HSTS | Not set by the app | nginx sets it (W9), and the app sets it too on a response for the `https` `host_server` host, so a missing proxy header is not a gap |
 | CSP `connect-src` | `'self'`, loopback wildcards and the feed origin (`server/csp.rs`) | `'self'` and the `wss://<domain>` feed origin only: on a visitor's browser, loopback is the visitor's own computer |
 | Session cookie | `HttpOnly; SameSite=Lax; Path=/` (`server/middleware.rs`), `Secure` only through the HTTPS tunnel (`served_over_https`, `mark_cookies_secure`) | `Secure` for the `https` `host_server` host (above). `SameSite` stays `Lax`: `Strict` would break broker sign-in, because `oauth_callback` (`server/routes/broker.rs`) reads the browser session on the broker's redirect, a cross-site navigation on which a `Strict` cookie is not sent |

@@ -72,6 +72,7 @@ echo "== Through nginx: ${site}"
 code=$(req "${site}/")
 [ "$code" = 200 ] && ok "the page answers" || bad "The page answered ${code}, not 200."
 check_headers "the page" nginx
+nginx_policy=$(header_value Permissions-Policy)
 code=$(req -X POST -H 'Content-Type: application/json' -d '{}' "${site}/api/v1/ping")
 [ "$code" = 503 ] && ok "/api/v1/ping is locked (503)" || bad "/api/v1/ping answered ${code}, not the locked 503."
 grep -q '"status": *"error"' "$tmp/b" || bad "The locked answer is not the web's error envelope: $(head -c 300 "$tmp/b")"
@@ -114,6 +115,9 @@ app="http://127.0.0.1:${app_port}"
 code=$(req -H "Host: ${domain}" "${app}/")
 [ "$code" = 200 ] || bad "The app answered ${code} for its own domain."
 check_headers "the page" app
+app_policy=$(header_value Permissions-Policy)
+[ "$app_policy" = "$nginx_policy" ] && ok "nginx sends the app's Permissions-Policy" \
+    || bad "nginx's Permissions-Policy (${nginx_policy}) is not the app's (${app_policy}): update server/nginx/openalgo.conf.template."
 code=$(req -H "Host: stranger.example" "${app}/")
 case "$code" in 2??|3??) bad "The app served Host stranger.example (${code})." ;; *) ok "Host stranger.example refused (${code})" ;; esac
 code=$(req -H "Host: 203.0.113.7" "${app}/")
