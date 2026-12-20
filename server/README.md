@@ -86,7 +86,12 @@ It asks:
    block the address for an hour; the address you run the installer from is
    never blocked). The default is no.
 5. **Your OpenAlgo login**: user name, email and password, typed on the
-   server. Nobody can create the account from a browser.
+   server, then **two-factor sign-in**: scan the QR code it draws in the
+   terminal with an authenticator app (Google Authenticator, Microsoft
+   Authenticator, Authy or similar; the key is printed too, to type in by
+   hand) and type the 6-digit code the app shows. Nothing is saved until
+   that code is right. Nobody can create the account or set up its
+   authenticator from a browser. Keep your phone at hand when you install.
 
 Then it:
 
@@ -278,11 +283,10 @@ addresses. Use **DNS only** (grey cloud) for 1.0.14
    `https://<your domain>/<broker>/callback`, for example
    `https://algo.example.com/zerodha/callback`. **Broker Configuration**
    shows the exact address for each broker.
-2. Open `https://<your domain>` and sign in with the login you created.
-3. Set up two-factor sign-in (TOTP) with an authenticator app when OpenAlgo
-   asks. On the server it is required, and nothing else opens until it is
-   done.
-4. Enter your broker keys on **Broker Configuration** and log in to your
+2. Open `https://<your domain>` and sign in with the login you created and
+   the code your authenticator app shows. On the server it is required at
+   every sign-in, and nothing opens until the code is right.
+3. Enter your broker keys on **Broker Configuration** and log in to your
    broker from **Select Broker**, as in the desktop app.
 
 **After every restart, sign in again.** A reboot, an update, a crash, or
@@ -461,13 +465,18 @@ over SSH, so nobody who finds your domain can claim a fresh server or reset
 your password from a browser.
 
 - **`sudo openalgo-ctl setup [instance]`** creates the login (user name,
-  email, password) if the installer did not. It refuses when the instance
-  already has an account.
+  email, password and the authenticator, as the installer does) if the
+  installer did not. It refuses when the instance already has an account
+  with two-factor sign-in. For an account without it (a data folder brought
+  from the desktop app), it asks for the account's password and sets up the
+  authenticator.
 - **`sudo openalgo-ctl reset [instance]`**, after a forgotten password, does
   what **Forgot password** does in the desktop app: you confirm by typing,
   choose a new password, and your account, settings, strategies and history
-  stay. Your broker keys, API key, two-factor sign-in and the other saved
-  secrets (Telegram and WhatsApp bots, AI model keys) are set up again, and
+  stay. You set up a new authenticator on the spot (QR code in the
+  terminal, then its code; remove the old OpenAlgo entry from the app).
+  Your broker keys, API key and the other saved secrets (Telegram and
+  WhatsApp bots, AI model keys) are added again after you sign in, and
   every signed-in browser and device is signed out, because nothing locked
   with the old password can be opened without it.
   Copy the new API key into your tools afterwards.

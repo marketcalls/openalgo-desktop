@@ -69,13 +69,20 @@ Your OpenAlgo login is created on the server, over SSH, while installing
 browser: until it exists, the page at `https://algo.example.com` says to
 create it on the server.
 
-At your first sign-in in the browser, OpenAlgo asks you to set up two-factor
-sign-in (TOTP) before anything else opens: scan the QR code with an
-authenticator app (Google Authenticator, Microsoft Authenticator, Authy or
-similar) and enter the six-digit code it shows. From then on every sign-in
-asks for the password and a fresh code. On the server this is required, not
-optional, because a password alone is one leak away from your broker
-account.
+Two-factor sign-in (TOTP) is set up there too, in the same step: after the
+password, the terminal shows a QR code. Scan it with an authenticator app
+(Google Authenticator, Microsoft Authenticator, Authy or similar), or type
+in the key printed under it, and enter the six-digit code the app shows.
+Nothing is saved until that code is right. Every sign-in in the browser
+then asks for the password and a fresh code. On the server this is
+required, not optional, and never set up from a browser: a password alone
+is one leak away from your broker account, and whoever set up the
+authenticator from a browser would choose your second factor.
+
+If you bring a data folder from the desktop app whose account has no
+two-factor sign-in, the browser refuses the sign-in and names the command:
+run `sudo openalgo-ctl setup`, which asks for the account's password and
+sets up the authenticator.
 
 Then add your broker keys on **Broker Configuration** and log in to your
 broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.md)).
@@ -83,8 +90,9 @@ broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.m
 **Forgot your password?** There is no **Forgot password** in the browser on
 a server. Run `sudo openalgo-ctl reset` over SSH: your account, settings and
 history stay; you enter your broker keys again (and your Telegram,
-WhatsApp and AI model keys, if you used them), set up two-factor sign-in
-again and copy the new API key into your tools.
+WhatsApp and AI model keys, if you used them) and copy the new API key into
+your tools. The reset sets up a new authenticator on the terminal as setup
+does; remove the old OpenAlgo entry from your authenticator app.
 
 ## Signing in after every restart
 

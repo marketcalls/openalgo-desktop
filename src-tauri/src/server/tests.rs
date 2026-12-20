@@ -891,8 +891,6 @@ async fn public_route_list_is_exactly_the_reviewed_one() {
             "GET /auth/login",
             "POST /auth/login",
             "POST /auth/login/totp",
-            "GET /auth/login/totp-setup",
-            "POST /auth/login/totp-setup",
             "GET /auth/logout",
             "POST /auth/logout",
             // Secret-verified webhook (the URL token is the credential).

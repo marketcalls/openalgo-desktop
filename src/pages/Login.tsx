@@ -1,10 +1,9 @@
 import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, LogIn, ShieldCheck } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 // Desktop: the one-time move of an earlier build's keys (KEY-01).
 import { StartFreshCard } from '@/components/auth/StartFreshCard'
 // Server: two-factor sign-in is set up at the first sign-in (W6).
-import { type SignedIn, TotpEnrollCard } from '@/components/auth/TotpEnrollCard'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
@@ -24,9 +23,9 @@ export default function Login() {
   const [totpCode, setTotpCode] = useState('')
   // Desktop: 'keys' when the keys of an earlier build could not be read
   // (the server offers retrying the keychain and starting fresh), 'fresh'
-  // for the start-fresh form. Server: 'enroll' while the first sign-in sets
-  // up two-factor sign-in.
-  const [step, setStep] = useState<'password' | 'totp' | 'keys' | 'fresh' | 'enroll'>('password')
+  // for the start-fresh form. The server sets up two-factor sign-in on its
+  // own terminal (openalgo-server setup), never here.
+  const [step, setStep] = useState<'password' | 'totp' | 'keys' | 'fresh'>('password')
   const [recovery, setRecovery] = useState<KeyRecovery[]>([])
   const [keysMessage, setKeysMessage] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
@@ -166,11 +165,6 @@ export default function Login() {
         if (data.redirect) {
           navigate(data.redirect)
         }
-      } else if (data.status === 'totp_setup_required') {
-        // Server: the password was right; an authenticator is set up
-        // before any session is issued.
-        setStep('enroll')
-        setError(null)
       } else if (data.status === 'totp_required') {
         // Server has accepted the password but won't issue a session
         // until TOTP verifies. Switch to the second-factor step.
@@ -246,20 +240,6 @@ export default function Login() {
     setTotpCode('')
     setError(null)
   }
-
-  // Server: the authenticator is set up and the sign-in is complete.
-  const handleEnrolled = (data: SignedIn) => {
-    setLogin(username, data.broker || '')
-    showToast.success('Two-factor sign-in is on', 'system')
-    navigate(takeDeviceReturn() || data.redirect || '/broker')
-  }
-
-  // Server: the pending sign-in is gone; sign in again.
-  const handleEnrollRestart = useCallback((message: string) => {
-    setStep('password')
-    setPassword('')
-    setError(message)
-  }, [])
 
   // Desktop: after a fresh start the trader signs in with the new password.
   const handleFreshStartDone = (message: string) => {
@@ -341,8 +321,6 @@ export default function Login() {
                   Back
                 </Button>
               </div>
-            ) : step === 'enroll' ? (
-              <TotpEnrollCard onSignedIn={handleEnrolled} onRestart={handleEnrollRestart} />
             ) : step === 'fresh' ? (
               <div className="space-y-4">
                 <StartFreshCard reason="keychain" onDone={handleFreshStartDone} />

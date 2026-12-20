@@ -103,9 +103,15 @@ fn no_echo_supported() -> bool {
 }
 
 /// Echo off on standard input while it lives (the newline still shows);
-/// the terminal's settings come back when it is dropped.
+/// the terminal's settings come back when it is dropped, and also when a
+/// signal that ends the process (Ctrl+C, Ctrl+\, a hang-up, SIGTERM)
+/// arrives meanwhile: the process then ends before any drop runs, and
+/// would leave the operator's shell typing blind ([`Trap`]).
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-struct EchoOff(libc::termios);
+struct EchoOff {
+    saved: libc::termios,
+    _trap: Trap,
+}
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 impl EchoOff {
@@ -118,6 +124,7 @@ impl EchoOff {
         }
         // SAFETY: initialised by the successful tcgetattr above.
         let saved = unsafe { saved.assume_init() };
+        let trap = Trap::set(saved)?;
         let mut quiet = saved;
         quiet.c_lflag &= !libc::ECHO;
         quiet.c_lflag |= libc::ECHONL;
@@ -125,7 +132,7 @@ impl EchoOff {
         if unsafe { libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &quiet) } != 0 {
             return Err(std::io::Error::last_os_error());
         }
-        Ok(Self(saved))
+        Ok(Self { saved, _trap: trap })
     }
 }
 
@@ -134,8 +141,111 @@ impl Drop for EchoOff {
     fn drop(&mut self) {
         // SAFETY: the settings this terminal had before, read by `new`.
         unsafe {
-            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.0);
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, &self.saved);
         }
+        // `_trap` is dropped after this: the handlers go back to what they
+        // were once the settings are back.
+    }
+}
+
+/// The signals that end the process while a password is typed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+const ENDING_SIGNALS: [libc::c_int; 4] = [libc::SIGINT, libc::SIGTERM, libc::SIGHUP, libc::SIGQUIT];
+
+/// The terminal settings [`restore_and_end`] puts back, readable from a
+/// signal handler without a lock.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct SavedSettings(std::cell::UnsafeCell<std::mem::MaybeUninit<libc::termios>>);
+
+// SAFETY: written only by `Trap::set` while `ARMED` is false (one prompt at
+// a time: the commands are single-threaded at their prompts), and read by
+// the handler only once `ARMED` is true, which `Trap::set` stores after the
+// write (SeqCst), and before any handler that reads it is installed.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+unsafe impl Sync for SavedSettings {}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static SAVED: SavedSettings =
+    SavedSettings(std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit()));
+
+/// Whether [`SAVED`] holds the settings to put back.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+static ARMED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// The handler while a password is typed: the terminal's settings back,
+/// then the signal's own default action (the process ends as it would
+/// have). Only async-signal-safe calls: tcsetattr, signal, raise.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+extern "C" fn restore_and_end(sig: libc::c_int) {
+    if ARMED.load(std::sync::atomic::Ordering::SeqCst) {
+        // SAFETY: `SAVED` holds a whole termios whenever `ARMED` is true.
+        unsafe {
+            libc::tcsetattr(libc::STDIN_FILENO, libc::TCSANOW, (*SAVED.0.get()).as_ptr());
+        }
+    }
+    // SAFETY: the default action for `sig`, then `sig` again, which now
+    // ends the process.
+    unsafe {
+        libc::signal(sig, libc::SIG_DFL);
+        libc::raise(sig);
+    }
+}
+
+/// [`restore_and_end`] installed for [`ENDING_SIGNALS`] while it lives;
+/// the earlier handlers come back when it is dropped. A signal the process
+/// ignores (a hang-up under nohup) stays ignored.
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct Trap {
+    previous: Vec<(libc::c_int, libc::sigaction)>,
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Trap {
+    fn set(saved: libc::termios) -> std::io::Result<Self> {
+        use std::sync::atomic::Ordering;
+        // SAFETY: no handler reads `SAVED` while `ARMED` is false (see
+        // `SavedSettings`).
+        unsafe {
+            (*SAVED.0.get()).write(saved);
+        }
+        ARMED.store(true, Ordering::SeqCst);
+        let mut trap = Trap {
+            previous: Vec::with_capacity(ENDING_SIGNALS.len()),
+        };
+        for sig in ENDING_SIGNALS {
+            // SAFETY: all zeroes is a valid sigaction (default handler, no
+            // flags); the handler and the empty mask are set below.
+            let mut action: libc::sigaction = unsafe { std::mem::zeroed() };
+            action.sa_sigaction =
+                restore_and_end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+            // SAFETY: `action.sa_mask` is a sigset_t owned here.
+            unsafe { libc::sigemptyset(&mut action.sa_mask) };
+            // SAFETY: as above, filled in by the call.
+            let mut old: libc::sigaction = unsafe { std::mem::zeroed() };
+            // SAFETY: both point to valid sigaction structs for the call.
+            if unsafe { libc::sigaction(sig, &action, &mut old) } != 0 {
+                // `trap` puts back the handlers set so far.
+                return Err(std::io::Error::last_os_error());
+            }
+            if old.sa_sigaction == libc::SIG_IGN {
+                // SAFETY: `old` is the disposition the call just returned.
+                unsafe { libc::sigaction(sig, &old, std::ptr::null_mut()) };
+            } else {
+                trap.previous.push((sig, old));
+            }
+        }
+        Ok(trap)
+    }
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+impl Drop for Trap {
+    fn drop(&mut self) {
+        for (sig, old) in self.previous.iter().rev() {
+            // SAFETY: `old` is the disposition `set` read for `sig`.
+            unsafe { libc::sigaction(*sig, old, std::ptr::null_mut()) };
+        }
+        ARMED.store(false, std::sync::atomic::Ordering::SeqCst);
     }
 }
 
@@ -146,5 +256,47 @@ struct EchoOff;
 impl EchoOff {
     fn new() -> std::io::Result<Self> {
         Err(std::io::Error::other("no terminal control on this system"))
+    }
+}
+
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+mod tests {
+    use super::*;
+
+    /// The handler `sig` has now.
+    fn handler_of(sig: libc::c_int) -> libc::sighandler_t {
+        // SAFETY: all zeroes is a valid sigaction, filled in by the call.
+        let mut now: libc::sigaction = unsafe { std::mem::zeroed() };
+        // SAFETY: a null new action only reads the current one into `now`.
+        assert_eq!(
+            unsafe { libc::sigaction(sig, std::ptr::null(), &mut now) },
+            0
+        );
+        now.sa_sigaction
+    }
+
+    /// While a password is typed, an ending signal puts the terminal's
+    /// settings back first; afterwards the earlier handlers are back and
+    /// nothing is armed.
+    #[test]
+    fn the_trap_covers_the_prompt_and_then_steps_aside() {
+        let before = ENDING_SIGNALS.map(handler_of);
+        // SAFETY: all zeroes is a valid termios; the handler never runs in
+        // this test.
+        let settings: libc::termios = unsafe { std::mem::zeroed() };
+        let trap = Trap::set(settings).unwrap();
+        let ours = restore_and_end as extern "C" fn(libc::c_int) as libc::sighandler_t;
+        for (sig, was) in ENDING_SIGNALS.iter().zip(before) {
+            let expected = if was == libc::SIG_IGN {
+                libc::SIG_IGN
+            } else {
+                ours
+            };
+            assert_eq!(handler_of(*sig), expected, "signal {}", sig);
+        }
+        assert!(ARMED.load(std::sync::atomic::Ordering::SeqCst));
+        drop(trap);
+        assert_eq!(ENDING_SIGNALS.map(handler_of), before);
+        assert!(!ARMED.load(std::sync::atomic::Ordering::SeqCst));
     }
 }

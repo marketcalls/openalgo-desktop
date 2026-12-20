@@ -9,9 +9,12 @@
 //!   (`openalgo-server reset`) on the server's command line only, never
 //!   from a browser, so a fresh server cannot be claimed by whoever opens
 //!   its page first;
-//! - two-factor sign-in is required: the first sign-in after setup or a
-//!   reset enrolls an authenticator before any session, key or broker
-//!   opens, and every later sign-in asks for its code.
+//! - two-factor sign-in is required, and the authenticator is set up on
+//!   the server's terminal too: `setup` and `reset` show its QR code and
+//!   write nothing until a code from it is right, so the password alone
+//!   never signs in or enrolls one. A sign-in to an account with no
+//!   authenticator (a desktop data folder brought to the server) is
+//!   refused with [`AUTHENTICATOR_ON_COMMAND_LINE`]: `setup` enrolls it.
 //!
 //! `openalgo-server serve` switches the server's rules on before its
 //! listeners start (`use_server_rules`); every other app keeps the
@@ -28,6 +31,13 @@ pub const SERVER_REQUIRES_TWO_FACTOR: bool = true;
 pub const SETUP_ON_COMMAND_LINE: &str = "On the OpenAlgo server the account is created on the \
 server's command line, not in a browser. Run openalgo-server setup --data <your data folder> on \
 the server, then sign in here.";
+
+/// What a right password hears on the server when its account has no
+/// authenticator yet: no browser enrolls one (trust on first use would let
+/// whoever has the password choose the second factor).
+pub const AUTHENTICATOR_ON_COMMAND_LINE: &str = "Two-factor sign-in is not set up for this \
+account. On the server, run openalgo-server setup --data <your data folder> to set it up with \
+an authenticator app, then sign in here.";
 
 /// The account rules of one running app.
 #[derive(Debug)]

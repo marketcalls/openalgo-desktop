@@ -755,8 +755,12 @@ account; the desktop never has, and the server keeps that rule, so a fresh
 server cannot be claimed by whoever opens it first.
 
 - `openalgo-server setup --data <dir>` asks for user name, email and password
-  on the terminal (no echo) and calls `AuthService::setup`. It refuses when
-  an account exists. `install.sh` and `install-docker.sh` run it as their
+  on the terminal (no echo), then enrolls the authenticator there (a QR code
+  drawn in the terminal and the key as text; nothing is written until a
+  code from it is right) and calls `AuthService::setup_with_authenticator`.
+  It refuses when an account with two-factor sign-in exists; for an account
+  without it (a desktop data folder) it asks for the password and enrolls
+  the authenticator. `install.sh` and `install-docker.sh` run it as their
   last step (`docker compose exec openalgo-server openalgo-server setup` in
   Docker). Until it runs, the web page says "Create your account on the
   server with `openalgo-ctl setup`" instead of the form.
@@ -770,18 +774,20 @@ server cannot be claimed by whoever opens it first.
 - **Two-factor sign-in is required on the server build** (the plan's
   default; open question 9 lets the maintainer reverse it). The desktop's
   existing TOTP for the OpenAlgo login (the Profile TOTP tab) becomes
-  mandatory: the first sign-in after `setup` goes to TOTP enrollment before
-  any other page, API key or broker opens, and every later sign-in asks for
-  the code. `reset` sets TOTP up again with the account, as Start fresh
-  does. A server is on the internet all day, and a password alone is one
-  leak away from the trader's broker account.
+  mandatory, and is enrolled on the terminal by `setup` and `reset`, never
+  at a browser sign-in (security review, 2026-12-20: a browser enrollment
+  is trust on first use, letting whoever has the password choose the second
+  factor). Every sign-in asks for the code; a sign-in to an account without
+  an authenticator is refused with the command to run. A server is on the
+  internet all day, and a password alone is one leak away from the
+  trader's broker account.
 
 **Done when.** A fresh server cannot be claimed from the browser; `setup`
-then sign-in in the browser works and lands on TOTP enrollment, and no
-other page, `/api/v1` key or broker sign-in is reachable until it is done;
-a later sign-in without the code is refused; `reset` followed by sign-in
-with the new password works, asks for TOTP enrollment again, and the old
-broker keys are gone. Start fresh and account setup are refused from every
+(with the authenticator enrolled on the terminal) then sign-in in the
+browser asks for the code, and no other page, `/api/v1` key or broker
+sign-in is reachable until it is right; a sign-in without the code is
+refused; `reset` (with a new authenticator) followed by sign-in with the
+new password and the new code works, and the old broker keys are gone. Start fresh and account setup are refused from every
 browser on the server build (command line only).
 
 ### W7. Frontend and wording for the server build
@@ -1197,7 +1203,7 @@ Also:
   has drifted from its scripts in several places).
 - A user guide chapter: "Running OpenAlgo on your own server" (DNS and
   Cloudflare, the broker redirect URL, the SDK base URL, TradingView
-  webhooks, TOTP at the first sign-in, signing in after a restart).
+  webhooks, TOTP set up with the account, signing in after a restart).
 - `CLAUDE.md`: a "Server build" section: the two features, what may not use
   Tauri, the trusted-proxy rule, that "this computer" is `Source::Local`
   and never an address, that the runner's host routes answer only the
@@ -1248,7 +1254,7 @@ otherwise.
 | **Container hardening.** | A non-root user pinned to UID 1000; otherwise Docker's defaults (a writable root, default capabilities, no resource limits). | Distroless runtime, read-only root, no capabilities, `no-new-privileges`, resource and log limits, signed image (W10, W11). |
 | **Registry.** | Docker Hub, `marketcalls/openalgo`. | GHCR, `ghcr.io/marketcalls/openalgo-server`, pushed with GitHub's own token (W11). |
 | **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 and 24.04 and Debian 12 and 13 natively, everything else through Docker. |
-| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6), then TOTP at the first sign-in. |
+| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6), with the TOTP authenticator enrolled on the terminal. |
 | **Chromium.** | In the image for Telegram `/chart`. | No browser anywhere: Telegram charts are native, and OpenScript live runs use the embedded engine (W4). |
 
 ## Security on the open internet
@@ -1291,7 +1297,7 @@ it. Nothing ships while a line is open.
 - [ ] Session cookie `Secure`, `HttpOnly`, `SameSite=Lax` on the domain (`Strict` would break broker sign-in, W5): `server-web-scan`.
 - [ ] Only the configured domain and loopback answer; the IP address and any other name are refused by nginx and by the app (W5, W9): `host_allowed` tests; `server-web-scan`; the W9 install smoke.
 - [ ] Client identity only from the trusted proxy; budgets, limits and bans per visitor; the five availability guarantees hold for `Proxied`; a proxied caller is never this computer, `/mcp` included (W5): `source.rs` tests, `availability_guarantees_hold_on_every_surface`, an `/mcp` test through the proxy path.
-- [ ] TOTP required: the first sign-in after `setup` enrolls it before anything else opens (W6): an HTTP test on the server feature set; the install smoke signs in with a code.
+- [ ] TOTP required and enrolled on the terminal by `setup` and `reset`, never in a browser; every sign-in asks for the code before anything opens (W6): an HTTP test on the server feature set (`server_rules`), the command tests (`headless::account`), and the binary test (`server_binary`).
 - [ ] Setup and start fresh from the command line only; Remote MCP and its order placement off by default; no tunnel and no LAN toggle in the build (W1, W6, W7): HTTP tests; `cargo tree` in `server-lint`.
 - [ ] The feed reached as `wss://<domain>/ws` through nginx with `Origin` checked (W5): `server-web-scan` and the install smoke.
 - [ ] Every non-public route refused to an anonymous request, from the reviewed list in `server/tests.rs` (W12): `server-web-scan`.
@@ -1323,8 +1329,9 @@ sudo ./install-docker.sh
 ```
 
 Then, either way: in the broker's developer console set the redirect URL to
-`https://<domain>/<broker>/callback`, open `https://<domain>`, sign in, set
-up TOTP (asked at the first sign-in) and connect the broker. On a Windows or
+`https://<domain>/<broker>/callback`, open `https://<domain>`, sign in with
+the TOTP code (the installer set the authenticator up on the terminal) and
+connect the broker. On a Windows or
 macOS computer the answer is the desktop app; Docker Desktop there can run
 the image with the reference compose file, with HTTPS left to the trader.
 
