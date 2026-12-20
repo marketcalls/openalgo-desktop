@@ -24,9 +24,12 @@ name: Security Scan
 #                 either; it is read at every periodic review (PROD-SEC-02).
 #   gitleaks      any secret in the full git history not in the allowlist in
 #                 .github/gitleaks.toml.
-#   trivy         report only (SARIF to Code Scanning); gating is done by the
-#                 language-native auditors above so there is one source of
-#                 truth per ecosystem.
+#   trivy         the SARIF report (CRITICAL to MEDIUM) to Code Scanning, then
+#                 a gate that fails on a fixable HIGH or CRITICAL finding
+#                 (lockfiles and secrets) outside .trivyignore, where every
+#                 accepted entry says why. cargo-audit, cargo-deny and npm
+#                 audit stay the per-ecosystem gates; this one catches what
+#                 slips between them.
 #   trivy-image   weekly (Monday) and on demand: the published server image
 #                 (ghcr.io/marketcalls/openalgo-server, edge and latest)
 #                 fails on a fixable HIGH or CRITICAL vulnerability outside
@@ -229,6 +232,22 @@ jobs:
           path: trivy.sarif
           if-no-files-found: ignore
           retention-days: 30
+      - name: Trivy gate (a fixable HIGH or CRITICAL finding fails)
+        # The same scan as above, as a table in the log, failing the job on
+        # a finding with a fixed version; a reviewed one goes in .trivyignore
+        # with its reason and review date.
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: fs
+          scan-ref: .
+          scanners: vuln,secret
+          skip-dirs: node_modules,src-tauri/target,dist,src-tauri/vendor
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          trivyignores: .trivyignore
+          format: table
+          exit-code: "1"
+          skip-setup-trivy: true
 
   trivy-image:
     name: trivy image (published server image)
