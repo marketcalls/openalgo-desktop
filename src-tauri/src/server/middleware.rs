@@ -596,16 +596,20 @@ pub async fn api_rate_limit(
         bucket,
         over: std::cell::Cell::new(false),
         deferred,
+        invalid_checked: std::cell::Cell::new(false),
     };
-    let (resp, over_limit) = API_CALL
+    let (mut resp, over_limit, invalid) = API_CALL
         .scope(call, async move {
             let resp = next.run(req).await;
-            let over_limit = API_CALL.with(|c| c.over.get());
-            (resp, over_limit)
+            API_CALL.with(|c| (resp, c.over.get(), c.invalid_checked.get()))
         })
         .await;
     if over_limit {
         return over();
+    }
+    if invalid {
+        let marker = crate::services::monitor::InvalidCredential;
+        resp.extensions_mut().insert(marker);
     }
     resp
 }
@@ -628,6 +632,9 @@ pub struct ApiCall {
     /// The caller is counted in the shared overflow window, which is full:
     /// refuse it (429) if its key is invalid; a valid key proceeds.
     pub deferred: bool,
+    /// The key was checked and refused now, not by the invalid-key cache:
+    /// the reply is marked `monitor::InvalidCredential` and counted.
+    pub invalid_checked: std::cell::Cell<bool>,
 }
 
 /// Marks a request whose caller is over the resource guard or counted in

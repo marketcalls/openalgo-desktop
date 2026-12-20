@@ -125,10 +125,21 @@ fn checked_redirect(
 impl BrokerConfigService {
     /// The API key formats the web checks on save (`utils/env_check.py`):
     /// 5paisa `User_Key:::User_ID:::client_id`, Flattrade and Dhan
-    /// `client_id:::api_key`. Shared by both save paths.
+    /// `client_id:::api_key`; and the joined keys the setup guide asks of
+    /// Shoonya, Zebu (`userid:::client_id`) and TradeSmart
+    /// (`userid:::app_key`), which the web saves in any shape and which then
+    /// fail at login (web login eval `credential-schema`). Shared by both
+    /// save paths.
     pub fn check_api_key_format(broker: &str, key: &str) -> std::result::Result<(), &'static str> {
         let parts = key.matches(":::").count();
         match broker {
+            "shoonya" if parts != 1 => {
+                Err("Shoonya API key must be in format: 'userid:::client_id'")
+            }
+            "zebu" if parts != 1 => Err("Zebu API key must be in format: 'userid:::client_id'"),
+            "tradesmart" if parts != 1 => {
+                Err("TradeSmart API key must be in format: 'userid:::app_key'")
+            }
             "fivepaisa" if parts != 2 => {
                 Err("5paisa API key must be in format: 'User_Key:::User_ID:::client_id'")
             }

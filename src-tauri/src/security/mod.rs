@@ -353,6 +353,13 @@ impl SecurityManager {
         hashing::hash_password(self.keys()?.pepper.expose(), password)
     }
 
+    /// `password` hashed with other Argon2 parameters, as an older build
+    /// would have stored it (tests).
+    #[cfg(test)]
+    pub fn hash_password_with(&self, password: &str, m: u32, t: u32, p: u32) -> Result<String> {
+        hashing::hash_with_params(self.keys()?.pepper.expose(), password, m, t, p)
+    }
+
     pub fn verify_password(&self, password: &str, hash: &str) -> Result<bool> {
         hashing::verify_password(self.keys()?.pepper.expose(), password, hash)
     }

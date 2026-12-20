@@ -18,7 +18,9 @@
 //! A sign-in from before the daily boundary is covered in
 //! `session_rollover.rs`.
 
-use super::security::{closed_within, live_updates, receives, serve, session_id, Served};
+use super::security::{
+    closed_within, live_updates, live_updates_from, receives, serve, session_id, Served,
+};
 use super::*;
 
 /// Whether the server turns the connection away by itself: refused at the
@@ -101,4 +103,37 @@ async fn an_ended_sign_in_is_refused() {
     let (cookie, _) = h.session(true);
     h.ctx().sessions.remove(&session_id(&cookie));
     assert!(turned_away(&s, &cookie).await);
+}
+
+/// Web security eval `hygiene-socketio-foreign-origin`: a page on another
+/// origin (another port of this computer is the same site, so it gets the
+/// session cookie) is turned away even with the trader's signed-in cookie;
+/// the app's own page and a program that sends no `Origin` connect.
+#[tokio::test]
+async fn a_page_from_another_origin_cannot_connect() {
+    let h = H::new();
+    h.setup();
+    let (cookie, _) = h.session(true);
+    let s = serve(&h).await;
+    let port = s.addr.port();
+    for origin in [
+        format!("http://127.0.0.1:{}", port + 1),
+        format!("http://localhost:{}", port + 1),
+        "https://evil.example".to_string(),
+        "null".to_string(),
+    ] {
+        let turned = match live_updates_from(&s, &cookie, Some(&origin)).await {
+            None => true,
+            Some(mut ws) => closed_within(&mut ws, 10).await,
+        };
+        assert!(turned, "a page at {} was let in", origin);
+    }
+    let own = format!("http://127.0.0.1:{}", port);
+    let mut page = live_updates_from(&s, &cookie, Some(&own))
+        .await
+        .expect("the app's own page connects");
+    let mut program = live_updates(&s, &cookie).await.expect("no Origin connects");
+    push_an_order_update(&h);
+    assert!(receives(&mut page, "order_update", 10).await);
+    assert!(receives(&mut program, "order_update", 10).await);
 }

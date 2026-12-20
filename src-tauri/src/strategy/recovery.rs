@@ -671,21 +671,7 @@ pub fn reopen_run_for_late_entry_fill(store: &Store, run_id: i64) -> crate::erro
     };
     let reason = run.stop_reason.clone().unwrap_or_else(|| "manual".into());
     let now = super::store::ts(store.now());
-    let esc = |s: &str| s.replace('\'', "''");
-    store.execute_raw(&format!(
-        "UPDATE sm_strategy_run SET stopped_at = NULL, stop_reason = NULL, \
-         stop_requested_at = '{}', stop_requested_reason = '{}' \
-         WHERE id = {} AND stopped_at = '{}'",
-        esc(&now),
-        esc(&reason),
-        run_id,
-        esc(&stopped)
-    ))?;
-    store.execute_raw(&format!(
-        "UPDATE sm_strategy SET status = 'running', current_run_id = {} \
-         WHERE id = {} AND current_run_id IS NULL AND status = 'stopped'",
-        run_id, run.strategy_id
-    ))?;
+    store.reopen_stopped_run(&run, &stopped, &now, &reason)?;
     Ok(store
         .get_run(run_id)?
         .map(|r| r.stopped_at.is_none() && r.stop_requested_reason.is_some())

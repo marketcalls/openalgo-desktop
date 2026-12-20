@@ -55,6 +55,9 @@ pub enum Record {
     InvalidKey { ip: String },
 }
 
+/// How long the thresholds are kept between saves (a save clears them).
+const SETTINGS_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
+
 #[derive(Default)]
 struct BanCache {
     /// address -> expiry (None = permanent)
@@ -65,7 +68,13 @@ pub struct Monitor {
     tx: mpsc::Sender<Record>,
     rx: Mutex<Option<mpsc::Receiver<Record>>>,
     bans: RwLock<BanCache>,
-    settings: RwLock<Option<SecuritySettings>>,
+    /// Held across a reload's read and its store, so a reload that read
+    /// the list before a ban was written never stores it over one that
+    /// read after (web cache eval `stale-fill.ip-ban`).
+    ban_reload: Mutex<()>,
+    /// The security thresholds, filled through the generation read before
+    /// the query (web cache eval `guard.fills-through-a-generation`).
+    settings: crate::cache::TtlCache<(), SecuritySettings>,
     /// Records shed because the queue was full or already closed.
     dropped: AtomicU64,
     /// Records the writer could not save: a batch that failed twice, or a
@@ -93,7 +102,8 @@ impl Monitor {
             tx,
             rx: Mutex::new(Some(rx)),
             bans: RwLock::new(BanCache::default()),
-            settings: RwLock::new(None),
+            ban_reload: Mutex::new(()),
+            settings: crate::cache::TtlCache::new(1, SETTINGS_TTL),
             dropped: AtomicU64::new(0),
             lost: AtomicU64::new(0),
             retried: AtomicU64::new(0),
@@ -152,8 +162,10 @@ impl Monitor {
         self.bans.read().bans.len()
     }
 
-    /// Reload the ban list from `logs.db`.
+    /// Reload the ban list from `logs.db`. Reloads take turns: each stores
+    /// what it read, and the last to read is the last to store.
     pub fn reload_bans(&self, ctx: &AppState) {
+        let _turn = self.ban_reload.lock();
         let now = ctx.now();
         let loaded = ctx.logs.conn().and_then(|c| store::all_bans(&c, now));
         match loaded {
@@ -175,21 +187,30 @@ impl Monitor {
         }
     }
 
+    /// The security thresholds. A read that fails answers the defaults
+    /// for this call only and is tried again on the next, never cached; a
+    /// read in flight across a save is answered but not cached.
     pub fn security_settings(&self, ctx: &AppState) -> SecuritySettings {
-        if let Some(s) = *self.settings.read() {
+        let now = std::time::Instant::now();
+        let (cached, generation) = self.settings.get_with_generation(&(), now);
+        if let Some(s) = cached {
             return s;
         }
-        let s = ctx
-            .sqlite
-            .conn()
-            .and_then(|c| webui::security_settings(&c))
-            .unwrap_or_default();
-        *self.settings.write() = Some(s);
-        s
+        match ctx.sqlite.conn().and_then(|c| webui::security_settings(&c)) {
+            Ok(s) => {
+                self.settings.fill((), s, generation, now);
+                s
+            }
+            Err(e) => {
+                tracing::warn!("Could not read the security thresholds: {}", e);
+                SecuritySettings::default()
+            }
+        }
     }
 
+    /// After a save of the thresholds has committed.
     pub fn invalidate_settings(&self) {
-        *self.settings.write() = None;
+        self.settings.invalidate(&());
     }
 
     /// Persist whatever is queued, synchronously. Used by tests and by the
@@ -520,7 +541,7 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
     let elapsed_ms = ms_since(started);
     let (resp, error) = refusal_reason(resp).await;
 
-    if counts_as_invalid_key(&resp, &path) {
+    if counts_as_invalid_key(&resp) {
         ctx.monitor.send(Record::InvalidKey { ip: ip.clone() });
     }
     if status == StatusCode::NOT_FOUND && resp.extensions().get::<HandledNotFound>().is_none() {
@@ -550,27 +571,27 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
 #[derive(Debug, Clone, Copy)]
 pub struct HandledNotFound;
 
-/// A 403 under /api/v1 that is not an invalid API key: never counted as one
-/// (a device token without the scope, a device whose account has no API key).
+/// A reply that is not to an invalid credential, whatever it says: never
+/// counted as one (a device token without the scope, a device whose
+/// account has no API key, a device's call through the API gate).
 #[derive(Clone, Copy, Debug)]
 pub struct NotAnInvalidKey;
 
-/// A junk device token: counted as an invalid key (the ban path), whatever
-/// its status (the device guard answers 401).
+/// A credential found invalid on this request: a junk device token, or an
+/// API key checked now and refused (`api_v1::authorize`). Counted toward
+/// the invalid-key tracker whatever the reply's status. A key the
+/// invalid-key cache already refused is not counted again, and a valid key
+/// refused for want of a broker session is not counted at all, as on the
+/// web (`verify_api_key` tracks only a key it checked and found wrong; web
+/// login eval `invalid-key-refused-and-counted`).
 #[derive(Clone, Copy, Debug)]
 pub struct InvalidCredential;
 
-/// Whether `resp` counts toward the invalid-key auto-ban: a 403 under
-/// /api/v1 not marked [`NotAnInvalidKey`], or any answer marked
-/// [`InvalidCredential`].
-fn counts_as_invalid_key(resp: &Response, path: &str) -> bool {
+/// Whether `resp` counts toward the invalid-key auto-ban: marked
+/// [`InvalidCredential`] and not [`NotAnInvalidKey`].
+fn counts_as_invalid_key(resp: &Response) -> bool {
     let ext = resp.extensions();
-    if ext.get::<InvalidCredential>().is_some() {
-        return true;
-    }
-    resp.status() == StatusCode::FORBIDDEN
-        && path.starts_with("/api/v1/")
-        && ext.get::<NotAnInvalidKey>().is_none()
+    ext.get::<InvalidCredential>().is_some() && ext.get::<NotAnInvalidKey>().is_none()
 }
 
 /// Why a reply of 400 or above refused the request, for the traffic log's
@@ -925,6 +946,67 @@ mod tests {
 
         assert_eq!(save_with_retry(&m, 3, || saved(1)), Some(true));
         assert_eq!((m.retried(), m.lost()), (2, 8));
+    }
+
+    fn test_ctx() -> crate::state::testing::TestCtx {
+        crate::state::testing::build(
+            crate::brokers::BrokerRegistry::with(vec![]),
+            chrono::Utc::now(),
+        )
+    }
+
+    /// Web cache eval `guard.fills-through-a-generation`: thresholds read
+    /// before a save are answered to their reader but never kept over the
+    /// saved ones.
+    #[tokio::test]
+    async fn thresholds_read_before_a_save_are_not_kept() {
+        let t = test_ctx();
+        let ctx = &t.ctx;
+        let old = ctx.monitor.security_settings(ctx);
+        let now = std::time::Instant::now();
+        ctx.monitor.invalidate_settings();
+        // A reader that missed and read its generation, then a save.
+        let (_, read_before) = ctx.monitor.settings.get_with_generation(&(), now);
+        let saved = SecuritySettings {
+            api_threshold: old.api_threshold + 7,
+            ..old
+        };
+        crate::services::security_service::save_settings(ctx, &saved).unwrap();
+        assert!(!ctx.monitor.settings.fill((), old, read_before, now));
+        assert_eq!(ctx.monitor.security_settings(ctx), saved);
+    }
+
+    /// Web cache eval `stale-fill.ip-ban`: a reload racing the one that
+    /// follows a ban never leaves the list without the ban.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_ban_survives_a_racing_reload() {
+        let t = test_ctx();
+        let ctx = t.ctx.clone();
+        for i in 0..40u8 {
+            let ip = format!("192.168.7.{}", i + 1);
+            let racer = {
+                let ctx = ctx.clone();
+                std::thread::spawn(move || ctx.monitor.reload_bans(&ctx))
+            };
+            let c = ctx.logs.conn().unwrap();
+            assert!(store::ban_ip(
+                &c,
+                store::Ban {
+                    ip: &ip,
+                    reason: "test",
+                    duration_hours: Some(24),
+                    permanent: false,
+                    created_by: "test",
+                },
+                ctx.now(),
+                5,
+            )
+            .unwrap());
+            drop(c);
+            ctx.monitor.reload_bans(&ctx);
+            racer.join().unwrap();
+            assert!(ctx.monitor.is_banned(&ip, ctx.now()), "{}", ip);
+        }
     }
 
     #[test]

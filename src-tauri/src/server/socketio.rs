@@ -10,7 +10,12 @@ use socketioxide::layer::SocketIoLayer;
 use socketioxide::SocketIo;
 use std::sync::{Arc, Weak};
 
-/// A connection is accepted only for a signed-in browser session. The
+/// A connection is accepted only for a signed-in browser session, and
+/// never from a page on another origin: a WebSocket upgrade is outside
+/// CORS, and a page on another port of this computer is the same site, so
+/// the browser sends it the session cookie (web security eval
+/// `hygiene-socketio-foreign-origin`). Programs send no `Origin` and are
+/// unaffected. The
 /// socket is already in the namespace when this runs, so a sign-out that
 /// ends the session after this check finds it in its sweep
 /// ([`disconnect_signed_out`]), and every push re-checks the session
@@ -21,7 +26,8 @@ fn on_connect(socket: SocketRef, State(app): State<Weak<AppState>>) {
         let _ = socket.disconnect();
         return;
     };
-    if !signed_in(&ctx, &socket) {
+    let foreign = crate::server::middleware::foreign_origin(&ctx, &socket.req_parts().headers);
+    if foreign || !signed_in(&ctx, &socket) {
         let _ = socket.disconnect();
         return;
     }

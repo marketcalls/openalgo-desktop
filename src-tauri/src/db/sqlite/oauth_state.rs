@@ -215,6 +215,14 @@ fn take(
     }))
 }
 
+/// Forget every broker sign-in in progress: a logout voids them, so a
+/// broker's answer to one started before it cannot complete after it, even
+/// once the trader signs in again (web login eval
+/// `logout-voids-a-started-broker-login`). Returns how many were dropped.
+pub fn clear(conn: &Connection) -> Result<usize> {
+    Ok(conn.execute("DELETE FROM pending_oauth", [])?)
+}
+
 pub fn count(conn: &Connection) -> Result<i64> {
     Ok(conn.query_row("SELECT COUNT(*) FROM pending_oauth", [], |r| r.get(0))?)
 }

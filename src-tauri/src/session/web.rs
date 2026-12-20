@@ -16,6 +16,11 @@ pub const COOKIE_NAME: &str = "session";
 pub const MAX_SESSIONS: usize = 256;
 pub const ANON_IDLE: i64 = 30 * 60;
 pub const PENDING_TOTP_SECS: i64 = 300;
+/// Signed-in sessions kept at once (web `MAX_SESSIONS_PER_USER`): a sixth
+/// sign-in ends the one signed in longest ago, so Active Sessions lists
+/// every device that can act on the account (web login eval
+/// `sessions-capped-at-five`).
+pub const MAX_SIGNED_IN: usize = 5;
 
 #[derive(Clone, Default)]
 pub struct WebSession {
@@ -226,6 +231,30 @@ impl WebSessionStore {
             self.signal_ended();
         }
         n
+    }
+
+    /// End the signed-in sessions beyond [`MAX_SIGNED_IN`], those signed
+    /// in longest ago first, never `keep` (the sign-in that just
+    /// completed). Returns how many ended.
+    pub fn cap_signed_in(&self, keep: &str) -> usize {
+        let ended = {
+            let mut map = self.map.lock();
+            let mut others: Vec<(Option<DateTime<Utc>>, String)> = map
+                .values()
+                .filter(|s| s.user.is_some() && s.id != keep)
+                .map(|s| (s.authenticated_at, s.id.clone()))
+                .collect();
+            others.sort();
+            let over = (others.len() + 1).saturating_sub(MAX_SIGNED_IN);
+            for (_, id) in others.iter().take(over) {
+                map.remove(id);
+            }
+            over
+        };
+        if ended > 0 {
+            self.signal_ended();
+        }
+        ended
     }
 
     pub fn len(&self) -> usize {
