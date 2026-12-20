@@ -65,11 +65,13 @@ pub fn table() -> Vec<RouteSpec> {
     ]
 }
 
+/// A strategy's answer, never cached: its rows carry `webhook_id`, the
+/// webhook's credential (security audit 2026-12-21, L6).
 fn send(r: Reply) -> Response {
-    json_response(
+    crate::server::routes::webui::no_store(json_response(
         StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),
         r.body,
-    )
+    ))
 }
 
 fn not_found() -> Response {

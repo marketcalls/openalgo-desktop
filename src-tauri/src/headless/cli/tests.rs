@@ -64,12 +64,21 @@ fn serve_reads_the_visitor_from_the_one_header_it_is_told() {
 
 #[test]
 fn serve_takes_both_listeners_on_one_address() {
-    let Command::Serve(a) = parsed("serve --http 0.0.0.0:5001 --ws 0.0.0.0:8766 --data d").unwrap()
-    else {
+    let Command::Serve(a) = parsed(
+        "serve --http 0.0.0.0:5001 --ws 0.0.0.0:8766 --data d --trusted-proxy 172.30.0.1 \
+         --proxy-secret-file /run/secrets/proxy_secret",
+    )
+    .unwrap() else {
         panic!("not serve");
     };
     assert_eq!(a.bind, Ipv4Addr::UNSPECIFIED);
     assert_eq!((a.http_port, a.ws_port), (5001, 8766));
+    assert_eq!(
+        a.proxy_secret_file,
+        Some(PathBuf::from("/run/secrets/proxy_secret"))
+    );
+    // The secret is read when the server starts, never on the command line.
+    assert_eq!(a.trusted_proxy.secret, None);
     // Ephemeral ports for both (tests).
     let Command::Serve(a) = parsed("serve --data d --http 127.0.0.1:0 --ws 127.0.0.1:0").unwrap()
     else {
@@ -227,4 +236,36 @@ fn setup_and_reset_take_no_password_argument() {
         parsed("reset --data d").unwrap(),
         Command::Reset { data: "d".into() }
     );
+}
+
+/// Security audit 2026-12-21, L1: listening beyond loopback without naming
+/// the proxy in front and its secret would let any peer reach the app
+/// directly; the command says what to add. Loopback needs neither.
+#[test]
+fn serve_beyond_loopback_needs_the_proxy_and_its_secret() {
+    for line in [
+        "serve --data d --http 0.0.0.0:5000 --ws 0.0.0.0:8765",
+        "serve --data d --http 0.0.0.0:5000 --ws 0.0.0.0:8765 --trusted-proxy 172.30.0.1",
+        "serve --data d --http 0.0.0.0:5000 --ws 0.0.0.0:8765 --proxy-secret-file s",
+        "serve --data d --http 192.168.1.5:5000 --ws 192.168.1.5:8765 --proxy-secret-file s",
+    ] {
+        let refused = parsed(line).unwrap_err();
+        assert!(refused.contains("--trusted-proxy"), "{}: {}", line, refused);
+        assert!(
+            refused.contains("--proxy-secret-file"),
+            "{}: {}",
+            line,
+            refused
+        );
+    }
+    assert!(parsed(
+        "serve --data d --http 0.0.0.0:5000 --ws 0.0.0.0:8765 --trusted-proxy 172.30.0.1 \
+         --proxy-secret-file s"
+    )
+    .is_ok());
+    let Command::Serve(a) = parsed("serve --data d").unwrap() else {
+        panic!("not serve");
+    };
+    assert_eq!(a.proxy_secret_file, None);
+    assert!(parsed("serve --data d --proxy-secret-file s").is_ok());
 }

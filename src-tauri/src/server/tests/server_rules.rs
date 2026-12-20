@@ -267,6 +267,15 @@ async fn every_sign_in_asks_for_the_code_of_the_authenticator_set_up_on_the_serv
     assert!(!api_is_locked(&ctx).await);
     let (_, v) = get_with(&ctx, "/auth/session-status", &cookie).await;
     assert_eq!(v["authenticated"], true, "{}", v);
+    // The seed set up on the terminal never leaves it, even to the fully
+    // signed-in session: a stolen cookie cannot copy the second factor
+    // (security audit 2026-12-21, M3).
+    let (s, v) = get_with(&ctx, "/auth/profile-data", &cookie).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["data"]["username"], USER, "{}", v);
+    assert_eq!(v["data"]["totp_secret"], Value::Null, "{}", v);
+    assert_eq!(v["data"]["qr_code"], Value::Null, "{}", v);
+    assert!(!v.to_string().contains(&secret), "{}", v);
 
     // Two-factor sign-in cannot be switched off on the server.
     let csrf = csrf_of(&ctx, &cookie);

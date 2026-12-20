@@ -206,8 +206,21 @@ impl EmbeddedHost {
 impl RunnerHost for EmbeddedHost {
     fn open(&self, launch: &Launch) -> Result<(), String> {
         self.reap();
-        let slot = self.start(launch)?;
-        let replaced = self.runs.lock().insert(launch.run_id.clone(), slot);
+        // Counted and taken under one hold, so starts at the same time
+        // cannot pass the cap together. A run opened again takes its own
+        // place.
+        let replaced = {
+            let mut runs = self.runs.lock();
+            let others = runs
+                .iter()
+                .filter(|(id, s)| **id != launch.run_id && !s.thread.is_finished())
+                .count();
+            if others >= self.limits.max_runs {
+                return Err(limits::too_many_runs(self.limits.max_runs));
+            }
+            let slot = self.start(launch)?;
+            runs.insert(launch.run_id.clone(), slot)
+        };
         if let Some(old) = replaced {
             self.finish(&launch.run_id, old);
         }

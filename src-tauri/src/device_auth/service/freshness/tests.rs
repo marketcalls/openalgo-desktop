@@ -318,6 +318,30 @@ async fn a_confirmation_spends_the_sign_in_budget() {
     );
 }
 
+/// Security audit 2026-12-21, M5: strangers who spent the account's remote
+/// sign-in budget do not keep the signed-in owner's confirmation from
+/// being checked, from an address that never signed in before.
+#[tokio::test]
+async fn strangers_spending_the_accounts_budget_do_not_block_the_confirmation() {
+    let fx = Fx::new();
+    let id = session(&fx);
+    let now = fx.ctx().limiter.now();
+    for a in 0..20u8 {
+        let stranger = SignInSource::Network(std::net::IpAddr::from([192, 168, 7, 100 + a]));
+        for _ in 0..crate::server::ratelimit::BACKOFF_FREE_FAILURES {
+            let _ = fx.ctx().limiter.backoff.claim(stranger, now);
+        }
+    }
+    let another = SignInSource::Network(std::net::IpAddr::from([192, 168, 7, 250]));
+    assert!(
+        fx.ctx().limiter.backoff.claim(another, now).is_err(),
+        "the account's budget is spent"
+    );
+    let owner = Source::Lan("192.168.1.30".parse().unwrap());
+    assert_eq!(confirm(&fx, &id, owner, PASSWORD, None), Ok(()));
+    assert!(stamp(&fx, &id).is_some());
+}
+
 /// Web test/test_device_auth_freshness.py::test_new_device_requests_do_not_reset_the_lock
 #[tokio::test]
 async fn new_device_requests_do_not_reset_the_lock() {

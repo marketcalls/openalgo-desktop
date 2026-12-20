@@ -257,7 +257,16 @@ pub fn confirm_password(
         ctx.device_auth.approvals.released(&claim);
         return Ok(Err(ConfirmRefusal::TotpRequired));
     }
-    let attempt = match ctx.limiter.backoff.claim(source, ctx.limiter.now()) {
+    // The session is signed in: strangers spending the account's remote
+    // budget never hold its owner's confirmation up; this source's own
+    // budget does (security audit 2026-12-21, M5).
+    let standing =
+        crate::server::sign_in_proofs::Standing::signed_in(ctx.security.account_generation());
+    let attempt = match ctx
+        .limiter
+        .backoff
+        .claim_as(source, Some(standing), ctx.limiter.now())
+    {
         Ok(a) => a,
         Err(wait) => {
             ctx.device_auth.approvals.released(&claim);

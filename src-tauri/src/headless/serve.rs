@@ -29,9 +29,18 @@ const RUNTIME_DRAIN: Duration = Duration::from_secs(5);
 /// "Starting OpenAlgo Desktop", which the binary tests watch for).
 const START_LINE: &str = "Starting OpenAlgo server";
 
-pub(super) fn run(args: ServeArgs) -> ExitCode {
+pub(super) fn run(mut args: ServeArgs) -> ExitCode {
     startup::init_logging(false, !std::io::stdout().is_terminal());
     tracing::info!("{} {}", START_LINE, env!("CARGO_PKG_VERSION"));
+    if let Some(path) = args.proxy_secret_file.as_deref() {
+        match read_proxy_secret(path) {
+            Ok(secret) => args.trusted_proxy.secret = Some(secret),
+            Err(problem) => {
+                refuse(&problem);
+                return ExitCode::FAILURE;
+            }
+        }
+    }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -127,6 +136,29 @@ async fn open_and_serve(
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// The longest proxy secret file read (the installers write 65 bytes).
+const PROXY_SECRET_FILE_MAX: u64 = 4096;
+
+/// The trusted proxy's secret from `--proxy-secret-file`
+/// (docs/server-build.md, W5): a systemd credential natively, a Docker
+/// secret in the container. Never logged or shown.
+fn read_proxy_secret(path: &std::path::Path) -> Result<crate::server::source::ProxySecret, String> {
+    use std::io::Read;
+    let mut text = String::new();
+    std::fs::File::open(path)
+        .and_then(|f| f.take(PROXY_SECRET_FILE_MAX).read_to_string(&mut text))
+        .map_err(|e| {
+            format!(
+                "OpenAlgo could not read the proxy secret {} ({}). The installers write it; \
+                 for Docker see docker-compose.yaml's proxy_secret.",
+                path.display(),
+                e.kind()
+            )
+        })?;
+    crate::server::source::ProxySecret::new(&text)
+        .map_err(|problem| format!("{} ({})", problem, path.display()))
 }
 
 /// The data folder was refused (a newer version's, a failed upgrade put

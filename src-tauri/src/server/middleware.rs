@@ -139,7 +139,7 @@ pub(crate) fn keyed_limiter_key(scope: &str, value: &str) -> IpAddr {
 /// A stranger's failures therefore never refuse a valid credential, and a
 /// spent budget only ever affects invalid callers. Passwords and
 /// authenticator codes are not counted here: sign-in has its own per-source
-/// budget (`claim_sign_in`).
+/// budget (`claim_sign_in_as`, `claim_signed_in`).
 pub fn failures_exhausted(ctx: &AppState, caller: IpAddr, bucket: Bucket) -> bool {
     // Both tiers: the caller's own budget and its network's aggregate.
     ctx.limiter.is_exhausted(bucket, caller, ctx.limiter.now())
@@ -843,18 +843,23 @@ impl SignInAttempt<'_> {
     pub fn failed(self) {}
 }
 
-/// Claim a sign-in attempt (password or authenticator code) from `source`
-/// before anything is checked: the refusal while that source's wait runs,
-/// otherwise the attempt, already counted as a failure. One budget per
-/// source whatever name is typed, so the delays never tell which name is
-/// the account's.
+/// Claim a check of the account's password or authenticator code from a
+/// signed-in session (a password change, two-factor settings) before
+/// anything is checked: the refusal while that source's wait runs,
+/// otherwise the attempt, already counted as a failure. The session
+/// stands as a proven source does ([`Standing::signed_in`]): strangers
+/// spending the account's remote budget never hold its owner up (security
+/// audit 2026-12-21, M5); the source's own budget still does.
 /// The wait check and the count are one step under one lock, so parallel
 /// requests cannot all slip through. Call [`sign_in_refused`] first.
-pub fn claim_sign_in(ctx: &AppState, source: Source) -> Result<SignInAttempt<'_>, EarlyReply> {
-    claim_with(ctx, source, None)
+pub fn claim_signed_in(ctx: &AppState, source: Source) -> Result<SignInAttempt<'_>, EarlyReply> {
+    let generation = ctx.security.account_generation();
+    claim_with(ctx, source, Some(Standing::signed_in(generation)))
 }
 
-/// [`claim_sign_in`] for the sign-in itself (password and code steps): a
+/// Claim a sign-in attempt (the password and code steps) from `source`,
+/// as [`claim_signed_in`] does, with one budget per source whatever name
+/// is typed, so the delays never tell which name is the account's. A
 /// browser holding a known-browser cookie of an earlier complete sign-in
 /// ([`KNOWN_BROWSER_COOKIE`]) is not held by the account's remote budget.
 pub fn claim_sign_in_as<'a>(

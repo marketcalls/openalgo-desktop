@@ -244,14 +244,16 @@ pub async fn create(State(ctx): Ctx, User(u): User, body: SilentJson) -> Respons
     )
     .await;
     sync_schedule(&ctx, row.id, false);
-    ok(
+    // The token is the webhook's credential: never cached (security
+    // audit 2026-12-21, L6).
+    crate::server::routes::webui::no_store(ok(
         json!({
             "data": row.to_dict(true),
             "webhook_token": token,
             "message": "Copy the webhook token now. It is stored as a hash and cannot be shown again; rotate it if you lose it.",
         }),
         StatusCode::CREATED,
-    )
+    ))
 }
 
 /// GET /strategy/api/strategies/{sid}
@@ -437,10 +439,10 @@ pub async fn rotate_webhook(State(ctx): Ctx, User(u): User, Path(sid): Path<Stri
         Default::default(),
     )
     .await;
-    ok200(json!({
+    crate::server::routes::webui::no_store(ok200(json!({
         "webhook_token": token,
         "message": "Copy the new webhook token now. The previous one no longer works and this one cannot be shown again.",
-    }))
+    })))
 }
 
 /// POST /strategy/api/strategies/{sid}/live  `{"enabled": bool}`

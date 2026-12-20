@@ -52,6 +52,21 @@ pub struct Standing {
     pub known_browser: bool,
 }
 
+impl Standing {
+    /// A check from a session that is signed in (a password change,
+    /// two-factor settings, a device approval's password): it holds the
+    /// proof of a complete sign-in as a known browser does, so strangers
+    /// spending the account's budget cannot keep its owner from them
+    /// (security audit 2026-12-21, M5). Its source's own budget and the
+    /// per-address request limit hold as for anyone.
+    pub fn signed_in(generation: u64) -> Self {
+        Self {
+            generation,
+            known_browser: true,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct SignInProofs {
     addresses: Mutex<HashMap<SignInSource, Proof>>,

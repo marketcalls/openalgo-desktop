@@ -189,6 +189,41 @@ async fn a_heap_without_end_is_stopped_with_its_sentence_while_another_run_carri
     );
 }
 
+/// Security audit 2026-12-21, L10: the host runs at most `max_runs` at
+/// once; one more is refused with its sentence before any thread starts,
+/// and starts again once a run stops.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_run_more_than_the_host_runs_at_once_is_refused() {
+    let (t, host) = embedded(RunLimits {
+        max_runs: 1,
+        ..RunLimits::default()
+    })
+    .await;
+    let good = replayed_good_run(&t).await;
+    let second = deploy_script(&t, "u.oscript", UP_CLOSE, "INFY").await;
+    let (s, v) = t
+        .call(
+            Method::POST,
+            &format!("/openscript/runner/start/{}", second),
+            None,
+        )
+        .await;
+    assert_eq!(s, StatusCode::CONFLICT, "{}", v);
+    assert!(
+        v.to_string()
+            .contains("1 strategies are already running on this server"),
+        "{}",
+        v
+    );
+    assert_eq!(host.open_count(), 1);
+    assert!(!t.h.ctx.trading.runner.is_running(&second));
+    t.h.ctx.trading.runner.pause(&good).unwrap();
+    assert_eq!(host.open_count(), 0);
+    t.start(&second).await;
+    assert_eq!(host.open_count(), 1);
+    t.h.ctx.trading.runner.pause(&second).unwrap();
+}
+
 /// Room for a run of the up-close strategy, and not for a million numbers.
 const HOARD_LIMIT: usize = 24 * 1024 * 1024;
 

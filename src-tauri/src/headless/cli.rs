@@ -8,6 +8,7 @@ pub(super) const USAGE: &str = "\
 Usage:
   openalgo-server serve  --data <folder> [--http <address:port>] [--ws <address:port>]
                          [--trusted-proxy <address>] [--client-ip-header <header>]
+                         [--proxy-secret-file <file>]
   openalgo-server config --data <folder> show
   openalgo-server config --data <folder> set host_server <https://your.domain>
   openalgo-server config --data <folder> set websocket_url <wss://your.domain/ws>
@@ -28,7 +29,16 @@ example 172.30.0.1.
 
 --client-ip-header (default x-real-ip) is the one header that names the
 visitor: x-real-ip, or x-forwarded-for (its last entry). The other is never
-read. The proxy must overwrite the chosen header with the address it saw.";
+read. The proxy must overwrite the chosen header with the address it saw.
+
+--proxy-secret-file is a file holding the secret the proxy sends in the
+X-OpenAlgo-Proxy-Secret header on every request (at least 32 characters).
+Only a request that carries it names a visitor; without the file none does.
+The installers write it (systemd passes it as a credential; Docker as a
+secret).
+
+Listening beyond loopback (--http 0.0.0.0:5000) needs both --trusted-proxy
+and --proxy-secret-file, as docker-compose.yaml gives them.";
 
 const DEFAULT_HTTP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5000);
 const DEFAULT_WS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);
@@ -70,8 +80,11 @@ pub(super) struct ServeArgs {
     pub http_port: u16,
     pub ws_port: u16,
     /// The reverse proxy whose chosen header names the visitor
-    /// (docs/server-build.md, W5).
+    /// (docs/server-build.md, W5). Its secret is read from
+    /// [`Self::proxy_secret_file`] when the server starts.
     pub trusted_proxy: crate::server::source::TrustedProxy,
+    /// `--proxy-secret-file`: where the proxy's secret is.
+    pub proxy_secret_file: Option<PathBuf>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -203,7 +216,14 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
 fn serve(rest: &[String]) -> Result<Command, String> {
     let f = Flags::read(
         rest,
-        &["data", "http", "ws", "trusted-proxy", "client-ip-header"],
+        &[
+            "data",
+            "http",
+            "ws",
+            "trusted-proxy",
+            "client-ip-header",
+            "proxy-secret-file",
+        ],
     )?;
     f.no_positional()?;
     let http = f.address("http", DEFAULT_HTTP)?;
@@ -225,6 +245,22 @@ fn serve(rest: &[String]) -> Result<Command, String> {
     if http.port() != 0 && http.port() == ws.port() {
         return Err("--http and --ws need different ports.".into());
     }
+    let proxy_secret_file = match f.get("proxy-secret-file") {
+        None => None,
+        Some(p) if !p.is_empty() => Some(PathBuf::from(p)),
+        Some(_) => return Err("--proxy-secret-file needs a file.".into()),
+    };
+    // Beyond loopback every peer could otherwise reach the app directly:
+    // the proxy in front of it is named, and proves itself (L1).
+    if !bind.is_loopback() && (f.get("trusted-proxy").is_none() || proxy_secret_file.is_none()) {
+        return Err(format!(
+            "--http {} listens beyond this computer, so name the reverse proxy in front of it \
+             with --trusted-proxy <the address it connects from> and give the secret it sends \
+             with --proxy-secret-file <file>. docker-compose.yaml does both; for a server \
+             without a proxy, listen on 127.0.0.1.",
+            http
+        ));
+    }
     Ok(Command::Serve(ServeArgs {
         data: f.data()?,
         bind,
@@ -233,7 +269,9 @@ fn serve(rest: &[String]) -> Result<Command, String> {
         trusted_proxy: crate::server::source::TrustedProxy {
             address: trusted_proxy(f.get("trusted-proxy"))?,
             header: client_ip_header(f.get("client-ip-header"))?,
+            secret: None,
         },
+        proxy_secret_file,
     }))
 }
 

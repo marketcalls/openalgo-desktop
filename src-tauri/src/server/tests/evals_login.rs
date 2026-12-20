@@ -300,6 +300,58 @@ async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
 }
 
+/// Security audit 2026-12-21, M5: strangers who spent the account's budget
+/// do not keep the signed-in owner from checks of its own password or
+/// code. Two-factor settings and a password change from a signed-in
+/// browser on a new address are checked, while a sign-in from another new
+/// address waits; the per-address limits still hold for that browser.
+#[tokio::test]
+async fn the_signed_in_owner_is_not_held_by_the_accounts_spent_budget() {
+    let h = H::new();
+    h.setup();
+    require_totp(&h);
+    let (cookie, csrf) = h.session(true);
+    next_minute(&h);
+    for a in 0..20 {
+        for _ in 0..5 {
+            let ip = format!("192.168.1.{}", 100 + a);
+            h.json(from_lan(&h, login(WRONG), &ip)).await;
+        }
+    }
+    let (s, v) = h.json(from_lan(&h, login(PASSWORD), "192.168.1.200")).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    let owner = "192.168.1.30";
+    let configure = with_session(
+        post_json(
+            "/auth/2fa/configure",
+            json!({"totp_code": code(&h, 0), "totp_enabled": true, "totp_required_for_login": true}),
+        ),
+        &cookie,
+        Some(&csrf),
+    );
+    let (s, v) = h.json(from_lan(&h, configure, owner)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let change = |old: &str| {
+        with_session(
+            multipart(
+                "/auth/change-password",
+                &[
+                    ("old_password", old),
+                    ("new_password", "Next-Pass-4$"),
+                    ("confirm_password", "Next-Pass-4$"),
+                ],
+            ),
+            &cookie,
+            Some(&csrf),
+        )
+    };
+    let (s, v) = h.json(from_lan(&h, change(WRONG), owner)).await;
+    assert_ne!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    assert_ne!(s, StatusCode::OK, "{}", v);
+    let (s, v) = h.json(from_lan(&h, change(PASSWORD), owner)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+}
+
 /// `password-change-is-rate-limited`: twelve wrong current passwords from
 /// a signed-in browser have at most five checked in a minute, on both
 /// change routes.
