@@ -136,10 +136,14 @@ impl WebSessionStore {
         }
         let mut evicted_signed_in = false;
         while map.len() >= MAX_SESSIONS {
-            // Evict the least recently seen, preferring anonymous sessions.
+            // Evict the least recently seen, preferring anonymous sessions
+            // that hold no sign-in waiting for its code: a flood of new
+            // sessions (each cookie-less `/auth/csrf-token` makes one) must
+            // not drop the trader's sign-in between the password and the
+            // code. Only the right password makes such a session.
             let victim = map
                 .values()
-                .min_by_key(|s| (s.user.is_some(), s.last_seen))
+                .min_by_key(|s| (s.user.is_some(), s.pending_totp_user.is_some(), s.last_seen))
                 .map(|s| (s.id.clone(), s.user.is_some()));
             match victim {
                 Some((v, signed_in)) => {
@@ -339,11 +343,19 @@ mod tests {
             .is_none());
         let signed = st.create(now);
         st.update(&signed.id, |x| x.user = Some("u".into()));
+        // A sign-in waiting for its code, older than every session the
+        // flood makes (security review 2026-12-20).
+        let waiting = st.create(now);
+        st.update(&waiting.id, |x| x.pending_totp_user = Some("u".into()));
         for i in 0..(MAX_SESSIONS * 3) {
             st.create(now + Duration::seconds(i as i64));
         }
         assert!(st.len() <= MAX_SESSIONS);
         assert!(st.get(&signed.id, now).is_some(), "signed-in session kept");
+        assert!(
+            st.map.lock().contains_key(&waiting.id),
+            "the sign-in waiting for its code kept"
+        );
     }
 
     /// KEY-01: the keys a sign-in waiting for its code holds leave memory

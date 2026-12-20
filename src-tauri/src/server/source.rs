@@ -274,8 +274,12 @@ pub struct Listener<'a> {
 /// * The trusted proxy sending a forwarding-type header is
 ///   [`Source::Proxied`] with the visitor its chosen header names
 ///   ([`ClientIpHeader`]), or [`Source::Tunnel`]
-///   when it names none it can be held to. Without one it is classified
-///   as any other peer (a program on the server reaching the app directly).
+///   when it names none it can be held to. Without one it is
+///   [`Source::Tunnel`] in the server build: the proxy's address is also
+///   every program on the server (natively) or every host process (in
+///   Docker), and a proxy of the operator's own that sends no forwarding
+///   header must not make each visitor this computer (security review
+///   2026-12-20). The desktop has no trusted proxy.
 /// * A peer that is not loopback is [`Source::Lan`], by canonical address
 ///   (one of this machine's own LAN addresses included); its headers are
 ///   never read (anyone can send them).
@@ -300,6 +304,9 @@ pub fn classify(
                     .header
                     .visitor(headers)
                     .map_or(Source::Tunnel, Source::Proxied);
+            }
+            if crate::edition::SERVER {
+                return Source::Tunnel;
             }
         }
         if !peer.is_loopback() {

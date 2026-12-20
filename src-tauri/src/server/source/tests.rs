@@ -231,18 +231,36 @@ fn a_proxied_caller_is_never_this_computer() {
     assert_eq!(v.network_address(), Some(ip("203.0.113.7")));
 }
 
+/// A program on the server reaching the app directly (`openalgo-server
+/// status --health`, the trader's script over SSH) comes from the trusted
+/// proxy's own address with no forwarding header, exactly as a visitor does
+/// through a proxy that sends none. In the server build neither is this
+/// computer: both are the tunnel identity (security review 2026-12-20).
 #[test]
-fn a_program_on_the_server_reaching_the_app_directly_stays_this_computer() {
-    // `openalgo-server status --health`, or the trader over SSH: loopback,
-    // no forwarding header, the app's own host.
-    assert_eq!(
-        classify_behind(
-            Some("127.0.0.1"),
-            "127.0.0.1",
-            &[("host", "127.0.0.1:5000")]
-        ),
-        Source::Local
+fn the_trusted_proxy_without_a_forwarding_header_is_never_this_computer() {
+    let direct = classify_behind(
+        Some("127.0.0.1"),
+        "127.0.0.1",
+        &[("host", "127.0.0.1:5000")],
     );
+    let want = if crate::edition::SERVER {
+        Source::Tunnel
+    } else {
+        Source::Local
+    };
+    assert_eq!(direct, want);
+    // In Docker the trusted proxy is the compose network's gateway.
+    let gateway = classify_behind(
+        Some("172.30.0.1"),
+        "172.30.0.1",
+        &[("host", "algo.example.com")],
+    );
+    let want = if crate::edition::SERVER {
+        Source::Tunnel
+    } else {
+        Source::Lan(ip("172.30.0.1"))
+    };
+    assert_eq!(gateway, want);
 }
 
 #[test]

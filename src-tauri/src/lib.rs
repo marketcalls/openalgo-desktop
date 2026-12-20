@@ -42,6 +42,14 @@ mod desktop;
 pub mod device_auth;
 // Which build this is: the desktop app or the server build.
 pub mod edition;
+
+// The server's rules follow the absence of `desktop` (`edition::SERVER`): a
+// `--features server` build that kept the default features would make an
+// `openalgo-server` with the desktop's Host check, tunnel and settings.
+#[cfg(all(feature = "server", feature = "desktop"))]
+compile_error!(
+    "the server build is `--no-default-features --features server`: `server` and `desktop` exclude each other"
+);
 // CI's native E2E test build only; see src/e2e.rs. Its features do not
 // build outside a debug build unless build.rs saw OPENALGO_E2E_BUILD=1.
 #[cfg(all(

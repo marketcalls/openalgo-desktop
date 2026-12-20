@@ -211,12 +211,17 @@ pub const BACKOFF_MAX: Duration = Duration::from_secs(5 * 60);
 /// Failures are forgotten after this long without a new one.
 pub const BACKOFF_FORGET: Duration = Duration::from_secs(60 * 60);
 
-/// Failed sign-ins from every source but this computer together, the
-/// account's own budget across addresses, tolerated before its wait: a
+/// Failed sign-ins from every source but this computer together that are
+/// checked in one minute: the account's own budget across addresses, so a
 /// botnet's guesses at the account do not grow with its addresses (web login
 /// eval `guesses-at-one-account-are-bounded`: at most 25 checked a minute
-/// from 20 addresses). The wait then doubles as a source's does.
-pub const ACCOUNT_FREE_FAILURES: u32 = 20;
+/// from 20 addresses). A throughput cap, never a lockout: the window starts
+/// over each minute, with no doubling and nothing remembered past it, so
+/// keeping the owner out takes this many fresh failures every minute, which
+/// the per-address limits make a botnet's work (security review 2026-12-20).
+pub const ACCOUNT_FAILURES_PER_MINUTE: u32 = 20;
+/// The window [`ACCOUNT_FAILURES_PER_MINUTE`] counts in.
+pub const ACCOUNT_WINDOW: Duration = Duration::from_secs(60);
 
 /// Network sources tracked one by one; past this, new ones share
 /// [`SignInSource::Overflow`]. This computer and the tunnel never count
@@ -242,7 +247,7 @@ pub enum SignInSource {
     /// Network sources beyond [`BACKOFF_NETWORK_SOURCES`], together.
     Overflow,
     /// Not a source: the account's budget that every source but `Local`
-    /// also spends ([`ACCOUNT_FREE_FAILURES`]).
+    /// also spends ([`ACCOUNT_FAILURES_PER_MINUTE`]).
     Remote,
 }
 
@@ -253,8 +258,8 @@ pub struct Claim {
     pub key: SignInSource,
     /// The failure count right after it was claimed.
     count: u32,
-    /// The account's remote count right after it was claimed, for a source
-    /// that is not this computer.
+    /// The account's remote count in its window right after it was
+    /// claimed, for a source that is not this computer.
     remote: Option<u32>,
 }
 
@@ -299,12 +304,13 @@ fn backoff_wait(failures: u32, free: u32) -> Duration {
 /// Keyed by source, never by the name typed, so a flood of made-up names
 /// spends only its own source's budget and cannot push another source's
 /// count out of the table. Every source but this computer also spends the
-/// account's remote budget ([`SignInSource::Remote`], after
-/// [`ACCOUNT_FREE_FAILURES`]), so guesses from many addresses are bounded
-/// together; nothing remote ever delays a sign-in at this computer. A
-/// complete sign-in gives its own attempt back to the remote budget but
-/// does not clear it: only an hour without a failure does. Cross-site requests are refused before they get
-/// here, so a web page cannot spend the budget of this computer.
+/// account's remote budget ([`SignInSource::Remote`]: at most
+/// [`ACCOUNT_FAILURES_PER_MINUTE`] failures a minute), so guesses from many
+/// addresses are bounded together; nothing remote ever delays a sign-in at
+/// this computer. A complete sign-in gives its own attempt back to the
+/// remote budget but does not clear the window. Cross-site requests are
+/// refused before they get here, so a web page cannot spend the budget of
+/// this computer.
 #[derive(Default)]
 pub struct LoginBackoff {
     map: Mutex<HashMap<SignInSource, BackoffState>>,
@@ -363,6 +369,37 @@ impl LoginBackoff {
         s
     }
 
+    /// The account's remote window, started over once it has run its
+    /// minute ([`ACCOUNT_WINDOW`]); `last_attempt` holds its start.
+    fn remote_window(
+        map: &mut HashMap<SignInSource, BackoffState>,
+        now: Instant,
+    ) -> &mut BackoffState {
+        let s = map.entry(SignInSource::Remote).or_insert(BackoffState {
+            failures: 0,
+            until: None,
+            last_attempt: now,
+        });
+        if now.saturating_duration_since(s.last_attempt) >= ACCOUNT_WINDOW {
+            *s = BackoffState {
+                failures: 0,
+                until: None,
+                last_attempt: now,
+            };
+        }
+        s
+    }
+
+    /// Count a failure in the remote window; full, it waits out the rest
+    /// of its minute. The new count.
+    fn count_remote(s: &mut BackoffState) -> u32 {
+        s.failures = s.failures.saturating_add(1);
+        if s.failures >= ACCOUNT_FAILURES_PER_MINUTE {
+            s.until = Some(s.last_attempt + ACCOUNT_WINDOW);
+        }
+        s.failures
+    }
+
     /// The wait still running on `s`, if any.
     fn running(s: &BackoffState, now: Instant) -> Option<Duration> {
         s.until
@@ -389,7 +426,7 @@ impl LoginBackoff {
         let key = Self::slot(&mut map, source, now);
         let remote = source != SignInSource::Local;
         let account_wait = if remote {
-            Self::running(Self::state(&mut map, SignInSource::Remote, now), now)
+            Self::running(Self::remote_window(&mut map, now), now)
         } else {
             None
         };
@@ -397,13 +434,7 @@ impl LoginBackoff {
             return Err(wait);
         }
         let count = Self::count(Self::state(&mut map, key, now), now, BACKOFF_FREE_FAILURES);
-        let remote = remote.then(|| {
-            Self::count(
-                Self::state(&mut map, SignInSource::Remote, now),
-                now,
-                ACCOUNT_FREE_FAILURES,
-            )
-        });
+        let remote = remote.then(|| Self::count_remote(Self::remote_window(&mut map, now)));
         Ok(Claim { key, count, remote })
     }
 
@@ -788,7 +819,7 @@ mod tests {
         for i in 0..10_000u32 {
             let ip = IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i));
             // The account's remote budget would stop the flood after
-            // ACCOUNT_FREE_FAILURES; lifted here to fill the table.
+            // ACCOUNT_FAILURES_PER_MINUTE; lifted here to fill the table.
             b.clear(SignInSource::Remote);
             let _ = b.claim(Network(ip), t0);
         }
@@ -822,27 +853,35 @@ mod tests {
                 }
             }
         }
-        assert_eq!(checked, ACCOUNT_FREE_FAILURES + 1);
+        assert_eq!(checked, ACCOUNT_FAILURES_PER_MINUTE);
         assert!(checked <= 25);
         let fresh = Network(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 9)));
         assert_eq!(
             b.claim(fresh, t0),
-            Err(BACKOFF_FIRST),
-            "a new address waits too"
+            Err(ACCOUNT_WINDOW),
+            "a new address waits for the minute too"
         );
-        assert_eq!(b.claim(Tunnel, t0), Err(BACKOFF_FIRST), "and the tunnel");
+        assert_eq!(b.claim(Tunnel, t0), Err(ACCOUNT_WINDOW), "and the tunnel");
         assert!(
             b.claim(Local, t0).is_ok(),
             "this computer never waits for them"
         );
-        // The wait passes; the next failure doubles it.
-        let t1 = t0 + BACKOFF_FIRST;
-        b.claim(fresh, t1).unwrap();
-        assert_eq!(b.claim(Tunnel, t1), Err(BACKOFF_FIRST * 2));
-        // An hour without a failure forgets the account's count.
-        let t2 = t1 + BACKOFF_FORGET;
-        assert!(b.claim(Tunnel, t2).is_ok());
-        assert_eq!(b.failures(SignInSource::Remote), 1);
+        // A cap, never a lockout: the next minute checks again, with no
+        // longer wait for the failures before it.
+        let t1 = t0 + ACCOUNT_WINDOW;
+        assert!(b.claim(fresh, t1).is_ok());
+        assert!(b.claim(Tunnel, t1).is_ok());
+        assert_eq!(b.failures(SignInSource::Remote), 2);
+        // Full again, it waits only the rest of that minute.
+        let t2 = t1 + Duration::from_secs(10);
+        for i in 0..(ACCOUNT_FAILURES_PER_MINUTE - 2) {
+            let a = Network(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 20 + i as u8)));
+            b.claim(a, t2).unwrap();
+        }
+        assert_eq!(
+            b.claim(Network(IpAddr::V4(Ipv4Addr::new(198, 51, 100, 99))), t2),
+            Err(ACCOUNT_WINDOW - Duration::from_secs(10))
+        );
     }
 
     /// A complete or released sign-in gives its attempt back to the

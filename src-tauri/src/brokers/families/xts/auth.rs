@@ -207,7 +207,6 @@ pub(crate) async fn authenticate(b: &XtsBroker, creds: BrokerCredentials) -> Res
         }),
         _ => None,
     };
-    b.remember_market_keys(keys.clone());
     let market = match &keys {
         Some(k) => match market_login(b, k, &b.md_url("/auth/login"), true).await {
             Ok(m) => Some(m),
@@ -228,6 +227,10 @@ pub(crate) async fn authenticate(b: &XtsBroker, creds: BrokerCredentials) -> Res
     if let Some(m) = &market {
         refuse_another_account(b, &interactive_user, &m.user_id)?;
     }
+    // Kept only once the sign-in stands: keys of another account must not
+    // renew a live session's market data later (correctness review
+    // 2026-12-20).
+    b.remember_market_keys(keys);
     let user_id = market
         .as_ref()
         .map(|m| m.user_id.clone())

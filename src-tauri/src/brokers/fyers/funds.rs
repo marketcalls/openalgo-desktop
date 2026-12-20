@@ -55,6 +55,17 @@ enum Cached {
     Miss,
 }
 
+/// Clears the cache when dropped: after an order call returns, and when
+/// the call's future is dropped before it does (the order may have reached
+/// Fyers all the same).
+pub(super) struct ClearOnDrop<'a>(pub(super) &'a FundsCache);
+
+impl Drop for ClearOnDrop<'_> {
+    fn drop(&mut self) {
+        self.0.clear();
+    }
+}
+
 impl FundsCache {
     /// Forget the cached funds and any backoff (an order call, a logout:
     /// KEY-01).

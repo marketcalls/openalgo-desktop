@@ -452,11 +452,11 @@ impl Broker for FyersBroker {
     }
 
     // Every order call ends by forgetting the cached funds, whatever its
-    // outcome (an uncertain placement may have filled).
+    // outcome (an uncertain placement may have filled), and also when its
+    // caller drops it mid-call: the order may have reached Fyers.
     async fn place_order(&self, auth: &AuthToken, order: &ResolvedOrder) -> Result<OrderResponse> {
-        let r = orders::place_order(self, auth, order).await;
-        self.funds_cache.clear();
-        r
+        let _forget = funds::ClearOnDrop(&self.funds_cache);
+        orders::place_order(self, auth, order).await
     }
 
     async fn modify_order(
@@ -464,27 +464,23 @@ impl Broker for FyersBroker {
         auth: &AuthToken,
         order: &ResolvedModify,
     ) -> Result<OrderResponse> {
-        let r = orders::modify_order(self, auth, order).await;
-        self.funds_cache.clear();
-        r
+        let _forget = funds::ClearOnDrop(&self.funds_cache);
+        orders::modify_order(self, auth, order).await
     }
 
     async fn cancel_order(&self, auth: &AuthToken, order_id: &str) -> Result<OrderResponse> {
-        let r = orders::cancel_order(self, auth, order_id).await;
-        self.funds_cache.clear();
-        r
+        let _forget = funds::ClearOnDrop(&self.funds_cache);
+        orders::cancel_order(self, auth, order_id).await
     }
 
     async fn cancel_all_orders(&self, auth: &AuthToken) -> Result<CancelAllResult> {
-        let r = orders::cancel_all_orders(self, auth).await;
-        self.funds_cache.clear();
-        r
+        let _forget = funds::ClearOnDrop(&self.funds_cache);
+        orders::cancel_all_orders(self, auth).await
     }
 
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
-        let r = orders::close_all_positions(self, auth).await;
-        self.funds_cache.clear();
-        r
+        let _forget = funds::ClearOnDrop(&self.funds_cache);
+        orders::close_all_positions(self, auth).await
     }
 
     async fn get_open_position(

@@ -661,6 +661,14 @@ impl CoinDcxFeed {
         let m = {
             let m = self.cache.entry(price_key).or_default();
             m.merge(fields, false);
+            // The book's own best, a side it emptied included: `merge`
+            // keeps an old value where the new one is missing, which would
+            // leave a bid or ask the book no longer has (correctness review
+            // 2026-12-20).
+            m.f.bid_price = bid.map(|l| l.0);
+            m.f.bid_qty = bid.map(|l| l.1);
+            m.f.ask_price = ask.map(|l| l.0);
+            m.f.ask_qty = ask.map(|l| l.1);
             *m
         };
         let now = now_ms();

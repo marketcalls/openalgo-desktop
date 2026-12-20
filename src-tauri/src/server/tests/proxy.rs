@@ -82,7 +82,8 @@ fn key_failures_spent(h: &H, who: &str) -> bool {
 }
 
 /// The headers every answer carries, whatever made it: a page, a static
-/// file, a 404, a 503 while locked, and the Host check's own refusal.
+/// file, a 404, a 503 while locked, and the Host check's own refusal
+/// (Permissions-Policy among them; HSTS is the next test's).
 #[tokio::test]
 async fn every_answer_carries_the_security_headers() {
     let h = H::new();
@@ -243,7 +244,8 @@ async fn https_from_the_trusted_proxy_alone_marks_cookies_secure() {
 
 /// Bad API keys are counted per visitor the proxy names: one visitor's
 /// spent budget never refuses another's, nor this computer (the proxy's
-/// own address).
+/// own address). The client address behind the trusted proxy is the one
+/// it wrote.
 #[tokio::test]
 async fn api_key_failures_are_counted_per_proxied_visitor() {
     let h = H::new();
@@ -285,7 +287,8 @@ async fn a_forged_forwarding_header_from_another_peer_changes_nothing() {
 }
 
 /// Sign-in failures spend the visitor's own budget: a visitor guessing
-/// passwords waits, another visitor and this computer sign in at once.
+/// passwords waits, another visitor and this computer sign in at once
+/// (web login eval `rate-limit-keeps-clients-apart-behind-a-proxy`).
 #[tokio::test]
 async fn sign_in_waits_fall_on_the_guessing_visitor_only() {
     let h = H::new();
@@ -305,8 +308,9 @@ async fn sign_in_waits_fall_on_the_guessing_visitor_only() {
 
 /// Remote MCP off: `/mcp` is this computer's only. Behind nginx every
 /// connection is loopback, so a visitor the proxy names, even one that
-/// claims 127.0.0.1, finds no `/mcp`; a program on the server itself
-/// (no forwarding header) still reaches it.
+/// claims 127.0.0.1, finds no `/mcp`. In the server build a program on the
+/// server itself (no forwarding header) comes from the proxy's address and
+/// finds none either; the desktop has its own computer.
 #[tokio::test]
 async fn mcp_behind_the_proxy_is_not_local() {
     let h = H::new();
@@ -323,7 +327,11 @@ async fn mcp_behind_the_proxy_is_not_local() {
         assert_eq!(s, StatusCode::NOT_FOUND, "{}", visitor);
     }
     let (s, _, _) = h.send(from_peer(call(), PROXY)).await;
-    assert_ne!(s, StatusCode::NOT_FOUND);
+    if crate::edition::SERVER {
+        assert_eq!(s, StatusCode::NOT_FOUND);
+    } else {
+        assert_ne!(s, StatusCode::NOT_FOUND);
+    }
 }
 
 /// In the server build a visitor's loopback `Origin` is a page on the
@@ -434,4 +442,71 @@ async fn the_server_build_refuses_what_only_the_desktop_offers() {
         ))
         .await;
     assert_eq!(s, StatusCode::OK, "{}", v);
+}
+
+/// Web login eval `rate-limit-ignores-forged-client-headers`, through
+/// nginx: a visitor that writes a new `X-Forwarded-For`,
+/// `CF-Connecting-IP` and `True-Client-IP` on every guess is still the one
+/// address nginx wrote in `X-Real-IP`, so it gets no more checked guesses
+/// than the per-address limit, and the addresses it made up spend nothing.
+#[tokio::test]
+async fn forged_client_headers_behind_the_proxy_buy_no_guesses() {
+    let h = H::new();
+    h.setup();
+    behind_proxy(&h);
+    let forged = |i: u8| format!("198.51.100.{}", 10 + i);
+    let mut checked = 0;
+    for i in 0..12u8 {
+        let mut r = site_page(wrong_login(), VISITOR);
+        for name in ["x-forwarded-for", "cf-connecting-ip", "true-client-ip"] {
+            r.headers_mut().insert(name, forged(i).parse().unwrap());
+        }
+        let (s, v) = h.json(r).await;
+        match s {
+            StatusCode::UNAUTHORIZED => checked += 1,
+            StatusCode::TOO_MANY_REQUESTS => {}
+            other => panic!("guess {}: {} {}", i, other, v),
+        }
+    }
+    assert!((1..=5).contains(&checked), "{} guesses checked", checked);
+    assert!(failures(&h, SignInSource::Network(ip(VISITOR))) > 0);
+    for i in 0..12u8 {
+        assert_eq!(
+            failures(&h, SignInSource::Network(ip(&forged(i)))),
+            0,
+            "{}",
+            forged(i)
+        );
+    }
+}
+
+/// Web login eval `host-mismatch`, and a name the server is not installed
+/// on: the domain signs in through nginx; any other name (a tunnel's, an
+/// IP address, a look-alike) gets the Host check's 400 before the sign-in
+/// or its CSRF check runs, never a CSRF refusal, and spends nothing.
+#[tokio::test]
+async fn a_name_other_than_the_domain_gets_400_and_spends_nothing() {
+    let h = H::new();
+    h.setup();
+    behind_proxy(&h);
+    let (s, v) = h.json(site_page(right_login(), VISITOR)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    for host in [
+        "evals-tunnel.example.net",
+        "203.0.113.50",
+        "algo.example.com.evil.example",
+    ] {
+        let mut r = site_page(wrong_login(), OTHER_VISITOR);
+        r.headers_mut().insert(header::HOST, host.parse().unwrap());
+        let (s, v) = h.json(r).await;
+        assert_eq!(s, StatusCode::BAD_REQUEST, "{}: {}", host, v);
+        assert_eq!(v["status"], "error", "{}: {}", host, v);
+        assert!(
+            !v["message"].as_str().unwrap_or_default().contains("CSRF"),
+            "{}: {}",
+            host,
+            v
+        );
+    }
+    assert_eq!(failures(&h, SignInSource::Network(ip(OTHER_VISITOR))), 0);
 }

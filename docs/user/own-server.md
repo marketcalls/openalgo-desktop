@@ -194,11 +194,9 @@ above).
 
 ## AI clients (MCP)
 
-On a server every AI client that connects through your domain is remote,
-even one running on the server itself, so the desktop's "this computer"
-exception does not apply to it. (A program on the server that connects
-straight to the app's own port, `127.0.0.1:5000`, counts as this computer,
-as on the desktop: keep the server's user accounts to yourself.)
+On a server every AI client is remote, even one running on the server
+itself or connecting straight to the app's own port, so the desktop's
+"this computer" exception never applies.
 
 - Turn on **Remote MCP** in **Admin**, **Remote MCP** (it is off by
   default), and create a token on the **API Key** page.

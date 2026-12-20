@@ -429,9 +429,11 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   through nginx from the server itself carries 127.0.0.1. Every check that
   means this computer (account setup, `/mcp` with Remote MCP off, remote
   order placement) reads the `Source`, never `ip().is_loopback()` or
-  `is_local(ip)`. A program on the server that connects straight to the
-  app's loopback port, with no forwarding header and the app's own `Host`,
-  is still `Local`, as on the desktop.
+  `is_local(ip)`. In the server build a request from the trusted proxy's
+  address without a forwarding header is `Tunnel`, never `Local`: that
+  address is also every program on the server (natively) or every host
+  process (Docker), and a proxy that sends no header must not make each
+  visitor this computer. Only in-process calls are `Local` there.
 - **The server answers as product `desktop`, edition `server`.**
   `/auth/app-info` and the device discovery document keep `"product":
   "desktop"` (the only value OpenAlgo Mobile 0.2.x reads as Desktop) and

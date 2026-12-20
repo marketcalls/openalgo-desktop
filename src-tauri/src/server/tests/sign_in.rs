@@ -455,3 +455,64 @@ async fn a_bare_callback_starts_a_sign_in_only_from_inside_openalgo() {
     );
     ctx.runtime.teardown(ctx).await;
 }
+
+/// Web login evals `xts-post-without-cookie-needs-its-state` and
+/// `xts-login-for-another-account-refused`, on CompositEdge with the XTS
+/// family as the RMoney key login left it (lane114/websync3). The broker's
+/// form post arrives without OpenAlgo's cookie, so it signs in only with
+/// the state of a login started here, once: a forged state and a replay
+/// sign in nothing and never reach the broker. A post-back for another
+/// account than the one this broker signed in as before gets no sign-in
+/// either. (The XTS adapter's own refusal of a session whose market data
+/// keys name another account is
+/// `tests/it/brokers_xts.rs::compositedge_refuses_a_session_of_another_account_than_the_market_keys`.)
+#[tokio::test]
+async fn the_xts_post_back_needs_the_state_of_a_login_started_here() {
+    let (t, mocks) = every_broker();
+    let ctx = &t.ctx;
+    let (cookie, _, _) = user_session(ctx);
+    activate(ctx, "compositedge");
+    let mock = mocks.iter().find(|m| m.id == "compositedge").unwrap();
+    let post_back = |state: &str| {
+        Request::builder()
+            .method(Method::POST)
+            .uri(format!("/compositedge/callback?state={}", state))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header("sec-fetch-site", "cross-site")
+            .body(Body::from("session=%7B%22token%22%3A%22t1%22%7D"))
+            .unwrap()
+    };
+    let start = || async {
+        let (s, h, _) = send_to(ctx, navigate("/compositedge/initiate-oauth", &cookie)).await;
+        assert_eq!(s, StatusCode::FOUND);
+        state_on(&location(&h))
+    };
+    let refused = |h: &axum::http::HeaderMap| location(h).starts_with("/broker?error=");
+
+    // A state OpenAlgo never handed out.
+    let (_, h, _) = send_to(ctx, post_back("forged-state")).await;
+    assert!(refused(&h), "{}", location(&h));
+    assert!(mock.last_auth.lock().is_none(), "a forged state reached the broker");
+
+    // The state of a login started here, without the cookie: signs in.
+    let state = start().await;
+    let (_, h, v) = send_to(ctx, post_back(&state)).await;
+    assert_eq!(location(&h), "/dashboard", "{}", v);
+    assert!(ctx.is_broker_connected());
+
+    // The same post-back again: the state was spent.
+    ctx.set_broker_session(None);
+    *mock.last_auth.lock() = None;
+    let (_, h, _) = send_to(ctx, post_back(&state)).await;
+    assert!(refused(&h), "{}", location(&h));
+    assert!(mock.last_auth.lock().is_none(), "a replay reached the broker");
+    assert!(!ctx.is_broker_connected());
+
+    // A post-back whose session names another account than the one this
+    // broker signed in as: no sign-in.
+    *mock.auth_user_id.lock() = "XT0002".into();
+    let state = start().await;
+    let (_, h, _) = send_to(ctx, post_back(&state)).await;
+    assert!(refused(&h), "{}", location(&h));
+    assert!(!ctx.is_broker_connected());
+}
