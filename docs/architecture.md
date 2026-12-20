@@ -68,7 +68,7 @@ The same crate builds two programs (`docs/server-build.md`):
 | Visitor identity | `Source::Local`, `Lan`, or the tunnel | `Source::Local` or a proxied visitor, named only by the `--trusted-proxy` peer's chosen header (`--client-ip-header`) |
 | OpenScript runner host | A hidden window per run | QuickJS embedded in the process, a runtime and a thread per run |
 | Account setup, start fresh | The desktop window | `openalgo-server setup` and `reset` on the command line |
-| Not in the build | | The in-app updater, Tauri commands. The ngrok tunnel and the LAN toggle are compiled in but switched off |
+| Not in the build | | The in-app updater, Tauri commands, the ngrok SDK. The tunnel's settings and the LAN toggle are switched off |
 | Identity it answers | `"product": "desktop"`, `"edition": "desktop"` | `"product": "desktop"`, `"edition": "server"` (`/auth/app-info`, device discovery) |
 | Packaging | NSIS, `.dmg`, `.deb`, AppImage | A `.deb` with a systemd template unit (`server/`), and a Docker image (`Dockerfile`, `docker-compose.yaml`) |
 

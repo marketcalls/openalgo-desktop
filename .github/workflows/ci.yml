@@ -430,6 +430,11 @@ jobs:
             echo "::error::The server build depends on the keychain or D-Bus (above)."
             exit 1
           fi
+          # No tunnel: nginx on the trader's domain is the way in (W1).
+          if grep -E '(^|[^a-z0-9_-])ngrok v[0-9]' "$RUNNER_TEMP/server-tree.txt"; then
+            echo "::error::The server build links the ngrok SDK (above)."
+            exit 1
+          fi
       - name: cargo clippy (server)
         working-directory: src-tauri
         run: cargo clippy --all-targets --locked --no-default-features --features server -- -D warnings

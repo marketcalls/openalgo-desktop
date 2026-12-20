@@ -1,6 +1,6 @@
-//! What opens a tunnel. The app's provider is ngrok's SDK
-//! ([`super::ngrok_sdk::NgrokProvider`]); tests use a fake, so nothing in them
-//! reaches the network.
+//! What opens a tunnel. The desktop's provider is ngrok's SDK
+//! (`super::ngrok_sdk::NgrokProvider`); the server build's is [`NoTunnel`];
+//! tests use a fake, so nothing in them reaches the network.
 
 use crate::security::Secret;
 use async_trait::async_trait;
@@ -73,4 +73,17 @@ pub trait OpenTunnel: Send + 'static {
     async fn accept(&mut self) -> Option<Box<dyn TunnelIo>>;
     /// End the tunnel and its session with ngrok.
     async fn close(self: Box<Self>);
+}
+
+/// The server build's provider: it has no tunnel and links no ngrok, so
+/// every open is refused (the switch is refused before this is reached).
+#[cfg(not(feature = "desktop"))]
+pub struct NoTunnel;
+
+#[cfg(not(feature = "desktop"))]
+#[async_trait]
+impl TunnelProvider for NoTunnel {
+    async fn open(&self, _: &OpenRequest) -> Result<Box<dyn OpenTunnel>, OpenError> {
+        Err(OpenError::Other)
+    }
 }

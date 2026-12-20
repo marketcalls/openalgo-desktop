@@ -401,12 +401,13 @@ One crate, two builds (`docs/server-build.md`; install guide
 unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 
 - **Only `desktop` code may use Tauri.** Tauri, its plugins, `webkit2gtk`,
-  `desktop.rs`, `commands/` and `updater.rs` are behind `desktop`. The
-  ngrok tunnel and the LAN toggle are still compiled into the server but
-  switched off there (`crate::edition::SERVER`: no `/api/tunnel` route, the
-  tunnel service reports off, listener and public-address settings answer
-  "set by the installer"); moving `ngrok` behind `desktop` is a follow-up.
-  Start-up
+  `desktop.rs`, `commands/`, `updater.rs` and the ngrok SDK
+  (`services::tunnel::ngrok_sdk`; the server's provider is `NoTunnel`) are
+  behind `desktop`; CI fails if the server's `cargo tree` has `ngrok`. The
+  tunnel's settings and the LAN toggle are switched off on the server
+  (`crate::edition::SERVER`: switching the tunnel on is refused, the tunnel
+  service reports off, listener and public-address settings answer "set
+  by the installer"). Start-up
   (`startup.rs`), services, routes and the runner core compile without it:
   no Tauri type in code both builds reach. What the server must not offer is left out of its build, not
   hidden. CI's `server-build` fails on any window crate in `cargo tree`.

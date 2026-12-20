@@ -6,7 +6,7 @@
 //! | Module | What lives there |
 //! |---|---|
 //! | [`provider`] | the trait a tunnel is opened through (tests use a fake) |
-//! | [`ngrok_sdk`] | ngrok's SDK as that provider |
+//! | `ngrok_sdk` | ngrok's SDK as that provider (the desktop build only) |
 //! | [`supervisor`] | the one task: open, serve, reconnect with a capped backoff |
 //! | [`settings`] | the switch, the sealed authtoken and the reserved domain |
 //! | [`status`] | what the trader sees: Stopped, Connecting, Online, Error |
@@ -25,6 +25,7 @@
 
 #[cfg(test)]
 pub(crate) mod fake;
+#[cfg(feature = "desktop")]
 pub mod ngrok_sdk;
 pub mod provider;
 pub mod settings;
@@ -82,12 +83,25 @@ pub struct Tunnel {
 impl Default for Tunnel {
     fn default() -> Self {
         Self {
-            provider: parking_lot::RwLock::new(Arc::new(ngrok_sdk::NgrokProvider::default())),
+            provider: parking_lot::RwLock::new(default_provider()),
             status: Arc::new(watch::channel(TunnelStatus::stopped(Off::SignedOut)).0),
             running: tokio::sync::Mutex::new(None),
             work: Arc::new(tokio::sync::Semaphore::new(MAX_WORK)),
         }
     }
+}
+
+/// The desktop opens tunnels with ngrok's SDK.
+#[cfg(feature = "desktop")]
+fn default_provider() -> Arc<dyn TunnelProvider> {
+    Arc::new(ngrok_sdk::NgrokProvider::default())
+}
+
+/// The server build links no ngrok: switching the tunnel on is refused
+/// first ([`NOT_ON_THE_SERVER`]), and this provider never opens one.
+#[cfg(not(feature = "desktop"))]
+fn default_provider() -> Arc<dyn TunnelProvider> {
+    Arc::new(provider::NoTunnel)
 }
 
 impl Tunnel {
