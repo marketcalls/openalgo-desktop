@@ -6,6 +6,7 @@ use crate::server::envelope::{error, json_response, not_authenticated, EarlyRepl
 use crate::server::form::{csrf_rejected, tokens_match, FormData};
 use crate::server::origin;
 use crate::server::ratelimit::{Admission, Bucket, Claim, SignInSource};
+use crate::server::sign_in_proofs::{ProvenSource, Standing};
 use crate::session::web::{WebSession, COOKIE_NAME};
 use crate::state::AppState;
 use axum::{
@@ -328,8 +329,9 @@ pub fn session_cookie(id: &str) -> HeaderValue {
 }
 
 /// The known-browser cookie a complete sign-in hands out
-/// ([`crate::server::ratelimit::LoginBackoff::remember_browser`]): only the
-/// sign-in routes under `/auth` read it, for 30 days.
+/// ([`crate::server::sign_in_proofs::SignInProofs::prove`]): only the
+/// sign-in routes under `/auth` read it, for 30 days
+/// ([`crate::server::sign_in_proofs`]).
 pub const KNOWN_BROWSER_COOKIE: &str = "openalgo_known";
 
 pub fn known_browser_cookie(token: &str) -> HeaderValue {
@@ -337,7 +339,7 @@ pub fn known_browser_cookie(token: &str) -> HeaderValue {
         "{}={}; HttpOnly; SameSite=Lax; Path=/auth; Max-Age={}",
         KNOWN_BROWSER_COOKIE,
         token,
-        crate::server::ratelimit::PROVEN_FOR.as_secs()
+        crate::server::sign_in_proofs::PROVEN_FOR.as_secs()
     ))
     .unwrap_or_else(|_| HeaderValue::from_static("openalgo_known=; Path=/auth; Max-Age=0"))
 }
@@ -825,11 +827,10 @@ pub struct SignInAttempt<'a> {
 }
 
 impl SignInAttempt<'_> {
-    /// Signed in completely: the budget starts over, and a network source
-    /// is proven ([`crate::server::ratelimit::PROVEN_FOR`]).
-    pub fn succeeded(self) {
-        let now = self.ctx.limiter.now();
-        self.ctx.limiter.backoff.succeed_at(&self.claim, now);
+    /// The password and any code were right: the budget starts over. The
+    /// source to prove once the session is issued (`finish_sign_in`).
+    pub fn succeeded(self) -> ProvenSource {
+        self.ctx.limiter.backoff.succeed(&self.claim)
     }
 
     /// Nothing was checked, or the password was right and a code is still
@@ -850,7 +851,7 @@ impl SignInAttempt<'_> {
 /// The wait check and the count are one step under one lock, so parallel
 /// requests cannot all slip through. Call [`sign_in_refused`] first.
 pub fn claim_sign_in(ctx: &AppState, source: Source) -> Result<SignInAttempt<'_>, EarlyReply> {
-    claim_with(ctx, source, false)
+    claim_with(ctx, source, None)
 }
 
 /// [`claim_sign_in`] for the sign-in itself (password and code steps): a
@@ -862,16 +863,28 @@ pub fn claim_sign_in_as<'a>(
     headers: &HeaderMap,
 ) -> Result<SignInAttempt<'a>, EarlyReply> {
     let now = ctx.limiter.now();
-    let known = cookie_value(headers, KNOWN_BROWSER_COOKIE)
-        .is_some_and(|t| ctx.limiter.backoff.knows_browser(&t, now));
-    claim_with(ctx, source, known)
+    let generation = ctx.security.account_generation();
+    let known_browser = cookie_value(headers, KNOWN_BROWSER_COOKIE)
+        .is_some_and(|t| ctx.limiter.backoff.proofs.knows_browser(&t, generation, now));
+    claim_with(
+        ctx,
+        source,
+        Some(Standing {
+            generation,
+            known_browser,
+        }),
+    )
 }
 
-fn claim_with(ctx: &AppState, source: Source, known: bool) -> Result<SignInAttempt<'_>, EarlyReply> {
+fn claim_with(
+    ctx: &AppState,
+    source: Source,
+    standing: Option<Standing>,
+) -> Result<SignInAttempt<'_>, EarlyReply> {
     match ctx
         .limiter
         .backoff
-        .claim_as(sign_in_source(source), known, ctx.limiter.now())
+        .claim_as(sign_in_source(source), standing, ctx.limiter.now())
     {
         Ok(claim) => Ok(SignInAttempt { ctx, claim }),
         Err(wait) => Err(error(

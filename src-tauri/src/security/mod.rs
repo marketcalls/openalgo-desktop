@@ -179,6 +179,13 @@ pub struct SecurityManager {
     /// reads it before it reads the account and issues its session only if
     /// it is unchanged (`issue_if_current`).
     credentials_epoch: std::sync::atomic::AtomicU64,
+    /// The account generation: bumped with the credentials generation
+    /// whenever the password hash or the keys are replaced or deleted
+    /// (account setup, password change, fresh start, account reset), never
+    /// at a logout. A proven sign-in source belongs to the generation it
+    /// signed in under (`ratelimit::LoginBackoff`), so every way of
+    /// replacing the login forgets them.
+    account_generation: std::sync::atomic::AtomicU64,
     /// What shows a sign-in comes from the app window (`window`).
     window: window::WindowProof,
     #[cfg(test)]
@@ -212,6 +219,7 @@ impl SecurityManager {
             data_dir: data_dir.to_path_buf(),
             vault_lock: Mutex::new(()),
             credentials_epoch: Default::default(),
+            account_generation: Default::default(),
             window: window::WindowProof::new(),
             #[cfg(test)]
             fault: Mutex::new(None),
@@ -233,6 +241,7 @@ impl SecurityManager {
             data_dir: std::env::temp_dir(),
             vault_lock: Mutex::new(()),
             credentials_epoch: Default::default(),
+            account_generation: Default::default(),
             window: window::WindowProof::new(),
             #[cfg(test)]
             fault: Mutex::new(None),
@@ -273,6 +282,21 @@ impl SecurityManager {
 
     fn bump_credentials_epoch(&self) {
         self.credentials_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// The account generation now (read under `vault_lock` where it must
+    /// match the session being issued: `issue_if_current`).
+    pub fn account_generation(&self) -> u64 {
+        self.account_generation
+            .load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// The login was replaced or deleted: a new credentials generation and
+    /// a new account generation. Called under `vault_lock`.
+    fn bump_account_generation(&self) {
+        self.bump_credentials_epoch();
+        self.account_generation
             .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
 
@@ -520,6 +544,29 @@ mod tests {
         ));
         assert!(matches!(m.api_key_lookup("k"), Err(AppError::Locked)));
         assert!(matches!(m.hash_password("p"), Err(AppError::Locked)));
+    }
+
+    /// A logout keeps the account generation; every way of replacing or
+    /// deleting the login starts a new one, so the sign-in sources proven
+    /// under the old login count for nothing (`server::sign_in_proofs`).
+    #[test]
+    fn only_a_new_login_starts_a_new_account_generation() {
+        let dir = tempfile::tempdir().unwrap();
+        let m = SecurityManager::open(dir.path(), Arc::new(CountingKeyStore::default())).unwrap();
+        let db = db(dir.path());
+        let g0 = m.account_generation();
+        m.create_account(&db, "First@123", |conn, with| {
+            let hash = with.hash_password("First@123")?;
+            user::insert(conn, with, "trader", "t@example.com", &hash, "SECRET")?;
+            Ok(())
+        })
+        .unwrap();
+        let g1 = m.account_generation();
+        assert!(g1 > g0, "account setup");
+        m.lock();
+        assert_eq!(m.account_generation(), g1, "a logout");
+        m.forget_keys();
+        assert!(m.account_generation() > g1, "an account reset");
     }
 
     /// A lock voids a sign-in that read the generation before it.

@@ -47,7 +47,7 @@ impl SecurityManager {
                 })
             })?;
         }
-        self.bump_credentials_epoch();
+        self.bump_account_generation();
         drop(keys);
         self.remove_old_sources();
         Ok(())
@@ -112,7 +112,7 @@ impl SecurityManager {
                 also(&conn)
             })
         })?;
-        self.bump_credentials_epoch();
+        self.bump_account_generation();
         Ok(())
     }
 
@@ -155,7 +155,7 @@ impl SecurityManager {
             super::migration::verify_vault(&conn, new_password, &keys.0)?;
         }
         *self.keys.write() = None;
-        self.bump_credentials_epoch();
+        self.bump_account_generation();
         self.remove_old_sources();
         Ok(())
     }
@@ -164,7 +164,10 @@ impl SecurityManager {
     /// (`key_vault::delete`); this locks the keys and deletes the files of
     /// earlier builds. The next account setup makes new keys.
     pub fn forget_keys(&self) {
-        self.lock();
+        self.lock_with(|| {
+            self.account_generation
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        });
         self.remove_old_sources();
     }
 

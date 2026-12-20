@@ -242,7 +242,8 @@ fn known_from(headers: &axum::http::HeaderMap) -> Option<String> {
 /// (security review 2026-12-20): the address that signed in completely
 /// before, and a browser holding the cookie of that sign-in from a new
 /// address, still reach the password check; a new address without it
-/// does not.
+/// does not, nor does an address whose sign-in stopped at the code step.
+/// A fresh start (a new login) forgets both proofs.
 #[tokio::test]
 async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
     let h = H::new();
@@ -261,6 +262,10 @@ async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
     let (s, headers, b) = h.send(from_lan(&h, r, home)).await;
     assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
     let known = known_from(&headers).expect("the known-browser cookie");
+    let halfway = "192.168.1.21";
+    let (s, headers, _) = h.send(from_lan(&h, login(PASSWORD), halfway)).await;
+    assert_eq!(s, StatusCode::OK);
+    assert!(known_from(&headers).is_none(), "a code is still due");
     next_minute(&h);
     for a in 0..20 {
         for _ in 0..5 {
@@ -282,6 +287,16 @@ async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
         .insert(header::COOKIE, "openalgo_known=made-up".parse().unwrap());
     let (s, _) = h.json(r).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+    let (s, v) = h.json(from_lan(&h, login(PASSWORD), halfway)).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    // A fresh start replaces the login: neither proof holds any more.
+    AuthService::start_fresh(h.ctx(), "Fresh-Pass-9$", "Fresh-Pass-9$").unwrap();
+    let (s, v) = h.json(from_lan(&h, login("Fresh-Pass-9$"), home)).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    let mut r = from_lan(&h, login("Fresh-Pass-9$"), "192.168.1.203");
+    r.headers_mut().insert(header::COOKIE, known.parse().unwrap());
+    let (s, v) = h.json(r).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
 }
 
 /// `password-change-is-rate-limited`: twelve wrong current passwords from

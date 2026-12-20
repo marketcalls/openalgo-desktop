@@ -289,7 +289,8 @@ pub fn confirm_password(
             }
         }));
     }
-    ctx.limiter.backoff.succeed_at(&attempt, ctx.limiter.now());
+    // A password check of a signed-in session proves no new source.
+    let _ = ctx.limiter.backoff.succeed(&attempt);
     if !ctx.device_auth.approvals.succeeded(&claim, Instant::now()) {
         return Ok(Err(ConfirmRefusal::Locked));
     }

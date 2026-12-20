@@ -27,6 +27,8 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
+use crate::server::sign_in_proofs::{ProvenSource, SignInProofs, Standing};
+
 pub const MAX_ENTRIES: usize = 8192;
 
 /// Where hits from new addresses are counted while the table is full of
@@ -225,19 +227,11 @@ pub const ACCOUNT_WINDOW: Duration = Duration::from_secs(60);
 /// 28,800. Five minutes of a full minute cap, so a burst like the web
 /// eval's (100 guesses from 20 addresses) is held to its 20 checked in the
 /// first minute and spends the hour after five such minutes. The owner is
-/// not kept out by it: a proven source ([`PROVEN_FOR`]) is exempt.
+/// not kept out by it: a proven source
+/// ([`crate::server::sign_in_proofs`]) is exempt.
 pub const ACCOUNT_FAILURES_PER_HOUR: u32 = 100;
 /// The window [`ACCOUNT_FAILURES_PER_HOUR`] counts in.
 pub const ACCOUNT_HOUR: Duration = Duration::from_secs(60 * 60);
-/// How long a source that signed in completely stays proven: its address
-/// (a network address, IPv6 by its /64) and the browser that holds the
-/// known-browser cookie of that sign-in ([`LoginBackoff::remember_browser`])
-/// are exempt from the account's budget, never from their own. Kept in
-/// memory: a restart forgets them.
-pub const PROVEN_FOR: Duration = Duration::from_secs(30 * 24 * 60 * 60);
-/// Proven addresses, and proven browsers, kept at most; the oldest proof
-/// goes first.
-pub const PROVEN_MAX: usize = 64;
 
 /// Network sources tracked one by one; past this, new ones share
 /// [`SignInSource::Overflow`]. This computer and the tunnel never count
@@ -316,7 +310,7 @@ fn backoff_wait(failures: u32, free: u32) -> Duration {
 /// checked, and counts as a failure from that moment, under the same lock
 /// that checks the wait: requests sent in parallel cannot all pass before
 /// the first failure is recorded. The outcome then clears the budget
-/// ([`Self::succeed_at`]), keeps the failure, or gives the attempt back
+/// ([`Self::succeed`]), keeps the failure, or gives the attempt back
 /// ([`Self::release`]) when nothing was checked or the password was right
 /// but a code is still needed.
 ///
@@ -327,7 +321,7 @@ fn backoff_wait(failures: u32, free: u32) -> Duration {
 /// [`ACCOUNT_FAILURES_PER_MINUTE`] failures a minute and
 /// [`ACCOUNT_FAILURES_PER_HOUR`] an hour), so guesses from many addresses
 /// are bounded together; nothing remote ever delays a sign-in at this
-/// computer, and a proven source ([`PROVEN_FOR`]) is not held by the
+/// computer, and a proven source ([`crate::server::sign_in_proofs`]) is not held by the
 /// account's budget, only by its own. A complete sign-in gives its own attempt back to the
 /// remote budget but does not clear the window. Cross-site requests are
 /// refused before they get here, so a web page cannot spend the budget of
@@ -335,28 +329,9 @@ fn backoff_wait(failures: u32, free: u32) -> Duration {
 #[derive(Default)]
 pub struct LoginBackoff {
     map: Mutex<HashMap<SignInSource, BackoffState>>,
-    /// Network sources that signed in completely, and when (locked after
-    /// `map` when both are held).
-    proven: Mutex<HashMap<SignInSource, Instant>>,
-    /// SHA-256 of each known-browser cookie handed out, and when.
-    browsers: Mutex<HashMap<[u8; 32], Instant>>,
-}
-
-/// Keep `table` to proofs younger than [`PROVEN_FOR`], at most
-/// [`PROVEN_MAX`] of them (the oldest go first).
-fn prune_proofs<K: Eq + std::hash::Hash + Clone>(table: &mut HashMap<K, Instant>, now: Instant) {
-    table.retain(|_, at| now.saturating_duration_since(*at) < PROVEN_FOR);
-    while table.len() > PROVEN_MAX {
-        let Some(oldest) = table.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) else {
-            break;
-        };
-        table.remove(&oldest);
-    }
-}
-
-fn browser_digest(token: &str) -> [u8; 32] {
-    use sha2::Digest;
-    sha2::Sha256::digest(token.as_bytes()).into()
+    /// Sources that signed in completely (locked after `map` when both are
+    /// held).
+    pub proofs: SignInProofs,
 }
 
 impl LoginBackoff {
@@ -467,43 +442,6 @@ impl LoginBackoff {
         minute.max(hour)
     }
 
-    /// Whether `key` signed in completely within [`PROVEN_FOR`].
-    fn is_proven(&self, key: SignInSource, now: Instant) -> bool {
-        matches!(key, SignInSource::Network(_))
-            && self
-                .proven
-                .lock()
-                .get(&key)
-                .is_some_and(|at| now.saturating_duration_since(*at) < PROVEN_FOR)
-    }
-
-    /// A new known-browser cookie for a browser that just signed in
-    /// completely: holding it exempts that browser from the account's
-    /// budget for [`PROVEN_FOR`] (only its digest is kept).
-    pub fn remember_browser(&self, now: Instant) -> String {
-        let token = crate::session::web::random_token();
-        let mut browsers = self.browsers.lock();
-        browsers.insert(browser_digest(&token), now);
-        prune_proofs(&mut browsers, now);
-        token
-    }
-
-    /// Forget every proven address and browser: after a password change,
-    /// each has to sign in with the new password to be proven again.
-    pub fn forget_proofs(&self) {
-        self.proven.lock().clear();
-        self.browsers.lock().clear();
-    }
-
-    /// Whether `token` is a known-browser cookie this app handed out within
-    /// [`PROVEN_FOR`].
-    pub fn knows_browser(&self, token: &str, now: Instant) -> bool {
-        self.browsers
-            .lock()
-            .get(&browser_digest(token))
-            .is_some_and(|at| now.saturating_duration_since(*at) < PROVEN_FOR)
-    }
-
     /// The wait still running on `s`, if any.
     fn running(s: &BackoffState, now: Instant) -> Option<Duration> {
         s.until
@@ -524,27 +462,25 @@ impl LoginBackoff {
     /// the remaining wait while one runs (the source's, or the account's
     /// remote one for a source that is not this computer); otherwise the
     /// attempt is counted as a failure now, and the claim is returned for
-    /// [`Self::succeed_at`] or [`Self::release`].
+    /// [`Self::succeed`] or [`Self::release`].
     pub fn claim(&self, source: SignInSource, now: Instant) -> Result<Claim, Duration> {
-        self.claim_as(source, false, now)
+        self.claim_as(source, None, now)
     }
 
-    /// [`Self::claim`] for a browser that may hold a known-browser cookie
-    /// (`known_browser`). A proven source (that browser, or an address that
-    /// signed in completely within [`PROVEN_FOR`]) is not held by the
-    /// account's budget, so a botnet spending it cannot keep the owner out;
-    /// its own budget holds as for anyone, and its failures still count in
-    /// the account's.
+    /// [`Self::claim`] for a sign-in with its `standing`. A proven source
+    /// ([`SignInProofs::exempt`]) is not held by the account's budget, so a
+    /// botnet spending it cannot keep the owner out; its own budget holds
+    /// as for anyone, and its failures still count in the account's.
     pub fn claim_as(
         &self,
         source: SignInSource,
-        known_browser: bool,
+        standing: Option<Standing>,
         now: Instant,
     ) -> Result<Claim, Duration> {
         let mut map = self.map.lock();
         let key = Self::slot(&mut map, source, now);
         let remote = source != SignInSource::Local;
-        let exempt = known_browser || self.is_proven(key, now);
+        let exempt = standing.is_some_and(|st| self.proofs.exempt(key, st, now));
         let account_wait = if remote && !exempt {
             Self::account_wait(&mut map, now)
         } else {
@@ -570,20 +506,16 @@ impl LoginBackoff {
 
     /// The claimed attempt succeeded completely: the source's budget starts
     /// over, and the attempt is given back to the account's remote budget.
-    /// A network source that signed in is also proven from `now` on
-    /// ([`PROVEN_FOR`]).
-    pub fn succeed_at(&self, claim: &Claim, now: Instant) {
+    /// The source to prove once its session is issued
+    /// ([`SignInProofs::prove`]).
+    pub fn succeed(&self, claim: &Claim) -> ProvenSource {
         let mut map = self.map.lock();
         map.remove(&claim.key);
         if let Some((minute, hour)) = claim.remote {
             Self::give_back(&mut map, SignInSource::Remote, minute);
             Self::give_back(&mut map, SignInSource::RemoteHour, hour);
         }
-        if matches!(claim.key, SignInSource::Network(_)) {
-            let mut proven = self.proven.lock();
-            proven.insert(claim.key, now);
-            prune_proofs(&mut proven, now);
-        }
+        ProvenSource(claim.key)
     }
 
     /// Clear `key`'s budget (a complete sign-in proven another way).
@@ -1051,44 +983,66 @@ mod tests {
     /// A botnet that spends the account's minute and hour does not keep
     /// the owner out: the address that signed in completely, and a browser
     /// holding the known-browser cookie of that sign-in, are not held by
-    /// the account's budget (their own still holds), for [`PROVEN_FOR`].
+    /// the account's budget (their own still holds), for 30 days and only
+    /// under the account generation they signed in under.
     #[test]
     fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
+        use crate::server::sign_in_proofs::{Standing, PROVEN_FOR, PROVEN_MAX};
         let b = LoginBackoff::default();
         let t0 = Instant::now();
+        let generation = 7;
+        let st = |known_browser| {
+            Some(Standing {
+                generation,
+                known_browser,
+            })
+        };
         let home = Network("198.51.100.7".parse().unwrap());
-        let ok = b.claim(home, t0).unwrap();
-        b.succeed_at(&ok, t0);
-        let cookie = b.remember_browser(t0);
+        let ok = b.claim_as(home, st(false), t0).unwrap();
+        let cookie = b.proofs.prove(b.succeed(&ok), generation, t0);
+        let office = Network("198.51.100.200".parse().unwrap());
+        let ok = b.claim_as(office, st(false), t0).unwrap();
+        let _ = b.proofs.prove(b.succeed(&ok), generation, t0);
         for minute in 0..5u32 {
             let t = t0 + Duration::from_secs(60 * u64::from(minute));
             for a in 0..20u32 {
                 let ip = Network(IpAddr::V4(Ipv4Addr::from(0x0a20_0000 + minute * 32 + a)));
-                b.claim(ip, t).unwrap();
+                b.claim_as(ip, st(false), t).unwrap();
             }
         }
         let later = t0 + Duration::from_secs(10 * 60);
         let stranger = Network("203.0.113.50".parse().unwrap());
-        assert!(b.claim(stranger, later).is_err(), "the hour is spent");
-        assert!(b.claim(home, later).is_ok(), "the address that signed in");
+        assert!(b.claim_as(stranger, st(false), later).is_err(), "the hour is spent");
+        assert!(b.claim_as(home, st(false), later).is_ok(), "the address that signed in");
         let phone = Network("203.0.113.60".parse().unwrap());
-        assert!(b.claim(phone, later).is_err());
-        assert!(b.knows_browser(&cookie, later));
-        assert!(!b.knows_browser("a-made-up-cookie", later));
-        assert!(
-            b.claim_as(phone, b.knows_browser(&cookie, later), later).is_ok(),
-            "the browser that signed in"
-        );
-        // Its own budget still holds a proven source.
-        let t = fail_n(&b, home, BACKOFF_FREE_FAILURES, later);
-        assert!(b.claim(home, t).is_err());
-        // A proof lasts 30 days, and the tables stay bounded.
-        let month = t0 + PROVEN_FOR;
-        assert!(!b.knows_browser(&cookie, month));
-        for i in 0..(PROVEN_MAX as u32 * 2) {
-            b.remember_browser(later + Duration::from_secs(u64::from(i)));
+        assert!(b.claim_as(phone, st(false), later).is_err());
+        assert!(b.proofs.knows_browser(&cookie, generation, later));
+        assert!(!b.proofs.knows_browser("a-made-up-cookie", generation, later));
+        let known = b.proofs.knows_browser(&cookie, generation, later);
+        assert!(b.claim_as(phone, st(known), later).is_ok(), "the browser that signed in");
+        // Its own budget still holds a proven source (one failure claimed
+        // above, four more free, then the wait).
+        for _ in 0..(BACKOFF_FREE_FAILURES - 1) {
+            b.claim_as(home, st(false), later).unwrap();
         }
-        assert!(b.browsers.lock().len() <= PROVEN_MAX);
+        assert!(b.claim_as(home, st(false), later).is_err());
+        // A new login (setup, password change, fresh start, reset) is a new
+        // account generation: the proofs of the old one count for nothing.
+        let next = Some(Standing {
+            generation: generation + 1,
+            known_browser: false,
+        });
+        assert!(b.claim_as(office, st(false), later).is_ok());
+        assert!(b.claim_as(office, next, later).is_err());
+        assert!(!b.proofs.knows_browser(&cookie, generation + 1, later));
+        // A proof lasts 30 days, and the tables stay bounded.
+        assert!(!b.proofs.knows_browser(&cookie, generation, t0 + PROVEN_FOR));
+        for i in 0..(PROVEN_MAX as u64 * 2) {
+            let t = later + Duration::from_secs(i);
+            let ok = b.claim(Local, t).unwrap();
+            let _ = b.proofs.prove(b.succeed(&ok), generation, t);
+        }
+        assert!(b.proofs.browsers_kept() <= PROVEN_MAX);
     }
 
     /// A complete or released sign-in gives its attempt back to the
@@ -1100,7 +1054,7 @@ mod tests {
         let lan = Network("192.168.1.50".parse().unwrap());
         fail_n(&b, Tunnel, 3, t0);
         let ok = b.claim(lan, t0).unwrap();
-        b.succeed_at(&ok, t0);
+        let _ = b.succeed(&ok);
         let pending = b.claim(lan, t0).unwrap();
         b.release(&pending);
         assert_eq!(b.failures(SignInSource::Remote), 3);

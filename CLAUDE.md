@@ -1730,9 +1730,13 @@ differences with their reasons):
   together) is a throughput cap, never a lockout: a proven source (an
   address that signed in completely within 30 days, or a browser with the
   `openalgo_known` cookie of such a sign-in) is not held by it, only by its
-  own budget, so strangers cannot keep the owner out. Proofs are in
-  memory, bounded (`PROVEN_MAX`), and forgotten at a password change
-  (docs/security/known-residuals.md).
+  own budget, so strangers cannot keep the owner out. A proof is made only
+  once a session was issued (`finish_sign_in`, under `issue_if_current`)
+  and belongs to its account generation (`SecurityManager::
+  account_generation`, bumped by every change that replaces or deletes the
+  login, never by a logout); a new way of replacing the login goes through
+  one of those `SecurityManager` calls or bumps it. In memory, bounded
+  (`server::sign_in_proofs`, docs/security/known-residuals.md).
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

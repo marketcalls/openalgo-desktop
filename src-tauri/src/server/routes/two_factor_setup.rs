@@ -114,13 +114,13 @@ pub async fn confirm(
     };
     match AuthService::enroll_totp_with(&ctx, &user, &code, &keys) {
         Ok(true) => {
-            attempt.succeeded();
+            let proven = attempt.succeeded();
             let now = ctx.now();
             ctx.sessions
                 .update(&s.id, |x| x.totp_verified_at = Some(now));
             record_login(&ctx, &user, ip, "success", "totp", None);
             let epoch = s.pending_epoch.unwrap_or(u64::MAX);
-            finish_sign_in(&ctx, Some(&s.id), &user, epoch, keys).await
+            finish_sign_in(&ctx, Some(&s.id), &user, (epoch, proven), keys).await
         }
         Ok(false) => {
             attempt.failed();

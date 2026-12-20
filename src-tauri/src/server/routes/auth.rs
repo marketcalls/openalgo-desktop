@@ -10,6 +10,7 @@ use crate::server::middleware::{
     sign_in_from, sign_in_refused, with_cookie, Sess, Src, User,
 };
 use crate::server::routes::webui::no_store;
+use crate::server::sign_in_proofs::ProvenSource;
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::auth_service::{AuthService, LoginOutcome, Refusal};
 use crate::services::broker_auth_service::BrokerAuthService;
@@ -141,28 +142,11 @@ pub(super) async fn finish_sign_in(
     ctx: &Arc<AppState>,
     old_session: Option<&str>,
     username: &str,
-    epoch: u64,
+    (epoch, proven): (u64, ProvenSource),
     keys: crate::security::Unlocked,
 ) -> Response {
-    let now = ctx.now();
-    let issued = ctx.security.issue_if_current(epoch, || {
-        ctx.security.install(&keys);
-        let s = match old_session {
-            Some(id) => ctx.sessions.rotate(id, now),
-            None => ctx.sessions.create(now),
-        };
-        ctx.sessions.update(&s.id, |x| {
-            x.user = Some(username.to_string());
-            x.authenticated_at = Some(now);
-            // A completed sign-in proved the password now: device approvals
-            // need that within ten minutes (web `_stamp_password_check`).
-            x.password_verified_at = Some(now);
-            x.forget_pending_sign_in();
-        });
-        ctx.sessions.cap_signed_in(&s.id);
-        s
-    });
-    let Some(s) = issued else {
+    let issued = issue_session(ctx, old_session, username, (epoch, proven), &keys);
+    let Some((s, known)) = issued else {
         tracing::warn!("Sign-in refused: the password changed while it was being checked");
         if let Some(id) = old_session {
             ctx.sessions.remove(id);
@@ -191,17 +175,53 @@ pub(super) async fn finish_sign_in(
     crate::messaging::autostart(ctx);
     // The built-in tunnel opens with them when it is switched on.
     crate::services::tunnel::autostart(ctx);
-    with_known_browser(ctx, with_cookie(ok(body), &s.id))
+    with_known_browser(with_cookie(ok(body), &s.id), &known)
+}
+
+/// Issue the signed-in session and install the keys, if the credentials
+/// generation is still `epoch`: the session, and the known-browser cookie
+/// value of the source it proves.
+fn issue_session(
+    ctx: &AppState,
+    old_session: Option<&str>,
+    username: &str,
+    (epoch, proven): (u64, ProvenSource),
+    keys: &crate::security::Unlocked,
+) -> Option<(WebSession, String)> {
+    let now = ctx.now();
+    ctx.security.issue_if_current(epoch, || {
+        ctx.security.install(keys);
+        let s = match old_session {
+            Some(id) => ctx.sessions.rotate(id, now),
+            None => ctx.sessions.create(now),
+        };
+        ctx.sessions.update(&s.id, |x| {
+            x.user = Some(username.to_string());
+            x.authenticated_at = Some(now);
+            // A completed sign-in proved the password now: device approvals
+            // need that within ten minutes (web `_stamp_password_check`).
+            x.password_verified_at = Some(now);
+            x.forget_pending_sign_in();
+        });
+        ctx.sessions.cap_signed_in(&s.id);
+        // Proven only now that a session is issued, under the lock a
+        // password change or reset holds, and for this account generation.
+        let known = ctx.limiter.backoff.proofs.prove(
+            proven,
+            ctx.security.account_generation(),
+            ctx.limiter.now(),
+        );
+        (s, known)
+    })
 }
 
 /// The answer to a complete sign-in, with the cookie that proves this
 /// browser from now on: the account's remote budget, which strangers can
 /// spend, does not hold it up (security review 2026-12-20).
-fn with_known_browser(ctx: &AppState, mut resp: Response) -> Response {
-    let known = ctx.limiter.backoff.remember_browser(ctx.limiter.now());
+fn with_known_browser(mut resp: Response, known: &str) -> Response {
     resp.headers_mut().append(
         header::SET_COOKIE,
-        crate::server::middleware::known_browser_cookie(&known),
+        crate::server::middleware::known_browser_cookie(known),
     );
     resp
 }
@@ -377,11 +397,11 @@ pub async fn login(
     .await;
     match outcome {
         Ok(LoginOutcome::Success(user, keys)) => {
-            attempt.succeeded();
+            let proven = attempt.succeeded();
             tracing::info!("Sign-in succeeded");
             record_login(&ctx, &user, ip, "success", "password", None);
             let old = sess.as_ref().map(|s| s.id.as_str());
-            finish_sign_in(&ctx, old, &user, epoch, keys).await
+            finish_sign_in(&ctx, old, &user, (epoch, proven), keys).await
         }
         Ok(o @ (LoginOutcome::TotpRequired(..) | LoginOutcome::EnrollTotp(..))) => {
             ask_for_code(&ctx, sess.as_ref(), attempt, epoch, o)
@@ -475,7 +495,7 @@ pub async fn login_totp(
     };
     match AuthService::verify_totp_with(&ctx, &user, &code, &keys) {
         Ok(true) => {
-            attempt.succeeded();
+            let proven = attempt.succeeded();
             ctx.sessions
                 .update(&s.id, |x| x.totp_verified_at = Some(now));
             record_login(&ctx, &user, ip, "success", "totp", None);
@@ -483,7 +503,7 @@ pub async fn login_totp(
             // since then voids this sign-in. A pending sign-in without one
             // never issues a session.
             let epoch = s.pending_epoch.unwrap_or(u64::MAX);
-            finish_sign_in(&ctx, Some(&s.id), &user, epoch, keys).await
+            finish_sign_in(&ctx, Some(&s.id), &user, (epoch, proven), keys).await
         }
         Ok(false) => {
             attempt.failed();
@@ -718,8 +738,9 @@ async fn change_password_common(
     .await;
     match r {
         Ok(Ok(())) => {
-            attempt.succeeded();
-            ctx.limiter.backoff.forget_proofs();
+            // The new password starts a new account generation, which
+            // forgets every proven source (`sign_in_proofs`).
+            let _ = attempt.succeeded();
             ctx.bus.publish(Event::ForceLogout {
                 message: "Your password was changed. Please log in again with the new password."
                     .into(),
