@@ -108,6 +108,8 @@ export class BrokerConfigError extends Error {
 }
 
 const UNREACHABLE = 'Could not reach OpenAlgo. Try again.'
+const UNREADABLE =
+  'OpenAlgo sent an answer this page could not read. Reload the page and try again.'
 
 async function csrfToken(): Promise<string> {
   const res = await fetch('/auth/csrf-token', { credentials: 'include' }).catch(() => null)
@@ -118,10 +120,15 @@ async function csrfToken(): Promise<string> {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
+  // Asking for JSON makes a signed-out request answer 401, which the pages
+  // answer by going to sign in, never a page that arrives here as a 200
+  // (web 123499819).
+  const headers = new Headers(init?.headers)
+  headers.set('Accept', 'application/json')
   let res: Response
   try {
     // react-doctor-disable-next-line react-doctor/no-fetch-response-used-without-status-check -- the body is read only to carry the server message: !res.ok below throws BrokerConfigError before it is returned
-    res = await fetch(url, { credentials: 'include', ...init })
+    res = await fetch(url, { credentials: 'include', ...init, headers })
   } catch {
     throw new BrokerConfigError(UNREACHABLE, 0)
   }
@@ -133,6 +140,7 @@ async function request<T>(url: string, init?: RequestInit): Promise<T> {
         : 'That did not work. Try again.'
     throw new BrokerConfigError(message, res.status)
   }
+  if (body === null || typeof body !== 'object') throw new BrokerConfigError(UNREADABLE, res.status)
   return body as T
 }
 

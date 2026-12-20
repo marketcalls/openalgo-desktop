@@ -58,8 +58,9 @@ after this one describe what each changes for you.
 `docs/web-sync/sync-2026-12-18.md` lists every web commit from `93dd8287f`
 to `c3ebf2976` with what the desktop did with it, and
 `docs/web-sync/sync-2026-12-18b.md` those from `c3ebf2976` to `5a2b53c22`,
-and `docs/web-sync/sync-2026-12-19.md` those from `5a2b53c22` to
-`166c16afe`.
+`docs/web-sync/sync-2026-12-19.md` those from `5a2b53c22` to
+`166c16afe`, and `docs/web-sync/sync-2026-12-20.md` those from `166c16afe`
+to `123499819` (the web's v3 look is in 1.0.15).
 
 - marketcalls/openalgo#2849 (OpenAlgo web f0aa8904e): RMoney's key login,
   market data session, history, margin, master contract and order updates
