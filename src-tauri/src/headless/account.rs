@@ -149,30 +149,19 @@ fn enroll_existing(ctx: &AppState, term: &mut dyn Terminal, name: &str) -> Resul
         }
     }
     let keys = keys.ok_or_else(gave_up)?;
-    let (account, secret) = AuthService::enrollment_seed(ctx, name, &keys)
+    // Always a new secret: the stored seed may have been shown before (an
+    // enrollment started elsewhere and abandoned), so it is never reused.
+    let account = AuthService::authenticator_label(ctx, name)
         .map_err(|e| failed("setup", e))?
-        .ok_or_else(|| {
-            failed(
-                "setup",
-                crate::error::AppError::Internal("no TOTP secret".into()),
-            )
-        })?;
-    show_authenticator(term, &account, secret.expose());
-    for _ in 0..TRIES {
-        let code = term.line(CODE_PROMPT)?;
-        match AuthService::enroll_totp_with(ctx, name, code.trim(), &keys) {
-            Ok(true) => {
-                return Ok(format!(
-                    "Two-factor sign-in is set up for {}. Start the server and sign in with the \
-                     password and a code from the authenticator app.",
-                    name
-                ))
-            }
-            Ok(false) => term.tell(WRONG_CODE),
-            Err(e) => return Err(failed("setup", e)),
-        }
-    }
-    Err(gave_up())
+        .unwrap_or_else(|| name.to_string());
+    let secret = enroll_new(ctx, term, &account)?;
+    AuthService::replace_authenticator(ctx, name, secret.expose(), &keys)
+        .map_err(|e| failed("setup", e))?;
+    Ok(format!(
+        "Two-factor sign-in is set up for {}. Start the server and sign in with the password \
+         and a code from the authenticator app.",
+        name
+    ))
 }
 
 /// The prompt for an authenticator code.

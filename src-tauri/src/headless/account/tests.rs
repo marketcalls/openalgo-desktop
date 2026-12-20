@@ -112,6 +112,18 @@ fn unlock(ctx: &AppState, password: &str) -> Result<(), String> {
     }
 }
 
+/// The authenticator seed stored for the account, read with `password`.
+fn stored_seed(data: &Path, password: &str) -> Option<String> {
+    with_app(data, "test", |ctx| {
+        unlock(ctx, password)?;
+        let (_, seed) = AuthService::profile(ctx, USER)
+            .map_err(|e| e.to_string())?
+            .ok_or("no account")?;
+        Ok(seed.map(|s| s.expose().to_string()))
+    })
+    .unwrap()
+}
+
 fn api_key(ctx: &AppState) -> Result<Option<String>, String> {
     crate::services::apikey_service::ApiKeyService::current(ctx)
         .map(|k| k.map(|k| k.expose().to_string()))
@@ -184,7 +196,8 @@ fn setup_writes_nothing_without_a_right_code() {
 /// W6: an account with no authenticator (a desktop data folder brought to
 /// the server) is not refused by setup: after its password, a new
 /// authenticator proven by a code is switched on. A wrong password three
-/// times changes nothing.
+/// times changes nothing. The seed stored before (which an abandoned
+/// enrollment may have shown elsewhere) is never the one enrolled.
 #[test]
 fn setup_enrolls_the_authenticator_of_an_account_without_one() {
     let dir = tempfile::tempdir().unwrap();
@@ -193,6 +206,7 @@ fn setup_enrolls_the_authenticator_of_an_account_without_one() {
     })
     .unwrap();
     assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "enroll");
+    let old_seed = stored_seed(dir.path(), PASSWORD).expect("a seed stored at setup");
 
     let mut t = Script::new(&["Wrong@1234", "Wrong@1235", "Wrong@1236"]);
     let e = create(dir.path(), &mut t).unwrap_err();
@@ -211,6 +225,9 @@ fn setup_enrolls_the_authenticator_of_an_account_without_one() {
         ["The account's password (not shown): ", CODE_ASKED]
     );
     assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "code");
+    let shown = t.shown_key();
+    assert_ne!(shown, old_seed, "the stored seed was shown again");
+    assert_eq!(stored_seed(dir.path(), PASSWORD), Some(shown));
 
     // Now it has one: setup refuses as for any account.
     let mut t = Script::new(&[PASSWORD, CODE]);

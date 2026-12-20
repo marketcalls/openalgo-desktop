@@ -394,25 +394,26 @@ impl AuthService {
     }
 
     /// The authenticator of an account that has none (`EnrollTotp`), set
-    /// up on the server's terminal by `openalgo-server setup` and proven by
-    /// its first code: checked with the keys its password opened, then
-    /// switched on for every sign-in. The account's other two-factor
-    /// choices stay as they were. False when the code is wrong (nothing
-    /// changes).
-    pub fn enroll_totp_with(
+    /// up on the server's terminal by `openalgo-server setup`: `secret` is
+    /// a new one the terminal showed and a code from the app proved, never
+    /// the seed already stored (an abandoned enrollment may have shown that
+    /// one elsewhere). It replaces the stored seed, encrypted with the keys
+    /// the account's password opened, and two-factor sign-in is switched on
+    /// for every sign-in, in one transaction; the account's other
+    /// two-factor choices stay as they were.
+    pub fn replace_authenticator(
         state: &AppState,
         username: &str,
-        code: &str,
+        secret: &str,
         keys: &Unlocked,
-    ) -> Result<bool> {
-        if !Self::verify_totp_with(state, username, code, keys)? {
-            return Ok(false);
-        }
+    ) -> Result<()> {
         let conn = state.sqlite.conn()?;
-        let row = user::find_by_username(&conn, username)?
-            .ok_or_else(|| AppError::Internal("the account went away during its sign-in".into()))?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let row = user::find_by_username(&tx, username)?
+            .ok_or_else(|| AppError::Internal("the account went away during its setup".into()))?;
+        user::set_totp_secret(&tx, &keys.manager(), &row.username, secret)?;
         user::set_two_factor(
-            &conn,
+            &tx,
             row.id,
             user::TwoFactorFlags {
                 enabled: true,
@@ -421,25 +422,17 @@ impl AuthService {
                 mcp: row.totp_required_for_mcp,
             },
         )?;
+        tx.commit()?;
         tracing::info!("Two-factor sign-in set up");
-        Ok(true)
+        Ok(())
     }
 
-    /// The TOTP enrollment seed of an account that has no authenticator
-    /// yet (`openalgo-server setup`), read with the keys its password
-    /// opened (not installed).
-    pub fn enrollment_seed(
-        state: &AppState,
-        username: &str,
-        keys: &Unlocked,
-    ) -> Result<Option<(String, Secret)>> {
-        let row = {
-            let conn = state.sqlite.conn()?;
-            user::find_by_username(&conn, username)?
-        };
-        let Some(row) = row else { return Ok(None) };
-        let account = row.email.clone().unwrap_or_else(|| row.username.clone());
-        Ok(row.totp_secret(&keys.manager())?.map(|s| (account, s)))
+    /// The name an authenticator app shows for `username`'s account: its
+    /// email, else its name.
+    pub fn authenticator_label(state: &AppState, username: &str) -> Result<Option<String>> {
+        let conn = state.sqlite.conn()?;
+        Ok(user::find_by_username(&conn, username)?
+            .map(|row| row.email.clone().unwrap_or_else(|| row.username.clone())))
     }
 
     /// Whether the two-factor choices `f` may be saved: where two-factor
