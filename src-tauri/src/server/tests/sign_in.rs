@@ -492,7 +492,10 @@ async fn the_xts_post_back_needs_the_state_of_a_login_started_here() {
     // A state OpenAlgo never handed out.
     let (_, h, _) = send_to(ctx, post_back("forged-state")).await;
     assert!(refused(&h), "{}", location(&h));
-    assert!(mock.last_auth.lock().is_none(), "a forged state reached the broker");
+    assert!(
+        mock.last_auth.lock().is_none(),
+        "a forged state reached the broker"
+    );
 
     // The state of a login started here, without the cookie: signs in.
     let state = start().await;
@@ -505,7 +508,10 @@ async fn the_xts_post_back_needs_the_state_of_a_login_started_here() {
     *mock.last_auth.lock() = None;
     let (_, h, _) = send_to(ctx, post_back(&state)).await;
     assert!(refused(&h), "{}", location(&h));
-    assert!(mock.last_auth.lock().is_none(), "a replay reached the broker");
+    assert!(
+        mock.last_auth.lock().is_none(),
+        "a replay reached the broker"
+    );
     assert!(!ctx.is_broker_connected());
 
     // A post-back whose session names another account than the one this

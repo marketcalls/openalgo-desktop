@@ -436,7 +436,10 @@ impl LoginBackoff {
 
     /// The account's remote wait still running, if any: the minute's or
     /// the hour's, whichever is longer.
-    fn account_wait(map: &mut HashMap<SignInSource, BackoffState>, now: Instant) -> Option<Duration> {
+    fn account_wait(
+        map: &mut HashMap<SignInSource, BackoffState>,
+        now: Instant,
+    ) -> Option<Duration> {
         let minute = Self::running(Self::remote_window(map, SignInSource::Remote, now), now);
         let hour = Self::running(Self::remote_window(map, SignInSource::RemoteHour, now), now);
         minute.max(hour)
@@ -977,7 +980,9 @@ mod tests {
         assert_eq!(checked, ACCOUNT_FAILURES_PER_HOUR);
         assert!(b.claim(Local, t0 + Duration::from_secs(3000)).is_ok());
         let next_hour = t0 + ACCOUNT_HOUR;
-        assert!(b.claim(Network("198.51.100.1".parse().unwrap()), next_hour).is_ok());
+        assert!(b
+            .claim(Network("198.51.100.1".parse().unwrap()), next_hour)
+            .is_ok());
     }
 
     /// A botnet that spends the account's minute and hour does not keep
@@ -1012,14 +1017,25 @@ mod tests {
         }
         let later = t0 + Duration::from_secs(10 * 60);
         let stranger = Network("203.0.113.50".parse().unwrap());
-        assert!(b.claim_as(stranger, st(false), later).is_err(), "the hour is spent");
-        assert!(b.claim_as(home, st(false), later).is_ok(), "the address that signed in");
+        assert!(
+            b.claim_as(stranger, st(false), later).is_err(),
+            "the hour is spent"
+        );
+        assert!(
+            b.claim_as(home, st(false), later).is_ok(),
+            "the address that signed in"
+        );
         let phone = Network("203.0.113.60".parse().unwrap());
         assert!(b.claim_as(phone, st(false), later).is_err());
         assert!(b.proofs.knows_browser(&cookie, generation, later));
-        assert!(!b.proofs.knows_browser("a-made-up-cookie", generation, later));
+        assert!(!b
+            .proofs
+            .knows_browser("a-made-up-cookie", generation, later));
         let known = b.proofs.knows_browser(&cookie, generation, later);
-        assert!(b.claim_as(phone, st(known), later).is_ok(), "the browser that signed in");
+        assert!(
+            b.claim_as(phone, st(known), later).is_ok(),
+            "the browser that signed in"
+        );
         // Its own budget still holds a proven source (one failure claimed
         // above, four more free, then the wait).
         for _ in 0..(BACKOFF_FREE_FAILURES - 1) {

@@ -294,7 +294,8 @@ async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
     let (s, v) = h.json(from_lan(&h, login("Fresh-Pass-9$"), home)).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
     let mut r = from_lan(&h, login("Fresh-Pass-9$"), "192.168.1.203");
-    r.headers_mut().insert(header::COOKIE, known.parse().unwrap());
+    r.headers_mut()
+        .insert(header::COOKIE, known.parse().unwrap());
     let (s, v) = h.json(r).await;
     assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
 }

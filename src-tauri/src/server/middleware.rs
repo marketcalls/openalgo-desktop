@@ -864,8 +864,12 @@ pub fn claim_sign_in_as<'a>(
 ) -> Result<SignInAttempt<'a>, EarlyReply> {
     let now = ctx.limiter.now();
     let generation = ctx.security.account_generation();
-    let known_browser = cookie_value(headers, KNOWN_BROWSER_COOKIE)
-        .is_some_and(|t| ctx.limiter.backoff.proofs.knows_browser(&t, generation, now));
+    let known_browser = cookie_value(headers, KNOWN_BROWSER_COOKIE).is_some_and(|t| {
+        ctx.limiter
+            .backoff
+            .proofs
+            .knows_browser(&t, generation, now)
+    });
     claim_with(
         ctx,
         source,

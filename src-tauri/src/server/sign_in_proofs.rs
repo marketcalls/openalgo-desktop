@@ -116,7 +116,11 @@ fn prune<K: Eq + std::hash::Hash + Clone>(
 ) {
     table.retain(|_, p| p.holds(generation, now));
     while table.len() > PROVEN_MAX {
-        let Some(oldest) = table.iter().min_by_key(|(_, p)| p.at).map(|(k, _)| k.clone()) else {
+        let Some(oldest) = table
+            .iter()
+            .min_by_key(|(_, p)| p.at)
+            .map(|(k, _)| k.clone())
+        else {
             break;
         };
         table.remove(&oldest);
