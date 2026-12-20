@@ -4,6 +4,14 @@
 use super::device_oauth::{fresh_session, from_device, on, signed_in, start, MOBILE};
 use super::*;
 
+/// Whether the session behind `cookie` still exists (not signed out).
+fn has_session(h: &H, cookie: &str) -> bool {
+    h.ctx()
+        .sessions
+        .get(cookie.trim_start_matches("session="), h.ctx().now())
+        .is_some()
+}
+
 const PATHS: [(&str, &str); 8] = [
     ("GET", "/devices/api/catalogue"),
     ("POST", "/devices/api/request/lookup"),
@@ -177,8 +185,9 @@ async fn wrong_passwords_are_refused_and_five_lock_approvals() {
     // Five wrong answers also spent that session's own budget, so it was
     // signed out (desktop, security audit 2026-12-21, M5); the trader's
     // other session on this computer sees approvals locked.
+    assert!(!has_session(&h, &cookie));
     let (s, _) = h.json(confirm(PASSWORD)).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    assert_eq!(s, StatusCode::BAD_REQUEST);
     let (other_cookie, other_csrf) = h.session(true);
     let (_, v) = h
         .json(call(
@@ -420,7 +429,7 @@ async fn another_source_never_makes_this_computers_approvals_busy() {
             "/devices/api/confirm-password",
             &wrong,
             5,
-            StatusCode::UNAUTHORIZED,
+            StatusCode::BAD_REQUEST,
         ),
     ] {
         for _ in 0..spend {
@@ -433,6 +442,7 @@ async fn another_source_never_makes_this_computers_approvals_busy() {
             assert_eq!(v["reason"], "busy", "{}", path);
         }
     }
+    assert!(!has_session(&h, &other_cookie), "signed out");
     let (s, v) = h.json(post("/devices/api/request/lookup", lookup)).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "this computer's lookup: {}", v);
     let (s, v) = h

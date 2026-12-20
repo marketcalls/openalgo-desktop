@@ -384,10 +384,13 @@ async fn a_request_without_the_proxys_secret_is_not_proxied() {
         assert_eq!(s, StatusCode::UNAUTHORIZED, "{}: {}", what, v);
         assert_eq!(failures(&h, tunnel), 1, "{}", what);
         assert_eq!(failures(&h, visitor), 0, "{}", what);
-        // Not https: no HSTS, whatever X-Forwarded-Proto says.
-        let (_, hd, _) = h.send(over_https(make(get("/auth/csrf-token")))).await;
+        // The proxy does not vouch for https, whatever X-Forwarded-Proto
+        // says. (HSTS may still be sent: the request names the https
+        // public host, W5.)
+        let r = over_https(make(get("/auth/csrf-token")));
+        let proxy = h.ctx().server_config().trusted_proxy;
         assert!(
-            hd.get(header::STRICT_TRANSPORT_SECURITY).is_none(),
+            !crate::server::source::proxied_https(Some(ip(PROXY)), proxy, r.headers()),
             "{}",
             what
         );
@@ -400,6 +403,13 @@ async fn a_request_without_the_proxys_secret_is_not_proxied() {
     assert_eq!(s, StatusCode::UNAUTHORIZED, "{}", v);
     assert_eq!(failures(&h, visitor), 1);
     assert_eq!(failures(&h, tunnel), 0);
+    let r = site_page(get("/auth/csrf-token"), VISITOR);
+    let proxy = h.ctx().server_config().trusted_proxy;
+    assert!(crate::server::source::proxied_https(
+        Some(ip(PROXY)),
+        proxy,
+        r.headers()
+    ));
     // 127.0.0.2 behind the proxy is not this computer.
     let mut mcp = post_json("/mcp", json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
     mcp.headers_mut()

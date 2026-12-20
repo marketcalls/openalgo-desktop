@@ -1749,7 +1749,10 @@ differences with their reasons):
   account_generation`, bumped by every change that replaces or deletes the
   login, never by a logout); a new way of replacing the login goes through
   one of those `SecurityManager` calls or bumps it. In memory, bounded
-  (`server::sign_in_proofs`, docs/security/known-residuals.md).
+  (`server::sign_in_proofs`, docs/security/known-residuals.md). A proof
+  exempts only from the account's budget, never from the per-address
+  request limits (`login_limited`) or the source's own budget, which bound
+  what strangers sharing a proven address (NAT) get.
 - A check of the password or code from a signed-in session (a password
   change, `/auth/2fa/configure`, a device approval's confirmation) is not
   held by the account's remote budget, which strangers can fill (2026-12-21

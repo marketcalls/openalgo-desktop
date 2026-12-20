@@ -11,6 +11,14 @@ use crate::security::{hashing, totp};
 
 const WRONG: &str = "Wrong-Guess-0!";
 
+/// Whether the session behind `cookie` still exists (not signed out).
+fn has_session(h: &H, cookie: &str) -> bool {
+    h.ctx()
+        .sessions
+        .get(cookie.trim_start_matches("session="), h.ctx().now())
+        .is_some()
+}
+
 fn login(password: &str) -> Request<Body> {
     multipart("/auth/login", &[("username", USER), ("password", password)])
 }
@@ -238,6 +246,37 @@ fn known_from(headers: &axum::http::HeaderMap) -> Option<String> {
         .map(|c| c.split(';').next().unwrap_or_default().to_string())
 }
 
+/// Sign in from `ip` with password and code; the known-browser cookie
+/// that complete sign-in hands out.
+async fn sign_in_completely(h: &H, ip: &str) -> String {
+    let (s, headers, b) = h.send(from_lan(h, login(PASSWORD), ip)).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let cookie = cookie_from(&headers).unwrap();
+    let csrf = csrf_of(h, &cookie);
+    let r = with_session(
+        post_json("/auth/login/totp", json!({"totp_code": code(h, 0)})),
+        &cookie,
+        Some(&csrf),
+    );
+    let (s, headers, b) = h.send(from_lan(h, r, ip)).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    known_from(&headers).expect("the known-browser cookie")
+}
+
+/// Strangers on 20 addresses spend the account's remote budget, in a new
+/// minute; a new address is then refused before its password is checked.
+async fn spend_the_accounts_budget(h: &H) {
+    next_minute(h);
+    for a in 0..20 {
+        for _ in 0..5 {
+            let ip = format!("192.168.1.{}", 100 + a);
+            h.json(from_lan(h, login(WRONG), &ip)).await;
+        }
+    }
+    let (s, v) = h.json(from_lan(h, login(PASSWORD), "192.168.1.200")).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+}
+
 /// The owner is not kept out by strangers who spent the account's budget
 /// (security review 2026-12-20): the address that signed in completely
 /// before, and a browser holding the cookie of that sign-in from a new
@@ -250,31 +289,12 @@ async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
     h.setup();
     require_totp(&h);
     let home = "192.168.1.20";
-    let (s, headers, b) = h.send(from_lan(&h, login(PASSWORD), home)).await;
-    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
-    let cookie = cookie_from(&headers).unwrap();
-    let csrf = csrf_of(&h, &cookie);
-    let r = with_session(
-        post_json("/auth/login/totp", json!({"totp_code": code(&h, 0)})),
-        &cookie,
-        Some(&csrf),
-    );
-    let (s, headers, b) = h.send(from_lan(&h, r, home)).await;
-    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
-    let known = known_from(&headers).expect("the known-browser cookie");
+    let known = sign_in_completely(&h, home).await;
     let halfway = "192.168.1.21";
     let (s, headers, _) = h.send(from_lan(&h, login(PASSWORD), halfway)).await;
     assert_eq!(s, StatusCode::OK);
     assert!(known_from(&headers).is_none(), "a code is still due");
-    next_minute(&h);
-    for a in 0..20 {
-        for _ in 0..5 {
-            let ip = format!("192.168.1.{}", 100 + a);
-            h.json(from_lan(&h, login(WRONG), &ip)).await;
-        }
-    }
-    let (s, v) = h.json(from_lan(&h, login(PASSWORD), "192.168.1.200")).await;
-    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    spend_the_accounts_budget(&h).await;
     let (s, v) = h.json(from_lan(&h, login(PASSWORD), home)).await;
     assert_eq!(v["status"], "totp_required", "{} {}", s, v);
     let mut r = from_lan(&h, login(PASSWORD), "192.168.1.201");
@@ -413,6 +433,10 @@ async fn a_stolen_session_is_signed_out_after_its_own_budget() {
             v
         );
     }
+    assert!(
+        !has_session(&h, &stolen),
+        "the stolen session is signed out"
+    );
     let (s, v) = h
         .json(from_lan(
             &h,
@@ -420,12 +444,7 @@ async fn a_stolen_session_is_signed_out_after_its_own_budget() {
             "10.9.200.7",
         ))
         .await;
-    assert_eq!(
-        s,
-        StatusCode::UNAUTHORIZED,
-        "the stolen session is signed out: {}",
-        v
-    );
+    assert_ne!(s, StatusCode::OK, "{}", v);
     let owner_ip = "192.168.1.30";
     let configure = with_session(
         post_json(
@@ -450,8 +469,8 @@ async fn a_stolen_session_is_signed_out_after_its_own_budget() {
 /// `password-change-is-rate-limited`: twelve wrong current passwords from
 /// a signed-in browser have at most five checked in a minute, on both
 /// change routes. (A checked wrong password answers 400; the rest are
-/// refused: 429 by the per-address limit, or 401 once the session has
-/// spent its own budget and was signed out.)
+/// refused: 429 by the per-address limit, or, once the session has spent
+/// its own budget and was signed out, by the form's session check.)
 #[tokio::test]
 async fn password_change_is_rate_limited() {
     for (path, as_json) in [("/auth/change-password", false), ("/auth/change", true)] {
@@ -473,13 +492,16 @@ async fn password_change_is_rate_limited() {
             } else {
                 multipart(path, &fields)
             };
-            statuses.push(h.json(with_session(r, &cookie, Some(&csrf))).await.0);
+            let (s, v) = h.json(with_session(r, &cookie, Some(&csrf))).await;
+            statuses.push((s, v["message"].as_str().unwrap_or_default().to_string()));
         }
+        let expired = "Your session has expired. Refresh the page and try again.";
         let checked = statuses
             .iter()
-            .filter(|s| **s == StatusCode::BAD_REQUEST)
+            .filter(|(s, m)| *s == StatusCode::BAD_REQUEST && m != expired)
             .count();
         assert!(checked <= 5, "{}: {:?}", path, statuses);
+        assert!(!has_session(&h, &cookie), "{}", path);
     }
 }
 
@@ -860,4 +882,35 @@ async fn rollover_offers_broker_relogin() {
         "{}",
         location(&headers)
     );
+}
+
+/// An address proof also lets anyone else behind that address (a carrier
+/// or office NAT) past the account's spent budget (push review
+/// 2026-12-21). What it lets through is bounded by the address's own
+/// limits, which still hold for a proven address: 5 sign-in requests a
+/// minute and 25 an hour, and the address's own failure backoff. Within
+/// an hour a stranger sharing the owner's address gets at most those
+/// guesses, and spends them from the owner's own allowance.
+#[tokio::test]
+async fn a_proven_address_is_still_held_by_its_own_limits() {
+    let h = H::new();
+    h.setup();
+    require_totp(&h);
+    let shared = "192.168.1.20";
+    sign_in_completely(&h, shared).await;
+    spend_the_accounts_budget(&h).await;
+    let (mut checked, mut in_first_minute) = (0, 0);
+    for minute in 0..57 {
+        for _ in 0..6 {
+            let (s, _) = h.json(from_lan(&h, login(WRONG), shared)).await;
+            if s != StatusCode::TOO_MANY_REQUESTS {
+                checked += 1;
+                in_first_minute += usize::from(minute == 0);
+            }
+        }
+        next_minute(&h);
+    }
+    assert!(in_first_minute > 0, "the proven address reaches the check");
+    assert!(in_first_minute <= 5, "{in_first_minute} in one minute");
+    assert!(checked <= 25, "{checked} guesses within an hour");
 }
