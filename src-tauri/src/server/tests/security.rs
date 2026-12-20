@@ -1631,8 +1631,9 @@ async fn s02_tunnel_guesses_with_new_names_and_passwords_share_one_budget() {
         failures(&h, SignInSource::Tunnel),
         BACKOFF_FREE_FAILURES + 1
     );
-    // The tunnel's budget and the account's remote one; none per name.
-    assert!(h.ctx().limiter.backoff.len() <= 2, "no budget per name");
+    // The tunnel's budget and the account's remote minute and hour; none
+    // per name.
+    assert!(h.ctx().limiter.backoff.len() <= 3, "no budget per name");
     // The flood spent nothing of this computer's budget.
     let (s, v) = h.json(right_login()).await;
     assert_eq!(s, StatusCode::OK, "{}", v);

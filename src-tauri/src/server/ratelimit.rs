@@ -271,9 +271,9 @@ pub struct Claim {
     pub key: SignInSource,
     /// The failure count right after it was claimed.
     count: u32,
-    /// The account's remote counts in its minute and its hour right after
-    /// it was claimed, for a source that is not this computer.
-    remote: Option<(u32, u32)>,
+    /// Whether it was also counted in the account's remote windows (every
+    /// source but this computer).
+    remote: bool,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -420,18 +420,33 @@ impl LoginBackoff {
     }
 
     /// Count a failure in a remote window; full, it waits out the rest of
-    /// its length. The new count.
-    fn count_remote(s: &mut BackoffState, key: SignInSource) -> u32 {
+    /// its length.
+    fn count_remote(s: &mut BackoffState, key: SignInSource) {
+        s.failures = s.failures.saturating_add(1);
+        Self::hold_if_full(s, key);
+    }
+
+    /// A remote window's wait: the rest of its length while it holds its
+    /// cap of failures, none below it.
+    fn hold_if_full(s: &mut BackoffState, key: SignInSource) {
         let cap = if key == SignInSource::RemoteHour {
             ACCOUNT_FAILURES_PER_HOUR
         } else {
             ACCOUNT_FAILURES_PER_MINUTE
         };
-        s.failures = s.failures.saturating_add(1);
-        if s.failures >= cap {
-            s.until = Some(s.last_attempt + Self::window_len(key));
+        s.until = (s.failures >= cap).then(|| s.last_attempt + Self::window_len(key));
+    }
+
+    /// Give an attempt back to the account's remote windows. The wait
+    /// follows the count: a proven source's sign-in, counted past a full
+    /// window, must not lift the wait the strangers' failures set.
+    fn give_back_remote(map: &mut HashMap<SignInSource, BackoffState>) {
+        for key in [SignInSource::Remote, SignInSource::RemoteHour] {
+            if let Some(s) = map.get_mut(&key) {
+                s.failures = s.failures.saturating_sub(1);
+                Self::hold_if_full(s, key);
+            }
         }
-        s.failures
     }
 
     /// The account's remote wait still running, if any: the minute's or
@@ -493,17 +508,11 @@ impl LoginBackoff {
             return Err(wait);
         }
         let count = Self::count(Self::state(&mut map, key, now), now, BACKOFF_FREE_FAILURES);
-        let remote = remote.then(|| {
-            let minute = Self::count_remote(
-                Self::remote_window(&mut map, SignInSource::Remote, now),
-                SignInSource::Remote,
-            );
-            let hour = Self::count_remote(
-                Self::remote_window(&mut map, SignInSource::RemoteHour, now),
-                SignInSource::RemoteHour,
-            );
-            (minute, hour)
-        });
+        if remote {
+            for window in [SignInSource::Remote, SignInSource::RemoteHour] {
+                Self::count_remote(Self::remote_window(&mut map, window, now), window);
+            }
+        }
         Ok(Claim { key, count, remote })
     }
 
@@ -514,9 +523,8 @@ impl LoginBackoff {
     pub fn succeed(&self, claim: &Claim) -> ProvenSource {
         let mut map = self.map.lock();
         map.remove(&claim.key);
-        if let Some((minute, hour)) = claim.remote {
-            Self::give_back(&mut map, SignInSource::Remote, minute);
-            Self::give_back(&mut map, SignInSource::RemoteHour, hour);
+        if claim.remote {
+            Self::give_back_remote(&mut map);
         }
         ProvenSource(claim.key)
     }
@@ -534,9 +542,8 @@ impl LoginBackoff {
     pub fn release(&self, claim: &Claim) {
         let mut map = self.map.lock();
         Self::give_back(&mut map, claim.key, claim.count);
-        if let Some((minute, hour)) = claim.remote {
-            Self::give_back(&mut map, SignInSource::Remote, minute);
-            Self::give_back(&mut map, SignInSource::RemoteHour, hour);
+        if claim.remote {
+            Self::give_back_remote(&mut map);
         }
     }
 
@@ -1033,13 +1040,16 @@ mod tests {
             .proofs
             .knows_browser("a-made-up-cookie", generation, later));
         let known = b.proofs.knows_browser(&cookie, generation, later);
+        let pending = b.claim_as(phone, st(known), later);
+        assert!(pending.is_ok(), "the browser that signed in");
+        b.release(&pending.unwrap());
         assert!(
-            b.claim_as(phone, st(known), later).is_ok(),
-            "the browser that signed in"
+            b.claim_as(stranger, st(false), later).is_err(),
+            "the owner's attempt given back does not lift the strangers' wait"
         );
-        // Its own budget still holds a proven source (one failure claimed
-        // above, four more free, then the wait).
-        for _ in 0..(BACKOFF_FREE_FAILURES - 1) {
+        // Its own budget still holds a proven source: one failure claimed
+        // above, the rest of its free ones, then one that starts the wait.
+        for _ in 0..BACKOFF_FREE_FAILURES {
             b.claim_as(home, st(false), later).unwrap();
         }
         assert!(b.claim_as(home, st(false), later).is_err());

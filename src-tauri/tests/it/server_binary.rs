@@ -276,12 +276,16 @@ fn call(
     let extra = session
         .map(|(cookie, csrf)| format!("Cookie: {}\r\nX-CSRFToken: {}\r\n", cookie, csrf))
         .unwrap_or_default();
+    // Sent as the app's own page sends it: in the server build a caller
+    // from the trusted proxy's address with no forwarding header is the
+    // tunnel identity, never this computer, so a sign-in needs its Origin.
     write!(
         s,
-        "{} {} HTTP/1.1\r\nHost: {}\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         {}Connection: close\r\n\r\n{}",
+        "{} {} HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nContent-Type: application/json\r\n\
+         Content-Length: {}\r\n{}Connection: close\r\n\r\n{}",
         method,
         path,
+        addr,
         addr,
         body.len(),
         extra,
