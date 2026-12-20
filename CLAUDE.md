@@ -1725,6 +1725,14 @@ differences with their reasons):
   one still counting, and count the attempt under the same lock that checks
   the wait, before verifying (`LoginBackoff::claim`), or parallel requests
   all pass the check.
+- The account's remote sign-in budget (`ACCOUNT_FAILURES_PER_MINUTE` 20,
+  `ACCOUNT_FAILURES_PER_HOUR` 100, every source but this computer
+  together) is a throughput cap, never a lockout: a proven source (an
+  address that signed in completely within 30 days, or a browser with the
+  `openalgo_known` cookie of such a sign-in) is not held by it, only by its
+  own budget, so strangers cannot keep the owner out. Proofs are in
+  memory, bounded (`PROVEN_MAX`), and forgotten at a password change
+  (docs/security/known-residuals.md).
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

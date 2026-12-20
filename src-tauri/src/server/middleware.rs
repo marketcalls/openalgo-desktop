@@ -327,6 +327,21 @@ pub fn session_cookie(id: &str) -> HeaderValue {
     .unwrap_or_else(|_| HeaderValue::from_static("session=; Path=/"))
 }
 
+/// The known-browser cookie a complete sign-in hands out
+/// ([`crate::server::ratelimit::LoginBackoff::remember_browser`]): only the
+/// sign-in routes under `/auth` read it, for 30 days.
+pub const KNOWN_BROWSER_COOKIE: &str = "openalgo_known";
+
+pub fn known_browser_cookie(token: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!(
+        "{}={}; HttpOnly; SameSite=Lax; Path=/auth; Max-Age={}",
+        KNOWN_BROWSER_COOKIE,
+        token,
+        crate::server::ratelimit::PROVEN_FOR.as_secs()
+    ))
+    .unwrap_or_else(|_| HeaderValue::from_static("openalgo_known=; Path=/auth; Max-Age=0"))
+}
+
 pub fn clear_session_cookie() -> HeaderValue {
     HeaderValue::from_static("session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0")
 }
@@ -810,9 +825,11 @@ pub struct SignInAttempt<'a> {
 }
 
 impl SignInAttempt<'_> {
-    /// Signed in completely: the budget starts over.
+    /// Signed in completely: the budget starts over, and a network source
+    /// is proven ([`crate::server::ratelimit::PROVEN_FOR`]).
     pub fn succeeded(self) {
-        self.ctx.limiter.backoff.succeed(&self.claim);
+        let now = self.ctx.limiter.now();
+        self.ctx.limiter.backoff.succeed_at(&self.claim, now);
     }
 
     /// Nothing was checked, or the password was right and a code is still
@@ -833,10 +850,28 @@ impl SignInAttempt<'_> {
 /// The wait check and the count are one step under one lock, so parallel
 /// requests cannot all slip through. Call [`sign_in_refused`] first.
 pub fn claim_sign_in(ctx: &AppState, source: Source) -> Result<SignInAttempt<'_>, EarlyReply> {
+    claim_with(ctx, source, false)
+}
+
+/// [`claim_sign_in`] for the sign-in itself (password and code steps): a
+/// browser holding a known-browser cookie of an earlier complete sign-in
+/// ([`KNOWN_BROWSER_COOKIE`]) is not held by the account's remote budget.
+pub fn claim_sign_in_as<'a>(
+    ctx: &'a AppState,
+    source: Source,
+    headers: &HeaderMap,
+) -> Result<SignInAttempt<'a>, EarlyReply> {
+    let now = ctx.limiter.now();
+    let known = cookie_value(headers, KNOWN_BROWSER_COOKIE)
+        .is_some_and(|t| ctx.limiter.backoff.knows_browser(&t, now));
+    claim_with(ctx, source, known)
+}
+
+fn claim_with(ctx: &AppState, source: Source, known: bool) -> Result<SignInAttempt<'_>, EarlyReply> {
     match ctx
         .limiter
         .backoff
-        .claim(sign_in_source(source), ctx.limiter.now())
+        .claim_as(sign_in_source(source), known, ctx.limiter.now())
     {
         Ok(claim) => Ok(SignInAttempt { ctx, claim }),
         Err(wait) => Err(error(

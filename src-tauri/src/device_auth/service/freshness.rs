@@ -289,7 +289,7 @@ pub fn confirm_password(
             }
         }));
     }
-    ctx.limiter.backoff.succeed(&attempt);
+    ctx.limiter.backoff.succeed_at(&attempt, ctx.limiter.now());
     if !ctx.device_auth.approvals.succeeded(&claim, Instant::now()) {
         return Ok(Err(ConfirmRefusal::Locked));
     }

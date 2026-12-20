@@ -191,7 +191,19 @@ pub(super) async fn finish_sign_in(
     crate::messaging::autostart(ctx);
     // The built-in tunnel opens with them when it is switched on.
     crate::services::tunnel::autostart(ctx);
-    with_cookie(ok(body), &s.id)
+    with_known_browser(ctx, with_cookie(ok(body), &s.id))
+}
+
+/// The answer to a complete sign-in, with the cookie that proves this
+/// browser from now on: the account's remote budget, which strangers can
+/// spend, does not hold it up (security review 2026-12-20).
+fn with_known_browser(ctx: &AppState, mut resp: Response) -> Response {
+    let known = ctx.limiter.backoff.remember_browser(ctx.limiter.now());
+    resp.headers_mut().append(
+        header::SET_COOKIE,
+        crate::server::middleware::known_browser_cookie(&known),
+    );
+    resp
 }
 
 /// What a sign-in from anywhere but the OpenAlgo Desktop window answers
@@ -346,7 +358,7 @@ pub async fn login(
     // delays never tell which name is the account's), claimed and counted
     // as a failure before the password is checked: no password is checked
     // while its wait runs, and parallel requests cannot all pass.
-    let attempt = match claim_sign_in(&ctx, source) {
+    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -457,7 +469,7 @@ pub async fn login_totp(
     }
     // The account's budget from this source, the same one its password
     // spends, claimed before the code is checked.
-    let attempt = match claim_sign_in(&ctx, source) {
+    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -707,6 +719,7 @@ async fn change_password_common(
     match r {
         Ok(Ok(())) => {
             attempt.succeeded();
+            ctx.limiter.backoff.forget_proofs();
             ctx.bus.publish(Event::ForceLogout {
                 message: "Your password was changed. Please log in again with the new password."
                     .into(),

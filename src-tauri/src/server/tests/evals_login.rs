@@ -228,6 +228,62 @@ async fn guesses_at_one_account_are_bounded() {
     assert_eq!(s, StatusCode::OK, "this computer is never held up by them");
 }
 
+/// The cookie a complete sign-in hands out to say this browser signed in.
+fn known_from(headers: &axum::http::HeaderMap) -> Option<String> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .find(|c| c.starts_with("openalgo_known="))
+        .map(|c| c.split(';').next().unwrap_or_default().to_string())
+}
+
+/// The owner is not kept out by strangers who spent the account's budget
+/// (security review 2026-12-20): the address that signed in completely
+/// before, and a browser holding the cookie of that sign-in from a new
+/// address, still reach the password check; a new address without it
+/// does not.
+#[tokio::test]
+async fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
+    let h = H::new();
+    h.setup();
+    require_totp(&h);
+    let home = "192.168.1.20";
+    let (s, headers, b) = h.send(from_lan(&h, login(PASSWORD), home)).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let cookie = cookie_from(&headers).unwrap();
+    let csrf = csrf_of(&h, &cookie);
+    let r = with_session(
+        post_json("/auth/login/totp", json!({"totp_code": code(&h, 0)})),
+        &cookie,
+        Some(&csrf),
+    );
+    let (s, headers, b) = h.send(from_lan(&h, r, home)).await;
+    assert_eq!(s, StatusCode::OK, "{}", String::from_utf8_lossy(&b));
+    let known = known_from(&headers).expect("the known-browser cookie");
+    next_minute(&h);
+    for a in 0..20 {
+        for _ in 0..5 {
+            let ip = format!("192.168.1.{}", 100 + a);
+            h.json(from_lan(&h, login(WRONG), &ip)).await;
+        }
+    }
+    let (s, v) = h.json(from_lan(&h, login(PASSWORD), "192.168.1.200")).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    let (s, v) = h.json(from_lan(&h, login(PASSWORD), home)).await;
+    assert_eq!(v["status"], "totp_required", "{} {}", s, v);
+    let mut r = from_lan(&h, login(PASSWORD), "192.168.1.201");
+    r.headers_mut()
+        .insert(header::COOKIE, known.parse().unwrap());
+    let (s, v) = h.json(r).await;
+    assert_eq!(v["status"], "totp_required", "{} {}", s, v);
+    let mut r = from_lan(&h, login(PASSWORD), "192.168.1.202");
+    r.headers_mut()
+        .insert(header::COOKIE, "openalgo_known=made-up".parse().unwrap());
+    let (s, _) = h.json(r).await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS);
+}
+
 /// `password-change-is-rate-limited`: twelve wrong current passwords from
 /// a signed-in browser have at most five checked in a minute, on both
 /// change routes.

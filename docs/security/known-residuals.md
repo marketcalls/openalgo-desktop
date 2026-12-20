@@ -158,7 +158,7 @@ refresh tokens) works in this order:
 | Guessing | The credentials are random: API keys, MCP tokens and strategy webhook tokens 256 bits, Chartink ids random UUIDs (122 bits). Guessing one is not feasible at any request rate; the failure budget bounds noise, not the odds |
 | Load from invented credentials | Each costs one cheap lookup, and every request first passes the resource guard |
 | Memory | The limiter table holds 8192 entries. Invented credentials get no entry (their failures count per caller); only valid credentials get a window of their own. A foreign IPv6 device is counted under its /64 (it can take any address in it), so rotating addresses takes one entry; devices in this machine's own prefix are counted one by one. When the table is full, request windows go first (oldest first; they hold no failures), and a failure count inside its window is never dropped. Only when every entry is live do new callers share one bounded overflow entry per kind of limit, which is never evicted: it refuses invalid attempts, while a caller with a valid credential (or a signed-in session, for pages) is still served. This computer and the tunnel identity never use it |
-| Passwords and authenticator codes | Guessable, so never handled this way: sign-in uses only per-source budgets (this computer, the tunnel, each network address with IPv6 grouped by /64; `ratelimit::LoginBackoff`) and the per-address request limit |
+| Passwords and authenticator codes | Guessable, so never handled this way: sign-in uses only per-source budgets (this computer, the tunnel, each network address with IPv6 grouped by /64; `ratelimit::LoginBackoff`), the per-address request limit, and the account's remote budget (see [The account's sign-in budget](#the-accounts-sign-in-budget)) |
 
 Availability guarantees, held by one table-driven test across every
 surface (`server::tests::security::availability_guarantees_hold_on_every_surface`):
@@ -256,6 +256,23 @@ the real client address behind trusted proxies, which the built-in tunnel
 does not give Desktop. The test
 `server::tests::device_oauth::the_tunnel_shares_the_per_address_cap_on_waiting_requests`
 pins this.
+
+## The account's sign-in budget
+
+Every source but this computer also spends one budget of the account's
+(`ratelimit::LoginBackoff`, decided in the security review of 20 December
+2026): at most 20 failed password or code checks a minute and 100 an
+hour, from all remote addresses together. Before it was a doubling lockout
+that lasted an hour, so two addresses could keep the owner out of a server
+for good; a flat minute cap alone left about 28,800 guesses a day at the
+one account, with the tunnel's TOTP optional on the desktop.
+
+| Concern | What bounds it |
+| --- | --- |
+| A botnet guessing the password | 20 checks a minute (the web eval `guesses-at-one-account-are-bounded` allows 25 from 20 addresses) and 100 an hour: at most 2,400 a day, whatever the number of addresses, on top of each address's own budget (5 free failures, then a doubling wait up to 5 minutes) and its request limit (5 sign-ins a minute, 25 an hour) |
+| A botnet keeping the owner out | A proven source is not held by the account's budget, only by its own: the address that signed in completely in the last 30 days (IPv6 by its /64), and a browser holding the `openalgo_known` cookie that a complete sign-in hands out (HttpOnly, path `/auth`, 30 days; only its SHA-256 is kept). This computer is never held by it |
+| Memory | At most 64 proven addresses and 64 known browsers, the oldest proof going first; in memory only |
+| Residual | A restart forgets the proofs, so until the owner signs in again, a botnet that spends the budget delays a sign-in from a new address by up to an hour (this computer and SSH are never held). A stolen `openalgo_known` cookie spares its holder the account's budget but not its own address's; a password change forgets every proof. A proven source's failures still count in the account's budget |
 
 ## The Agent's external data (MCP) arguments
 
