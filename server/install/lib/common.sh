@@ -22,6 +22,8 @@ OPENALGO_CONF_DIR=/etc/openalgo
 OPENALGO_DATA_ROOT=/var/lib/openalgo
 OPENALGO_DOCKER_ROOT=/opt/openalgo-server
 OPENALGO_BACKUP_ROOT=/var/backups/openalgo
+# Backups kept per instance; each new one removes the oldest beyond this.
+OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
 OPENALGO_LOG_DIR=/var/log/openalgo-install
 OPENALGO_BIN=/usr/bin/openalgo-server
@@ -789,6 +791,7 @@ setup_fail2ban() {
 
 # Copies an instance's data folder, which must be stopped, to
 # /var/backups/openalgo/<instance>/<timestamp>; prints the copy's path.
+# Only the newest OPENALGO_BACKUPS_KEPT are kept (prune_backups).
 backup_instance() {
     local instance="$1" src dest
     src=$(instance_data_path "$instance")
@@ -796,7 +799,23 @@ backup_instance() {
     dest="${OPENALGO_BACKUP_ROOT}/${instance}/$(date +%Y%m%d_%H%M%S)"
     install -d -m 0700 "${OPENALGO_BACKUP_ROOT}" "${OPENALGO_BACKUP_ROOT}/${instance}"
     cp -a "$src" "$dest" || check_status "Could not back up ${instance}."
+    prune_backups "$instance" "$OPENALGO_BACKUPS_KEPT"
     echo "$dest"
+}
+
+# Removes an instance's backups but the newest <keep> (0: all of them).
+# Backup names are timestamps, so their order is their age. Messages go to
+# stderr: backup_instance's output is the new copy's path.
+prune_backups() {
+    local instance="$1" keep="$2" dir old
+    dir="${OPENALGO_BACKUP_ROOT}/${instance}"
+    [ -d "$dir" ] || return 0
+    while IFS= read -r old; do
+        [ -n "$old" ] || continue
+        rm -rf -- "${dir:?}/${old}"
+        log_message "Removed the old backup ${dir}/${old}." "$NC"
+    done < <(find "$dir" -mindepth 1 -maxdepth 1 -type d -name '[0-9]*_[0-9]*' -printf '%f\n' \
+        | sort -r | tail -n +"$((keep + 1))")
 }
 
 # Puts a backup back in place of the instance's data folder (stopped).

@@ -448,8 +448,14 @@ update.
 
   then fetch `/root/openalgo-main-backup.tar.gz` with `scp` and delete it on
   the server.
-- Backups are never deleted for you. Remove old ones with
-  `sudo rm -r /var/backups/openalgo/<instance>/<date>_<time>`.
+- The newest 5 backups of each instance are kept: each new one, from
+  `openalgo-ctl backup` or `update.sh`, removes the oldest beyond 5 and says
+  so. Copy off the server any you want to keep longer.
+- `sudo openalgo-ctl reset` removes every backup of the instance once the
+  reset succeeds: they hold the keys and secrets the reset dropped, which
+  the old password still opens. (Running `openalgo-server reset` yourself
+  leaves `/var/backups` as it is; remove them with
+  `sudo rm -r /var/backups/openalgo/<instance>`.)
 - **To restore** a backup of the same version, follow the data steps of
   [Going back to an earlier version](#going-back-to-an-earlier-version) and
   skip the package or image step.

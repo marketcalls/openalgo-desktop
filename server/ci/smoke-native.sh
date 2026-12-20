@@ -107,6 +107,18 @@ rc=0
 [ "$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d | wc -l)" = "$backups" ] || bad "update.sh made a backup for an older version."
 rm -rf "$older"
 
+step "openalgo-ctl backup keeps the newest 5"
+for stamp in 20200101_000001 20200101_000002 20200101_000003 20200101_000004 20200101_000005 20200101_000006; do
+    install -d -m 0700 "/var/backups/openalgo/main/${stamp}"
+done
+openalgo-ctl backup main </dev/null || bad "openalgo-ctl backup failed."
+kept=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d | wc -l)
+[ "$kept" = 5 ] || bad "openalgo-ctl backup left ${kept} backups, not 5."
+[ ! -e /var/backups/openalgo/main/20200101_000001 ] || bad "The oldest backup was kept."
+newest=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | head -n 1)
+[ "${newest#2020}" = "$newest" ] || bad "The new backup is not the newest kept (${newest})."
+systemctl is-active --quiet openalgo@main || bad "openalgo-ctl backup left the instance stopped."
+
 if [ "$rollback" = --rollback ]; then
     step "update.sh to a build that does not start: rolled back"
     have=$(dpkg-query -W -f='${Version}' openalgo-server)

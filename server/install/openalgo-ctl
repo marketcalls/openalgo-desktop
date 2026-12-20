@@ -113,13 +113,19 @@ cmd_backup() {
 }
 
 # setup and reset open the data folder themselves, so the instance is
-# stopped meanwhile.
+# stopped meanwhile. A reset also removes the instance's backups: they hold
+# the keys and secrets the reset dropped, openable with the old password
+# (as the app removes its own update backups on a fresh start).
 cmd_account() {
     local command="$1" i="$2" was_running=0
     confirm_stop "$i"
     instance_running "$i" && was_running=1
     [ "$was_running" -eq 1 ] && stop_instance "$i"
-    run_server_command "$(instance_kind "$i")" "$i" "$command" || log_message "Nothing was changed." "$YELLOW"
+    if run_server_command "$(instance_kind "$i")" "$i" "$command"; then
+        [ "$command" = reset ] && prune_backups "$i" 0
+    else
+        log_message "Nothing was changed." "$YELLOW"
+    fi
     [ "$was_running" -eq 1 ] && start_instance "$i"
     return 0
 }
