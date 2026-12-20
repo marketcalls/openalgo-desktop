@@ -898,7 +898,23 @@ still run as ordinary scripts with the OpenAlgo Python SDK against the
 desktop's API.
 
 Other differences from the web: one user per installation, and one broker
-connected at a time.
+connected at a time. Smaller ones the web's own test suites flag, kept on
+purpose:
+
+- Passwords are hashed with Argon2id at m=19456 KiB, t=2, p=1 (the OWASP
+  minimum), lighter than the web's 65536/3/4, so a sign-in stays quick on a
+  small machine; a password stored with other settings is re-hashed with
+  these at the next sign-in.
+- The P&L tracker keys a position by symbol, exchange and product, so a
+  carried NRML position and an MIS round trip on the same contract stay two
+  positions (the web merges them).
+- Fyers' funds are read again after every order call, not only after a
+  fill.
+- A two-factor code works once; which codes were used is kept in memory,
+  so after a restart a code from the last 30 seconds could be used once
+  more.
+- The Telegram webhook (`/api/v1/telegram/webhook`) answers a POST while no
+  bot runs and does nothing with it.
 
 ## API Documentation
 
