@@ -185,12 +185,15 @@ async fn the_fifth_failure_locks_approvals_from_that_source() {
         .collect();
     assert_eq!(counts, [1, 2, 3, 4, 5].map(serde_json::Value::from));
     assert_eq!(failed[4]["locked"], true);
-    // Locked even with the right password, and nothing is stamped.
+    // Locked even with the right password, and nothing is stamped. The
+    // fifth wrong answer also spent the session's own budget, so the
+    // session was ended (desktop, security audit 2026-12-21, M5).
     assert_eq!(
         confirm(&fx, &id, Source::Local, PASSWORD, None),
         Err(ConfirmRefusal::Locked)
     );
-    assert_eq!(stamp(&fx, &id), None);
+    assert!(fx.ctx().sessions.get(&id, fx.ctx().now()).is_none());
+    let id = session(&fx);
     // A device on the network never locks this computer out (G5).
     let lan_ip: std::net::IpAddr = "192.168.1.23".parse().unwrap();
     assert!(!approvals.is_locked(
@@ -373,4 +376,36 @@ async fn nothing_here_changes_totp_verified_at() {
     let _ = confirm(&fx, &id, Source::Local, "nope", None);
     let s = fx.ctx().sessions.get(&id, fx.ctx().now()).unwrap();
     assert_eq!(s.totp_verified_at, Some(at));
+}
+
+/// A stolen session cookie gets no more guesses from more addresses: the
+/// session's own budget ends it after `SESSION_CHECK_FAILURES` wrong
+/// answers, wherever they came from, while the owner's own session still
+/// confirms (security audit 2026-12-21, M5).
+#[tokio::test]
+async fn a_stolen_session_is_signed_out_after_its_own_budget() {
+    use crate::server::session_checks::SESSION_CHECK_FAILURES;
+    let fx = Fx::new();
+    let stolen = session(&fx);
+    let owner = session(&fx);
+    for n in 0..SESSION_CHECK_FAILURES {
+        let thief = Source::Lan(std::net::IpAddr::from([192, 168, 9, 10 + n as u8]));
+        let answer = confirm(&fx, &stolen, thief, "guess", None);
+        if n + 1 < SESSION_CHECK_FAILURES {
+            assert_eq!(answer, Err(ConfirmRefusal::Wrong { with_code: false }));
+        } else {
+            assert_eq!(answer, Err(ConfirmRefusal::SignedOut));
+        }
+    }
+    assert!(fx.ctx().sessions.get(&stolen, fx.ctx().now()).is_none());
+    // Even the right password from a fresh address is refused: whoever
+    // holds that cookie signs in again.
+    let elsewhere = Source::Lan("192.168.9.200".parse().unwrap());
+    assert_eq!(
+        confirm(&fx, &stolen, elsewhere, PASSWORD, None),
+        Err(ConfirmRefusal::SignedOut)
+    );
+    let at_home = Source::Lan("192.168.1.30".parse().unwrap());
+    assert_eq!(confirm(&fx, &owner, at_home, PASSWORD, None), Ok(()));
+    assert!(stamp(&fx, &owner).is_some());
 }

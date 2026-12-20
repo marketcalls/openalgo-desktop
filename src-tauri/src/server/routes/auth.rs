@@ -670,7 +670,7 @@ pub async fn change_password_api(
     change_password_common(
         &ctx,
         source,
-        &u.username,
+        &u,
         &old,
         &new,
         &confirm,
@@ -702,7 +702,7 @@ pub async fn change_password_legacy(
     change_password_common(
         &ctx,
         source,
-        &u.username,
+        &u,
         &old,
         &new,
         &confirm,
@@ -716,34 +716,36 @@ pub async fn change_password_legacy(
 /// address) and spending the source's budget like a sign-in, so a stolen
 /// cookie cannot guess either there (web login eval
 /// `password-change-is-rate-limited`); never held up by the account's
-/// remote budget, which strangers can spend (`claim_signed_in`).
-fn claim_limited(
-    ctx: &AppState,
+/// remote budget, which strangers can spend, but by the session's own
+/// (`claim_signed_in`).
+fn claim_limited<'a>(
+    ctx: &'a AppState,
     source: crate::server::middleware::Source,
-) -> Result<crate::server::middleware::SignInAttempt<'_>, EarlyReply> {
+    session_id: &str,
+) -> Result<crate::server::middleware::SignInAttempt<'a>, EarlyReply> {
     if let Some(r) = login_limited(ctx, source.ip()) {
         return Err(Box::new(r));
     }
-    claim_signed_in(ctx, source)
+    claim_signed_in(ctx, source, session_id)
 }
 
 async fn change_password_common(
     ctx: &Arc<AppState>,
     source: crate::server::middleware::Source,
-    username: &str,
+    user: &crate::server::middleware::AuthedUser,
     old: &str,
     new: &str,
     confirm: &str,
     success: &str,
 ) -> Response {
     // The handler has already refused a request from another site.
-    let attempt = match claim_limited(ctx, source) {
+    let attempt = match claim_limited(ctx, source, &user.session_id) {
         Ok(a) => a,
         Err(r) => return *r,
     };
     let (c2, u, o, n, cf) = (
         ctx.clone(),
-        username.to_string(),
+        user.username.clone(),
         Secret::new(old),
         Secret::new(new),
         Secret::new(confirm),
@@ -915,7 +917,7 @@ pub async fn two_factor_configure(
             "TOTP code is required to change 2FA settings.",
         );
     }
-    let attempt = match claim_limited(&ctx, source) {
+    let attempt = match claim_limited(&ctx, source, &u.session_id) {
         Ok(a) => a,
         Err(r) => return *r,
     };

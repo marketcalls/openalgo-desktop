@@ -6,6 +6,7 @@ use crate::server::envelope::{error, json_response, not_authenticated, EarlyRepl
 use crate::server::form::{csrf_rejected, tokens_match, FormData};
 use crate::server::origin;
 use crate::server::ratelimit::{Admission, Bucket, Claim, SignInSource};
+use crate::server::session_checks::{self, SessionCheck};
 use crate::server::sign_in_proofs::{ProvenSource, Standing};
 use crate::session::web::{WebSession, COOKIE_NAME};
 use crate::state::AppState;
@@ -824,37 +825,75 @@ pub fn sign_in_source(source: Source) -> SignInSource {
 pub struct SignInAttempt<'a> {
     ctx: &'a AppState,
     claim: Claim,
+    /// A signed-in session's own check ([`claim_signed_in`]), counted
+    /// against that session as well.
+    session: Option<SessionCheck>,
 }
 
 impl SignInAttempt<'_> {
     /// The password and any code were right: the budget starts over. The
     /// source to prove once the session is issued (`finish_sign_in`).
     pub fn succeeded(self) -> ProvenSource {
+        self.give_back_session();
         self.ctx.limiter.backoff.succeed(&self.claim)
     }
 
     /// Nothing was checked, or the password was right and a code is still
     /// due: the attempt is given back.
     pub fn released(self) {
+        self.give_back_session();
         self.ctx.limiter.backoff.release(&self.claim);
     }
 
-    /// The password or code was wrong (it is already counted).
-    pub fn failed(self) {}
+    /// The password or code was wrong (it is already counted). A signed-in
+    /// session that has now spent its own budget is ended.
+    pub fn failed(self) {
+        if let Some(check) = &self.session {
+            session_checks::end_if_spent(self.ctx, check.session_id());
+        }
+    }
+
+    fn give_back_session(&self) {
+        if let Some(check) = &self.session {
+            self.ctx.limiter.session_checks.give_back(check);
+        }
+    }
 }
 
-/// Claim a check of the account's password or authenticator code from a
-/// signed-in session (a password change, two-factor settings) before
-/// anything is checked: the refusal while that source's wait runs,
-/// otherwise the attempt, already counted as a failure. The session
-/// stands as a proven source does ([`Standing::signed_in`]): strangers
-/// spending the account's remote budget never hold its owner up (security
-/// audit 2026-12-21, M5); the source's own budget still does.
-/// The wait check and the count are one step under one lock, so parallel
-/// requests cannot all slip through. Call [`sign_in_refused`] first.
-pub fn claim_signed_in(ctx: &AppState, source: Source) -> Result<SignInAttempt<'_>, EarlyReply> {
+/// Claim a check of the account's password or authenticator code from the
+/// signed-in session `session_id` (a password change, two-factor
+/// settings) before anything is checked: the refusal while that source's
+/// wait runs, otherwise the attempt, already counted as a failure. The
+/// session stands as a proven source does ([`Standing::signed_in`]):
+/// strangers spending the account's remote budget never hold its owner up
+/// (security audit 2026-12-21, M5). What bounds a stolen session instead
+/// is its own budget ([`session_checks`]), which no number of addresses
+/// adds to: once spent, the session is ended and its holder must sign in
+/// again. The source's own budget still holds too. Each count is taken
+/// under its lock before checking, so parallel requests cannot all slip
+/// through. Call [`sign_in_refused`] first.
+pub fn claim_signed_in<'a>(
+    ctx: &'a AppState,
+    source: Source,
+    session_id: &str,
+) -> Result<SignInAttempt<'a>, EarlyReply> {
+    let Some(check) = session_checks::claim(ctx, session_id) else {
+        let mut resp = error(StatusCode::UNAUTHORIZED, session_checks::SESSION_SPENT);
+        resp.headers_mut()
+            .append(header::SET_COOKIE, clear_session_cookie());
+        return Err(Box::new(resp));
+    };
     let generation = ctx.security.account_generation();
-    claim_with(ctx, source, Some(Standing::signed_in(generation)))
+    match claim_with(ctx, source, Some(Standing::signed_in(generation))) {
+        Ok(mut attempt) => {
+            attempt.session = Some(check);
+            Ok(attempt)
+        }
+        Err(refused) => {
+            ctx.limiter.session_checks.give_back(&check);
+            Err(refused)
+        }
+    }
 }
 
 /// Claim a sign-in attempt (the password and code steps) from `source`,
@@ -895,7 +934,11 @@ fn claim_with(
         .backoff
         .claim_as(sign_in_source(source), standing, ctx.limiter.now())
     {
-        Ok(claim) => Ok(SignInAttempt { ctx, claim }),
+        Ok(claim) => Ok(SignInAttempt {
+            ctx,
+            claim,
+            session: None,
+        }),
         Err(wait) => Err(error(
             StatusCode::TOO_MANY_REQUESTS,
             format!(

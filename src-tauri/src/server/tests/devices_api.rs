@@ -174,13 +174,19 @@ async fn wrong_passwords_are_refused_and_five_lock_approvals() {
         (s, v["reason"].as_str()),
         (StatusCode::FORBIDDEN, Some("locked"))
     );
+    // Five wrong answers also spent that session's own budget, so it was
+    // signed out (desktop, security audit 2026-12-21, M5); the trader's
+    // other session on this computer sees approvals locked.
+    let (s, _) = h.json(confirm(PASSWORD)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (other_cookie, other_csrf) = h.session(true);
     let (_, v) = h
         .json(call(
             "GET",
             "/devices/api/catalogue",
             json!({}),
-            &cookie,
-            &csrf,
+            &other_cookie,
+            &other_csrf,
         ))
         .await;
     assert_eq!(v["approvals_locked"], true);
@@ -378,39 +384,54 @@ async fn the_lookup_limit_is_per_user_across_sessions() {
 
 /// Design 2.9 and guarantee G5: the approval steps' windows are the
 /// user's on each source, as the approval lock is. A second session of the
-/// trader on a network device that spends the lookup, confirmation and
-/// decision windows is told `busy` itself, and this computer's lookup,
-/// confirmation and approval still go through.
+/// trader on a network device that spends the lookup and decision windows
+/// is told `busy` itself, and its fifth wrong password also spends that
+/// session's own budget, which signs it out (security audit 2026-12-21,
+/// M5); this computer's lookup, confirmation and approval still go
+/// through.
 #[tokio::test]
 async fn another_source_never_makes_this_computers_approvals_busy() {
     let h = H::new();
     on(&h);
     let started = start(&h).await;
     let (cookie, csrf) = h.session(true);
+    let (other_cookie, other_csrf) = h.session(true);
     let post = |path: &str, body: Value| call("POST", path, body, &cookie, &csrf);
-    let elsewhere =
-        |path: &str, body: Value| in_app(from_device(&h, post(path, body), "192.168.1.40"));
+    let elsewhere = |path: &str, body: Value| {
+        let r = call("POST", path, body, &other_cookie, &other_csrf);
+        in_app(from_device(&h, r, "192.168.1.40"))
+    };
     let lookup = json!({"user_code": "ZZZZ-ZZZZ"});
-    for (path, body, spend) in [
-        ("/devices/api/request/lookup", &lookup, 10),
+    let wrong = json!({"password": "nope"});
+    for (path, body, spend, then) in [
+        (
+            "/devices/api/request/lookup",
+            &lookup,
+            10,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
+        (
+            "/devices/api/request/deny",
+            &lookup,
+            10,
+            StatusCode::TOO_MANY_REQUESTS,
+        ),
         (
             "/devices/api/confirm-password",
-            &json!({"password": "nope"}),
+            &wrong,
             5,
+            StatusCode::UNAUTHORIZED,
         ),
-        ("/devices/api/request/deny", &lookup, 10),
     ] {
         for _ in 0..spend {
             let (s, v) = h.json(elsewhere(path, body.clone())).await;
             assert_ne!(s, StatusCode::TOO_MANY_REQUESTS, "{}: {}", path, v);
         }
         let (s, v) = h.json(elsewhere(path, body.clone())).await;
-        assert_eq!(
-            (s, v["reason"].as_str()),
-            (StatusCode::TOO_MANY_REQUESTS, Some("busy")),
-            "{} from the other source",
-            path
-        );
+        assert_eq!(s, then, "{} from the other source: {}", path, v);
+        if then == StatusCode::TOO_MANY_REQUESTS {
+            assert_eq!(v["reason"], "busy", "{}", path);
+        }
     }
     let (s, v) = h.json(post("/devices/api/request/lookup", lookup)).await;
     assert_eq!(s, StatusCode::NOT_FOUND, "this computer's lookup: {}", v);

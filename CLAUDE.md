@@ -1750,6 +1750,15 @@ differences with their reasons):
   login, never by a logout); a new way of replacing the login goes through
   one of those `SecurityManager` calls or bumps it. In memory, bounded
   (`server::sign_in_proofs`, docs/security/known-residuals.md).
+- A check of the password or code from a signed-in session (a password
+  change, `/auth/2fa/configure`, a device approval's confirmation) is not
+  held by the account's remote budget, which strangers can fill (2026-12-21
+  audit, M5), so it spends the session's own budget instead
+  (`server::session_checks`: 5 wrong answers an hour, whatever the
+  address), and a session that spends it is signed out. A new check of
+  that kind goes through `claim_signed_in` (or `session_checks::claim`),
+  never through the account exemption alone: a stolen cookie replayed from
+  many addresses must not get a guess per address.
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

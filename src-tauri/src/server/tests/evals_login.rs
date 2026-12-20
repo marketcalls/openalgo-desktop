@@ -352,9 +352,106 @@ async fn the_signed_in_owner_is_not_held_by_the_accounts_spent_budget() {
     assert_eq!(s, StatusCode::OK, "{}", v);
 }
 
+/// A stolen session cookie gets no more guesses from more addresses (M5
+/// review): wrong current passwords and codes from many addresses spend
+/// the session's own budget, the session is then signed out and even the
+/// right password from it is refused, while the owner's own session still
+/// changes two-factor settings and the password with the account's budget
+/// spent by strangers.
+#[tokio::test]
+async fn a_stolen_session_is_signed_out_after_its_own_budget() {
+    use crate::server::session_checks::SESSION_CHECK_FAILURES;
+    let h = H::new();
+    h.setup();
+    require_totp(&h);
+    let (owner, owner_csrf) = h.session(true);
+    let (stolen, stolen_csrf) = h.session(true);
+    next_minute(&h);
+    for a in 0..20 {
+        for _ in 0..5 {
+            let ip = format!("192.168.1.{}", 100 + a);
+            h.json(from_lan(&h, login(WRONG), &ip)).await;
+        }
+    }
+    let change = |cookie: &str, csrf: &str, old: &str| {
+        with_session(
+            multipart(
+                "/auth/change-password",
+                &[
+                    ("old_password", old),
+                    ("new_password", "Next-Pass-4$"),
+                    ("confirm_password", "Next-Pass-4$"),
+                ],
+            ),
+            cookie,
+            Some(csrf),
+        )
+    };
+    let guess_code = |cookie: &str, csrf: &str| {
+        with_session(
+            post_json(
+                "/auth/2fa/configure",
+                json!({"totp_code": "000000", "totp_enabled": true, "totp_required_for_login": true}),
+            ),
+            cookie,
+            Some(csrf),
+        )
+    };
+    for n in 0..SESSION_CHECK_FAILURES {
+        let ip = format!("10.9.{}.7", n);
+        let r = if n % 2 == 0 {
+            change(&stolen, &stolen_csrf, WRONG)
+        } else {
+            guess_code(&stolen, &stolen_csrf)
+        };
+        let (s, v) = h.json(from_lan(&h, r, &ip)).await;
+        assert!(
+            s == StatusCode::BAD_REQUEST || s == StatusCode::UNAUTHORIZED,
+            "guess {}: {} {}",
+            n,
+            s,
+            v
+        );
+    }
+    let (s, v) = h
+        .json(from_lan(
+            &h,
+            change(&stolen, &stolen_csrf, PASSWORD),
+            "10.9.200.7",
+        ))
+        .await;
+    assert_eq!(
+        s,
+        StatusCode::UNAUTHORIZED,
+        "the stolen session is signed out: {}",
+        v
+    );
+    let owner_ip = "192.168.1.30";
+    let configure = with_session(
+        post_json(
+            "/auth/2fa/configure",
+            json!({"totp_code": code(&h, 0), "totp_enabled": true, "totp_required_for_login": true}),
+        ),
+        &owner,
+        Some(&owner_csrf),
+    );
+    let (s, v) = h.json(from_lan(&h, configure, owner_ip)).await;
+    assert_eq!(s, StatusCode::OK, "the owner's session: {}", v);
+    let (s, v) = h
+        .json(from_lan(
+            &h,
+            change(&owner, &owner_csrf, PASSWORD),
+            owner_ip,
+        ))
+        .await;
+    assert_eq!(s, StatusCode::OK, "the owner's password change: {}", v);
+}
+
 /// `password-change-is-rate-limited`: twelve wrong current passwords from
 /// a signed-in browser have at most five checked in a minute, on both
-/// change routes.
+/// change routes. (A checked wrong password answers 400; the rest are
+/// refused: 429 by the per-address limit, or 401 once the session has
+/// spent its own budget and was signed out.)
 #[tokio::test]
 async fn password_change_is_rate_limited() {
     for (path, as_json) in [("/auth/change-password", false), ("/auth/change", true)] {
@@ -380,7 +477,7 @@ async fn password_change_is_rate_limited() {
         }
         let checked = statuses
             .iter()
-            .filter(|s| **s != StatusCode::TOO_MANY_REQUESTS)
+            .filter(|s| **s == StatusCode::BAD_REQUEST)
             .count();
         assert!(checked <= 5, "{}: {:?}", path, statuses);
     }
