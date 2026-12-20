@@ -979,8 +979,18 @@ fn same_content(rel: &str, want: &Value, got: &Value, ids: &Ids) -> Result<(), S
 }
 
 /// Web `ORDER_RATE_LIMIT` (10/s per address): ten requests, then the
-/// fixture's 429 body exactly.
+/// fixture's 429 body exactly. The limiter's clock is pinned for the
+/// eleven: on a slow runner they once spanned more than the one-second
+/// window, the fixture's order was admitted and filled, and it leaked into
+/// the funds, P&L and position fixtures replayed after it.
 async fn replay_rate_limit(h: &H, rel: &str) -> Result<(), String> {
+    h.ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let r = rate_limited_order(h, rel).await;
+    h.ctx.limiter.freeze(None);
+    r
+}
+
+async fn rate_limited_order(h: &H, rel: &str) -> Result<(), String> {
     let f = fixture(rel);
     let ip = h.next_ip();
     for _ in 0..10 {
