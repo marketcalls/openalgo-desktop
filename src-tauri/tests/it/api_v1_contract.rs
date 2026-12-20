@@ -983,6 +983,11 @@ fn same_content(rel: &str, want: &Value, got: &Value, ids: &Ids) -> Result<(), S
 async fn replay_rate_limit(h: &H, rel: &str) -> Result<(), String> {
     let f = fixture(rel);
     let ip = h.next_ip();
+    // The eleven requests fall in one second of the limiter's clock however
+    // slow the runner: on an ARM runner they once spanned more than a
+    // second, the eleventh was placed, and its order showed in the funds
+    // and books replayed after it.
+    h.ctx.limiter.freeze(Some(h.ctx.limiter.now()));
     for _ in 0..10 {
         let req = Request::builder()
             .method(Method::POST)
@@ -995,6 +1000,7 @@ async fn replay_rate_limit(h: &H, rel: &str) -> Result<(), String> {
     let (status, headers, bytes) = h
         .send_from(request_of(&f, &h.key, &Ids::default()), ip)
         .await;
+    h.ctx.limiter.freeze(None);
     let got: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if status != StatusCode::TOO_MANY_REQUESTS || got != f["response"]["body"] {
         return Err(format!("429: got {} {}", status, got));
