@@ -42,7 +42,8 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
 - **Locked after every restart, as on the desktop.** After a reboot, an
   update or a crash, the API, webhooks and bots wait until you sign in.
 - **Safe on the open internet by default**: your login is created over SSH,
-  never from a browser, and two-factor sign-in is required; each visitor
+  never from a browser, and two-factor sign-in is required, its
+  authenticator set up on the server's terminal too; each visitor
   has their own request limits and sign-in attempts; Remote MCP is off;
   the ngrok tunnel and the network-access switch are switched off;
   the app listens only behind nginx; the image is signed, and the

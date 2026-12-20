@@ -413,7 +413,8 @@ run_server_command() {
 
 # Creates the account (W6) on a stopped instance, before its first start:
 # `openalgo-server setup` asks for the user name, email and password on the
-# terminal. A run without a terminal leaves it for `openalgo-ctl setup`; a
+# terminal, then sets up two-factor sign-in there (a QR code for an
+# authenticator app, then its code). A run without a terminal leaves it for `openalgo-ctl setup`; a
 # setup that fails is not fatal and says how to run it again.
 create_account() {
     local kind="$1" instance="$2"
@@ -421,7 +422,7 @@ create_account() {
         log_message "Create your OpenAlgo account later with: sudo openalgo-ctl setup ${instance}" "$YELLOW"
         return 0
     fi
-    log_message "\nCreate your OpenAlgo login (user name, email and password):" "$BLUE"
+    log_message "\nCreate your OpenAlgo login (user name, email and password), then set up two-factor sign-in with an authenticator app on your phone:" "$BLUE"
     if ! run_server_command "$kind" "$instance" setup; then
         log_message "The account was not created. Run this to create it: sudo openalgo-ctl setup ${instance}" "$YELLOW"
     fi

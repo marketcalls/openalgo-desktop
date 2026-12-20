@@ -450,10 +450,15 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   desktop keeps its defaults, and `serve` calls `use_server_rules()`
   before any listener starts. Then `POST /setup` answers 403 from every
   browser (window proof included) with the command to run, start fresh
-  has no route, and two-factor sign-in is required: the first sign-in
-  after setup or a reset answers `totp_setup_required` and enrolls an
-  authenticator (`/auth/login/totp-setup`) before any session, key, broker
-  or feed opens; every later sign-in asks for the code, and
+  has no route, and two-factor sign-in is required. The authenticator is
+  enrolled on the terminal only (no trust on first use): `setup` and
+  `reset` draw its QR code and write nothing until a code from it is right
+  (`AuthService::setup_with_authenticator`,
+  `start_fresh_with_authenticator`), and `setup` on an account without one
+  enrolls it after the account's password. A browser sign-in to an
+  account with no authenticator (`LoginOutcome::EnrollTotp`) is refused
+  with 403 `AUTHENTICATOR_ON_COMMAND_LINE`, no session and no pending code
+  step; no route enrolls one. Every sign-in asks for the code, and
   `/auth/2fa/configure` refuses switching it off.
   `SERVER_REQUIRES_TWO_FACTOR` in that module is the only switch for
   reversing the requirement (the maintainer's call); there is no switch

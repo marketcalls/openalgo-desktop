@@ -146,10 +146,6 @@ async fn every_route_that_checks_a_password_or_code_is_limited() {
             Box::new(|| post_json("/auth/login/totp", code.clone())),
         ),
         (
-            "/auth/login/totp-setup",
-            Box::new(|| post_json("/auth/login/totp-setup", code.clone())),
-        ),
-        (
             "/auth/change-password",
             Box::new(move || multipart("/auth/change-password", &change)),
         ),

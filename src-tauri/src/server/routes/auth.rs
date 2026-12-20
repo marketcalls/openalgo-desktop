@@ -308,9 +308,7 @@ fn setup_or_signed_in(ctx: &AppState, sess: Option<&WebSession>) -> Option<Respo
 }
 
 /// The password was right and the account has 2FA: a session (rotated, or
-/// new) holds the pending sign-in until the code step. An account without
-/// an authenticator where two-factor sign-in is required sets one up first
-/// (`LoginOutcome::EnrollTotp`, `routes::two_factor_setup`).
+/// new) holds the pending sign-in until the code step.
 fn ask_for_code(
     ctx: &AppState,
     sess: Option<&WebSession>,
@@ -321,7 +319,7 @@ fn ask_for_code(
     // The password was right: this attempt is given back. Earlier failures stay
     // until the code is right too, so the password cannot clear them between guesses.
     attempt.released();
-    let Some((user, keys, enroll)) = outcome.into_pending() else {
+    let Some((user, keys)) = outcome.into_pending() else {
         return error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Login failed. Please try again.",
@@ -342,14 +340,36 @@ fn ask_for_code(
         // The keys the password opened, used only to check the
         // code and installed only with the session (KEY-01).
         x.pending_keys = Some(keys);
-        x.pending_enrollment = enroll;
     });
-    let body = if enroll {
-        json!({"status": "totp_setup_required", "message": super::two_factor_setup::ENROLL_FIRST})
-    } else {
-        json!({"status": "totp_required", "message": "Enter the 6-digit code from your authenticator app."})
-    };
+    let body = json!({"status": "totp_required", "message": "Enter the 6-digit code from your authenticator app."});
     with_cookie(ok(body), &s.id)
+}
+
+/// The password was right, but the account has no authenticator where
+/// two-factor sign-in is required: no session and no pending code step,
+/// and the keys the password opened are dropped. Only the server's
+/// terminal enrolls an authenticator (`openalgo-server setup`, W6), so the
+/// password alone never chooses the second factor. The attempt is given
+/// back, as for a code step.
+fn no_authenticator(
+    ctx: &AppState,
+    attempt: crate::server::middleware::SignInAttempt<'_>,
+    user: &str,
+    ip: std::net::IpAddr,
+) -> Response {
+    attempt.released();
+    record_login(
+        ctx,
+        user,
+        ip,
+        "failed",
+        "password",
+        Some("authenticator_not_set_up"),
+    );
+    error(
+        StatusCode::FORBIDDEN,
+        crate::security::account_rules::AUTHENTICATOR_ON_COMMAND_LINE,
+    )
 }
 
 /// POST /auth/login (form: username, password)
@@ -403,9 +423,10 @@ pub async fn login(
             let old = sess.as_ref().map(|s| s.id.as_str());
             finish_sign_in(&ctx, old, &user, (epoch, proven), keys).await
         }
-        Ok(o @ (LoginOutcome::TotpRequired(..) | LoginOutcome::EnrollTotp(..))) => {
+        Ok(o @ LoginOutcome::TotpRequired(..)) => {
             ask_for_code(&ctx, sess.as_ref(), attempt, epoch, o)
         }
+        Ok(LoginOutcome::EnrollTotp(user, _)) => no_authenticator(&ctx, attempt, &user, ip),
         Ok(other) => refuse(&ctx, attempt, other.refusal(from), &username, ip),
         Err(_) => refuse(&ctx, attempt, Refusal::sign_in_broke(from), &username, ip),
     }
@@ -477,12 +498,6 @@ pub async fn login_totp(
         Ok(p) => p,
         Err(r) => return *r,
     };
-    if s.pending_enrollment {
-        return error(
-            StatusCode::BAD_REQUEST,
-            super::two_factor_setup::ENROLL_FIRST,
-        );
-    }
     let code = form.non_empty("totp_code").unwrap_or_default();
     if code.is_empty() {
         return error(StatusCode::BAD_REQUEST, "TOTP code is required.");

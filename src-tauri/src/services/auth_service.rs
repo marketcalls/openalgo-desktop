@@ -73,7 +73,8 @@ pub enum LoginOutcome {
     Success(String, Unlocked),
     TotpRequired(String, Unlocked),
     /// Two-factor sign-in is required (the server's rules) and the account
-    /// has no authenticator yet: it enrolls one before any session.
+    /// has no authenticator yet: no session, and no browser enrolls one;
+    /// `openalgo-server setup` does, on the server's terminal (W6).
     EnrollTotp(String, Unlocked),
     Invalid,
     /// An earlier build's keys still have to move: only a sign-in in the
@@ -95,13 +96,11 @@ impl LoginOutcome {
                 | LoginOutcome::EnrollTotp(..)
         )
     }
-    /// The sign-in a right password leaves pending for its second step:
-    /// the account, the keys it opened, and whether it enrolls an
-    /// authenticator first. `None` for every other outcome.
-    pub fn into_pending(self) -> Option<(String, Unlocked, bool)> {
+    /// The sign-in a right password leaves pending for its code: the
+    /// account and the keys it opened. `None` for every other outcome.
+    pub fn into_pending(self) -> Option<(String, Unlocked)> {
         match self {
-            LoginOutcome::TotpRequired(u, k) => Some((u, k, false)),
-            LoginOutcome::EnrollTotp(u, k) => Some((u, k, true)),
+            LoginOutcome::TotpRequired(u, k) => Some((u, k)),
             _ => None,
         }
     }
@@ -183,6 +182,15 @@ impl Refusal {
 
 pub struct AuthService;
 
+/// Two-factor sign-in with an authenticator proven on the server's
+/// terminal: on, and asked at every sign-in.
+const AUTHENTICATOR_ON: user::TwoFactorFlags = user::TwoFactorFlags {
+    enabled: true,
+    login: true,
+    password_reset: false,
+    mcp: false,
+};
+
 impl AuthService {
     pub fn needs_setup(state: &AppState) -> Result<bool> {
         let conn = state.sqlite.conn()?;
@@ -191,6 +199,33 @@ impl AuthService {
 
     /// Create the one account, its TOTP secret and its API key.
     pub fn setup(state: &AppState, username: &str, email: &str, password: &str) -> Result<()> {
+        Self::create_account(state, username, email, password, None)
+    }
+
+    /// The OpenAlgo server's setup (`openalgo-server setup`): the account
+    /// with the authenticator its owner already proved on the server's
+    /// terminal (`totp_secret`), two-factor sign-in on from the start, in
+    /// the same transaction. No browser ever enrolls the server's first
+    /// authenticator, so the password alone never signs in (W6).
+    pub fn setup_with_authenticator(
+        state: &AppState,
+        username: &str,
+        email: &str,
+        password: &str,
+        totp_secret: &str,
+    ) -> Result<()> {
+        Self::create_account(state, username, email, password, Some(totp_secret))
+    }
+
+    /// The account, `authenticator` (proven, with two-factor sign-in on)
+    /// or a new TOTP secret, and its API key, in one transaction.
+    fn create_account(
+        state: &AppState,
+        username: &str,
+        email: &str,
+        password: &str,
+        authenticator: Option<&str>,
+    ) -> Result<()> {
         if !Self::needs_setup(state)? {
             return Err(AppError::Validation(
                 "An account already exists on this computer. Sign in instead.".into(),
@@ -207,13 +242,16 @@ impl AuthService {
         // The keys, their vault, the account and its API key in one
         // transaction (KEY-01). Creating the account counts as its first
         // sign-in: the keys stay in memory until the trader logs out.
-        let secret = totp::generate_secret();
+        let secret = authenticator.map_or_else(totp::generate_secret, str::to_string);
         let key = api_keys::generate_api_key();
         state
             .security
             .create_account(&state.sqlite, password, |conn, with| {
                 let hash = with.hash_password(password)?;
-                user::insert(conn, with, username, email.trim(), &hash, &secret)?;
+                let id = user::insert(conn, with, username, email.trim(), &hash, &secret)?;
+                if authenticator.is_some() {
+                    user::set_two_factor(conn, id, AUTHENTICATOR_ON)?;
+                }
                 api_keys::upsert_for_user(conn, with, username, &key)?;
                 Ok(())
             })?;
@@ -355,25 +393,27 @@ impl AuthService {
         ))
     }
 
-    /// The authenticator a sign-in waiting to enroll one (`EnrollTotp`)
-    /// set up, proven by its first code: checked with the keys its
-    /// password opened, then switched on for every sign-in. The account's
-    /// other two-factor choices stay as they were. False when the code is
-    /// wrong (nothing changes).
-    pub fn enroll_totp_with(
+    /// The authenticator of an account that has none (`EnrollTotp`), set
+    /// up on the server's terminal by `openalgo-server setup`: `secret` is
+    /// a new one the terminal showed and a code from the app proved, never
+    /// the seed already stored (an abandoned enrollment may have shown that
+    /// one elsewhere). It replaces the stored seed, encrypted with the keys
+    /// the account's password opened, and two-factor sign-in is switched on
+    /// for every sign-in, in one transaction; the account's other
+    /// two-factor choices stay as they were.
+    pub fn replace_authenticator(
         state: &AppState,
         username: &str,
-        code: &str,
+        secret: &str,
         keys: &Unlocked,
-    ) -> Result<bool> {
-        if !Self::verify_totp_with(state, username, code, keys)? {
-            return Ok(false);
-        }
+    ) -> Result<()> {
         let conn = state.sqlite.conn()?;
-        let row = user::find_by_username(&conn, username)?
-            .ok_or_else(|| AppError::Internal("the account went away during its sign-in".into()))?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let row = user::find_by_username(&tx, username)?
+            .ok_or_else(|| AppError::Internal("the account went away during its setup".into()))?;
+        user::set_totp_secret(&tx, &keys.manager(), &row.username, secret)?;
         user::set_two_factor(
-            &conn,
+            &tx,
             row.id,
             user::TwoFactorFlags {
                 enabled: true,
@@ -382,24 +422,17 @@ impl AuthService {
                 mcp: row.totp_required_for_mcp,
             },
         )?;
+        tx.commit()?;
         tracing::info!("Two-factor sign-in set up");
-        Ok(true)
+        Ok(())
     }
 
-    /// The TOTP enrollment seed of a sign-in waiting to enroll one, read
-    /// with the keys its password opened (not installed yet).
-    pub fn enrollment_seed(
-        state: &AppState,
-        username: &str,
-        keys: &Unlocked,
-    ) -> Result<Option<(String, Secret)>> {
-        let row = {
-            let conn = state.sqlite.conn()?;
-            user::find_by_username(&conn, username)?
-        };
-        let Some(row) = row else { return Ok(None) };
-        let account = row.email.clone().unwrap_or_else(|| row.username.clone());
-        Ok(row.totp_secret(&keys.manager())?.map(|s| (account, s)))
+    /// The name an authenticator app shows for `username`'s account: its
+    /// email, else its name.
+    pub fn authenticator_label(state: &AppState, username: &str) -> Result<Option<String>> {
+        let conn = state.sqlite.conn()?;
+        Ok(user::find_by_username(&conn, username)?
+            .map(|row| row.email.clone().unwrap_or_else(|| row.username.clone())))
     }
 
     /// Whether the two-factor choices `f` may be saved: where two-factor
@@ -498,6 +531,27 @@ impl AuthService {
     /// `start_fresh` command, after a native confirmation); no HTTP route
     /// reaches it.
     pub fn start_fresh(state: &AppState, new: &str, confirm: &str) -> Result<()> {
+        Self::fresh(state, new, confirm, None)
+    }
+
+    /// The OpenAlgo server's reset (`openalgo-server reset`): as
+    /// [`Self::start_fresh`], with the new authenticator its owner already
+    /// proved on the server's terminal stored and two-factor sign-in on, in
+    /// the same transaction (W6).
+    pub fn start_fresh_with_authenticator(
+        state: &AppState,
+        new: &str,
+        totp_secret: &str,
+    ) -> Result<()> {
+        Self::fresh(state, new, new, Some(totp_secret))
+    }
+
+    fn fresh(
+        state: &AppState,
+        new: &str,
+        confirm: &str,
+        authenticator: Option<&str>,
+    ) -> Result<()> {
         Self::check_new_password(new, confirm)?;
         let row = {
             let conn = state.sqlite.conn()?;
@@ -508,7 +562,7 @@ impl AuthService {
                 "There is no account on this computer yet. Create one instead.".into(),
             )
         })?;
-        let secret = totp::generate_secret();
+        let secret = authenticator.map_or_else(totp::generate_secret, str::to_string);
         let key = api_keys::generate_api_key();
         // The devices the fresh start signs out (`drop_encrypted_values`
         // does, in its transaction), for the audit log.
@@ -522,6 +576,9 @@ impl AuthService {
                 rusqlite::params![hash, row.id],
             )?;
                 user::set_totp_secret(conn, with, &row.username, &secret)?;
+                if authenticator.is_some() {
+                    user::set_two_factor(conn, row.id, AUTHENTICATOR_ON)?;
+                }
                 api_keys::upsert_for_user(conn, with, &row.username, &key)?;
                 Ok(())
             })?;

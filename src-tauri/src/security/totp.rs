@@ -142,6 +142,21 @@ pub fn qr_png_base64(data: &str) -> Result<String> {
     Ok(base64::engine::general_purpose::STANDARD.encode(out))
 }
 
+/// QR code of `data` for a terminal (`openalgo-server setup`): two rows of
+/// modules per line in half blocks, with the quiet zone, drawn black on
+/// white with ANSI colours so a phone reads it on a dark or light terminal.
+pub fn qr_terminal(data: &str) -> Result<String> {
+    use qrcode::render::unicode::Dense1x2;
+    let code = qrcode::QrCode::new(data.as_bytes())
+        .map_err(|e| AppError::Internal(format!("qr: {}", e)))?;
+    let art = code.render::<Dense1x2>().quiet_zone(true).build();
+    Ok(art
+        .lines()
+        .map(|line| format!("\x1b[30;47m{}\x1b[0m", line))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -191,5 +206,13 @@ mod tests {
         );
         let png = qr_png_base64(&uri).unwrap();
         assert!(png.starts_with("iVBORw0KGgo"));
+        let text = qr_terminal(&uri).unwrap();
+        let lines: Vec<&str> = text.lines().collect();
+        // A version-3 code at least, plus the quiet zone, two rows a line.
+        assert!(lines.len() >= 18, "{}", lines.len());
+        assert!(lines
+            .iter()
+            .all(|l| l.starts_with("\x1b[30;47m") && l.ends_with("\x1b[0m")));
+        assert!(text.contains('\u{2588}') || text.contains('\u{2580}'));
     }
 }

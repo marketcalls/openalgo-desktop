@@ -362,7 +362,10 @@ fn setup_and_reset_refuse_without_a_terminal() {
 
 /// An account made in `data` as `openalgo-server setup` makes it: the
 /// app opened with the server's keystore (none), then closed.
-fn account_in(data: &Path) {
+/// The account `openalgo-server setup` makes, with the authenticator of
+/// `totp_secret` set up on the terminal (the command itself needs a real
+/// terminal, so its result is written through the same service).
+fn account_in(data: &Path, totp_secret: &str) {
     use openalgo_desktop_lib::brokers::BrokerRegistry;
     use openalgo_desktop_lib::services::auth_service::AuthService;
     use openalgo_desktop_lib::state::{AppState, OpenOptions};
@@ -378,7 +381,14 @@ fn account_in(data: &Path) {
             },
         )
         .unwrap();
-        AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+        AuthService::setup_with_authenticator(
+            &ctx,
+            "trader",
+            "trader@example.com",
+            "Secret@123",
+            totp_secret,
+        )
+        .unwrap();
         ctx.shutdown().await;
         let weak = Arc::downgrade(&ctx);
         drop(ctx);
@@ -394,14 +404,15 @@ fn account_in(data: &Path) {
 
 /// W6, the real server: no browser can create the account (the setup
 /// page is told it is made on the command line, and `POST /setup` names
-/// the command), and the first sign-in after setup enrolls an
-/// authenticator before any session: the keys stay locked until its first
-/// code, which completes the sign-in.
+/// the command), and a sign-in asks for the code of the authenticator set
+/// up with the account: the keys stay locked until the code, which
+/// completes the sign-in.
 #[test]
-fn the_server_takes_its_account_from_the_command_line_and_enrolls_two_factor() {
+fn the_server_takes_its_account_from_the_command_line_and_asks_for_the_code() {
     let root = tempfile::tempdir().unwrap();
     let data = data_folder(&root);
-    account_in(&data);
+    let secret = openalgo_desktop_lib::security::totp::generate_secret();
+    account_in(&data, &secret);
     let mut g = Guard::serve(&data);
     let http = g.listening(FIRST_START);
 
@@ -438,33 +449,24 @@ fn the_server_takes_its_account_from_the_command_line_and_enrolls_two_factor() {
     );
     assert_eq!(
         (status, v["status"].as_str()),
-        (200, Some("totp_setup_required")),
+        (200, Some("totp_required")),
         "{}",
         v
     );
     let cookie = cookie.unwrap();
     let (status, _) = post(http, "/api/v1/ping", r#"{"apikey":"not-a-real-key"}"#);
-    assert_eq!(status, 503, "the keys opened before enrollment");
+    assert_eq!(status, 503, "the keys opened before the code");
     let (_, _, v) = call(http, "GET", "/auth/csrf-token", Some((&cookie, "")), "");
     let csrf = v["csrf_token"].as_str().unwrap().to_string();
-    let (status, _, seed) = call(
-        http,
-        "GET",
-        "/auth/login/totp-setup",
-        Some((&cookie, &csrf)),
-        "",
-    );
-    assert_eq!(status, 200, "{}", seed);
-    let secret = seed["totp_secret"].as_str().unwrap();
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_secs();
-    let code = openalgo_desktop_lib::security::totp::generate(secret, now).unwrap();
+    let code = openalgo_desktop_lib::security::totp::generate(&secret, now).unwrap();
     let (status, _, v) = call(
         http,
         "POST",
-        "/auth/login/totp-setup",
+        "/auth/login/totp",
         Some((&cookie, &csrf)),
         &format!(r#"{{"totp_code":"{}"}}"#, code),
     );

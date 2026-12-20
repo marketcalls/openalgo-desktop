@@ -1,14 +1,13 @@
 //! docs/server-build.md W3 and W6 over HTTP: the app opened with the
 //! server's keystore (it holds nothing; the keys come from the vault with
 //! a sign-in) and the server's account rules: the account is never created
-//! from a browser, two-factor sign-in is required, and the first sign-in
-//! enrolls an authenticator before any session, page, key or broker opens.
+//! from a browser, two-factor sign-in is required, and the authenticator is
+//! set up on the server's terminal, never by a browser sign-in.
 
 use super::*;
-use crate::security::account_rules::SETUP_ON_COMMAND_LINE;
+use crate::security::account_rules::{AUTHENTICATOR_ON_COMMAND_LINE, SETUP_ON_COMMAND_LINE};
 use crate::security::keystore::NoKeyStore;
 use crate::security::totp;
-use crate::server::routes::two_factor_setup::ENROLL_FIRST;
 
 /// The app as `openalgo-server serve` opens it: no keychain, locked, the
 /// server's rules.
@@ -160,33 +159,72 @@ async fn a_fresh_server_cannot_be_claimed_from_a_browser() {
     close(ctx).await;
 }
 
-/// W6 (the checklist's TOTP line): after setup on the command line, the
-/// first sign-in enrolls an authenticator before anything opens. While it
-/// is pending there is no signed-in session, the keys stay locked (so
-/// `/api/v1` answers the locked envelope), the broker pages and the code
-/// step refuse; a wrong first code changes nothing; the right one switches
-/// two-factor sign-in on and signs in. Every later sign-in asks for the
-/// code, a sign-in without it gets no session, and the requirement cannot
-/// be switched off.
+/// W6, trust on first use: a right password to an account with no
+/// authenticator never enrolls one from a browser and never signs in. It
+/// is refused (403) with the command to run on the server; no session, no
+/// pending code step, the keys stay locked and `/api/v1` answers the locked
+/// envelope. No route enrolls an authenticator over HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
+async fn a_password_alone_never_enrolls_or_signs_in() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = server_app(dir.path());
-    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    // As a desktop data folder brought to the server would be.
     AuthService::setup(&ctx, USER, EMAIL, PASSWORD).unwrap();
 
     let (s, v, cookie) = sign_in(&ctx, PASSWORD).await;
-    assert_eq!(s, StatusCode::OK, "{}", v);
-    assert_eq!(v["status"], "totp_setup_required");
-    assert_eq!(v["message"], ENROLL_FIRST);
+    assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
+    assert_eq!(v["status"], "error");
+    assert_eq!(v["message"], AUTHENTICATOR_ON_COMMAND_LINE);
+    assert!(AUTHENTICATOR_ON_COMMAND_LINE.contains("openalgo-server setup"));
+    assert!(!ctx.security.is_unlocked(), "keys installed");
+    assert!(api_is_locked(&ctx).await);
+    if let Some(cookie) = cookie {
+        let (_, v) = get_with(&ctx, "/auth/session-status", &cookie).await;
+        assert_eq!(v["authenticated"], false, "{}", v);
+        let (s, _) = post_code(&ctx, "/auth/login/totp", &cookie, "123456").await;
+        assert_eq!(
+            s,
+            StatusCode::UNAUTHORIZED,
+            "a code step without a pending sign-in"
+        );
+    }
+    for r in routes::table() {
+        assert!(
+            !r.path.contains("totp-setup") && !r.path.contains("enroll"),
+            "{} {}",
+            r.method,
+            r.path
+        );
+    }
+    close(ctx).await;
+}
+
+/// W6 (the checklist's TOTP line): after setup on the command line, which
+/// enrolled the authenticator there, every sign-in asks for its code before
+/// anything opens: without the right one there is no session and the keys
+/// stay locked; with it the session starts. The requirement cannot be
+/// switched off.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn every_sign_in_asks_for_the_code_of_the_authenticator_set_up_on_the_server() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let secret = totp::generate_secret();
+    AuthService::setup_with_authenticator(&ctx, USER, EMAIL, PASSWORD, &secret).unwrap();
+
+    let (s, v, cookie) = sign_in(&ctx, PASSWORD).await;
+    assert_eq!(
+        (s, v["status"].as_str()),
+        (StatusCode::OK, Some("totp_required")),
+        "{}",
+        v
+    );
     let cookie = cookie.unwrap();
     assert!(
         !ctx.security.is_unlocked(),
-        "keys installed before enrollment"
+        "keys installed before the code"
     );
     assert!(api_is_locked(&ctx).await);
-    let (_, v) = get_with(&ctx, "/auth/session-status", &cookie).await;
-    assert_eq!(v["authenticated"], false, "{}", v);
     for path in [
         "/auth/profile-data",
         "/auth/2fa/status",
@@ -201,34 +239,9 @@ async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
             s
         );
     }
-    // The code step of an enrolled account is not a way round enrollment.
-    let (s, v) = post_code(&ctx, "/auth/login/totp", &cookie, "123456").await;
-    assert_eq!(
-        (s, v["message"].as_str()),
-        (StatusCode::BAD_REQUEST, Some(ENROLL_FIRST))
-    );
-
-    // The seed and its QR code, to the pending sign-in only, never cached.
-    let (s, h, v) = send_to(
-        &ctx,
-        with_session(get("/auth/login/totp-setup"), &cookie, None),
-    )
-    .await;
-    assert_eq!(s, StatusCode::OK, "{}", v);
-    let cache = h.get(header::CACHE_CONTROL).unwrap().to_str().unwrap();
-    assert!(cache.starts_with("no-store"), "{}", cache);
-    let secret = v["totp_secret"].as_str().unwrap().to_string();
-    assert!(v["qr_code"].as_str().is_some_and(|q| !q.is_empty()));
-    let (s, _) = send_to_status(&ctx, get("/auth/login/totp-setup")).await;
-    assert_eq!(
-        s,
-        StatusCode::UNAUTHORIZED,
-        "the seed without the pending sign-in"
-    );
-
     let (s, v) = post_code(
         &ctx,
-        "/auth/login/totp-setup",
+        "/auth/login/totp",
         &cookie,
         &wrong_code(&ctx, &secret),
     )
@@ -240,7 +253,7 @@ async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
         &ctx,
         with_session(
             post_json(
-                "/auth/login/totp-setup",
+                "/auth/login/totp",
                 json!({"totp_code": code_now(&ctx, &secret)}),
             ),
             &cookie,
@@ -249,9 +262,7 @@ async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
     )
     .await;
     assert_eq!(s, StatusCode::OK, "{}", v);
-    assert_eq!(v["redirect"], "/broker");
-    // The signed-in session has a new id, as every completed sign-in.
-    let cookie = cookie_from(&h).unwrap();
+    let cookie = cookie_from(&h).unwrap_or(cookie);
     assert!(ctx.security.is_unlocked());
     assert!(!api_is_locked(&ctx).await);
     let (_, v) = get_with(&ctx, "/auth/session-status", &cookie).await;
@@ -280,55 +291,39 @@ async fn the_first_sign_in_enrolls_two_factor_before_anything_opens() {
         ),
         (Some(true), Some(true))
     );
+    close(ctx).await;
+}
 
-    // A minute later (the sign-in request limit is 5 a minute), a later
-    // sign-in asks for the code; without the right one there is no
-    // session, and the enrollment page is closed to it.
-    let later_now = ctx.limiter.now() + std::time::Duration::from_secs(61);
-    ctx.limiter.freeze(Some(later_now));
-    let (s, v, later) = sign_in(&ctx, PASSWORD).await;
+/// W6: after `openalgo-server reset`, which set up a new authenticator on
+/// the terminal, the new password asks for the new authenticator's code;
+/// the old password is refused and the old authenticator's code is not
+/// taken.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_reset_asks_for_the_new_authenticator() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let old = totp::generate_secret();
+    AuthService::setup_with_authenticator(&ctx, USER, EMAIL, PASSWORD, &old).unwrap();
+    let (_, v, _) = sign_in(&ctx, PASSWORD).await;
+    assert_eq!(v["status"], "totp_required");
+    let new = totp::generate_secret();
+    AuthService::start_fresh_with_authenticator(&ctx, "Fresh@1234", &new).unwrap();
+    let (s, _, _) = sign_in(&ctx, PASSWORD).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED);
+    let (s, v, cookie) = sign_in(&ctx, "Fresh@1234").await;
     assert_eq!(
         (s, v["status"].as_str()),
         (StatusCode::OK, Some("totp_required"))
     );
-    let later = later.unwrap();
-    let (s, _) = get_with(&ctx, "/auth/login/totp-setup", &later).await;
-    assert_eq!(s, StatusCode::BAD_REQUEST);
-    let (s, _) = post_code(&ctx, "/auth/login/totp", &later, &wrong_code(&ctx, &secret)).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (_, v) = get_with(&ctx, "/auth/session-status", &later).await;
-    assert_eq!(v["authenticated"], false, "{}", v);
-    close(ctx).await;
-}
-
-/// W6: after a start fresh (`openalgo-server reset`), the new password
-/// signs in and enrolls an authenticator again; the old one is refused.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_start_fresh_enrolls_two_factor_again() {
-    let dir = tempfile::tempdir().unwrap();
-    let ctx = server_app(dir.path());
-    AuthService::setup(&ctx, USER, EMAIL, PASSWORD).unwrap();
-    let id = AuthService::user_id(&ctx, USER).unwrap().unwrap();
-    AuthService::set_two_factor(
-        &ctx,
-        id,
-        crate::db::sqlite::user::TwoFactorFlags {
-            enabled: true,
-            login: true,
-            ..Default::default()
-        },
-    )
-    .unwrap();
-    let (_, v, _) = sign_in(&ctx, PASSWORD).await;
-    assert_eq!(v["status"], "totp_required");
-    AuthService::start_fresh(&ctx, "Fresh@1234", "Fresh@1234").unwrap();
-    let (s, _, _) = sign_in(&ctx, PASSWORD).await;
-    assert_eq!(s, StatusCode::UNAUTHORIZED);
-    let (s, v, _) = sign_in(&ctx, "Fresh@1234").await;
-    assert_eq!(
-        (s, v["status"].as_str()),
-        (StatusCode::OK, Some("totp_setup_required"))
-    );
+    let cookie = cookie.unwrap();
+    let old_code = code_now(&ctx, &old);
+    if totp::verify(&new, &old_code, ctx.now().timestamp() as u64).is_none() {
+        let (s, _) = post_code(&ctx, "/auth/login/totp", &cookie, &old_code).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "the old authenticator");
+    }
+    let (s, v) = post_code(&ctx, "/auth/login/totp", &cookie, &code_now(&ctx, &new)).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
     close(ctx).await;
 }
 
@@ -355,9 +350,4 @@ async fn the_desktop_keeps_its_rules() {
         "{}",
         v
     );
-}
-
-async fn send_to_status(ctx: &Arc<AppState>, req: Request<Body>) -> (StatusCode, Value) {
-    let (s, _, v) = send_to(ctx, req).await;
-    (s, v)
 }
