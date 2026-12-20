@@ -33,6 +33,11 @@ RUN npm run build && test -s dist/runner-embedded.js
 FROM rust:1.99.1-trixie@sha256:8a4e90c7946b74626488b1446f712c0fe0ed1a596cbd3d871684bc9c5433ae07 AS backend
 ARG TARGETARCH
 WORKDIR /build
+# cargo auditable records the dependency tree in the binary, so Trivy and
+# cargo audit bin can check the Rust crates in the image. Before the
+# sources, so the layer stays cached.
+RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry,sharing=locked \
+    cargo install --locked cargo-auditable@0.7.8
 # Read at compile time besides src-tauri: the prompts and import format
 # (docs/prompt) and the two skills the Agent serves (.claude/skills).
 COPY docs/prompt ./docs/prompt
@@ -45,7 +50,7 @@ WORKDIR /build/src-tauri
 # the data folder's mount point, owned by the app's user.
 RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry,sharing=locked \
     --mount=type=cache,id=server-target-${TARGETARCH},target=/build/src-tauri/target,sharing=locked \
-    cargo build --release --locked --no-default-features --features server --bin openalgo-server \
+    cargo auditable build --release --locked --no-default-features --features server --bin openalgo-server \
     && install -D -m 0755 target/release/openalgo-server /out/openalgo-server \
     && install -d -m 0700 -o 1000 -g 1000 /out/data
 
@@ -68,4 +73,9 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --start-interval=5s --retries=3 \
     CMD ["openalgo-server", "status", "--health"]
 ENTRYPOINT ["openalgo-server"]
-CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]
+# docker-compose.yaml's command: beyond loopback the app trusts only the
+# proxy at the network's gateway, which proves itself with the secret
+# mounted at /run/secrets/proxy_secret; without that secret it refuses to
+# start (docs/server-build.md, W5).
+CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765", \
+     "--trusted-proxy", "172.30.0.1", "--proxy-secret-file", "/run/secrets/proxy_secret"]

@@ -99,7 +99,9 @@ Then it:
    system's packages.
 2. Downloads `openalgo-server_<version>_<amd64 or arm64>.deb` from the
    latest [release](https://github.com/marketcalls/openalgo-desktop/releases/latest),
-   checks it against the release's `SHA256SUMS.txt` and installs it. The
+   checks it against the release's `SHA256SUMS.txt`, then checks with a
+   pinned copy of `cosign` that OpenAlgo's own release workflow signed it
+   (it refuses the package otherwise), and installs it. The
    package adds the system user `openalgo`, the service `openalgo@.service`
    and the `openalgo-ctl` command.
 3. Creates the instance `main`: the app on ports 5000 and 8765 of
@@ -185,7 +187,8 @@ certificate and firewall in front. In place of the package it:
 1. Installs a pinned copy of `cosign`, checked by its SHA-256, at
    `/usr/local/lib/openalgo-server/cosign`, apart from any cosign the server
    already has.
-2. Installs Docker (from get.docker.com) if it is missing.
+2. Installs Docker from Docker's own apt repository if it is missing,
+   checking Docker's signing key against its published fingerprint.
 3. Pulls `ghcr.io/marketcalls/openalgo-server:<latest version>` and uses it
    only if cosign confirms that OpenAlgo's own release workflow signed it
    (see [Checking the image's signature](#checking-the-images-signature-with-cosign)).
@@ -197,8 +200,8 @@ certificate and firewall in front. In place of the package it:
    (5000 and 8765 for the first instance, published on `127.0.0.1` only) and
    its own Docker network (`172.30.0.0/24` for the first, `172.30.1.0/24` for
    the second, and so on).
-5. Asks for your login, with the container stopped
-   (`docker compose run`).
+5. Writes the instance's proxy secret (below) and asks for your login, with
+   the container stopped (`docker compose run`).
 6. Starts the container and waits until Docker reports it healthy.
 
 For a second trader on the same server, run `install-docker.sh` again with
@@ -211,7 +214,7 @@ for `install.sh`, and:
 | Option | What it does |
 | --- | --- |
 | `--image <ref>` | Use this image, already on the server, instead of pulling one. It must have been pulled from `ghcr.io/marketcalls/openalgo-server`, so its signature can be checked |
-| `--skip-verify` | Do not check the image's signature. Prints a warning and records it in the install log. Only for an image you built or checked yourself |
+| `--skip-verify` | Do not check the signatures of the image and of the package its nginx and compose files come from. Prints a warning and records it in the install log. Only for an image you built or checked yourself |
 
 **Your own changes** to an instance (more memory, for example) go in a file
 `docker-compose.override.yaml` beside its `docker-compose.yaml`, which Docker
@@ -229,10 +232,13 @@ Docker socket, or `seccomp` or `apparmor` set to `unconfined`.
 **Without the installer** (another distribution, or trying it on Docker
 Desktop), the [reference compose file](../docker-compose.yaml) runs as it is.
 The app reads no environment variable and no `.env` file; its settings are
-set with the container stopped:
+set with the container stopped. It needs the proxy's secret beside the
+compose file first (it refuses to start without it):
 
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/docker-compose.yaml
+openssl rand -hex 32 > proxy-secret
+sudo chown 1000:1000 proxy-secret && sudo chmod 0400 proxy-secret
 docker compose run --rm openalgo-server config --data /data set host_server https://algo.example.com
 docker compose run --rm openalgo-server config --data /data set websocket_url wss://algo.example.com/ws
 docker compose run --rm openalgo-server setup --data /data
@@ -251,8 +257,19 @@ OpenAlgo reads a visitor's address from one header, and only on a
 connection from the one address given as `--trusted-proxy` (the systemd
 unit passes `127.0.0.1`; the compose file passes the compose network's
 gateway, `172.30.0.1`, since Docker's published ports reach the container
-from there). From any other address the headers are ignored. So a proxy of
+from there) **that also carries the instance's proxy secret**. Any other
+request, from any address, is one anonymous remote caller: its headers are
+ignored, and it is never treated as the server's own trader. So a proxy of
 your own must:
+
+- **Send the secret.** `X-OpenAlgo-Proxy-Secret` with the value of the file
+  `--proxy-secret-file` names (natively
+  `/etc/openalgo/proxy/<instance>.secret`; in Docker the `proxy-secret` file
+  beside the compose file), set by the proxy on every request so a client's
+  own copy is replaced. The installers' site includes
+  `/etc/openalgo/proxy/<instance>.nginx`, which holds that line. Keep the
+  secret readable by root only (and, for Docker, by the container's user
+  1000); anyone who has it can name any visitor address.
 
 - **Overwrite the header, never append to it.** `--client-ip-header
   x-real-ip` (the default, as the installers' nginx site sends) reads
@@ -262,10 +279,9 @@ your own must:
   one your proxy appended. A proxy that passes a visitor's own header on
   lets anyone pick the address their limits and bans count against.
 - **Be the only way to the app.** Keep the app's ports on `127.0.0.1` (the
-  systemd unit and the compose file do) and closed in the firewall. In
-  Docker, every program on the server that connects to `127.0.0.1:5000`
-  reaches the container from the gateway, so it counts as the proxy; that
-  is safe only because the ports are published on `127.0.0.1` alone.
+  systemd unit and the compose file do) and closed in the firewall. A
+  program on the server that connects to the app's port directly (in
+  Docker, from the gateway) is not the proxy without the secret.
 - **Pass `Host` and `X-Forwarded-Proto: https`** as the installers' site
   does: OpenAlgo answers only its own domain, and marks the session cookie
   `Secure` and sends HSTS only on https.
@@ -344,15 +360,21 @@ sudo ./update.sh
 3. It refuses a version older than the installed one, before stopping
    anything: it only moves forward (see
    [Going back to an earlier version](#going-back-to-an-earlier-version)).
-4. It stops each instance and copies its data folder to
-   `/var/backups/openalgo/<instance>/<date>_<time>`.
-5. It installs the new package (checked against the release's checksums) or
-   pulls the new image by digest, which it uses only if cosign verifies its
-   signature.
+4. It gives every instance its proxy secret, the key nginx proves itself to
+   OpenAlgo with (an install from before 1.0.14 gets one), and stops each
+   instance and copies its data folder to
+   `/var/backups/openalgo/<instance>/<date>_<time>_update`.
+5. It installs the new package, which it uses only if cosign verifies the
+   OpenAlgo release workflow's signature, or pulls the new image by digest,
+   which it uses only if cosign verifies its signature and the image is the
+   version asked for.
 6. It starts each instance (the new version upgrades the data as it opens
-   it) and waits until it answers.
+   it) and waits until it answers, then deletes the copy: it holds your
+   keys as they were, so it is kept only while the update needs it.
 7. **What does not come up is rolled back**: the previous package or image
    and the backed-up data are put back and started again, and it says so.
+   The copy is deleted once the old version answers; only when neither
+   version comes up is it kept, and the message names it.
    Native instances share the package, so if one does not come up, all of
    them go back together. Each Docker instance moves on its own.
 
@@ -362,9 +384,9 @@ Then sign in again on each instance.
 | --- | --- |
 | `--version <x.y.z>` | A given release instead of the latest; not older than the installed one |
 | `--force` | Run outside the update window (00:30 to 08:00 IST) |
-| `--deb <file>` | Install this package file |
+| `--deb <file>` | Install this package file (its signature, `<file>.sigstore.json` from the same release, beside it) |
 | `--image <ref>` | Use this image, already on the server |
-| `--skip-verify` | Do not check the image's signature (warns, and the log records it) |
+| `--skip-verify` | Do not check the signatures of the package and the image (warns, and the log records it) |
 
 ## Going back to an earlier version
 
@@ -373,7 +395,8 @@ version refuses data a newer one has opened, because it could damage data in
 the newer format. So `update.sh` only moves forward: `update.sh --version
 <older>` (or `--deb` with an older package) says so and changes nothing.
 
-To go back, put back the backup `update.sh` made just before the update,
+To go back, put back a backup made with `openalgo-ctl backup` before the
+update (`update.sh` deletes its own copy once the update succeeds),
 together with the older version. Everything that happened since that backup
 (orders recorded, settings changed) is lost, so take a backup of the current
 state first.
@@ -383,7 +406,7 @@ state first.
 ```bash
 sudo openalgo-ctl backup main                  # the current state, just in case
 sudo systemctl stop openalgo@main
-ls /var/backups/openalgo/main/                 # pick the copy made just before the update
+ls /var/backups/openalgo/main/                 # pick the copy you made before the update
 sudo find /var/lib/openalgo/main -mindepth 1 -delete
 sudo cp -a /var/backups/openalgo/main/20261221_013512/. /var/lib/openalgo/main/
 ls /var/cache/openalgo-server/                 # the package files update.sh kept
@@ -440,7 +463,8 @@ Options: `--email`, `--yes`.
 `sudo openalgo-ctl backup [instance]` stops the instance, copies its whole
 data folder to `/var/backups/openalgo/<instance>/<date>_<time>` and starts it
 again (sign in afterwards). `update.sh` makes the same copy before every
-update.
+update and deletes it once the update has succeeded (or rolled back), so
+run `openalgo-ctl backup` first if you want one to keep.
 
 - The copy holds everything: your account, settings, strategies, order
   history, sandbox data, Historify data and the encrypted keys. Broker keys
@@ -455,9 +479,9 @@ update.
 
   then fetch `/root/openalgo-main-backup.tar.gz` with `scp` and delete it on
   the server.
-- The newest 5 backups of each instance are kept: each new one, from
-  `openalgo-ctl backup` or `update.sh`, removes the oldest beyond 5 and says
-  so. Copy off the server any you want to keep longer.
+- The newest 5 backups of each instance are kept: each new one from
+  `openalgo-ctl backup` removes the oldest beyond 5 and says so. Copy off
+  the server any you want to keep longer.
 - `sudo openalgo-ctl reset` removes every backup of the instance once the
   reset succeeds: they hold the keys and secrets the reset dropped, which
   the old password still opens. (Running `openalgo-server reset` yourself
@@ -517,9 +541,19 @@ newest build of the main branch, for testing only).
 built yourself (`docker build -t openalgo-server .` in this repository, then
 `install-docker.sh --image openalgo-server --skip-verify`).
 
-The `.deb` is checked against the release's `SHA256SUMS.txt` by the
-installers; by hand: `sha256sum -c --ignore-missing SHA256SUMS.txt` in the
-folder with both files.
+The `.deb` is signed the same way, by the release workflow, keyless; its
+signature is the release's `<file>.deb.sigstore.json`, and the installers
+refuse a package whose signature does not check (`--skip-verify` again is
+the only way past). By hand, in the folder with both files:
+
+```bash
+cosign verify-blob --bundle openalgo-server_1.0.14_amd64.deb.sigstore.json \
+  --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?|heads/master)$' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com openalgo-server_1.0.14_amd64.deb
+```
+
+An image is also refused when its version label is not the version its tag
+names, so a tag moved to another build is caught.
 
 ## The security defaults, and why
 
@@ -557,7 +591,8 @@ themselves with the `unattended-upgrades` package).
 | `/var/lib/openalgo/<instance>` | A native instance's data folder (owner `openalgo`, readable by that user only) |
 | `/etc/openalgo/<instance>.conf` | Its ports (`HTTP_PORT`, `WS_PORT`; no secrets) |
 | `/etc/openalgo/<instance>.domain` | Its domain |
-| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, and your `docker-compose.override.yaml` |
+| `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only) |
+| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), and your `docker-compose.override.yaml` |
 | Docker volume `openalgo-<instance>_openalgo_data` | A Docker instance's data folder |
 | `/var/backups/openalgo/<instance>/` | Backups (root only) |
 | `/var/cache/openalgo-server/` | Package files kept for rolling back |

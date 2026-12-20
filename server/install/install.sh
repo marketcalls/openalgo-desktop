@@ -8,7 +8,8 @@
 #
 # Asks for the domain, the email address for Let's Encrypt, whether to
 # switch the server to IST and whether to turn on fail2ban for SSH; then installs the openalgo-server package from
-# the GitHub release (checksum verified), sets up instance "main" behind
+# the GitHub release (refused unless the pinned cosign verifies the release
+# workflow's signature), sets up instance "main" behind
 # nginx with a Let's Encrypt certificate, closes every port but SSH, HTTP and
 # HTTPS, and asks for your OpenAlgo login. Running it again changes nothing
 # and says so.
@@ -20,7 +21,10 @@
 #   --version <x.y.z>  a release other than the latest
 #   --yes              take every default without asking
 #   --deb <file>       install this package file instead of downloading one
+#                      (its signature <file>.sigstore.json from the release beside it)
 #   --no-tls           a self-signed certificate instead of Let's Encrypt (tests)
+#   --skip-verify      do not check the package's signature (warns, and the
+#                      install log records it); needed for a package you built
 
 set -euo pipefail
 
@@ -32,9 +36,13 @@ common_sh() {
         /usr/local/share/openalgo-server/lib/common.sh; do
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
+        # An installed copy older than this script (without
+        # OPENALGO_COMMON_API=2) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=2' "$f" && { echo "$f"; return 0; }
     done
+    # Fetched from the same branch as this script, so the two match; the
+    # files it then needs come from the release's signed package.
     f=$(mktemp)
     curl -fsSL -m 60 --retry 3 -o "$f" \
         https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
@@ -53,6 +61,7 @@ while [ $# -gt 0 ]; do
         --deb) DEB="$(readlink -f "${2:?--deb needs a file}")"; shift 2 ;;
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
+        --skip-verify) SKIP_VERIFY=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
@@ -60,6 +69,7 @@ done
 
 require_root
 init_log install
+note_skip_verify
 detect_os native
 detect_arch
 INSTANCE=main

@@ -402,10 +402,14 @@ server.
   code (W2, W4), which turns on `rquickjs` (optional, so the desktop build
   does not compile QuickJS). `tauri-build` in `build.rs` runs only with
   `desktop`.
-- What the server build must not offer is left out, not only hidden:
-  the built-in ngrok tunnel (`services::tunnel`, `server::tunnel`) and the
-  LAN toggle's routes are compiled for `desktop` only, so no setting or
-  request can start them on a server (nginx is the way in).
+- What the server build must not offer is refused, not only hidden: the
+  ngrok crate and the OS keychain are not in the server build's dependency
+  tree (CI checks `cargo tree`), and the tunnel's and the LAN toggle's
+  routes are compiled into both builds but registered or answered only
+  when `edition::SERVER` is false (`server::routes::tunnel::table` is
+  empty on a server, `/api/tunnel` the JSON 404), so no setting or request
+  can start them on a server (nginx is the way in). (Corrected after the
+  2026-12-21 audit: an earlier text said the routes were compiled out.)
 - `lib.rs`: `run()`, `setup`, `open_main_window`, `enable_voice_webview`,
   `set_runner_host`, `on_run_event` behind `#[cfg(feature = "desktop")]`.
   `start_services` and `init_logging` move where both builds call them
@@ -431,7 +435,8 @@ code-health gate passes for both (`#[cfg]` adds no `#[allow]`).
 ["server"]`), grown from `examples/e2e_server.rs` with production options:
 
 ```
-openalgo-server serve  --data <dir> [--http 127.0.0.1:5000] [--ws 127.0.0.1:8765] [--trusted-proxy <addr>]
+openalgo-server serve  --data <dir> [--http 127.0.0.1:5000] [--ws 127.0.0.1:8765]
+                       [--trusted-proxy <addr> --proxy-secret-file <file>]
 openalgo-server setup  --data <dir>     # create the login account (W6)
 openalgo-server reset  --data <dir>     # start fresh after a forgotten password (W6)
 openalgo-server config --data <dir> set host_server https://algo.example.com
@@ -440,6 +445,15 @@ openalgo-server status --data <dir>     # version, ports, locked or unlocked, br
 openalgo-server status --health [--http 127.0.0.1:5000]   # the container healthcheck (W10)
 openalgo-server mcp    ...              # the existing stdio MCP server, unchanged
 ```
+
+- `serve` beyond loopback (`--http 0.0.0.0:5000`, Docker) refuses to start
+  without both `--trusted-proxy` and `--proxy-secret-file` (W5): a server
+  reachable without its proxy would name no visitor. The image's default
+  command and `docker-compose.yaml` pass both.
+- `mcp` (stdio) forwards to the running server's `POST /mcp` over
+  loopback. On a server, a loopback caller that is not the proxy is not
+  this computer (W5), so the bridge is refused unless the trader has
+  turned Remote MCP on (Admin), with its token, as any remote client.
 
 - `status --health` opens no data folder: it asks the running server's
   `/api/v1/ping` on loopback and exits 0 on a reply, the locked 503 envelope
@@ -666,13 +680,44 @@ The web solves the same problem with `TRUST_PROXY_HEADERS=TRUE`, which its
 installers always set.
 
 - A server-only flag, `--trusted-proxy <addr>`: when the socket peer is
-  exactly that address, take the client address from `X-Real-IP`, which
+  exactly that address **and the request carries the proxy's secret**
+  (below), take the client address from `X-Real-IP`, which
   the nginx site **sets** to `$remote_addr` (and nginx overwrites
   `X-Forwarded-For` with `$remote_addr` too, rather than appending to what
   the client sent), so there is one value and nothing the client wrote
   survives. Behind Cloudflare, nginx's `real_ip` module sets `$remote_addr`
   from `CF-Connecting-IP` for Cloudflare's published ranges only. Any other
   peer: headers ignored, as today. Never on in the desktop build.
+- **The proxy proves itself (2026-12-21 audit, M2).** The address alone
+  proves nothing on a server: any process on the host can connect from
+  `127.0.0.1` (or, for Docker, through the published port, from the
+  gateway) and write `X-Real-IP` and `X-Forwarded-Proto`. Each instance has
+  a secret, 64 random hex digits the installers write to
+  `/etc/openalgo/proxy/<instance>.secret` (root, 0600, in a 0700 folder).
+  nginx sends it in `X-OpenAlgo-Proxy-Secret` from a root-only include,
+  `/etc/openalgo/proxy/<instance>.nginx`, after the proxy snippet in every
+  location, with `proxy_set_header`, so any copy the client sent is
+  replaced. The app reads it from `--proxy-secret-file`: natively the
+  systemd credential (`LoadCredential=proxy-secret:...`, `%d/proxy-secret`,
+  never the environment or the command line), in Docker the compose
+  secret `proxy_secret` (`/opt/openalgo-server/<instance>/proxy-secret`,
+  owned 1000:1000, 0400). It keeps only the secret's SHA-256 and compares
+  in constant time (`server::source::ProxySecret`); the header must appear
+  exactly once. Only a request from the trusted address that carries the
+  secret is `Proxied`, and only such a request's `X-Forwarded-Proto` counts
+  (`proxied_https`); any other request from that address is `Tunnel`.
+- **Behind a proxy, loopback is not this computer (M1).** Once a trusted
+  proxy is configured (always, in `serve`), every loopback peer that is not
+  the proven proxy (`127.0.0.2`, `::1`, the proxy without its secret) is
+  `Source::Tunnel`, never `Local`: on a server, a local process is not the
+  trader. Only an in-process call (no peer) is `Local`. The desktop, which
+  never has a trusted proxy, keeps loopback as this computer.
+- **Instances do not see each other.** All native instances run as the
+  user `openalgo`; the unit hides the others: `TemporaryFileSystem=` over
+  `/var/lib/openalgo` with `BindPaths=` of the instance's own folder, and
+  systemd shows a namespaced unit only its own `/run/credentials`
+  directory. `server/ci/smoke-native.sh` checks both from inside the
+  unit's mount namespace.
 - Classify such a caller as a new `Source::Proxied(addr)`, **not**
   `Source::Lan(addr)`. `Lan` means a device on the trader's own network and
   carries what that grants (device sign-in, `reachable_from_network`, the
@@ -723,7 +768,9 @@ server build adds or changes:
 | Host allowlist | `host_allowed` (`server/middleware.rs`): the `host_server` host, loopback names on the app's port, and any IP literal when the bind is not loopback (the LAN case) | The `host_server` host and loopback only. Docker binds `0.0.0.0`, which today admits any IP literal as `Host`; the server build never does. nginx adds a `default_server` that closes connections for any other name (W9) |
 | Feed `Origin` | `origin_allowed` (`feed/server/mod.rs`) admits the public host's origin, loopback and no `Origin` (a program such as the SDK) | Unchanged; proven through nginx: a `wss://<domain>/ws` upgrade with a foreign `Origin` is refused |
 | Remote MCP | Off by default; order placement through it off until the trader turns it on (`mcp/store.rs`, migration 106, 1.0.13) | Unchanged, and on a server every MCP caller is remote (the `Source` rule above) |
-| Tunnel and LAN toggle | Desktop features | Not compiled into the server build (W1) |
+| Tunnel and LAN toggle | Desktop features | Compiled in, refused at runtime: no route, no setting (W1) |
+| Answers nginx makes itself (413, 429, 502, 504) | n/a | A closed `Content-Security-Policy` (`default-src 'none'`) and `Cross-Origin-Opener-Policy: same-origin`, sent only when the app's answer has none (`conf.d/openalgo.conf` maps), so an app answer still carries one copy |
+| Webhook credentials | n/a | The Chartink `webhook_id` and the strategy `webhook_token` answers (create, read, list, rotate) are `Cache-Control: no-store` |
 
 **Done when.** Through nginx, natively and in Docker, two browsers on
 different addresses have separate sign-in budgets and rate limits; a forged
@@ -861,19 +908,28 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   [Service]
   User=openalgo
   Group=openalgo
-  EnvironmentFile=/etc/openalgo/%i.conf     # ports and the trusted proxy only, no secrets
+  EnvironmentFile=/etc/openalgo/%i.conf     # ports only, no secrets
+  LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret
   ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i \
-            --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1
-  Restart=always
+            --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1 \
+            --proxy-secret-file %d/proxy-secret
+  Restart=on-failure
   RestartSec=5
-  TimeoutStopSec=60
+  TimeoutStopSec=50
   LimitNOFILE=65536
+  MemoryMax=3G                              # five OpenScript runs of 256 MiB and the app
+  StateDirectory=openalgo/%i
+  TemporaryFileSystem=/var/lib/openalgo:ro  # the other instances' folders hidden
+  BindPaths=/var/lib/openalgo/%i
   NoNewPrivileges=yes
   ProtectSystem=strict
   ProtectHome=yes
   PrivateTmp=yes
-  ReadWritePaths=/var/lib/openalgo/%i
+  SystemCallFilter=@system-service
+  SystemCallFilter=~@privileged @resources
   UMask=0077
+  # ... and the rest of server/systemd/openalgo@.service (no AF_NETLINK:
+  # the server build never reads its own interface list)
 
   [Install]
   WantedBy=multi-user.target
@@ -910,9 +966,14 @@ distribution or release stops with a sentence pointing to Docker).
    `vm.swappiness` twice (the web appends it on every run).
 3. Packages: nginx, certbot, `python3-certbot-nginx`, ufw, curl, jq. No full
    `apt upgrade` (the web runs one; it is the server owner's call).
-4. Downloads `openalgo-server_<version>_<arch>.deb` and `SHA256SUMS` from the
-   GitHub release (latest unless `--version`), verifies the checksum and
-   installs it. No git clone, no toolchain, no build on the server.
+4. Downloads `openalgo-server_<version>_<arch>.deb`, its
+   `.deb.sigstore.json` and `SHA256SUMS` from the GitHub release (latest
+   unless `--version`), verifies the checksum, then the keyless signature
+   of `release.yml` (on a version tag or master) with the pinned cosign,
+   and that the package is the version asked for, and installs it; an
+   unsigned or wrongly signed package is refused, and only `--skip-verify`
+   (warned and logged) bypasses the check, as for the image. No git clone,
+   no toolchain, no build on the server.
 5. Creates instance `main`: `/etc/openalgo/main.conf` with ports 5000 and
    8765, then `openalgo-server config set host_server https://<domain>` and
    `websocket_url wss://<domain>/ws`. An existing instance is never
@@ -951,12 +1012,15 @@ site and certificate; runs `setup` for each.
    session, which runs to 23:55; the web's `switch-worker.sh` refuses
    09:00 to 23:30), and refuses a version older than the installed one
    (forward only; going back is the manual restore in `server/README.md`).
-3. Copies each data folder's databases to
-   `/var/lib/openalgo/<instance>/backup_<timestamp>/` with the service
-   stopped (the web copies `db/` the same way).
-4. Installs the new `.deb` (checksum verified) or pulls the new image tag
-   and records its digest; with `cosign` installed it verifies the image's
-   signature first (W11).
+3. Gives every instance its proxy secret and a site that sends it (an
+   install from before the secret), then copies each data folder to
+   `/var/backups/openalgo/<instance>/<timestamp>_update/` with the service
+   stopped. The copy lives only for the update (REL-02): it is deleted once
+   the instance answers on the new version, or on the old one after a
+   rollback; it is kept only when neither comes up.
+4. Installs the new `.deb` (signature verified as in `install.sh`) or pulls
+   the new image by digest, refused unless the pinned cosign verifies its
+   signature and its version label is the version asked for (W11).
 5. Starts each instance (migrations run at open), waits for `/api/v1/ping`.
 6. **Rolls back** an instance that does not come up: reinstall the previous
    `.deb` or image tag, restore its backup, start it, and say so. The web's
@@ -1097,7 +1161,8 @@ interface). No `.env`: settings are in the database and set with
 `docker compose exec openalgo-server openalgo-server config ...`.
 
 **`install-docker.sh`**: the native `install.sh` flow with Docker in place of
-the `.deb`: installs Docker from `get.docker.com`, nginx, certbot and ufw on
+the `.deb`: installs Docker from Docker's apt repository (its signing key
+checked against Docker's published fingerprint), nginx, certbot and ufw on
 the host; writes `/opt/openalgo-server/<domain>/docker-compose.yaml` from the
 template with the next free port pair (`5000+n`, `8765+n`, kept across
 updates as the web's multi-instance installer does) and its own subnet;
@@ -1186,7 +1251,9 @@ Also:
   verifies, as it already does for the desktop bundles), adds them and their
   checksums to `SHA256SUMS`, and tags the image digests of W11 after the
   release gate passes. The release notes gain a "Server" section with the
-  image digests and the `cosign verify` command.
+  image digests and the `cosign verify` command. Each `.deb` is signed
+  keyless (`cosign sign-blob`, `<deb>.sigstore.json` beside it), and the
+  image is tagged only when its version label is the tag's version.
 - `install-smoke.yml`: the server rows join its matrix with the same
   evidence standard ("installs, starts, signs a trader in").
 - `security.yml`: `cargo-deny` and `cargo-audit` for the server feature set
@@ -1274,6 +1341,30 @@ of W5 and W6:
   (WebSockets are supported); then nginx takes the client address from
   `CF-Connecting-IP` only for Cloudflare's published ranges, and the app
   still trusts nginx alone.
+
+### The final Docker and web audit (2026-12-21)
+
+An independent audit of `lane114/integration` before 1.0.14 found no high,
+five medium and eleven low findings; `lane114/secfix` fixed them:
+
+| Finding | Fix |
+| --- | --- |
+| M1 any loopback peer but the proxy was this computer | Behind a trusted proxy every other loopback peer is `Tunnel` (W5) |
+| M2 the proxy was trusted by address alone; instances shared a user | The per-instance proxy secret, and each unit sees only its own data folder and credential (W5, W8) |
+| M3 `/auth/profile-data` showed the TOTP key and QR | `null` on a server, where the key is set from the command line only |
+| M4 `.deb` checked only against the release's own checksums | Keyless cosign signature from `release.yml`, verified fail-closed with the pinned cosign (W9, W12) |
+| M5 strangers filling the account's sign-in budget blocked the owner's password confirmations | A signed-in session counts as standing for change-password, `/auth/2fa/configure` and the device confirmation; the per-address limits stay |
+| L1 the image's default command listened beyond loopback without a proxy | `serve` refuses a non-loopback `--http` without `--trusted-proxy` and `--proxy-secret-file`; the image's command and the compose file pass both |
+| L2 helper files from master, Docker from `get.docker.com` | nginx files, the compose file and `openalgo-ctl` come from the release's signed package; Docker from its apt repository with a fingerprint-checked key. The entry scripts and the `lib/common.sh` they bootstrap still come from the branch the trader downloads them from (1.0.15: signed installer assets) |
+| L3 a moved version tag went unnoticed | The image's `org.opencontainers.image.version` label must equal the tag (installers and `release.yml`); a package's own Version must equal the version asked for |
+| L4 nginx's own error answers had no CSP or COOP | A closed CSP and COOP when the app sent none |
+| L5 the TOTP key could reach a log | Setup and reset require standard output to be a terminal as well as standard input; `openalgo-ctl` runs them with `--rm`, so Docker's log of that container goes with it |
+| L6 webhook credentials cacheable | `no-store` |
+| L7 five update backups kept | `update.sh` keeps only its in-flight copy (REL-02); `openalgo-ctl backup`, which the trader asks for, keeps five |
+| L8 Trivy could not see the Rust crates | `cargo auditable` builds the image's and the `.deb`'s binary |
+| L9 account rules default to the desktop's | 1.0.15: `serve` sets the server rules before any listener starts; changing the default would put every server-build test on the server rules |
+| L10 unbounded embedded runs | At most five live OpenScript runs per instance (a clear refusal), `MemoryMax=3G` in the unit |
+| L11 no dependency-tree check | Already in `ci.yml` (the server build's `cargo tree -e normal` refuses keyring, ngrok, tauri, wry, tao, gtk, webkit, dbus and more) |
 
 ### The checklist
 

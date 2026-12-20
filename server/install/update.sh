@@ -15,19 +15,25 @@
 #    restarts OpenAlgo, which then waits for you to sign in, and that window
 #    is after MCX's evening session (to 23:55) and before the morning's
 #    pre-open.
-# 3. Stops each instance and copies its data folder to
-#    /var/backups/openalgo/<instance>/<timestamp>.
-# 4. Installs the new package (checksum verified) or pulls the new image by
-#    digest, refused unless the pinned cosign verifies its signature.
-# 5. Starts each instance (the data is upgraded as it opens) and waits for
-#    it to answer.
-# 6. Rolls back what does not come up: the previous package or image, the
+# 3. Gives every instance its proxy secret and a site that sends it (an
+#    install from before the secret), before anything stops.
+# 4. Stops each instance and copies its data folder to
+#    /var/backups/openalgo/<instance>/<timestamp>_update.
+# 5. Installs the new package (refused unless the pinned cosign verifies
+#    the release workflow's signature) or pulls the new image by digest,
+#    refused unless the pinned cosign verifies its signature.
+# 6. Starts each instance (the data is upgraded as it opens) and waits for
+#    it to answer, then removes the copy: a backup lives only for the
+#    update that made it, as the app's own (REL-02).
+# 7. Rolls back what does not come up: the previous package or image, the
 #    backed-up data, started again, and says so.
 #
-# Options: --version <x.y.z>, --force; --deb <file> (a package file) and
+# Options: --version <x.y.z>, --force; --deb <file> (a package file, with
+# its signature <file>.sigstore.json from the release beside it) and
 # --image <ref> (an image already on this host); --skip-verify (do not
-# check the image's signature: warns, and the log records it). It asks no
-# questions, so it runs the same from a terminal or a scheduled job.
+# check the signatures of the package and the image: warns, and the log
+# records it). It asks no questions, so it runs the same from a terminal or
+# a scheduled job.
 
 set -euo pipefail
 
@@ -39,9 +45,13 @@ common_sh() {
         /usr/local/share/openalgo-server/lib/common.sh; do
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
+        # An installed copy older than this script (without
+        # OPENALGO_COMMON_API=2) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=2' "$f" && { echo "$f"; return 0; }
     done
+    # Fetched from the same branch as this script, so the two match; the
+    # files it then needs come from the release's signed package.
     f=$(mktemp)
     curl -fsSL -m 60 --retry 3 -o "$f" \
         https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
@@ -123,6 +133,7 @@ update_native() {
     [ -n "$old" ] || die "Native instances exist but the openalgo-server package is not installed."
     if [ -n "$DEB" ]; then
         new_deb="$DEB"
+        verify_deb "$new_deb"
     else
         new_deb=$(download_deb "${VERSION:-$(latest_version)}") || return 1
     fi
@@ -139,7 +150,7 @@ update_native() {
     for i in "${instances[@]}"; do
         STOPPED+=("$i")
         stop_instance "$i"
-        if ! backups[$i]=$(backup_instance "$i"); then
+        if ! backups[$i]=$(backup_instance "$i" in-flight); then
             log_message "The backup of ${i} failed, so nothing was updated." "$RED"
             local j
             for j in "${instances[@]}"; do start_instance "$j" || true; done
@@ -154,6 +165,7 @@ update_native() {
     done
     if [ ${#failed[@]} -eq 0 ]; then
         log_message "openalgo-server ${new}: every native instance is up." "$GREEN"
+        for i in "${instances[@]}"; do drop_backup "$i" "${backups[$i]}"; done
         return 0
     fi
     log_message "Not answering on ${new}: ${failed[*]}. Rolling back to ${old}..." "$RED"
@@ -162,8 +174,11 @@ update_native() {
     for i in "${instances[@]}"; do
         restore_instance "$i" "${backups[$i]}"
         start_instance "$i" || true
-        wait_for_app "$(instance_http_port "$i")" 300 \
-            || log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i})." "$RED"
+        if wait_for_app "$(instance_http_port "$i")" 300; then
+            drop_backup "$i" "${backups[$i]}"
+        else
+            log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i}). Its data before the update is kept in ${backups[$i]}." "$RED"
+        fi
     done
     log_message "Rolled back to openalgo-server ${old}, with the data as it was before the update." "$YELLOW"
     return 1
@@ -171,9 +186,12 @@ update_native() {
 
 # A Docker instance moves on its own: image, backup and rollback are its own.
 # Called as `update_docker ... || rc=1` (no set -e): an image that is not
-# pulled or not verified returns before the instance is touched.
+# pulled or not verified returns before the instance is touched. Its
+# compose file gets the proxy secret if it lacks it, and goes back as it
+# was with a rollback.
 update_docker() {
-    local i="$1" old new backup
+    local i="$1" old new backup file
+    file="${OPENALGO_DOCKER_ROOT}/${i}/docker-compose.yaml"
     old=$(docker_image_of "$i")
     if [ -n "$IMAGE" ]; then
         new=$(local_image "$IMAGE") || return 1
@@ -190,27 +208,55 @@ update_docker() {
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
     STOPPED+=("$i")
     stop_instance "$i"
-    if ! backup=$(backup_instance "$i"); then
+    if ! backup=$(backup_instance "$i" in-flight); then
         log_message "The backup of ${i} failed, so it was not updated." "$RED"
         start_instance "$i" || true
         return 1
     fi
     log_message "Backup of ${i}: ${backup}" "$GREEN"
+    cp -p "$file" "${file}.before-update"
+    if ! upgrade_compose "$i"; then
+        rm -f "${file}.before-update"
+        start_instance "$i" || true
+        drop_backup "$i" "$backup"
+        return 1
+    fi
     set_docker_image "$i" "$new"
     start_instance "$i" || true
     if wait_for_app "$(instance_http_port "$i")" 300; then
         log_message "${i}: up on ${new}." "$GREEN"
+        rm -f "${file}.before-update"
+        drop_backup "$i" "$backup"
         return 0
     fi
     log_message "${i} is not answering on ${new}. Rolling back to ${old}..." "$RED"
     stop_instance "$i" || true
-    set_docker_image "$i" "$old"
+    mv "${file}.before-update" "$file"
     restore_instance "$i" "$backup"
     start_instance "$i" || true
-    wait_for_app "$(instance_http_port "$i")" 300 \
-        || log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i})." "$RED"
+    if wait_for_app "$(instance_http_port "$i")" 300; then
+        drop_backup "$i" "$backup"
+    else
+        log_message "${i} does not answer on ${old} either (see: sudo openalgo-ctl logs ${i}). Its data before the update is kept in ${backup}." "$RED"
+    fi
     log_message "${i}: rolled back to ${old}, with the data as it was before the update." "$YELLOW"
     return 1
+}
+
+# Every instance's proxy secret and a site that sends it, for an install
+# made before the secret existed (docs/server-build.md, W5). Before
+# anything stops: the new version's unit and compose file need the secret,
+# and a site that already sends it is left alone. nginx is checked and
+# reloaded by each site's change (upgrade_site), else here.
+prepare_instances() {
+    local i
+    install_nginx_shared
+    for i in "$@"; do
+        ensure_proxy_secret "$i" "$(instance_kind "$i")"
+        upgrade_site "$i" || true
+    done
+    nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t), so nothing was updated. See ${LOG_FILE}."
+    systemctl reload nginx || check_status "nginx did not reload."
 }
 
 require_root
@@ -220,6 +266,7 @@ refuse_market_hours
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
 [ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."
+prepare_instances "${NATIVE[@]}" "${DOCKER[@]}"
 rc=0
 if [ ${#NATIVE[@]} -gt 0 ]; then
     update_native "${NATIVE[@]}" || rc=1

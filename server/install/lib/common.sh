@@ -6,8 +6,12 @@
 # Where things live on a server:
 #   /etc/openalgo/<instance>.conf       ports of a native instance (HTTP_PORT, WS_PORT; no secrets)
 #   /etc/openalgo/<instance>.domain     its domain
+#   /etc/openalgo/proxy/<instance>.secret  the secret nginx proves itself to the
+#                                       instance with (root, 0600; native and Docker)
+#   /etc/openalgo/proxy/<instance>.nginx   the nginx line that sends it (root, 0600)
 #   /var/lib/openalgo/<instance>        its data folder (owner openalgo, 0700)
-#   /opt/openalgo-server/<instance>     a Docker instance: docker-compose.yaml and domain
+#   /opt/openalgo-server/<instance>     a Docker instance: docker-compose.yaml, domain and
+#                                       proxy-secret (the secret's copy the container reads)
 #   /var/backups/openalgo/<instance>    backups (root, 0700), outside the data
 #                                       folder so a backup never copies the last one
 #   /var/log/openalgo-install           installer logs
@@ -17,12 +21,17 @@ set -euo pipefail
 
 OPENALGO_REPO="marketcalls/openalgo-desktop"
 OPENALGO_IMAGE="ghcr.io/marketcalls/openalgo-server"
-OPENALGO_RAW="https://raw.githubusercontent.com/${OPENALGO_REPO}/master"
 OPENALGO_CONF_DIR=/etc/openalgo
+OPENALGO_PROXY_DIR=/etc/openalgo/proxy
+# The header nginx sends the secret in (server::source::PROXY_SECRET_HEADER).
+OPENALGO_PROXY_HEADER=X-OpenAlgo-Proxy-Secret
+# The user and group the image runs as (Dockerfile, USER 1000:1000).
+OPENALGO_IMAGE_UID=1000
 OPENALGO_DATA_ROOT=/var/lib/openalgo
 OPENALGO_DOCKER_ROOT=/opt/openalgo-server
 OPENALGO_BACKUP_ROOT=/var/backups/openalgo
-# Backups kept per instance; each new one removes the oldest beyond this.
+# openalgo-ctl backup's copies kept per instance; each new one removes the
+# oldest beyond this. update.sh's own copy lives only for its update.
 OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
 OPENALGO_LOG_DIR=/var/log/openalgo-install
@@ -32,7 +41,15 @@ OPENALGO_FIRST_HTTP_PORT=5000
 OPENALGO_FIRST_WS_PORT=8765
 # The identity that signs the image (W11): server.yml on master, keyless.
 OPENALGO_COSIGN_IDENTITY='^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$'
+# The identity that signs the .debs: release.yml, run by a version tag's
+# push or by hand on master. The package's own Version binds it to the
+# version asked for (verify_deb).
+OPENALGO_DEB_IDENTITY='^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?|heads/master)$'
 OPENALGO_COSIGN_ISSUER='https://token.actions.githubusercontent.com'
+# The image label that carries the app's version (server.yml sets it from
+# src-tauri/Cargo.toml); a version tag that names an image of another
+# version is refused (check_image_version).
+OPENALGO_VERSION_LABEL=org.opencontainers.image.version
 # The cosign that checks it: a pinned release, its SHA-256 per architecture
 # from the release's cosign_checksums.txt, kept apart from any cosign the
 # server already has. Moving the pin is a reviewed change of these lines.
@@ -56,6 +73,11 @@ ASSUME_YES=0
 CHANGED=0
 # 1 only with --skip-verify: the image's signature is not checked.
 SKIP_VERIFY=0
+# Bumped when an entry script needs functions an older common.sh lacks: an
+# installed copy without this value is not used (each script's common_sh,
+# which greps for this exact line).
+# shellcheck disable=SC2034
+OPENALGO_COMMON_API=2
 
 # ---------------------------------------------------------------- messages
 
@@ -418,7 +440,9 @@ run_server_command() {
 # setup that fails is not fatal and says how to run it again.
 create_account() {
     local kind="$1" instance="$2"
-    if [ ! -t 0 ]; then
+    # The authenticator's key is shown on the terminal only, never into a
+    # pipe or a log, so setup needs a terminal on both ends.
+    if [ ! -t 0 ] || [ ! -t 1 ]; then
         log_message "Create your OpenAlgo account later with: sudo openalgo-ctl setup ${instance}" "$YELLOW"
         return 0
     fi
@@ -474,15 +498,16 @@ instance_data_path() {
     esac
 }
 
-# ------------------------------------------------- the image's signature
+# ------------------------------------------ the image's and package's signatures
 # Fail closed (W11): an image is used only once the pinned cosign has checked
-# that server.yml on master signed it. Only --skip-verify skips the check,
+# that server.yml on master signed it, and a package only once it has
+# checked that release.yml signed it. Only --skip-verify skips the check,
 # and says so on the screen and in the install log.
 
 # --skip-verify, after init_log so the log records it.
 note_skip_verify() {
     [ "$SKIP_VERIFY" -eq 1 ] || return 0
-    log_message "WARNING: --skip-verify: the image's signature will NOT be checked. Anyone who can change the image you pull, or the image on this server, can run their code with your broker session. Use it only for an image you built or checked yourself." "$RED"
+    log_message "WARNING: --skip-verify: the signatures of the image and the package will NOT be checked. Anyone who can change the image or package you download, or the one on this server, can run their code with your broker session. Use it only for an image or package you built or checked yourself." "$RED"
 }
 
 cosign_sum() {
@@ -501,16 +526,16 @@ install_cosign() {
     if [ -x "$OPENALGO_COSIGN" ] && [ "$(sha256sum "$OPENALGO_COSIGN" | cut -d' ' -f1)" = "$want" ]; then
         return 0
     fi
-    log_message "\nInstalling cosign ${OPENALGO_COSIGN_VERSION}, which checks the image's signature..." "$BLUE"
+    log_message "\nInstalling cosign ${OPENALGO_COSIGN_VERSION}, which checks the signatures of the image and the package..." "$BLUE"
     tmp=$(mktemp)
     if ! curl -fsSL -m 300 --retry 3 -o "$tmp" \
         "https://github.com/sigstore/cosign/releases/download/${OPENALGO_COSIGN_VERSION}/cosign-linux-${ARCH}"; then
         rm -f "$tmp"
-        die "Could not download cosign, which checks the image's signature, so no image was pulled. Check this server's internet access and run the installer again."
+        die "Could not download cosign, which checks the signatures of the image and the package, so nothing was installed. Check this server's internet access and run the installer again."
     fi
     if [ "$(sha256sum "$tmp" | cut -d' ' -f1)" != "$want" ]; then
         rm -f "$tmp"
-        die "The cosign download did not match its published checksum, so it was not used and no image was pulled."
+        die "The cosign download did not match its published checksum, so it was not used and nothing was installed."
     fi
     install -D -m 0755 -o root -g root "$tmp" "$OPENALGO_COSIGN"
     rm -f "$tmp"
@@ -534,6 +559,40 @@ verify_image() {
     log_message "Image signature verified: ${ref}" "$GREEN"
 }
 
+# Refuses (exits) unless the signed image <ref> carries version <version>
+# (OPENALGO_VERSION_LABEL): a version tag moved to another signed build of
+# master is caught here. The label is part of the image's signed config.
+check_image_version() {
+    local ref="$1" version="$2" label
+    [ "$SKIP_VERIFY" -eq 0 ] || return 0
+    label=$(docker image inspect -f "{{ index .Config.Labels \"${OPENALGO_VERSION_LABEL}\" }}" "$ref" 2>/dev/null || true)
+    [ "$label" = "$version" ] \
+        || die "${ref} was published as version ${version} but is version ${label:-unknown}, so it was not used. Nothing was changed."
+}
+
+# Refuses (exits) unless the package file <deb> carries release.yml's
+# keyless signature (<deb>.sigstore.json beside it) and, when <version> is
+# given, is that version. With --skip-verify, warns and goes on.
+verify_deb() {
+    local deb="$1" version="${2:-}" bundle="${1}.sigstore.json" name
+    name=$(basename "$deb")
+    if [ "$SKIP_VERIFY" -eq 1 ]; then
+        log_message "Signature of ${name} NOT checked (--skip-verify)." "$RED"
+        return 0
+    fi
+    install_cosign
+    [ -f "$bundle" ] \
+        || die "${name} has no signature beside it (${name}.sigstore.json, from the same release), so it was not installed. Nothing was changed. To install it anyway: --skip-verify."
+    if ! "$OPENALGO_COSIGN" verify-blob --bundle "$bundle" --certificate-identity-regexp "$OPENALGO_DEB_IDENTITY" \
+        --certificate-oidc-issuer "$OPENALGO_COSIGN_ISSUER" "$deb" >> "$LOG_FILE" 2>&1; then
+        die "${name} is not signed by the OpenAlgo release workflow, or its signature could not be checked, so it was not installed. Nothing was changed. Details: ${LOG_FILE}."
+    fi
+    if [ -n "$version" ] && [ "$(dpkg-deb -f "$deb" Version)" != "$version" ]; then
+        die "${name} is version $(dpkg-deb -f "$deb" Version), not ${version}, so it was not installed. Nothing was changed."
+    fi
+    log_message "Package signature verified: ${name}" "$GREEN"
+}
+
 # <ref> pinned to its registry digest, for an image already on this host.
 image_digest_ref() {
     local ref="$1" digest
@@ -549,6 +608,7 @@ pull_image() {
     docker pull -q "$ref" >/dev/null || check_status "Could not download ${ref}."
     pinned=$(image_digest_ref "$ref") || die "Could not read the digest of ${ref}."
     verify_image "$pinned"
+    check_image_version "$pinned" "$version"
     echo "${ref}@${pinned#*@}"
 }
 
@@ -556,7 +616,7 @@ pull_image() {
 # --skip-verify; otherwise it must be a pulled release image, and its
 # digest is checked like a pulled one.
 local_image() {
-    local ref="$1" pinned
+    local ref="$1" pinned tag
     docker image inspect "$ref" >/dev/null 2>&1 || die "There is no image ${ref} on this server."
     if [ "$SKIP_VERIFY" -eq 1 ]; then
         verify_image "$ref"
@@ -566,12 +626,44 @@ local_image() {
     pinned=$(image_digest_ref "$ref") \
         || die "${ref} was not pulled from ${OPENALGO_IMAGE}, so its signature cannot be checked. Nothing was changed. To use it anyway: --skip-verify."
     verify_image "$pinned"
+    tag="${ref%@*}"
+    tag="${tag##*:}"
+    if [[ "$tag" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+        check_image_version "$pinned" "$tag"
+    fi
     echo "$pinned"
 }
 
 # The image line of an instance's compose file.
 docker_image_of() {
     sed -n 's/^    image: //p' "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml"
+}
+
+# A Docker instance's compose file from before the proxy secret (an
+# earlier install): the secret's flag in the command, the secret given to
+# the service and the secret's file, the reference compose file's lines.
+# Returns 0 once the file has them, 1 (and says why) when it cannot.
+upgrade_compose() {
+    local instance="$1" file="${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml" new
+    local flag='"--proxy-secret-file", "/run/secrets/proxy_secret"]'
+    grep -qF -- "$flag" "$file" && return 0
+    if grep -q '^secrets:' "$file"; then
+        log_message "${file} has a secrets section of its own, so the proxy secret was not added. Add proxy_secret as in the reference docker-compose.yaml." "$RED"
+        return 1
+    fi
+    new="${file}.new"
+    sed -e 's|^\([[:space:]]*\)"--trusted-proxy", "\(172\.30\.[0-9]*\.1\)"\]$|\1"--trusted-proxy", "\2",\n\1"--proxy-secret-file", "/run/secrets/proxy_secret"]|' \
+        -e 's|^    networks: \[openalgo\]$|&\n    secrets: [proxy_secret]|' "$file" > "$new"
+    printf '\nsecrets:\n  proxy_secret:\n    file: ./proxy-secret\n' >> "$new"
+    if ! grep -qF -- "$flag" "$new" || ! grep -q '^    secrets: \[proxy_secret\]$' "$new"; then
+        rm -f "$new"
+        log_message "${file} is not laid out as the installer wrote it, so the proxy secret was not added. Add it as in the reference docker-compose.yaml." "$RED"
+        return 1
+    fi
+    chmod 0640 "$new"
+    mv "$new" "$file"
+    CHANGED=1
+    log_message "${instance}: its compose file now passes the proxy secret." "$GREEN"
 }
 
 set_docker_image() {
@@ -586,22 +678,45 @@ latest_version() {
         | jq -r '.tag_name' | sed 's/^v//'
 }
 
-# Downloads openalgo-server_<version>_<arch>.deb and checks it against the
-# release's SHA256SUMS.txt; prints the file's path.
+# Downloads openalgo-server_<version>_<arch>.deb and its signature, checks
+# it against the release's SHA256SUMS.txt and the release workflow's
+# signature (verify_deb, fail closed); prints the file's path.
 download_deb() {
     local version="$1" name dir base
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || die "\"${version}\" is not a release version."
     name="openalgo-server_${version}_${ARCH}.deb"
     dir="${OPENALGO_PACKAGE_CACHE}"
     base="https://github.com/${OPENALGO_REPO}/releases/download/v${version}"
     install -d -m 0755 "$dir"
     curl -fsSL -m 600 --retry 3 -o "${dir}/${name}.part" "${base}/${name}" \
         || check_status "Could not download ${name}."
+    curl -fsSL -m 60 --retry 3 -o "${dir}/${name}.sigstore.json" "${base}/${name}.sigstore.json" \
+        || [ "$SKIP_VERIFY" -eq 1 ] || check_status "Could not download the signature of ${name}."
     curl -fsSL -m 60 --retry 3 -o "${dir}/SHA256SUMS.txt" "${base}/SHA256SUMS.txt" \
         || check_status "Could not download the release's checksums."
     mv "${dir}/${name}.part" "${dir}/${name}"
     (cd "$dir" && grep -E "^[0-9a-f]{64}  ${name}\$" SHA256SUMS.txt | sha256sum -c --quiet -) \
         || check_status "${name} does not match the release's checksum. Nothing was installed."
+    verify_deb "${dir}/${name}" "$version"
     echo "${dir}/${name}"
+}
+
+# The folder of a release's shared files (nginx, the compose file,
+# openalgo-ctl and lib/common.sh), taken from its signed package
+# (download_deb), for a host without the package (Docker). Extracted once
+# per version into the package cache; prints the folder.
+release_files() {
+    local version="${VERSION:-}" deb dir
+    [ -n "$version" ] || version=$(latest_version)
+    dir="${OPENALGO_PACKAGE_CACHE}/files-${version}"
+    if [ ! -f "${dir}/.complete" ]; then
+        deb=$(download_deb "$version") || exit 1
+        rm -rf "$dir"
+        install -d -m 0755 "$dir"
+        dpkg-deb -x "$deb" "$dir" || check_status "Could not unpack ${deb}."
+        touch "${dir}/.complete"
+    fi
+    echo "$dir"
 }
 
 installed_version() {
@@ -621,24 +736,36 @@ install_deb() {
 
 # ---------------------------------------------------------------- files shipped beside the scripts
 
-# The path of one of the server's shared files (nginx/..., or
-# docker-compose.yaml): beside this script in a checkout, installed by the
-# package or by install-docker.sh, or downloaded from the repository.
+# Where a shared file is in the package: install/lib/common.sh and
+# install/openalgo-ctl have their own places, the rest is under
+# usr/share/openalgo-server.
+package_path() {
+    case "$1" in
+        install/lib/common.sh) echo usr/share/openalgo-server/lib/common.sh ;;
+        install/openalgo-ctl) echo usr/bin/openalgo-ctl ;;
+        *) echo "usr/share/openalgo-server/$1" ;;
+    esac
+}
+
+# The path of one of the server's shared files (nginx/...,
+# docker-compose.yaml, install/...): beside this script in a checkout,
+# installed by the package or by install-docker.sh, or taken from the
+# release's signed package (release_files), never from the repository's
+# moving branch.
 shared_file() {
-    local rel="$1" here candidate tmp
+    local rel="$1" here candidate packaged
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+    packaged=$(package_path "$rel")
     for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" \
-        "/usr/share/openalgo-server/${rel}" "/usr/local/share/openalgo-server/${rel}"; do
+        "/${packaged}" "/usr/local/share/openalgo-server/${rel#install/}"; do
         if [ -f "$candidate" ]; then
             echo "$candidate"
             return 0
         fi
     done
-    tmp=$(mktemp -d)
-    curl -fsSL -m 60 --retry 3 -o "${tmp}/$(basename "$rel")" "${OPENALGO_RAW}/server/${rel}" \
-        || curl -fsSL -m 60 --retry 3 -o "${tmp}/$(basename "$rel")" "${OPENALGO_RAW}/${rel}" \
-        || check_status "Could not download ${rel}."
-    echo "${tmp}/$(basename "$rel")"
+    candidate="$(release_files)/${packaged}" || exit 1
+    [ -f "$candidate" ] || die "The release's package has no ${rel}."
+    echo "$candidate"
 }
 
 # ---------------------------------------------------------------- nginx and TLS
@@ -688,6 +815,78 @@ check_web_ports() {
     done
 }
 
+# The files every OpenAlgo site shares: the request limits, the log format
+# and the error answers' headers (conf.d), and the proxy snippet. Rewritten
+# from this version's copies, so a site written from this version's
+# template finds what it uses.
+install_nginx_shared() {
+    install -d -m 0755 /etc/nginx/snippets /etc/nginx/conf.d
+    install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
+    install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
+}
+
+# The secret nginx proves itself to <instance> with (docs/server-build.md,
+# W5): 64 random hex digits in /etc/openalgo/proxy/<instance>.secret, and
+# the nginx line that sends it, both readable by root only. A native
+# instance gets the secret as a systemd credential; a Docker instance
+# (<kind> docker) reads a copy in its folder, owned by the image's user.
+# An existing secret is kept. The secret is never printed or logged.
+ensure_proxy_secret() {
+    local instance="$1" kind="$2" dir="$OPENALGO_PROXY_DIR" secret tmp copy
+    install -d -m 0700 -o root -g root "$dir"
+    if [ ! -s "${dir}/${instance}.secret" ]; then
+        tmp=$(mktemp "${dir}/.${instance}.XXXXXX")
+        od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$tmp"
+        printf '\n' >> "$tmp"
+        chmod 0600 "$tmp"
+        mv "$tmp" "${dir}/${instance}.secret"
+        CHANGED=1
+    fi
+    chmod 0600 "${dir}/${instance}.secret"
+    secret=$(tr -d '[:space:]' < "${dir}/${instance}.secret")
+    [[ "$secret" =~ ^[0-9a-f]{64}$ ]] \
+        || die "${dir}/${instance}.secret is not a secret OpenAlgo wrote (64 hex digits). Delete it and run this again to make a new one."
+    tmp=$(mktemp "${dir}/.${instance}.XXXXXX")
+    printf '# Written by the OpenAlgo installers: proves this nginx to instance %s.\nproxy_set_header %s "%s";\n' \
+        "$instance" "$OPENALGO_PROXY_HEADER" "$secret" > "$tmp"
+    chmod 0600 "$tmp"
+    if cmp -s "$tmp" "${dir}/${instance}.nginx"; then
+        rm -f "$tmp"
+    else
+        mv "$tmp" "${dir}/${instance}.nginx"
+        CHANGED=1
+    fi
+    if [ "$kind" = docker ]; then
+        copy="${OPENALGO_DOCKER_ROOT}/${instance}/proxy-secret"
+        if ! cmp -s "${dir}/${instance}.secret" "$copy" 2>/dev/null \
+            || [ "$(stat -c '%a %u' "$copy")" != "400 ${OPENALGO_IMAGE_UID}" ]; then
+            install -m 0400 -o "$OPENALGO_IMAGE_UID" -g "$OPENALGO_IMAGE_UID" "${dir}/${instance}.secret" "$copy"
+            CHANGED=1
+        fi
+    fi
+}
+
+# A site written before the proxy secret: the line that sends it after each
+# include of the proxy snippet, and the error answers' own CSP and COOP
+# (nginx's 413, 429, 502 and 504) after its Permissions-Policy. Returns 1
+# when the site already has both (or there is no site).
+upgrade_site() {
+    local instance="$1" site="${NGINX_AVAILABLE}/openalgo-${1}" out rc=0
+    [ -f "$site" ] || return 1
+    out=$(mktemp)
+    cp "$site" "$out"
+    if ! grep -qF "include ${OPENALGO_PROXY_DIR}/${instance}.nginx;" "$out"; then
+        sed -i "s|^\([[:space:]]*\)include snippets/openalgo-proxy.conf;\$|&\n\1include ${OPENALGO_PROXY_DIR}/${instance}.nginx;|" "$out"
+    fi
+    if ! grep -qF 'openalgo_csp_fallback' "$out"; then
+        # shellcheck disable=SC2016 # nginx's variables, not the shell's
+        sed -i 's|^\([[:space:]]*\)add_header Permissions-Policy .*always;$|&\n\1add_header Content-Security-Policy $openalgo_csp_fallback always;\n\1add_header Cross-Origin-Opener-Policy $openalgo_coop_fallback always;|' "$out"
+    fi
+    install_nginx_file "$out" "$site" || rc=$?
+    rm -f "$out"
+    return "$rc"
+}
+
 # Once per host: request limits, the proxy snippet, and the site that closes
 # connections for every other name.
 setup_nginx_common() {
@@ -701,8 +900,7 @@ setup_nginx_common() {
         chmod 0600 "${OPENALGO_CONF_DIR}/tls/default.key"
     fi
     rm -f "${NGINX_ENABLED}/default"
-    install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
-    install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
+    install_nginx_shared
     tmp=$(shared_file nginx/openalgo-default.conf)
     install_nginx_file "$tmp" "${NGINX_AVAILABLE}/openalgo-default" "${NGINX_ENABLED}/openalgo-default" || true
     systemctl enable --now nginx >> "$LOG_FILE" 2>&1 || check_status "nginx did not start."
@@ -799,16 +997,34 @@ setup_fail2ban() {
 
 # Copies an instance's data folder, which must be stopped, to
 # /var/backups/openalgo/<instance>/<timestamp>; prints the copy's path.
-# Only the newest OPENALGO_BACKUPS_KEPT are kept (prune_backups).
+# With "kept" (openalgo-ctl backup) only the newest OPENALGO_BACKUPS_KEPT
+# are kept (prune_backups); with "in-flight" (update.sh) nothing else is
+# touched and the caller removes the copy once it is no longer needed
+# (drop_backup), as the app's own upgrade backups live only for the start
+# that made them (REL-02).
 backup_instance() {
-    local instance="$1" src dest
+    local instance="$1" kind="${2:-kept}" src dest
     src=$(instance_data_path "$instance")
     [ -d "$src" ] || die "The data folder of ${instance} (${src}) is missing."
     dest="${OPENALGO_BACKUP_ROOT}/${instance}/$(date +%Y%m%d_%H%M%S)"
+    [ "$kind" = kept ] || dest="${dest}_update"
     install -d -m 0700 "${OPENALGO_BACKUP_ROOT}" "${OPENALGO_BACKUP_ROOT}/${instance}"
     cp -a "$src" "$dest" || check_status "Could not back up ${instance}."
-    prune_backups "$instance" "$OPENALGO_BACKUPS_KEPT"
+    [ "$kind" != kept ] || prune_backups "$instance" "$OPENALGO_BACKUPS_KEPT"
     echo "$dest"
+}
+
+# Removes update.sh's in-flight copy <path> of <instance> once the instance
+# runs on the data it holds (the new version, or the old one put back).
+drop_backup() {
+    local instance="$1" path="$2"
+    case "$path" in
+        "${OPENALGO_BACKUP_ROOT}/${instance}/"*_update) ;;
+        *) return 0 ;;
+    esac
+    [ -d "$path" ] || return 0
+    rm -rf -- "$path"
+    log_message "Removed the update's copy of ${instance} (${path}): it is running on that data now." "$NC"
 }
 
 # Removes an instance's backups but the newest <keep> (0: all of them).
@@ -855,6 +1071,7 @@ ensure_package() {
             return 0
         fi
         [ -z "$have" ] || die "openalgo-server ${have} is installed. Move to ${want} with update.sh, which backs up and can roll back."
+        verify_deb "$deb"
         install_deb "$deb"
         CHANGED=1
         return 0
@@ -869,7 +1086,8 @@ ensure_package() {
     version="${version:-$(latest_version)}"
     [ -n "$version" ] && [ "$version" != null ] || die "Could not find the latest OpenAlgo release."
     log_message "\nInstalling openalgo-server ${version}..." "$BLUE"
-    install_deb "$(download_deb "$version")"
+    deb=$(download_deb "$version") || exit 1
+    install_deb "$deb"
     CHANGED=1
 }
 
@@ -892,12 +1110,14 @@ create_native_instance() {
     if [ -f "${OPENALGO_CONF_DIR}/${instance}.conf" ]; then
         [ "$(instance_domain "$instance")" = "$domain" ] \
             || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
+        ensure_proxy_secret "$instance" native
         log_message "Instance ${instance} for ${domain}: already set up." "$GREEN"
         return 0
     fi
     check_domain_free "$domain" "$instance"
     offset=$(next_free_offset)
     install -d -m 0755 "$OPENALGO_CONF_DIR"
+    ensure_proxy_secret "$instance" native
     printf '# OpenAlgo server instance %s: its ports. No secrets belong here.\nHTTP_PORT=%s\nWS_PORT=%s\n' \
         "$instance" $((OPENALGO_FIRST_HTTP_PORT + offset)) $((OPENALGO_FIRST_WS_PORT + offset)) \
         > "${OPENALGO_CONF_DIR}/${instance}.conf"
@@ -909,9 +1129,11 @@ create_native_instance() {
     log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
 }
 
-# The instance's nginx site with its certificate (DOMAIN and INSTANCE set).
+# The instance's nginx site with its certificate (DOMAIN and INSTANCE set),
+# sending the instance's proxy secret.
 setup_site() {
     local email="$1" no_tls="$2"
+    ensure_proxy_secret "$INSTANCE" "$(instance_kind "$INSTANCE")"
     HTTP_PORT=$(instance_http_port "$INSTANCE")
     WS_PORT=$(instance_ws_port "$INSTANCE")
     obtain_certificate "$email" "$no_tls"

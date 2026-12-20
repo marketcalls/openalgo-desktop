@@ -556,6 +556,9 @@ jobs:
       contents: write
       actions: read
       packages: write
+      # Keyless signing of the .debs (cosign sign-blob): the installers
+      # refuse a package without this workflow's signature.
+      id-token: write
     env:
       TAG: ${{ needs.verify.outputs.tag }}
       SHA: ${{ needs.verify.outputs.sha }}
@@ -598,7 +601,21 @@ jobs:
             echo "::error title=Release::Release ${RELEASE_ID} is no longer a draft, and this workflow changes only a draft. Release a new version instead."
             exit 1
           fi
-      - name: Attach the .debs to the draft release
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Sign the .debs (keyless, this workflow's identity)
+        # Each package gets <deb>.sigstore.json; download_deb in
+        # server/install/lib/common.sh checks it with a pinned cosign against
+        # release.yml on a version tag or on master, and refuses the package
+        # without it. Checked here the same way before anything is attached.
+        run: |
+          set -euo pipefail
+          for deb in "${RUNNER_TEMP}"/server/*.deb; do
+            cosign sign-blob --yes --bundle "${deb}.sigstore.json" "$deb" > /dev/null
+            cosign verify-blob --bundle "${deb}.sigstore.json" \
+              --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?|heads/master)$' \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com "$deb"
+          done
+      - name: Attach the .debs and their signatures to the draft release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_ID: ${{ needs.create-release.outputs.release_id }}
@@ -607,7 +624,7 @@ jobs:
           assets="repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}/assets"
           upload_url=$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .upload_url)
           upload_url="${upload_url%%\{*}"
-          for file in "${RUNNER_TEMP}"/server/*.deb; do
+          for file in "${RUNNER_TEMP}"/server/*.deb "${RUNNER_TEMP}"/server/*.deb.sigstore.json; do
             name=$(basename "$file")
             for id in $(gh api --paginate "$assets" --jq ".[] | select(.name == \"${name}\") | .id"); do
               gh api -X DELETE "repos/${GITHUB_REPOSITORY}/releases/assets/${id}"
@@ -621,7 +638,6 @@ jobs:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
-      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
       - name: Tag the image CI built and signed for this commit
         # The digest server.yml pushed for the tagged commit (sha-<commit>),
         # verified against the workflow's keyless signature before it gets
@@ -636,6 +652,24 @@ jobs:
             --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
           version="${TAG#v}"
+          # The installers refuse an image whose version label is not the
+          # tag's (check_image_version); refused here first.
+          # The image configs per platform ({"linux/amd64": {"config": ...}}).
+          docker buildx imagetools inspect "${IMAGE}@${index}" --format '{{json .Image}}' \
+            | VERSION="$version" python3 -c '
+          import json, os, sys
+          images = json.load(sys.stdin)
+          want = os.environ["VERSION"]
+          bad = 0
+          for arch in ("amd64", "arm64"):
+              labels = ((images.get("linux/" + arch) or {}).get("config") or {}).get("Labels") or {}
+              got = labels.get("org.opencontainers.image.version", "")
+              print(arch, "version label", got or "(none)")
+              if got != want:
+                  print("::error::The %s image is labelled version %s, not %s." % (arch, got or "none", want))
+                  bad = 1
+          sys.exit(bad)
+          '
           tags=(-t "${IMAGE}:${version}")
           case "$version" in *-*) ;; *) tags+=(-t "${IMAGE}:${version%.*}") ;; esac
           docker buildx imagetools create "${tags[@]}" "${IMAGE}@${index}"
@@ -661,7 +695,7 @@ jobs:
             echo "<!-- server:start -->"
             echo "## Server"
             echo
-            echo "OpenAlgo on your own Linux server: openalgo-server_${version}_amd64.deb and _arm64.deb for Ubuntu 22.04 and 24.04 and Debian 12 and 13 (SHA256SUMS.txt has their checksums), installed by server/install/install.sh; or the image ${IMAGE}:${version}, installed by server/install/install-docker.sh."
+            echo "OpenAlgo on your own Linux server: openalgo-server_${version}_amd64.deb and _arm64.deb for Ubuntu 22.04 and 24.04 and Debian 12 and 13 (SHA256SUMS.txt has their checksums, and each .deb.sigstore.json its keyless signature), installed by server/install/install.sh; or the image ${IMAGE}:${version}, installed by server/install/install-docker.sh."
             echo
             echo "Image digests:"
             while read -r what digest; do echo "- ${what}: \`${IMAGE}@${digest}\`"; done < "${RUNNER_TEMP}/digests.txt"
@@ -672,6 +706,14 @@ jobs:
             echo "cosign verify ${IMAGE}:${version} \\"
             echo "  --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \\"
             echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com"
+            echo '```'
+            echo
+            echo "Verify a package's signature:"
+            echo
+            echo '```'
+            echo "cosign verify-blob --bundle openalgo-server_${version}_amd64.deb.sigstore.json \\"
+            echo "  --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/release\.yml@refs/(tags/v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?|heads/master)$' \\"
+            echo "  --certificate-oidc-issuer https://token.actions.githubusercontent.com openalgo-server_${version}_amd64.deb"
             echo '```'
             echo "<!-- server:end -->"
           )
