@@ -631,7 +631,8 @@ impl RateLimiter {
         self.frozen.lock().unwrap_or_else(Instant::now)
     }
 
-    /// Pin the limiter's clock (tests only); `None` releases it.
+    /// Pin the limiter's clock (tests only, the integration tests
+    /// included); `None` releases it.
     #[cfg(any(test, feature = "test-support"))]
     pub fn freeze(&self, at: Option<Instant>) {
         *self.frozen.lock() = at;
