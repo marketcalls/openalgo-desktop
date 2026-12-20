@@ -17,7 +17,7 @@ See [CHANGELOG.md](../CHANGELOG.md) and [web-sync/sync-2026-12-08.md](web-sync/s
 
 ## 1.0.13: every web change since 1.0.12 except the AI Agent
 
-**Built, not released** (2026-12-16). Every lane below is built, reviewed and merged for integration; the full test run, the version and the release are still to come. The release notes are the 1.0.13 section of [CHANGELOG.md](../CHANGELOG.md), and [web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md) records every web commit up to `93dd8287f`.
+**Released** on 2026-12-18. The release notes are the 1.0.13 section of [CHANGELOG.md](../CHANGELOG.md), and [web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md) records every web commit up to `93dd8287f`.
 
 1.0.13 carries the web's changes since `847a0f9cb` that are not AI Agent work, together with the work left over from 1.0.12.
 
@@ -111,6 +111,8 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
 ## 1.0.14: OpenAlgo Desktop on your own server
+
+**Built, not released** (2026-12-20). Every phase below is built, reviewed (a security review of the whole change and an independent correctness review, findings fixed or listed under 1.0.15) and merged for integration, with the version set to 1.0.14; the release is still to come. The release notes are the 1.0.14 section of [CHANGELOG.md](../CHANGELOG.md); the web commits up to `123499819` are recorded in [web-sync/sync-2026-12-20.md](web-sync/sync-2026-12-20.md), with the web's v3 look left for 1.0.15.
 
 Decided by the maintainer on 2026-12-17: 1.0.14 is the server build, and the Agent work planned for 1.0.14 moves to 1.0.15. Decided on 2026-12-18: Linux and Docker, like OpenAlgo web's server install; OpenScript live runs on an embedded JavaScript engine instead of headless Chromium; locked after restart stays; `openalgo-server` on GHCR; product identity `server`; Docker and web security requirements binding on the plan. The plan is [server-build.md](server-build.md).
 
@@ -232,4 +234,13 @@ The engine work needs a design note the maintainer approves before it is built.
   - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
   - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
+- Left from 1.0.14 (the server build's reviews, 2026-12-20):
+  - The web's v3 look (OpenAlgo web 701f3032f and its follow-ups aa42fcee4, eeb62c7a5, 93e2b1fb2): about 600 files of pages and docs, carried with the Agent's pages.
+  - Signed `.deb` checksums (cosign over `SHA256SUMS` in the release), the installers' helper downloads pinned to the release tag, and `get-docker.sh` verified before it runs.
+  - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
+  - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
+  - A process on the server itself can choose its `X-Real-IP` when it calls the app's loopback port directly; a unix socket or a secret header between nginx and the app would close that.
+  - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
+  - CoinDCX: snapshots asked for while more than 32 are in flight are dropped instead of queued, and a spot "open position" is read per coin (as on the web; a web write-up goes with it). The best bid and ask now follow the book when a side empties, where the web keeps the old one: a web write-up.
+  - Proven sign-in sources (an address or browser that signed in in the last 30 days) are kept in memory; whether to keep them across a restart.
 - Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16) and with the rest of the old 1.0.14 plan to 1.0.15 (2026-12-17). The server build's Cargo features (1.0.14) are written against the Tauri now pinned; the upgrade then touches only the `desktop` feature. It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.

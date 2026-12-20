@@ -5,8 +5,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ## 1.0.14
 
-OpenAlgo web's changes outside the AI Agent from 15 to 18 December (the
-fixes of web release 2.0.4.3). **Telegram:** a bot you left running comes
+OpenAlgo web's changes outside the AI Agent from 15 to 20 December (the
+fixes of web release 2.0.4.3, and the web's login, security and cache
+evals). **Telegram:** a bot you left running comes
 back when you sign in even if Telegram cannot be reached then, and keeps
 trying until it gets through; the Telegram Bot page shows when it tries
 next. **Currency options:** BSE currency options (BCD) expire at 12:30 like
@@ -49,7 +50,47 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
 - **OpenScript live runs on the server** use the same engine as the chart
   and the backtest, inside the server with no browser, with limits per run
   (memory, and time per bar) so one script cannot hold up the others.
-- The desktop app does not change.
+- **Updates, backups and logs**: `update.sh` updates between 00:30 and
+  08:00 IST, so it never stops MCX's evening session; each backup keeps the
+  newest five per instance, and `openalgo-ctl account reset` deletes the
+  backups that held the old login; nginx logs no query strings.
+- The desktop app does not change, except for the sign-in and security
+  changes below, which both builds share.
+
+### Sign-in and security
+
+These come from OpenAlgo web's login, security and cache evals and from
+the security review of this release; both builds have them.
+
+- **An authenticator code works once**: the same code cannot sign in, turn
+  on two-factor sign-in or approve a device a second time. The codes used
+  are kept in memory, so a restart forgets them.
+- **Guesses at your password from many addresses are bounded together**:
+  at most 20 failed sign-ins a minute and 100 an hour from everywhere but
+  this computer, on top of each address's own limit. An address or a
+  browser that signed in in the last 30 days is not held by that bound, so
+  strangers cannot lock you out; sign-ins at this computer never wait.
+- **Changing your password and your two-factor settings** are under the
+  sign-in limits (5 a minute, 25 an hour per address).
+- **At most five signed-in browsers**: a new sign-in ends the oldest, and
+  Active Sessions shows the count.
+- **Logging out ends a broker sign-in you started and did not finish**; a
+  broker answering later goes back to Select Broker with an error.
+- **Passwords stored with weaker settings are stored again** at your next
+  sign-in, with the desktop's Argon2 settings (memory 19 MiB, 2 passes, 1
+  lane; the web uses 64 MiB, 3 passes, 4 lanes).
+- **The live update socket refuses other sites** (and `Origin: null`);
+  every Flow answer is `no-store`.
+- **Shoonya, Zebu and TradeSmart keys** must be saved in their joined form
+  (`userid:::client_id`, `userid:::app_key`), as the web's setup asks.
+- **XTS brokers** (CompositEdge, RMoney and the others) keep the market
+  data keys only once the sign-in stands, so the keys of another account
+  never renew a live session.
+- **Fyers** reads funds again after every order call, even one that was
+  cut off.
+- **CoinDCX's best bid and ask** follow the book when one side empties.
+- **The broker pages ask for JSON** (OpenAlgo web 123499819): a visit
+  after the sign-in has ended says so instead of showing a blank page.
 
 ### Compatibility with OpenAlgo web
 

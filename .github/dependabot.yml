@@ -81,7 +81,7 @@ updates:
       # pins webkit2gtk =2.0.2 (the window's voice settings), so the tauri
       # crate stays on 2.12 and these may not move to 2.13 without it (the
       # npm groups of 2026-12-06 failed every tauri-build job that way).
-      # Remove with the tauri 2.13 change (planned for 1.0.13), together with
+      # Remove with the tauri 2.13 change (planned for 1.0.15), together with
       # the "~2.12" ranges of both in package.json.
       - dependency-name: "@tauri-apps/api"
         versions: [">=2.13"]
