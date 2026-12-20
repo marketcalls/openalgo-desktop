@@ -522,7 +522,7 @@ it up so that only you can use it:
 | HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only | Your password, API key and broker session never cross the internet unencrypted |
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |
 | Request limits at nginx (50 a second for the API, 10 a second for pages, per visitor) in front of OpenAlgo's own limits | One noisy client cannot flood the app |
-| Webhook addresses, which carry their secret, are never written to nginx's logs | A log file does not give away a webhook |
+| Webhook addresses, which carry their secret, are never written to nginx's logs, and no address is logged with its query string (where the SDK sends the API key) | A log file does not give away a webhook or an API key |
 | OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
 | The login is created and reset only over SSH; two-factor sign-in (TOTP) is required | A fresh server cannot be claimed by whoever opens it first, and a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
