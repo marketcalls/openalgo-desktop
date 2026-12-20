@@ -269,7 +269,10 @@ your own must:
 request reaches nginx from a Cloudflare address, and the installers' site
 does not take the visitor's address from Cloudflare's headers (nginx's
 `real_ip` module), so limits, sign-in attempts and bans count Cloudflare's
-addresses. Use **DNS only** (grey cloud) for 1.0.14
+addresses. Use **DNS only** (grey cloud), or add the
+`/etc/nginx/conf.d/cloudflare-real-ip.conf` file the user guide gives
+(`set_real_ip_from` for each of Cloudflare's published ranges and
+`real_ip_header CF-Connecting-IP`)
 ([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
 ## The first sign-in
@@ -524,6 +527,7 @@ it up so that only you can use it:
 | Request limits at nginx (50 a second for the API, 10 a second for pages, per visitor) in front of OpenAlgo's own limits | One noisy client cannot flood the app |
 | Webhook addresses, which carry their secret, are never written to nginx's logs, and no address is logged with its query string (where the SDK sends the API key) | A log file does not give away a webhook or an API key |
 | OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
+| At most 20 failed sign-ins a minute and 100 an hour at the account from the whole internet; an address or browser that signed in in the last 30 days is not held by that limit, only by its own | Guessing your password from many addresses stays slow, and the guessers cannot lock you out. After a restart, until you sign in again, they can delay a sign-in from a new address by up to an hour |
 | The login is created and reset only over SSH; two-factor sign-in (TOTP) is required | A fresh server cannot be claimed by whoever opens it first, and a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
 | Remote MCP off; the ngrok tunnel and the "Allow access from other devices" switch are switched off on the server | AI clients reach the server only once you turn them on, and nginx is the only way in |

@@ -40,14 +40,29 @@ nothing else) if the domain does not point at the server yet.
 | **DNS only** (grey cloud) | Visitors reach your server directly. This is the setting to use, at least for the install. |
 | **Proxied** (orange cloud) | Visitors reach Cloudflare, which forwards to your server. Cloudflare passes WebSockets, so the feed works. |
 
-Use **DNS only** in 1.0.14. Behind the orange cloud every request reaches
-your server from one of Cloudflare's addresses, and this version's nginx
-site does not read the visitor's own address from Cloudflare's headers. Then
-the request limits, sign-in attempts and bans count Cloudflare's addresses
-instead of your visitors': one bad client behind the same Cloudflare address
-can use up the attempts you need.
+Use **DNS only** unless you want Cloudflare in front. Behind the orange
+cloud every request reaches your server from one of Cloudflare's addresses,
+and the installers' nginx site does not read the visitor's own address from
+Cloudflare's headers. Until you add the file below, the request limits,
+sign-in attempts and bans count Cloudflare's addresses instead of your
+visitors': one bad client behind the same Cloudflare address can use up the
+attempts you need.
 
-If you turn the proxy on anyway:
+If you turn the proxy on:
+
+- Tell nginx to take the visitor's address from Cloudflare, and only from
+  Cloudflare's own addresses, which Cloudflare publishes. On the server:
+
+  ```bash
+  sudo sh -c '{ for r in $(curl -fsS https://www.cloudflare.com/ips-v4) $(curl -fsS https://www.cloudflare.com/ips-v6); do echo "set_real_ip_from $r;"; done; echo "real_ip_header CF-Connecting-IP;"; } > /etc/nginx/conf.d/cloudflare-real-ip.conf'
+  sudo nginx -t && sudo systemctl reload nginx
+  ```
+
+  Check that the file lists about twenty `set_real_ip_from` lines before
+  you reload. nginx then hands OpenAlgo the visitor's address, as without
+  Cloudflare; a request that does not come from Cloudflare cannot choose
+  its address that way. Run the commands again when Cloudflare announces
+  new addresses, and delete the file if you turn the proxy off.
 
 - Set **SSL/TLS** to **Full (strict)**. **Flexible** sends Cloudflare's
   requests to your server over plain HTTP, which nginx sends back to HTTPS,
