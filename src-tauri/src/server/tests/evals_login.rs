@@ -607,3 +607,36 @@ async fn pending_broker_logins_are_capped() {
     let (_, headers, _) = h.send(callback(states.last().unwrap())).await;
     assert_eq!(location(&headers), "/dashboard");
 }
+
+/// `rollover-offers-broker-relogin`: when the broker session ends while
+/// the OpenAlgo sign-in stands, the session status says so and the broker
+/// login starts at the broker's own page, not a dead dashboard.
+#[tokio::test]
+async fn rollover_offers_broker_relogin() {
+    let h = H::new();
+    h.setup();
+    h.save_broker_credentials();
+    h.connect_broker();
+    let (cookie, _) = h.session(true);
+    BrokerAuthService::revoke(h.ctx(), crate::events::SessionEndReason::Logout)
+        .await
+        .unwrap();
+    let (_, v) = h
+        .json(with_session(get("/auth/session-status"), &cookie, None))
+        .await;
+    assert_eq!(v["authenticated"], true, "{}", v);
+    assert_eq!(v["broker_session_expired"], true, "{}", v);
+    let (s, headers, _) = h
+        .send(in_app(with_session(
+            get("/zerodha/initiate-oauth"),
+            &cookie,
+            None,
+        )))
+        .await;
+    assert_eq!(s, StatusCode::FOUND);
+    assert!(
+        location(&headers).starts_with("https://kite.zerodha.com/"),
+        "{}",
+        location(&headers)
+    );
+}
