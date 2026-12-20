@@ -37,7 +37,10 @@ common_sh() {
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
         /usr/local/share/openalgo-server/lib/common.sh; do
-        [ -f "$f" ] && { echo "$f"; return 0; }
+        # Not from a folder others can write to (the script run from /tmp):
+        # a planted lib/common.sh would run as root.
+        [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
+            && { echo "$f"; return 0; }
     done
     f=$(mktemp)
     curl -fsSL -m 60 --retry 3 -o "$f" \
@@ -91,6 +94,22 @@ image_version() {
     [ "$ref" != "${ref##*:}" ] && echo "${ref##*:}"
 }
 
+# Instances this run stopped. A step that dies (die exits the script, even
+# inside `|| rc=1`: the package manager's lock held past its timeout, a full
+# disk) must not leave traders offline, so on any exit each one that is not
+# running is started again (security review 2026-12-20).
+STOPPED=()
+# shellcheck disable=SC2329 # run by the EXIT trap below
+start_stopped() {
+    local i
+    for i in "${STOPPED[@]+"${STOPPED[@]}"}"; do
+        instance_running "$i" && continue
+        log_message "Starting ${i} again (sign in afterwards)." "$YELLOW"
+        start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED"
+    done
+}
+trap start_stopped EXIT
+
 # Native instances share one package: all are stopped and backed up, the
 # package moves, and if any instance does not come up, the old package and
 # every instance's backup go back (they were all upgraded by the new one).
@@ -118,6 +137,7 @@ update_native() {
         || { log_message "The installed version ${old} cannot be fetched again to roll back to, so nothing was updated." "$RED"; return 1; }
     log_message "\nUpdating openalgo-server ${old} to ${new} (${instances[*]})..." "$BLUE"
     for i in "${instances[@]}"; do
+        STOPPED+=("$i")
         stop_instance "$i"
         if ! backups[$i]=$(backup_instance "$i"); then
             log_message "The backup of ${i} failed, so nothing was updated." "$RED"
@@ -168,6 +188,7 @@ update_docker() {
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
+    STOPPED+=("$i")
     stop_instance "$i"
     if ! backup=$(backup_instance "$i"); then
         log_message "The backup of ${i} failed, so it was not updated." "$RED"

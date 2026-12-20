@@ -30,7 +30,10 @@ common_sh() {
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
         /usr/local/share/openalgo-server/lib/common.sh; do
-        [ -f "$f" ] && { echo "$f"; return 0; }
+        # Not from a folder others can write to (the script run from /tmp):
+        # a planted lib/common.sh would run as root.
+        [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
+            && { echo "$f"; return 0; }
     done
     f=$(mktemp)
     curl -fsSL -m 60 --retry 3 -o "$f" \

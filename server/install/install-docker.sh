@@ -36,7 +36,10 @@ common_sh() {
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
         /usr/local/share/openalgo-server/lib/common.sh; do
-        [ -f "$f" ] && { echo "$f"; return 0; }
+        # Not from a folder others can write to (the script run from /tmp):
+        # a planted lib/common.sh would run as root.
+        [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
+            && { echo "$f"; return 0; }
     done
     f=$(mktemp)
     curl -fsSL -m 60 --retry 3 -o "$f" \
@@ -65,9 +68,13 @@ done
 install_docker() {
     if ! command -v docker >/dev/null 2>&1; then
         log_message "\nInstalling Docker (get.docker.com)..." "$BLUE"
-        curl -fsSL https://get.docker.com -o /tmp/get-docker.sh || check_status "Could not download Docker's installer."
-        sh /tmp/get-docker.sh >> "$LOG_FILE" 2>&1 || check_status "Docker did not install. See ${LOG_FILE}."
-        rm -f /tmp/get-docker.sh
+        local dir
+        # A folder of its own, not a fixed name in /tmp another user could
+        # have made first.
+        dir=$(mktemp -d)
+        curl -fsSL https://get.docker.com -o "${dir}/get-docker.sh" || check_status "Could not download Docker's installer."
+        sh "${dir}/get-docker.sh" >> "$LOG_FILE" 2>&1 || check_status "Docker did not install. See ${LOG_FILE}."
+        rm -rf "$dir"
         CHANGED=1
     fi
     systemctl enable --now docker >> "$LOG_FILE" 2>&1 || check_status "Docker did not start."

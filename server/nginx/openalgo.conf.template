@@ -19,7 +19,7 @@ server {
     if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {
         set $openalgo_loggable 0;
     }
-    access_log /var/log/nginx/@DOMAIN@_access.log combined if=$openalgo_loggable;
+    access_log /var/log/nginx/@DOMAIN@_access.log openalgo_noquery if=$openalgo_loggable;
 
     # Certificate renewals.
     location /.well-known/acme-challenge/ {
@@ -46,8 +46,11 @@ server {
     if ($uri ~ ^/(strategy|flow|chartink)/webhook/) {
         set $openalgo_loggable 0;
     }
-    access_log /var/log/nginx/@DOMAIN@_access.log combined if=$openalgo_loggable;
-    error_log /var/log/nginx/@DOMAIN@_error.log;
+    access_log /var/log/nginx/@DOMAIN@_access.log openalgo_noquery if=$openalgo_loggable;
+    # Only critical errors: an error line carries the whole request line,
+    # a webhook's secret path and an API key's query included (rejected by
+    # a limit, or while the app restarts). The app's own log is the journal.
+    error_log /var/log/nginx/@DOMAIN@_error.log crit;
 
     ssl_certificate @CERT@;
     ssl_certificate_key @KEY@;

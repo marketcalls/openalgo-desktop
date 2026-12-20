@@ -273,6 +273,13 @@ valid_instance_name() {
     [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,40}$ ]]
 }
 
+# Whether a name given on the command line can be an existing instance's: a
+# native one (valid_instance_name) or a Docker one (its domain, dots made
+# dashes). Never a path: the name is joined to folders and unit names.
+instance_name_ok() {
+    [[ "$1" =~ ^[a-z0-9][a-z0-9-]{0,252}$ ]]
+}
+
 # The instance name a domain gets in a Docker install: dots become dashes.
 instance_for_domain() {
     printf '%s' "$1" | tr '.' '-'
@@ -822,6 +829,11 @@ prune_backups() {
 restore_instance() {
     local instance="$1" backup="$2" dest
     dest=$(instance_data_path "$instance")
+    # Never into / or nowhere: an empty path (a container gone after a
+    # failed recreate) would copy the data over the root folder.
+    [ -n "$dest" ] && [ "$dest" != / ] && [ -d "$dest" ] \
+        || die "The data folder of ${instance} cannot be found, so ${backup} was not restored. Restore it by hand (server/README.md, Going back)."
+    [ -n "$backup" ] && [ -d "$backup" ] || die "The backup ${backup} of ${instance} is missing."
     find "$dest" -mindepth 1 -delete
     cp -a "${backup}/." "$dest/" || check_status "Could not restore ${instance} from ${backup}."
 }
