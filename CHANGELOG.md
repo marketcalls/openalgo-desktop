@@ -46,15 +46,21 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   authenticator set up on the server's terminal too; each visitor
   has their own request limits and sign-in attempts; Remote MCP is off;
   the ngrok tunnel and the network-access switch are switched off;
-  the app listens only behind nginx; the image is signed, and the
-  installers refuse one whose signature does not check out.
+  the app listens only behind nginx, and believes a visitor's address
+  only from nginx, which proves itself with a secret only root can read,
+  so no other program on the server passes for this computer or picks its
+  own address; each instance sees only its own data folder; the image and
+  the `.deb` are signed, and the installers refuse one whose signature
+  does not check out.
 - **OpenScript live runs on the server** use the same engine as the chart
   and the backtest, inside the server with no browser, with limits per run
-  (memory, and time per bar) so one script cannot hold up the others.
+  (memory, and time per bar) and at most five at once, so one script
+  cannot hold up the others.
 - **Updates, backups and logs**: `update.sh` updates between 00:30 and
-  08:00 IST, so it never stops MCX's evening session; each backup keeps the
-  newest five per instance, and `openalgo-ctl account reset` deletes the
-  backups that held the old login; nginx logs no query strings.
+  08:00 IST, so it never stops MCX's evening session, and only ever to a
+  newer version; the backup it takes before an update is deleted once the
+  update has started (or been rolled back), so no old copy of your login
+  or keys stays behind; nginx logs no query strings.
 - The desktop app does not change, except for the sign-in and security
   changes below, which both builds share.
 
@@ -72,7 +78,14 @@ the security review of this release; both builds have them.
   browser that signed in in the last 30 days is not held by that bound, so
   strangers cannot lock you out; sign-ins at this computer never wait.
 - **Changing your password and your two-factor settings** are under the
-  sign-in limits (5 a minute, 25 an hour per address).
+  sign-in limits (5 a minute, 25 an hour per address). Strangers filling
+  the account's bound cannot stop you doing either while you are signed
+  in, and a signed-in browser gets at most five wrong passwords or codes
+  an hour, from wherever it is used, before it is signed out, so a stolen
+  session cannot be used to guess them.
+- **On the server, the authenticator's secret is never sent to a
+  browser**, and the Chartink and strategy webhook addresses come back
+  `no-store`.
 - **At most five signed-in browsers**: a new sign-in ends the oldest, and
   Active Sessions shows the count.
 - **Logging out ends a broker sign-in you started and did not finish**; a
