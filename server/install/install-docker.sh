@@ -100,6 +100,11 @@ install_docker() {
         rm -rf "$dir"
         codename=$(os_release_field VERSION_CODENAME)
         [ -n "$codename" ] || die "This server does not say its release's code name (/etc/os-release), which Docker's repository needs."
+        # A release Docker does not publish yet would leave a source that
+        # breaks every later apt-get update: checked first, never guessed.
+        curl -fsS -m 60 --retry 3 -o /dev/null \
+            "https://download.docker.com/linux/${OS_ID}/dists/${codename}/stable/binary-${ARCH}/Packages" \
+            || die "Docker does not publish packages for ${OS_ID} ${codename} (${ARCH}) yet, so Docker was not installed. Install Docker yourself and run this again, or use the native install: install.sh."
         printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
             "$ARCH" "$OS_ID" "$codename" > /etc/apt/sources.list.d/docker.list
         apt_ready=0

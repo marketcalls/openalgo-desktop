@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# OpenAlgo server: install on Ubuntu 22.04 or 24.04, Debian 12 or 13, x64 or
-# ARM64 (docs/server-build.md, W9).
+# OpenAlgo server: install on Ubuntu 22.04 or newer, Debian 12 or newer
+# (tested on 22.04 and 24.04, 12 and 13), x64 or ARM64 (docs/server-build.md,
+# W9).
 #
 #   wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh
 #   chmod +x install.sh

@@ -1,8 +1,9 @@
 # Running OpenAlgo on your own server
 
 From version 1.0.14, OpenAlgo Desktop also runs on your own Linux server
-(Ubuntu 22.04 or 24.04, Debian 12 or 13, natively or in Docker), opened in a
-browser on your own domain over HTTPS. It is the same app with the same
+(Ubuntu 22.04 or newer, Debian 12 or newer, tested on Ubuntu 22.04 and
+24.04 and Debian 12 and 13; natively or in Docker), opened in a browser on
+your own domain over HTTPS. It is the same app with the same
 screens, API and feed; this page covers what is different once it runs on a
 server. Installing it, updates, backups and the command-line tools are in the
 install guide, [server/README.md](../../server/README.md).

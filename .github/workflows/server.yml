@@ -64,6 +64,8 @@ jobs:
           shellcheck -x server/install/*.sh server/install/openalgo-ctl server/install/lib/common.sh \
             server/packaging/build-deb.sh server/packaging/debian/postinst server/packaging/debian/prerm \
             server/packaging/debian/postrm server/ci/*.sh
+      - name: The releases the native install accepts
+        run: server/ci/test-os-release.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
       - name: The reference compose file parses

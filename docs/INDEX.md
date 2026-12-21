@@ -77,7 +77,7 @@ ARM64) and macOS (Apple Silicon and Intel): one person installs the app on
 their own computer, signs in and connects a broker, and every setting is made
 inside the app. And from 1.0.14 the server build, `openalgo-server`, which
 takes the place of OpenAlgo web's server install: a `.deb` for Ubuntu 22.04
-and 24.04 and Debian 12 and 13 (x64 and ARM64) with installers, or a signed
+or newer and Debian 12 or newer (x64 and ARM64) with installers, or a signed
 Docker image, behind nginx and Let's Encrypt on the trader's own domain, one
 instance per trader. On a Raspberry Pi, use
 [OpenAlgo web](https://github.com/marketcalls/openalgo)

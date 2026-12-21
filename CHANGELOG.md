@@ -25,7 +25,8 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
 - **OpenAlgo Desktop now runs on your own Linux server**, as
   `openalgo-server`: the same app with no window, opened in a browser at
   `https://<your domain>`, trading with your computer off. Ubuntu 22.04 or
-  24.04 or Debian 12 or 13, on x64 or ARM64: a `.deb` installed by
+  newer (26.04 and 26.10 included) or Debian 12 or newer, on x64 or ARM64
+  (tested on Ubuntu 22.04 and 24.04 and Debian 12 and 13): a `.deb` installed by
   `server/install/install.sh` (one trader) or `install-multi.sh` (several),
   or the Docker image `ghcr.io/marketcalls/openalgo-server`, installed by
   `install-docker.sh`. The installers set up nginx, a Let's Encrypt

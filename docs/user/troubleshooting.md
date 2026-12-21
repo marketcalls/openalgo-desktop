@@ -497,6 +497,20 @@ until you add the small nginx file in
 visitor's address from Cloudflare's own addresses only. Without it, use
 **DNS only**.
 
+### The installer refused this server's release
+
+The native install (`install.sh`, `install-multi.sh`) runs on Ubuntu 22.04
+or newer and Debian 12 or newer. A release newer than the ones OpenAlgo is
+tested on (Ubuntu 22.04 and 24.04, Debian 12 and 13) gets a yellow note and
+the install goes on. It stops on an older release, on another distribution,
+and on Debian testing or unstable, which have no version number: use a
+numbered release, or the Docker install, `install-docker.sh`.
+
+`install-docker.sh` adds Docker's own apt repository when Docker is
+missing. **"Docker does not publish packages for ... yet"** means Docker
+has no packages for this release's code name: install Docker yourself and
+run `install-docker.sh` again, or use the native install.
+
 ### The installer or update.sh refused the image or the package
 
 The installers and `update.sh` use an image or a `.deb` package only after a
