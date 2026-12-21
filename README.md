@@ -228,7 +228,7 @@ still one trader per instance; a server can hold one instance per trader.
 
 | | |
 | --- | --- |
-| Systems | Ubuntu 22.04 or 24.04, Debian 12 or 13, x64 or ARM64 |
+| Systems | Ubuntu 22.04 or newer, Debian 12 or newer (tested on Ubuntu 22.04 and 24.04, Debian 12 and 13), x64 or ARM64 |
 | Native | `openalgo-server_<version>_amd64.deb` or `_arm64.deb` from the release, installed with `server/install/install.sh` (one trader) or `install-multi.sh` (several), as a systemd service behind nginx and Let's Encrypt |
 | Docker | The signed image `ghcr.io/marketcalls/openalgo-server` (x64 and ARM64), installed with `server/install/install-docker.sh` |
 | Addresses | `https://<your domain>` for the app and the API, `wss://<your domain>/ws` for the feed, `https://<your domain>/<broker>/callback` for the broker |

@@ -76,8 +76,8 @@ function CommandLineSetup() {
           </pre>
           <p className="text-muted-foreground">
             Add the instance's name if the server runs more than one. It asks for your user name,
-            email and password, then shows a QR code to scan with an authenticator app and asks
-            for its code. Then sign in here with your password and the app's code.
+            email and password, then shows a QR code to scan with an authenticator app and asks for
+            its code. Then sign in here with your password and the app's code.
           </p>
         </CardContent>
       </Card>

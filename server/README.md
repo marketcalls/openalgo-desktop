@@ -17,7 +17,7 @@ HTTPS, and turn on automatic security updates; SSH is left as it is.
 | | Native (`install.sh`) | Docker (`install-docker.sh`) |
 | --- | --- | --- |
 | What runs | The `openalgo-server` package, as a systemd service per trader | The signed image `ghcr.io/marketcalls/openalgo-server`, a container per trader |
-| Systems | Ubuntu 22.04 or 24.04, Debian 12 or 13 | The same; other Ubuntu and Debian releases with a warning |
+| Systems | Ubuntu 22.04 or newer, Debian 12 or newer (tested on Ubuntu 22.04 and 24.04, Debian 12 and 13) | The same; older Ubuntu and Debian releases with a warning |
 | Processors | x64 (amd64) and ARM64 | x64 (amd64) and ARM64 |
 | Several traders | `install-multi.sh` | `install-docker.sh` once per domain |
 
@@ -46,9 +46,12 @@ Problems: [Troubleshooting, on your own server](../docs/user/troubleshooting.md#
 
 ## What you need
 
-- **A server** running Ubuntu 22.04 or 24.04 or Debian 12 or 13, on x64 or
-  ARM64, and an SSH login that may use `sudo`. A server with less than 2 GB
-  of memory gets a 3 GB swap file from the installer.
+- **A server** running Ubuntu 22.04 or newer or Debian 12 or newer, on x64
+  or ARM64, and an SSH login that may use `sudo`. CI installs on Ubuntu
+  22.04 and 24.04 and Debian 12 and 13; a newer release, interim ones such
+  as 26.10 included, gets a note and installs. Debian testing and unstable
+  are refused natively (they have no version number). A server with less
+  than 2 GB of memory gets a 3 GB swap file from the installer.
 - **A domain or subdomain** for OpenAlgo, for example `algo.example.com`,
   whose DNS record (an `A` record, and `AAAA` if the server has IPv6) points
   at the server's public address **before** you run the installer: Let's

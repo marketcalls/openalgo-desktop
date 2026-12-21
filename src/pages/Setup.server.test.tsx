@@ -31,9 +31,7 @@ describe('Setup page', () => {
   it('names the command on the server and offers no form', async () => {
     serve(true)
     render(<Setup />)
-    expect(
-      await screen.findByText('sudo openalgo-ctl setup')
-    ).toBeInTheDocument()
+    expect(await screen.findByText('sudo openalgo-ctl setup')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /create account/i })).toBeNull()
     expect(screen.queryByLabelText('Password')).toBeNull()
   })

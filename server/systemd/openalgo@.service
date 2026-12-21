@@ -25,12 +25,16 @@ After=network-online.target
 Wants=network-online.target
 
 [Service]
-Type=simple
+# exec, not simple: a start returns once the namespace below is set up and
+# the binary runs, so a unit that cannot start fails its start.
+Type=exec
 User=openalgo
 Group=openalgo
 EnvironmentFile=/etc/openalgo/%i.conf
+# ${CREDENTIALS_DIRECTORY} rather than %d, which systemd 249 (Ubuntu 22.04)
+# does not know: it rejects the whole unit.
 LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret
-ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1 --proxy-secret-file %d/proxy-secret
+ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1 --proxy-secret-file ${CREDENTIALS_DIRECTORY}/proxy-secret
 # A crash or a failed start is retried; a stop by the operator is not.
 Restart=on-failure
 RestartSec=5

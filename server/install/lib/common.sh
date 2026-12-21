@@ -140,33 +140,67 @@ ask_yes_no() {
 
 # ---------------------------------------------------------------- the host
 
-# Ubuntu 22.04 or 24.04, Debian 12 or 13 for the native install; Docker
-# installs also accept other Ubuntu and Debian releases, with a warning.
+# Ubuntu 22.04 or newer and Debian 12 or newer for the native install,
+# interim releases included; CI installs on the releases below, and a newer
+# one gets a note, not a refusal. Docker installs also accept older Ubuntu
+# and Debian releases, with a warning.
+OPENALGO_TESTED_RELEASES="Ubuntu 22.04 and 24.04, Debian 12 and 13"
+
 # One field of /etc/os-release, without its quotes. Read, never sourced:
 # the file sets VERSION, which the installers use for the release.
 os_release_field() {
     sed -n "s/^${1}=//p" /etc/os-release | head -n 1 | tr -d "\"'"
 }
 
+# os_release_supported <ID> <VERSION_ID>: 0 for a release CI tests, 1 for
+# a newer Ubuntu (YY.MM above 22.04) or Debian (above 13), 2 otherwise: an
+# older release, another system, or no version number (Debian testing and
+# unstable have none, and change under the package: refused, the safer
+# side). server/ci/test-os-release.sh tests it.
+os_release_supported() {
+    local id="$1" version="$2" major minor
+    case "${id} ${version}" in
+        "ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13") return 0 ;;
+    esac
+    case "$id" in
+        ubuntu)
+            [[ "$version" =~ ^([0-9]+)\.([0-9]+)$ ]] || return 2
+            major=$((10#${BASH_REMATCH[1]}))
+            minor=$((10#${BASH_REMATCH[2]}))
+            if ((major > 22 || (major == 22 && minor > 4))); then return 1; fi
+            ;;
+        debian)
+            [[ "$version" =~ ^[0-9]+$ ]] || return 2
+            if ((10#${version} > 13)); then return 1; fi
+            ;;
+    esac
+    return 2
+}
+
 detect_os() {
-    local mode="$1"
+    local mode="$1" rc=0
     [ -r /etc/os-release ] || die "This server does not say which Linux it runs (/etc/os-release)."
     OS_ID=$(os_release_field ID)
     OS_VERSION=$(os_release_field VERSION_ID)
-    case "${OS_ID} ${OS_VERSION}" in
-        "ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13")
+    os_release_supported "$OS_ID" "$OS_VERSION" || rc=$?
+    case "$rc" in
+        0)
             log_message "System: ${OS_ID} ${OS_VERSION}" "$GREEN"
+            return 0
+            ;;
+        1)
+            log_message "System: ${OS_ID} ${OS_VERSION}. OpenAlgo is tested on ${OPENALGO_TESTED_RELEASES}, and newer releases are supported too. Continuing." "$YELLOW"
             return 0
             ;;
     esac
     if [ "$mode" = docker ] && { [ "$OS_ID" = ubuntu ] || [ "$OS_ID" = debian ]; }; then
-        log_message "System: ${OS_ID} ${OS_VERSION}, not one OpenAlgo is tested on (Ubuntu 22.04 or 24.04, Debian 12 or 13). Continuing." "$YELLOW"
+        log_message "System: ${OS_ID} ${OS_VERSION:-without a version number}, not one OpenAlgo supports (Ubuntu 22.04 or newer, Debian 12 or newer; tested on ${OPENALGO_TESTED_RELEASES}). Continuing." "$YELLOW"
         return 0
     fi
     if [ "$mode" = docker ]; then
         die "This installer sets up Ubuntu or Debian servers, and this one runs ${OS_ID} ${OS_VERSION}. Run the image with docker-compose.yaml yourself (server/README.md)."
     fi
-    die "The OpenAlgo server package is for Ubuntu 22.04 or 24.04 and Debian 12 or 13, and this server runs ${OS_ID} ${OS_VERSION}. Use the Docker install instead: install-docker.sh."
+    die "The OpenAlgo server package is for Ubuntu 22.04 or newer and Debian 12 or newer (a numbered release, not testing or unstable), and this server runs ${OS_ID} ${OS_VERSION:-without a version number}. Use the Docker install instead: install-docker.sh."
 }
 
 detect_arch() {

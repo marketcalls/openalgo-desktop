@@ -26,7 +26,7 @@ Target platforms, all first-class:
 | macOS Intel and Apple Silicon | `.dmg` |
 | Linux x64 | AppImage and `.deb` |
 | Linux ARM64 (aarch64) | AppImage and `.deb`. Every native dependency must compile on ARM64 Linux; CI builds it. |
-| Linux server, x64 and ARM64 | `openalgo-server` `.deb` (Ubuntu 22.04 and 24.04, Debian 12 and 13) and the Docker image `ghcr.io/marketcalls/openalgo-server`. See Server build. |
+| Linux server, x64 and ARM64 | `openalgo-server` `.deb` (Ubuntu 22.04 or newer, Debian 12 or newer; tested on Ubuntu 22.04 and 24.04, Debian 12 and 13) and the Docker image `ghcr.io/marketcalls/openalgo-server`. See Server build. |
 
 Raspberry Pi is not supported (maintainer, 2026-10-16): it is not a tested or
 targeted device, and Pi users run OpenAlgo web, which supports the Pi. The

@@ -28,8 +28,8 @@ else, it now follows the diagram:
 1. **Linux and Docker, like OpenAlgo web's server install.** The server
    build is a native `.deb` for Linux x64 and ARM64, installed through the
    web-style installers (`install.sh`, `install-multi.sh`, `update.sh`,
-   `change-domain.sh`, `openalgo-ctl`) on Ubuntu 22.04 and 24.04 and Debian
-   12 and 13, and a multi-architecture Docker image (amd64, arm64). Docker
+   `change-domain.sh`, `openalgo-ctl`) on Ubuntu 22.04 or newer and Debian
+   12 or newer (tested on Ubuntu 22.04 and 24.04, Debian 12 and 13), and a multi-architecture Docker image (amd64, arm64). Docker
    also lets a Windows or macOS host run it. On the trader's own computer
    (Windows, macOS or a Linux desktop) the answer stays the desktop app, as
    today, so no Windows or macOS server package is planned.
@@ -98,8 +98,9 @@ download:
 | `openalgo-server_<version>_amd64.deb`, `_arm64.deb` (new) | Native install on an Ubuntu or Debian server, through `install.sh` |
 | Docker image `ghcr.io/marketcalls/openalgo-server:<version>` for amd64 and arm64 (new) | Docker on any Linux server, through `install-docker.sh` |
 
-Ubuntu 22.04 LTS and 24.04 LTS and Debian 12 and 13 are the supported native
-targets. Docker covers other distributions, and Docker Desktop on Windows or
+Ubuntu 22.04 or newer and Debian 12 or newer, interim releases included, are
+the supported native targets; CI installs on Ubuntu 22.04 LTS and 24.04 LTS
+and Debian 12 and 13, and a newer release gets a note, not a refusal. Docker covers other distributions, and Docker Desktop on Windows or
 macOS runs the same image, with HTTPS left to the trader there (the installers
 are for Linux hosts). Like the web image, the Docker image is built natively
 for amd64 and arm64.
@@ -698,7 +699,7 @@ installers always set.
   `/etc/openalgo/proxy/<instance>.nginx`, after the proxy snippet in every
   location, with `proxy_set_header`, so any copy the client sent is
   replaced. The app reads it from `--proxy-secret-file`: natively the
-  systemd credential (`LoadCredential=proxy-secret:...`, `%d/proxy-secret`,
+  systemd credential (`LoadCredential=proxy-secret:...`, `${CREDENTIALS_DIRECTORY}/proxy-secret`,
   never the environment or the command line), in Docker the compose
   secret `proxy_secret` (`/opt/openalgo-server/<instance>/proxy-secret`,
   owned 1000:1000, 0400). It keeps only the secret's SHA-256 and compares
@@ -889,8 +890,8 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   oldest we support; Debian 12 has 2.36 and Debian 13 2.41) for amd64, and
   on `ubuntu-22.04-arm` for arm64, the runner the desktop's ARM64 tests
   already use, with the 22.04 glibc baseline checked by `objdump -T`. The
-  same package serves Ubuntu 22.04 and 24.04 and Debian 12 and 13; its
-  dependencies are only what all four ship (`libc6`, `libgcc-s1`,
+  same package serves Ubuntu 22.04 or newer and Debian 12 or newer (glibc
+  is forward compatible); its dependencies are only what all of them ship (`libc6`, `libgcc-s1`,
   `libstdc++6` for DuckDB, `ca-certificates`). Contents:
   `/usr/bin/openalgo-server` (the OpenScript engine is inside it, W4),
   `/usr/bin/openalgo-ctl`,
@@ -908,13 +909,14 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   Wants=network-online.target
 
   [Service]
+  Type=exec                                 # a start fails if the binary cannot run
   User=openalgo
   Group=openalgo
   EnvironmentFile=/etc/openalgo/%i.conf     # ports only, no secrets
   LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret
   ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i \
             --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1 \
-            --proxy-secret-file %d/proxy-secret
+            --proxy-secret-file ${CREDENTIALS_DIRECTORY}/proxy-secret
   Restart=on-failure
   RestartSec=5
   TimeoutStopSec=50
@@ -955,8 +957,11 @@ setting the unit above was meant to have and lacks.
 All scripts share `server/install/lib/common.sh`: timestamped logs in
 `/var/log/openalgo-install/`, the web's coloured `log_message`, a
 `check_status` helper, `set -euo pipefail`, and detection from
-`/etc/os-release` (Ubuntu 22.04 or 24.04, Debian 12 or 13; any other
-distribution or release stops with a sentence pointing to Docker).
+`/etc/os-release` (Ubuntu 22.04 or newer, Debian 12 or newer, compared by
+number in `os_release_supported`; a release newer than the tested ones gets
+a note; any other distribution, an older release, or Debian testing and
+unstable, which have no version number, stops with a sentence pointing to
+Docker).
 
 **`install.sh`** (`sudo ./install.sh`, downloaded from
 `raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh`):
@@ -1371,7 +1376,7 @@ otherwise.
 | **Healthcheck.** | Compose checks `/auth/check-setup` with `curl`. | The image's `HEALTHCHECK` is the binary itself, `openalgo-server status --health`, which asks `/api/v1/ping` and counts the locked answer as healthy (W2, W10). |
 | **Container hardening.** | A non-root user pinned to UID 1000; otherwise Docker's defaults (a writable root, default capabilities, no resource limits). | Distroless runtime, read-only root, no capabilities, `no-new-privileges`, resource and log limits, signed image (W10, W11). |
 | **Registry.** | Docker Hub, `marketcalls/openalgo`. | GHCR, `ghcr.io/marketcalls/openalgo-server`, pushed with GitHub's own token (W11). |
-| **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 and 24.04 and Debian 12 and 13 natively, everything else through Docker. |
+| **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 or newer and Debian 12 or newer natively, everything else through Docker. |
 | **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6), with the TOTP authenticator enrolled on the terminal. |
 | **Chromium.** | In the image for Telegram `/chart`. | No browser anywhere: Telegram charts are native, and OpenScript live runs use the embedded engine (W4). |
 
@@ -1460,7 +1465,7 @@ it. Nothing ships while a line is open.
 
 ## The trader's install, end to end
 
-Native, on Ubuntu 22.04 or 24.04 or Debian 12 or 13 (x64 or ARM64):
+Native, on Ubuntu 22.04 or newer or Debian 12 or newer (x64 or ARM64):
 
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh
@@ -1568,7 +1573,8 @@ Within phase 1, W1 and W2 come first; W3 and W4 then run in parallel.
    needed. OpenScript live runs use the embedded engine (W4) and Telegram
    charts are native, so neither the `.deb` nor the image carries Chromium.
 7. **Native distributions.** Ubuntu 22.04 and 24.04 and Debian 12 and 13
-   are the native targets (18 December 2026), with Debian checked in CI
+   are the native targets (18 December 2026; on 21 December any newer
+   Ubuntu or Debian release too, with a note, 26.04 and 26.10 included), with Debian checked in CI
    containers. Should `install.sh` also handle the RHEL family (dnf) as the
    web's does, or do those stay Docker-only? And should the Debian rows get
    real VMs before the release, beyond the CI containers?
