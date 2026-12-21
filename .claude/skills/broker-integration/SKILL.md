@@ -402,9 +402,14 @@ in its family's generic code, not in a copy.
   `GET /api/broker/list`): the display name, the keys it needs labelled the
   way the broker names them (API key, secret, the client id for
   `catalog::CLIENT_ID_BROKERS`, the market-data pair for XTS), a hint per
-  key, the sign-in banner and the redirect URL hint. Its table test
-  (`every_broker_has_help_consistent_with_its_sign_in`) checks the entry
-  against the catalogue; a new broker needs an entry and nothing in TS.
+  key, the sign-in banner and the redirect URL hint. A key the broker reads
+  as values joined by `:::` (`client_id:::api_key`) lists them as the
+  field's parts (`joined_key` with a `*_KEY_PARTS` table): the page asks for
+  each in its own box and joins them, and `key_format_error` refuses a save
+  missing one. Add the broker's docs.openalgo.in page to `DOCS_PAGES`. Its
+  table test (`every_broker_has_help_consistent_with_its_sign_in`) checks
+  the entry against the catalogue; a new broker needs an entry and nothing
+  in TS.
 - Select Broker (`src/pages/BrokerSelect.tsx`) starts each sign-in the way
   the server reports it: `sign_in` (`catalog::sign_in`) on
   `GET /api/broker/list`. `redirect` goes to `GET /<broker>/initiate-oauth`

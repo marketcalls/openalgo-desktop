@@ -56,8 +56,7 @@ fn app_credentials(creds: &BrokerCredentials) -> Result<(Option<String>, String,
     let (client_id, app_id) = split_api_key(&creds.api_key);
     let app_id = app_id.ok_or_else(|| {
         AppError::Validation(
-            "Enter your Dhan API key as client_id:::api_key on the Broker Configuration page."
-                .into(),
+            "Enter your Dhan Client ID and API Key on the Broker Configuration page.".into(),
         )
     })?;
     let secret = creds
@@ -82,8 +81,7 @@ pub async fn generate_consent(b: &DhanBroker, creds: &BrokerCredentials) -> Resu
     let (client_id, app_id, secret) = app_credentials(creds)?;
     let client_id = client_id.ok_or_else(|| {
         AppError::Validation(
-            "Your Dhan client ID is missing. Enter the API key as client_id:::api_key on the Broker Configuration page."
-                .into(),
+            "Your Dhan Client ID is missing. Enter it on the Broker Configuration page.".into(),
         )
     })?;
     let url = format!(
@@ -109,7 +107,7 @@ pub async fn generate_consent(b: &DhanBroker, creds: &BrokerCredentials) -> Resu
         "Dhan did not generate a login consent"
     );
     Err(AppError::Auth(
-        "Dhan did not start the login. Check the API key (client_id:::api_key) and API secret on the Broker Configuration page."
+        "Dhan did not start the login. Check the Client ID, API Key and API Secret on the Broker Configuration page."
             .into(),
     ))
 }

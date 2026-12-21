@@ -151,9 +151,13 @@ fn store(
         let b = target.clone().ok_or_else(|| {
             AppError::Validation("Choose your broker before saving its API key.".into())
         })?;
-        if let Some(k) = &req.update.api_key {
-            BrokerConfigService::check_api_key_format(&b, k.expose())
-                .map_err(|m| AppError::Validation(m.into()))?;
+        if let Some(m) = req
+            .update
+            .api_key
+            .as_ref()
+            .and_then(|k| crate::brokers::setup_guide::key_format_error(&b, k.expose()))
+        {
+            return Err(AppError::Validation(m));
         }
         // Saving the settings again is how a trader switches accounts: the
         // next sign-in is no longer bound to the last one's.

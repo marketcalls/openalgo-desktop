@@ -22,8 +22,12 @@ Every broker is set up the same way:
    The page shows only the keys that broker needs, labelled the way the
    broker names them (for example **App ID** for Fyers, **SmartAPI Key** for
    Angel One, **UCC** and **Access Token** for Kotak Securities), with a hint
-   for each and a short note on how that broker's login works. Enter the keys
-   and choose **Save**.
+   for each and a short note on how that broker's login works. A key the
+   broker reads as two or three values (Dhan's Client ID and API Key) has a
+   box for each; fill them all, or leave them all blank to keep the saved
+   key. **How to get your <broker> keys** under the note opens the broker's
+   setup page on docs.openalgo.in (CoinDCX and Delta Exchange have none
+   yet). Enter the keys and choose **Save**.
 3. Open **Select Broker** and choose **Login with** on your broker's card.
 
 **Saved keys are never shown again in full.** Once saved, the page shows a
@@ -107,9 +111,9 @@ app. These brokers need your client ID:
 
 | Broker | Where the client ID goes |
 | --- | --- |
-| Dhan | In the first key, as `client_id:::api_key` |
-| Flattrade | In the first key, as `client_id:::api_key` |
-| Shoonya, Zebu, TradeSmart | In the first key, as `userid:::client_id` (your user ID, then the app's client ID or key) |
+| Dhan, Flattrade | The **Client ID** box, before the app's **API Key** box |
+| Shoonya, Zebu | The **User ID** box, before the app's **Client ID** box |
+| TradeSmart | The **User ID** box, before the app's **App ID** box |
 | Arrow, HDFC Sky, HDFC Securities | The **Client ID** field Broker Configuration shows for these brokers |
 | Alice Blue | The **User ID** field Broker Configuration shows for it |
 | Rupeezy | The **Client ID** field Broker Configuration shows for it (your Rupeezy client code) |
@@ -149,8 +153,8 @@ Notes:
 - **TOTP** is the 6-digit code from your authenticator app for that broker
   account. Codes change every 30 seconds; if a sign-in fails, wait for the
   next code. Check that your computer's clock is set automatically.
-- **5 Paisa**: the first key is entered as `User_Key:::User_ID:::client_id`,
-  as the Broker Configuration page shows.
+- **5 Paisa**: the first key has a box each for the User Key, the User ID
+  and your client code; OpenAlgo joins them the way 5paisa reads them.
 - **IndMoney**: the first key is the Client ID shown at indstocks.com, API
   Trading, Access Tokens. Leave the Access Token empty to log in with MPIN and
   TOTP.

@@ -72,7 +72,7 @@ shape almost every decision in the code:
 
 The tools and the native libraries per system are in README,
 [Running from source](../README.md#running-from-source-developers): Git,
-Node.js 22 LTS (22.23.4+, 24.22.1+ or 26.12.1+, the October 2026 security
+Node.js 22 LTS (22.24.0+, 24.24.0+ or 26.15.1+, the December 2026 security
 releases; Node 20 is end of life), and Rust through `rustup`.
 The Rust version is pinned in `rust-toolchain.toml` at the repository root
 (1.99.1, with rustfmt and clippy), so `rustup` installs the right one the

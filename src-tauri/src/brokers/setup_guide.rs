@@ -13,6 +13,13 @@
 //! web's `blueprints/brlogin.py`, `broker/<id>/api/auth_api.py` and
 //! `utils/env_check.py`, and the web's broker page names. Where a broker's
 //! own name for a key could not be confirmed, the generic one is used.
+//!
+//! A key the broker reads as several values joined by `:::` (5paisa's User
+//! Key, User ID and Client Code) lists those values as the field's `parts`
+//! (web c58e6bde7): the page asks for each in its own box and joins them,
+//! and a save is checked against them (`key_format_error`), so no trader
+//! types the separator. Each broker links to its setup page on
+//! docs.openalgo.in (`docs_url`), which says where the broker shows each key.
 
 use crate::brokers::catalog::{self, SignIn};
 
@@ -45,12 +52,27 @@ impl KeyName {
     }
 }
 
+/// How a broker reads the values of a key given in parts, in their order.
+pub const KEY_PART_SEPARATOR: &str = ":::";
+
+/// One value of a key the broker reads as several, joined by
+/// [`KEY_PART_SEPARATOR`] (5paisa's User ID).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+pub struct KeyPart {
+    pub label: &'static str,
+    pub hint: &'static str,
+}
+
 /// One key a broker needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct KeyField {
     pub key: KeyName,
     pub label: &'static str,
     pub hint: &'static str,
+    /// The values of a key the broker reads joined, in order: the page asks
+    /// for each in its own box and joins them. Empty for a key typed in one
+    /// box.
+    pub parts: &'static [KeyPart],
     /// The replacement input hides what is typed.
     pub secret: bool,
     /// Needed before the broker's first sign-in.
@@ -74,16 +96,80 @@ const fn key(label: &'static str, hint: &'static str) -> KeyField {
         key: KeyName::ApiKey,
         label,
         hint,
+        parts: &[],
         secret: false,
         required: true,
     }
 }
+
+/// The API key of a broker that reads it as `parts` joined by `:::`.
+const fn joined_key(
+    label: &'static str,
+    hint: &'static str,
+    parts: &'static [KeyPart],
+) -> KeyField {
+    KeyField {
+        parts,
+        ..key(label, hint)
+    }
+}
+
+const fn part(label: &'static str, hint: &'static str) -> KeyPart {
+    KeyPart { label, hint }
+}
+
+const DHAN_KEY_PARTS: &[KeyPart] = &[
+    part(
+        "Client ID",
+        "Your Dhan Client ID, under Profile Details on web.dhan.co.",
+    ),
+    part("API Key", "The API key of your Dhan app."),
+];
+
+const FIVEPAISA_KEY_PARTS: &[KeyPart] = &[
+    part("User Key", "The User Key of your 5paisa Xstream API app."),
+    part("User ID", "The User ID of your 5paisa Xstream API app."),
+    part(
+        "Client Code",
+        "Your 5paisa client code, shown in the profile menu.",
+    ),
+];
+
+const FLATTRADE_KEY_PARTS: &[KeyPart] = &[
+    part("Client ID", "Your Flattrade client ID."),
+    part("API Key", "The API key of your Flattrade app."),
+];
+
+const SHOONYA_KEY_PARTS: &[KeyPart] = &[
+    part("User ID", "Your Shoonya user ID."),
+    part(
+        "Client ID",
+        "The client ID of your Shoonya app, under API Key in your profile menu.",
+    ),
+];
+
+const TRADESMART_KEY_PARTS: &[KeyPart] = &[
+    part("User ID", "Your TradeSmart login ID, such as YTNR739."),
+    part(
+        "App ID",
+        "The App ID your TradeSmart API dashboard generated.",
+    ),
+];
+
+const ZEBU_KEY_PARTS: &[KeyPart] = &[
+    part("User ID", "Your Zebu user ID, such as Z56004."),
+    part(
+        "Client ID",
+        "The client ID of your Zebu app, such as Z56004_U.",
+    ),
+];
 
 const fn secret(label: &'static str, hint: &'static str) -> KeyField {
     KeyField {
         key: KeyName::ApiSecret,
         label,
         hint,
+        parts: &[],
         secret: true,
         required: true,
     }
@@ -94,6 +180,7 @@ const fn optional_secret(label: &'static str, hint: &'static str) -> KeyField {
         key: KeyName::ApiSecret,
         label,
         hint,
+        parts: &[],
         secret: true,
         required: false,
     }
@@ -104,6 +191,7 @@ const fn client_id(label: &'static str, hint: &'static str) -> KeyField {
         key: KeyName::ClientId,
         label,
         hint,
+        parts: &[],
         secret: false,
         required: true,
     }
@@ -114,6 +202,7 @@ const MARKET_KEY: KeyField = KeyField {
     label: "Market Data App Key",
     hint:
         "The Market Data API app key from the same XTS account. Quotes and the live feed need it.",
+    parts: &[],
     secret: false,
     required: false,
 };
@@ -122,6 +211,7 @@ const MARKET_SECRET: KeyField = KeyField {
     key: KeyName::ApiSecretMarket,
     label: "Market Data Secret Key",
     hint: "The Market Data API secret key from the same XTS account.",
+    parts: &[],
     secret: true,
     required: false,
 };
@@ -260,9 +350,10 @@ fn guide_d_to_g(broker: &str) -> Option<SetupGuide> {
         "dhan" => SetupGuide {
             name: "Dhan",
             fields: const { &[
-                key(
+                joined_key(
                     "Client ID and API Key",
-                    "Your Dhan Client ID and your app's API key joined by ::: (client_id:::api_key).",
+                    "Your Dhan Client ID and the API key of your Dhan app.",
+                    DHAN_KEY_PARTS,
                 ),
                 secret("API Secret", "The API secret of your Dhan app."),
             ] },
@@ -293,9 +384,10 @@ fn guide_d_to_g(broker: &str) -> Option<SetupGuide> {
         "fivepaisa" => SetupGuide {
             name: "5 Paisa",
             fields: const { &[
-                key(
+                joined_key(
                     "User Key, User ID and Client Code",
-                    "The User Key and User ID of your 5paisa app and your client code, joined by ::: (User_Key:::User_ID:::client_id).",
+                    "The User Key and User ID of your 5paisa app and your client code.",
+                    FIVEPAISA_KEY_PARTS,
                 ),
                 secret("Encryption Key", "The encryption key of your 5paisa app."),
             ] },
@@ -309,9 +401,10 @@ fn guide_d_to_g(broker: &str) -> Option<SetupGuide> {
         "flattrade" => SetupGuide {
             name: "Flattrade",
             fields: const { &[
-                key(
+                joined_key(
                     "Client ID and API Key",
-                    "Your Flattrade client ID and your app's API key joined by ::: (client_id:::api_key).",
+                    "Your Flattrade client ID and the API key of your Flattrade app.",
+                    FLATTRADE_KEY_PARTS,
                 ),
                 secret("API Secret", "The API secret of your Flattrade app."),
             ] },
@@ -567,9 +660,10 @@ fn guide_r_to_t(broker: &str) -> Option<SetupGuide> {
         "shoonya" => SetupGuide {
             name: "Shoonya",
             fields: const { &[
-                key(
+                joined_key(
                     "User ID and Client ID",
-                    "Your Shoonya user ID and your app's client ID joined by ::: (userid:::client_id).",
+                    "Your Shoonya user ID and the client ID of your Shoonya app.",
+                    SHOONYA_KEY_PARTS,
                 ),
                 secret("Secret Key", "The secret key of your Shoonya app."),
             ] },
@@ -594,9 +688,10 @@ fn guide_t_to_z(broker: &str) -> Option<SetupGuide> {
         "tradesmart" => SetupGuide {
             name: "TradeSmart",
             fields: const { &[
-                key(
-                    "User ID and App Key",
-                    "Your TradeSmart user ID and your app key joined by ::: (userid:::app_key).",
+                joined_key(
+                    "User ID and App ID",
+                    "Your TradeSmart user ID and the App ID of your TradeSmart app.",
+                    TRADESMART_KEY_PARTS,
                 ),
                 secret("Secret Key", "The secret key of your TradeSmart app."),
             ] },
@@ -619,9 +714,10 @@ fn guide_t_to_z(broker: &str) -> Option<SetupGuide> {
         "zebu" => SetupGuide {
             name: "Zebu",
             fields: const { &[
-                key(
+                joined_key(
                     "User ID and Client ID",
-                    "Your Zebu user ID and your app's client ID joined by ::: (userid:::client_id).",
+                    "Your Zebu user ID and the client ID of your Zebu app.",
+                    ZEBU_KEY_PARTS,
                 ),
                 secret("Secret Key", "The secret key of your Zebu app."),
             ] },
@@ -668,6 +764,94 @@ pub fn display_name(broker: &str) -> String {
 /// Whether the broker's keys include the redirect URL (redirect brokers).
 pub fn uses_redirect_url(broker: &str) -> bool {
     catalog::sign_in(broker) == SignIn::Redirect
+}
+
+/// Why `api_key` does not hold the values `broker` reads, or `None` when it
+/// does (web `utils/broker_keys.key_format_error`). A broker that reads
+/// several values joined by `:::` lists them as the `parts` of its key; a
+/// save is refused unless the key has exactly those values, none empty.
+/// Shared by both save paths.
+pub fn key_format_error(broker: &str, api_key: &str) -> Option<String> {
+    if api_key.is_empty() {
+        return None;
+    }
+    let g = guide(broker);
+    let parts = g
+        .fields
+        .iter()
+        .find(|f| f.key == KeyName::ApiKey)
+        .map_or(&[][..], |f| f.parts);
+    if parts.is_empty() {
+        return None;
+    }
+    let name = display_name(broker);
+    let values: Vec<&str> = api_key.split(KEY_PART_SEPARATOR).collect();
+    if values.len() != parts.len() {
+        let labels: Vec<&str> = parts.iter().map(|p| p.label).collect();
+        let (last, rest) = labels.split_last()?;
+        return Some(format!(
+            "{name} needs the {} and {last}, each in its own box.",
+            rest.join(", ")
+        ));
+    }
+    parts
+        .iter()
+        .zip(values)
+        .find(|(_, value)| value.trim().is_empty())
+        .map(|(p, _)| format!("Enter the {} to save {name}.", p.label))
+}
+
+const DOCS_BROKERS_URL: &str = "https://docs.openalgo.in/connect-brokers/brokers";
+
+/// Broker -> its page under `DOCS_BROKERS_URL` (web `DOCS_PAGES`). The
+/// crypto brokers have none yet.
+const DOCS_PAGES: &[(&str, &str)] = &[
+    ("aliceblue", "aliceblue"),
+    ("angel", "angelone"),
+    ("arrow", "arrow"),
+    ("compositedge", "compositedge"),
+    ("definedge", "definedge"),
+    ("dhan", "dhan"),
+    ("dhan_sandbox", "dhan-sandbox"),
+    ("firstock", "firstock"),
+    ("fivepaisa", "5paisa"),
+    ("fivepaisaxts", "5paisa-xts"),
+    ("flattrade", "flattrade"),
+    ("fyers", "fyers"),
+    ("groww", "groww"),
+    ("hdfcsecurities", "hdfc-securities"),
+    ("hdfcsky", "hdfc-sky"),
+    ("ibulls", "indiabulls-securities"),
+    ("iifl", "iifl-xts"),
+    ("iiflcapital", "iifl-capital"),
+    ("indmoney", "indmoney"),
+    ("jainamxts", "jainamxts"),
+    ("kotak", "kotak-securities"),
+    ("motilal", "motilal-oswal"),
+    ("mstock", "mstock"),
+    ("nubra", "nubra"),
+    ("nuvama", "nuvama"),
+    ("paytm", "paytm"),
+    ("pocketful", "pocketful"),
+    ("rmoney", "rmoney"),
+    ("rupeezy", "rupeezy-vortex"),
+    ("sahi", "sahi"),
+    ("samco", "samco"),
+    ("shoonya", "shoonya"),
+    ("tradejini", "tradejini"),
+    ("tradesmart", "tradesmart"),
+    ("upstox", "upstox"),
+    ("wisdom", "wisdom-capital"),
+    ("zebu", "zebu"),
+    ("zerodha", "zerodha"),
+];
+
+/// The broker's setup page on docs.openalgo.in, or `None` when it has none.
+pub fn docs_url(broker: &str) -> Option<String> {
+    DOCS_PAGES
+        .iter()
+        .find(|(b, _)| *b == broker)
+        .map(|(_, page)| format!("{DOCS_BROKERS_URL}/{page}"))
 }
 
 #[cfg(test)]
@@ -762,28 +946,98 @@ mod tests {
         }
     }
 
-    /// The `:::` formats the save checks are spelled out where they apply.
+    /// Web test/test_broker_keys.py::test_a_joined_key_is_checked_part_by_part.
     #[test]
-    fn joined_key_formats_are_named_in_the_hint() {
-        for (b, format) in [
-            ("dhan", "client_id:::api_key"),
-            ("flattrade", "client_id:::api_key"),
-            ("fivepaisa", "User_Key:::User_ID:::client_id"),
-            ("shoonya", "userid:::client_id"),
-            ("zebu", "userid:::client_id"),
-            ("tradesmart", "userid:::app_key"),
-        ] {
-            assert!(guide(b).fields[0].hint.contains(format), "{b}");
-            // Web login eval `credential-schema`: a key without the
-            // separator or with an extra part is refused at save, naming
-            // the layout.
-            for malformed in ["evalsplainkey", "a:::b:::c:::d"] {
-                let refused = crate::services::broker_config_service::BrokerConfigService::check_api_key_format(b, malformed);
+    fn a_joined_key_is_checked_part_by_part() {
+        assert_eq!(key_format_error("dhan", "client:::key"), None);
+        assert_eq!(key_format_error("fivepaisa", "ukey:::uid:::code"), None);
+        assert_eq!(key_format_error("zerodha", "anything"), None);
+        assert_eq!(
+            key_format_error("dhan", "only-one-part").as_deref(),
+            Some("Dhan needs the Client ID and API Key, each in its own box.")
+        );
+        assert_eq!(
+            key_format_error("fivepaisa", "ukey::::::code").as_deref(),
+            Some("Enter the User ID to save 5 Paisa.")
+        );
+        assert_eq!(
+            key_format_error("fivepaisa", "a:::b:::c:::d").as_deref(),
+            Some("5 Paisa needs the User Key, User ID and Client Code, each in its own box.")
+        );
+        // Shoonya, TradeSmart and Zebu read joined keys too, so theirs are checked as well.
+        for b in ["flattrade", "shoonya", "tradesmart", "zebu"] {
+            assert!(key_format_error(b, "one-part").is_some(), "{b}");
+            assert!(key_format_error(b, "userid:::").is_some(), "{b}");
+        }
+    }
+
+    /// Web test/test_broker_keys.py::test_each_joined_key_is_asked_for_one_box_per_part:
+    /// no trader types the `:::` a broker reads between the values of one key.
+    #[test]
+    fn each_joined_key_is_asked_for_one_box_per_part() {
+        let parted: Vec<(&str, Vec<&str>)> = ALL_BROKERS
+            .iter()
+            .flat_map(|b| {
+                guide(b)
+                    .fields
+                    .iter()
+                    .filter(|f| !f.parts.is_empty())
+                    .map(|f| (*b, f.parts.iter().map(|p| p.label).collect()))
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(
+            parted,
+            vec![
+                ("dhan", vec!["Client ID", "API Key"]),
+                ("fivepaisa", vec!["User Key", "User ID", "Client Code"]),
+                ("flattrade", vec!["Client ID", "API Key"]),
+                ("shoonya", vec!["User ID", "Client ID"]),
+                ("tradesmart", vec!["User ID", "App ID"]),
+                ("zebu", vec!["User ID", "Client ID"]),
+            ]
+        );
+        for b in ALL_BROKERS {
+            for f in guide(b).fields {
                 assert!(
-                    refused.is_err_and(|m| m.contains(format)),
-                    "{b} {malformed}"
+                    f.parts.is_empty() || f.key == KeyName::ApiKey,
+                    "{b}: only the API key comes in parts"
                 );
+                let texts = [f.label, f.hint]
+                    .into_iter()
+                    .chain(f.parts.iter().flat_map(|p| [p.label, p.hint]));
+                for text in texts {
+                    assert!(!text.contains(KEY_PART_SEPARATOR), "{b}: {text}");
+                    assert!(!text.is_empty(), "{b}");
+                }
             }
+        }
+    }
+
+    /// Web test/test_broker_keys.py::test_each_broker_links_to_its_own_setup_guide.
+    #[test]
+    fn each_broker_links_to_its_own_setup_guide() {
+        assert_eq!(
+            docs_url("fivepaisa").as_deref(),
+            Some("https://docs.openalgo.in/connect-brokers/brokers/5paisa")
+        );
+        assert_eq!(
+            docs_url("kotak").as_deref(),
+            Some("https://docs.openalgo.in/connect-brokers/brokers/kotak-securities")
+        );
+        // The crypto brokers have no page on docs.openalgo.in yet.
+        let without: Vec<&str> = ALL_BROKERS
+            .iter()
+            .copied()
+            .filter(|b| docs_url(b).is_none())
+            .collect();
+        assert_eq!(without, catalog::CRYPTO_BROKERS);
+        let pages: std::collections::HashSet<String> =
+            ALL_BROKERS.iter().filter_map(|b| docs_url(b)).collect();
+        assert_eq!(pages.len(), ALL_BROKERS.len() - without.len());
+        // No page names a broker outside the catalogue.
+        for (b, _) in DOCS_PAGES {
+            assert!(ALL_BROKERS.contains(b), "{b}");
         }
     }
 

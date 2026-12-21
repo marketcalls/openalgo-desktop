@@ -96,8 +96,14 @@ the security review of this release; both builds have them.
   lane; the web uses 64 MiB, 3 passes, 4 lanes).
 - **The live update socket refuses other sites** (and `Origin: null`);
   every Flow answer is `no-store`.
-- **Shoonya, Zebu and TradeSmart keys** must be saved in their joined form
-  (`userid:::client_id`, `userid:::app_key`), as the web's setup asks.
+- **Broker Configuration asks for each part of a joined key in its own
+  box** (OpenAlgo web c58e6bde7): 5 Paisa (User Key, User ID and Client
+  Code), Dhan and Flattrade (Client ID and API Key), Shoonya and Zebu (User
+  ID and Client ID) and TradeSmart (User ID and App ID). OpenAlgo joins them
+  the way the broker reads them, so you never type `:::`; a new key is
+  saved only with every box filled, and leaving them all blank keeps the
+  saved one. Each broker links to its setup page on docs.openalgo.in ("How
+  to get your <broker> keys"); CoinDCX and Delta Exchange have none yet.
 - **XTS brokers** (CompositEdge, RMoney and the others) keep the market
   data keys only once the sign-in stands, so the keys of another account
   never renew a live session.
@@ -106,6 +112,10 @@ the security review of this release; both builds have them.
 - **CoinDCX's best bid and ask** follow the book when one side empties.
 - **The broker pages ask for JSON** (OpenAlgo web 123499819): a visit
   after the sign-in has ended says so instead of showing a blank page.
+- **Building from source needs a Node.js from the December security
+  releases** (22.24.0, 24.24.0 or 26.15.1 or later, OpenAlgo web
+  71e8b2cbd), and the test coverage tool's semver is 7.8.6
+  (GHSA-rfgr-cjwv-66j6, OpenAlgo web 170d6abc9). The app ships no Node.js.
 
 ### Compatibility with OpenAlgo web
 
@@ -115,8 +125,9 @@ after this one describe what each changes for you.
 to `c3ebf2976` with what the desktop did with it, and
 `docs/web-sync/sync-2026-12-18b.md` those from `c3ebf2976` to `5a2b53c22`,
 `docs/web-sync/sync-2026-12-19.md` those from `5a2b53c22` to
-`166c16afe`, and `docs/web-sync/sync-2026-12-20.md` those from `166c16afe`
-to `123499819` (the web's v3 look is in 1.0.15).
+`166c16afe`, `docs/web-sync/sync-2026-12-20.md` those from `166c16afe`
+to `123499819` (the web's v3 look is in 1.0.15), and
+`docs/web-sync/sync-2026-12-21.md` those from `123499819` to `f3615814f`.
 
 - marketcalls/openalgo#2849 (OpenAlgo web f0aa8904e): RMoney's key login,
   market data session, history, margin, master contract and order updates

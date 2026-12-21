@@ -102,8 +102,8 @@ need your client ID:
 
 | Broker | Where the client ID goes |
 | --- | --- |
-| Dhan, Flattrade | In the first key, as `client_id:::api_key` |
-| Shoonya, Zebu, TradeSmart | In the first key, as `userid:::client_id` |
+| Dhan, Flattrade | The **Client ID** box, before the app's **API Key** box |
+| Shoonya, Zebu, TradeSmart | The **User ID** box, before the app's client ID or App ID |
 | Arrow, HDFC Sky, HDFC Securities, Rupeezy | The **Client ID** field |
 | Nuvama | The **Account ID** field |
 | Alice Blue | The **User ID** field |
