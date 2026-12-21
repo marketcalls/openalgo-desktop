@@ -14,10 +14,14 @@
 # workflow's signature), sets up instance "main" behind
 # nginx with a Let's Encrypt certificate, closes every port but SSH, HTTP and
 # HTTPS, turns on automatic security updates (no automatic reboot), hardens
-# the kernel's network settings, caps the journal, and asks for your
-# OpenAlgo login. SSH settings are not changed; when root may sign in with a
-# password and has a key, it offers (default no) to make root key-only.
-# Running it again changes nothing and says so.
+# the kernel's network settings and caps the journal. SSH settings are not
+# changed; when root may sign in with a password and has a key, it offers
+# (default no) to make root key-only. Every question is asked at the start;
+# then it runs on its own. It asks nothing about your OpenAlgo account: it
+# ends by printing a one-time link, https://<domain>/setup#<token>, that
+# creates the account in your browser (two-factor sign-in off; turn it on
+# later on Profile). Lost it? sudo openalgo-ctl setup-link. Running it again
+# changes nothing and says so.
 #
 # Options for unattended runs:
 #   --domain <name>    the domain (its DNS must point at this server)
@@ -30,6 +34,15 @@
 #   --no-tls           a self-signed certificate instead of Let's Encrypt (tests)
 #   --skip-verify      do not check the package's signature (warns, and the
 #                      install log records it); needed for a package you built
+#
+# A scripted install can create the account instead of printing the link:
+#   --admin-user <name> --admin-email <address>
+#   --admin-password-file <file>  the password, from a file only root can read
+#   --admin-password-stdin        the password, one line on standard input
+# The password is never a command-line value or an environment variable,
+# and never goes into the install log. For example:
+#   printf '%s' "$PW" | sudo ./install.sh --domain algo.example.com --email you@example.com \
+#       --admin-user trader --admin-email you@example.com --admin-password-stdin --yes
 
 set -euo pipefail
 
@@ -67,6 +80,10 @@ while [ $# -gt 0 ]; do
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
         --skip-verify) SKIP_VERIFY=1; shift ;;
+        --admin-user) ADMIN_USER="${2:?--admin-user needs a value}"; shift 2 ;;
+        --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
+        --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
+        --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
@@ -78,8 +95,10 @@ note_skip_verify
 detect_os native
 detect_arch
 INSTANCE=main
+read_admin_account
 read_domain "$DOMAIN_ARG"
 read_email "$EMAIL" "$DOMAIN" "$NO_TLS"
+ask_host_questions
 
 setup_timezone
 setup_swap
@@ -96,3 +115,5 @@ start_and_wait "$INSTANCE"
 report_changes
 print_summary "$INSTANCE" "$DOMAIN"
 print_host_summary
+print_account_step "$INSTANCE" "$DOMAIN"
+scrub_password

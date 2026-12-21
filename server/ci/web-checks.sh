@@ -99,7 +99,7 @@ echo "== The session cookie"
 req "${site}/auth/csrf-token" >/dev/null
 cookie=$(grep -i '^set-cookie: *session=' "$tmp/h" | head -n 1 | tr -d '\r' || true)
 if [ -z "$cookie" ]; then
-    echo "::warning::PENDING W6: no session cookie is issued before a sign-in; the cookie's flags are checked once CI can sign in (setup from the command line)."
+    ok "no session cookie before a sign-in (account-checks.sh checks its flags after one)"
 else
     echo "$cookie" | grep -qi 'httponly' || bad "The session cookie is not HttpOnly."
     echo "$cookie" | grep -qi 'samesite=lax' || bad "The session cookie is not SameSite=Lax."

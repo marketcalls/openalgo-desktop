@@ -9,7 +9,9 @@
 #   /etc/openalgo/proxy/<instance>.secret  the secret nginx proves itself to the
 #                                       instance with (root, 0600; native and Docker)
 #   /etc/openalgo/proxy/<instance>.nginx   the nginx line that sends it (root, 0600)
-#   /var/lib/openalgo/<instance>        its data folder (owner openalgo, 0700)
+#   /var/lib/openalgo/<instance>        its data folder (owner openalgo, 0700); until
+#                                       the account exists it holds setup-link, the
+#                                       one-time setup link's hash (owner only)
 #   /opt/openalgo-server/<instance>     a Docker instance: docker-compose.yaml, domain and
 #                                       proxy-secret (the secret's copy the container reads)
 #   /var/backups/openalgo/<instance>    backups (root, 0700), outside the data
@@ -80,6 +82,15 @@ ASSUME_YES=0
 CHANGED=0
 # 1 only with --skip-verify: the image's signature is not checked.
 SKIP_VERIFY=0
+# The answers ask_host_questions took up front (y or n); empty: asked when
+# the step runs (ask_yes_no).
+ANSWER_IST="" ANSWER_FAIL2BAN="" ANSWER_SIGNIN_JAIL="" ANSWER_ROOT_KEYS=""
+# A scripted install's account (--admin-user, --admin-email and the
+# password from --admin-password-file or --admin-password-stdin, read once
+# by read_admin_account). Empty: the install ends with the setup link.
+ADMIN_USER="" ADMIN_EMAIL="" ADMIN_PASSWORD_FILE="" ADMIN_PASSWORD_STDIN=0 ADMIN_PASSWORD=""
+# 1 once this run created an account.
+ACCOUNT_CREATED=0
 # Bumped when an entry script needs functions an older common.sh lacks: an
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
@@ -136,6 +147,41 @@ ask_yes_no() {
         [Yy] | [Yy][Ee][Ss]) return 0 ;;
         *) return 1 ;;
     esac
+}
+
+# <answer> as taken up front (y or n), else <question> asked now with
+# <default> (ask_yes_no).
+answered_or_ask() {
+    local answer="$1" question="$2" default="$3"
+    case "$answer" in
+        y) return 0 ;;
+        n) return 1 ;;
+    esac
+    ask_yes_no "$question" "$default"
+}
+
+# y or n for ask_yes_no's answer to <question> (<default>), for a variable.
+yes_or_no() {
+    if ask_yes_no "$1" "$2"; then echo y; else echo n; fi
+}
+
+# The questions the host steps would ask later, asked together at the start
+# on a terminal (not with --yes), so the rest of the run needs nobody. A
+# step whose answer was taken here does not ask again; one not asked here
+# asks when it runs.
+ask_host_questions() {
+    [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] || return 0
+    log_message "\nA few questions first; after them the installation runs on its own." "$BLUE"
+    if [ "$(current_timezone)" != "Asia/Kolkata" ]; then
+        ANSWER_IST=$(yes_or_no "$(ist_question)" y)
+    fi
+    ANSWER_FAIL2BAN=$(yes_or_no "$FAIL2BAN_QUESTION" n)
+    if [ "$ANSWER_FAIL2BAN" = y ]; then
+        ANSWER_SIGNIN_JAIL=$(yes_or_no "$SIGNIN_JAIL_QUESTION" n)
+    fi
+    if root_keys_only_offered; then
+        ANSWER_ROOT_KEYS=$(yes_or_no "$ROOT_KEYS_QUESTION" n)
+    fi
 }
 
 # ---------------------------------------------------------------- the host
@@ -229,14 +275,20 @@ install_host_packages() {
 
 # Market hours are in IST. The app keeps its own clock in IST whatever the
 # server's zone, so this only makes logs and the shell easier to read.
+current_timezone() {
+    timedatectl show -p Timezone --value 2>/dev/null || echo unknown
+}
+
+ist_question() {
+    echo "The server's time zone is $(current_timezone). Switch it to IST (Asia/Kolkata)?"
+}
+
 setup_timezone() {
-    local current
-    current=$(timedatectl show -p Timezone --value 2>/dev/null || echo unknown)
-    if [ "$current" = "Asia/Kolkata" ]; then
+    if [ "$(current_timezone)" = "Asia/Kolkata" ]; then
         log_message "Time zone: already IST." "$GREEN"
         return 0
     fi
-    if ask_yes_no "The server's time zone is ${current}. Switch it to IST (Asia/Kolkata)?" y; then
+    if answered_or_ask "$ANSWER_IST" "$(ist_question)" y; then
         timedatectl set-timezone Asia/Kolkata || check_status "Could not set the time zone."
         log_message "Time zone: IST." "$GREEN"
     fi
@@ -468,39 +520,158 @@ configure_public_address() {
         || check_status "Could not set the feed's address."
 }
 
-# `openalgo-server <command> --data <folder> <rest>` for a stopped instance,
-# native or Docker, as the service's user (the data folder's owner; setup
-# refuses a folder another user owns). setup and reset ask on the terminal,
-# so in Docker they get one (-it); they refuse while a server holds the
-# folder, which is why the instance is stopped first.
+# `openalgo-server <command> --data <folder> <rest>`, native or Docker, as
+# the service's user (the data folder's owner; the commands refuse a folder
+# another user owns). setup, reset and two-factor ask on the terminal, so in
+# Docker they get one (-it), and refuse while a server holds the folder,
+# which is why the instance is stopped first; a scripted setup
+# (--password-stdin) reads its standard input instead (-T). setup-link
+# runs beside a running server.
 run_server_command() {
-    local kind="$1" instance="$2" command="$3" tty=()
+    local kind="$1" instance="$2" command="$3" tty=(-T) arg
     shift 3
     if [ "$kind" = native ]; then
         as_service "$command" --data "${OPENALGO_DATA_ROOT}/${instance}" "$@"
     else
-        case "$command" in setup | reset) tty=(-it) ;; esac
-        compose "$instance" run --rm --no-deps ${tty[@]+"${tty[@]}"} openalgo-server "$command" --data /data "$@"
+        case "$command" in setup | reset | two-factor) tty=(-it) ;; esac
+        for arg in "$@"; do
+            [ "$arg" = --password-stdin ] && tty=(-T)
+        done
+        compose "$instance" run --rm --no-deps "${tty[@]}" openalgo-server "$command" --data /data "$@"
     fi
 }
 
-# Creates the account (W6) on a stopped instance, before its first start:
-# `openalgo-server setup` asks for the user name, email and password on the
-# terminal, then sets up two-factor sign-in there (a QR code for an
-# authenticator app, then its code). A run without a terminal leaves it for `openalgo-ctl setup`; a
-# setup that fails is not fatal and says how to run it again.
-create_account() {
-    local kind="$1" instance="$2"
-    # The authenticator's key is shown on the terminal only, never into a
-    # pipe or a log, so setup needs a terminal on both ends.
-    if [ ! -t 0 ] || [ ! -t 1 ]; then
-        log_message "Create your OpenAlgo account later with: sudo openalgo-ctl setup ${instance}" "$YELLOW"
+# ---------------------------------------------------------------- the account (W6)
+# Two-factor sign-in is off until the trader turns it on (Profile, TOTP
+# tab, or sudo openalgo-ctl two-factor on). By default an install asks
+# nothing about the account and ends with the one-time setup link that
+# creates it in the browser (print_account_step). A scripted install gives
+# the account with --admin-user, --admin-email and the password from
+# --admin-password-file or --admin-password-stdin: never as a value on the
+# command line or in the environment, never into the install log.
+
+# The rules auth_service::validate_password_strength holds a password to.
+password_strong() {
+    local p="$1" special='[!@#$%^&*]'
+    [ "${#p}" -ge 8 ] && [[ "$p" =~ [A-Z] ]] && [[ "$p" =~ [a-z] ]] && [[ "$p" =~ [0-9] ]] && [[ "$p" =~ $special ]]
+}
+
+# Reads the scripted account's password once: from --admin-password-file
+# (a regular file owned by root that no group or other user may read) or
+# from standard input (--admin-password-stdin, one line; typed without echo
+# on a terminal). Refuses half-given flags before anything is installed.
+read_admin_account() {
+    local mode owner
+    if [ -z "$ADMIN_USER" ] && [ -z "$ADMIN_EMAIL" ] && [ -z "$ADMIN_PASSWORD_FILE" ] \
+        && [ "$ADMIN_PASSWORD_STDIN" -eq 0 ]; then
         return 0
     fi
-    log_message "\nCreate your OpenAlgo login (user name, email and password), then set up two-factor sign-in with an authenticator app on your phone:" "$BLUE"
-    if ! run_server_command "$kind" "$instance" setup; then
-        log_message "The account was not created. Run this to create it: sudo openalgo-ctl setup ${instance}" "$YELLOW"
+    [ -n "$ADMIN_USER" ] && [ -n "$ADMIN_EMAIL" ] \
+        || die "A scripted account needs --admin-user and --admin-email, with --admin-password-file or --admin-password-stdin."
+    [ "${#ADMIN_USER}" -le 80 ] && [[ "$ADMIN_USER" =~ ^[^[:space:][:cntrl:]]+$ ]] \
+        || die "\"${ADMIN_USER}\" is not a user name: up to 80 characters, no spaces (--admin-user)."
+    valid_email "$ADMIN_EMAIL" || die "\"${ADMIN_EMAIL}\" is not an email address (--admin-email)."
+    if [ -n "$ADMIN_PASSWORD_FILE" ] && [ "$ADMIN_PASSWORD_STDIN" -eq 1 ]; then
+        die "Give the password with --admin-password-file or --admin-password-stdin, not both."
     fi
+    if [ -n "$ADMIN_PASSWORD_FILE" ]; then
+        [ -f "$ADMIN_PASSWORD_FILE" ] && [ ! -L "$ADMIN_PASSWORD_FILE" ] \
+            || die "${ADMIN_PASSWORD_FILE} is not a file (--admin-password-file)."
+        read -r owner mode < <(stat -c '%u %a' "$ADMIN_PASSWORD_FILE")
+        [ "$owner" = 0 ] && [ $((8#${mode} & 8#077)) -eq 0 ] \
+            || die "${ADMIN_PASSWORD_FILE} must belong to root and be readable by root only (sudo chown root: ${ADMIN_PASSWORD_FILE}; sudo chmod 600 ${ADMIN_PASSWORD_FILE}). Nothing was installed."
+        IFS= read -r ADMIN_PASSWORD < "$ADMIN_PASSWORD_FILE" || [ -n "$ADMIN_PASSWORD" ]
+    elif [ "$ADMIN_PASSWORD_STDIN" -eq 1 ]; then
+        if [ -t 0 ]; then
+            IFS= read -r -s -p "Password for ${ADMIN_USER} (not shown): " ADMIN_PASSWORD || true
+            echo >&2
+        else
+            IFS= read -r ADMIN_PASSWORD || [ -n "$ADMIN_PASSWORD" ]
+        fi
+    else
+        die "A scripted account needs its password: --admin-password-file <file> or --admin-password-stdin."
+    fi
+    password_strong "$ADMIN_PASSWORD" \
+        || die "The account's password needs at least 8 characters, with an uppercase letter, a lowercase letter, a number and one of !@#\$%^&*. Nothing was installed."
+    log_message "The OpenAlgo account ${ADMIN_USER} will be created with the password given (not shown or logged); two-factor sign-in stays off." "$NC"
+}
+
+# Creates the scripted account on a stopped instance with
+# `openalgo-server setup --password-stdin`: the password reaches it through
+# a pipe from printf (a shell builtin, so it is in no process list). An
+# account already there is left as it is.
+scripted_account() {
+    local kind="$1" instance="$2" said
+    [ -n "$ADMIN_USER" ] || return 0
+    if said=$(printf '%s\n' "$ADMIN_PASSWORD" | run_server_command "$kind" "$instance" setup \
+        --user "$ADMIN_USER" --email "$ADMIN_EMAIL" --password-stdin 2>&1); then
+        log_message "$said" "$GREEN"
+        case "$said" in *"was created"*) ACCOUNT_CREATED=1 ;; esac
+    else
+        log_message "$said" "$YELLOW"
+        log_message "The account was not created. Open the setup link below instead." "$YELLOW"
+    fi
+}
+
+# Whether <instance> (running) still waits for its account.
+needs_account() {
+    curl -s -m 10 -H "Host: $(instance_domain "$1")" \
+        "http://127.0.0.1:$(instance_http_port "$1")/auth/check-setup" | grep -q '"needs_setup": *true'
+}
+
+# The setup link of <instance>, printed for the operator only: on the
+# terminal (standard error), never into the install log, which records only
+# that a link was printed.
+print_setup_link() {
+    local instance="$1" domain="$2" said
+    if ! said=$(run_server_command "$(instance_kind "$instance")" "$instance" setup-link \
+        --site "https://${domain}" 2>&1); then
+        log_message "$said" "$YELLOW"
+        return 1
+    fi
+    printf '\n%b%s%b\n\n' "$GREEN" "$said" "$NC" >&2
+    printf 'A setup link for %s was printed (not kept in this log).\n' "$instance" >> "$LOG_FILE"
+}
+
+# The last step for each instance's account: the scripted account if one
+# was given and none exists yet (an instance that existed before this run
+# is stopped meanwhile), else the setup link; an account already there is
+# left as it is, and the run says so.
+print_account_step() {
+    local instance="$1" domain="$2" kind
+    kind=$(instance_kind "$instance")
+    if needs_account "$instance" && [ -n "$ADMIN_USER" ]; then
+        stop_instance "$instance"
+        scripted_account "$kind" "$instance"
+        start_and_wait "$instance"
+    fi
+    if needs_account "$instance"; then
+        log_message "\nCreate your OpenAlgo account in the browser with this one-time link (two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet):" "$BLUE"
+        print_setup_link "$instance" "$domain" \
+            || log_message "No setup link was made. Run: sudo openalgo-ctl setup-link ${instance}" "$YELLOW"
+        log_message "Lost the link, or it expired (7 days)? Run: sudo openalgo-ctl setup-link ${instance}" "$NC"
+    elif [ "$ACCOUNT_CREATED" -eq 1 ]; then
+        log_message "The OpenAlgo account of ${instance} was created. Sign in at https://${domain} with its password." "$GREEN"
+    else
+        log_message "The OpenAlgo account of ${instance} already exists; nothing about it was changed." "$GREEN"
+    fi
+}
+
+# Removes the scripted account's password from this run's log, in case any
+# command echoed it (none should), and from memory. Bash only: the password
+# is never an argument of another program.
+scrub_password() {
+    local line tmp
+    if [ -n "$ADMIN_PASSWORD" ] && [ -f "$LOG_FILE" ] && [ "$LOG_FILE" != /dev/null ]; then
+        tmp="${LOG_FILE}.scrub"
+        : > "$tmp"
+        chmod 0600 "$tmp"
+        while IFS= read -r line || [ -n "$line" ]; do
+            printf '%s\n' "${line//"$ADMIN_PASSWORD"/<password removed>}"
+        done < "$LOG_FILE" > "$tmp"
+        mv "$tmp" "$LOG_FILE"
+    fi
+    ADMIN_PASSWORD=""
 }
 
 stop_instance() {
@@ -1249,6 +1420,7 @@ real_ip_elsewhere() {
 # setting elsewhere reaches them unseen), and each site passing
 # site_signin_sources. Prints the proxies the jail must never ban.
 # Returns 1 for no.
+SIGNIN_JAIL_QUESTION="Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor."
 signin_jail_wanted() {
     local instance domain sources all="" config elsewhere i sites=() domains=()
     compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
@@ -1271,7 +1443,7 @@ signin_jail_wanted() {
         sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}") || return 1
         all="${all} ${sources}"
     done
-    ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor." n || return 1
+    answered_or_ask "$ANSWER_SIGNIN_JAIL" "$SIGNIN_JAIL_QUESTION" n || return 1
     # shellcheck disable=SC2086 # the networks, one per word
     printf '%s' "$(printf '%s\n' $all | sort -u | tr '\n' ' ')"
 }
@@ -1300,9 +1472,10 @@ fail2ban_jails() {
 # sender; this jail reads only the sign-in's wrong answers. The address
 # running this installer and this server are never banned. Nothing here
 # stops the installation.
+FAIL2BAN_QUESTION="Set up fail2ban to block addresses that keep failing SSH logins?"
 setup_fail2ban() {
     local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 proxies=""
-    ask_yes_no "Set up fail2ban to block addresses that keep failing SSH logins?" n || return 0
+    answered_or_ask "$ANSWER_FAIL2BAN" "$FAIL2BAN_QUESTION" n || return 0
     log_message "\nfail2ban..." "$BLUE"
     if ! (apt_install fail2ban); then
         log_message "fail2ban could not be installed. The installation continues without it." "$YELLOW"
@@ -1375,10 +1548,16 @@ root_has_ssh_key() {
     return 1
 }
 
+ROOT_KEYS_QUESTION="root can sign in to SSH with a password and also has an SSH key. Turn off root's password sign-in (its key keeps working; other users are not changed)?"
+
+root_keys_only_offered() {
+    [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && command -v sshd >/dev/null 2>&1 || return 1
+    [ "$(root_login_setting)" = yes ] && root_has_ssh_key
+}
+
 offer_root_keys_only() {
-    [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && command -v sshd >/dev/null 2>&1 || return 0
-    [ "$(root_login_setting)" = yes ] && root_has_ssh_key || return 0
-    ask_yes_no "root can sign in to SSH with a password and also has an SSH key. Turn off root's password sign-in (its key keeps working; other users are not changed)?" n || return 0
+    root_keys_only_offered || return 0
+    answered_or_ask "$ANSWER_ROOT_KEYS" "$ROOT_KEYS_QUESTION" n || return 0
     printf '# Written by the OpenAlgo installer at your request: root signs in to SSH\n# with its key only. Delete this file and reload ssh to undo.\nPermitRootLogin prohibit-password\n' \
         | put_host_file "$OPENALGO_SSH_ROOT_FILE" 0644 || true
     case "$(sshd -t >> "$LOG_FILE" 2>&1 && root_login_setting)" in
@@ -1706,7 +1885,8 @@ check_domain_free() {
 }
 
 # Creates native instance <instance> for <domain> with the next free ports,
-# sets its public address and offers to create the account. An instance
+# sets its public address and creates a scripted account (--admin-user and
+# the rest) before its first start. An instance
 # that exists is kept as it is (its domain must match).
 create_native_instance() {
     local instance="$1" domain="$2" offset
@@ -1727,7 +1907,7 @@ create_native_instance() {
     printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain"
     install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
     configure_public_address native "$instance" "$domain"
-    create_account native "$instance"
+    scripted_account native "$instance"
     CHANGED=1
     log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
 }
@@ -1770,7 +1950,7 @@ print_summary() {
     log_message "  Open:                  https://${domain}" "$NC"
     log_message "  Broker redirect URL:   https://${domain}/<broker>/callback (for example https://${domain}/zerodha/callback)" "$NC"
     log_message "  SDK and API base URL:  https://${domain}   feed: wss://${domain}/ws" "$NC"
-    log_message "  Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup|reset ${instance}" "$NC"
+    log_message "  Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset ${instance}" "$NC"
     log_message "After every restart of the server, sign in again: until then the API, webhooks and bots wait." "$YELLOW"
 }
 

@@ -10,12 +10,18 @@
 # and the next free ports from 5000 and 8765. Instances are reached by their
 # own domain only, never by port, so their sign-in cookies never meet. The
 # server itself is set up as by install.sh (firewall, security updates,
-# kernel settings, fail2ban when asked).
+# kernel settings, fail2ban when asked). Every question is asked at the
+# start. It ends by printing each new instance's one-time setup link, which
+# creates that trader's account in the browser (two-factor sign-in off until
+# they turn it on on Profile; a new link: sudo openalgo-ctl setup-link
+# <name>).
 #
 # Options for unattended runs:
 #   --site <name>=<domain>   an instance (repeat for each)
 #   --email <address>        the Let's Encrypt account's address (as install.sh)
 #   --version <x.y.z>, --yes, --deb <file>, --no-tls, --skip-verify   as install.sh
+#   --admin-user, --admin-email, --admin-password-file, --admin-password-stdin
+#                            as install.sh: the same account in every new instance
 
 set -euo pipefail
 
@@ -53,6 +59,10 @@ while [ $# -gt 0 ]; do
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
         --skip-verify) SKIP_VERIFY=1; shift ;;
+        --admin-user) ADMIN_USER="${2:?--admin-user needs a value}"; shift 2 ;;
+        --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
+        --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
+        --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
@@ -63,6 +73,7 @@ init_log install-multi
 note_skip_verify
 detect_os native
 detect_arch
+read_admin_account
 
 # Asked when no --site was given.
 ask_sites() {
@@ -85,6 +96,7 @@ for site in "${SITES[@]}"; do
     valid_instance_name "${site%%=*}" || die "\"${site%%=*}\" is not a usable instance name: lowercase letters, digits and dashes."
     validate_domain "${site#*=}" || die "\"${site#*=}\" is not a domain name."
 done
+ask_host_questions
 
 setup_timezone
 setup_swap
@@ -111,3 +123,7 @@ for site in "${SITES[@]}"; do
     print_summary "${site%%=*}" "${site#*=}"
 done
 print_host_summary
+for site in "${SITES[@]}"; do
+    print_account_step "${site%%=*}" "${site#*=}"
+done
+scrub_password

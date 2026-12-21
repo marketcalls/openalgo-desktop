@@ -164,7 +164,8 @@ jobs:
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
           # ufw on with only SSH first, as many VPS images come.
           - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback, prepare: --ufw-ssh-only }
-          - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: "" }
+          # The account from the scripted flags instead of the setup link.
+          - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: --scripted }
           - { name: debian-12, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:12" }
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
           - { name: debian-13-arm, os: ubuntu-24.04-arm, arch: arm64, kind: debian, image: "debian:13" }
@@ -353,6 +354,8 @@ jobs:
         run: |
           sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci" 2>&1 | tee "${RUNNER_TEMP}/second.txt"
           grep -q "Nothing changed" "${RUNNER_TEMP}/second.txt"
+          # Still no account: a new setup link, from the container.
+          grep -Eq "https://openalgo.ci.test/setup#[A-Za-z0-9_-]{43}" "${RUNNER_TEMP}/second.txt"
       - name: The signature check fails closed
         # Without --skip-verify an image the release workflow did not sign
         # is refused before anything is created, by the pinned cosign the
@@ -378,6 +381,15 @@ jobs:
         run: server/ci/web-checks.sh openalgo.ci.test 5000
       - name: What install-docker.sh did to the host (updates, kernel, journal, SSH, nginx)
         run: sudo server/ci/check-host.sh check openalgo.ci.test docker
+      - name: The account from the setup link over HTTPS, two-factor sign-in off
+        run: |
+          link=$(grep -Eo "https://openalgo.ci.test/setup#[A-Za-z0-9_-]{43}" "${RUNNER_TEMP}/second.txt" | tail -n 1)
+          password="Ci-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')a1!"
+          server/ci/account-checks.sh openalgo.ci.test "$password" "$link"
+          if sudo grep -rqF -- "${link#*#}" /var/log/openalgo-install /var/log/nginx; then
+            echo "::error::The setup link's token is in a log."
+            exit 1
+          fi
       - name: OWASP ZAP baseline through TLS (fails on a high-risk finding)
         run: |
           mkdir -p "${RUNNER_TEMP}/zap"

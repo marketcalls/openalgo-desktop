@@ -7,7 +7,14 @@
 #   openalgo-ctl logs    [instance]    the instance's log (follows on a terminal)
 #   openalgo-ctl restart [instance]    restart (you sign in again afterwards)
 #   openalgo-ctl backup  [instance]    stop, copy the data folder, start
-#   openalgo-ctl setup   [instance]    create the OpenAlgo login (stops the instance meanwhile)
+#   openalgo-ctl setup-link [instance] a new one-time link that creates the OpenAlgo
+#                                      account in the browser (replaces the last one)
+#   openalgo-ctl setup   [instance]    create the OpenAlgo account here instead, or turn on
+#                                      two-factor sign-in for it (stops the instance meanwhile)
+#   openalgo-ctl two-factor on|off [instance]
+#                                      two-factor sign-in on (shows a QR code here) or off,
+#                                      for a lost phone; asks for the account's password
+#                                      (stops the instance meanwhile)
 #   openalgo-ctl reset   [instance]    start fresh after a forgotten password (stops it meanwhile)
 #
 # The instance may be left out when there is only one. Run it as root
@@ -116,22 +123,30 @@ cmd_backup() {
     log_message "Backup of ${i}: ${dest}" "$GREEN"
 }
 
-# setup and reset open the data folder themselves, so the instance is
-# stopped meanwhile. A reset also removes the instance's backups: they hold
+# setup, two-factor and reset open the data folder themselves, so the
+# instance is stopped meanwhile. A reset also removes the instance's backups: they hold
 # the keys and secrets the reset dropped, openable with the old password
 # (as the app removes its own update backups on a fresh start).
 cmd_account() {
     local command="$1" i="$2" was_running=0
+    shift 2
     confirm_stop "$i"
     instance_running "$i" && was_running=1
     [ "$was_running" -eq 1 ] && stop_instance "$i"
-    if run_server_command "$(instance_kind "$i")" "$i" "$command"; then
+    if run_server_command "$(instance_kind "$i")" "$i" "$command" "$@"; then
         [ "$command" = reset ] && prune_backups "$i" 0
     else
         log_message "Nothing was changed." "$YELLOW"
     fi
     [ "$was_running" -eq 1 ] && start_instance "$i"
     return 0
+}
+
+# A new setup link (the server need not stop: it reads the link at every
+# check). Printed on the terminal only.
+cmd_setup_link() {
+    local i="$1"
+    run_server_command "$(instance_kind "$i")" "$i" setup-link --site "https://$(instance_domain "$i")"
 }
 
 main() {
@@ -154,6 +169,14 @@ main() {
         restart) cmd_restart "$(pick_instance "${1:-}")" ;;
         backup) cmd_backup "$(pick_instance "${1:-}")" ;;
         setup | reset) cmd_account "$command" "$(pick_instance "${1:-}")" ;;
+        setup-link) cmd_setup_link "$(pick_instance "${1:-}")" ;;
+        two-factor)
+            case "${1:-}" in
+                on | off) ;;
+                *) echo "Use: openalgo-ctl two-factor on|off [instance]" >&2; exit 2 ;;
+            esac
+            cmd_account two-factor "$(pick_instance "${2:-}")" "$1"
+            ;;
         *) echo "Unknown command \"${command}\"." >&2; usage >&2; exit 2 ;;
     esac
 }

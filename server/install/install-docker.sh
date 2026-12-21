@@ -19,10 +19,12 @@
 # compose file with the next free ports (5000+n, 8765+n) and network
 # (172.30.n.0/24) and the secret nginx proves itself with
 # (/etc/openalgo/proxy/<instance>.secret, root only, and its copy for the
-# container); asks for your OpenAlgo login; sets up the same nginx site,
-# certificate, firewall, security updates, kernel settings, journal cap
-# and fail2ban (asked) as install.sh; starts the container and waits
-# until it is healthy. Several domains on one server are several runs.
+# container); sets up the same nginx site, certificate, firewall, security
+# updates, kernel settings, journal cap and fail2ban (asked) as install.sh;
+# starts the container and waits until it is healthy; and prints the
+# one-time setup link that creates your OpenAlgo account in the browser, as
+# install.sh does. Every question is asked at the start. Several domains on
+# one server are several runs.
 #
 # The instance's name is its domain with dashes for dots. Changes of your
 # own go in docker-compose.override.yaml beside the compose file.
@@ -33,6 +35,7 @@
 #   --skip-verify     do not check the signatures of the image and the
 #                     package its files come from (warns, and the install
 #                     log records it); needed for an image you built
+#   --admin-user, --admin-email, --admin-password-file, --admin-password-stdin   as install.sh
 
 set -euo pipefail
 
@@ -70,6 +73,10 @@ while [ $# -gt 0 ]; do
         --skip-verify) SKIP_VERIFY=1; shift ;;
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
+        --admin-user) ADMIN_USER="${2:?--admin-user needs a value}"; shift 2 ;;
+        --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
+        --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
+        --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
@@ -192,7 +199,7 @@ create_docker_instance() {
     printf '%s\n' "$DOMAIN" > "${dir}/domain"
     compose "$INSTANCE" config -q || die "docker compose refused ${dir}/docker-compose.yaml."
     configure_public_address docker "$INSTANCE" "$DOMAIN"
-    create_account docker "$INSTANCE"
+    scripted_account docker "$INSTANCE"
     CHANGED=1
     log_message "Instance ${INSTANCE}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)) on 127.0.0.1, network 172.30.${offset}.0/24, ${image}." "$GREEN"
 }
@@ -212,9 +219,11 @@ init_log install-docker
 note_skip_verify
 detect_os docker
 detect_arch
+read_admin_account
 read_domain "$DOMAIN_ARG"
 read_email "$EMAIL" "$DOMAIN" "$NO_TLS"
 INSTANCE=$(instance_for_domain "$DOMAIN")
+ask_host_questions
 
 setup_timezone
 setup_swap
@@ -234,3 +243,5 @@ wait_healthy
 report_changes
 print_summary "$INSTANCE" "$DOMAIN"
 print_host_summary
+print_account_step "$INSTANCE" "$DOMAIN"
+scrub_password

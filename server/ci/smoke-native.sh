@@ -3,14 +3,27 @@
 # a trader runs it, on a fresh runner, with the CI package and a self-signed
 # certificate (docs/server-build.md, W8, W9 and W12). Run as root.
 #
-#   server/ci/smoke-native.sh <openalgo-server .deb> [--rollback]
+#   server/ci/smoke-native.sh <openalgo-server .deb> [--rollback] [--scripted]
 #
 # --rollback also proves update.sh puts the old version back when a new
-# one does not start (about five minutes).
+# one does not start (about five minutes). --scripted installs with the
+# account given (--admin-user, --admin-email, --admin-password-stdin)
+# instead of creating it with the printed setup link, and proves the
+# password reaches no log, process list or journal.
 
 set -euo pipefail
 deb="$(readlink -f "${1:?give the .deb}")"
-rollback="${2:-}"
+shift
+rollback="" scripted=""
+for option in "$@"; do
+    case "$option" in
+        --rollback) rollback=--rollback ;;
+        --scripted) scripted=--scripted ;;
+        *) echo "Unknown option ${option}." >&2; exit 2 ;;
+    esac
+done
+# The account's password: random, by the rules the app holds it to.
+password="Ci-$(head -c 18 /dev/urandom | base64 | tr -dc 'A-Za-z0-9')a1!"
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 install_dir="${here}/../install"
 domain=openalgo.ci.test
@@ -71,7 +84,23 @@ rm -rf "$unsigned"
 /usr/local/lib/openalgo-server/cosign version 2>&1 | grep -q 'v3\.1\.7' || bad "The pinned cosign is not installed."
 
 step "install.sh, first run (--skip-verify: the CI package is signed by nobody)"
-"${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain"
+if [ -n "$scripted" ]; then
+    # Every process's command line while it runs, best effort.
+    ( while :; do ps -eo args= 2>/dev/null; sleep 0.2; done ) > /tmp/ps.txt &
+    sampler=$!
+    printf '%s' "$password" | "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" \
+        --admin-user trader --admin-email trader@example.com --admin-password-stdin 2>&1 | tee /tmp/first.txt
+    kill "$sampler"
+    grep -q "The OpenAlgo account of main was created" /tmp/first.txt || bad "The scripted install did not create the account."
+    grep -q "/setup#" /tmp/first.txt && bad "The scripted install printed a setup link."
+    for where in /tmp/first.txt /tmp/ps.txt /var/log/openalgo-install; do
+        grep -rqF -f <(printf '%s\n' "$password") "$where" && bad "The password is in ${where}."
+    done
+    journalctl --no-pager -o cat | grep -qF -f <(printf '%s\n' "$password") && bad "The password is in the journal."
+else
+    "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
+    grep -Eq "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt || bad "The install did not print the setup link."
+fi
 grep -l -- "--skip-verify" /var/log/openalgo-install/install_*.log | grep -q . || bad "The install log does not record --skip-verify."
 systemctl is-active --quiet openalgo@main || bad "openalgo@main is not running."
 [ "$(stat -c '%a %U:%G' /var/lib/openalgo/main)" = "700 openalgo:openalgo" ] \
@@ -140,11 +169,30 @@ before=$(md5sum /etc/nginx/sites-available/openalgo-main /etc/openalgo/main.conf
 grep -q "Nothing changed" /tmp/second.txt || bad "The second run did not say nothing changed."
 [ "$before" = "$(md5sum /etc/nginx/sites-available/openalgo-main /etc/openalgo/main.conf /etc/openalgo/main.domain /etc/openalgo/proxy/main.secret)" ] \
     || bad "The second run changed the site or the instance's files."
+if [ -n "$scripted" ]; then
+    grep -q "already exists; nothing about it was changed" /tmp/second.txt || bad "The second run did not say the account was left as it was."
+fi
 
 step "openalgo-ctl"
 openalgo-ctl list
 openalgo-ctl status main | tee /tmp/status.txt
 grep -q "locked until you sign in" /tmp/status.txt || bad "openalgo-ctl status does not say the instance waits for a sign-in."
+
+step "The account over HTTPS, two-factor sign-in off"
+link=""
+if [ -z "$scripted" ]; then
+    # The second run replaced the first run's link; the newest is the one.
+    link=$(grep -Eo "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/second.txt | tail -n 1)
+    old=$(grep -Eo "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt | tail -n 1)
+    [ -n "$link" ] && [ "$link" != "$old" ] || bad "The second run did not print a new setup link."
+    for where in /var/log/openalgo-install /var/log/nginx; do
+        grep -rqF -- "${link#*#}" "$where" && bad "The setup link's token is in ${where}."
+    done
+    journalctl --no-pager -o cat | grep -qF -- "${link#*#}" && bad "The setup link's token is in the journal."
+fi
+"${here}/account-checks.sh" "$domain" "$password" "$link" || fail=1
+openalgo-ctl setup-link main > /tmp/link.txt 2>&1 && bad "openalgo-ctl setup-link made a link for an account that exists."
+grep -q "already exists" /tmp/link.txt || bad "openalgo-ctl setup-link did not say the account exists: $(cat /tmp/link.txt)"
 
 step "systemctl stop within 60 s"
 start=$(date +%s)
