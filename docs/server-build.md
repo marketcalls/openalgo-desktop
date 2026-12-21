@@ -963,7 +963,9 @@ distribution or release stops with a sentence pointing to Docker).
 
 1. Asks, in this order: the domain (subdomain detection as the web), the
    Let's Encrypt email, switch the server to IST (only when it is not),
-   the trader's OpenAlgo login (step 5), fail2ban for SSH (y/N).
+   the trader's OpenAlgo login (step 5), fail2ban for SSH and the sign-in
+   (y/N), and, only on a terminal when root may sign in to SSH with a
+   password and has a key, whether to make root key-only (y/N).
    Remote MCP is left to the app's own switch (Admin), where the desktop
    already keeps it. Takes `--domain`, `--email`, `--yes` and `--version`
    for unattended runs (used by CI).
@@ -996,15 +998,48 @@ distribution or release stops with a sentence pointing to Docker).
    `/socket.io/` and `/` to 5000 with the web's timeouts and
    `Connection ""`, the webhook access-log guard, plus
    `client_max_body_size` set to the app's own body limit, and
-   `limit_req` on `/api/` and `/` at the web Docker installer's 50 r/s and
-   10 r/s. `nginx -t` before every reload; a failed test restores the old
-   file.
-7. `ufw default deny incoming`, allow ssh and `Nginx Full`, enable.
-8. Optional fail2ban jail for SSH (the web's settings: 5 failures in 10
-   minutes, 1 hour ban, the installer's own address exempt).
-9. `systemctl enable --now openalgo@main`, waits for `/api/v1/ping`.
-10. Prints the URL, the broker redirect URL format
-    `https://<domain>/<broker>/callback`, and the `openalgo-ctl` commands.
+   `limit_req` per visitor never below the app's own limits: 100 r/s
+   (burst 200) on `/api/` (the app's `API_RATE_LIMIT`; the web Docker
+   installer's 50 r/s is below the web's own 100), 10 r/s on `/`, and 10
+   a minute (burst 10) on `/auth/login` and `/auth/login/totp`, keyed by a
+   map that gives a cross-site or same-site request (`Sec-Fetch-Site`) no
+   key, so a page on another site cannot spend the trader's allowance
+   (S-02). Beyond the web's sites: HTTP/2 in the form the installed nginx
+   takes (`http2 on;` from 1.25.1, the `listen` parameter before; web
+   517340b83), `client_header_timeout 15s`, `client_body_timeout` and
+   `send_timeout` 60 s, OCSP stapling only for a certificate that names a
+   responder (Let's Encrypt's name none since 2025, and stapling one makes
+   nginx warn), and dot paths refused except `/.well-known/` (the web
+   Docker site's rule after web 9aaa5bf0e). `nginx -t` before every
+   reload; a failed test restores the old file.
+7. `ufw default deny incoming`, allow ssh, every port sshd listens on, and
+   `Nginx Full`, enable.
+8. The host (`harden_host`, beyond the web): `unattended-upgrades` for the
+   security archive only, no automatic reboot
+   (`/etc/apt/apt.conf.d/51openalgo-security-updates`, which clears the
+   distribution's origins), `needrestart` told never to restart
+   `openalgo@*`, Docker or containerd (a restart locks the vault), kernel
+   network settings (`/etc/sysctl.d/90-openalgo-hardening.conf`: loose
+   `rp_filter`, no ICMP redirects or source routing, SYN cookies, martians
+   logged, `kptr_restrict`, `dmesg_restrict`, `fs.protected_*`; forwarding
+   and IPv6 router advertisements untouched), and a 1 GB journal cap unless
+   one is set. Each is its own file, rewritten only when it differs, and a
+   setting the host refuses (a container-based VPS) is a warning.
+9. Optional fail2ban (the web's SSH jail: 5 failures in 10 minutes, 1 hour
+   ban, `backend = systemd` without `/var/log/auth.log`; the installer's
+   own address found as the web finds it, through `sudo`). Beyond the web,
+   a jail on the sign-in: 10 answers of 401 to `POST /auth/login` or
+   `/auth/login/totp` in 10 minutes ban for an hour. The web keeps nginx
+   jails off because its rate limit covers webhooks; this one reads only
+   wrong passwords and codes, never 403 or 429, which a cross-site page
+   can make the trader's own browser cause.
+10. SSH is not changed, except root's password sign-in when the trader
+    answers yes to the question in step 1 (`sshd -t` and `sshd -T` checked,
+    the file removed if another setting decides).
+11. `systemctl enable --now openalgo@main`, waits for `/api/v1/ping`.
+12. Prints the URL, the broker redirect URL format
+    `https://<domain>/<broker>/callback`, the `openalgo-ctl` commands, and
+    what it did to the host (and whether an update waits for a reboot).
 
 **`install-multi.sh`**: asks how many instances and a domain for each (as
 the web); instance `i` gets service `openalgo@<name>`, data
@@ -1245,7 +1280,7 @@ runners), so no Windows or macOS server job:
 | `server-test` | ubuntu-22.04, ubuntu-22.04-arm | builds `dist/runner-embedded.js` first (the other Rust jobs embed a stand-in page with no engine in it, CLAUDE.md), then `cargo test --no-default-features --features server,test-support --locked`: the HTTP contract tests against the golden fixtures, the WebSocket protocol tests, the runner, `EmbeddedHost` and its `Intl` shim and limits (W4), and the W5 and W6 tests, on the server feature set |
 | `server-conformance` | ubuntu-22.04 | checks out `marketcalls/openscript` at the commit of the pinned `openalgo-script` version's tag and runs its conformance suite through the embedded host's adapter (W4); fails on any case the desktop's run of the engine passes and the embedded host does not |
 | `server-deb` | ubuntu-22.04 (amd64), ubuntu-22.04-arm (arm64) | builds both `.deb`s, checks the glibc baseline, `dpkg-deb --info` shows no GUI dependency, uploads them as artifacts |
-| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, `setup` with a piped password, TOTP enrollment, sign-in through nginx, an API key, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back. GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
+| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, `setup` with a piped password, TOTP enrollment, sign-in through nginx, an API key, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back, and the host settings (`server/ci/check-host.sh`: security updates for the security archive only with no reboot, every kernel setting applied, the journal's cap, SSH untouched, `server_tokens off`, HTTP/2, the sign-in limit live and not spent by cross-site requests, the fail2ban jails and the sign-in filter against a real log line; `server-web-scan` runs the same after `install-docker.sh`, forwarding still on). GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
 | `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | `hadolint`; Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test it with the compose file of W10: healthcheck green, user 1000:1000, read-only root, no capabilities, `NoNewPrivs`, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; Trivy, failing on a fixable HIGH or CRITICAL finding outside `.trivyignore`; on `master` push by digest to GHCR |
 | `server-web-scan` | ubuntu-latest | the CI image behind a TLS-terminating nginx in the job (a self-signed certificate, the W9 site): a script of `curl` checks (every security header of W5 on a page, an API answer and an error; the cookie's `Secure`, `HttpOnly` and `SameSite=Lax`; a refused foreign `Host` and IP address; the locked 503 on `/api/v1`; an anonymous request to every non-public route refused, read from the reviewed public-route list in `server/tests.rs`; a foreign `Origin` refused on `/ws`); then an OWASP ZAP baseline scan, failing on any high-risk finding |
 | `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, sign with cosign (keyless), attach SBOM and provenance |
@@ -1346,14 +1381,20 @@ The app binds to loopback natively and to the container's own network in
 Docker, with ports published on `127.0.0.1`; nginx is the only way in. On top
 of W5 and W6:
 
-- Firewall: only 22, 80 and 443 open (ufw). Ports 5000 and 8765 never
-  exposed. Docker's own iptables rules do not open them, because they are
-  published on `127.0.0.1` only.
+- Firewall: only 22 (and sshd's own port), 80 and 443 open (ufw). Ports
+  5000 and 8765 never exposed. Docker's own iptables rules do not open
+  them, because they are published on `127.0.0.1` only.
 - TLS from Let's Encrypt, renewed by certbot's timer with an nginx reload
-  hook; HSTS; the web's TLS settings.
-- `limit_req` at nginx in front of the app's own per-endpoint limits.
-- The `ubuntu-secure-hosting` skill's baseline: SSH keys only, fail2ban,
-  sysctl, unattended security updates. Optional Cloudflare proxy in front
+  hook; HSTS; the web's TLS settings; HTTP/2; `server_tokens off`.
+- `limit_req` at nginx in front of the app's own per-endpoint limits and
+  never below them, the sign-in's not spendable by a cross-site page.
+- The host (W9, step 8): automatic security updates without reboots or
+  restarts of OpenAlgo, kernel network settings, a capped journal;
+  fail2ban for SSH and the sign-in when asked. SSH keys only stays the
+  trader's choice: the installers change SSH only to make root key-only,
+  asked, when root has a key (the maintainer signs in with passwords from
+  several computers). CI checks every setting on the runners
+  (`server/ci/check-host.sh`). Optional Cloudflare proxy in front
   (WebSockets are supported); then nginx takes the client address from
   `CF-Connecting-IP` only for Cloudflare's published ranges, and the app
   still trusts nginx alone.
