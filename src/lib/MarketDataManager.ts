@@ -619,8 +619,16 @@ export class MarketDataManager {
             existing.connectionEpoch === this.connectionEpoch
           const newData: MarketData = sameSession ? { ...existing.data } : {}
 
+          // Desktop: a depth frame before its instrument's first quote
+          // carries `ltp` 0 (docs/port/market-data-frames.md), which is "no
+          // price yet", never a price: the last known one is kept, so a page
+          // does not show 0.00 over the price it polled (issue #261).
+          const tradedPrice =
+            typeof marketDataPayload.ltp === 'number' && marketDataPayload.ltp > 0
+              ? marketDataPayload.ltp
+              : undefined
           Object.assign(newData, {
-            ltp: marketDataPayload.ltp ?? newData.ltp,
+            ltp: tradedPrice ?? newData.ltp,
             open: marketDataPayload.open ?? newData.open,
             high: marketDataPayload.high ?? newData.high,
             low: marketDataPayload.low ?? newData.low,
