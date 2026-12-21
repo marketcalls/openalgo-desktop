@@ -99,11 +99,15 @@ It asks:
    OpenAlgo's sign-in** (10 wrong passwords or authenticator codes in 10
    minutes block the address from HTTP and HTTPS for an hour; SSH stays
    open to it). The default is no, and the question is not asked when your
-   domain goes through Cloudflare's proxy (the orange cloud): nginx then
+   domain goes through Cloudflare's proxy (the orange cloud) and its
+   OpenAlgo site does not read the visitor's address from Cloudflare
+   (`real_ip_header CF-Connecting-IP` and `set_real_ip_from` for every one
+   of [Cloudflare's ranges](https://www.cloudflare.com/ips/)): nginx then
    sees Cloudflare's addresses, and blocking one would block every
    visitor. Answer no if any other proxy or CDN sits in front of the
-   server. If you set nginx to read the visitor's address from your proxy
-   (`set_real_ip_from`), the proxies themselves are never blocked.
+   server. The proxies a site reads the visitor from are never blocked,
+   and a site that trusts too wide a network as its proxy (wider than /8,
+   or /16 for IPv6) keeps this off.
 6. **Only when root can sign in to SSH with a password and already has an
    SSH key:** whether to turn off root's password sign-in, so root signs in
    with its key only. The default is no, and nothing else about SSH is

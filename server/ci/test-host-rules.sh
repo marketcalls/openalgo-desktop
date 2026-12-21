@@ -2,8 +2,10 @@
 # CI (server.yml, server-shellcheck): the host rules in
 # server/install/lib/common.sh that decide from text the server gives them:
 # which SSH ports the firewall lets in (valid_ssh_ports, from `sshd -T`
-# only) and which addresses are Cloudflare's proxy (address_in_ranges with
-# OPENALGO_CLOUDFLARE_RANGES), where fail2ban must not watch the sign-in.
+# only), which addresses are Cloudflare's proxy (address_in_ranges with
+# OPENALGO_CLOUDFLARE_RANGES), and when fail2ban may watch an OpenAlgo
+# site's sign-in and which proxies it must never ban (proxy_sources,
+# networks_cover, site_signin_sources).
 #
 #   server/ci/test-host-rules.sh
 
@@ -43,5 +45,56 @@ same "a server's own address" "$(cloudflare 203.0.113.7)" no
 same "loopback (CI's domain)" "$(cloudflare 127.0.0.1)" no
 same "an IPv6 server" "$(cloudflare 2001:db8::1)" no
 same "not an address" "$(cloudflare not-an-address)" no
+
+same "proxies: unix sockets and names dropped" "$(proxy_sources unix: unix:/run/x.sock proxy.example 10.0.0.0/8 192.0.2.7)" "10.0.0.0/8 192.0.2.7/32"
+same "proxies: none" "$(proxy_sources)" ""
+refused() { if proxy_sources "$@" >/dev/null; then echo accepted; else echo refused; fi; }
+same "proxies: every IPv4 address" "$(refused 0.0.0.0/0)" refused
+same "proxies: every IPv6 address" "$(refused ::/0)" refused
+same "proxies: wider than /8" "$(refused 10.0.0.0/8 64.0.0.0/7)" refused
+same "proxies: wider than /16 (IPv6)" "$(refused 2001::/15)" refused
+same "proxies: /16 (IPv6)" "$(refused 2001:db8::/16)" accepted
+
+covers() { if networks_cover "$@"; then echo yes; else echo no; fi; }
+# shellcheck disable=SC2086 # one argument per range
+same "Cloudflare's list covers itself" "$(covers $OPENALGO_CLOUDFLARE_RANGES -- $OPENALGO_CLOUDFLARE_RANGES)" yes
+# shellcheck disable=SC2086
+same "one Cloudflare range missing" "$(covers ${OPENALGO_CLOUDFLARE_RANGES#* } -- $OPENALGO_CLOUDFLARE_RANGES)" no
+# shellcheck disable=SC2086
+same "nothing covers nothing set" "$(covers -- $OPENALGO_CLOUDFLARE_RANGES)" no
+
+# A site's own settings decide; the DNS answer is stood in for.
+sites=$(mktemp -d)
+trap 'rm -rf "$sites"' EXIT
+CLOUDFLARE_DOMAIN=cf.example
+domain_behind_cloudflare() { [ "$1" = "$CLOUDFLARE_DOMAIN" ]; }
+site() {
+    local name="$1"
+    shift
+    printf 'server {\n    server_name x;\n' > "${sites}/${name}"
+    printf '    %s\n' "$@" >> "${sites}/${name}"
+    printf '}\n' >> "${sites}/${name}"
+    echo "${sites}/${name}"
+}
+watch() { local out; if out=$(site_signin_sources "$1" "$2" 2>/dev/null); then echo "yes:${out}"; else echo no; fi; }
+cf_lines=()
+for r in $OPENALGO_CLOUDFLARE_RANGES; do cf_lines+=("set_real_ip_from ${r};"); done
+same "no proxy, no real_ip" "$(watch direct.example "$(site direct)")" "yes:"
+same "Cloudflare without real_ip" "$(watch cf.example "$(site cf-plain)")" no
+# shellcheck disable=SC2086 # one argument per range
+same "Cloudflare with its header and every range" \
+    "$(watch cf.example "$(site cf-full 'real_ip_header CF-Connecting-IP;' "${cf_lines[@]}")")" \
+    "yes:$(proxy_sources $OPENALGO_CLOUDFLARE_RANGES)"
+same "Cloudflare with every range but another header" \
+    "$(watch cf.example "$(site cf-xff 'real_ip_header X-Forwarded-For;' "${cf_lines[@]}")")" no
+same "Cloudflare with its header and a range missing" \
+    "$(watch cf.example "$(site cf-part 'real_ip_header CF-Connecting-IP;' "${cf_lines[@]:1}")")" no
+same "Cloudflare with its header and every address trusted" \
+    "$(watch cf.example "$(site cf-all 'real_ip_header CF-Connecting-IP;' 'set_real_ip_from 0.0.0.0/0;')")" no
+same "no proxy but every address trusted" "$(watch direct.example "$(site direct-all 'set_real_ip_from 0.0.0.0/0;')")" no
+same "an own proxy, with a socket and a name dropped" \
+    "$(watch direct.example "$(site own 'set_real_ip_from 10.1.0.0/16;' 'set_real_ip_from unix:;' 'set_real_ip_from lb.example;')")" \
+    "yes:10.1.0.0/16"
+same "no site file" "$(watch direct.example "${sites}/missing")" no
 
 exit "$fail"

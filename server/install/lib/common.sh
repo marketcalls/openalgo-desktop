@@ -1128,64 +1128,104 @@ a = ipaddress.ip_address(sys.argv[1])
 sys.exit(0 if any(a in ipaddress.ip_network(n) for n in sys.argv[2:]) else 1)' "$@" 2>/dev/null
 }
 
-# The first OpenAlgo domain on this server whose DNS answers with a
-# Cloudflare address (its proxy, the orange cloud), or nothing.
+# Whether <domain>'s DNS answers with a Cloudflare address (its proxy, the
+# orange cloud).
 domain_behind_cloudflare() {
-    local instance domain address
-    # shellcheck disable=SC2086 # one argument per range
-    for instance in $(native_instances) $(docker_instances); do
-        domain=$(instance_domain "$instance")
-        [ -n "$domain" ] || continue
-        for address in $(getent ahosts "$domain" 2>/dev/null | awk '{print $1}' | sort -u); do
-            if address_in_ranges "$address" $OPENALGO_CLOUDFLARE_RANGES; then
-                echo "$domain"
-                return 0
-            fi
-        done
+    local address
+    for address in $(getent ahosts "$1" 2>/dev/null | awk '{print $1}' | sort -u); do
+        # shellcheck disable=SC2086 # one argument per range
+        address_in_ranges "$address" $OPENALGO_CLOUDFLARE_RANGES && return 0
     done
+    return 1
 }
 
-# The proxies nginx reads the visitor's address behind (set_real_ip_from),
-# set by you; nothing when nginx logs the connecting address.
-nginx_real_ip_sources() {
-    nginx -T 2>/dev/null | awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' | sort -u | tr '\n' ' '
+# The proxy addresses among <sources> (an nginx site's set_real_ip_from
+# values), as networks, for the sign-in jail's ignoreip. Anything that is
+# not an address or network (unix:, a name) is dropped. Fails when one
+# trusts too much: a network wider than /8 (IPv4) or /16 (IPv6), /0
+# included, lets nearly anyone name the visitor and pick whom to ban.
+proxy_sources() {
+    python3 -c 'import ipaddress, sys
+out = set()
+for s in sys.argv[1:]:
+    if s.startswith("unix:"):
+        continue
+    try:
+        n = ipaddress.ip_network(s, strict=False)
+    except ValueError:
+        continue
+    if n.prefixlen < (8 if n.version == 4 else 16):
+        sys.exit(1)
+    out.add(str(n))
+print(" ".join(sorted(out)))' "$@"
 }
 
-# Whether to watch OpenAlgo's sign-in, asked apart from SSH, default no.
-# The jail bans the address nginx logs. Behind a proxy or CDN without
-# real_ip that is the proxy's, and banning it would block every visitor,
-# so behind Cloudflare's proxy it is not offered at all; with real_ip set,
-# the proxies themselves are never banned (printed for the jail's
-# ignoreip). Returns 1 for no.
-signin_jail_wanted() {
-    local proxied real_ip
-    compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
-    real_ip=$(nginx_real_ip_sources)
-    if [ -z "$real_ip" ]; then
-        proxied=$(domain_behind_cloudflare)
-        if [ -n "$proxied" ]; then
-            log_message "fail2ban does not watch OpenAlgo's sign-in: ${proxied} goes through Cloudflare's proxy, so nginx sees Cloudflare's addresses, and banning one would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+# Whether the networks before "--" cover every network after it.
+networks_cover() {
+    python3 -c 'import ipaddress, sys
+i = sys.argv.index("--")
+have = [ipaddress.ip_network(s) for s in sys.argv[1:i]]
+need = [ipaddress.ip_network(s) for s in sys.argv[i + 1:]]
+sys.exit(0 if all(any(n.version == h.version and n.subnet_of(h) for h in have) for n in need) else 1)' "$@" 2>/dev/null
+}
+
+# Whether the sign-in jail can watch <domain>'s OpenAlgo site <site file>,
+# whose access log shows the address it would ban: the connecting address,
+# or with real_ip set in that site the visitor's from its proxies. Prints
+# those proxies for the jail's ignoreip; fails, saying why, when a ban
+# could fall on a proxy and so on every visitor. Only the site's own file
+# is read: settings elsewhere on the host do not decide what this log holds.
+site_signin_sources() {
+    local domain="$1" site="$2" raw=() sources
+    [ -f "$site" ] || return 1
+    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "$site" | tr '\n' ' ')"
+    if ! sources=$(proxy_sources ${raw[@]+"${raw[@]}"}); then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: ${site} trusts too wide a network as its proxy (set_real_ip_from), so a ban could fall on anyone." "$YELLOW"
+        return 1
+    fi
+    if domain_behind_cloudflare "$domain"; then
+        # shellcheck disable=SC2086 # one argument per network
+        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "$site"             || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (real_ip_header CF-Connecting-IP, and set_real_ip_from for every Cloudflare range), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
             return 1
         fi
     fi
-    ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN (Cloudflare's orange cloud, for example) sits in front of this server without real_ip set in nginx: it would ban the proxy, and with it every visitor." n || return 1
-    printf '%s' "$real_ip"
+    printf '%s' "$sources"
+}
+
+# Whether to watch OpenAlgo's sign-in, asked apart from SSH, default no,
+# and only when every OpenAlgo site's log names visitors, never a proxy
+# (site_signin_sources). Prints the proxies the jail must never ban.
+# Returns 1 for no.
+signin_jail_wanted() {
+    local instance domain sources all=""
+    compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
+    for instance in $(native_instances) $(docker_instances); do
+        domain=$(instance_domain "$instance")
+        [ -n "$domain" ] || continue
+        sources=$(site_signin_sources "$domain" "${NGINX_AVAILABLE}/openalgo-${instance}") || return 1
+        all="${all} ${sources}"
+    done
+    ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor." n || return 1
+    # shellcheck disable=SC2086 # the networks, one per word
+    printf '%s' "$(printf '%s\n' $all | sort -u | tr '\n' ' ')"
 }
 
 # The jails: SSH with the web's settings (5 failures in 10 minutes, a 1 hour
 # ban), and with <signin> 1 OpenAlgo's sign-in (10 wrong passwords or codes
 # in 10 minutes, a 1 hour ban from HTTP and HTTPS only, so SSH is never
 # closed by it; the app's own limits slow a guesser long before that).
-# <ignore> is never banned.
+# <ignore> is never banned by either; <signin_ignore> adds what only the
+# sign-in jail must never ban (the sites' proxies).
 fail2ban_jails() {
-    local ignore="$1" signin="$2"
+    local ignore="$1" signin="$2" signin_ignore="${3:-}"
     printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file.\n'
     printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
     # Without rsyslog (Debian 12 and 13) SSH logins are only in the journal.
     [ -f /var/log/auth.log ] || printf 'backend = systemd\n'
     [ "$signin" -eq 1 ] || return 0
     printf '\n[openalgo-signin]\nenabled = true\nfilter = openalgo-signin\nport = http,https\n'
-    printf 'logpath = /var/log/nginx/*_access.log\nbackend = auto\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
+    printf 'logpath = /var/log/nginx/*_access.log\nbackend = auto\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "${ignore}${signin_ignore:+ ${signin_ignore}}"
 }
 
 # fail2ban, asked (default no), as the web's installers: SSH, and beyond the
@@ -1196,7 +1236,7 @@ fail2ban_jails() {
 # running this installer and this server are never banned. Nothing here
 # stops the installation.
 setup_fail2ban() {
-    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 real_ip
+    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 proxies=""
     ask_yes_no "Set up fail2ban to block addresses that keep failing SSH logins?" n || return 0
     log_message "\nfail2ban..." "$BLUE"
     if ! (apt_install fail2ban); then
@@ -1206,12 +1246,11 @@ setup_fail2ban() {
     [ -f /var/log/auth.log ] || (apt_install python3-systemd) || true
     ip=$(ssh_client_address)
     [ -z "$ip" ] || ignore="${ignore} ${ip}"
-    if real_ip=$(signin_jail_wanted); then
+    if proxies=$(signin_jail_wanted); then
         signin=1
-        [ -z "$real_ip" ] || ignore="${ignore} ${real_ip% }"
         if signin_filter | put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf 0644; then changed=1; fi
     fi
-    if fail2ban_jails "$ignore" "$signin" | put_host_file "$jail" 0644; then changed=1; fi
+    if fail2ban_jails "$ignore" "$signin" "${proxies% }" | put_host_file "$jail" 0644; then changed=1; fi
     if [ "$changed" -eq 1 ] || ! systemctl is-active --quiet fail2ban; then
         CHANGED=1
         if ! { systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban; }; then

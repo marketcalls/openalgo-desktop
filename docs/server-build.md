@@ -1041,11 +1041,16 @@ Docker).
    its rate limit covers webhooks; this one reads only wrong passwords and
    codes, never 403 or 429, which a cross-site page can make the trader's
    own browser cause. The jail bans the address nginx logs, which behind a
-   proxy without `real_ip` is the proxy's: it is not offered when a
-   domain's DNS answers with one of Cloudflare's published ranges and
-   nginx has no `set_real_ip_from`, the question tells the trader to say
-   no behind any other proxy or CDN, and with `set_real_ip_from` set those
-   sources join `ignoreip`.
+   proxy without `real_ip` is the proxy's, so it is offered only when every
+   OpenAlgo site's own file (never the rest of the host's nginx) names
+   visitors (`site_signin_sources`): a domain whose DNS answers with one of
+   Cloudflare's published ranges needs `real_ip_header CF-Connecting-IP`
+   and `set_real_ip_from` covering every one of those ranges in its site;
+   a `set_real_ip_from` wider than /8 (IPv4) or /16 (IPv6), `/0` included,
+   keeps the jail off; `unix:` and names are dropped. The question tells
+   the trader to say no behind any other proxy or CDN. The sites' proxies
+   join only this jail's `ignoreip`; the SSH jail exempts only loopback
+   and the installer's own address.
 10. SSH is not changed, except root's password sign-in when the trader
     answers yes to the question in step 1 (`sshd -t` and `sshd -T` checked,
     the file removed if another setting decides).
