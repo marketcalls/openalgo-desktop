@@ -7,6 +7,8 @@
 //! | `config` | show or set the public addresses while the server is stopped ([`settings`]) |
 //! | `status` | whether a server has the folder open, and whether it is waiting for a sign-in ([`status`]); with `--health`, the container healthcheck |
 //! | `setup`, `reset` | create the account, or start it fresh with a new password, while the server is stopped ([`account`]) |
+//! | `setup-link` | a one-time link that creates the account in the browser, while the server runs or not ([`setup_link`]) |
+//! | `two-factor` | turn two-factor sign-in on (an authenticator shown here) or off (a lost phone), while the server is stopped ([`two_factor`]) |
 //! | `mcp`    | the MCP stdio server for AI clients, as `openalgo-desktop mcp` |
 //!
 //! Everything comes from flags: no environment variable and no `.env`
@@ -17,10 +19,14 @@
 
 mod account;
 mod cli;
+#[cfg(test)]
+mod script;
 mod serve;
 mod settings;
+mod setup_link;
 mod status;
 mod terminal;
+mod two_factor;
 
 use cli::Command;
 use std::io::Write;
@@ -45,7 +51,9 @@ pub fn main(args: &[String]) -> ExitCode {
         Command::Config { data, change } => settings::run(&data, change),
         Command::Status { data, http } => status::run(&data, http),
         Command::Health { http } => status::health(http),
-        Command::Setup { data } => account::setup(&data),
+        Command::Setup { data, scripted } => account::setup(&data, scripted),
+        Command::SetupLink { data, site } => setup_link::run(&data, site.as_deref()),
+        Command::TwoFactor { data, on } => two_factor::run(&data, on),
         Command::Reset { data } => account::reset(&data),
         Command::Mcp(rest) => {
             let code = crate::mcp::stdio::main(&rest);

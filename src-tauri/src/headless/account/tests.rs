@@ -2,98 +2,38 @@
 //! opens it (no keychain, W3), with the terminal's answers scripted.
 
 use super::*;
+use crate::headless::script::{Script, CODE, CODE_ASKED, OFFER_ASKED, PASSWORD_ASKED};
 use crate::security::SignInFrom;
 use crate::services::auth_service::LoginOutcome;
-use std::collections::VecDeque;
 
-const USER: &str = "trader";
-const EMAIL: &str = "trader@example.com";
-const PASSWORD: &str = "Secret@123";
+pub(in crate::headless) const USER: &str = "trader";
+pub(in crate::headless) const EMAIL: &str = "trader@example.com";
+pub(in crate::headless) const PASSWORD: &str = "Secret@123";
 const NEW_PASSWORD: &str = "Fresh@1234";
-/// An answer standing for the code the authenticator shown last shows now.
-const CODE: &str = "<code from the app>";
-/// What the code prompt asks.
-const CODE_ASKED: &str = "The 6-digit code the app shows: ";
 
-/// Answers typed in order; what was asked and told is kept.
-#[derive(Default)]
-struct Script {
-    answers: VecDeque<String>,
-    asked: Vec<String>,
-    told: Vec<String>,
-}
-
-impl Script {
-    fn new(answers: &[&str]) -> Self {
-        Self {
-            answers: answers.iter().map(|a| a.to_string()).collect(),
-            ..Default::default()
-        }
-    }
-
-    fn next(&mut self, prompt: &str) -> Result<String, String> {
-        self.asked.push(prompt.to_string());
-        let answer = self
-            .answers
-            .pop_front()
-            .ok_or_else(|| "the input ended".to_string())?;
-        Ok(if answer == CODE {
-            self.code_now()
-        } else {
-            answer
-        })
-    }
-
-    /// The key of the authenticator shown last.
-    fn shown_key(&self) -> String {
-        let line = self
-            .told
-            .iter()
-            .rev()
-            .find_map(|t| t.split_once("with this key: ").map(|(_, rest)| rest))
-            .expect("no authenticator was shown");
-        line.lines().next().unwrap().trim().to_string()
-    }
-
-    /// The code an authenticator app with [`Self::shown_key`] shows now.
-    fn code_now(&self) -> String {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_secs();
-        totp::generate(&self.shown_key(), now).unwrap()
-    }
-}
-
-impl Terminal for Script {
-    fn line(&mut self, prompt: &str) -> Result<String, String> {
-        self.next(prompt)
-    }
-
-    fn secret(&mut self, prompt: &str) -> Result<Secret, String> {
-        self.next(prompt).map(Secret::new)
-    }
-
-    fn tell(&mut self, text: &str) {
-        self.told.push(text.to_string());
-    }
-}
-
-fn set_up(data: &Path) {
-    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, CODE]);
+/// The account, with two-factor sign-in (answered yes).
+pub(in crate::headless) fn set_up(data: &Path) {
+    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, "y", CODE]);
     create(data, &mut t).unwrap();
+}
+
+/// The account without two-factor sign-in, as the setup link makes it.
+pub(in crate::headless) fn set_up_plain(data: &Path) {
+    with_app(data, "test", |ctx| {
+        AuthService::setup(ctx, USER, EMAIL, PASSWORD).map_err(|e| e.to_string())
+    })
+    .unwrap();
 }
 
 /// What a sign-in with `password` comes to under the server's rules, on
 /// the folder opened as the server opens it.
-fn sign_in_outcome(data: &Path, password: &str) -> &'static str {
+pub(in crate::headless) fn sign_in_outcome(data: &Path, password: &str) -> &'static str {
     with_app(data, "test", |ctx| {
         ctx.account_rules.use_server_rules();
         Ok(
             match AuthService::verify_credentials(ctx, USER, password, SignInFrom::Elsewhere) {
                 LoginOutcome::Success(..) => "signed in",
                 LoginOutcome::TotpRequired(..) => "code",
-                LoginOutcome::EnrollTotp(..) => "enroll",
                 _ => "refused",
             },
         )
@@ -113,7 +53,7 @@ fn unlock(ctx: &AppState, password: &str) -> Result<(), String> {
 }
 
 /// The authenticator seed stored for the account, read with `password`.
-fn stored_seed(data: &Path, password: &str) -> Option<String> {
+pub(in crate::headless) fn stored_seed(data: &Path, password: &str) -> Option<String> {
     with_app(data, "test", |ctx| {
         unlock(ctx, password)?;
         let (_, seed) = AuthService::profile(ctx, USER)
@@ -131,15 +71,47 @@ fn api_key(ctx: &AppState) -> Result<Option<String>, String> {
 }
 
 /// W6, W3: setup asks for the name, email and the password twice (the
-/// password prompts say it is not shown), shows a new authenticator as a
-/// QR code and as a key and takes a code from it, then creates the account
-/// with no keychain and two-factor sign-in on: a sign-in opens the vault
-/// with that password and asks for the code, never to enroll one.
+/// password prompts say it is not shown), then whether to turn on
+/// two-factor sign-in, default no: the account is created with no
+/// keychain, and a sign-in opens the vault with that password alone. No
+/// setup link is left behind.
 #[test]
-fn setup_creates_the_account_with_its_authenticator() {
+fn setup_creates_the_account_without_two_factor_by_default() {
     let dir = tempfile::tempdir().unwrap();
     let data = dir.path().join("instance");
-    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, CODE]);
+    std::fs::create_dir_all(&data).unwrap();
+    crate::services::setup_link::issue(&data, chrono::Utc::now()).unwrap();
+    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, ""]);
+    let done = create(&data, &mut t).unwrap();
+    assert!(
+        done.starts_with("The account trader was created."),
+        "{}",
+        done
+    );
+    assert!(done.contains("Two-factor sign-in is off"), "{}", done);
+    assert_eq!(
+        t.asked,
+        [
+            "User name: ",
+            "Email: ",
+            "Password (not shown): ",
+            "Password again: ",
+            OFFER_ASKED
+        ]
+    );
+    assert_eq!(sign_in_outcome(&data, PASSWORD), "signed in");
+    assert_eq!(sign_in_outcome(&data, "Wrong@1234"), "refused");
+    assert!(!data.join(crate::services::setup_link::FILE).exists());
+}
+
+/// W6: answered yes, setup shows a new authenticator as a QR code and as a
+/// key and takes a code from it, then creates the account with two-factor
+/// sign-in on: a sign-in asks for the code.
+#[test]
+fn setup_creates_the_account_with_its_authenticator_when_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("instance");
+    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, "y", CODE]);
     let done = create(&data, &mut t).unwrap();
     assert!(
         done.starts_with("The account trader was created with two-factor sign-in."),
@@ -153,6 +125,7 @@ fn setup_creates_the_account_with_its_authenticator() {
             "Email: ",
             "Password (not shown): ",
             "Password again: ",
+            OFFER_ASKED,
             CODE_ASKED
         ]
     );
@@ -179,7 +152,9 @@ fn setup_creates_the_account_with_its_authenticator() {
 #[test]
 fn setup_writes_nothing_without_a_right_code() {
     let dir = tempfile::tempdir().unwrap();
-    let mut t = Script::new(&[USER, EMAIL, PASSWORD, PASSWORD, "12345", "abcdef", "1"]);
+    let mut t = Script::new(&[
+        USER, EMAIL, PASSWORD, PASSWORD, "yes", "12345", "abcdef", "1",
+    ]);
     let e = create(dir.path(), &mut t).unwrap_err();
     assert!(e.starts_with("Nothing was changed"), "{}", e);
     assert_eq!(t.asked.iter().filter(|a| *a == CODE_ASKED).count(), 3);
@@ -193,47 +168,72 @@ fn setup_writes_nothing_without_a_right_code() {
     assert_eq!(still_empty, Ok(true));
 }
 
-/// W6: an account with no authenticator (a desktop data folder brought to
-/// the server) is not refused by setup: after its password, a new
-/// authenticator proven by a code is switched on. A wrong password three
-/// times changes nothing. The seed stored before (which an abandoned
+/// W6: setup on an account without two-factor sign-in (made with the
+/// setup link, or a desktop data folder brought to the server) offers it,
+/// default no: no changes nothing; yes asks for the account's password
+/// (three wrong ones change nothing), then a new authenticator proven by a
+/// code is switched on. The seed stored before (which an abandoned
 /// enrollment may have shown elsewhere) is never the one enrolled.
 #[test]
-fn setup_enrolls_the_authenticator_of_an_account_without_one() {
+fn setup_offers_two_factor_to_an_account_without_it() {
     let dir = tempfile::tempdir().unwrap();
-    with_app(dir.path(), "test", |ctx| {
-        AuthService::setup(ctx, USER, EMAIL, PASSWORD).map_err(|e| e.to_string())
-    })
-    .unwrap();
-    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "enroll");
+    set_up_plain(dir.path());
     let old_seed = stored_seed(dir.path(), PASSWORD).expect("a seed stored at setup");
 
-    let mut t = Script::new(&["Wrong@1234", "Wrong@1235", "Wrong@1236"]);
+    let mut t = Script::new(&[""]);
+    let e = create(dir.path(), &mut t).unwrap_err();
+    assert!(e.starts_with("An account already exists"), "{}", e);
+    assert_eq!(t.asked, [OFFER_ASKED]);
+    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "signed in");
+
+    let mut t = Script::new(&["y", "Wrong@1234", "Wrong@1235", "Wrong@1236"]);
     let e = create(dir.path(), &mut t).unwrap_err();
     assert!(e.starts_with("Nothing was changed"), "{}", e);
-    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "enroll");
+    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "signed in");
 
-    let mut t = Script::new(&[PASSWORD, CODE]);
+    let mut t = Script::new(&["y", PASSWORD, CODE]);
     let done = create(dir.path(), &mut t).unwrap();
     assert!(
-        done.starts_with("Two-factor sign-in is set up for trader."),
+        done.starts_with("Two-factor sign-in is on for trader."),
         "{}",
         done
     );
-    assert_eq!(
-        t.asked,
-        ["The account's password (not shown): ", CODE_ASKED]
-    );
+    assert_eq!(t.asked, [OFFER_ASKED, PASSWORD_ASKED, CODE_ASKED]);
     assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "code");
     let shown = t.shown_key();
     assert_ne!(shown, old_seed, "the stored seed was shown again");
     assert_eq!(stored_seed(dir.path(), PASSWORD), Some(shown));
 
     // Now it has one: setup refuses as for any account.
-    let mut t = Script::new(&[PASSWORD, CODE]);
+    let mut t = Script::new(&["y", PASSWORD, CODE]);
     let e = create(dir.path(), &mut t).unwrap_err();
     assert!(e.starts_with("An account already exists"), "{}", e);
     assert!(t.asked.is_empty());
+}
+
+/// Scripted installs: the account from the flags and a password read from
+/// standard input, two-factor sign-in off and nothing asked; run again it
+/// changes nothing and succeeds; a weak password creates nothing.
+#[test]
+fn a_scripted_setup_creates_the_account_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let account = crate::headless::cli::ScriptedAccount {
+        username: USER.into(),
+        email: EMAIL.into(),
+    };
+    let e = create_scripted(dir.path(), &account, &Secret::new("weak")).unwrap_err();
+    assert!(e.ends_with("Nothing was changed."), "{}", e);
+    let done = create_scripted(dir.path(), &account, &Secret::new(PASSWORD)).unwrap();
+    assert!(
+        done.starts_with("The account trader was created."),
+        "{}",
+        done
+    );
+    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "signed in");
+    let again = create_scripted(dir.path(), &account, &Secret::new("Other@1234")).unwrap();
+    assert!(again.starts_with("An account already exists"), "{}", again);
+    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "signed in");
+    assert_eq!(sign_in_outcome(dir.path(), "Other@1234"), "refused");
 }
 
 /// W6: a second setup is refused before anything is asked, and changes
@@ -283,7 +283,7 @@ fn setup_asks_again_for_a_weak_or_mismatched_password() {
         "Secret@124",
         PASSWORD,
         PASSWORD,
-        CODE,
+        "n",
     ]);
     create(dir.path(), &mut t).unwrap();
     assert!(
@@ -372,8 +372,23 @@ fn reset_refuses_a_folder_without_an_account() {
     assert!(t.asked.is_empty());
 }
 
-/// W6: reset does what Start fresh does, with a new authenticator set up
-/// on the terminal: the new password signs in and asks for the new
+/// W6: reset does what Start fresh does; answered no, two-factor sign-in
+/// is off afterwards and the new password alone signs in.
+#[test]
+fn reset_turns_two_factor_off_unless_asked() {
+    let dir = tempfile::tempdir().unwrap();
+    set_up(dir.path());
+    let mut t = Script::new(&[CONFIRM_WORD, NEW_PASSWORD, NEW_PASSWORD, ""]);
+    let done = start_fresh(dir.path(), &mut t).unwrap();
+    assert!(done.contains("Two-factor sign-in is off"), "{}", done);
+    assert_eq!(t.asked.last().map(String::as_str), Some(OFFER_ASKED));
+    assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "refused");
+    assert_eq!(sign_in_outcome(dir.path(), NEW_PASSWORD), "signed in");
+}
+
+/// W6: reset does what Start fresh does, answered yes with a new
+/// authenticator set up on the terminal: the new password signs in and
+/// asks for the new
 /// authenticator's code, the old one no longer does, the account keeps its
 /// name, the broker keys are gone and the API key is a new one.
 #[test]
@@ -414,12 +429,12 @@ fn reset_starts_fresh_with_the_new_password() {
     .unwrap();
 
     // A wrong code from the new authenticator changes nothing.
-    let mut t = Script::new(&[CONFIRM_WORD, NEW_PASSWORD, NEW_PASSWORD, "1", "2", "3"]);
+    let mut t = Script::new(&[CONFIRM_WORD, NEW_PASSWORD, NEW_PASSWORD, "y", "1", "2", "3"]);
     let e = start_fresh(dir.path(), &mut t).unwrap_err();
     assert!(e.starts_with("Nothing was changed"), "{}", e);
     assert_eq!(sign_in_outcome(dir.path(), PASSWORD), "code");
 
-    let mut t = Script::new(&[CONFIRM_WORD, NEW_PASSWORD, NEW_PASSWORD, CODE]);
+    let mut t = Script::new(&[CONFIRM_WORD, NEW_PASSWORD, NEW_PASSWORD, "y", CODE]);
     let done = start_fresh(dir.path(), &mut t).unwrap();
     assert!(done.contains("sign in as trader"), "{}", done);
     assert_eq!(
@@ -428,6 +443,7 @@ fn reset_starts_fresh_with_the_new_password() {
             "Type RESET to continue: ",
             "New password (not shown): ",
             "New password again: ",
+            OFFER_ASKED,
             CODE_ASKED
         ]
     );

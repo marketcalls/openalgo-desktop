@@ -64,7 +64,7 @@ pub(crate) fn valid_email(email: &str) -> bool {
 /// (`SecurityManager::install`, inside `issue_if_current`), so a sign-in
 /// still waiting for its authenticator code unlocks nothing (KEY-01).
 ///
-/// Only `Success`, `TotpRequired` and `EnrollTotp` prove the password. The
+/// Only `Success` and `TotpRequired` prove the password. The
 /// route answers every other outcome with "Invalid credentials" to anyone
 /// but the app window (KEY-01 security review); see `Opened` for what each
 /// means.
@@ -72,10 +72,6 @@ pub(crate) fn valid_email(email: &str) -> bool {
 pub enum LoginOutcome {
     Success(String, Unlocked),
     TotpRequired(String, Unlocked),
-    /// Two-factor sign-in is required (the server's rules) and the account
-    /// has no authenticator yet: no session, and no browser enrolls one;
-    /// `openalgo-server setup` does, on the server's terminal (W6).
-    EnrollTotp(String, Unlocked),
     Invalid,
     /// An earlier build's keys still have to move: only a sign-in in the
     /// app window moves them. The same for every name and password.
@@ -91,9 +87,7 @@ impl LoginOutcome {
     pub fn signed_in(&self) -> bool {
         matches!(
             self,
-            LoginOutcome::Success(..)
-                | LoginOutcome::TotpRequired(..)
-                | LoginOutcome::EnrollTotp(..)
+            LoginOutcome::Success(..) | LoginOutcome::TotpRequired(..)
         )
     }
     /// The sign-in a right password leaves pending for its code: the
@@ -129,24 +123,14 @@ pub enum SecondStep {
     None,
     /// The authenticator code.
     Code,
-    /// Enrolling an authenticator, then its code (two-factor sign-in
-    /// required and none set up yet).
-    Enroll,
 }
 
 impl SecondStep {
-    /// What `row` asks for under the app's account rules: with two-factor
-    /// sign-in required, an account with an authenticator always gives
-    /// its code and one without enrolls first; otherwise the account's own
-    /// choice.
-    fn of(state: &AppState, row: &user::UserRow) -> Self {
-        if state.account_rules.two_factor_required() {
-            if row.totp_enabled {
-                SecondStep::Code
-            } else {
-                SecondStep::Enroll
-            }
-        } else if row.is_totp_required_for("login") {
+    /// What `row` asks for: the account's own choice, on the desktop and
+    /// the server alike (two-factor sign-in is off until the trader turns
+    /// it on).
+    fn of(row: &user::UserRow) -> Self {
+        if row.is_totp_required_for("login") {
             SecondStep::Code
         } else {
             SecondStep::None
@@ -182,8 +166,8 @@ impl Refusal {
 
 pub struct AuthService;
 
-/// Two-factor sign-in with an authenticator proven on the server's
-/// terminal: on, and asked at every sign-in.
+/// Two-factor sign-in with an authenticator its owner just proved with a
+/// code: on, and asked at every sign-in.
 const AUTHENTICATOR_ON: user::TwoFactorFlags = user::TwoFactorFlags {
     enabled: true,
     login: true,
@@ -202,11 +186,10 @@ impl AuthService {
         Self::create_account(state, username, email, password, None)
     }
 
-    /// The OpenAlgo server's setup (`openalgo-server setup`): the account
-    /// with the authenticator its owner already proved on the server's
-    /// terminal (`totp_secret`), two-factor sign-in on from the start, in
-    /// the same transaction. No browser ever enrolls the server's first
-    /// authenticator, so the password alone never signs in (W6).
+    /// The OpenAlgo server's setup (`openalgo-server setup`, answered yes
+    /// to two-factor sign-in): the account with the authenticator its
+    /// owner already proved on the server's terminal (`totp_secret`),
+    /// two-factor sign-in on from the start, in the same transaction (W6).
     pub fn setup_with_authenticator(
         state: &AppState,
         username: &str,
@@ -299,7 +282,6 @@ impl AuthService {
         };
         match Self::after_proof(state, username, &keys) {
             Ok((name, SecondStep::Code)) => LoginOutcome::TotpRequired(name, keys),
-            Ok((name, SecondStep::Enroll)) => LoginOutcome::EnrollTotp(name, keys),
             Ok((name, SecondStep::None)) => LoginOutcome::Success(name, keys),
             Err(e) => {
                 tracing::error!("Sign-in failed after the password was checked: {}", e);
@@ -327,7 +309,7 @@ impl AuthService {
         crate::db::sqlite::data_migrations::run(&state.sqlite, &with)?;
         state.security.finish_legacy_migration(&state.sqlite)?;
         Self::ensure_totp_secret(state, &with, &row)?;
-        let step = SecondStep::of(state, &row);
+        let step = SecondStep::of(&row);
         Ok((row.username, step))
     }
 
@@ -393,25 +375,26 @@ impl AuthService {
         ))
     }
 
-    /// The authenticator of an account that has none (`EnrollTotp`), set
-    /// up on the server's terminal by `openalgo-server setup`: `secret` is
-    /// a new one the terminal showed and a code from the app proved, never
-    /// the seed already stored (an abandoned enrollment may have shown that
-    /// one elsewhere). It replaces the stored seed, encrypted with the keys
-    /// the account's password opened, and two-factor sign-in is switched on
-    /// for every sign-in, in one transaction; the account's other
-    /// two-factor choices stay as they were.
+    /// A new authenticator for an account without two-factor sign-in (the
+    /// server's `openalgo-server two-factor on`, or Profile's enrollment
+    /// there): `secret` is a new one its owner was just shown and a code
+    /// from the app proved, never the seed already stored (an abandoned
+    /// enrollment may have shown that one elsewhere). It replaces the
+    /// stored seed, encrypted with the account's keys (`with`), and
+    /// two-factor sign-in is switched on for every sign-in, in one
+    /// transaction; the account's other two-factor choices stay as they
+    /// were.
     pub fn replace_authenticator(
         state: &AppState,
         username: &str,
         secret: &str,
-        keys: &Unlocked,
+        with: &SecurityManager,
     ) -> Result<()> {
         let conn = state.sqlite.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
         let row = user::find_by_username(&tx, username)?
             .ok_or_else(|| AppError::Internal("the account went away during its setup".into()))?;
-        user::set_totp_secret(&tx, &keys.manager(), &row.username, secret)?;
+        user::set_totp_secret(&tx, with, &row.username, secret)?;
         user::set_two_factor(
             &tx,
             row.id,
@@ -433,13 +416,6 @@ impl AuthService {
         let conn = state.sqlite.conn()?;
         Ok(user::find_by_username(&conn, username)?
             .map(|row| row.email.clone().unwrap_or_else(|| row.username.clone())))
-    }
-
-    /// Whether the two-factor choices `f` may be saved: where two-factor
-    /// sign-in is required, it can be neither switched off nor taken off
-    /// the sign-in.
-    pub fn two_factor_choice_allowed(state: &AppState, f: user::TwoFactorFlags) -> bool {
-        !state.account_rules.two_factor_required() || (f.enabled && f.login)
     }
 
     pub fn change_password(

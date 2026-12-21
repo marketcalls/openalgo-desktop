@@ -1,7 +1,6 @@
 //! `/auth/*` and `/setup` (web `blueprints/auth.py`, `blueprints/core.py`).
 
 use crate::events::Event;
-use crate::security::account_rules::SETUP_ON_COMMAND_LINE;
 use crate::security::{totp, Secret};
 use crate::server::envelope::{error, json_response, EarlyReply};
 use crate::server::form::FormData;
@@ -43,16 +42,10 @@ pub async fn csrf_token(State(ctx): Ctx, Sess(sess): Sess) -> Response {
     }
 }
 
-/// GET /auth/check-setup. `setup_on_command_line`: the account is created
-/// on the server's command line, so the setup page shows how instead of
-/// its form (W6).
+/// GET /auth/check-setup
 pub async fn check_setup(State(ctx): Ctx) -> Response {
     match AuthService::needs_setup(&ctx) {
-        Ok(n) => ok(json!({
-            "status": "success",
-            "needs_setup": n,
-            "setup_on_command_line": ctx.account_rules.account_on_command_line(),
-        })),
+        Ok(n) => ok(json!({"status": "success", "needs_setup": n})),
         Err(e) => e.into_response(),
     }
 }
@@ -75,12 +68,16 @@ pub async fn app_info() -> Response {
 /// POST /setup (form: username, email, password[, confirm_password]).
 /// The session layer requires the CSRF token and a same-origin request;
 /// from anywhere but this computer (a tunnel, a proxy, another device) the
-/// account cannot be created at all. On the OpenAlgo server it is never
-/// created from a browser: `openalgo-server setup` does it (W6).
-pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Response {
-    if ctx.account_rules.account_on_command_line() {
-        tracing::warn!("Account setup refused: the server creates it on the command line");
-        return error(StatusCode::FORBIDDEN, SETUP_ON_COMMAND_LINE);
+/// account cannot be created at all. On the OpenAlgo server it is created
+/// only with the setup link's token (`super::setup_link`, W6).
+pub async fn setup(
+    State(ctx): Ctx,
+    Src(source): Src,
+    headers: HeaderMap,
+    form: FormData,
+) -> Response {
+    if ctx.account_rules.setup_needs_link() {
+        return super::setup_link::setup(&ctx, source, &headers, form).await;
     }
     if !source.is_local() {
         tracing::warn!("Account setup refused: request did not come from this computer");
@@ -106,6 +103,12 @@ pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Respons
         AuthService::setup(&c2, &username, &email, password.expose())
     })
     .await;
+    setup_answer(r.map_err(|_| ()))
+}
+
+/// What `POST /setup` answers for the account's creation: sent on to sign
+/// in, or told why not.
+pub(super) fn setup_answer(r: Result<crate::error::Result<()>, ()>) -> Response {
     match r {
         Ok(Ok(())) => ok(json!({
             "status": "success",
@@ -120,7 +123,7 @@ pub async fn setup(State(ctx): Ctx, Src(source): Src, form: FormData) -> Respons
             }
             json_response(StatusCode::BAD_REQUEST, body)
         }
-        Err(_) => error(
+        Err(()) => error(
             StatusCode::INTERNAL_SERVER_ERROR,
             "Setup failed. Please try again.",
         ),
@@ -345,33 +348,6 @@ fn ask_for_code(
     with_cookie(ok(body), &s.id)
 }
 
-/// The password was right, but the account has no authenticator where
-/// two-factor sign-in is required: no session and no pending code step,
-/// and the keys the password opened are dropped. Only the server's
-/// terminal enrolls an authenticator (`openalgo-server setup`, W6), so the
-/// password alone never chooses the second factor. The attempt is given
-/// back, as for a code step.
-fn no_authenticator(
-    ctx: &AppState,
-    attempt: crate::server::middleware::SignInAttempt<'_>,
-    user: &str,
-    ip: std::net::IpAddr,
-) -> Response {
-    attempt.released();
-    record_login(
-        ctx,
-        user,
-        ip,
-        "failed",
-        "password",
-        Some("authenticator_not_set_up"),
-    );
-    error(
-        StatusCode::FORBIDDEN,
-        crate::security::account_rules::AUTHENTICATOR_ON_COMMAND_LINE,
-    )
-}
-
 /// POST /auth/login (form: username, password)
 pub async fn login(
     State(ctx): Ctx,
@@ -426,7 +402,6 @@ pub async fn login(
         Ok(o @ LoginOutcome::TotpRequired(..)) => {
             ask_for_code(&ctx, sess.as_ref(), attempt, epoch, o)
         }
-        Ok(LoginOutcome::EnrollTotp(user, _)) => no_authenticator(&ctx, attempt, &user, ip),
         Ok(other) => refuse(&ctx, attempt, other.refusal(from), &username, ip),
         Err(_) => refuse(&ctx, attempt, Refusal::sign_in_broke(from), &username, ip),
     }
@@ -718,7 +693,7 @@ pub async fn change_password_legacy(
 /// `password-change-is-rate-limited`); never held up by the account's
 /// remote budget, which strangers can spend, but by the session's own
 /// (`claim_signed_in`).
-fn claim_limited<'a>(
+pub(super) fn claim_limited<'a>(
     ctx: &'a AppState,
     source: crate::server::middleware::Source,
     session_id: &str,
@@ -852,11 +827,11 @@ pub async fn profile_data(State(ctx): Ctx, User(u): User) -> Response {
     match AuthService::profile(&ctx, &u.username) {
         Ok(Some((row, secret))) => {
             let account = row.email.clone().unwrap_or_else(|| row.username.clone());
-            // Where the authenticator is enrolled on the command line (the
-            // server), its seed never leaves the terminal: a stolen session
-            // would otherwise copy the second factor (security audit
-            // 2026-12-21, M3).
-            let secret = secret.filter(|_| !ctx.account_rules.account_on_command_line());
+            // Where the seed is shown only with the password proven again
+            // (the server, `routes::two_factor`), a profile answer never
+            // carries it: a stolen session would otherwise copy the second
+            // factor (security audit 2026-12-21, M3).
+            let secret = secret.filter(|_| !ctx.account_rules.authenticator_behind_password());
             let (qr, sec) = match secret {
                 Some(s) => (
                     totp::qr_png_base64(&totp::provisioning_uri(s.expose(), &account)).ok(),
@@ -910,6 +885,12 @@ pub async fn two_factor_configure(
     if let Some(r) = sign_in_refused(&ctx, &headers, source) {
         return r;
     }
+    if ctx.account_rules.authenticator_behind_password() {
+        return error(
+            StatusCode::BAD_REQUEST,
+            crate::services::two_factor_service::USE_PROFILE_BUTTONS,
+        );
+    }
     let code = form.non_empty("totp_code").unwrap_or_default();
     if code.is_empty() {
         return error(
@@ -933,9 +914,6 @@ pub async fn two_factor_configure(
         }
     }
     let f = two_factor_flags(&form);
-    if !AuthService::two_factor_choice_allowed(&ctx, f) {
-        return error(StatusCode::BAD_REQUEST, TWO_FACTOR_STAYS_ON);
-    }
     let row = match AuthService::profile(&ctx, &u.username) {
         Ok(Some((r, _))) => r,
         Ok(None) => return error(StatusCode::NOT_FOUND, "User not found."),
@@ -955,10 +933,6 @@ pub async fn two_factor_configure(
         "totp_required_for_password_reset": f.password_reset,
     }))
 }
-
-/// What switching two-factor sign-in off answers where it is required.
-pub const TWO_FACTOR_STAYS_ON: &str =
-    "Two-factor sign-in is required on the OpenAlgo server and cannot be switched off.";
 
 /// The two-factor choices the form asks for; each requirement needs 2FA on.
 fn two_factor_flags(form: &FormData) -> crate::db::sqlite::user::TwoFactorFlags {

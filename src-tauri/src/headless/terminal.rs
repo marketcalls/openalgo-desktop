@@ -1,10 +1,11 @@
-//! The operator's terminal for `setup` and `reset`: answers typed at the
-//! prompt, passwords without echo. Only a terminal is accepted: a password
-//! never comes from a pipe, a file, an argument or the environment, so it
-//! cannot end up in a shell history, a process list or a unit file; and
-//! the authenticator's key and QR code are shown only on a terminal, never
-//! written to a pipe or a file that keeps them (security audit 2026-12-21,
-//! L5).
+//! The operator's terminal for `setup`, `reset` and `two-factor`: answers
+//! typed at the prompt, passwords without echo. Only a terminal is
+//! accepted: the authenticator's key and QR code are shown only on a
+//! terminal, never written to a pipe or a file that keeps them (security
+//! audit 2026-12-21, L5). A password never comes from an argument or the
+//! environment, so it cannot end up in a shell history, a process list or a
+//! unit file; the one pipe that carries one is a scripted setup's standard
+//! input, asked for by name (`--password-stdin`), which shows no key.
 
 use crate::security::Secret;
 use std::io::{BufRead, IsTerminal, Write};
@@ -25,8 +26,8 @@ pub(super) fn not_a_terminal(command: &str) -> String {
     format!(
         "openalgo-server {} asks for the password on the terminal and shows the authenticator's \
          key there, so run it in one, with its input and output on the terminal (for example \
-         over SSH, or with docker compose run --rm -it). It never reads a password from a pipe, \
-         a file, an argument or the environment, and never writes the key to one. Nothing was \
+         over SSH, or with docker compose run --rm -it). It never reads a password from an \
+         argument or the environment, and never writes the key to a pipe or a file. Nothing was \
          changed.",
         command
     )
@@ -95,6 +96,17 @@ impl Terminal for Tty {
         let mut out = std::io::stdout();
         let _ = writeln!(out, "{}", text).and_then(|_| out.flush());
     }
+}
+
+/// A scripted setup's password (`setup --password-stdin`): one line of
+/// standard input, from a pipe, or typed without echo on a terminal. Never
+/// an argument or the environment, so it shows in no process list or
+/// shell history.
+pub(super) fn password_from_stdin() -> Result<Secret, String> {
+    if std::io::stdin().is_terminal() {
+        return Tty.secret("Password (not shown): ");
+    }
+    Tty::read().map(Secret::new)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]

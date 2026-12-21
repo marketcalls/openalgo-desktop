@@ -1,27 +1,29 @@
 //! `openalgo-server setup` and `openalgo-server reset`: the account on the
-//! server's command line (docs/server-build.md, W6). A browser never
-//! creates or resets the server's account (`security::account_rules`), so
-//! a fresh server cannot be claimed by whoever opens its page first.
+//! server's command line (docs/server-build.md, W6). On a live site the
+//! trader usually creates it in the browser with the one-time setup link
+//! instead (`setup-link`); `setup` is the terminal's way, and the scripted
+//! installs' (`--user`, `--email`, `--password-stdin`).
 //!
 //! Both run with the server stopped (the data folder's lock refuses a
 //! folder a running server has open), as the user that owns the data
 //! folder (the service's user), so every file keeps its owner and its
 //! owner-only mode (`security::fsperm`). Answers come from the terminal
-//! only, passwords without echo ([`super::terminal`]).
+//! only, passwords without echo ([`super::terminal`]), except a scripted
+//! setup's password, read once from standard input.
 //!
-//! Two-factor sign-in is set up here too, never in a browser: both
-//! commands show a new authenticator's QR code and change nothing until a
-//! code from it is right, so the password alone never signs in and never
-//! chooses the second factor (trust on first use). `setup` on an account
-//! with no authenticator yet (a desktop data folder brought to the server)
-//! enrolls one after its password.
+//! Two-factor sign-in is off unless the trader says yes (maintainer,
+//! 2026-12-21): `setup` and `reset` ask, default no, and a yes shows a new
+//! authenticator's QR code here and changes nothing until a code from it
+//! is right ([`super::two_factor`]). `setup` on an account without it
+//! offers it the same way.
 
 use super::terminal::{Terminal, Tty};
+use super::two_factor::{enroll_new, offer, turn_on};
 use super::{refuse, say};
 use crate::db::upgrade::{DataFolderLock, Refusal};
-use crate::security::account_rules::SERVER_REQUIRES_TWO_FACTOR;
-use crate::security::{totp, Secret, SignInFrom};
-use crate::services::auth_service::{self, AuthService, LoginOutcome};
+use crate::security::Secret;
+use crate::services::auth_service::{self, AuthService};
+use crate::services::setup_link;
 use crate::state::AppState;
 use std::path::Path;
 use std::process::ExitCode;
@@ -29,7 +31,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 /// Tries at each question before the command gives up.
-const TRIES: usize = 3;
+pub(super) const TRIES: usize = 3;
 
 /// The word `reset` asks to be typed.
 pub(super) const CONFIRM_WORD: &str = "RESET";
@@ -37,9 +39,15 @@ pub(super) const CONFIRM_WORD: &str = "RESET";
 const PASSWORD_RULES: &str = "The password needs at least 8 characters, with an uppercase \
 letter, a lowercase letter, a number and one of !@#$%^&*.";
 
-/// `openalgo-server setup --data <folder>`.
-pub(super) fn setup(data: &Path) -> ExitCode {
-    finish(Tty::open("setup").and_then(|mut t| create(data, &mut t)))
+/// `openalgo-server setup --data <folder> [--user .. --email .. --password-stdin]`.
+pub(super) fn setup(data: &Path, scripted: Option<super::cli::ScriptedAccount>) -> ExitCode {
+    match scripted {
+        None => finish(Tty::open("setup").and_then(|mut t| create(data, &mut t))),
+        Some(account) => finish(
+            super::terminal::password_from_stdin()
+                .and_then(|password| create_scripted(data, &account, &password)),
+        ),
+    }
 }
 
 /// `openalgo-server reset --data <folder>`.
@@ -47,7 +55,7 @@ pub(super) fn reset(data: &Path) -> ExitCode {
     finish(Tty::open("reset").and_then(|mut t| start_fresh(data, &mut t)))
 }
 
-fn finish(done: Result<String, String>) -> ExitCode {
+pub(super) fn finish(done: Result<String, String>) -> ExitCode {
     match done {
         Ok(text) => say(&text),
         Err(text) => {
@@ -57,8 +65,19 @@ fn finish(done: Result<String, String>) -> ExitCode {
     }
 }
 
-/// Create the account of `data`, asking `term` for it, with its
-/// authenticator; or enroll the authenticator of an account that has none.
+/// What `setup` says about an account that is already there.
+fn already_there(data: &Path) -> String {
+    format!(
+        "An account already exists in {}. Nothing was changed. To set a new password, run \
+         openalgo-server reset --data {}.",
+        data.display(),
+        data.display()
+    )
+}
+
+/// Create the account of `data`, asking `term` for it and whether to turn
+/// on two-factor sign-in; or offer two-factor sign-in to an account that
+/// has none.
 pub(super) fn create(data: &Path, term: &mut dyn Terminal) -> Result<String, String> {
     with_app(data, "setup", |ctx| {
         if !AuthService::needs_setup(ctx).map_err(|e| failed("setup", e))? {
@@ -66,16 +85,20 @@ pub(super) fn create(data: &Path, term: &mut dyn Terminal) -> Result<String, Str
                 let conn = ctx.sqlite.conn().map_err(|e| failed("setup", e))?;
                 crate::db::sqlite::user::find_first(&conn).map_err(|e| failed("setup", e))?
             };
+            setup_link::forget(data);
             return match account {
-                Some(row) if SERVER_REQUIRES_TWO_FACTOR && !row.totp_enabled => {
-                    enroll_existing(ctx, term, &row.username)
+                Some(row) if !row.totp_enabled => {
+                    term.tell(&format!(
+                        "The account {} already exists, without two-factor sign-in.",
+                        row.username
+                    ));
+                    if offer(term)? {
+                        turn_on(ctx, term, &row.username)
+                    } else {
+                        Err(already_there(data))
+                    }
                 }
-                _ => Err(format!(
-                    "An account already exists in {}. Nothing was changed. To set a new \
-                     password, run openalgo-server reset --data {}.",
-                    data.display(),
-                    data.display()
-                )),
+                _ => Err(already_there(data)),
             };
         }
         term.tell(&format!(
@@ -93,11 +116,13 @@ pub(super) fn create(data: &Path, term: &mut dyn Terminal) -> Result<String, Str
                 .ok_or("Enter a valid email address.")
         })?;
         let password = new_password(term, "Password")?;
-        if !SERVER_REQUIRES_TWO_FACTOR {
+        if !offer(term)? {
             AuthService::setup(ctx, &username, &email, password.expose())
                 .map_err(|e| failed("setup", e))?;
+            setup_link::forget(data);
             return Ok(format!(
-                "The account {} was created. Start the server, open its page and sign in.",
+                "The account {} was created. Start the server, open its page and sign in. \
+                 Two-factor sign-in is off; turn it on any time on Profile, TOTP tab.",
                 username.trim()
             ));
         }
@@ -110,6 +135,7 @@ pub(super) fn create(data: &Path, term: &mut dyn Terminal) -> Result<String, Str
             secret.expose(),
         )
         .map_err(|e| failed("setup", e))?;
+        setup_link::forget(data);
         Ok(format!(
             "The account {} was created with two-factor sign-in. Start the server, open its page \
              and sign in with the password and a code from the authenticator app.",
@@ -118,96 +144,39 @@ pub(super) fn create(data: &Path, term: &mut dyn Terminal) -> Result<String, Str
     })
 }
 
-/// An account without an authenticator: its password, then a new
-/// authenticator proven by a code, switched on for every sign-in.
-fn enroll_existing(ctx: &AppState, term: &mut dyn Terminal, name: &str) -> Result<String, String> {
-    term.tell(&format!(
-        "The account {} has no two-factor sign-in yet, which the OpenAlgo server requires. Set \
-         it up now with an authenticator app.",
-        name
-    ));
-    let mut keys = None;
-    for _ in 0..TRIES {
-        let password = term.secret("The account's password (not shown): ")?;
-        match AuthService::verify_credentials(ctx, name, password.expose(), SignInFrom::Elsewhere) {
-            LoginOutcome::EnrollTotp(_, k) | LoginOutcome::Success(_, k) => {
-                keys = Some(k);
-                break;
-            }
-            LoginOutcome::Invalid => term.tell("That is not the account's password."),
-            LoginOutcome::FailedAfterProof(e) | LoginOutcome::Unreadable(e) => {
-                return Err(failed("setup", e))
-            }
-            other => {
-                tracing::debug!("setup: the password step came to {:?}", other);
-                return Err(
-                    "The account's keys could not be opened. Nothing was changed. Run \
-                     openalgo-server reset to start fresh with a new password."
-                        .into(),
-                );
-            }
+/// A scripted setup: the account from the flags and `password`, two-factor
+/// sign-in off, nothing asked. An account already there is left as it is
+/// and the command succeeds, so an installer run again changes nothing.
+pub(super) fn create_scripted(
+    data: &Path,
+    account: &super::cli::ScriptedAccount,
+    password: &Secret,
+) -> Result<String, String> {
+    with_app(data, "setup", |ctx| {
+        if !AuthService::needs_setup(ctx).map_err(|e| failed("setup", e))? {
+            setup_link::forget(data);
+            return Ok(format!(
+                "An account already exists in {}. Nothing was changed.",
+                data.display()
+            ));
         }
-    }
-    let keys = keys.ok_or_else(gave_up)?;
-    // Always a new secret: the stored seed may have been shown before (an
-    // enrollment started elsewhere and abandoned), so it is never reused.
-    let account = AuthService::authenticator_label(ctx, name)
-        .map_err(|e| failed("setup", e))?
-        .unwrap_or_else(|| name.to_string());
-    let secret = enroll_new(ctx, term, &account)?;
-    AuthService::replace_authenticator(ctx, name, secret.expose(), &keys)
-        .map_err(|e| failed("setup", e))?;
-    Ok(format!(
-        "Two-factor sign-in is set up for {}. Start the server and sign in with the password \
-         and a code from the authenticator app.",
-        name
-    ))
-}
-
-/// The prompt for an authenticator code.
-const CODE_PROMPT: &str = "The 6-digit code the app shows: ";
-
-const WRONG_CODE: &str = "That code is not right. Check that the app and the server show the \
-same time, then enter the code the app shows now.";
-
-/// A new authenticator for `account`: its secret shown as a QR code and as
-/// text, and proven by a code the app then shows. Nothing is written.
-fn enroll_new(ctx: &AppState, term: &mut dyn Terminal, account: &str) -> Result<Secret, String> {
-    let secret = Secret::new(totp::generate_secret());
-    show_authenticator(term, account, secret.expose());
-    for _ in 0..TRIES {
-        let code = term.line(CODE_PROMPT)?;
-        let now = ctx.now().timestamp().max(0) as u64;
-        if totp::verify(secret.expose(), code.trim(), now).is_some() {
-            return Ok(secret);
-        }
-        term.tell(WRONG_CODE);
-    }
-    Err(gave_up())
-}
-
-/// The authenticator's QR code, its key and its address, on the terminal.
-fn show_authenticator(term: &mut dyn Terminal, account: &str, secret: &str) {
-    let uri = totp::provisioning_uri(secret, account);
-    term.tell(
-        "Two-factor sign-in: scan this QR code with an authenticator app (Google \
-         Authenticator, Microsoft Authenticator, Authy, 1Password and others).",
-    );
-    match totp::qr_terminal(&uri) {
-        Ok(qr) => term.tell(&qr),
-        Err(e) => tracing::debug!("The QR code could not be drawn: {}", e),
-    }
-    term.tell(&format!(
-        "If the code cannot be scanned, add the account in the app by hand with this key: {}\n\
-         (its setup address: {})",
-        secret, uri
-    ));
+        AuthService::check_new_password(password.expose(), password.expose())
+            .map_err(|e| failed("setup", e))?;
+        AuthService::setup(ctx, &account.username, &account.email, password.expose())
+            .map_err(|e| failed("setup", e))?;
+        setup_link::forget(data);
+        Ok(format!(
+            "The account {} was created. Sign in with its password; two-factor sign-in is off \
+             (turn it on any time on Profile, TOTP tab).",
+            account.username.trim()
+        ))
+    })
 }
 
 /// Start the account of `data` fresh with a new password, as the
 /// desktop's Start fresh does (`AuthService::start_fresh`): new keys; the
 /// account, its settings and history kept; the broker keys, the API key
-/// and two-factor sign-in set up again.
+/// and two-factor sign-in set up again (asked, default no).
 pub(super) fn start_fresh(data: &Path, term: &mut dyn Terminal) -> Result<String, String> {
     if !data.join("openalgo.db").exists() {
         return Err(format!(
@@ -228,10 +197,10 @@ pub(super) fn start_fresh(data: &Path, term: &mut dyn Terminal) -> Result<String
         term.tell(&format!(
             "This starts OpenAlgo fresh in {} with a new password.\n\
              Kept: the account {}, its settings and its history.\n\
-             Removed: the authenticator (a new one is set up now), the saved broker keys and \
-             broker sessions, the API key, and the other saved secrets (Telegram, WhatsApp, AI \
-             model keys), to be added again after you sign in. Every signed-in browser and \
-             device is signed out.",
+             Removed: two-factor sign-in (asked again below), the saved broker keys and broker \
+             sessions, the API key, and the other saved secrets (Telegram, WhatsApp, AI model \
+             keys), to be added again after you sign in. Every signed-in browser and device is \
+             signed out.",
             data.display(),
             name
         ));
@@ -243,22 +212,19 @@ pub(super) fn start_fresh(data: &Path, term: &mut dyn Terminal) -> Result<String
             ));
         }
         let password = new_password(term, "New password")?;
-        if !SERVER_REQUIRES_TWO_FACTOR {
+        if !offer(term)? {
             AuthService::start_fresh(ctx, password.expose(), password.expose())
                 .map_err(|e| failed("reset", e))?;
             return Ok(format!(
                 "OpenAlgo started fresh with the new password. Start the server and sign in as \
-                 {}, then add your broker keys and copy the new API key.",
+                 {}, then add your broker keys and copy the new API key. Two-factor sign-in is \
+                 off; turn it on any time on Profile, TOTP tab.",
                 name
             ));
         }
-        let account = {
-            let conn = ctx.sqlite.conn().map_err(|e| failed("reset", e))?;
-            crate::db::sqlite::user::find_first(&conn)
-                .map_err(|e| failed("reset", e))?
-                .and_then(|r| r.email)
-                .unwrap_or_else(|| name.clone())
-        };
+        let account = AuthService::authenticator_label(ctx, &name)
+            .map_err(|e| failed("reset", e))?
+            .unwrap_or_else(|| name.clone());
         let secret = enroll_new(ctx, term, &account)?;
         AuthService::start_fresh_with_authenticator(ctx, password.expose(), secret.expose())
             .map_err(|e| failed("reset", e))?;
@@ -305,12 +271,12 @@ fn new_password(term: &mut dyn Terminal, label: &str) -> Result<Secret, String> 
     Err(gave_up())
 }
 
-fn gave_up() -> String {
+pub(super) fn gave_up() -> String {
     "Nothing was changed. Run the command again when you have the answers ready.".into()
 }
 
 /// What failed, logged; the operator hears that nothing should be assumed.
-fn failed(command: &str, e: crate::error::AppError) -> String {
+pub(super) fn failed(command: &str, e: crate::error::AppError) -> String {
     match e {
         crate::error::AppError::Validation(m) => format!("{} Nothing was changed.", m),
         other => {
@@ -326,7 +292,7 @@ fn failed(command: &str, e: crate::error::AppError) -> String {
 
 /// Run `work` with the app opened on `data` as the server opens it, the
 /// folder locked and owned by this user; the app is closed after it.
-fn with_app<T>(
+pub(super) fn with_app<T>(
     data: &Path,
     command: &str,
     work: impl FnOnce(&AppState) -> Result<T, String>,
@@ -372,7 +338,7 @@ async fn close(ctx: Arc<AppState>) {
 /// exist yet: files written as another user (root) would lock the service
 /// out of its own data.
 #[cfg(any(target_os = "linux", target_os = "macos"))]
-fn check_owner(data: &Path, command: &str) -> Result<(), String> {
+pub(super) fn check_owner(data: &Path, command: &str) -> Result<(), String> {
     use std::os::unix::fs::MetadataExt;
     let Ok(meta) = std::fs::metadata(data) else {
         return Ok(());
@@ -392,9 +358,9 @@ fn check_owner(data: &Path, command: &str) -> Result<(), String> {
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-fn check_owner(_: &Path, _: &str) -> Result<(), String> {
+pub(super) fn check_owner(_: &Path, _: &str) -> Result<(), String> {
     Ok(())
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

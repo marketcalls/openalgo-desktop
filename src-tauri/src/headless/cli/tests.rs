@@ -111,7 +111,15 @@ fn serve_refuses_what_the_app_cannot_bind() {
 
 #[test]
 fn every_command_needs_its_data_folder() {
-    for c in ["serve", "status", "setup", "reset", "config show"] {
+    for c in [
+        "serve",
+        "status",
+        "setup",
+        "reset",
+        "config show",
+        "setup-link",
+        "two-factor off",
+    ] {
         assert_eq!(
             parsed(c).unwrap_err(),
             "Give the data folder with --data <folder>.",
@@ -217,7 +225,8 @@ fn help_version_and_unknown_commands() {
 }
 
 /// W6: `setup` and `reset` take no secret on the command line: a password
-/// is typed at the terminal only.
+/// is typed at the terminal, or read from standard input by a scripted
+/// setup, which needs all three of its flags.
 #[test]
 fn setup_and_reset_take_no_password_argument() {
     for c in [
@@ -225,12 +234,29 @@ fn setup_and_reset_take_no_password_argument() {
         "reset --data d --password Secret@123",
         "setup --data d --username trader",
         "setup --data d Secret@123",
+        "setup --data d --user trader --email t@example.com",
+        "setup --data d --user trader --password-stdin",
+        "setup --data d --password-stdin",
+        "reset --data d --password-stdin",
     ] {
         assert!(parsed(c).is_err(), "{}", c);
     }
     assert_eq!(
         parsed("setup --data d").unwrap(),
-        Command::Setup { data: "d".into() }
+        Command::Setup {
+            data: "d".into(),
+            scripted: None
+        }
+    );
+    assert_eq!(
+        parsed("setup --data d --user trader --email t@example.com --password-stdin").unwrap(),
+        Command::Setup {
+            data: "d".into(),
+            scripted: Some(ScriptedAccount {
+                username: "trader".into(),
+                email: "t@example.com".into(),
+            })
+        }
     );
     assert_eq!(
         parsed("reset --data d").unwrap(),
@@ -268,4 +294,59 @@ fn serve_beyond_loopback_needs_the_proxy_and_its_secret() {
     };
     assert_eq!(a.proxy_secret_file, None);
     assert!(parsed("serve --data d --proxy-secret-file s").is_ok());
+}
+
+/// `setup-link` takes the site's address the link starts with, and nothing
+/// that could carry a path or a fragment of its own.
+#[test]
+fn setup_link_takes_the_site_address() {
+    assert_eq!(
+        parsed("setup-link --data d --site https://algo.example.com/").unwrap(),
+        Command::SetupLink {
+            data: "d".into(),
+            site: Some("https://algo.example.com".into())
+        }
+    );
+    assert_eq!(
+        parsed("setup-link --data d").unwrap(),
+        Command::SetupLink {
+            data: "d".into(),
+            site: None
+        }
+    );
+    for bad in [
+        "setup-link --data d --site algo.example.com",
+        "setup-link --data d --site https://",
+        "setup-link --data d --site https://a.example.com/x",
+        "setup-link --data d --site https://a.example.com#x",
+        "setup-link --data d extra",
+    ] {
+        assert!(parsed(bad).is_err(), "{}", bad);
+    }
+}
+
+/// `two-factor` is turned on or off, nothing else.
+#[test]
+fn two_factor_is_on_or_off() {
+    assert_eq!(
+        parsed("two-factor off --data d").unwrap(),
+        Command::TwoFactor {
+            data: "d".into(),
+            on: false
+        }
+    );
+    assert_eq!(
+        parsed("two-factor on --data d").unwrap(),
+        Command::TwoFactor {
+            data: "d".into(),
+            on: true
+        }
+    );
+    for bad in [
+        "two-factor --data d",
+        "two-factor reset --data d",
+        "two-factor on off --data d",
+    ] {
+        assert!(parsed(bad).is_err(), "{}", bad);
+    }
 }

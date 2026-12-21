@@ -1338,8 +1338,8 @@ async fn s05_setup_needs_the_page_token_and_this_computer() {
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert!(AuthService::needs_setup(h.ctx()).unwrap());
     // The app's own page on this computer: the desktop creates the
-    // account; the server build never from a browser (W6), only with
-    // `openalgo-server setup` (`serve` switches these rules on).
+    // account; the server build from a browser only with the one-time
+    // setup link (W6; `serve` switches these rules on).
     if crate::edition::SERVER {
         h.ctx().account_rules.use_server_rules();
     }
@@ -1354,7 +1354,7 @@ async fn s05_setup_needs_the_page_token_and_this_computer() {
         assert_eq!(s, StatusCode::FORBIDDEN);
         assert_eq!(
             v["message"],
-            crate::security::account_rules::SETUP_ON_COMMAND_LINE
+            crate::security::account_rules::SETUP_NEEDS_LINK
         );
         assert!(AuthService::needs_setup(h.ctx()).unwrap());
     } else {

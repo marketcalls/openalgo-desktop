@@ -2,13 +2,13 @@ import { Check, Info, Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
+import { SetupLinkMissing, setupRefusal, useSetupLink } from '@/components/auth/SetupLink'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Progress } from '@/components/ui/progress'
-import { useAccountOnCommandLine } from '@/hooks/useAccountOnCommandLine'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -57,37 +57,9 @@ function RequirementItem({ met, children }: { met: boolean; children: React.Reac
   )
 }
 
-/**
- * Server: the account is created on the server's command line, never in a
- * browser, so a fresh server cannot be claimed by its first visitor (W6).
- */
-function CommandLineSetup() {
-  return (
-    <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">
-      <Card className="w-full max-w-lg">
-        <CardContent className="p-6 space-y-4">
-          <h1 className="text-2xl font-bold">Create your account on the server</h1>
-          <p className="text-muted-foreground">
-            On the OpenAlgo server the account is created on the server, not in a browser. Connect
-            to the server over SSH and run:
-          </p>
-          <pre className="rounded bg-muted p-3 font-mono text-sm overflow-x-auto">
-            sudo openalgo-ctl setup
-          </pre>
-          <p className="text-muted-foreground">
-            Add the instance's name if the server runs more than one. It asks for your user name,
-            email and password, then shows a QR code to scan with an authenticator app and asks for
-            its code. Then sign in here with your password and the app's code.
-          </p>
-        </CardContent>
-      </Card>
-    </div>
-  )
-}
-
 export default function Setup() {
   const navigate = useNavigate()
-  const onCommandLine = useAccountOnCommandLine()
+  const setupLink = useSetupLink()
   const [isLoading, setIsLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [formData, setFormData] = useState({
@@ -125,7 +97,7 @@ export default function Setup() {
 
   const strengthInfo = getStrengthLabel()
 
-  if (onCommandLine) return <CommandLineSetup />
+  if (setupLink.missing) return <SetupLinkMissing />
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target
@@ -149,6 +121,7 @@ export default function Setup() {
       form.append('password', formData.password)
       form.append('confirm_password', formData.confirmPassword)
       form.append('csrf_token', setupCsrfToken)
+      if (setupLink.token) form.append('setup_token', setupLink.token)
 
       const response = await fetch('/setup', {
         method: 'POST',
@@ -157,7 +130,7 @@ export default function Setup() {
       })
 
       // Consume response body
-      await response.text()
+      const body = await response.text()
 
       // If setup was successful (response ok or redirected), go to login
       if (response.ok || response.redirected) {
@@ -177,7 +150,7 @@ export default function Setup() {
         }
         navigate('/login')
       } else {
-        setError('Setup failed. Please try again.')
+        setError(setupRefusal(body) ?? 'Setup failed. Please try again.')
       }
     } catch (_err) {
       setError('Setup failed. Please check your connection and try again.')

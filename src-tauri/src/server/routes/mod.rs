@@ -64,11 +64,13 @@ pub mod scalping;
 pub mod search;
 pub mod security;
 pub mod settings;
+mod setup_link;
 pub mod strategy_module;
 pub mod strategy_portfolio;
 pub mod telegram;
 pub mod traffic;
 pub mod tunnel;
+pub mod two_factor;
 pub mod update;
 pub mod watchlist;
 pub mod websocket_example;
@@ -110,6 +112,7 @@ pub fn table() -> Vec<RouteSpec> {
         public(),
         master_contract(),
         signed_in(),
+        two_factor::table(),
         broker_and_server_settings(),
         admin(),
         mcp_tokens(),

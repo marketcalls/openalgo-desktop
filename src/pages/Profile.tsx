@@ -22,6 +22,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router'
 import { type BrokerList, brokerConfigApi } from '@/api/broker-config'
 import { webClient } from '@/api/client'
+import ServerTwoFactor from '@/components/auth/ServerTwoFactor'
 import TwoFactorEnforcement from '@/components/auth/TwoFactorEnforcement'
 // Desktop: the built-in ngrok tunnel (authtoken, domain, status).
 import { NgrokTunnelSettings } from '@/components/desktop/NgrokTunnelSettings'
@@ -1432,7 +1433,8 @@ export default function ProfilePage() {
                 </AlertDescription>
               </Alert>
 
-              <TwoFactorEnforcement />
+              {/* Desktop: the server shows a new key only after the password (W6). */}
+              {edition === 'server' ? <ServerTwoFactor /> : <TwoFactorEnforcement />}
 
               {profileData?.qr_code && profileData?.totp_secret ? (
                 <div className="bg-muted rounded-lg p-6 space-y-6">
@@ -1486,7 +1488,7 @@ export default function ProfilePage() {
                     </ol>
                   </div>
                 </div>
-              ) : (
+              ) : edition === 'server' ? null : (
                 <Alert variant="destructive">
                   <AlertTitle>TOTP Not Available</AlertTitle>
                   <AlertDescription>

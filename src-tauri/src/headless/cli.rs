@@ -15,6 +15,9 @@ Usage:
   openalgo-server status --data <folder> [--http <address:port>]
   openalgo-server status --health [--http <address:port>]
   openalgo-server setup  --data <folder>
+  openalgo-server setup  --data <folder> --user <name> --email <address> --password-stdin
+  openalgo-server setup-link --data <folder> [--site <https://your.domain>]
+  openalgo-server two-factor on|off --data <folder>
   openalgo-server reset  --data <folder>
   openalgo-server mcp    ...
   openalgo-server --version
@@ -38,7 +41,17 @@ The installers write it (systemd passes it as a credential; Docker as a
 secret).
 
 Listening beyond loopback (--http 0.0.0.0:5000) needs both --trusted-proxy
-and --proxy-secret-file, as docker-compose.yaml gives them.";
+and --proxy-secret-file, as docker-compose.yaml gives them.
+
+setup asks on the terminal; with --user, --email and --password-stdin it
+reads the password from standard input instead (one line, never shown) and
+asks nothing, for scripted installs. Two-factor sign-in starts off either
+way; setup asks whether to turn it on, Profile can turn it on later, and
+two-factor off turns it off after the account's password (a lost phone).
+
+setup-link prints a one-time link (/setup#<token>) that creates the account
+in the browser: it works until the account exists, for 7 days, and a new
+link replaces the last one.";
 
 const DEFAULT_HTTP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5000);
 const DEFAULT_WS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);
@@ -64,12 +77,31 @@ pub(super) enum Command {
     },
     Setup {
         data: PathBuf,
+        /// The account's name and email from flags, the password from
+        /// standard input: nothing is asked.
+        scripted: Option<ScriptedAccount>,
+    },
+    SetupLink {
+        data: PathBuf,
+        /// The site's address the link starts with.
+        site: Option<String>,
+    },
+    TwoFactor {
+        data: PathBuf,
+        on: bool,
     },
     Reset {
         data: PathBuf,
     },
     /// The MCP stdio server; its own arguments follow.
     Mcp(Vec<String>),
+}
+
+/// `setup --user <name> --email <address> --password-stdin`.
+#[derive(Debug, PartialEq)]
+pub(super) struct ScriptedAccount {
+    pub username: String,
+    pub email: String,
 }
 
 #[derive(Debug, PartialEq)]
@@ -199,15 +231,31 @@ pub(super) fn parse(args: &[String]) -> Result<Command, String> {
         "serve" => serve(rest),
         "config" => config(rest),
         "status" => status(rest),
-        "setup" | "reset" => {
+        "setup" => setup(rest),
+        "setup-link" => {
+            let f = Flags::read(rest, &["data", "site"])?;
+            f.no_positional()?;
+            Ok(Command::SetupLink {
+                data: f.data()?,
+                site: f.get("site").map(site).transpose()?,
+            })
+        }
+        "two-factor" => {
+            let f = Flags::read(rest, &["data"])?;
+            let on = match f.positional.as_slice() {
+                [w] if w == "on" => true,
+                [w] if w == "off" => false,
+                _ => return Err("Use two-factor on, or two-factor off.".into()),
+            };
+            Ok(Command::TwoFactor {
+                data: f.data()?,
+                on,
+            })
+        }
+        "reset" => {
             let f = Flags::read(rest, &["data"])?;
             f.no_positional()?;
-            let data = f.data()?;
-            Ok(if command == "setup" {
-                Command::Setup { data }
-            } else {
-                Command::Reset { data }
-            })
+            Ok(Command::Reset { data: f.data()? })
         }
         other => Err(format!("Unknown command \"{}\".", other)),
     }
@@ -318,6 +366,47 @@ fn trusted_proxy(value: Option<&str>) -> Result<IpAddr, String> {
             "--trusted-proxy must be the one address nginx connects from, such as 127.0.0.1."
                 .into(),
         ),
+    }
+}
+
+/// `setup`, asking on the terminal, or scripted with `--user`, `--email`
+/// and `--password-stdin` (a switch: the password itself is never a flag).
+fn setup(rest: &[String]) -> Result<Command, String> {
+    let stdin = rest.iter().any(|a| a == "--password-stdin");
+    let rest: Vec<String> = rest
+        .iter()
+        .filter(|a| *a != "--password-stdin")
+        .cloned()
+        .collect();
+    let f = Flags::read(&rest, &["data", "user", "email"])?;
+    f.no_positional()?;
+    let data = f.data()?;
+    let scripted = match (f.get("user"), f.get("email"), stdin) {
+        (None, None, false) => None,
+        (Some(u), Some(e), true) => Some(ScriptedAccount {
+            username: u.to_string(),
+            email: e.to_string(),
+        }),
+        _ => {
+            return Err(
+                "A scripted setup needs all of --user, --email and --password-stdin.".into(),
+            )
+        }
+    };
+    Ok(Command::Setup { data, scripted })
+}
+
+/// `--site`: the address traders open, which the setup link starts with.
+fn site(value: &str) -> Result<String, String> {
+    let v = value.trim_end_matches('/');
+    let rest = v
+        .strip_prefix("https://")
+        .or_else(|| v.strip_prefix("http://"));
+    match rest {
+        Some(host) if !host.is_empty() && !host.contains(['/', '#', '?', ' ', '@']) => {
+            Ok(v.to_string())
+        }
+        _ => Err("--site must be the site's address, such as https://algo.example.com.".into()),
     }
 }
 

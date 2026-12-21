@@ -15,7 +15,7 @@ fn canary(kind: &str) -> String {
 
 /// Every byte of every file under `dir` (databases, their WAL files, any
 /// log), as text for searching.
-fn folder_text(dir: &std::path::Path) -> Vec<(String, String)> {
+pub(super) fn folder_text(dir: &std::path::Path) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut dirs = vec![dir.to_path_buf()];
     while let Some(d) = dirs.pop() {

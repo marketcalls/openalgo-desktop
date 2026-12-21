@@ -46,6 +46,18 @@ pub struct WebSession {
     /// the signed-in session, dropped (and zeroed) when this session ends
     /// (KEY-01).
     pub pending_keys: Option<crate::security::Unlocked>,
+    /// A new authenticator this signed-in session was shown after proving
+    /// the password again, waiting for a code from the app before it
+    /// counts (`services::two_factor_service`, the server's Profile).
+    /// Never shown twice and never stored until proven.
+    pub pending_authenticator: Option<PendingAuthenticator>,
+}
+
+/// An authenticator enrollment waiting for its first code.
+#[derive(Clone)]
+pub struct PendingAuthenticator {
+    pub secret: crate::security::Secret,
+    pub started: DateTime<Utc>,
 }
 
 impl std::fmt::Debug for WebSession {

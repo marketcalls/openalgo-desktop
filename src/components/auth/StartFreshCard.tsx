@@ -3,8 +3,8 @@ import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
-import { useAccountOnCommandLine } from '@/hooks/useAccountOnCommandLine'
 import { isDesktopShell, type StartFreshReason, startFreshFromDesktop } from '@/lib/desktop'
+import { useEdition } from '@/lib/edition'
 
 /** The web's password rules (validate_password_strength), checked as typed. */
 export function passwordRules(password: string) {
@@ -38,7 +38,7 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
   const [error, setError] = useState('')
   const inShell = isDesktopShell()
   // Server: only its command line starts fresh (W6).
-  const onCommandLine = useAccountOnCommandLine()
+  const onCommandLine = useEdition() === 'server'
   const rules = passwordRules(password)
   const ready = rules.every((r) => r.met) && password === confirm
   const action = reason === 'forgot' ? 'Set new password' : 'Start fresh'
@@ -130,9 +130,10 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
         </form>
       ) : onCommandLine ? (
         <p>
-          On the OpenAlgo server this is done on the server's command line, never in a browser. Run{' '}
-          <code className="font-mono">openalgo-server reset --data &lt;your data folder&gt;</code>{' '}
-          there with the server stopped; it asks for the new password.
+          On the OpenAlgo server this is done on the server's command line, never in a browser.
+          Connect to the server over SSH and run{' '}
+          <code className="font-mono">sudo openalgo-ctl reset</code> (add the instance's name if the
+          server runs more than one); it asks for the new password.
         </p>
       ) : (
         <p>
