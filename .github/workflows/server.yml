@@ -12,7 +12,8 @@ name: Server
 #                            Depends, lintian
 #   server-install-smoke     install.sh on fresh Ubuntu 22.04, 24.04 and 24.04
 #                            ARM64 runners (systemd, nginx, firewall, headers,
-#                            a second run, update.sh, a rollback, removal);
+#                            a second run, update.sh, a rollback, removal,
+#                            and the host settings: check-host.sh);
 #                            the package on Debian 12 and 13 in containers
 #   server-docker            hadolint, the image built natively per
 #   (amd64, arm64)           architecture (no QEMU), its files and config, the
@@ -20,7 +21,8 @@ name: Server
 #                            on master, pushed to GHCR by digest with an SBOM
 #                            and a provenance attestation
 #   server-web-scan          install-docker.sh with the CI image behind nginx
-#                            and TLS; the curl checks; an OWASP ZAP baseline
+#                            and TLS; the curl checks; the host settings; an
+#                            OWASP ZAP baseline
 #   server-docker-manifest   master only: the two digests as one image tagged
 #                            edge and sha-<commit>, signed keyless with cosign
 #
@@ -66,6 +68,8 @@ jobs:
             server/packaging/debian/postrm server/ci/*.sh
       - name: The releases the native install accepts
         run: server/ci/test-os-release.sh
+      - name: The SSH ports the firewall opens, and Cloudflare's addresses
+        run: server/ci/test-host-rules.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
       - name: The reference compose file parses
@@ -158,7 +162,8 @@ jobs:
       matrix:
         include:
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
-          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback }
+          # ufw on with only SSH first, as many VPS images come.
+          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback, prepare: --ufw-ssh-only }
           - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: "" }
           - { name: debian-12, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:12" }
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
@@ -173,10 +178,17 @@ jobs:
         if: matrix.kind == 'native'
         env:
           EXTRA: ${{ matrix.extra }}
+          PREPARE: ${{ matrix.prepare }}
         run: |
           deb=$(ls "${RUNNER_TEMP}"/deb/*.deb)
           # shellcheck disable=SC2086
+          sudo server/ci/check-host.sh prepare $PREPARE
+          # shellcheck disable=SC2086
           sudo --preserve-env=PROXY_LANE_MERGED,GITHUB_STEP_SUMMARY server/ci/smoke-native.sh "$deb" $EXTRA
+      - name: What install.sh did to the host (updates, kernel, journal, SSH, nginx, fail2ban)
+        # Also after a failed smoke: the host settings do not depend on the app.
+        if: (success() || failure()) && matrix.kind == 'native'
+        run: sudo server/ci/check-host.sh check openalgo.ci.test native --fail2ban
       - name: The package on ${{ matrix.image }}
         if: matrix.kind == 'debian'
         env:
@@ -324,6 +336,7 @@ jobs:
         run: |
           echo "127.0.0.1 openalgo.ci.test" | sudo tee -a /etc/hosts
           sudo server/ci/free-web-ports.sh
+          sudo server/ci/check-host.sh prepare
           . server/ci/pending-proxy.sh
           if proxy_flag_pending docker run --rm "${IMAGE}:ci"; then
             sudo install -d -m 0750 /opt/openalgo-server/openalgo-ci-test
@@ -363,6 +376,8 @@ jobs:
           sudo sh -c 'grep -l -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log' | grep -q .
       - name: Headers, cookie, names, anonymous routes, the feed's Origin check
         run: server/ci/web-checks.sh openalgo.ci.test 5000
+      - name: What install-docker.sh did to the host (updates, kernel, journal, SSH, nginx)
+        run: sudo server/ci/check-host.sh check openalgo.ci.test docker
       - name: OWASP ZAP baseline through TLS (fails on a high-risk finding)
         run: |
           mkdir -p "${RUNNER_TEMP}/zap"

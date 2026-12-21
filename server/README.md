@@ -11,8 +11,8 @@ server can hold several instances, one per trader, each with its own domain,
 login and data.
 
 There are two ways to install it. Both put nginx with a Let's Encrypt
-certificate in front of OpenAlgo and close every port but SSH, HTTP and
-HTTPS.
+certificate in front of OpenAlgo, close every port but SSH, HTTP and
+HTTPS, and turn on automatic security updates; SSH is left as it is.
 
 | | Native (`install.sh`) | Docker (`install-docker.sh`) |
 | --- | --- | --- |
@@ -92,9 +92,27 @@ It asks:
    hand) and type the 6-digit code the app shows. Nothing is saved until
    that code is right. Nobody can create the account or set up its
    authenticator from a browser. Keep your phone at hand when you install.
-5. **Whether to turn on fail2ban** for SSH logins (5 failures in 10 minutes
-   block the address for an hour; the address you run the installer from is
-   never blocked). The default is no.
+5. **Whether to turn on fail2ban** for SSH logins: 5 failed logins in 10
+   minutes block the address for an hour. The address you run the
+   installer from and the server itself are never blocked. The default is
+   no. If you say yes, it then asks **whether fail2ban should also watch
+   OpenAlgo's sign-in** (10 wrong passwords or authenticator codes in 10
+   minutes block the address from HTTP and HTTPS for an hour; SSH stays
+   open to it). The default is no, and the question is not asked when your
+   domain goes through Cloudflare's proxy (the orange cloud) and its
+   OpenAlgo site does not read the visitor's address from Cloudflare
+   (`real_ip_header CF-Connecting-IP` and `set_real_ip_from` for every one
+   of [Cloudflare's ranges](https://www.cloudflare.com/ips/)): nginx then
+   sees Cloudflare's addresses, and blocking one would block every
+   visitor. Answer no if any other proxy or CDN sits in front of the
+   server. The proxies a site reads the visitor from are never blocked;
+   a site that trusts too wide a network as its proxy (wider than /8, or
+   /16 for IPv6), or real_ip set in any nginx file other than the
+   OpenAlgo sites' own, keeps this off.
+6. **Only when root can sign in to SSH with a password and already has an
+   SSH key:** whether to turn off root's password sign-in, so root signs in
+   with its key only. The default is no, and nothing else about SSH is
+   changed: you can keep signing in with a password. Not asked with `--yes`.
 
 Then it:
 
@@ -111,11 +129,21 @@ Then it:
    `127.0.0.1` (or the next free pair, such as 5001 and 8766, when another
    program uses them), its data in `/var/lib/openalgo/main`, and its public
    addresses `https://<your domain>` and `wss://<your domain>/ws`.
-4. Gets a certificate for your domain from Let's Encrypt and writes the
+4. Lets in only SSH, HTTP and HTTPS (and the port SSH listens on, if you
+   moved it from 22), before the certificate: Let's Encrypt checks your
+   domain over HTTP, and many server images come with the firewall on and
+   only SSH let in.
+5. Gets a certificate for your domain from Let's Encrypt and writes the
    nginx site: HTTP goes to HTTPS, and a request for the server's IP address
-   or any other name is closed without an answer.
-5. Lets in only SSH, HTTP and HTTPS.
-6. Starts `openalgo@main` and waits until it answers.
+   or any other name is closed without an answer. If Let's Encrypt cannot
+   reach the server, the installer stops and says so; fix the DNS or your
+   provider's firewall and run it again: it carries on.
+6. Hardens the server itself (see [The security defaults](#the-security-defaults-and-why)):
+   security updates install automatically every day (security fixes only;
+   the server never reboots by itself, and an update never restarts
+   OpenAlgo or Docker), the kernel's network settings are tightened, and
+   the system journal keeps at most 1 GB.
+7. Starts `openalgo@main` and waits until it answers.
 
 It ends with what you need next:
 
@@ -140,7 +168,7 @@ this server was already set up this way." To move to a newer version, use
 | `--domain <name>` | The domain, instead of asking |
 | `--email <address>` | The email address for Let's Encrypt, instead of asking. Without it and without a terminal (or with `--yes`): `admin@` your registered domain (`admin@example.com` for `algo.example.com`) |
 | `--version <x.y.z>` | A release other than the latest |
-| `--yes` | Answer every question with its default (switch to IST: yes; fail2ban: no; the Let's Encrypt address: `admin@` your domain) |
+| `--yes` | Answer every question with its default (switch to IST: yes; fail2ban: no; the Let's Encrypt address: `admin@` your domain); the SSH question is not asked |
 | `--deb <file>` | Install this package file instead of downloading one |
 | `--no-tls` | A self-signed certificate instead of Let's Encrypt. For tests only: browsers and your tools will not trust it |
 | `--skip-verify` | Do not check the package's signature (the installer warns and its log records it). Needed only for a package you built yourself |
@@ -185,8 +213,10 @@ chmod +x install-docker.sh
 sudo ./install-docker.sh
 ```
 
-It asks the same questions as `install.sh` and puts the same nginx site,
-certificate and firewall in front. In place of the package it:
+It asks the same questions as `install.sh`, puts the same nginx site,
+certificate and firewall in front and hardens the server the same way
+(security updates, kernel settings, the journal's cap). In place of the
+package it:
 
 1. Installs a pinned copy of `cosign`, checked by its SHA-256, at
    `/usr/local/lib/openalgo-server/cosign`, apart from any cosign the server
@@ -569,11 +599,12 @@ it up so that only you can use it:
 | Default | Why |
 | --- | --- |
 | OpenAlgo listens on `127.0.0.1` only; in Docker its ports are published on `127.0.0.1` only | nginx is the only way in. Ports 5000 and 8765 are never open to the internet, and Docker's own firewall rules cannot open them |
-| The firewall lets in only SSH, HTTP and HTTPS | Nothing else on the server is exposed by accident |
+| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`), so a server moved off port 22 keeps its way in | Nothing else on the server is exposed by accident |
 | nginx answers only your domain; a request for the server's IP address or another name is closed without an answer | Scanners that sweep IP addresses find nothing |
-| HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only | Your password, API key and broker session never cross the internet unencrypted |
+| HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only; HTTP/2; no TLS session tickets; nginx does not say its version | Your password, API key and broker session never cross the internet unencrypted |
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |
-| Request limits at nginx (50 a second for the API, 10 a second for pages, per visitor) in front of OpenAlgo's own limits | One noisy client cannot flood the app |
+| Request limits at nginx, per visitor, in front of OpenAlgo's own limits and never below them: 100 a second for the API (OpenAlgo's own limit per endpoint), 10 a second for pages, 10 a minute for the sign-in (OpenAlgo's own is 5). A page on another site cannot use up your sign-in allowance | One noisy client cannot flood the app, and your own scripts are never cut below what OpenAlgo allows |
+| nginx lets go of a client that sends its request too slowly (15 s for the headers, 60 s of silence) and refuses paths that start with a dot (`/.env`, `/.git`) | A flood of slow connections cannot tie up the server, and scanners find nothing |
 | Webhook addresses, which carry their secret, are never written to nginx's logs, and no address is logged with its query string (where the SDK sends the API key) | A log file does not give away a webhook or an API key |
 | OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
 | At most 20 failed sign-ins a minute and 100 an hour at the account from the whole internet; an address or browser that signed in in the last 30 days is not held by that limit, only by its own | Guessing your password from many addresses stays slow, and the guessers cannot lock you out. After a restart, until you sign in again, they can delay a sign-in from a new address by up to an hour |
@@ -583,12 +614,25 @@ it up so that only you can use it:
 | The service runs as the user `openalgo` with systemd's sandboxing (no capabilities, read-only system, private temporary files); the data folder is readable by that user only | A fault in the app reaches nothing else on the server |
 | The container: no shell or package manager in the image, user 1000, read-only root, no capabilities, `no-new-privileges`, limits on processes, memory (2 GB), CPUs (2) and log size | The same, for Docker |
 | The image is signed and verified before use | A tampered image is refused |
-| fail2ban for SSH, if you chose it | Password-guessing on SSH is slowed down |
+| Security updates install by themselves every day (`unattended-upgrades`, from Ubuntu's or Debian's security archive only); no automatic reboot; `needrestart` never restarts OpenAlgo or Docker after an update | Known holes are closed without you, and an update never locks OpenAlgo in the middle of a session. Docker itself is not updated automatically |
+| Kernel network settings (`/etc/sysctl.d/90-openalgo-hardening.conf`): spoofed and source-routed packets dropped, no ICMP redirects, SYN-flood protection, kernel addresses and log hidden from other users. Forwarding, which Docker needs, is left alone | Common network tricks do not work against the server |
+| The system journal, where OpenAlgo logs, keeps at most 1 GB, unless you set your own size; nginx's logs are rotated by nginx's own logrotate | Logs cannot fill the disk |
+| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, never behind Cloudflare's proxy: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone |
+| SSH is not changed unless you say yes to making root key-only | You keep signing in the way you do today |
 
 **What the installer leaves to you:** sign in to SSH with a key rather than
-a password, turn off SSH password logins once your key works, and keep the
-system updated (Ubuntu and Debian can install security updates by
-themselves with the `unattended-upgrades` package).
+a password, and turn off SSH password logins once your key works (the
+installer only offers it for root, and only when root has a key). When the
+server says an update needs a reboot (the installer's summary says so too),
+reboot outside market hours and sign in to OpenAlgo again.
+
+To undo a host setting, delete its file and apply the change:
+`/etc/apt/apt.conf.d/51openalgo-security-updates` (automatic updates),
+`/etc/sysctl.d/90-openalgo-hardening.conf` (then `sudo sysctl --system`),
+`/etc/systemd/journald.conf.d/90-openalgo.conf` (then
+`sudo systemctl restart systemd-journald`),
+`/etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf` (then
+`sudo systemctl reload ssh`). Running the installer again writes them back.
 
 ## Where things live
 

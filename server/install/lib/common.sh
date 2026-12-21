@@ -16,6 +16,13 @@
 #                                       folder so a backup never copies the last one
 #   /var/log/openalgo-install           installer logs
 #   /etc/nginx/sites-available/openalgo-<instance>   the instance's site
+# and the host settings every install writes (host hardening, below):
+#   /etc/apt/apt.conf.d/51openalgo-security-updates   security updates, no reboot
+#   /etc/needrestart/conf.d/90-openalgo.conf          never restart OpenAlgo or Docker
+#   /etc/sysctl.d/90-openalgo-hardening.conf          kernel network settings
+#   /etc/systemd/journald.conf.d/90-openalgo.conf     the journal's 1 GB cap
+#   /etc/fail2ban/jail.d/openalgo.conf, filter.d/openalgo-signin.conf   (asked)
+#   /etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf             (asked)
 
 set -euo pipefail
 
@@ -77,7 +84,7 @@ SKIP_VERIFY=0
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=2
+OPENALGO_COMMON_API=3
 
 # ---------------------------------------------------------------- messages
 
@@ -245,6 +252,12 @@ setup_swap() {
         return 0
     fi
     log_message "\nThis server has ${mem_mb} MB of memory and ${swap_mb} MB of swap. Adding a 3 GB swap file..." "$YELLOW"
+    # As the web, only with room to spare: 3 GB for the file and 1 GB left
+    # for the app's data and logs.
+    if [ ! -f /swapfile ] && [ "$(df -Pm / | awk 'NR == 2 {print $4}')" -lt 4096 ]; then
+        log_message "Not enough free disk for a 3 GB swap file (4 GB free needed), so none was added. The installation continues." "$YELLOW"
+        return 0
+    fi
     if [ ! -f /swapfile ]; then
         fallocate -l 3G /swapfile || dd if=/dev/zero of=/swapfile bs=1M count=3072 \
             || check_status "Could not create /swapfile."
@@ -814,7 +827,40 @@ NGINX_ENABLED=/etc/nginx/sites-enabled
 render() {
     sed -e "s|@DOMAIN@|${DOMAIN:?}|g" -e "s|@INSTANCE@|${INSTANCE:?}|g" \
         -e "s|@HTTP_PORT@|${HTTP_PORT:-}|g" -e "s|@WS_PORT@|${WS_PORT:-}|g" \
-        -e "s|@CERT@|${TLS_CERT:-}|g" -e "s|@KEY@|${TLS_KEY:-}|g" "$1"
+        -e "s|@CERT@|${TLS_CERT:-}|g" -e "s|@KEY@|${TLS_KEY:-}|g" \
+        -e "s|@HTTP2_LISTEN@|${NGINX_HTTP2_LISTEN:-}|g" -e "s|@HTTP2_DIRECTIVE@|${NGINX_HTTP2_DIRECTIVE:-}|g" \
+        -e "s|@OCSP@|${TLS_OCSP:-}|g" "$1"
+}
+
+# How this nginx turns on HTTP/2 (web 517340b83): nginx 1.25.1 moved it from
+# a parameter of `listen` to its own `http2 on;` and warns about the old
+# form on every test, while older releases (Ubuntu 22.04's 1.18, Debian
+# 12's 1.22, Ubuntu 24.04's 1.24) refuse the new one.
+nginx_http2_form() {
+    local version
+    version=$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p')
+    if [ -n "$version" ] && [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then
+        NGINX_HTTP2_LISTEN=""
+        NGINX_HTTP2_DIRECTIVE="http2 on;"
+    else
+        NGINX_HTTP2_LISTEN=" http2"
+        NGINX_HTTP2_DIRECTIVE="# HTTP/2 is on the listen lines: this nginx (${version:-unknown}) is older than 1.25.1."
+    fi
+}
+
+# OCSP stapling as the web's sites have it, for a certificate that names an
+# OCSP responder. Let's Encrypt's certificates name none since 2025, and
+# nginx warns on every test about stapling one of them, so theirs get a
+# comment instead.
+tls_ocsp_lines() {
+    local cert="$1" chain
+    chain="$(dirname "$cert")/chain.pem"
+    if [ -f "$cert" ] && [ -n "$(openssl x509 -in "$cert" -noout -ocsp_uri 2>/dev/null)" ]; then
+        TLS_OCSP="ssl_stapling on; ssl_stapling_verify on;"
+        [ ! -f "$chain" ] || TLS_OCSP="${TLS_OCSP} ssl_trusted_certificate ${chain};"
+    else
+        TLS_OCSP="# No OCSP stapling: this certificate names no OCSP responder (Let's Encrypt's do not, since 2025)."
+    fi
 }
 
 # Puts <content file> at <path> and reloads nginx; a failed `nginx -t`
@@ -992,42 +1038,561 @@ obtain_certificate() {
     if ! certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos --email "$email" \
         --deploy-hook "systemctl reload nginx" >> "$LOG_FILE" 2>&1; then
         remove_site "openalgo-challenge-${INSTANCE}"
-        die "Let's Encrypt did not issue a certificate for ${DOMAIN}. Check that the domain's DNS points at this server and that ports 80 and 443 are open. Nothing else was changed. Details: ${LOG_FILE}."
+        die "Let's Encrypt did not issue a certificate for ${DOMAIN}. Check that the domain's DNS points at this server and that ports 80 and 443 are open to the internet (this server's firewall lets them in; check your provider's firewall or security group too). The steps before this one are done and stay in place (see the log); OpenAlgo was not started on ${DOMAIN}. Once that is fixed, run the same command again: it carries on from here. Details: ${LOG_FILE}."
     fi
     remove_site "openalgo-challenge-${INSTANCE}"
 }
 
 # ---------------------------------------------------------------- firewall and SSH
 
+# sshd's effective settings (`sshd -T`, as root), or nothing without sshd.
+# It needs /run/sshd, which socket-activated SSH (Ubuntu 24.04) makes only
+# once a login starts.
+sshd_settings() {
+    command -v sshd >/dev/null 2>&1 || return 0
+    [ -d /run/sshd ] || install -d -m 0755 /run/sshd
+    sshd -T 2>/dev/null || true
+}
+
+# The ports in sshd settings on standard input, each a whole number from 1
+# to 65535. Only sshd's own settings open a port: never the name a
+# listening process gives itself, which any local program can choose.
+valid_ssh_ports() {
+    awk '$1 == "port" && $2 ~ /^[0-9]+$/ && $2 + 0 >= 1 && $2 + 0 <= 65535 {print $2 + 0}' | sort -un
+}
+
+# The ports sshd listens on, so a server moved off port 22 keeps its way in
+# when the firewall closes (22 is always let in as well).
+ssh_ports() {
+    sshd_settings | valid_ssh_ports
+}
+
+# Before any certificate is asked for: Let's Encrypt reaches this server on
+# port 80, and a VPS image often has ufw on with only SSH let in. SSH is
+# allowed before ufw is turned on, so the session running this stays.
 setup_firewall() {
+    local port
     log_message "\nFirewall: only SSH, HTTP and HTTPS in..." "$BLUE"
     {
         ufw default deny incoming
         ufw default allow outgoing
         ufw allow OpenSSH || ufw allow 22/tcp
+        for port in $(ssh_ports); do
+            [ "$port" = 22 ] || ufw allow "${port}/tcp"
+        done
         ufw allow 'Nginx Full'
         ufw --force enable
     } >> "$LOG_FILE" 2>&1 || check_status "Could not set up the firewall (ufw)."
 }
 
-# fail2ban for SSH, the web's settings: 5 failures in 10 minutes, a 1 hour
-# ban, the address running this installer exempt. Nothing here stops the
-# installation.
-setup_fail2ban() {
-    local ip ignore="127.0.0.1/8 ::1"
-    ask_yes_no "Set up fail2ban to block repeated failed SSH logins?" n || return 0
-    apt_install fail2ban || return 0
-    ip="${SSH_CLIENT%% *}"
+# For a server already set up (change-domain.sh): when ufw is on, let HTTP,
+# HTTPS and SSH in before a certificate is asked for. The firewall is
+# otherwise left as the trader has it, off included.
+open_web_ports() {
+    local port
+    ufw status 2>/dev/null | grep -q '^Status: active' || return 0
+    log_message "\nFirewall: letting in HTTP and HTTPS for the certificate..." "$BLUE"
+    {
+        ufw allow OpenSSH || ufw allow 22/tcp
+        for port in $(ssh_ports); do
+            [ "$port" = 22 ] || ufw allow "${port}/tcp"
+        done
+        ufw allow 'Nginx Full'
+    } >> "$LOG_FILE" 2>&1 || check_status "Could not let HTTP and HTTPS in through the firewall (ufw)."
+}
+
+# The address of the SSH session running this installer, or nothing (the
+# web's fail2ban_ssh_client_ip). sudo drops SSH_CLIENT, so the terminal's
+# login record is read too; a multiplexer or a local console leaves text
+# that is not an address there ("tmux(12345).%0", ":0"), which is not used.
+ssh_client_address() {
+    local ip="${SSH_CLIENT%% *}"
+    [ -n "$ip" ] || ip="${SSH_CONNECTION%% *}"
+    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1)
+    # The [2001:db8::1] and fe80::1%eth0 forms.
+    ip="${ip#\[}"
+    ip="${ip%\]}"
+    ip="${ip%%\%*}"
     if [ -n "$ip" ] && python3 -c 'import ipaddress, sys; ipaddress.ip_address(sys.argv[1])' "$ip" 2>/dev/null; then
-        ignore="${ignore} ${ip}"
+        printf '%s' "$ip"
     fi
-    install -d -m 0755 /etc/fail2ban/jail.d
-    printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore" \
-        > /etc/fail2ban/jail.d/openalgo.conf
-    if systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban; then
-        log_message "fail2ban is on for SSH logins." "$GREEN"
+}
+
+# A wrong password or authenticator code at OpenAlgo's sign-in, read from
+# the access log every OpenAlgo site writes (log_format openalgo_noquery).
+# Only 401, the answer to a guess the app checked: a page on another site
+# can make the trader's own browser cause 403 (refused before any check,
+# security review S-02) and 429, and counting those would let any web page
+# get the trader banned. fail2ban cuts the time out of the line, leaving
+# "[]".
+signin_filter() {
+    cat <<'EOF'
+# Written by the OpenAlgo installer (server/install/lib/common.sh); running it
+# again rewrites this file.
+[Definition]
+failregex = ^<HOST> - \S+ \[[^\]]*\] "POST /auth/login(?:/totp)? HTTP/[0-9.]+" 401\s
+ignoreregex =
+EOF
+}
+
+# Cloudflare's published proxy ranges (https://www.cloudflare.com/ips/).
+# Through its proxy nginx sees these addresses, never the visitor's, unless
+# nginx is set to read the visitor from Cloudflare's header (real_ip).
+OPENALGO_CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+
+# Whether <address> is in one of the networks that follow it.
+address_in_ranges() {
+    python3 -c 'import ipaddress, sys
+a = ipaddress.ip_address(sys.argv[1])
+sys.exit(0 if any(a in ipaddress.ip_network(n) for n in sys.argv[2:]) else 1)' "$@" 2>/dev/null
+}
+
+# Whether <domain>'s DNS answers with a Cloudflare address (its proxy, the
+# orange cloud).
+domain_behind_cloudflare() {
+    local address
+    for address in $(getent ahosts "$1" 2>/dev/null | awk '{print $1}' | sort -u); do
+        # shellcheck disable=SC2086 # one argument per range
+        address_in_ranges "$address" $OPENALGO_CLOUDFLARE_RANGES && return 0
+    done
+    return 1
+}
+
+# The proxy addresses among <sources> (an nginx site's set_real_ip_from
+# values), as networks, for the sign-in jail's ignoreip. Anything that is
+# not an address or network (unix:, a name) is dropped. Fails when one
+# trusts too much: a network wider than /8 (IPv4) or /16 (IPv6), /0
+# included, lets nearly anyone name the visitor and pick whom to ban.
+proxy_sources() {
+    python3 -c 'import ipaddress, sys
+out = set()
+for s in sys.argv[1:]:
+    if s.startswith("unix:"):
+        continue
+    try:
+        n = ipaddress.ip_network(s, strict=False)
+    except ValueError:
+        continue
+    if n.prefixlen < (8 if n.version == 4 else 16):
+        sys.exit(1)
+    out.add(str(n))
+print(" ".join(sorted(out)))' "$@"
+}
+
+# Whether the networks before "--" cover every network after it.
+networks_cover() {
+    python3 -c 'import ipaddress, sys
+i = sys.argv.index("--")
+have = [ipaddress.ip_network(s) for s in sys.argv[1:i]]
+need = [ipaddress.ip_network(s) for s in sys.argv[i + 1:]]
+sys.exit(0 if all(any(n.version == h.version and n.subnet_of(h) for h in have) for n in need) else 1)' "$@" 2>/dev/null
+}
+
+# Whether the sign-in jail can watch <domain>'s OpenAlgo site <site file>,
+# whose access log shows the address it would ban: the connecting address,
+# or with real_ip set in that site the visitor's from its proxies. Prints
+# those proxies for the jail's ignoreip; fails, saying why, when a ban
+# could fall on a proxy and so on every visitor. Only the site's own file
+# is read: settings elsewhere on the host do not decide what this log holds.
+site_signin_sources() {
+    local domain="$1" site="$2" raw=() sources
+    [ -f "$site" ] || return 1
+    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "$site" | tr '\n' ' ')"
+    if ! sources=$(proxy_sources ${raw[@]+"${raw[@]}"}); then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: ${site} trusts too wide a network as its proxy (set_real_ip_from), so a ban could fall on anyone." "$YELLOW"
+        return 1
+    fi
+    if domain_behind_cloudflare "$domain"; then
+        # shellcheck disable=SC2086 # one argument per network
+        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "$site"             || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (real_ip_header CF-Connecting-IP, and set_real_ip_from for every Cloudflare range), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+            return 1
+        fi
+    fi
+    printf '%s' "$sources"
+}
+
+# The files in `nginx -T` output on standard input that set real_ip
+# (set_real_ip_from or real_ip_header), one per line, comments ignored.
+real_ip_files() {
+    awk '
+        /^# configuration file .*:$/ { file = substr($0, 22, length($0) - 22); next }
+        {
+            line = $0
+            sub(/#.*/, "", line)
+            if (line ~ /(^|[;{[:space:]])(set_real_ip_from|real_ip_header)[[:space:]]/) print file
+        }
+    ' | sort -u
+}
+
+# The first file in <real_ip files> (newline separated) that is none of
+# the <own site files>, compared after links are followed, or nothing.
+# A server block inherits real_ip from the http level, so a setting in
+# any other file can change whose address a site logs.
+real_ip_elsewhere() {
+    local found="$1" file own resolved
+    shift
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        resolved=$(readlink -f "$file" 2>/dev/null || echo "$file")
+        for own in "$@"; do
+            [ "$resolved" = "$(readlink -f "$own" 2>/dev/null || echo "$own")" ] && continue 2
+        done
+        echo "$file"
+        return 0
+    done <<< "$found"
+}
+
+# Whether to watch OpenAlgo's sign-in, asked apart from SSH, default no,
+# and only when every OpenAlgo site's log names visitors, never a proxy:
+# real_ip set nowhere but in the OpenAlgo sites' own files (an http-level
+# setting elsewhere reaches them unseen), and each site passing
+# site_signin_sources. Prints the proxies the jail must never ban.
+# Returns 1 for no.
+signin_jail_wanted() {
+    local instance domain sources all="" config elsewhere i sites=() domains=()
+    compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
+    for instance in $(native_instances) $(docker_instances); do
+        domain=$(instance_domain "$instance")
+        [ -n "$domain" ] || continue
+        domains+=("$domain")
+        sites+=("${NGINX_AVAILABLE}/openalgo-${instance}")
+    done
+    if ! config=$(nginx -T 2>/dev/null); then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: nginx's settings could not be read (sudo nginx -T), so it is not known whose address its log holds." "$YELLOW"
+        return 1
+    fi
+    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}"})
+    if [ -n "$elsewhere" ]; then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: ${elsewhere} sets real_ip for nginx, which can change whose address the OpenAlgo sites log, so a ban could fall on a proxy and block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+        return 1
+    fi
+    for i in ${domains[@]+"${!domains[@]}"}; do
+        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}") || return 1
+        all="${all} ${sources}"
+    done
+    ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor." n || return 1
+    # shellcheck disable=SC2086 # the networks, one per word
+    printf '%s' "$(printf '%s\n' $all | sort -u | tr '\n' ' ')"
+}
+
+# The jails: SSH with the web's settings (5 failures in 10 minutes, a 1 hour
+# ban), and with <signin> 1 OpenAlgo's sign-in (10 wrong passwords or codes
+# in 10 minutes, a 1 hour ban from HTTP and HTTPS only, so SSH is never
+# closed by it; the app's own limits slow a guesser long before that).
+# <ignore> is never banned by either; <signin_ignore> adds what only the
+# sign-in jail must never ban (the sites' proxies).
+fail2ban_jails() {
+    local ignore="$1" signin="$2" signin_ignore="${3:-}"
+    printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file.\n'
+    printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
+    # Without rsyslog (Debian 12 and 13) SSH logins are only in the journal.
+    [ -f /var/log/auth.log ] || printf 'backend = systemd\n'
+    [ "$signin" -eq 1 ] || return 0
+    printf '\n[openalgo-signin]\nenabled = true\nfilter = openalgo-signin\nport = http,https\n'
+    printf 'logpath = /var/log/nginx/*_access.log\nbackend = auto\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "${ignore}${signin_ignore:+ ${signin_ignore}}"
+}
+
+# fail2ban, asked (default no), as the web's installers: SSH, and beyond the
+# web, asked again (default no, signin_jail_wanted), the sign-in of every
+# OpenAlgo site on this server. The web leaves nginx jails off because its
+# rate limit also covers webhooks, so a burst of alerts would ban their
+# sender; this jail reads only the sign-in's wrong answers. The address
+# running this installer and this server are never banned. Nothing here
+# stops the installation.
+setup_fail2ban() {
+    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 proxies=""
+    ask_yes_no "Set up fail2ban to block addresses that keep failing SSH logins?" n || return 0
+    log_message "\nfail2ban..." "$BLUE"
+    if ! (apt_install fail2ban); then
+        log_message "fail2ban could not be installed. The installation continues without it." "$YELLOW"
+        return 0
+    fi
+    [ -f /var/log/auth.log ] || (apt_install python3-systemd) || true
+    ip=$(ssh_client_address)
+    [ -z "$ip" ] || ignore="${ignore} ${ip}"
+    if proxies=$(signin_jail_wanted); then
+        signin=1
+        if signin_filter | put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf 0644; then changed=1; fi
+    fi
+    if fail2ban_jails "$ignore" "$signin" "${proxies% }" | put_host_file "$jail" 0644; then changed=1; fi
+    if [ "$changed" -eq 1 ] || ! systemctl is-active --quiet fail2ban; then
+        CHANGED=1
+        if ! { systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban; }; then
+            log_message "fail2ban did not start (see: sudo journalctl -u fail2ban). The installation continues." "$YELLOW"
+            return 0
+        fi
+    fi
+    # fail2ban needs a moment after a restart before it answers.
+    until fail2ban-client status >/dev/null 2>&1; do
+        tries=$((tries + 1))
+        if [ "$tries" -ge 10 ]; then
+            log_message "fail2ban is installed but not answering (see: sudo fail2ban-client status). The installation continues." "$YELLOW"
+            return 0
+        fi
+        sleep 1
+    done
+    log_message "fail2ban is on: an address is banned for 1 hour after 5 failed SSH logins in 10 minutes (jail sshd)." "$GREEN"
+    if [ "$signin" -eq 1 ]; then
+        log_message "  and after 10 wrong OpenAlgo passwords or codes in 10 minutes (jail openalgo-signin)." "$GREEN"
+    fi
+    if [ -n "$ip" ]; then
+        log_message "The address you are installing from (${ip}) and this server itself are never banned." "$NC"
     else
-        log_message "fail2ban did not start (see: sudo journalctl -u fail2ban). The installation continues." "$YELLOW"
+        log_message "Your SSH address could not be found, so it is not exempt; only this server itself is. To exempt it, add it to the ignoreip lines in ${jail} and run: sudo systemctl restart fail2ban" "$YELLOW"
+    fi
+    log_message "To unban an address: sudo fail2ban-client set sshd unbanip <ip> (or openalgo-signin)" "$NC"
+    if [ "$signin" -eq 1 ]; then
+        HOST_NOTES+=("fail2ban: SSH logins and OpenAlgo sign-ins (sudo fail2ban-client status).")
+    else
+        HOST_NOTES+=("fail2ban: SSH logins (sudo fail2ban-client status).")
+    fi
+}
+
+# Asked only on a terminal without --yes, default no, and only when root may
+# sign in to SSH with a password and already has a key: turns that password
+# off for root alone. Nothing else about SSH is changed, here or anywhere
+# in the installers: many traders sign in with a password from several
+# computers.
+OPENALGO_SSH_ROOT_FILE=/etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf
+
+root_login_setting() {
+    sshd_settings | awk '$1 == "permitrootlogin" {print $2}'
+}
+
+# Whether root's authorized keys file (sshd's AuthorizedKeysFile, %h and
+# %u for root) holds a key.
+root_has_ssh_key() {
+    local files f
+    files=$(sshd_settings | awk '$1 == "authorizedkeysfile" {$1 = ""; print}')
+    for f in ${files:-.ssh/authorized_keys .ssh/authorized_keys2}; do
+        f="${f//\%h//root}"
+        f="${f//\%u/root}"
+        case "$f" in /*) ;; *) f="/root/${f}" ;; esac
+        [ -f "$f" ] && grep -Eq '(^|[[:space:]])(ssh-(ed25519|rsa|dss)|ecdsa-sha2-nistp(256|384|521)|sk-(ssh-ed25519|ecdsa-sha2-nistp256)@openssh\.com)[[:space:]]+AAAA' "$f" \
+            && return 0
+    done
+    return 1
+}
+
+offer_root_keys_only() {
+    [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && command -v sshd >/dev/null 2>&1 || return 0
+    [ "$(root_login_setting)" = yes ] && root_has_ssh_key || return 0
+    ask_yes_no "root can sign in to SSH with a password and also has an SSH key. Turn off root's password sign-in (its key keeps working; other users are not changed)?" n || return 0
+    printf '# Written by the OpenAlgo installer at your request: root signs in to SSH\n# with its key only. Delete this file and reload ssh to undo.\nPermitRootLogin prohibit-password\n' \
+        | put_host_file "$OPENALGO_SSH_ROOT_FILE" 0644 || true
+    case "$(sshd -t >> "$LOG_FILE" 2>&1 && root_login_setting)" in
+        prohibit-password | without-password) ;;
+        *)
+            rm -f "$OPENALGO_SSH_ROOT_FILE"
+            log_message "Root's SSH password sign-in was left as it was: another setting decides it (see: sudo sshd -T | grep -i permitrootlogin)." "$YELLOW"
+            return 0
+            ;;
+    esac
+    systemctl try-reload-or-restart ssh.service >> "$LOG_FILE" 2>&1 \
+        || systemctl try-reload-or-restart sshd.service >> "$LOG_FILE" 2>&1 || true
+    CHANGED=1
+    log_message "root now signs in to SSH with its key only. Keep this session open and try a new SSH login before you close it. To undo: sudo rm ${OPENALGO_SSH_ROOT_FILE} && sudo systemctl reload ssh" "$GREEN"
+    HOST_NOTES+=("SSH: root signs in with its key only (${OPENALGO_SSH_ROOT_FILE}).")
+}
+
+# ---------------------------------------------------------------- host hardening
+# Safe defaults for any server on the internet, beyond the web's installers.
+# Each is written to a file of its own, rewritten only when it differs, and
+# none can cut off the operator: forwarding (Docker), IPv6 router
+# advertisements and SSH are left alone.
+
+# What the run did to the host as a whole, for print_host_summary.
+HOST_NOTES=()
+
+# Writes standard input to <path> (root's, <mode>) when it differs from the
+# file there. Returns 1 when the file was already so.
+put_host_file() {
+    local dest="$1" mode="$2" tmp
+    tmp=$(mktemp)
+    cat > "$tmp"
+    if [ -f "$dest" ] && cmp -s "$tmp" "$dest"; then
+        rm -f "$tmp"
+        return 1
+    fi
+    install -d -m 0755 "$(dirname "$dest")"
+    install -m "$mode" -o root -g root "$tmp" "$dest"
+    rm -f "$tmp"
+    return 0
+}
+
+OPENALGO_UPDATES_FILE=/etc/apt/apt.conf.d/51openalgo-security-updates
+OPENALGO_NEEDRESTART_FILE=/etc/needrestart/conf.d/90-openalgo.conf
+
+# Security fixes only, every day, never a reboot. After the distribution's
+# 50unattended-upgrades, whose origins it replaces (#clear); a file of your
+# own named after this one still wins. Docker's repository is not among
+# them, so Docker never updates (and restarts) by itself.
+security_updates_settings() {
+    cat <<'EOF'
+// Written by the OpenAlgo installer (server/install/lib/common.sh); running it
+// again rewrites this file. Security updates every day, from the security
+// archive only, and never an automatic reboot.
+APT::Periodic::Update-Package-Lists "1";
+APT::Periodic::Unattended-Upgrade "1";
+#clear Unattended-Upgrade::Allowed-Origins;
+#clear Unattended-Upgrade::Origins-Pattern;
+Unattended-Upgrade::Origins-Pattern {
+        "origin=Ubuntu,archive=${distro_codename}-security,label=Ubuntu";
+        "origin=UbuntuESMApps,archive=${distro_codename}-apps-security";
+        "origin=UbuntuESM,archive=${distro_codename}-infra-security";
+        "origin=Debian,codename=${distro_codename}-security,label=Debian-Security";
+        "origin=Debian,codename=${distro_codename},label=Debian-Security";
+};
+Unattended-Upgrade::Automatic-Reboot "false";
+EOF
+}
+
+# A library update makes needrestart offer to restart what uses it, and on
+# newer Ubuntu it restarts services by itself. OpenAlgo locks its keys at
+# every start, so that would stop the API, webhooks and bots in the middle
+# of a session until the trader signs in again; Docker's restart stops the
+# containers. These are listed by needrestart, never restarted.
+needrestart_settings() {
+    cat <<'EOF'
+# Written by the OpenAlgo installer (server/install/lib/common.sh); running it
+# again rewrites this file. OpenAlgo locks its keys at every start, so it and
+# Docker are restarted by you, outside market hours, never after an update.
+$nrconf{override_rc}{qr(^openalgo@.+\.service$)} = 0;
+$nrconf{override_rc}{qr(^docker\.service$)} = 0;
+$nrconf{override_rc}{qr(^containerd\.service$)} = 0;
+EOF
+}
+
+setup_security_updates() {
+    local timer
+    log_message "\nAutomatic security updates (security fixes only, no automatic reboot)..." "$BLUE"
+    if ! dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed'; then
+        apt_install unattended-upgrades
+        CHANGED=1
+    fi
+    if security_updates_settings | put_host_file "$OPENALGO_UPDATES_FILE" 0644; then CHANGED=1; fi
+    if needrestart_settings | put_host_file "$OPENALGO_NEEDRESTART_FILE" 0644; then CHANGED=1; fi
+    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+        systemctl is-enabled --quiet "$timer" 2>/dev/null && systemctl is-active --quiet "$timer" && continue
+        if systemctl enable --now "$timer" >> "$LOG_FILE" 2>&1; then
+            CHANGED=1
+        else
+            log_message "${timer} could not be turned on (masked?), so updates do not run by themselves (see: systemctl status ${timer})." "$YELLOW"
+        fi
+    done
+    if apt-config dump 2>/dev/null | grep -qx 'APT::Periodic::Unattended-Upgrade "1";'; then
+        HOST_NOTES+=("Security updates install by themselves every day (security fixes only; the server never reboots by itself, and OpenAlgo and Docker are never restarted by an update).")
+    else
+        log_message "Another file in /etc/apt/apt.conf.d turns automatic updates off, and it was left alone (see: apt-config dump | grep Periodic)." "$YELLOW"
+    fi
+}
+
+OPENALGO_SYSCTL_FILE=/etc/sysctl.d/90-openalgo-hardening.conf
+
+# Kernel network settings every internet-facing server should have. Not
+# here: forwarding (Docker needs it), IPv6 router advertisements (many
+# servers get their IPv6 address from them) and anything that changes
+# which connections are accepted.
+kernel_hardening_settings() {
+    cat <<'EOF'
+# Written by the OpenAlgo installer (server/install/lib/common.sh); running it
+# again rewrites this file. A setting in /etc/sysctl.conf wins over this one.
+# Forwarding is left alone: Docker needs it.
+
+# Drop packets whose sender this server could not answer by any route (loose
+# mode, so a server with several network links keeps working).
+net.ipv4.conf.all.rp_filter = 2
+net.ipv4.conf.default.rp_filter = 2
+# No ICMP redirects taken or sent: nobody on the network can reroute traffic.
+net.ipv4.conf.all.accept_redirects = 0
+net.ipv4.conf.default.accept_redirects = 0
+net.ipv4.conf.all.secure_redirects = 0
+net.ipv4.conf.default.secure_redirects = 0
+net.ipv6.conf.all.accept_redirects = 0
+net.ipv6.conf.default.accept_redirects = 0
+net.ipv4.conf.all.send_redirects = 0
+net.ipv4.conf.default.send_redirects = 0
+# No source-routed packets.
+net.ipv4.conf.all.accept_source_route = 0
+net.ipv4.conf.default.accept_source_route = 0
+net.ipv6.conf.all.accept_source_route = 0
+net.ipv6.conf.default.accept_source_route = 0
+# SYN flood protection, and a log line for packets from impossible addresses.
+net.ipv4.tcp_syncookies = 1
+net.ipv4.conf.all.log_martians = 1
+net.ipv4.conf.default.log_martians = 1
+net.ipv4.icmp_echo_ignore_broadcasts = 1
+net.ipv4.icmp_ignore_bogus_error_responses = 1
+# Kernel addresses and the kernel log hidden from other users.
+kernel.kptr_restrict = 2
+kernel.dmesg_restrict = 1
+# Links and files in shared folders such as /tmp cannot be used to trick a
+# program running as another user.
+fs.protected_hardlinks = 1
+fs.protected_symlinks = 1
+fs.protected_fifos = 1
+fs.protected_regular = 2
+EOF
+}
+
+setup_kernel_hardening() {
+    log_message "\nKernel network settings (${OPENALGO_SYSCTL_FILE})..." "$BLUE"
+    if kernel_hardening_settings | put_host_file "$OPENALGO_SYSCTL_FILE" 0644; then CHANGED=1; fi
+    # A container-based server (LXC, OpenVZ) may refuse some: say so, carry on.
+    if sysctl -q -e -p "$OPENALGO_SYSCTL_FILE" >> "$LOG_FILE" 2>&1; then
+        HOST_NOTES+=("Kernel network settings hardened (${OPENALGO_SYSCTL_FILE}).")
+    else
+        log_message "This server did not take every kernel setting in ${OPENALGO_SYSCTL_FILE} (common on container-based servers); see ${LOG_FILE}. The installation continues." "$YELLOW"
+    fi
+}
+
+OPENALGO_JOURNALD_FILE=/etc/systemd/journald.conf.d/90-openalgo.conf
+
+# The app logs to the journal (natively) and Docker keeps 5 x 10 MB per
+# container (docker-compose.yaml); nginx's own logrotate rotates
+# /var/log/nginx/*.log, the OpenAlgo sites' logs included. What is left is
+# a cap on the journal, unless you have set one.
+setup_log_limits() {
+    local own
+    if ! command -v logrotate >/dev/null 2>&1; then
+        apt_install logrotate
+        CHANGED=1
+    fi
+    [ -f /etc/logrotate.d/nginx ] \
+        || log_message "nginx has no logrotate file (/etc/logrotate.d/nginx), so its logs are not rotated." "$YELLOW"
+    own=$(grep -ls '^[[:space:]]*SystemMaxUse=' /etc/systemd/journald.conf /etc/systemd/journald.conf.d/*.conf \
+        | grep -vx "$OPENALGO_JOURNALD_FILE" || true)
+    if [ -n "$own" ]; then
+        log_message "The system journal's size: kept as set in ${own//$'\n'/, }." "$GREEN"
+        return 0
+    fi
+    if printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file, unless SystemMaxUse is set elsewhere.\n[Journal]\nSystemMaxUse=1G\n' \
+        | put_host_file "$OPENALGO_JOURNALD_FILE" 0644; then
+        systemctl restart systemd-journald >> "$LOG_FILE" 2>&1 || true
+        CHANGED=1
+    fi
+    HOST_NOTES+=("The system journal, where OpenAlgo logs, keeps at most 1 GB.")
+}
+
+# The host steps every installer runs after the firewall.
+harden_host() {
+    setup_security_updates
+    setup_kernel_hardening
+    setup_log_limits
+}
+
+# Once per run, after the instances' summaries.
+print_host_summary() {
+    local note
+    log_message "\nThis server:" "$GREEN"
+    log_message "  Firewall: only SSH, HTTP and HTTPS come in." "$NC"
+    for note in "${HOST_NOTES[@]}"; do
+        log_message "  ${note}" "$NC"
+    done
+    [ -f "$OPENALGO_SSH_ROOT_FILE" ] || log_message "  SSH: settings not changed." "$NC"
+    if [ -f /var/run/reboot-required ]; then
+        log_message "  An update waits for a reboot. Reboot outside market hours, then sign in to OpenAlgo again." "$YELLOW"
     fi
 }
 
@@ -1175,6 +1740,8 @@ setup_site() {
     HTTP_PORT=$(instance_http_port "$INSTANCE")
     WS_PORT=$(instance_ws_port "$INSTANCE")
     obtain_certificate "$email" "$no_tls"
+    nginx_http2_form
+    tls_ocsp_lines "$TLS_CERT"
     if write_site openalgo.conf.template; then
         CHANGED=1
     fi

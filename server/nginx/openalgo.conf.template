@@ -3,7 +3,8 @@
 # /usr/share/openalgo-server/nginx/openalgo.conf.template; edit the template,
 # not this file, since change-domain.sh and the installers rewrite it.
 #
-# The web's TLS settings and headers, plus Referrer-Policy and
+# The web's TLS settings (HTTP/2 written for this nginx's version, as web
+# 517340b83 does), its headers, plus Referrer-Policy and
 # Permissions-Policy with the values the app sends. The app sends its own
 # security headers too, so nginx hides those and sends one copy of each.
 # What reaches the app about the visitor: snippets/openalgo-proxy.conf, and
@@ -34,14 +35,24 @@ server {
 }
 
 server {
-    listen 443 ssl;
-    listen [::]:443 ssl;
+    listen 443 ssl@HTTP2_LISTEN@;
+    listen [::]:443 ssl@HTTP2_LISTEN@;
+    @HTTP2_DIRECTIVE@
     server_name @DOMAIN@;
     server_tokens off;
     limit_req_status 429;
     # The app's largest request is a Historify upload (100 MiB of data plus
     # 1 MiB of form); the app refuses anything over a route's own limit.
     client_max_body_size 101m;
+    # A client too slow to send its request is let go, so a flood of slow
+    # requests cannot hold every connection: 15 s for the headers (nginx's
+    # default is 60 s), and at most 60 s of silence while a body arrives or
+    # an answer is taken, however large. The app's own waits are the proxy
+    # timeouts below (the feed's a day).
+    client_header_timeout 15s;
+    client_body_timeout 60s;
+    send_timeout 60s;
+    keepalive_timeout 65s;
 
     # OPENALGO_WEBHOOK_LOG_GUARD: URL credentials never enter nginx access logs.
     set $openalgo_loggable 1;
@@ -57,8 +68,8 @@ server {
     ssl_certificate @CERT@;
     ssl_certificate_key @KEY@;
 
-    # The web's TLS settings. No OCSP stapling: Let's Encrypt certificates
-    # no longer name an OCSP responder.
+    # The web's TLS settings, with its OCSP stapling where the certificate
+    # names a responder (the installer writes the line).
     ssl_protocols TLSv1.2 TLSv1.3;
     ssl_prefer_server_ciphers on;
     ssl_ciphers EECDH+AESGCM:EDH+AESGCM;
@@ -66,6 +77,7 @@ server {
     ssl_session_timeout 10m;
     ssl_session_cache shared:SSL:10m;
     ssl_session_tickets off;
+    @OCSP@
 
     # One copy of each security header, on every answer.
     proxy_hide_header Strict-Transport-Security;
@@ -113,7 +125,7 @@ server {
 
     # The REST API (/api/v1, the SDK, Amibroker, Excel).
     location /api/ {
-        limit_req zone=openalgo_api burst=100 nodelay;
+        limit_req zone=openalgo_api burst=200 nodelay;
         proxy_pass http://127.0.0.1:@HTTP_PORT@;
         proxy_read_timeout 300s;
         proxy_connect_timeout 300s;
@@ -133,10 +145,21 @@ server {
         proxy_set_header Connection "";
     }
 
+    # Nothing the app serves starts with a dot: such a path (.env, .git) is
+    # refused here, as the web Docker installer's sites do; /.well-known/
+    # stays open (web 9aaa5bf0e).
+    location ~ /\.(?!well-known/) {
+        deny all;
+        access_log off;
+        log_not_found off;
+    }
+
     # Pages, sign-in, broker callbacks and webhooks. Broker sign-in can take
-    # 60 to 90 s on a cold start, as on the web.
+    # 60 to 90 s on a cold start, as on the web. The sign-in limit counts
+    # only /auth/login and /auth/login/totp (conf.d/openalgo.conf's map).
     location / {
         limit_req zone=openalgo_general burst=20 nodelay;
+        limit_req zone=openalgo_signin burst=10 nodelay;
         proxy_pass http://127.0.0.1:@HTTP_PORT@;
         proxy_read_timeout 300s;
         proxy_connect_timeout 300s;

@@ -1,0 +1,211 @@
+#!/usr/bin/env bash
+# CI (server.yml, server-install-smoke and server-web-scan): what the
+# installers do to the host itself (docs/server-build.md, "Security on the
+# open internet"). Run as root.
+#
+#   server/ci/check-host.sh prepare [--ufw-ssh-only]
+#       Before the installer: the runner's apt timers get a date in 2099, so
+#       turning them on (as the installer does) starts no package run that
+#       would hold apt's lock during the rest of the job. They stay enabled.
+#       --ufw-ssh-only turns ufw on with only SSH let in, as many VPS images
+#       come, so the installer must open HTTP and HTTPS itself before it
+#       asks for a certificate.
+#
+#   server/ci/check-host.sh check <domain> <native|docker> [--fail2ban]
+#       After an install with --yes: automatic security updates (security
+#       archive only, no reboot, needrestart keeps OpenAlgo and Docker
+#       running), the kernel settings applied, the journal capped, SSH and
+#       forwarding untouched, the firewall, and nginx (server_tokens off,
+#       the sign-in limit live and not spent by cross-site requests, HTTP/2,
+#       the API's limit not below the app's), and in every install log the
+#       firewall set up before the certificate. --fail2ban turns fail2ban on as
+#       a trader answering yes does and checks the jails and the sign-in
+#       filter against a real log line.
+
+# `ok` only prints, so `test && ok || bad` cannot run both.
+# shellcheck disable=SC2015
+set -euo pipefail
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+fail=0
+bad() { echo "::error::$1"; fail=1; }
+ok() { echo "ok: $1"; }
+step() { echo; echo "=== $1"; }
+
+prepare() {
+    local timer
+    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+        install -d "/etc/systemd/system/${timer}.d"
+        printf '[Timer]\nOnCalendar=\nOnCalendar=2099-01-01\nPersistent=false\nRandomizedDelaySec=0\n' \
+            > "/etc/systemd/system/${timer}.d/zz-ci-quiet.conf"
+    done
+    systemctl daemon-reload
+    if [ "${1:-}" = --ufw-ssh-only ]; then
+        ufw default deny incoming
+        ufw default allow outgoing
+        ufw allow OpenSSH || ufw allow 22/tcp
+        ufw --force enable
+        ufw status verbose
+    fi
+}
+
+# Let's Encrypt reaches the server on port 80, so in every install log the
+# firewall step comes before the certificate step.
+check_firewall_first() {
+    local log fw cert seen=0
+    step "The firewall opens HTTP and HTTPS before the certificate"
+    for log in /var/log/openalgo-install/install*.log; do
+        [ -f "$log" ] || continue
+        cert=$(grep -nE "self-signed certificate for|Getting a certificate for|^Certificate for .*: already there" "$log" | head -n 1 | cut -d: -f1)
+        [ -n "$cert" ] || continue
+        seen=1
+        fw=$(grep -n "^Firewall: only SSH, HTTP and HTTPS in" "$log" | head -n 1 | cut -d: -f1)
+        if [ -n "$fw" ] && [ "$fw" -lt "$cert" ]; then
+            ok "$(basename "$log"): firewall (line ${fw}) before the certificate (line ${cert})"
+        else
+            bad "$(basename "$log"): the certificate (line ${cert}) comes before the firewall (line ${fw:-none})."
+        fi
+    done
+    [ "$seen" -eq 1 ] || bad "No install log reached the certificate step."
+    grep -Eq "^Nginx Full +ALLOW" /tmp/ufw.txt && ok "ufw lets HTTP and HTTPS in" || bad "ufw does not let HTTP and HTTPS in (Nginx Full)."
+}
+
+check_updates() {
+    local origins line
+    step "Automatic security updates"
+    dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed' \
+        && ok "unattended-upgrades is installed" || bad "unattended-upgrades is not installed."
+    apt-config dump > /tmp/apt-config.txt
+    grep -qx 'APT::Periodic::Unattended-Upgrade "1";' /tmp/apt-config.txt || bad "APT::Periodic::Unattended-Upgrade is not 1."
+    grep -qx 'APT::Periodic::Update-Package-Lists "1";' /tmp/apt-config.txt || bad "APT::Periodic::Update-Package-Lists is not 1."
+    grep -qx 'Unattended-Upgrade::Automatic-Reboot "false";' /tmp/apt-config.txt || bad "Automatic reboots are not off."
+    grep -q '^Unattended-Upgrade::Allowed-Origins:: ' /tmp/apt-config.txt && bad "Allowed-Origins still lists: $(grep '^Unattended-Upgrade::Allowed-Origins:: ' /tmp/apt-config.txt | tr '\n' ' ')"
+    origins=$(grep '^Unattended-Upgrade::Origins-Pattern:: ' /tmp/apt-config.txt || true)
+    [ -n "$origins" ] || bad "No Origins-Pattern is set."
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        echo "$line" | grep -Eq -- '-security|label=Debian-Security' || bad "An origin that is not a security archive: ${line}"
+    done <<< "$origins"
+    # What unattended-upgrade itself reads from those settings.
+    line=$(timeout 180 unattended-upgrade --dry-run --debug 2>&1 | grep -m 1 'Allowed origins are' || true)
+    echo "$line"
+    if [ -z "$line" ]; then
+        bad "unattended-upgrade --dry-run did not list its origins."
+    elif echo "${line#*Allowed origins are: }" | sed 's/, /\n/g' | grep -Ev -- '-security|Debian-Security'; then
+        bad "unattended-upgrade would install from an archive other than security."
+    fi
+    for timer in apt-daily.timer apt-daily-upgrade.timer; do
+        systemctl is-enabled --quiet "$timer" && systemctl is-active --quiet "$timer" \
+            && ok "${timer} enabled and active" || bad "${timer} is not enabled and active."
+    done
+    grep -qF 'qr(^openalgo@.+\.service$)} = 0;' /etc/needrestart/conf.d/90-openalgo.conf 2>/dev/null \
+        && ok "needrestart never restarts openalgo@" || bad "needrestart may restart OpenAlgo after an update."
+}
+
+check_kernel() {
+    local mode="$1" file=/etc/sysctl.d/90-openalgo-hardening.conf key value have count=0
+    step "Kernel settings (${file})"
+    [ -f "$file" ] || { bad "${file} is missing."; return; }
+    while IFS='=' read -r key value; do
+        key=$(echo "$key" | tr -d ' ')
+        value=$(echo "$value" | tr -d ' ')
+        case "$key" in '' | \#*) continue ;; esac
+        count=$((count + 1))
+        have=$(sysctl -n "$key" 2>/dev/null || echo missing)
+        [ "$have" = "$value" ] || bad "${key} is ${have}, not ${value}."
+    done < "$file"
+    [ "$count" -ge 20 ] && ok "${count} settings applied" || bad "Only ${count} settings in ${file}."
+    grep -Eq '^[[:space:]]*net\.ipv4\.(ip_forward|conf\.[a-z]+\.forwarding)' "$file" && bad "${file} sets forwarding."
+    if [ "$mode" = docker ]; then
+        [ "$(sysctl -n net.ipv4.ip_forward)" = 1 ] && ok "forwarding still on for Docker" || bad "Forwarding is off: Docker's networks need it."
+    fi
+}
+
+check_logs_and_ssh() {
+    step "The journal's cap, SSH and the firewall"
+    systemd-analyze cat-config systemd/journald.conf 2>/dev/null | grep -Eq '^SystemMaxUse=' \
+        && ok "the journal has a size cap" || bad "The journal has no SystemMaxUse."
+    if compgen -G '/etc/ssh/sshd_config.d/*openalgo*' >/dev/null; then
+        bad "An unattended install changed SSH: $(ls /etc/ssh/sshd_config.d/*openalgo*)."
+    else
+        ok "SSH settings untouched"
+    fi
+    ufw status | tee /tmp/ufw.txt
+    grep -q '^Status: active' /tmp/ufw.txt || bad "ufw is not active."
+    grep -Eq '^(OpenSSH|22/tcp) +ALLOW' /tmp/ufw.txt || bad "ufw does not let SSH in."
+}
+
+check_nginx() {
+    local domain="$1" code limited=0 cross=0 h
+    step "nginx: server_tokens, HTTP/2, the request limits"
+    nginx -T 2>/dev/null > /tmp/nginx-T.txt
+    # shellcheck disable=SC2016 # nginx's variables, matched as text
+    grep -q 'limit_req_zone $openalgo_signin_key zone=openalgo_signin:10m rate=10r/m;' /tmp/nginx-T.txt \
+        || bad "The sign-in limit zone is missing."
+    grep -q 'limit_req zone=openalgo_signin burst=10 nodelay;' /tmp/nginx-T.txt || bad "The site does not use the sign-in limit."
+    # shellcheck disable=SC2016 # nginx's variables, matched as text
+    grep -q 'limit_req_zone $binary_remote_addr zone=openalgo_api:10m rate=100r/s;' /tmp/nginx-T.txt \
+        || bad "The API zone is not 100 a second (the app's own /api/v1 limit)."
+    [ "$(grep -Ec '^[[:space:]]*server_tokens off;' /tmp/nginx-T.txt)" -ge 4 ] || bad "server_tokens is not off in every OpenAlgo server block."
+    h=$(curl -sk -m 10 -D - -o /dev/null "https://${domain}/" | tr -d '\r' | grep -i '^server:' || true)
+    [ "$h" = "Server: nginx" ] || [ "$h" = "server: nginx" ] && ok "Server header names no version" || bad "Server header: ${h:-none}."
+    code=$(curl -sk -m 10 --http2 -o /dev/null -w '%{http_version}' "https://${domain}/" || true)
+    [ "$code" = 2 ] && ok "HTTP/2 offered" || bad "HTTP/2 is not offered (got HTTP/${code})."
+    grep -qF 'location ~ /\.(?!well-known/) {' /tmp/nginx-T.txt || bad "Dot paths are not refused."
+    code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://${domain}/.env" || true)
+    [ "$code" = 403 ] && ok "/.env refused" || bad "/.env answered ${code}, not 403."
+    # Sign-in: 10 a minute with a burst of 10, so 20 at once meet nginx's
+    # 429; requests a page on another site sends are not counted.
+    for _ in $(seq 1 20); do
+        code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' "https://${domain}/auth/login" || true)
+        [ "$code" != 429 ] || limited=$((limited + 1))
+    done
+    [ "$limited" -ge 5 ] && ok "sign-in limited (${limited} of 20 refused)" || bad "Only ${limited} of 20 quick sign-in requests met the limit."
+    sleep 3
+    for _ in $(seq 1 15); do
+        code=$(curl -sk -m 10 -o /dev/null -w '%{http_code}' -H 'Sec-Fetch-Site: cross-site' "https://${domain}/auth/login" || true)
+        [ "$code" != 429 ] || cross=$((cross + 1))
+    done
+    [ "$cross" = 0 ] && ok "cross-site sign-in requests are not counted" || bad "${cross} cross-site sign-in requests met nginx's limit."
+}
+
+check_fail2ban() {
+    local domain="$1" log line
+    step "fail2ban, as a trader answering yes"
+    log="/var/log/nginx/${domain}_access.log"
+    curl -sk -m 10 -o /dev/null -X POST -d 'username=x&password=y' "https://${domain}/auth/login" || true
+    (
+        # shellcheck source-path=SCRIPTDIR source=../install/lib/common.sh
+        . "${here}/../install/lib/common.sh"
+        # The trader's yes to the fail2ban question (called by setup_fail2ban).
+        # shellcheck disable=SC2329
+        ask_yes_no() { return 0; }
+        setup_fail2ban
+    ) || bad "setup_fail2ban failed."
+    for jail in sshd openalgo-signin; do
+        fail2ban-client status "$jail" >/dev/null 2>&1 && ok "jail ${jail} running" || bad "fail2ban's ${jail} jail is not running."
+    done
+    line=$(grep 'POST /auth/login ' "$log" | tail -n 1)
+    [ -n "$line" ] || { bad "No sign-in line in ${log}."; return; }
+    echo "$line" | sed -E 's/" [0-9]{3} /" 401 /' > /tmp/signin-401.log
+    echo "$line" | sed -E 's/" [0-9]{3} /" 403 /' > /tmp/signin-403.log
+    fail2ban-regex /tmp/signin-401.log /etc/fail2ban/filter.d/openalgo-signin.conf | tee /tmp/f2b.txt
+    grep -Eq '^Lines: 1 lines, 0 ignored, 1 matched' /tmp/f2b.txt && ok "a wrong sign-in (401) is counted" || bad "The filter does not match a 401 sign-in line."
+    fail2ban-regex /tmp/signin-403.log /etc/fail2ban/filter.d/openalgo-signin.conf > /tmp/f2b.txt
+    grep -Eq '^Lines: 1 lines, 0 ignored, 0 matched' /tmp/f2b.txt && ok "a refused cross-site sign-in (403) is not counted" || bad "The filter counts a 403."
+}
+
+case "${1:-}" in
+    prepare) prepare "${2:-}" ;;
+    check)
+        domain="${2:?give the domain}"
+        mode="${3:?give native or docker}"
+        check_updates
+        check_kernel "$mode"
+        check_logs_and_ssh
+        check_firewall_first
+        check_nginx "$domain"
+        [ "${4:-}" != --fail2ban ] || check_fail2ban "$domain"
+        ;;
+    *) echo "Use: check-host.sh prepare [--ufw-ssh-only] | check <domain> <native|docker> [--fail2ban]" >&2; exit 2 ;;
+esac
+exit "$fail"

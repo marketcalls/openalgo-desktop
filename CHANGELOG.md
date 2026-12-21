@@ -62,6 +62,16 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   newer version; the backup it takes before an update is deleted once the
   update has started (or been rolled back), so no old copy of your login
   or keys stays behind; nginx logs no query strings.
+- **The installers also harden the server itself**, as OpenAlgo web's
+  do and further: security updates install by themselves (security fixes
+  only; the server never reboots by itself and an update never restarts
+  OpenAlgo), the kernel's network settings are tightened, the system
+  journal keeps at most 1 GB, nginx speaks HTTP/2, hides its version, lets
+  slow clients go and limits sign-in attempts (a page on another site
+  cannot use up yours), and fail2ban, if you choose it, can also block
+  addresses that keep guessing your OpenAlgo password (asked separately,
+  and never offered behind Cloudflare's proxy). SSH is not changed
+  unless you agree to make root sign in with its key only.
 - The desktop app does not change, except for the sign-in and security
   changes below, which both builds share.
 

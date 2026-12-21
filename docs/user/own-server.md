@@ -247,6 +247,13 @@ Leave Remote MCP off if you do not use an AI client. More in
   and replaying its history takes more than 120 seconds, or if one bar takes
   more than 5 seconds, OpenAlgo stops that run and says why, and the others
   carry on ([Troubleshooting](troubleshooting.md#a-strategy-was-stopped-for-memory-or-a-slow-bar)).
+- **The server looks after its own security updates.** The installer turns
+  on automatic security updates (security fixes only), tightens the
+  kernel's network settings and caps the system journal at 1 GB. The
+  server never reboots by itself, and an update never restarts OpenAlgo,
+  so it never locks in the middle of a session; when an update needs a
+  reboot, reboot outside market hours and sign in again. Your SSH settings
+  are not changed (see [The security defaults](../../server/README.md#the-security-defaults-and-why)).
 - **Market times are IST** whatever time zone the server's clock uses.
 - **The restart notice is a log line**, not a Telegram, Slack or Discord
   message (see [Signing in after every restart](#signing-in-after-every-restart)).

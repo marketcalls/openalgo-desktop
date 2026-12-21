@@ -8,7 +8,9 @@
 # Asks how many instances and a name and domain for each. Instance <name>
 # runs as service openalgo@<name> with its data in /var/lib/openalgo/<name>
 # and the next free ports from 5000 and 8765. Instances are reached by their
-# own domain only, never by port, so their sign-in cookies never meet.
+# own domain only, never by port, so their sign-in cookies never meet. The
+# server itself is set up as by install.sh (firewall, security updates,
+# kernel settings, fail2ban when asked).
 #
 # Options for unattended runs:
 #   --site <name>=<domain>   an instance (repeat for each)
@@ -26,9 +28,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=2) lacks what it calls.
+        # OPENALGO_COMMON_API=3) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=2' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -89,6 +91,7 @@ setup_swap
 install_host_packages
 ensure_package "$DEB" "$VERSION"
 setup_nginx_common
+setup_firewall
 for site in "${SITES[@]}"; do
     INSTANCE="${site%%=*}"
     DOMAIN="${site#*=}"
@@ -97,8 +100,9 @@ for site in "${SITES[@]}"; do
     read_email "$EMAIL_ARG" "$DOMAIN" "$NO_TLS"
     setup_site "$EMAIL" "$NO_TLS"
 done
-setup_firewall
+harden_host
 setup_fail2ban
+offer_root_keys_only
 for site in "${SITES[@]}"; do
     start_and_wait "${site%%=*}"
 done
@@ -106,3 +110,4 @@ report_changes
 for site in "${SITES[@]}"; do
     print_summary "${site%%=*}" "${site#*=}"
 done
+print_host_summary
