@@ -40,7 +40,7 @@ done
 [ -n "$bindings" ] || bad "No port is published."
 # Only the data volume and the proxy's secret are mounted, never the
 # Docker socket; the secret is a file the image's user alone may read.
-mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Destination}}{{"\n"}}{{end}}' "$c" | sort | tr '\n' ' ')
+mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Destination}}{{"\n"}}{{end}}' "$c" | sed '/^$/d' | sort | tr '\n' ' ')
 [ "$mounts" = "bind:/run/secrets/proxy_secret volume:/data " ] \
     || bad "Mounts: ${mounts} (expected the data volume and the proxy's secret)."
 secret=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.Source}}{{end}}{{end}}' "$c")
