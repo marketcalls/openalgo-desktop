@@ -105,7 +105,7 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm run build
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: 1.99.1
       - name: cargo build --release (server), with cargo auditable
