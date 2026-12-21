@@ -42,9 +42,20 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   directly, with no tunnel.
 - **Locked after every restart, as on the desktop.** After a reboot, an
   update or a crash, the API, webhooks and bots wait until you sign in.
-- **Safe on the open internet by default**: your login is created over SSH,
-  never from a browser, and two-factor sign-in is required, its
-  authenticator set up on the server's terminal too; each visitor
+- **Your account in the browser, once the site is live**: the installer
+  asks nothing about it and ends with a one-time setup link
+  (`https://<your domain>/setup#...`, 7 days; a new one with
+  `sudo openalgo-ctl setup-link`), so nobody who finds a fresh site can
+  claim it. Scripted installs can give the account instead
+  (`--admin-user`, `--admin-email`, `--admin-password-file` or
+  `--admin-password-stdin`; the password never on the command line or in
+  the install log). Every installer question is asked at the start.
+- **Two-factor sign-in is optional, off by default** as on OpenAlgo web
+  and the desktop app, and recommended for a server on the internet: turn
+  it on on Profile, TOTP tab (after your password; the key is shown once),
+  or over SSH. A lost phone: `sudo openalgo-ctl two-factor off`.
+- **Safe on the open internet by default**: a forgotten password is reset
+  only over SSH; each visitor
   has their own request limits and sign-in attempts; Remote MCP is off;
   the ngrok tunnel and the network-access switch are switched off;
   the app listens only behind nginx, and believes a visitor's address
@@ -94,9 +105,10 @@ the security review of this release; both builds have them.
   in, and a signed-in browser gets at most five wrong passwords or codes
   an hour, from wherever it is used, before it is signed out, so a stolen
   session cannot be used to guess them.
-- **On the server, the authenticator's secret is never sent to a
-  browser**, and the Chartink and strategy webhook addresses come back
-  `no-store`.
+- **On the server, the stored authenticator secret is never sent to a
+  browser**: Profile shows a new one only after your password, once, never
+  cached, and turns it on only after a code from the app. The Chartink and
+  strategy webhook addresses come back `no-store`.
 - **At most five signed-in browsers**: a new sign-in ends the oldest, and
   Active Sessions shows the count.
 - **Logging out ends a broker sign-in you started and did not finish**; a

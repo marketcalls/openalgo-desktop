@@ -275,6 +275,23 @@ one account, with the tunnel's TOTP optional on the desktop.
 | Memory | At most 64 proven addresses and 64 known browsers, the oldest proof going first; in memory only |
 | Residual | A restart forgets the proofs, so until the owner signs in again, a botnet that spends the budget delays a sign-in from a new address by up to an hour (this computer and SSH are never held). A stolen `openalgo_known` cookie spares its holder the account's budget but not its own address's. A proof is made only once a sign-in issued a session (never at a password step still waiting for its code), and belongs to the account generation it was made under: account setup, a password change, a fresh start and an account reset start a new one, so every proof of the old login counts for nothing (`server::sign_in_proofs`). A proven source's failures still count in the account's budget |
 
+## The server's account: the setup link and optional two-factor sign-in
+
+On the OpenAlgo server the account is created in the browser with a
+one-time setup link, and two-factor sign-in is off until the trader turns
+it on (maintainer, 2026-12-21; `docs/server-build.md`, W6). Before, the
+account and its authenticator were set up only on the server's terminal,
+and two-factor sign-in was required.
+
+| Concern | What bounds it |
+| --- | --- |
+| A stranger claiming a fresh site | `POST /setup` needs the link's token: 32 random bytes, only its SHA-256 kept, compared in constant time; a wrong, missing or expired token is refused and spends the source's sign-in budget like a wrong password, under the per-address limits (5 a minute, 25 an hour). The link works once, until the account exists, for 7 days, and a new link replaces the last |
+| The link leaking through logs | The token rides in the URL fragment, which no browser sends to a server or in a Referer; the page moves it into the form's body and out of the address bar and history. Installers print it on the terminal only, never into the install log; the app never logs it (tests search the data folder; the install smoke searches the install log, nginx's logs and the journal) |
+| A password alone opening the account | By the trader's choice while two-factor sign-in is off, as on OpenAlgo web and the desktop. The docs and the installer's last message recommend turning it on for a server on the internet |
+| A stolen session copying or choosing the second factor | The stored seed never leaves the server. Turning two-factor sign-in on needs the password in that request and then a code from the new key; a new key each time, held in the session for 10 minutes; refused while it is on, so the authenticator cannot be swapped with the password alone. Turning it off needs the password and a current code. Every wrong answer counts against the session's own budget (5 an hour, then it is signed out) and the sign-in budgets |
+| A lost phone | `sudo openalgo-ctl two-factor off` over SSH, after the account's password; root on the server can already do anything to the instance |
+| Residual | Whoever opens the printed link first (before the trader) creates the account; the link is the trader's to keep private, as the installer says. A session that is signed in while two-factor sign-in is off can turn it on with the password and a key of its own choosing, which then locks the owner out of the browser until `sudo openalgo-ctl two-factor off`; it already had the password, so this adds no access. An unattended install's `--admin-password-file` must be root's alone (checked), and `--admin-password-stdin` is read once; neither is ever an argument or environment variable of any program |
+
 ## The Agent's external data (MCP) arguments
 
 Every argument the Agent sends to an external MCP server is built only

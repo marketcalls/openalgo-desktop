@@ -239,8 +239,10 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
-The server stays locked after every restart until you sign in, as the
-desktop app does, and two-factor sign-in is required.
+The installer ends with a one-time link that creates your account in the
+browser. The server stays locked after every restart until you sign in, as
+the desktop app does. Two-factor sign-in is optional and off by default, and
+recommended for a server on the internet (Profile, TOTP tab).
 The install guide
 (updates and rollback, several traders, Docker, backups, `openalgo-ctl`,
 checking the image's signature, the security defaults) is

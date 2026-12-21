@@ -9,7 +9,7 @@ server. Installing it, updates, backups and the command-line tools are in the
 install guide, [server/README.md](../../server/README.md).
 
 - [DNS and Cloudflare](#dns-and-cloudflare)
-- [The first sign-in and two-factor sign-in](#the-first-sign-in-and-two-factor-sign-in)
+- [Creating your account and two-factor sign-in](#creating-your-account-and-two-factor-sign-in)
 - [Signing in after every restart](#signing-in-after-every-restart)
 - [The broker redirect URL](#the-broker-redirect-url)
 - [The SDK, Amibroker and Excel: the base URL and the WebSocket URL](#the-sdk-amibroker-and-excel-the-base-url-and-the-websocket-url)
@@ -78,27 +78,41 @@ Cloudflare's **error 521** means Cloudflare reached your server's address and
 nothing answered on HTTPS: see
 [Troubleshooting](troubleshooting.md#cloudflare-shows-error-521).
 
-## The first sign-in and two-factor sign-in
+## Creating your account and two-factor sign-in
 
-Your OpenAlgo login is created on the server, over SSH, while installing
-(or later with `sudo openalgo-ctl setup`). Nobody can create it from a
-browser: until it exists, the page at `https://algo.example.com` says to
-create it on the server.
+The installer asks nothing about your OpenAlgo account. It ends by printing
+a one-time **setup link**, for example
+`https://algo.example.com/setup#Vq3...`. Open it in your browser, choose
+your user name, email and password, then sign in. The link works once, and
+for 7 days at most, so nobody who finds your new site first can claim it:
+keep it to yourself. The page opened without it says how to get one. Lost
+it, or it expired? Over SSH, `sudo openalgo-ctl setup-link` prints a new
+one (the old one stops working). You can also create the account over SSH
+with `sudo openalgo-ctl setup`.
 
-Two-factor sign-in (TOTP) is set up there too, in the same step: after the
-password, the terminal shows a QR code. Scan it with an authenticator app
-(Google Authenticator, Microsoft Authenticator, Authy or similar), or type
-in the key printed under it, and enter the six-digit code the app shows.
-Nothing is saved until that code is right. Every sign-in in the browser
-then asks for the password and a fresh code. On the server this is
-required, not optional, and never set up from a browser: a password alone
-is one leak away from your broker account, and whoever set up the
-authenticator from a browser would choose your second factor.
+**Two-factor sign-in (TOTP) is off** until you turn it on, as on OpenAlgo
+web and the desktop app. On a server that anyone on the internet can reach,
+turning it on is recommended: with it, a leaked password alone does not
+open your broker account. To turn it on, open **Profile**, **TOTP** tab:
 
-If you bring a data folder from the desktop app whose account has no
-two-factor sign-in, the browser refuses the sign-in and names the command:
-run `sudo openalgo-ctl setup`, which asks for the account's password and
-sets up the authenticator.
+1. Enter your current password and choose **Turn on two-factor sign-in**.
+2. Scan the QR code with an authenticator app (Google Authenticator,
+   Microsoft Authenticator, Authy or similar), or type in the key under it.
+   The key is shown this once; if you leave the page, start again for a new
+   one.
+3. Enter the six-digit code the app shows and choose **Confirm and turn
+   on**. Nothing changes until that code is right.
+
+From then on every sign-in asks for the password and a fresh code. To turn
+it off on Profile, enter your password and a current code. Unlike the
+desktop app, the server never shows the key again afterwards, and shows a
+new one only after your password, so someone who takes over a signed-in
+browser cannot copy it.
+
+**Lost the phone with the app?** Over SSH, run `sudo openalgo-ctl
+two-factor off`. It asks for the account's password and turns two-factor
+sign-in off; sign in with the password, then turn it on again on Profile
+with your new phone.
 
 Then add your broker keys on **Broker Configuration** and log in to your
 broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.md)).
@@ -107,8 +121,9 @@ broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.m
 a server. Run `sudo openalgo-ctl reset` over SSH: your account, settings and
 history stay; you enter your broker keys again (and your Telegram,
 WhatsApp and AI model keys, if you used them) and copy the new API key into
-your tools. The reset sets up a new authenticator on the terminal as setup
-does; remove the old OpenAlgo entry from your authenticator app.
+your tools. The reset asks whether to turn on two-factor sign-in with a new
+authenticator (default no); remove the old OpenAlgo entry from your
+authenticator app.
 
 ## Signing in after every restart
 
@@ -237,8 +252,10 @@ Leave Remote MCP off if you do not use an AI client. More in
   are switched off on a server: nginx on your domain is the way in.
 - **Server Settings is read-only.** The ports and the bind address come from
   the installer, and the domain changes only with `change-domain.sh`.
-- **Setup and password reset only from the command line**
-  (`openalgo-ctl setup` and `reset`), and two-factor sign-in is required.
+- **The account is created with the installer's one-time setup link**
+  (or `openalgo-ctl setup` over SSH), and a forgotten password is reset only
+  over SSH (`openalgo-ctl reset`). Two-factor sign-in is optional, as on the
+  desktop, but Profile shows its key only after your password, once.
 - **No update notice in the app.** Update with `update.sh` outside market
   hours ([Updating](../../server/README.md#updating)).
 - **OpenScript live runs** use the same engine as the chart and the

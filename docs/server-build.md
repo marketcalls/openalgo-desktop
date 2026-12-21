@@ -792,53 +792,113 @@ non-trusted peer changes nothing. The availability-guarantees rows for
 `Proxied`. `host_allowed` and header tests for the server feature set. The
 `security-audit` skill on the change.
 
-### W6. Account setup, password reset and start fresh from the command line
+### W6. The account: a one-time setup link, password reset from the command line, two-factor sign-in optional
 
 **What.** `POST /setup` refuses every caller but this computer ("Create your
 account on the computer where OpenAlgo Desktop is installed",
 `server/routes/auth.rs`), and Start fresh and key migration need the desktop
-window's proof (`security/window.rs`). On a server, "this computer" is the
-SSH session. The web lets the first visitor of the domain create the
-account; the desktop never has, and the server keeps that rule, so a fresh
-server cannot be claimed by whoever opens it first.
+window's proof (`security/window.rs`). The web lets the first visitor of the
+domain create the account; the server must not let a stranger who finds a
+fresh site claim it, yet the trader sets up the account once the site is
+live, in the browser (maintainer, 2026-12-21). So the server's `/setup`
+needs a one-time setup link.
 
-- `openalgo-server setup --data <dir>` asks for user name, email and password
-  on the terminal (no echo), then enrolls the authenticator there (a QR code
-  drawn in the terminal and the key as text; nothing is written until a
-  code from it is right) and calls `AuthService::setup_with_authenticator`.
-  It refuses when an account with two-factor sign-in exists; for an account
-  without it (a desktop data folder) it asks for the password and enrolls
-  the authenticator. `install.sh` and `install-docker.sh` run it while the
-  new instance is still stopped, before its first start (in Docker as
-  `docker compose run --rm --no-deps -it openalgo-server setup --data
-  /data`, since a running server holds the folder); `sudo openalgo-ctl
-  setup` stops the instance and does the same for either kind. Until it runs, the web page says "Create your account on the
-  server with `openalgo-ctl setup`" instead of the form.
+- **The setup link** (`services::setup_link`). `openalgo-server setup-link
+  --data <dir> --site https://<domain>` draws 32 random bytes and prints
+  `https://<domain>/setup#<token>` (base64url). Every installer prints it at
+  the end, on the terminal only (the install log records that a link was
+  printed, not the link); `sudo openalgo-ctl setup-link [instance]` prints
+  a new one, replacing the last, and works while the server runs (it takes
+  no folder lock; the server reads the link at every check). Only the
+  token's SHA-256 and when it was issued are kept, in `setup-link` in the
+  data folder (owner only, written atomically), compared in constant time.
+  It works until the account exists, for 7 days at most; creating the
+  account (in the browser or on the terminal) deletes it, and `setup-link`
+  refuses once an account exists. The file is not in `db::upgrade::STORES`:
+  an update's backup has no use for it.
+- **The token never reaches a log.** It travels in the URL fragment, which
+  browsers never send, so nginx, the app and a Referer never see it. The
+  setup page reads `location.hash` once, clears it with
+  `history.replaceState`, and sends the token in the form's body
+  (`setup_token`, `components/auth/SetupLink.tsx`). Without a token the
+  server's page shows "Open the setup link the installer printed (sudo
+  openalgo-ctl setup-link)" instead of the form.
+- **`POST /setup` with the link** (`server/routes/setup_link.rs`): refused
+  from another site before anything counts, under the sign-in page's
+  per-address limits, and a missing, wrong or expired token spends the
+  source's sign-in failure budget as a wrong password does. A right token
+  creates the account (`AuthService::setup`, one transaction that refuses a
+  second account, so two requests with one link create one) and deletes the
+  link; the page sends the trader to sign in.
+- **On the terminal** (the fallback, and scripted installs).
+  `openalgo-server setup --data <dir>` asks for user name, email and
+  password (no echo), then "Turn on two-factor sign-in with an
+  authenticator app now? [y/N]"; yes enrolls an authenticator there (a QR
+  code drawn in the terminal and the key as text; nothing is written until
+  a code from it is right, `AuthService::setup_with_authenticator`). On an
+  account without two-factor sign-in it offers it the same way (default
+  no). `setup --user <name> --email <address> --password-stdin` reads the
+  password once from standard input and asks nothing (two-factor off); an
+  account already there is left as it is and the command succeeds, so an
+  installer run twice changes nothing. A password is never an argument or
+  an environment variable. `sudo openalgo-ctl setup` stops the instance and
+  runs it.
+- **Scripted installs.** `install.sh`, `install-multi.sh` and
+  `install-docker.sh` take `--admin-user`, `--admin-email` and the password
+  from `--admin-password-file` (a regular file owned by root, not readable
+  by group or others, else refused) or `--admin-password-stdin`, read once
+  and checked against the password rules before anything is installed. The
+  account is created with `setup --password-stdin` (the password piped
+  from the shell's `printf` builtin, so it is in no process list) before
+  the instance's first start; no link is printed. The password never goes
+  to the install log, which is scrubbed of it at the end as a precaution.
 - `openalgo-server reset --data <dir>` does what Start fresh does
   (`commands::start_fresh`): new keys; account, settings and history kept;
-  broker keys, API key and TOTP to be set up again. It asks for a typed
-  confirmation and the new password. The server must be stopped, which the
-  `DataFolderLock` enforces.
-- Both run as the service's user, so the files keep their owner and mode
-  (`security/fsperm.rs`).
-- **Two-factor sign-in is required on the server build** (the plan's
-  default; open question 9 lets the maintainer reverse it). The desktop's
-  existing TOTP for the OpenAlgo login (the Profile TOTP tab) becomes
-  mandatory, and is enrolled on the terminal by `setup` and `reset`, never
-  at a browser sign-in (security review, 2026-12-20: a browser enrollment
-  is trust on first use, letting whoever has the password choose the second
-  factor). Every sign-in asks for the code; a sign-in to an account without
-  an authenticator is refused with the command to run. A server is on the
-  internet all day, and a password alone is one leak away from the
-  trader's broker account.
+  broker keys, API key and two-factor sign-in set up again (asked, default
+  no). It asks for a typed confirmation and the new password. The server
+  must be stopped, which the `DataFolderLock` enforces. Start fresh has no
+  route on the server.
+- **Two-factor sign-in is optional, off by default** (maintainer,
+  2026-12-21: "i dont want totp to be enabled by default", "let the user
+  enable it if he wants"), and recommended for a server on the internet.
+  While it is off the password alone signs in; once it is on every sign-in
+  asks for the code before anything opens. Profile's TOTP tab turns it on
+  and off differently from the desktop's, because a server session is more
+  exposed than a desktop window (`services::two_factor_service`,
+  `server/routes/two_factor.rs`, `components/auth/ServerTwoFactor.tsx`):
+  - `POST /auth/2fa/enroll` (the current password, proven again in that
+    request) answers a new secret and its QR code with `Cache-Control:
+    no-store`; every start draws a new one, kept only in that browser
+    session for 10 minutes, so an abandoned one is never used. It is
+    refused while two-factor sign-in is on, so a stolen session cannot
+    swap the authenticator with the password alone.
+  - `POST /auth/2fa/enroll/confirm` (a code from that secret) stores it,
+    encrypted, and turns it on for every sign-in; the code's time step is
+    spent, as at a sign-in.
+  - `POST /auth/2fa/off` needs the password and a current code.
+  - The seed stored for the account never leaves the server:
+    `/auth/profile-data` returns none, and `/auth/2fa/configure` (the web's
+    switch, which needs a code only) is refused.
+  - Each is one check of the password or a code from a signed-in session:
+    refused from another site first, then counted against the session's
+    own budget (5 wrong answers an hour, then it is signed out) and the
+    per-address and source sign-in budgets.
+  - A lost phone: `sudo openalgo-ctl two-factor off [instance]` (behind
+    `openalgo-server two-factor off --data <dir>`, root only through the
+    data folder's owner) asks for the account's password on the terminal
+    and turns it off; `two-factor on` enrolls a new authenticator there.
+- All the commands run as the service's user, so the files keep their
+  owner and mode (`security/fsperm.rs`).
 
-**Done when.** A fresh server cannot be claimed from the browser; `setup`
-(with the authenticator enrolled on the terminal) then sign-in in the
-browser asks for the code, and no other page, `/api/v1` key or broker
-sign-in is reachable until it is right; a sign-in without the code is
-refused; `reset` (with a new authenticator) followed by sign-in with the
-new password and the new code works, and the old broker keys are gone. Start fresh and account setup are refused from every
-browser on the server build (command line only).
+**Done when.** A fresh server cannot be claimed from the browser without
+its link; the link creates the account once, then is gone, and a wrong,
+missing, expired or reused token is refused and counted; the password alone
+signs in while two-factor sign-in is off; Profile shows a new key only after
+the password, turns it on only after a code, and a sign-in then asks for the
+code before anything opens; turning it off needs the password and a code;
+`reset` followed by sign-in with the new password works and the old broker
+keys are gone. Start fresh is refused from every browser on the server
+build (command line only).
 
 ### W7. Frontend and wording for the server build
 
@@ -1305,7 +1365,7 @@ runners), so no Windows or macOS server job:
 | `server-test` | ubuntu-22.04, ubuntu-22.04-arm | builds `dist/runner-embedded.js` first (the other Rust jobs embed a stand-in page with no engine in it, CLAUDE.md), then `cargo test --no-default-features --features server,test-support --locked`: the HTTP contract tests against the golden fixtures, the WebSocket protocol tests, the runner, `EmbeddedHost` and its `Intl` shim and limits (W4), and the W5 and W6 tests, on the server feature set |
 | `server-conformance` | ubuntu-22.04 | checks out `marketcalls/openscript` at the commit of the pinned `openalgo-script` version's tag and runs its conformance suite through the embedded host's adapter (W4); fails on any case the desktop's run of the engine passes and the embedded host does not |
 | `server-deb` | ubuntu-22.04 (amd64), ubuntu-22.04-arm (arm64) | builds both `.deb`s, checks the glibc baseline, `dpkg-deb --info` shows no GUI dependency, uploads them as artifacts |
-| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, `setup` with a piped password, TOTP enrollment, sign-in through nginx, an API key, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back, and the host settings (`server/ci/check-host.sh`: security updates for the security archive only with no reboot, every kernel setting applied, the journal's cap, SSH untouched, `server_tokens off`, HTTP/2, the sign-in limit live and not spent by cross-site requests, the fail2ban jails and the sign-in filter against a real log line; `server-web-scan` runs the same after `install-docker.sh`, forwarding still on). GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
+| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, the printed setup link creates the account over HTTPS once (`server/ci/account-checks.sh`; the ARM row instead gives the account with `--admin-user`, `--admin-email` and `--admin-password-stdin` and proves the password is in no install log, process list or journal), the password alone signs in, Profile shows a new authenticator only after the password and never cached, the session cookie's flags, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back, and the host settings (`server/ci/check-host.sh`: security updates for the security archive only with no reboot, every kernel setting applied, the journal's cap, SSH untouched, `server_tokens off`, HTTP/2, the sign-in limit live and not spent by cross-site requests, the fail2ban jails and the sign-in filter against a real log line; `server-web-scan` runs the same after `install-docker.sh`, forwarding still on). GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
 | `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | `hadolint`; Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test it with the compose file of W10: healthcheck green, user 1000:1000, read-only root, no capabilities, `NoNewPrivs`, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; Trivy, failing on a fixable HIGH or CRITICAL finding outside `.trivyignore`; on `master` push by digest to GHCR |
 | `server-web-scan` | ubuntu-latest | the CI image behind a TLS-terminating nginx in the job (a self-signed certificate, the W9 site): a script of `curl` checks (every security header of W5 on a page, an API answer and an error; the cookie's `Secure`, `HttpOnly` and `SameSite=Lax`; a refused foreign `Host` and IP address; the locked 503 on `/api/v1`; an anonymous request to every non-public route refused, read from the reviewed public-route list in `server/tests.rs`; a foreign `Origin` refused on `/ws`); then an OWASP ZAP baseline scan, failing on any high-risk finding |
 | `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, sign with cosign (keyless), attach SBOM and provenance |
@@ -1397,7 +1457,7 @@ otherwise.
 | **Container hardening.** | A non-root user pinned to UID 1000; otherwise Docker's defaults (a writable root, default capabilities, no resource limits). | Distroless runtime, read-only root, no capabilities, `no-new-privileges`, resource and log limits, signed image (W10, W11). |
 | **Registry.** | Docker Hub, `marketcalls/openalgo`. | GHCR, `ghcr.io/marketcalls/openalgo-server`, pushed with GitHub's own token (W11). |
 | **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 or newer and Debian 12 or newer natively, everything else through Docker. |
-| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: `openalgo-server setup` over SSH (W6), with the TOTP authenticator enrolled on the terminal. |
+| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: only the holder of the one-time setup link the installer printed (W6), or `openalgo-server setup` over SSH. Two-factor sign-in off by default, as on the web. |
 | **Chromium.** | In the image for Telegram `/chart`. | No browser anywhere: Telegram charts are native, and OpenScript live runs use the embedded engine (W4). |
 
 ## Security on the open internet
@@ -1433,7 +1493,7 @@ five medium and eleven low findings; `lane114/secfix` fixed them:
 | --- | --- |
 | M1 any loopback peer but the proxy was this computer | Behind a trusted proxy every other loopback peer is `Tunnel` (W5) |
 | M2 the proxy was trusted by address alone; instances shared a user | The per-instance proxy secret, and each unit sees only its own data folder and credential (W5, W8) |
-| M3 `/auth/profile-data` showed the TOTP key and QR | `null` on a server, where the key is set from the command line only |
+| M3 `/auth/profile-data` showed the TOTP key and QR | `null` on a server; a new key is shown only after the password, once (`/auth/2fa/enroll`, W6) |
 | M4 `.deb` checked only against the release's own checksums | Keyless cosign signature from `release.yml`, verified fail-closed with the pinned cosign (W9, W12) |
 | M5 strangers filling the account's sign-in budget blocked the owner's password confirmations | A signed-in session counts as standing for change-password, `/auth/2fa/configure` and the device confirmation, so the account's budget no longer holds it; instead each session has its own budget (`server::session_checks`: 5 wrong answers an hour, whatever the address), after which it is signed out. The per-address limits stay |
 | L1 the image's default command listened beyond loopback without a proxy | `serve` refuses a non-loopback `--http` without `--trusted-proxy` and `--proxy-secret-file`; the image's command and the compose file pass both |
@@ -1470,8 +1530,8 @@ it. Nothing ships while a line is open.
 - [ ] Session cookie `Secure`, `HttpOnly`, `SameSite=Lax` on the domain (`Strict` would break broker sign-in, W5): `server-web-scan`.
 - [ ] Only the configured domain and loopback answer; the IP address and any other name are refused by nginx and by the app (W5, W9): `host_allowed` tests; `server-web-scan`; the W9 install smoke.
 - [ ] Client identity only from the trusted proxy; budgets, limits and bans per visitor; the five availability guarantees hold for `Proxied`; a proxied caller is never this computer, `/mcp` included (W5): `source.rs` tests, `availability_guarantees_hold_on_every_surface`, an `/mcp` test through the proxy path.
-- [ ] TOTP required and enrolled on the terminal by `setup` and `reset`, never in a browser; every sign-in asks for the code before anything opens (W6): an HTTP test on the server feature set (`server_rules`), the command tests (`headless::account`), and the binary test (`server_binary`).
-- [ ] Setup and start fresh from the command line only; Remote MCP and its order placement off by default; no tunnel and no LAN toggle in the build (W1, W6, W7): HTTP tests; `cargo tree` in `server-lint`.
+- [ ] The account only with the one-time setup link (wrong, missing, expired and reused tokens refused and counted; the token in no log) or on the terminal; two-factor sign-in off by default, turned on from Profile only after the password and a code, and then asked at every sign-in before anything opens (W6): HTTP tests on the server feature set (`server_rules`, `services::setup_link`), the command tests (`headless::account`, `headless::two_factor`, `headless::setup_link`), the binary test (`server_binary`), the page's Vitest (`Setup.server.test.tsx`, `ServerTwoFactor.test.tsx`), and the install smoke and `server-web-scan` over HTTPS (`server/ci/account-checks.sh`).
+- [ ] Start fresh from the command line only; Remote MCP and its order placement off by default; no tunnel and no LAN toggle in the build (W1, W6, W7): HTTP tests; `cargo tree` in `server-lint`.
 - [ ] The feed reached as `wss://<domain>/ws` through nginx with `Origin` checked (W5): `server-web-scan` and the install smoke.
 - [ ] Every non-public route refused to an anonymous request, from the reviewed list in `server/tests.rs` (W12): `server-web-scan`.
 - [ ] OWASP ZAP baseline through TLS with no high-risk finding (W12): `server-web-scan`.
@@ -1533,7 +1593,7 @@ GitHub CI (W12), so CI time is part of the elapsed time.
 | W12 CI and release | 3 to 5 |
 | W13 Documentation | 1.5 to 2.5 |
 | Container hardening and its CI (W10 to W12: distroless, compose limits, hadolint, Trivy gate, cosign, the container test) | 1.5 to 2.5 |
-| Web hardening and its CI scan (W5 to W7, W12: headers, Host allowlist, the `Source::Local` rule, required TOTP, `server-web-scan` with ZAP) | 3 to 4 |
+| Web hardening and its CI scan (W5 to W7, W12: headers, Host allowlist, the `Source::Local` rule, the setup link and optional TOTP, `server-web-scan` with ZAP) | 3 to 4 |
 | Security review: the `security-audit` skill pass and the independent review that ends phase 3 | 3 to 5 |
 | Gaps against the web (above) | 1 to 2 |
 | **Total** | **34.5 to 56** |
@@ -1567,7 +1627,7 @@ The maintainer's three phases, all in 1.0.14:
 | Phase | Items | Result |
 | --- | --- | --- |
 | 1. It runs without a window | W1, W2, W3, W4 (the embedded engine) | `openalgo-server serve` works on Linux behind loopback, live OpenScript runs included, the conformance suite green through the embedded host |
-| 2. Safe on the internet | W5, W6, W7, the web hardening of W5 and W6, and the time-zone fix in the gaps above | Usable through nginx on a domain, with TOTP required |
+| 2. Safe on the internet | W5, W6, W7, the web hardening of W5 and W6, and the time-zone fix in the gaps above | Usable through nginx on a domain, the account made with the setup link |
 | 3. Ship it | W8 to W12, then the security review | `.deb` for x64 and ARM64 on Ubuntu and Debian, the hardened and signed Docker image on GHCR, installers, proven in CI; every checklist line closed |
 | Throughout | W13 | Each phase ships with its docs |
 
@@ -1604,7 +1664,7 @@ Within phase 1, W1 and W2 come first; W3 and W4 then run in parallel.
    compose file's `OPENALGO_VERSION`, `HTTP_PORT`, `OPENALGO_MEMORY` and the
    rest are interpolated by Docker Compose on the host; the app reads none
    of them. Confirm that is acceptable.
-9. **TOTP required on the server.** This plan makes two-factor sign-in
-   mandatory on the server build (W6): the first sign-in after `setup`
-   enrolls TOTP before anything else opens. It is the plan's default and the
-   maintainer can reverse it, leaving TOTP optional as on the desktop.
+9. **TOTP required on the server.** Decided 2026-12-21: optional and off
+   by default, as on the desktop and the web; the trader turns it on from
+   Profile (after the password) or on the terminal, and the docs recommend
+   it for a server on the internet (W6).

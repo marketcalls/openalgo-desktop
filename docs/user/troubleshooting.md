@@ -394,7 +394,8 @@ and the bots are quiet, although the server runs. This is by design: after
 every start (a reboot, an update, a crash, `openalgo-ctl restart`) your keys
 stay locked until you sign in.
 
-- Open `https://<your domain>` and sign in, with your two-factor code. Your
+- Open `https://<your domain>` and sign in (with your two-factor code, if
+  you turned it on). Your
   broker session comes back if it is from today; otherwise log in to your
   broker from **Select Broker**.
 - `sudo openalgo-ctl status main` says "locked until you sign in" while it
@@ -405,6 +406,35 @@ stay locked until you sign in.
 - Update outside market hours. `update.sh` runs only between 00:30 and
   08:00 IST (after MCX closes, before the market opens) unless you give it
   `--force`.
+
+### The setup link is lost, expired or refused
+
+The installer printed a one-time link, `https://<your domain>/setup#...`,
+that creates your OpenAlgo account. The setup page opened without it, or
+with one that was replaced or is older than 7 days, says to open the link
+the installer printed and refuses the account.
+
+- Over SSH, run `sudo openalgo-ctl setup-link main` for a new link and open
+  it in your browser. The previous link stops working.
+- Open the whole link, including everything after `#`. Some chat and mail
+  apps cut a link at the `#`; copy it from the terminal instead.
+- Once the account exists there is no link: sign in instead. For a
+  forgotten password, see `sudo openalgo-ctl reset main`.
+- Or create the account over SSH: `sudo openalgo-ctl setup main`.
+
+### Lost the phone with the authenticator app
+
+With two-factor sign-in on, every sign-in asks for a code from the app. If
+the phone is lost or reset:
+
+- Over SSH, run `sudo openalgo-ctl two-factor off main`. It asks for the
+  account's password and turns two-factor sign-in off (it stops OpenAlgo
+  while it runs and starts it again).
+- Sign in with the password, then turn two-factor sign-in on again on
+  **Profile**, **TOTP** tab, with the new phone. Remove the old OpenAlgo
+  entry from the old app if you still have it.
+- Forgot the password too? `sudo openalgo-ctl reset main` starts fresh with
+  a new password and asks whether to turn on two-factor sign-in.
 
 ### A port is already in use on the server
 

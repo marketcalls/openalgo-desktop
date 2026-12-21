@@ -152,6 +152,12 @@ arithmetic, and one shared budget reserved before any work starts.
   `/playground/api-key`, `/api/websocket/apikey`) and the TOTP enrollment
   seed (`/auth/profile-data`) go to the signed-in session only, with
   `Cache-Control: no-store` (`sec06_key_bearing_answers_are_never_cached`).
+  On the server build the stored seed is never returned: a new one comes
+  only from `POST /auth/2fa/enroll` after the current password in that
+  request, held in the session until a code confirms it
+  (`server_rules::profile_turns_two_factor_on_with_the_password_and_a_code`).
+  The setup link's token (`services::setup_link`) is kept only as a hash and
+  must reach no log (`a_fresh_server_is_set_up_only_with_its_link`).
 - **Logs.** `Secret` (`security/secret.rs`) prints `[REDACTED]`; broker
   errors go through `brokers::common::redact`; request bodies stored in
   `logs.db` go through `db::sqlite::logs::redact`; client-reported URLs

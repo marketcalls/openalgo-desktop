@@ -131,7 +131,7 @@ The architecture is one headless instance per trader: the same Rust crate built 
 
 - A trusted proxy: behind nginx each visitor is their own caller for rate limits, sign-in budgets and bans, instead of everyone sharing one identity, and never "this computer" (Remote MCP included). The session cookie is `Secure` on the https domain.
 - Web hardening: HSTS, `Permissions-Policy` and the existing security headers from the app as well as nginx, a CSP without loopback, and only the configured domain answered.
-- Account setup and start fresh from the command line over SSH, so nobody on the internet can claim a fresh server; TOTP required at the first sign-in (reversible by the maintainer).
+- The account created with a one-time setup link the installer prints (or over SSH), and start fresh from the command line, so nobody on the internet can claim a fresh server; two-factor sign-in optional and off by default, turned on from Profile after the password (maintainer, 2026-12-21).
 - Server wording on the pages: Server Settings shows the bind host, ports and domain read-only; no LAN toggle or ngrok tunnel.
 - Times on a UTC server: the four places that still read the computer's own time zone (alert times, the Telegram chart's dates, Groww's order reference date, system information) move to IST.
 - An alert on the trader's channels when the server has restarted and waits for a sign-in.

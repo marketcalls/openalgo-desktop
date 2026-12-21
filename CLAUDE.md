@@ -450,28 +450,40 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 - **The runner's host routes answer only the in-process engine on a
   server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
   router in process; no socket, nginx included, reaches them.
-- **Setup, start fresh and password reset are command-line only on a
-  server** (`openalgo-server setup` and `reset`, run with the server
-  stopped, from a terminal, as the user that owns the data folder; never a
-  password in an argument or the environment). The rules live in one
-  place, `security::account_rules` (`AccountRules` on `AppState`): the
-  desktop keeps its defaults, and `serve` calls `use_server_rules()`
-  before any listener starts. Then `POST /setup` answers 403 from every
-  browser (window proof included) with the command to run, start fresh
-  has no route, and two-factor sign-in is required. The authenticator is
-  enrolled on the terminal only (no trust on first use): `setup` and
-  `reset` draw its QR code and write nothing until a code from it is right
-  (`AuthService::setup_with_authenticator`,
-  `start_fresh_with_authenticator`), and `setup` on an account without one
-  enrolls it after the account's password. A browser sign-in to an
-  account with no authenticator (`LoginOutcome::EnrollTotp`) is refused
-  with 403 `AUTHENTICATOR_ON_COMMAND_LINE`, no session and no pending code
-  step; no route enrolls one. Every sign-in asks for the code, and
-  `/auth/2fa/configure` refuses switching it off.
-  `SERVER_REQUIRES_TWO_FACTOR` in that module is the only switch for
-  reversing the requirement (the maintainer's call); there is no switch
-  for the command-line-only account. A new way to create, reset or sign in
-  to the account reads `AccountRules`, never the build.
+- **On a server the account is created with a one-time setup link, and
+  two-factor sign-in is the trader's choice** (maintainer, 2026-12-21: "no
+  2fa by default, user will setup his account once site goes live"). The
+  rules live in one place, `security::account_rules` (`AccountRules` on
+  `AppState`): the desktop keeps its defaults, and `serve` calls
+  `use_server_rules()` before any listener starts. Then:
+  - `POST /setup` needs the setup link's token (`services::setup_link`):
+    32 random bytes printed by `openalgo-server setup-link` (installers
+    and `sudo openalgo-ctl setup-link`) as `https://<domain>/setup#<token>`.
+    The fragment never reaches a server or a log; the page moves it into
+    the form and out of the address bar (`components/auth/SetupLink.tsx`).
+    Only its SHA-256 is kept (`setup-link` in the data folder, owner
+    only, compared in constant time, read at every check), it expires
+    after 7 days, a new link replaces the last, and creating the account
+    deletes it. A missing, wrong or expired token spends the source's
+    sign-in budget like a wrong password. `openalgo-server setup` on the
+    terminal (asked, or scripted with `--user`, `--email`,
+    `--password-stdin`) stays as the fallback; start fresh and password
+    reset stay command-line only (`reset`), never a password in an
+    argument or the environment.
+  - Two-factor sign-in is off by default, as on the desktop and the web;
+    `setup` and `reset` ask (default no). Profile turns it on only through
+    `/auth/2fa/enroll` (the current password in that request; a new secret
+    each time, kept in the session for 10 minutes, `Cache-Control:
+    no-store`) and `/auth/2fa/enroll/confirm` (a code from it), and off
+    through `/auth/2fa/off` (password and code)
+    (`services::two_factor_service`); each counts against the session's
+    own budget and the sign-in budgets. The stored seed never leaves the
+    server (`/auth/profile-data` returns none, `/auth/2fa/configure` is
+    refused), and an enrollment needs two-factor off first, so a stolen
+    session cannot swap the authenticator. A lost phone: `sudo
+    openalgo-ctl two-factor off` (the account's password on the terminal).
+  A new way to create, reset or sign in to the account reads
+  `AccountRules`, never the build.
 - **The server opens without a keychain.** `openalgo-server` opens its data
   folder with `startup::server_open_options()` (`OpenOptions::server()`,
   `security::keystore::NoKeyStore`: finds nothing, refuses writes, never
@@ -494,8 +506,9 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 Single user, local machine. Whoever controls the OS account controls the app;
 the job is to keep secrets off disk in usable form, out of logs, and away from
 anything that is not the signed-in user. These are the desktop's rules; where
-the server build differs (account setup and reset, two-factor sign-in, the
-keystore), the "Server build" section above says so.
+the server build differs (account setup and reset, how Profile turns on
+two-factor sign-in, the keystore), the "Server build" section above says
+so.
 
 - **No `.env`, no plaintext secrets on disk, no OS keychain** (maintainer
   decision 2026-10-13, KEY-01, `docs/port/no-keychain.md`). The
