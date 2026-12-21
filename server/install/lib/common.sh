@@ -135,13 +135,17 @@ ask_yes_no() {
 
 # Ubuntu 22.04 or 24.04, Debian 12 or 13 for the native install; Docker
 # installs also accept other Ubuntu and Debian releases, with a warning.
+# One field of /etc/os-release, without its quotes. Read, never sourced:
+# the file sets VERSION, which the installers use for the release.
+os_release_field() {
+    sed -n "s/^${1}=//p" /etc/os-release | head -n 1 | tr -d "\"'"
+}
+
 detect_os() {
     local mode="$1"
     [ -r /etc/os-release ] || die "This server does not say which Linux it runs (/etc/os-release)."
-    # shellcheck disable=SC1091
-    OS_ID=$(. /etc/os-release && echo "${ID:-}")
-    # shellcheck disable=SC1091
-    OS_VERSION=$(. /etc/os-release && echo "${VERSION_ID:-}")
+    OS_ID=$(os_release_field ID)
+    OS_VERSION=$(os_release_field VERSION_ID)
     case "${OS_ID} ${OS_VERSION}" in
         "ubuntu 22.04" | "ubuntu 24.04" | "debian 12" | "debian 13")
             log_message "System: ${OS_ID} ${OS_VERSION}" "$GREEN"

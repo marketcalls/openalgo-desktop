@@ -98,8 +98,7 @@ install_docker() {
         install -d -m 0755 /etc/apt/keyrings
         install -m 0644 "${dir}/docker.asc" /etc/apt/keyrings/docker.asc
         rm -rf "$dir"
-        # shellcheck disable=SC1091
-        codename=$(. /etc/os-release && echo "${VERSION_CODENAME:-}")
+        codename=$(os_release_field VERSION_CODENAME)
         [ -n "$codename" ] || die "This server does not say its release's code name (/etc/os-release), which Docker's repository needs."
         printf 'deb [arch=%s signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/%s %s stable\n' \
             "$ARCH" "$OS_ID" "$codename" > /etc/apt/sources.list.d/docker.list
