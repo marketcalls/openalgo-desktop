@@ -144,7 +144,7 @@ async fn a_fresh_server_cannot_be_claimed_from_a_browser() {
         assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
         assert_eq!(v["message"], SETUP_ON_COMMAND_LINE);
     }
-    assert!(SETUP_ON_COMMAND_LINE.contains("openalgo-server setup"));
+    assert!(SETUP_ON_COMMAND_LINE.contains("sudo openalgo-ctl setup"));
     assert!(AuthService::needs_setup(&ctx).unwrap());
     // Nor is there any way to start fresh or reset the account over HTTP.
     for r in routes::table() {
@@ -175,7 +175,7 @@ async fn a_password_alone_never_enrolls_or_signs_in() {
     assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
     assert_eq!(v["status"], "error");
     assert_eq!(v["message"], AUTHENTICATOR_ON_COMMAND_LINE);
-    assert!(AUTHENTICATOR_ON_COMMAND_LINE.contains("openalgo-server setup"));
+    assert!(AUTHENTICATOR_ON_COMMAND_LINE.contains("sudo openalgo-ctl setup"));
     assert!(!ctx.security.is_unlocked(), "keys installed");
     assert!(api_is_locked(&ctx).await);
     if let Some(cookie) = cookie {

@@ -82,16 +82,16 @@ It asks:
 3. **Whether to switch the server's time zone to IST** (Asia/Kolkata), when
    it is not already. OpenAlgo keeps market times in IST whatever the
    server's zone; IST only makes the logs easier to read.
-4. **Whether to turn on fail2ban** for SSH logins (5 failures in 10 minutes
-   block the address for an hour; the address you run the installer from is
-   never blocked). The default is no.
-5. **Your OpenAlgo login**: user name, email and password, typed on the
+4. **Your OpenAlgo login**: user name, email and password, typed on the
    server, then **two-factor sign-in**: scan the QR code it draws in the
    terminal with an authenticator app (Google Authenticator, Microsoft
    Authenticator, Authy or similar; the key is printed too, to type in by
    hand) and type the 6-digit code the app shows. Nothing is saved until
    that code is right. Nobody can create the account or set up its
    authenticator from a browser. Keep your phone at hand when you install.
+5. **Whether to turn on fail2ban** for SSH logins (5 failures in 10 minutes
+   block the address for an hour; the address you run the installer from is
+   never blocked). The default is no.
 
 Then it:
 
@@ -140,6 +140,7 @@ this server was already set up this way." To move to a newer version, use
 | `--yes` | Answer every question with its default (switch to IST: yes; fail2ban: no; the Let's Encrypt address: `admin@` your domain) |
 | `--deb <file>` | Install this package file instead of downloading one |
 | `--no-tls` | A self-signed certificate instead of Let's Encrypt. For tests only: browsers and your tools will not trust it |
+| `--skip-verify` | Do not check the package's signature (the installer warns and its log records it). Needed only for a package you built yourself |
 
 The login is asked for only when the installer runs in a terminal. Run
 without one (from a script), it says so and you create the login afterwards
@@ -169,8 +170,8 @@ so their sign-ins never meet.
 
 To add a trader later, run `install-multi.sh` again with only the new
 `--site`; the instances already there are left as they are. The options
-`--email`, `--version`, `--yes`, `--deb` and `--no-tls` work as for
-`install.sh`. All native instances on a server share the one
+`--email`, `--version`, `--yes`, `--deb`, `--no-tls` and `--skip-verify`
+work as for `install.sh`. All native instances on a server share the one
 `openalgo-server` package, so they move to a new version together.
 
 ## Install with Docker
@@ -385,7 +386,7 @@ Then sign in again on each instance.
 | `--version <x.y.z>` | A given release instead of the latest; not older than the installed one |
 | `--force` | Run outside the update window (00:30 to 08:00 IST) |
 | `--deb <file>` | Install this package file (its signature, `<file>.sigstore.json` from the same release, beside it) |
-| `--image <ref>` | Use this image, already on the server |
+| `--image <ref>` | Use this image, already on the server; not older than the running one (by its version label) |
 | `--skip-verify` | Do not check the signatures of the package and the image (warns, and the log records it) |
 
 ## Going back to an earlier version
@@ -393,7 +394,9 @@ Then sign in again on each instance.
 The data folder records the version that last opened it, and an older
 version refuses data a newer one has opened, because it could damage data in
 the newer format. So `update.sh` only moves forward: `update.sh --version
-<older>` (or `--deb` with an older package) says so and changes nothing.
+<older>` (or `--deb` with an older package, or `--image` with an older
+image) says so and changes nothing. An image without a version label, one
+you built yourself, cannot be compared and is not refused.
 
 To go back, put back a backup made with `openalgo-ctl backup` before the
 update (`update.sh` deletes its own copy once the update succeeds),

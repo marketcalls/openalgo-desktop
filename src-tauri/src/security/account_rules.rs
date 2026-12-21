@@ -28,16 +28,20 @@ pub const SERVER_REQUIRES_TWO_FACTOR: bool = true;
 
 /// What a browser hears where the server creates or resets the account on
 /// its command line only.
+/// The command named is the one that works for a native and a Docker
+/// install alike (`openalgo-ctl` runs the binary as the instance's user, or
+/// in its container).
 pub const SETUP_ON_COMMAND_LINE: &str = "On the OpenAlgo server the account is created on the \
-server's command line, not in a browser. Run openalgo-server setup --data <your data folder> on \
-the server, then sign in here.";
+server, not in a browser. Connect to the server over SSH and run sudo openalgo-ctl setup (add \
+the instance's name if the server runs more than one), then sign in here.";
 
 /// What a right password hears on the server when its account has no
 /// authenticator yet: no browser enrolls one (trust on first use would let
 /// whoever has the password choose the second factor).
 pub const AUTHENTICATOR_ON_COMMAND_LINE: &str = "Two-factor sign-in is not set up for this \
-account. On the server, run openalgo-server setup --data <your data folder> to set it up with \
-an authenticator app, then sign in here.";
+account. Connect to the server over SSH and run sudo openalgo-ctl setup (add the instance's \
+name if the server runs more than one) to set it up with an authenticator app, then sign in \
+here.";
 
 /// The account rules of one running app.
 #[derive(Debug)]
@@ -93,6 +97,6 @@ mod tests {
     /// The refusal names the real command, not a placeholder program.
     #[test]
     fn the_refusal_names_the_server_command() {
-        assert!(SETUP_ON_COMMAND_LINE.contains("openalgo-server setup"));
+        assert!(SETUP_ON_COMMAND_LINE.contains("sudo openalgo-ctl setup"));
     }
 }

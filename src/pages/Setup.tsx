@@ -68,15 +68,16 @@ function CommandLineSetup() {
         <CardContent className="p-6 space-y-4">
           <h1 className="text-2xl font-bold">Create your account on the server</h1>
           <p className="text-muted-foreground">
-            On the OpenAlgo server the account is created on the server's command line, not in a
-            browser. Connect to the server (for example over SSH) and run:
+            On the OpenAlgo server the account is created on the server, not in a browser. Connect
+            to the server over SSH and run:
           </p>
           <pre className="rounded bg-muted p-3 font-mono text-sm overflow-x-auto">
-            openalgo-server setup --data &lt;your data folder&gt;
+            sudo openalgo-ctl setup
           </pre>
           <p className="text-muted-foreground">
-            It asks for your user name, email and password. Then sign in here: the first sign-in
-            sets up two-factor sign-in with an authenticator app.
+            Add the instance's name if the server runs more than one. It asks for your user name,
+            email and password, then shows a QR code to scan with an authenticator app and asks
+            for its code. Then sign in here with your password and the app's code.
           </p>
         </CardContent>
       </Card>

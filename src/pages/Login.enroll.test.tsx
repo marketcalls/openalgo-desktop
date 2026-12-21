@@ -8,7 +8,7 @@ import Login from './Login'
 // no authenticator is refused with the command to run.
 
 const ON_THE_SERVER =
-  'Two-factor sign-in is not set up for this account. On the server, run openalgo-server setup --data <your data folder> to set it up with an authenticator app, then sign in here.'
+  "Two-factor sign-in is not set up for this account. Connect to the server over SSH and run sudo openalgo-ctl setup (add the instance's name if the server runs more than one) to set it up with an authenticator app, then sign in here."
 
 function serve() {
   const asked: string[] = []

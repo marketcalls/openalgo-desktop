@@ -88,7 +88,9 @@ refuse_market_hours() {
 
 # update.sh only moves forward: the data folder records the version that
 # last opened it, and an older version refuses it. Compares release
-# versions only (x.y.z); an image given by --image is not compared.
+# versions only (x.y.z): an image given by --image by its version label,
+# which every published image carries; an image without one (built
+# yourself) cannot be compared.
 refuse_older() {
     local have="$1" want="$2" what="$3" release='^[0-9]+\.[0-9]+\.[0-9]+$'
     [[ "$have" =~ $release ]] && [[ "$want" =~ $release ]] || return 0
@@ -102,6 +104,18 @@ refuse_older() {
 image_version() {
     local ref="${1%@*}"
     [ "$ref" != "${ref##*:}" ] && echo "${ref##*:}"
+}
+
+# The version an image on this server says it is (its version label), else
+# the release tag it was named by.
+running_image_version() {
+    local label
+    label=$(docker image inspect -f "{{ index .Config.Labels \"${OPENALGO_VERSION_LABEL}\" }}" "$1" 2>/dev/null || true)
+    if [ -n "$label" ] && [ "$label" != "<no value>" ]; then
+        echo "$label"
+    else
+        image_version "$1"
+    fi
 }
 
 # Instances this run stopped. A step that dies (die exits the script, even
@@ -195,6 +209,8 @@ update_docker() {
     old=$(docker_image_of "$i")
     if [ -n "$IMAGE" ]; then
         new=$(local_image "$IMAGE") || return 1
+        refuse_older "$(running_image_version "$old" || true)" \
+            "$(running_image_version "$new" || true)" "$i" || return 1
     else
         local want="${VERSION:-$(latest_version)}"
         refuse_older "$(image_version "$old" || true)" "$want" "$i" || return 1

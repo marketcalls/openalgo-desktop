@@ -435,7 +435,7 @@ fn the_server_takes_its_account_from_the_command_line_and_asks_for_the_code() {
         v["message"]
             .as_str()
             .unwrap()
-            .contains("openalgo-server setup"),
+            .contains("sudo openalgo-ctl setup"),
         "{}",
         v
     );

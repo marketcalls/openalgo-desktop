@@ -807,9 +807,11 @@ server cannot be claimed by whoever opens it first.
   code from it is right) and calls `AuthService::setup_with_authenticator`.
   It refuses when an account with two-factor sign-in exists; for an account
   without it (a desktop data folder) it asks for the password and enrolls
-  the authenticator. `install.sh` and `install-docker.sh` run it as their
-  last step (`docker compose exec openalgo-server openalgo-server setup` in
-  Docker). Until it runs, the web page says "Create your account on the
+  the authenticator. `install.sh` and `install-docker.sh` run it while the
+  new instance is still stopped, before its first start (in Docker as
+  `docker compose run --rm --no-deps -it openalgo-server setup --data
+  /data`, since a running server holds the folder); `sudo openalgo-ctl
+  setup` stops the instance and does the same for either kind. Until it runs, the web page says "Create your account on the
   server with `openalgo-ctl setup`" instead of the form.
 - `openalgo-server reset --data <dir>` does what Start fresh does
   (`commands::start_fresh`): new keys; account, settings and history kept;
@@ -935,7 +937,9 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   WantedBy=multi-user.target
   ```
 
-  `Restart=always` and `RestartSec=5` follow the web's unit; the hardening
+  `Restart=on-failure` and `RestartSec=5`: a crash or a failed start is
+  retried, a stop by the operator is not (the web's unit has
+  `Restart=always`); the hardening
   lines are new (the web's unit has none). The `EnvironmentFile` holds port
   numbers only; the desktop rule of no secrets in the environment stands.
 
@@ -957,8 +961,9 @@ distribution or release stops with a sentence pointing to Docker).
 **`install.sh`** (`sudo ./install.sh`, downloaded from
 `raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh`):
 
-1. Asks, as the web does: switch the server to IST (only when it is not),
-   the domain (subdomain detection as the web), fail2ban for SSH (y/N).
+1. Asks, in this order: the domain (subdomain detection as the web), the
+   Let's Encrypt email, switch the server to IST (only when it is not),
+   the trader's OpenAlgo login (step 5), fail2ban for SSH (y/N).
    Remote MCP is left to the app's own switch (Admin), where the desktop
    already keeps it. Takes `--domain`, `--email`, `--yes` and `--version`
    for unattended runs (used by CI).
@@ -976,7 +981,9 @@ distribution or release stops with a sentence pointing to Docker).
    no toolchain, no build on the server.
 5. Creates instance `main`: `/etc/openalgo/main.conf` with ports 5000 and
    8765, then `openalgo-server config set host_server https://<domain>` and
-   `websocket_url wss://<domain>/ws`. An existing instance is never
+   `websocket_url wss://<domain>/ws`, then runs `openalgo-server setup` for
+   the trader's account and authenticator while the instance is still
+   stopped (W6). An existing instance is never
    overwritten: the script offers to back it up first, as the web does.
 6. nginx in two phases, as the web: a temporary port 80 site for the
    challenge, `certbot --nginx` (email `admin@<domain>` unless `--email`),
@@ -996,8 +1003,7 @@ distribution or release stops with a sentence pointing to Docker).
 8. Optional fail2ban jail for SSH (the web's settings: 5 failures in 10
    minutes, 1 hour ban, the installer's own address exempt).
 9. `systemctl enable --now openalgo@main`, waits for `/api/v1/ping`.
-10. Runs `openalgo-server setup` for the trader's account (W6).
-11. Prints the URL, the broker redirect URL format
+10. Prints the URL, the broker redirect URL format
     `https://<domain>/<broker>/callback`, and the `openalgo-ctl` commands.
 
 **`install-multi.sh`**: asks how many instances and a domain for each (as
@@ -1061,13 +1067,16 @@ FROM gcr.io/distroless/cc-debian13@sha256:<digest> AS production
 #   EXPOSE 5000 8765
 #   HEALTHCHECK CMD ["openalgo-server", "status", "--health"]   (W2; answers while locked)
 #   ENTRYPOINT ["openalgo-server"]
-#   CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765"]
+#   CMD ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765",
+#        "--trusted-proxy", "172.30.0.1", "--proxy-secret-file", "/run/secrets/proxy_secret"]
 ```
 
 **Why distroless and not `debian:trixie-slim`.** Nothing in the runtime
 needs a shell or a package manager: the binary is the entry point, the
 healthcheck is the binary (`status --health`, so no `curl`), `setup`,
-`reset` and `config` are the binary run with `docker compose exec`, and
+`reset` and `config` are the binary run in a one-off container with the
+instance stopped (`docker compose run --rm --no-deps`, `-it` for setup and
+reset; `openalgo-ctl` does it), and
 `openalgo-ctl` runs on the host. The binary needs only glibc, `libgcc_s`
 and `libstdc++` (the bundled DuckDB is C++), which distroless `cc`
 carries; its TLS roots are compiled in (rustls with the webpki roots), and
@@ -1103,13 +1112,15 @@ services:
     image: ghcr.io/marketcalls/openalgo-server:${OPENALGO_VERSION:-latest}
     container_name: openalgo-server
     command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000",
-              "--ws", "0.0.0.0:8765", "--trusted-proxy", "172.30.0.1"]
+              "--ws", "0.0.0.0:8765", "--trusted-proxy", "172.30.0.1",
+              "--proxy-secret-file", "/run/secrets/proxy_secret"]
     ports:
       - "127.0.0.1:${HTTP_PORT:-5000}:5000"
       - "127.0.0.1:${WS_PORT:-8765}:8765"
     volumes:
       - openalgo_data:/data
     networks: [openalgo]
+    secrets: [proxy_secret]
     user: "1000:1000"
     read_only: true
     tmpfs:
@@ -1136,6 +1147,9 @@ networks:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+secrets:
+  proxy_secret:
+    file: ./proxy-secret
 ```
 
 - `/data` (the volume, owner-only 700) is the only writable path; the root
@@ -1158,12 +1172,14 @@ One volume holds the whole data folder (the web needs six because its data
 is spread over the tree). Ports are published on `127.0.0.1` only, as the
 web's installer does (the web's own reference compose publishes on every
 interface). No `.env`: settings are in the database and set with
-`docker compose exec openalgo-server openalgo-server config ...`.
+`docker compose run --rm --no-deps openalgo-server config --data /data
+...` in `/opt/openalgo-server/<instance>` with the instance stopped (as
+`change-domain.sh` does).
 
 **`install-docker.sh`**: the native `install.sh` flow with Docker in place of
 the `.deb`: installs Docker from Docker's apt repository (its signing key
 checked against Docker's published fingerprint), nginx, certbot and ufw on
-the host; writes `/opt/openalgo-server/<domain>/docker-compose.yaml` from the
+the host; writes `/opt/openalgo-server/<instance>/docker-compose.yaml` from the
 template with the next free port pair (`5000+n`, `8765+n`, kept across
 updates as the web's multi-instance installer does) and its own subnet;
 pulls the image by its digest (no build on the server) and, with `cosign`
@@ -1408,10 +1424,12 @@ Native, on Ubuntu 22.04 or 24.04 or Debian 12 or 13 (x64 or ARM64):
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh
 chmod +x install.sh
-sudo ./install.sh                 # asks: IST, domain, fail2ban; then your OpenAlgo login
+sudo ./install.sh                 # asks: domain, Let's Encrypt email, IST, your OpenAlgo login, fail2ban
 ```
 
-Docker, on any Linux server with Docker's supported distributions:
+Docker, on Ubuntu or Debian (releases other than the tested ones go on with
+a warning; on another distribution run the image with `docker-compose.yaml`
+yourself):
 
 ```bash
 wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install-docker.sh

@@ -32,7 +32,7 @@ describe('Setup page', () => {
     serve(true)
     render(<Setup />)
     expect(
-      await screen.findByText('openalgo-server setup --data <your data folder>')
+      await screen.findByText('sudo openalgo-ctl setup')
     ).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /create account/i })).toBeNull()
     expect(screen.queryByLabelText('Password')).toBeNull()

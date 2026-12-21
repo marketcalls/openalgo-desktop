@@ -490,14 +490,19 @@ address and nothing answered on HTTPS.
 - **"Too many redirects"**: Cloudflare's SSL/TLS mode is **Flexible**. Set it
   to **Full (strict)**.
 
-Behind Cloudflare's proxy every visitor arrives from a Cloudflare address in
-1.0.14; the user guide recommends **DNS only** for that reason.
+Behind Cloudflare's proxy every visitor arrives from a Cloudflare address,
+so request limits and sign-in attempts would count Cloudflare's addresses,
+until you add the small nginx file in
+[DNS and Cloudflare](own-server.md#dns-and-cloudflare) that takes the
+visitor's address from Cloudflare's own addresses only. Without it, use
+**DNS only**.
 
-### The installer or update.sh refused the image
+### The installer or update.sh refused the image or the package
 
-The Docker install and `update.sh` use an image only after a pinned copy of
-`cosign` has checked that OpenAlgo's own release workflow signed it. When a
-check fails, nothing on the server was changed. The message says which:
+The installers and `update.sh` use an image or a `.deb` package only after a
+pinned copy of `cosign` has checked that OpenAlgo's own release workflow
+signed it. When a check fails, nothing on the server was changed. The
+message says which:
 
 - **"Could not download cosign"**: the server cannot reach github.com.
   Check its internet access and run it again.
@@ -515,6 +520,24 @@ check fails, nothing on the server was changed. The message says which:
 - **"... was not pulled from ghcr.io/marketcalls/openalgo-server, so its
   signature cannot be checked"**: `--image` named an image built or tagged
   on this server.
+- **"... was published as version X but is version Y"**: the image's
+  version label is not the release it was pulled as. Do not use it; pull
+  the release again, or report it if it keeps happening.
+- **"... has no signature beside it"**: `--deb` named a package without
+  its `<file>.sigstore.json`. Download both from the same release page and
+  put them in the same folder.
+- **"... is not signed by the OpenAlgo release workflow"** for a `.deb`:
+  as for an image above; the log names cosign's reason. Do not install a
+  package that is really not OpenAlgo's.
+- **"... is version X, not Y"** for a `.deb`: the file is another release
+  than the one asked for (`--version`). Use the matching file.
+- **"Docker's signing key has fingerprint ..., not ..."** (from
+  `install-docker.sh`): the key downloaded from download.docker.com is not
+  Docker's published one, so Docker was not installed. Check that the
+  server reaches download.docker.com directly (no proxy rewriting it) and
+  run it again; if it keeps happening, install Docker from your
+  distribution yourself, then run `install-docker.sh`.
 
-`--skip-verify` skips the check, with a warning that the install log
-records. Use it only for an image you built yourself from this repository.
+`--skip-verify` skips the signature and version checks, with a warning that
+the install log records. Use it only for an image or a package you built
+yourself from this repository.
