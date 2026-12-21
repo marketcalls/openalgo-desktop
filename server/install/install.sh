@@ -7,12 +7,16 @@
 #   sudo ./install.sh
 #
 # Asks for the domain, the email address for Let's Encrypt, whether to
-# switch the server to IST and whether to turn on fail2ban for SSH; then installs the openalgo-server package from
+# switch the server to IST and whether to turn on fail2ban for SSH and
+# OpenAlgo's sign-in; then installs the openalgo-server package from
 # the GitHub release (refused unless the pinned cosign verifies the release
 # workflow's signature), sets up instance "main" behind
 # nginx with a Let's Encrypt certificate, closes every port but SSH, HTTP and
-# HTTPS, and asks for your OpenAlgo login. Running it again changes nothing
-# and says so.
+# HTTPS, turns on automatic security updates (no automatic reboot), hardens
+# the kernel's network settings, caps the journal, and asks for your
+# OpenAlgo login. SSH settings are not changed; when root may sign in with a
+# password and has a key, it offers (default no) to make root key-only.
+# Running it again changes nothing and says so.
 #
 # Options for unattended runs:
 #   --domain <name>    the domain (its DNS must point at this server)
@@ -37,9 +41,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=2) lacks what it calls.
+        # OPENALGO_COMMON_API=3) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=2' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -84,7 +88,10 @@ create_native_instance "$INSTANCE" "$DOMAIN"
 setup_nginx_common
 setup_site "$EMAIL" "$NO_TLS"
 setup_firewall
+harden_host
 setup_fail2ban
+offer_root_keys_only
 start_and_wait "$INSTANCE"
 report_changes
 print_summary "$INSTANCE" "$DOMAIN"
+print_host_summary

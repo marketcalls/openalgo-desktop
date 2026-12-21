@@ -20,7 +20,8 @@
 # (172.30.n.0/24) and the secret nginx proves itself with
 # (/etc/openalgo/proxy/<instance>.secret, root only, and its copy for the
 # container); asks for your OpenAlgo login; sets up the same nginx site,
-# certificate, firewall and fail2ban (asked) as install.sh; starts the container and waits
+# certificate, firewall, security updates, kernel settings, journal cap
+# and fail2ban (asked) as install.sh; starts the container and waits
 # until it is healthy. Several domains on one server are several runs.
 #
 # The instance's name is its domain with dashes for dots. Changes of your
@@ -44,9 +45,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=2) lacks what it calls.
+        # OPENALGO_COMMON_API=3) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=2' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -220,8 +221,11 @@ create_docker_instance
 setup_nginx_common
 setup_site "$EMAIL" "$NO_TLS"
 setup_firewall
+harden_host
 setup_fail2ban
+offer_root_keys_only
 start_and_wait "$INSTANCE"
 wait_healthy
 report_changes
 print_summary "$INSTANCE" "$DOMAIN"
+print_host_summary
