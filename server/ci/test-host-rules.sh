@@ -5,7 +5,8 @@
 # only), which addresses are Cloudflare's proxy (address_in_ranges with
 # OPENALGO_CLOUDFLARE_RANGES), and when fail2ban may watch an OpenAlgo
 # site's sign-in and which proxies it must never ban (proxy_sources,
-# networks_cover, site_signin_sources).
+# networks_cover, site_signin_sources, and real_ip_files with
+# real_ip_elsewhere for a setting outside the OpenAlgo sites).
 #
 #   server/ci/test-host-rules.sh
 
@@ -64,17 +65,17 @@ same "one Cloudflare range missing" "$(covers ${OPENALGO_CLOUDFLARE_RANGES#* } -
 same "nothing covers nothing set" "$(covers -- $OPENALGO_CLOUDFLARE_RANGES)" no
 
 # A site's own settings decide; the DNS answer is stood in for.
-sites=$(mktemp -d)
-trap 'rm -rf "$sites"' EXIT
+site_dir=$(mktemp -d)
+trap 'rm -rf "$site_dir"' EXIT
 CLOUDFLARE_DOMAIN=cf.example
 domain_behind_cloudflare() { [ "$1" = "$CLOUDFLARE_DOMAIN" ]; }
 site() {
     local name="$1"
     shift
-    printf 'server {\n    server_name x;\n' > "${sites}/${name}"
-    printf '    %s\n' "$@" >> "${sites}/${name}"
-    printf '}\n' >> "${sites}/${name}"
-    echo "${sites}/${name}"
+    printf 'server {\n    server_name x;\n' > "${site_dir}/${name}"
+    printf '    %s\n' "$@" >> "${site_dir}/${name}"
+    printf '}\n' >> "${site_dir}/${name}"
+    echo "${site_dir}/${name}"
 }
 watch() { local out; if out=$(site_signin_sources "$1" "$2" 2>/dev/null); then echo "yes:${out}"; else echo no; fi; }
 cf_lines=()
@@ -95,6 +96,27 @@ same "no proxy but every address trusted" "$(watch direct.example "$(site direct
 same "an own proxy, with a socket and a name dropped" \
     "$(watch direct.example "$(site own 'set_real_ip_from 10.1.0.0/16;' 'set_real_ip_from unix:;' 'set_real_ip_from lb.example;')")" \
     "yes:10.1.0.0/16"
-same "no site file" "$(watch direct.example "${sites}/missing")" no
+same "no site file" "$(watch direct.example "${site_dir}/missing")" no
+
+# real_ip anywhere but the OpenAlgo sites (nginx -T output) keeps the jail off.
+nginx_t() {
+    printf '# configuration file /etc/nginx/nginx.conf:\nhttp {\n    # set_real_ip_from 10.0.0.0/8;\n    include /etc/nginx/conf.d/*.conf;\n}\n\n'
+    # shellcheck disable=SC2016 # nginx's own variable
+    printf '# configuration file /etc/nginx/conf.d/openalgo-http.conf:\nlimit_req_zone $binary_remote_addr zone=openalgo_api:10m rate=100r/s;\n\n'
+    printf '# configuration file %s:\nserver {\n    set_real_ip_from 10.1.0.0/16;\n}\n\n' "${site_dir}/own"
+    printf '%b' "${1:-}"
+}
+same "real_ip only in the site" "$(real_ip_files <<< "$(nginx_t)")" "${site_dir}/own"
+same "the site's own real_ip is not elsewhere" \
+    "$(real_ip_elsewhere "$(real_ip_files <<< "$(nginx_t)")" "${site_dir}/own")" ""
+same "real_ip at the http level" \
+    "$(real_ip_elsewhere "$(real_ip_files <<< "$(nginx_t '# configuration file /etc/nginx/conf.d/cloudflare.conf:\nreal_ip_header CF-Connecting-IP;\n')")" "${site_dir}/own")" \
+    /etc/nginx/conf.d/cloudflare.conf
+same "real_ip after a brace on one line" \
+    "$(real_ip_elsewhere "$(real_ip_files <<< "$(nginx_t '# configuration file /etc/nginx/x.conf:\nhttp { set_real_ip_from 0.0.0.0/0; }\n')")" "${site_dir}/own")" \
+    /etc/nginx/x.conf
+same "the site reached through a link" \
+    "$(ln -s "${site_dir}/own" "${site_dir}/enabled-own" && real_ip_elsewhere "${site_dir}/enabled-own" "${site_dir}/own")" ""
+same "no site to compare with" "$(real_ip_elsewhere "${site_dir}/own")" "${site_dir}/own"
 
 exit "$fail"

@@ -105,9 +105,10 @@ It asks:
    of [Cloudflare's ranges](https://www.cloudflare.com/ips/)): nginx then
    sees Cloudflare's addresses, and blocking one would block every
    visitor. Answer no if any other proxy or CDN sits in front of the
-   server. The proxies a site reads the visitor from are never blocked,
-   and a site that trusts too wide a network as its proxy (wider than /8,
-   or /16 for IPv6) keeps this off.
+   server. The proxies a site reads the visitor from are never blocked;
+   a site that trusts too wide a network as its proxy (wider than /8, or
+   /16 for IPv6), or real_ip set in any nginx file other than the
+   OpenAlgo sites' own, keeps this off.
 6. **Only when root can sign in to SSH with a password and already has an
    SSH key:** whether to turn off root's password sign-in, so root signs in
    with its key only. The default is no, and nothing else about SSH is

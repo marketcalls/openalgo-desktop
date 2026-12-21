@@ -1193,17 +1193,63 @@ site_signin_sources() {
     printf '%s' "$sources"
 }
 
+# The files in `nginx -T` output on standard input that set real_ip
+# (set_real_ip_from or real_ip_header), one per line, comments ignored.
+real_ip_files() {
+    awk '
+        /^# configuration file .*:$/ { file = substr($0, 22, length($0) - 22); next }
+        {
+            line = $0
+            sub(/#.*/, "", line)
+            if (line ~ /(^|[;{[:space:]])(set_real_ip_from|real_ip_header)[[:space:]]/) print file
+        }
+    ' | sort -u
+}
+
+# The first file in <real_ip files> (newline separated) that is none of
+# the <own site files>, compared after links are followed, or nothing.
+# A server block inherits real_ip from the http level, so a setting in
+# any other file can change whose address a site logs.
+real_ip_elsewhere() {
+    local found="$1" file own resolved
+    shift
+    while IFS= read -r file; do
+        [ -n "$file" ] || continue
+        resolved=$(readlink -f "$file" 2>/dev/null || echo "$file")
+        for own in "$@"; do
+            [ "$resolved" = "$(readlink -f "$own" 2>/dev/null || echo "$own")" ] && continue 2
+        done
+        echo "$file"
+        return 0
+    done <<< "$found"
+}
+
 # Whether to watch OpenAlgo's sign-in, asked apart from SSH, default no,
-# and only when every OpenAlgo site's log names visitors, never a proxy
-# (site_signin_sources). Prints the proxies the jail must never ban.
+# and only when every OpenAlgo site's log names visitors, never a proxy:
+# real_ip set nowhere but in the OpenAlgo sites' own files (an http-level
+# setting elsewhere reaches them unseen), and each site passing
+# site_signin_sources. Prints the proxies the jail must never ban.
 # Returns 1 for no.
 signin_jail_wanted() {
-    local instance domain sources all=""
+    local instance domain sources all="" config elsewhere i sites=() domains=()
     compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
     for instance in $(native_instances) $(docker_instances); do
         domain=$(instance_domain "$instance")
         [ -n "$domain" ] || continue
-        sources=$(site_signin_sources "$domain" "${NGINX_AVAILABLE}/openalgo-${instance}") || return 1
+        domains+=("$domain")
+        sites+=("${NGINX_AVAILABLE}/openalgo-${instance}")
+    done
+    if ! config=$(nginx -T 2>/dev/null); then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: nginx's settings could not be read (sudo nginx -T), so it is not known whose address its log holds." "$YELLOW"
+        return 1
+    fi
+    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}"})
+    if [ -n "$elsewhere" ]; then
+        log_message "fail2ban does not watch OpenAlgo's sign-in: ${elsewhere} sets real_ip for nginx, which can change whose address the OpenAlgo sites log, so a ban could fall on a proxy and block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+        return 1
+    fi
+    for i in ${domains[@]+"${!domains[@]}"}; do
+        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}") || return 1
         all="${all} ${sources}"
     done
     ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor." n || return 1

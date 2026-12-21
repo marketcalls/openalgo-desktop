@@ -1041,9 +1041,11 @@ Docker).
    its rate limit covers webhooks; this one reads only wrong passwords and
    codes, never 403 or 429, which a cross-site page can make the trader's
    own browser cause. The jail bans the address nginx logs, which behind a
-   proxy without `real_ip` is the proxy's, so it is offered only when every
-   OpenAlgo site's own file (never the rest of the host's nginx) names
-   visitors (`site_signin_sources`): a domain whose DNS answers with one of
+   proxy without `real_ip` is the proxy's, so it is offered only when
+   `nginx -T` shows `set_real_ip_from` or `real_ip_header` in no file but
+   the OpenAlgo sites' own (a server block inherits them from the http
+   level, so a setting elsewhere is refused, naming the file) and every
+   site names visitors (`site_signin_sources`): a domain whose DNS answers with one of
    Cloudflare's published ranges needs `real_ip_header CF-Connecting-IP`
    and `set_real_ip_from` covering every one of those ranges in its site;
    a `set_real_ip_from` wider than /8 (IPv4) or /16 (IPv6), `/0` included,
