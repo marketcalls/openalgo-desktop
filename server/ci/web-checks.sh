@@ -108,21 +108,25 @@ fi
 
 echo "== Names and addresses other than the domain get no answer from nginx"
 # nginx's 444 closes the connection without an answer: curl reports an
-# empty reply (52) or, over TLS, an end without close_notify (56). A
-# refused connection (7) means nginx is not listening at all.
+# empty reply (52) or, over TLS, an end without close_notify (56); over
+# HTTP/2, which the sites turn on for all of port 443, a stream closed
+# before any header (92). A refused connection (7) means nginx is not
+# listening at all.
 no_answer() {
     local what="$1" rc=0
     shift
     curl -sk -m 10 -o /dev/null "$@" || rc=$?
     case "$rc" in
-        52 | 56) ok "${what}: no answer (curl exit ${rc})" ;;
-        *) bad "${what}: curl exit ${rc}, expected no answer (52 or 56)." ;;
+        52 | 56 | 92) ok "${what}: no answer (curl exit ${rc})" ;;
+        *) bad "${what}: curl exit ${rc}, expected no answer (52, 56, or 92 over HTTP/2)." ;;
     esac
 }
 no_answer "http://127.0.0.1/" "http://127.0.0.1/"
 no_answer "https://127.0.0.1/" "https://127.0.0.1/"
+no_answer "https://127.0.0.1/ (HTTP/1.1)" --http1.1 "https://127.0.0.1/"
 no_answer "http://stranger.example" --resolve "stranger.example:80:127.0.0.1" "http://stranger.example/"
 no_answer "https://stranger.example" --resolve "stranger.example:443:127.0.0.1" "https://stranger.example/"
+no_answer "https://stranger.example (HTTP/1.1)" --http1.1 --resolve "stranger.example:443:127.0.0.1" "https://stranger.example/"
 
 echo "== Directly at the app (127.0.0.1:${app_port})"
 app="http://127.0.0.1:${app_port}"
