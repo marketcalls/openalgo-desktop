@@ -41,6 +41,8 @@ pub fn table() -> Vec<super::RouteSpec> {
 
 const WRONG_PASSWORD: &str = "That is not your current password.";
 const WRONG_CODE: &str = "That code is not right. Enter the code the app shows now.";
+const ALREADY_ON: &str =
+    "Two-factor sign-in is already on. To use another app or phone, turn it off first.";
 
 /// The checks every request here passes before its own: the server's
 /// rules, the same-origin check and the budgets.
@@ -121,10 +123,7 @@ pub async fn enroll(
             }))
             .into_response(),
         ),
-        Ok(Start::AlreadyOn) => error(
-            StatusCode::BAD_REQUEST,
-            "Two-factor sign-in is already on. To use another app or phone, turn it off first.",
-        ),
+        Ok(Start::AlreadyOn) => error(StatusCode::BAD_REQUEST, ALREADY_ON),
         // Answered by `settle`.
         Ok(Start::WrongPassword) => error(StatusCode::BAD_REQUEST, WRONG_PASSWORD),
         Err(e) => failed(e),
@@ -163,6 +162,7 @@ pub async fn enroll_confirm(
             StatusCode::BAD_REQUEST,
             "Setting up two-factor sign-in took too long, or was not started. Start again.",
         ),
+        Ok(Confirm::AlreadyOn) => error(StatusCode::BAD_REQUEST, ALREADY_ON),
         Ok(Confirm::WrongCode) => error(StatusCode::BAD_REQUEST, WRONG_CODE),
         Err(e) => failed(e),
     }

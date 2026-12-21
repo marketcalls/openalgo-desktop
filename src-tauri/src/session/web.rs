@@ -221,6 +221,15 @@ impl WebSessionStore {
         }
     }
 
+    /// Forget every session's waiting two-factor enrollment, when
+    /// two-factor sign-in is turned on or off: a secret drawn before that
+    /// is never confirmed after it (`services::two_factor_service`).
+    pub fn forget_pending_authenticators(&self) {
+        for s in self.map.lock().values_mut() {
+            s.pending_authenticator = None;
+        }
+    }
+
     /// Drop every session (logout means all devices; daily boundary;
     /// password change).
     pub fn clear(&self) {

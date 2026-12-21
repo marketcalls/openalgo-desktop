@@ -870,11 +870,17 @@ needs a one-time setup link.
     request) answers a new secret and its QR code with `Cache-Control:
     no-store`; every start draws a new one, kept only in that browser
     session for 10 minutes, so an abandoned one is never used. It is
-    refused while two-factor sign-in is on, so a stolen session cannot
-    swap the authenticator with the password alone.
+    refused while an authenticator is stored (`totp_enabled`, whatever
+    sign-in asks of it), so a stolen session cannot swap the authenticator
+    with the password alone: replacing one means turning it off first,
+    which needs a code from it.
   - `POST /auth/2fa/enroll/confirm` (a code from that secret) stores it,
     encrypted, and turns it on for every sign-in; the code's time step is
-    spent, as at a sign-in.
+    spent, as at a sign-in. The write looks at the account again inside
+    its transaction and refuses when an authenticator was set up
+    meanwhile (another session, the terminal), and turning two-factor
+    sign-in on or off forgets every session's waiting enrollment
+    (security review 2026-12-21).
   - `POST /auth/2fa/off` needs the password and a current code.
   - The seed stored for the account never leaves the server:
     `/auth/profile-data` returns none, and `/auth/2fa/configure` (the web's

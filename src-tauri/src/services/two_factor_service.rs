@@ -60,6 +60,9 @@ pub enum Confirm {
     /// expired).
     NotStarted,
     WrongCode,
+    /// Two-factor sign-in was turned on meanwhile (another session, or the
+    /// terminal): this enrollment is dropped and the authenticator stays.
+    AlreadyOn,
     On,
 }
 
@@ -89,7 +92,9 @@ pub fn start(state: &AppState, session_id: &str, username: &str, password: &str)
     if !password_right(state, &row, password)? {
         return Ok(Start::WrongPassword);
     }
-    if row.is_totp_required_for("login") {
+    // An authenticator stored at all, whatever sign-in asks of it: one is
+    // replaced only by turning it off first, which needs a code from it.
+    if row.totp_enabled {
         return Ok(Start::AlreadyOn);
     }
     let secret = Secret::new(totp::generate_secret());
@@ -136,11 +141,15 @@ pub fn confirm(state: &AppState, session_id: &str, username: &str, code: &str) -
     if !step.is_some_and(|step| state.totp_steps.spend(username, step)) {
         return Ok(Confirm::WrongCode);
     }
-    AuthService::replace_authenticator(state, username, pending.secret.expose(), &state.security)?;
-    state.sessions.update(session_id, |s| {
-        s.pending_authenticator = None;
-        s.totp_verified_at = Some(now);
-    });
+    let added =
+        AuthService::add_authenticator(state, username, pending.secret.expose(), &state.security)?;
+    state.sessions.forget_pending_authenticators();
+    if !added {
+        return Ok(Confirm::AlreadyOn);
+    }
+    state
+        .sessions
+        .update(session_id, |s| s.totp_verified_at = Some(now));
     tracing::info!("Two-factor sign-in turned on from Profile");
     Ok(Confirm::On)
 }
@@ -161,6 +170,7 @@ pub fn turn_off(state: &AppState, username: &str, password: &str, code: &str) ->
         return Ok(Off::WrongCode);
     }
     AuthService::set_two_factor(state, row.id, TWO_FACTOR_OFF)?;
+    state.sessions.forget_pending_authenticators();
     tracing::info!("Two-factor sign-in turned off from Profile");
     Ok(Off::Off)
 }

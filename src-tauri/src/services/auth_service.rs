@@ -384,16 +384,25 @@ impl AuthService {
     /// two-factor sign-in is switched on for every sign-in, in one
     /// transaction; the account's other two-factor choices stay as they
     /// were.
-    pub fn replace_authenticator(
+    ///
+    /// Returns `false`, changing nothing, when the account already has an
+    /// authenticator: checked again inside the transaction, so an
+    /// enrollment started before another session or the terminal turned
+    /// two-factor sign-in on cannot replace that authenticator. Replacing
+    /// one takes turning it off first, which needs a code from it.
+    pub fn add_authenticator(
         state: &AppState,
         username: &str,
         secret: &str,
         with: &SecurityManager,
-    ) -> Result<()> {
+    ) -> Result<bool> {
         let conn = state.sqlite.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
         let row = user::find_by_username(&tx, username)?
             .ok_or_else(|| AppError::Internal("the account went away during its setup".into()))?;
+        if row.totp_enabled {
+            return Ok(false);
+        }
         user::set_totp_secret(&tx, with, &row.username, secret)?;
         user::set_two_factor(
             &tx,
@@ -407,7 +416,7 @@ impl AuthService {
         )?;
         tx.commit()?;
         tracing::info!("Two-factor sign-in set up");
-        Ok(())
+        Ok(true)
     }
 
     /// The name an authenticator app shows for `username`'s account: its

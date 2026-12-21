@@ -66,6 +66,33 @@ fn on_enrolls_a_new_authenticator_after_the_password() {
     assert!(done.contains("already on"), "{}", done);
 }
 
+/// An authenticator stored but not asked at sign-in still counts as on:
+/// `on` never replaces it, it is turned off first (security review
+/// 2026-12-21: the gate read the sign-in requirement, not the stored seed).
+#[test]
+fn on_never_replaces_a_stored_authenticator() {
+    let dir = tempfile::tempdir().unwrap();
+    set_up(dir.path());
+    let seed = stored_seed(dir.path(), PASSWORD).unwrap();
+    with_app(dir.path(), "test", |ctx| {
+        let row = the_account(ctx, dir.path())?;
+        let login_off = crate::db::sqlite::user::TwoFactorFlags {
+            enabled: true,
+            login: false,
+            password_reset: false,
+            mcp: false,
+        };
+        AuthService::set_two_factor(ctx, row.id, login_off).map_err(|e| e.to_string())
+    })
+    .unwrap();
+
+    let mut t = Script::new(&[]);
+    let done = switch_on(dir.path(), &mut t).unwrap();
+    assert!(done.contains("already on"), "{}", done);
+    assert!(t.asked.is_empty());
+    assert_eq!(stored_seed(dir.path(), PASSWORD).unwrap(), seed);
+}
+
 /// Without an account there is nothing to switch.
 #[test]
 fn both_need_an_account() {

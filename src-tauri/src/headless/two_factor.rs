@@ -44,11 +44,8 @@ pub(super) fn offer(term: &mut dyn Terminal) -> Result<bool, String> {
 fn switch_on(data: &Path, term: &mut dyn Terminal) -> Result<String, String> {
     with_app(data, "two-factor", |ctx| {
         let row = the_account(ctx, data)?;
-        if row.is_totp_required_for("login") {
-            return Ok(format!(
-                "Two-factor sign-in is already on for {}. Nothing was changed.",
-                row.username
-            ));
+        if row.totp_enabled {
+            return Ok(already_on(&row.username));
         }
         turn_on(ctx, term, &row.username)
     })
@@ -77,6 +74,16 @@ fn switch_off(data: &Path, term: &mut dyn Terminal) -> Result<String, String> {
             row.username
         ))
     })
+}
+
+/// An authenticator is replaced only by turning it off first, which on
+/// Profile needs a code from it.
+fn already_on(name: &str) -> String {
+    format!(
+        "Two-factor sign-in is already on for {}. Nothing was changed. To use another app or \
+         phone, turn it off first (openalgo-ctl two-factor off), then on again.",
+        name
+    )
 }
 
 fn the_account(ctx: &AppState, data: &Path) -> Result<crate::db::sqlite::user::UserRow, String> {
@@ -129,8 +136,11 @@ pub(super) fn turn_on(
         .map_err(|e| failed("two-factor", e))?
         .unwrap_or_else(|| name.to_string());
     let secret = enroll_new(ctx, term, &account)?;
-    AuthService::replace_authenticator(ctx, name, secret.expose(), &keys.manager())
+    let added = AuthService::add_authenticator(ctx, name, secret.expose(), &keys.manager())
         .map_err(|e| failed("two-factor", e))?;
+    if !added {
+        return Ok(already_on(name));
+    }
     Ok(format!(
         "Two-factor sign-in is on for {}. Start the server and sign in with the password and a \
          code from the authenticator app.",

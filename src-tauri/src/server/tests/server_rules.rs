@@ -410,6 +410,132 @@ async fn wrong_answers_on_profile_sign_the_session_out() {
     close(ctx).await;
 }
 
+/// The authenticator seed stored for the account (keys unlocked by a
+/// sign-in).
+fn stored_seed(ctx: &AppState) -> Option<String> {
+    let (_, seed) = AuthService::profile(ctx, USER).unwrap().unwrap();
+    seed.map(|s| s.expose().to_string())
+}
+
+/// An enrollment started in one session before another session turned
+/// two-factor sign-in on is refused at its confirmation, and the
+/// authenticator the other session set up stays (security review
+/// 2026-12-21: confirm stored the session's secret without looking again).
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_never_replaces_one_confirmed_in_another_session() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    AuthService::setup(&ctx, USER, EMAIL, PASSWORD).unwrap();
+    let first = sign_in(&ctx, PASSWORD).await.2.unwrap();
+    later(&ctx);
+    let second = sign_in(&ctx, PASSWORD).await.2.unwrap();
+    let mut keys = Vec::new();
+    for cookie in [&first, &second] {
+        let (s, _, v) = post_signed_in(
+            &ctx,
+            "/auth/2fa/enroll",
+            cookie,
+            json!({"password": PASSWORD}),
+        )
+        .await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        keys.push(v["totp_secret"].as_str().unwrap().to_string());
+    }
+    later(&ctx);
+    let (s, v) = post_code(
+        &ctx,
+        "/auth/2fa/enroll/confirm",
+        &second,
+        &code_now(&ctx, &keys[1]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    later(&ctx);
+    let (s, v) = post_code(
+        &ctx,
+        "/auth/2fa/enroll/confirm",
+        &first,
+        &next_code(&ctx, &keys[0]),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+    assert_eq!(stored_seed(&ctx).as_deref(), Some(keys[1].as_str()));
+    close(ctx).await;
+}
+
+/// The same race with the terminal, which turns two-factor sign-in on
+/// without the browser sessions: the enrollment's confirmation looks again
+/// inside its transaction and refuses, leaving the terminal's authenticator.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_enrollment_never_replaces_one_set_up_on_the_terminal_meanwhile() {
+    use crate::services::two_factor_service::{self as two_factor, Confirm, Start};
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    AuthService::setup(&ctx, USER, EMAIL, PASSWORD).unwrap();
+    let cookie = sign_in(&ctx, PASSWORD).await.2.unwrap();
+    let session = cookie.trim_start_matches("session=").to_string();
+    let Start::Started(pending) = two_factor::start(&ctx, &session, USER, PASSWORD).unwrap() else {
+        panic!("the enrollment did not start");
+    };
+    let terminal = totp::generate_secret();
+    assert!(AuthService::add_authenticator(&ctx, USER, &terminal, &ctx.security).unwrap());
+    let code = code_now(&ctx, pending.secret.expose());
+    assert_eq!(
+        two_factor::confirm(&ctx, &session, USER, &code).unwrap(),
+        Confirm::AlreadyOn
+    );
+    assert_eq!(stored_seed(&ctx).as_deref(), Some(terminal.as_str()));
+    close(ctx).await;
+}
+
+/// An authenticator stored but not asked at sign-in still counts as on:
+/// Profile shows no new key, so the password alone never replaces it
+/// (security review 2026-12-21: the gate read the sign-in requirement,
+/// not the stored seed). Turning it off needs a code from it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stored_authenticator_is_never_replaced_with_the_password_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let seed = totp::generate_secret();
+    AuthService::setup_with_authenticator(&ctx, USER, EMAIL, PASSWORD, &seed).unwrap();
+    let id = {
+        let conn = ctx.sqlite.conn().unwrap();
+        crate::db::sqlite::user::find_by_username(&conn, USER)
+            .unwrap()
+            .unwrap()
+            .id
+    };
+    let login_off = crate::db::sqlite::user::TwoFactorFlags {
+        enabled: true,
+        login: false,
+        password_reset: false,
+        mcp: false,
+    };
+    AuthService::set_two_factor(&ctx, id, login_off).unwrap();
+    let (s, v, cookie) = sign_in(&ctx, PASSWORD).await;
+    assert_eq!(v["status"], "success", "{} {}", s, v);
+    let cookie = cookie.unwrap();
+    let (s, _, v) = post_signed_in(
+        &ctx,
+        "/auth/2fa/enroll",
+        &cookie,
+        json!({"password": PASSWORD}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+    assert_eq!(v["totp_secret"], Value::Null);
+    assert!(
+        v["message"].as_str().unwrap().contains("already on"),
+        "{}",
+        v
+    );
+    assert_eq!(stored_seed(&ctx).as_deref(), Some(seed.as_str()));
+    close(ctx).await;
+}
+
 /// W6 (the checklist's TOTP line): once two-factor sign-in is on (here
 /// set up on the command line), every sign-in asks for its code before
 /// anything opens: without the right one there is no session and the keys
