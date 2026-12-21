@@ -1020,7 +1020,12 @@ Docker).
 7. `ufw default deny incoming`, allow ssh, every port in sshd's own
    settings (`sshd -T`, each a number from 1 to 65535; never a listening
    process's name, which any program can choose), and `Nginx Full`,
-   enable.
+   enable. This runs before step 6's certificate (a VPS image with ufw on
+   and only SSH allowed made the HTTP-01 challenge time out); SSH is
+   allowed before ufw is enabled. `change-domain.sh` lets HTTP, HTTPS and
+   SSH in first when ufw is on, and otherwise leaves the firewall alone. A
+   failed certificate stops the installer, which says the earlier steps
+   stay done and a rerun carries on.
 8. The host (`harden_host`, beyond the web): `unattended-upgrades` for the
    security archive only, no automatic reboot
    (`/etc/apt/apt.conf.d/51openalgo-security-updates`, which clears the

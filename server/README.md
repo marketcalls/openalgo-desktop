@@ -129,11 +129,15 @@ Then it:
    `127.0.0.1` (or the next free pair, such as 5001 and 8766, when another
    program uses them), its data in `/var/lib/openalgo/main`, and its public
    addresses `https://<your domain>` and `wss://<your domain>/ws`.
-4. Gets a certificate for your domain from Let's Encrypt and writes the
+4. Lets in only SSH, HTTP and HTTPS (and the port SSH listens on, if you
+   moved it from 22), before the certificate: Let's Encrypt checks your
+   domain over HTTP, and many server images come with the firewall on and
+   only SSH let in.
+5. Gets a certificate for your domain from Let's Encrypt and writes the
    nginx site: HTTP goes to HTTPS, and a request for the server's IP address
-   or any other name is closed without an answer.
-5. Lets in only SSH, HTTP and HTTPS (and the port SSH listens on, if you
-   moved it from 22).
+   or any other name is closed without an answer. If Let's Encrypt cannot
+   reach the server, the installer stops and says so; fix the DNS or your
+   provider's firewall and run it again: it carries on.
 6. Hardens the server itself (see [The security defaults](#the-security-defaults-and-why)):
    security updates install automatically every day (security fixes only;
    the server never reboots by itself, and an update never restarts

@@ -1038,7 +1038,7 @@ obtain_certificate() {
     if ! certbot certonly --nginx -d "$DOMAIN" --non-interactive --agree-tos --email "$email" \
         --deploy-hook "systemctl reload nginx" >> "$LOG_FILE" 2>&1; then
         remove_site "openalgo-challenge-${INSTANCE}"
-        die "Let's Encrypt did not issue a certificate for ${DOMAIN}. Check that the domain's DNS points at this server and that ports 80 and 443 are open. Nothing else was changed. Details: ${LOG_FILE}."
+        die "Let's Encrypt did not issue a certificate for ${DOMAIN}. Check that the domain's DNS points at this server and that ports 80 and 443 are open to the internet (this server's firewall lets them in; check your provider's firewall or security group too). The steps before this one are done and stay in place (see the log); OpenAlgo was not started on ${DOMAIN}. Once that is fixed, run the same command again: it carries on from here. Details: ${LOG_FILE}."
     fi
     remove_site "openalgo-challenge-${INSTANCE}"
 }
@@ -1067,6 +1067,9 @@ ssh_ports() {
     sshd_settings | valid_ssh_ports
 }
 
+# Before any certificate is asked for: Let's Encrypt reaches this server on
+# port 80, and a VPS image often has ufw on with only SSH let in. SSH is
+# allowed before ufw is turned on, so the session running this stays.
 setup_firewall() {
     local port
     log_message "\nFirewall: only SSH, HTTP and HTTPS in..." "$BLUE"
@@ -1080,6 +1083,22 @@ setup_firewall() {
         ufw allow 'Nginx Full'
         ufw --force enable
     } >> "$LOG_FILE" 2>&1 || check_status "Could not set up the firewall (ufw)."
+}
+
+# For a server already set up (change-domain.sh): when ufw is on, let HTTP,
+# HTTPS and SSH in before a certificate is asked for. The firewall is
+# otherwise left as the trader has it, off included.
+open_web_ports() {
+    local port
+    ufw status 2>/dev/null | grep -q '^Status: active' || return 0
+    log_message "\nFirewall: letting in HTTP and HTTPS for the certificate..." "$BLUE"
+    {
+        ufw allow OpenSSH || ufw allow 22/tcp
+        for port in $(ssh_ports); do
+            [ "$port" = 22 ] || ufw allow "${port}/tcp"
+        done
+        ufw allow 'Nginx Full'
+    } >> "$LOG_FILE" 2>&1 || check_status "Could not let HTTP and HTTPS in through the firewall (ufw)."
 }
 
 # The address of the SSH session running this installer, or nothing (the

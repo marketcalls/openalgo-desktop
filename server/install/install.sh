@@ -87,8 +87,8 @@ install_host_packages
 ensure_package "$DEB" "$VERSION"
 create_native_instance "$INSTANCE" "$DOMAIN"
 setup_nginx_common
-setup_site "$EMAIL" "$NO_TLS"
 setup_firewall
+setup_site "$EMAIL" "$NO_TLS"
 harden_host
 setup_fail2ban
 offer_root_keys_only

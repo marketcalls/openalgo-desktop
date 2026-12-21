@@ -224,8 +224,8 @@ install_docker
 install_tools
 create_docker_instance
 setup_nginx_common
-setup_site "$EMAIL" "$NO_TLS"
 setup_firewall
+setup_site "$EMAIL" "$NO_TLS"
 harden_host
 setup_fail2ban
 offer_root_keys_only

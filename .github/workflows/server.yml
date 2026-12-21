@@ -162,7 +162,8 @@ jobs:
       matrix:
         include:
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
-          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback }
+          # ufw on with only SSH first, as many VPS images come.
+          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback, prepare: --ufw-ssh-only }
           - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: "" }
           - { name: debian-12, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:12" }
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
@@ -177,9 +178,11 @@ jobs:
         if: matrix.kind == 'native'
         env:
           EXTRA: ${{ matrix.extra }}
+          PREPARE: ${{ matrix.prepare }}
         run: |
           deb=$(ls "${RUNNER_TEMP}"/deb/*.deb)
-          sudo server/ci/check-host.sh prepare
+          # shellcheck disable=SC2086
+          sudo server/ci/check-host.sh prepare $PREPARE
           # shellcheck disable=SC2086
           sudo --preserve-env=PROXY_LANE_MERGED,GITHUB_STEP_SUMMARY server/ci/smoke-native.sh "$deb" $EXTRA
       - name: What install.sh did to the host (updates, kernel, journal, SSH, nginx, fail2ban)

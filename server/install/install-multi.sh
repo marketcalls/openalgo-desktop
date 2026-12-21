@@ -91,6 +91,7 @@ setup_swap
 install_host_packages
 ensure_package "$DEB" "$VERSION"
 setup_nginx_common
+setup_firewall
 for site in "${SITES[@]}"; do
     INSTANCE="${site%%=*}"
     DOMAIN="${site#*=}"
@@ -99,7 +100,6 @@ for site in "${SITES[@]}"; do
     read_email "$EMAIL_ARG" "$DOMAIN" "$NO_TLS"
     setup_site "$EMAIL" "$NO_TLS"
 done
-setup_firewall
 harden_host
 setup_fail2ban
 offer_root_keys_only

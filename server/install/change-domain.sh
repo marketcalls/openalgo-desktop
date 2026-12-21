@@ -68,6 +68,7 @@ if [ -f "$site" ]; then
     cp -p "$site" "${site}.${OLD_DOMAIN}.bak"
     log_message "The old site is kept as ${site}.${OLD_DOMAIN}.bak" "$GREEN"
 fi
+open_web_ports
 setup_site "$EMAIL" "$NO_TLS"
 stop_instance "$INSTANCE"
 configure_public_address "$KIND" "$INSTANCE" "$DOMAIN"

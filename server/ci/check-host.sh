@@ -3,10 +3,13 @@
 # installers do to the host itself (docs/server-build.md, "Security on the
 # open internet"). Run as root.
 #
-#   server/ci/check-host.sh prepare
+#   server/ci/check-host.sh prepare [--ufw-ssh-only]
 #       Before the installer: the runner's apt timers get a date in 2099, so
 #       turning them on (as the installer does) starts no package run that
 #       would hold apt's lock during the rest of the job. They stay enabled.
+#       --ufw-ssh-only turns ufw on with only SSH let in, as many VPS images
+#       come, so the installer must open HTTP and HTTPS itself before it
+#       asks for a certificate.
 #
 #   server/ci/check-host.sh check <domain> <native|docker> [--fail2ban]
 #       After an install with --yes: automatic security updates (security
@@ -14,7 +17,8 @@
 #       running), the kernel settings applied, the journal capped, SSH and
 #       forwarding untouched, the firewall, and nginx (server_tokens off,
 #       the sign-in limit live and not spent by cross-site requests, HTTP/2,
-#       the API's limit not below the app's). --fail2ban turns fail2ban on as
+#       the API's limit not below the app's), and in every install log the
+#       firewall set up before the certificate. --fail2ban turns fail2ban on as
 #       a trader answering yes does and checks the jails and the sign-in
 #       filter against a real log line.
 
@@ -35,6 +39,34 @@ prepare() {
             > "/etc/systemd/system/${timer}.d/zz-ci-quiet.conf"
     done
     systemctl daemon-reload
+    if [ "${1:-}" = --ufw-ssh-only ]; then
+        ufw default deny incoming
+        ufw default allow outgoing
+        ufw allow OpenSSH || ufw allow 22/tcp
+        ufw --force enable
+        ufw status verbose
+    fi
+}
+
+# Let's Encrypt reaches the server on port 80, so in every install log the
+# firewall step comes before the certificate step.
+check_firewall_first() {
+    local log fw cert seen=0
+    step "The firewall opens HTTP and HTTPS before the certificate"
+    for log in /var/log/openalgo-install/install*.log; do
+        [ -f "$log" ] || continue
+        cert=$(grep -nE "self-signed certificate for|Getting a certificate for|^Certificate for .*: already there" "$log" | head -n 1 | cut -d: -f1)
+        [ -n "$cert" ] || continue
+        seen=1
+        fw=$(grep -n "^Firewall: only SSH, HTTP and HTTPS in" "$log" | head -n 1 | cut -d: -f1)
+        if [ -n "$fw" ] && [ "$fw" -lt "$cert" ]; then
+            ok "$(basename "$log"): firewall (line ${fw}) before the certificate (line ${cert})"
+        else
+            bad "$(basename "$log"): the certificate (line ${cert}) comes before the firewall (line ${fw:-none})."
+        fi
+    done
+    [ "$seen" -eq 1 ] || bad "No install log reached the certificate step."
+    grep -Eq "^Nginx Full +ALLOW" /tmp/ufw.txt && ok "ufw lets HTTP and HTTPS in" || bad "ufw does not let HTTP and HTTPS in (Nginx Full)."
 }
 
 check_updates() {
@@ -163,16 +195,17 @@ check_fail2ban() {
 }
 
 case "${1:-}" in
-    prepare) prepare ;;
+    prepare) prepare "${2:-}" ;;
     check)
         domain="${2:?give the domain}"
         mode="${3:?give native or docker}"
         check_updates
         check_kernel "$mode"
         check_logs_and_ssh
+        check_firewall_first
         check_nginx "$domain"
         [ "${4:-}" != --fail2ban ] || check_fail2ban "$domain"
         ;;
-    *) echo "Use: check-host.sh prepare | check <domain> <native|docker> [--fail2ban]" >&2; exit 2 ;;
+    *) echo "Use: check-host.sh prepare [--ufw-ssh-only] | check <domain> <native|docker> [--fail2ban]" >&2; exit 2 ;;
 esac
 exit "$fail"
