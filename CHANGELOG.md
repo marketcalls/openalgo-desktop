@@ -68,8 +68,9 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   OpenAlgo), the kernel's network settings are tightened, the system
   journal keeps at most 1 GB, nginx speaks HTTP/2, hides its version, lets
   slow clients go and limits sign-in attempts (a page on another site
-  cannot use up yours), and fail2ban, if you choose it, also blocks
-  addresses that keep guessing your OpenAlgo password. SSH is not changed
+  cannot use up yours), and fail2ban, if you choose it, can also block
+  addresses that keep guessing your OpenAlgo password (asked separately,
+  and never offered behind Cloudflare's proxy). SSH is not changed
   unless you agree to make root sign in with its key only.
 - The desktop app does not change, except for the sign-in and security
   changes below, which both builds share.

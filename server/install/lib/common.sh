@@ -1045,13 +1045,26 @@ obtain_certificate() {
 
 # ---------------------------------------------------------------- firewall and SSH
 
-# The ports sshd listens on, from its settings and from what it holds now,
-# so a server moved off port 22 keeps its way in when the firewall closes.
+# sshd's effective settings (`sshd -T`, as root), or nothing without sshd.
+# It needs /run/sshd, which socket-activated SSH (Ubuntu 24.04) makes only
+# once a login starts.
+sshd_settings() {
+    command -v sshd >/dev/null 2>&1 || return 0
+    [ -d /run/sshd ] || install -d -m 0755 /run/sshd
+    sshd -T 2>/dev/null || true
+}
+
+# The ports in sshd settings on standard input, each a whole number from 1
+# to 65535. Only sshd's own settings open a port: never the name a
+# listening process gives itself, which any local program can choose.
+valid_ssh_ports() {
+    awk '$1 == "port" && $2 ~ /^[0-9]+$/ && $2 + 0 >= 1 && $2 + 0 <= 65535 {print $2 + 0}' | sort -un
+}
+
+# The ports sshd listens on, so a server moved off port 22 keeps its way in
+# when the firewall closes (22 is always let in as well).
 ssh_ports() {
-    {
-        sshd -T 2>/dev/null | awk '$1 == "port" {print $2}'
-        ss -Hltnp 2>/dev/null | awk '/"sshd"/ {n = split($4, a, ":"); print a[n]}'
-    } | grep -E '^[0-9]+$' | sort -un
+    sshd_settings | valid_ssh_ports
 }
 
 setup_firewall() {
@@ -1103,10 +1116,67 @@ ignoreregex =
 EOF
 }
 
+# Cloudflare's published proxy ranges (https://www.cloudflare.com/ips/).
+# Through its proxy nginx sees these addresses, never the visitor's, unless
+# nginx is set to read the visitor from Cloudflare's header (real_ip).
+OPENALGO_CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+
+# Whether <address> is in one of the networks that follow it.
+address_in_ranges() {
+    python3 -c 'import ipaddress, sys
+a = ipaddress.ip_address(sys.argv[1])
+sys.exit(0 if any(a in ipaddress.ip_network(n) for n in sys.argv[2:]) else 1)' "$@" 2>/dev/null
+}
+
+# The first OpenAlgo domain on this server whose DNS answers with a
+# Cloudflare address (its proxy, the orange cloud), or nothing.
+domain_behind_cloudflare() {
+    local instance domain address
+    # shellcheck disable=SC2086 # one argument per range
+    for instance in $(native_instances) $(docker_instances); do
+        domain=$(instance_domain "$instance")
+        [ -n "$domain" ] || continue
+        for address in $(getent ahosts "$domain" 2>/dev/null | awk '{print $1}' | sort -u); do
+            if address_in_ranges "$address" $OPENALGO_CLOUDFLARE_RANGES; then
+                echo "$domain"
+                return 0
+            fi
+        done
+    done
+}
+
+# The proxies nginx reads the visitor's address behind (set_real_ip_from),
+# set by you; nothing when nginx logs the connecting address.
+nginx_real_ip_sources() {
+    nginx -T 2>/dev/null | awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' | sort -u | tr '\n' ' '
+}
+
+# Whether to watch OpenAlgo's sign-in, asked apart from SSH, default no.
+# The jail bans the address nginx logs. Behind a proxy or CDN without
+# real_ip that is the proxy's, and banning it would block every visitor,
+# so behind Cloudflare's proxy it is not offered at all; with real_ip set,
+# the proxies themselves are never banned (printed for the jail's
+# ignoreip). Returns 1 for no.
+signin_jail_wanted() {
+    local proxied real_ip
+    compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
+    real_ip=$(nginx_real_ip_sources)
+    if [ -z "$real_ip" ]; then
+        proxied=$(domain_behind_cloudflare)
+        if [ -n "$proxied" ]; then
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${proxied} goes through Cloudflare's proxy, so nginx sees Cloudflare's addresses, and banning one would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+            return 1
+        fi
+    fi
+    ask_yes_no "Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN (Cloudflare's orange cloud, for example) sits in front of this server without real_ip set in nginx: it would ban the proxy, and with it every visitor." n || return 1
+    printf '%s' "$real_ip"
+}
+
 # The jails: SSH with the web's settings (5 failures in 10 minutes, a 1 hour
 # ban), and with <signin> 1 OpenAlgo's sign-in (10 wrong passwords or codes
-# in 10 minutes, a 1 hour ban from HTTP and HTTPS; the app's own limits
-# slow a guesser long before that). <ignore> is never banned.
+# in 10 minutes, a 1 hour ban from HTTP and HTTPS only, so SSH is never
+# closed by it; the app's own limits slow a guesser long before that).
+# <ignore> is never banned.
 fail2ban_jails() {
     local ignore="$1" signin="$2"
     printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file.\n'
@@ -1119,14 +1189,15 @@ fail2ban_jails() {
 }
 
 # fail2ban, asked (default no), as the web's installers: SSH, and beyond the
-# web the sign-in of every OpenAlgo site on this server. The web leaves
-# nginx jails off because its rate limit also covers webhooks, so a burst
-# of alerts would ban their sender; this jail reads only the sign-in's
-# wrong answers. The address running this installer and this server are
-# never banned. Nothing here stops the installation.
+# web, asked again (default no, signin_jail_wanted), the sign-in of every
+# OpenAlgo site on this server. The web leaves nginx jails off because its
+# rate limit also covers webhooks, so a burst of alerts would ban their
+# sender; this jail reads only the sign-in's wrong answers. The address
+# running this installer and this server are never banned. Nothing here
+# stops the installation.
 setup_fail2ban() {
-    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0
-    ask_yes_no "Set up fail2ban to block addresses that keep failing SSH logins or OpenAlgo sign-ins?" n || return 0
+    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 real_ip
+    ask_yes_no "Set up fail2ban to block addresses that keep failing SSH logins?" n || return 0
     log_message "\nfail2ban..." "$BLUE"
     if ! (apt_install fail2ban); then
         log_message "fail2ban could not be installed. The installation continues without it." "$YELLOW"
@@ -1135,8 +1206,9 @@ setup_fail2ban() {
     [ -f /var/log/auth.log ] || (apt_install python3-systemd) || true
     ip=$(ssh_client_address)
     [ -z "$ip" ] || ignore="${ignore} ${ip}"
-    if compgen -G '/var/log/nginx/*_access.log' >/dev/null; then
+    if real_ip=$(signin_jail_wanted); then
         signin=1
+        [ -z "$real_ip" ] || ignore="${ignore} ${real_ip% }"
         if signin_filter | put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf 0644; then changed=1; fi
     fi
     if fail2ban_jails "$ignore" "$signin" | put_host_file "$jail" 0644; then changed=1; fi
@@ -1166,7 +1238,11 @@ setup_fail2ban() {
         log_message "Your SSH address could not be found, so it is not exempt; only this server itself is. To exempt it, add it to the ignoreip lines in ${jail} and run: sudo systemctl restart fail2ban" "$YELLOW"
     fi
     log_message "To unban an address: sudo fail2ban-client set sshd unbanip <ip> (or openalgo-signin)" "$NC"
-    HOST_NOTES+=("fail2ban: SSH logins and OpenAlgo sign-ins (sudo fail2ban-client status).")
+    if [ "$signin" -eq 1 ]; then
+        HOST_NOTES+=("fail2ban: SSH logins and OpenAlgo sign-ins (sudo fail2ban-client status).")
+    else
+        HOST_NOTES+=("fail2ban: SSH logins (sudo fail2ban-client status).")
+    fi
 }
 
 # Asked only on a terminal without --yes, default no, and only when root may
@@ -1177,14 +1253,14 @@ setup_fail2ban() {
 OPENALGO_SSH_ROOT_FILE=/etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf
 
 root_login_setting() {
-    sshd -T 2>/dev/null | awk '$1 == "permitrootlogin" {print $2}'
+    sshd_settings | awk '$1 == "permitrootlogin" {print $2}'
 }
 
 # Whether root's authorized keys file (sshd's AuthorizedKeysFile, %h and
 # %u for root) holds a key.
 root_has_ssh_key() {
     local files f
-    files=$(sshd -T 2>/dev/null | awk '$1 == "authorizedkeysfile" {$1 = ""; print}')
+    files=$(sshd_settings | awk '$1 == "authorizedkeysfile" {$1 = ""; print}')
     for f in ${files:-.ssh/authorized_keys .ssh/authorized_keys2}; do
         f="${f//\%h//root}"
         f="${f//\%u/root}"
@@ -1197,9 +1273,6 @@ root_has_ssh_key() {
 
 offer_root_keys_only() {
     [ "$ASSUME_YES" -eq 0 ] && [ -t 0 ] && command -v sshd >/dev/null 2>&1 || return 0
-    # sshd -T needs this folder, which socket-activated SSH (Ubuntu 24.04)
-    # makes only once a login starts.
-    [ -d /run/sshd ] || install -d -m 0755 /run/sshd
     [ "$(root_login_setting)" = yes ] && root_has_ssh_key || return 0
     ask_yes_no "root can sign in to SSH with a password and also has an SSH key. Turn off root's password sign-in (its key keeps working; other users are not changed)?" n || return 0
     printf '# Written by the OpenAlgo installer at your request: root signs in to SSH\n# with its key only. Delete this file and reload ssh to undo.\nPermitRootLogin prohibit-password\n' \

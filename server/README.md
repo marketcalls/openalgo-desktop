@@ -92,11 +92,18 @@ It asks:
    hand) and type the 6-digit code the app shows. Nothing is saved until
    that code is right. Nobody can create the account or set up its
    authenticator from a browser. Keep your phone at hand when you install.
-5. **Whether to turn on fail2ban** for SSH logins and OpenAlgo's sign-in:
-   5 failed SSH logins in 10 minutes, or 10 wrong OpenAlgo passwords or
-   authenticator codes in 10 minutes, block the address for an hour. The
-   address you run the installer from and the server itself are never
-   blocked. The default is no.
+5. **Whether to turn on fail2ban** for SSH logins: 5 failed logins in 10
+   minutes block the address for an hour. The address you run the
+   installer from and the server itself are never blocked. The default is
+   no. If you say yes, it then asks **whether fail2ban should also watch
+   OpenAlgo's sign-in** (10 wrong passwords or authenticator codes in 10
+   minutes block the address from HTTP and HTTPS for an hour; SSH stays
+   open to it). The default is no, and the question is not asked when your
+   domain goes through Cloudflare's proxy (the orange cloud): nginx then
+   sees Cloudflare's addresses, and blocking one would block every
+   visitor. Answer no if any other proxy or CDN sits in front of the
+   server. If you set nginx to read the visitor's address from your proxy
+   (`set_real_ip_from`), the proxies themselves are never blocked.
 6. **Only when root can sign in to SSH with a password and already has an
    SSH key:** whether to turn off root's password sign-in, so root signs in
    with its key only. The default is no, and nothing else about SSH is
@@ -583,7 +590,7 @@ it up so that only you can use it:
 | Default | Why |
 | --- | --- |
 | OpenAlgo listens on `127.0.0.1` only; in Docker its ports are published on `127.0.0.1` only | nginx is the only way in. Ports 5000 and 8765 are never open to the internet, and Docker's own firewall rules cannot open them |
-| The firewall lets in only SSH, HTTP and HTTPS | Nothing else on the server is exposed by accident |
+| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`), so a server moved off port 22 keeps its way in | Nothing else on the server is exposed by accident |
 | nginx answers only your domain; a request for the server's IP address or another name is closed without an answer | Scanners that sweep IP addresses find nothing |
 | HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only; HTTP/2; no TLS session tickets; nginx does not say its version | Your password, API key and broker session never cross the internet unencrypted |
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |
@@ -601,7 +608,7 @@ it up so that only you can use it:
 | Security updates install by themselves every day (`unattended-upgrades`, from Ubuntu's or Debian's security archive only); no automatic reboot; `needrestart` never restarts OpenAlgo or Docker after an update | Known holes are closed without you, and an update never locks OpenAlgo in the middle of a session. Docker itself is not updated automatically |
 | Kernel network settings (`/etc/sysctl.d/90-openalgo-hardening.conf`): spoofed and source-routed packets dropped, no ICMP redirects, SYN-flood protection, kernel addresses and log hidden from other users. Forwarding, which Docker needs, is left alone | Common network tricks do not work against the server |
 | The system journal, where OpenAlgo logs, keeps at most 1 GB, unless you set your own size; nginx's logs are rotated by nginx's own logrotate | Logs cannot fill the disk |
-| fail2ban for SSH and OpenAlgo's sign-in, if you chose it: only wrong passwords and codes count, never a request another site's page makes your browser send | Password-guessing is slowed down, and nobody can get you banned |
+| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, never behind Cloudflare's proxy: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone |
 | SSH is not changed unless you say yes to making root key-only | You keep signing in the way you do today |
 
 **What the installer leaves to you:** sign in to SSH with a key rather than

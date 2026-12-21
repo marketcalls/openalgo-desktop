@@ -68,6 +68,8 @@ jobs:
             server/packaging/debian/postrm server/ci/*.sh
       - name: The releases the native install accepts
         run: server/ci/test-os-release.sh
+      - name: The SSH ports the firewall opens, and Cloudflare's addresses
+        run: server/ci/test-host-rules.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
       - name: The reference compose file parses

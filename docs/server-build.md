@@ -1017,8 +1017,10 @@ Docker).
    nginx warn), and dot paths refused except `/.well-known/` (the web
    Docker site's rule after web 9aaa5bf0e). `nginx -t` before every
    reload; a failed test restores the old file.
-7. `ufw default deny incoming`, allow ssh, every port sshd listens on, and
-   `Nginx Full`, enable.
+7. `ufw default deny incoming`, allow ssh, every port in sshd's own
+   settings (`sshd -T`, each a number from 1 to 65535; never a listening
+   process's name, which any program can choose), and `Nginx Full`,
+   enable.
 8. The host (`harden_host`, beyond the web): `unattended-upgrades` for the
    security archive only, no automatic reboot
    (`/etc/apt/apt.conf.d/51openalgo-security-updates`, which clears the
@@ -1033,11 +1035,17 @@ Docker).
 9. Optional fail2ban (the web's SSH jail: 5 failures in 10 minutes, 1 hour
    ban, `backend = systemd` without `/var/log/auth.log`; the installer's
    own address found as the web finds it, through `sudo`). Beyond the web,
-   a jail on the sign-in: 10 answers of 401 to `POST /auth/login` or
-   `/auth/login/totp` in 10 minutes ban for an hour. The web keeps nginx
-   jails off because its rate limit covers webhooks; this one reads only
-   wrong passwords and codes, never 403 or 429, which a cross-site page
-   can make the trader's own browser cause.
+   asked separately (default no), a jail on the sign-in: 10 answers of 401
+   to `POST /auth/login` or `/auth/login/totp` in 10 minutes ban for an
+   hour, from ports 80 and 443 only. The web keeps nginx jails off because
+   its rate limit covers webhooks; this one reads only wrong passwords and
+   codes, never 403 or 429, which a cross-site page can make the trader's
+   own browser cause. The jail bans the address nginx logs, which behind a
+   proxy without `real_ip` is the proxy's: it is not offered when a
+   domain's DNS answers with one of Cloudflare's published ranges and
+   nginx has no `set_real_ip_from`, the question tells the trader to say
+   no behind any other proxy or CDN, and with `set_real_ip_from` set those
+   sources join `ignoreip`.
 10. SSH is not changed, except root's password sign-in when the trader
     answers yes to the question in step 1 (`sshd -t` and `sshd -T` checked,
     the file removed if another setting decides).
