@@ -93,7 +93,7 @@ fn ready_token(name: &str, creds: &BrokerCredentials, token: &str) -> Result<Aut
         .unwrap_or(uid);
     if uid.is_empty() {
         return Err(AppError::Validation(format!(
-            "Add your {} trading user id: on the Broker Configuration page, enter the key as userid:::key.",
+            "Your {} user ID is missing. On the Broker Configuration page, fill every box of the first key.",
             name
         )));
     }
@@ -176,7 +176,7 @@ pub async fn authenticate(b: &NorenBroker, creds: BrokerCredentials) -> Result<A
     let uid = returned_uid.filter(|u| !u.is_empty()).unwrap_or(uid);
     if uid.is_empty() {
         return Err(AppError::Validation(format!(
-            "Add your {} trading user id: on the Broker Configuration page, enter the key as userid:::key.",
+            "Your {} user ID is missing. On the Broker Configuration page, fill every box of the first key.",
             name
         )));
     }

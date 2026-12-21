@@ -1,12 +1,11 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AlertTriangle, ArrowLeft, Loader2, RotateCcw, Save, Trash2 } from 'lucide-react'
+import { AlertTriangle, ArrowLeft, BookOpen, Loader2, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { type FormEvent, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import {
   BrokerConfigError,
   type BrokerEntry,
   type BrokerKeyField,
-  type BrokerKeyName,
   type BrokerKeyUpdate,
   brokerConfigApi,
   brokerStatus,
@@ -28,6 +27,7 @@ import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { draftName, type KeyDrafts, partsProblem, typedKey } from '@/lib/brokerKeyParts'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
 
@@ -40,22 +40,22 @@ import { useBrokerStore } from '@/stores/brokerStore'
  * server says which keys each broker needs and how that broker names them;
  * the page keeps no broker list of its own. Saved values are shown masked
  * and never returned in full; each key has a separate, empty replacement
- * input, and a blank one keeps what is saved.
+ * input, and a blank one keeps what is saved. A key the broker reads as
+ * several values joined (5paisa's User Key, User ID and Client Code) gets a
+ * box for each value, joined here as the broker reads them (web c58e6bde7).
  */
 
 const KEEP_HINT = 'Leave blank to keep the saved value.'
 
-type Drafts = Partial<Record<BrokerKeyName, string>>
-
-function FieldInput({
-  field,
-  value,
-  onChange,
-}: {
+interface KeyInputProps {
   field: BrokerKeyField
-  value: string
-  onChange: (v: string) => void
-}) {
+  drafts: KeyDrafts
+  onChange: (name: string, value: string) => void
+}
+
+function FieldInput({ field, drafts, onChange }: KeyInputProps) {
+  if (field.parts?.length) return <PartInputs field={field} drafts={drafts} onChange={onChange} />
+  const name = draftName(field)
   const id = `broker-field-${field.key}`
   return (
     <div className="space-y-2">
@@ -76,8 +76,8 @@ function FieldInput({
         type={field.secret ? 'password' : 'text'}
         autoComplete="off"
         spellCheck={false}
-        value={value}
-        onChange={(e) => onChange(e.target.value)}
+        value={drafts[name] ?? ''}
+        onChange={(e) => onChange(name, e.target.value)}
         placeholder={field.saved ? KEEP_HINT : `Enter ${field.label}`}
       />
       <p className="text-xs text-muted-foreground">
@@ -85,6 +85,55 @@ function FieldInput({
         {field.saved ? ` ${KEEP_HINT}` : ''}
       </p>
     </div>
+  )
+}
+
+/**
+ * A key the broker reads as several values: a box for each, named the way the
+ * broker names it. The saved key shows under the first, whose value it opens with.
+ */
+function PartInputs({ field, drafts, onChange }: KeyInputProps) {
+  const parts = field.parts ?? []
+  return (
+    <fieldset className="min-w-0 space-y-5">
+      <legend className="sr-only">{field.label}</legend>
+      {parts.map((part, i) => {
+        const name = draftName(field, i)
+        const id = `broker-field-${field.key}-${i}`
+        const last = i === parts.length - 1
+        return (
+          <div key={name} className="space-y-2">
+            <Label htmlFor={id}>
+              {part.label}
+              {!field.saved && !field.required && (
+                <span className="ml-1 text-muted-foreground">(optional)</span>
+              )}
+            </Label>
+            {i === 0 && field.saved && (
+              <p className="text-xs" data-testid={`saved-${field.key}`}>
+                <span className="text-muted-foreground">Saved: </span>
+                <code className="break-all">{field.saved}</code>
+              </p>
+            )}
+            <Input
+              id={id}
+              type={field.secret ? 'password' : 'text'}
+              autoComplete="off"
+              spellCheck={false}
+              value={drafts[name] ?? ''}
+              onChange={(e) => onChange(name, e.target.value)}
+              placeholder={field.saved ? KEEP_HINT : `Enter ${part.label}`}
+            />
+            <p className="text-xs text-muted-foreground">
+              {part.hint}
+              {last && field.saved
+                ? ` Leave every box blank to keep the saved ${field.label}.`
+                : ''}
+            </p>
+          </div>
+        )
+      })}
+    </fieldset>
   )
 }
 
@@ -100,7 +149,7 @@ export default function BrokerConfig() {
   useInsertionEffect(() => {
     selectedRef.current = selected
   })
-  const [drafts, setDrafts] = useState<Drafts>({})
+  const [drafts, setDrafts] = useState<KeyDrafts>({})
   // The redirect URL input, prefilled with the URL in use.
   const [redirectDraft, setRedirectDraft] = useState('')
   const [message, setMessage] = useState<string | null>(null)
@@ -188,7 +237,7 @@ export default function BrokerConfig() {
   const update = (): BrokerKeyUpdate => {
     const out: BrokerKeyUpdate = {}
     for (const f of broker?.fields ?? []) {
-      const v = drafts[f.key]?.trim()
+      const v = typedKey(f, drafts)
       if (v) out[f.key] = v
     }
     if (broker?.redirect_url && redirectChanged) {
@@ -207,16 +256,24 @@ export default function BrokerConfig() {
     setError(null)
     // A broker's first save needs every required key.
     if (!broker.configured) {
-      const missing = broker.fields.find((f) => f.required && !drafts[f.key]?.trim())
+      const missing = broker.fields.find((f) => f.required && !typedKey(f, drafts))
       if (missing) {
         setError(`Enter the ${missing.label} to save ${broker.name}.`)
+        return
+      }
+    }
+    // A key in parts is saved whole or not at all.
+    for (const f of broker.fields) {
+      const problem = partsProblem(f, drafts, broker.name)
+      if (problem) {
+        setError(problem)
         return
       }
     }
     // New keys for the logged-in broker end its session (a session belongs
     // to the keys it signed in with), so the trader confirms first; a
     // redirect URL alone changes nothing live (FLOW-04).
-    const changesKeys = broker.fields.some((f) => drafts[f.key]?.trim())
+    const changesKeys = broker.fields.some((f) => typedKey(f, drafts))
     if (broker.active && changesKeys) {
       setConfirmNewKeys(true)
       return
@@ -367,12 +424,21 @@ export default function BrokerConfig() {
                     {broker.banner}
                   </div>
 
+                  {broker.docs_url && (
+                    <Button asChild variant="link" size="sm" className="h-auto w-fit p-0">
+                      <a href={broker.docs_url} target="_blank" rel="noopener noreferrer">
+                        <BookOpen className="mr-1 h-4 w-4" aria-hidden="true" />
+                        How to get your {broker.name} keys
+                      </a>
+                    </Button>
+                  )}
+
                   {broker.fields.map((f) => (
                     <FieldInput
                       key={`${broker.id}-${f.key}`}
                       field={f}
-                      value={drafts[f.key] ?? ''}
-                      onChange={(v) => setDrafts((d) => ({ ...d, [f.key]: v }))}
+                      drafts={drafts}
+                      onChange={(name, v) => setDrafts((d) => ({ ...d, [name]: v }))}
                     />
                   ))}
 

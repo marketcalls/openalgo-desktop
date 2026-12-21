@@ -373,7 +373,10 @@ The frontend keeps no broker list. Everything comes from the server:
 - **`setup_guide.rs`**: the broker's entry on Broker Configuration
   (`src/pages/BrokerConfig.tsx`, served by `GET /api/broker/list`): the
   display name, the keys it needs labelled the way the broker names them, a
-  hint per key, the sign-in note and the redirect URL hint. The
+  hint per key, the sign-in note and the redirect URL hint, the values of a
+  key the broker reads joined by `:::` as the field's parts (one box each
+  on the page; `key_format_error` checks the save), and the broker's page on
+  docs.openalgo.in (`DOCS_PAGES`). The
   `every_broker_has_help_consistent_with_its_sign_in` test checks the entry
   against the catalogue. A new broker needs an entry and nothing in
   TypeScript.

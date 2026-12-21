@@ -123,34 +123,6 @@ fn checked_redirect(
 }
 
 impl BrokerConfigService {
-    /// The API key formats the web checks on save (`utils/env_check.py`):
-    /// 5paisa `User_Key:::User_ID:::client_id`, Flattrade and Dhan
-    /// `client_id:::api_key`; and the joined keys the setup guide asks of
-    /// Shoonya, Zebu (`userid:::client_id`) and TradeSmart
-    /// (`userid:::app_key`), which the web saves in any shape and which then
-    /// fail at login (web login eval `credential-schema`). Shared by both
-    /// save paths.
-    pub fn check_api_key_format(broker: &str, key: &str) -> std::result::Result<(), &'static str> {
-        let parts = key.matches(":::").count();
-        match broker {
-            "shoonya" if parts != 1 => {
-                Err("Shoonya API key must be in format: 'userid:::client_id'")
-            }
-            "zebu" if parts != 1 => Err("Zebu API key must be in format: 'userid:::client_id'"),
-            "tradesmart" if parts != 1 => {
-                Err("TradeSmart API key must be in format: 'userid:::app_key'")
-            }
-            "fivepaisa" if parts != 2 => {
-                Err("5paisa API key must be in format: 'User_Key:::User_ID:::client_id'")
-            }
-            "flattrade" if parts != 1 => {
-                Err("Flattrade API key must be in format: 'client_id:::api_key'")
-            }
-            "dhan" if parts != 1 => Err("Dhan API key must be in format: 'client_id:::api_key'"),
-            _ => Ok(()),
-        }
-    }
-
     /// Save a broker's keys inside the caller's transaction: what `update`
     /// carries replaces the stored value, the rest is kept. A session
     /// belongs to the keys it signed in with (FLOW-04), so the stored
@@ -246,24 +218,7 @@ impl BrokerConfigService {
             };
             let configured = unreadable || saved.as_ref().is_some_and(|c| !c.api_key.is_empty());
             let guide = setup_guide::guide(id);
-            let fields: Vec<Value> = guide
-                .fields
-                .iter()
-                .map(|f| {
-                    json!({
-                        "key": f.key.as_str(),
-                        "label": f.label,
-                        "hint": f.hint,
-                        "secret": f.secret,
-                        "required": f.required,
-                        "saved": if unreadable {
-                            Some(UNREADABLE.to_string())
-                        } else {
-                            saved.as_ref().and_then(|c| saved_view(c, f.key))
-                        },
-                    })
-                })
-                .collect();
+            let fields = field_views(&guide, saved.as_ref(), unreadable);
             let (redirect, automatic) = if setup_guide::uses_redirect_url(id) {
                 let automatic = cfg.automatic_redirect_url(id);
                 let effective = saved
@@ -300,6 +255,7 @@ impl BrokerConfigService {
                 "sign_in": catalog::sign_in(id),
                 "exchanges": exchanges,
                 "banner": guide.banner,
+                "docs_url": setup_guide::docs_url(id),
                 "fields": fields,
                 "redirect_url_is_default": redirect.is_some() && redirect == automatic,
                 "redirect_url": redirect,
@@ -403,9 +359,12 @@ impl BrokerConfigService {
         if !uses(KeyName::ApiSecretMarket) {
             update.api_secret_market = None;
         }
-        if let Some(k) = &update.api_key {
-            Self::check_api_key_format(broker, k.expose())
-                .map_err(|m| AppError::Validation(m.into()))?;
+        if let Some(m) = update
+            .api_key
+            .as_ref()
+            .and_then(|k| setup_guide::key_format_error(broker, k.expose()))
+        {
+            return Err(AppError::Validation(m));
         }
         Ok(update)
     }
@@ -549,4 +508,36 @@ fn saved_view(c: &BrokerCredentialSet, key: KeyName) -> Option<String> {
             .filter(|v| !v.is_empty())
             .map(str::to_string),
     }
+}
+
+/// The keys a broker needs, as the broker pages show them: each with its
+/// masked saved value, and a key the broker reads joined with its `parts`
+/// (left out of a key typed in one box, as the web leaves them out).
+fn field_views(
+    guide: &setup_guide::SetupGuide,
+    saved: Option<&BrokerCredentialSet>,
+    unreadable: bool,
+) -> Vec<Value> {
+    guide
+        .fields
+        .iter()
+        .map(|f| {
+            let mut view = json!({
+                "key": f.key.as_str(),
+                "label": f.label,
+                "hint": f.hint,
+                "secret": f.secret,
+                "required": f.required,
+                "saved": if unreadable {
+                    Some(UNREADABLE.to_string())
+                } else {
+                    saved.and_then(|c| saved_view(c, f.key))
+                },
+            });
+            if !f.parts.is_empty() {
+                view["parts"] = json!(f.parts);
+            }
+            view
+        })
+        .collect()
 }

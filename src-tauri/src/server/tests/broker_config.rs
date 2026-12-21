@@ -155,6 +155,63 @@ async fn lists_every_broker_with_its_sign_in_and_needs() {
         .contains(&json!("NSE")));
 }
 
+/// Web test/test_broker_keys.py::test_the_list_gives_each_part_of_a_joined_key_and_the_brokers_guide.
+#[tokio::test]
+async fn the_list_gives_each_part_of_a_joined_key_and_the_brokers_guide() {
+    let (h, cookie, _) = signed_in_harness();
+    let data = list(&h, &cookie).await;
+    let fivepaisa = entry(&data, "fivepaisa");
+    let key = &fivepaisa["fields"][0];
+    assert_eq!(key["key"], "api_key");
+    let labels: Vec<&str> = key["parts"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|p| p["label"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["User Key", "User ID", "Client Code"]);
+    assert!(key["parts"][0]["hint"]
+        .as_str()
+        .is_some_and(|h| !h.is_empty()));
+    assert_eq!(
+        fivepaisa["docs_url"],
+        "https://docs.openalgo.in/connect-brokers/brokers/5paisa"
+    );
+    assert!(entry(&data, "zerodha")["fields"][0].get("parts").is_none());
+    // The crypto brokers have no page on docs.openalgo.in yet.
+    assert_eq!(entry(&data, "coindcx")["docs_url"], Value::Null);
+}
+
+/// Web test/test_broker_keys.py::test_a_joined_key_with_an_empty_part_is_not_saved.
+#[tokio::test]
+async fn a_joined_key_with_an_empty_part_is_not_saved() {
+    let (h, cookie, csrf) = signed_in_harness();
+    let (s, v) = save(
+        &h,
+        &cookie,
+        &csrf,
+        "fivepaisa",
+        json!({"api_key": "ukey::::::code", "api_secret": "enc-key"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+    assert_eq!(v["message"], "Enter the User ID to save 5 Paisa.");
+    assert!(stored(&h, "fivepaisa").is_none());
+    let (s, v) = save(
+        &h,
+        &cookie,
+        &csrf,
+        "fivepaisa",
+        json!({"api_key": "ukey:::uid:::code", "api_secret": "enc-key"}),
+    )
+    .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(
+        stored(&h, "fivepaisa").unwrap().api_key.expose(),
+        "ukey:::uid:::code"
+    );
+}
+
 /// Masked display only: no saved key or secret ever comes back in full,
 /// and at most six of its characters do.
 #[tokio::test]
@@ -249,10 +306,10 @@ async fn a_first_save_needs_every_required_key_in_its_format() {
     )
     .await;
     assert_eq!(s, StatusCode::BAD_REQUEST);
-    assert!(v["message"]
-        .as_str()
-        .unwrap()
-        .contains("client_id:::api_key"));
+    assert_eq!(
+        v["message"],
+        "Dhan needs the Client ID and API Key, each in its own box."
+    );
     // A broker that needs no secret saves with its key alone.
     let (s, v) = save(&h, &cookie, &csrf, "angel", json!({"api_key": "smartkey"})).await;
     assert_eq!(s, StatusCode::OK, "{v}");
