@@ -698,7 +698,7 @@ installers always set.
   `/etc/openalgo/proxy/<instance>.nginx`, after the proxy snippet in every
   location, with `proxy_set_header`, so any copy the client sent is
   replaced. The app reads it from `--proxy-secret-file`: natively the
-  systemd credential (`LoadCredential=proxy-secret:...`, `%d/proxy-secret`,
+  systemd credential (`LoadCredential=proxy-secret:...`, `${CREDENTIALS_DIRECTORY}/proxy-secret`,
   never the environment or the command line), in Docker the compose
   secret `proxy_secret` (`/opt/openalgo-server/<instance>/proxy-secret`,
   owned 1000:1000, 0400). It keeps only the secret's SHA-256 and compares
@@ -908,13 +908,14 @@ can do, and React Doctor and Biome are clean (`react-audit` skill).
   Wants=network-online.target
 
   [Service]
+  Type=exec                                 # a start fails if the binary cannot run
   User=openalgo
   Group=openalgo
   EnvironmentFile=/etc/openalgo/%i.conf     # ports only, no secrets
   LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret
   ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i \
             --http 127.0.0.1:${HTTP_PORT} --ws 127.0.0.1:${WS_PORT} --trusted-proxy 127.0.0.1 \
-            --proxy-secret-file %d/proxy-secret
+            --proxy-secret-file ${CREDENTIALS_DIRECTORY}/proxy-secret
   Restart=on-failure
   RestartSec=5
   TimeoutStopSec=50

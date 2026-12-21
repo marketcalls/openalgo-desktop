@@ -18,6 +18,16 @@ summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 fail=0
 bad() { echo "::error::$1"; fail=1; }
 step() { echo; echo "=== $1"; }
+# The app answers its locked 503 on loopback (up to 60 s after a start).
+wait_locked() {
+    local i
+    for ((i = 0; i < 30; i++)); do
+        curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' \
+            http://127.0.0.1:5000/api/v1/ping | grep -qx 503 && return 0
+        sleep 2
+    done
+    return 1
+}
 # shellcheck source=pending-proxy.sh
 # shellcheck source-path=SCRIPTDIR source=pending-proxy.sh
 . "${here}/pending-proxy.sh"
@@ -88,9 +98,15 @@ grep -q "$(cat /etc/openalgo/proxy/main.secret)" "/proc/${pid}/environ" && bad "
 step "One instance cannot see another's data or credential"
 install -d -m 0700 -o openalgo -g openalgo /var/lib/openalgo/ci-other
 systemctl restart openalgo@main
+# Read the app's own view, not the moment between fork and exec: the
+# unit is Type=exec, and the app answers once it runs.
+wait_locked || bad "openalgo@main did not answer after a restart."
 pid=$(systemctl show openalgo@main -p MainPID --value)
 seen=$(nsenter -t "$pid" -m ls -A /var/lib/openalgo | tr '\n' ' ')
-[ "$seen" = "main " ] || bad "openalgo@main sees ${seen}in /var/lib/openalgo, not only its own folder."
+if [ "$seen" != "main " ]; then
+    bad "openalgo@main sees ${seen}in /var/lib/openalgo, not only its own folder."
+    nsenter -t "$pid" -m findmnt -R /var/lib/openalgo || true
+fi
 seen=$(nsenter -t "$pid" -m ls -A /run/credentials | tr '\n' ' ')
 [ "$seen" = "openalgo@main.service " ] || bad "openalgo@main sees ${seen}in /run/credentials, not only its own."
 rmdir /var/lib/openalgo/ci-other
@@ -102,12 +118,18 @@ echo "systemd-analyze security openalgo@main: ${score} ($(lsb_release -ds 2>/dev
 awk -v s="$score" 'BEGIN { exit !(s != "" && s <= 2.5) }' || bad "The unit's exposure is ${score:-unknown}, above 2.5."
 systemctl show openalgo@main -p User -p NoNewPrivileges -p ProtectSystem -p ProtectHome -p PrivateTmp \
     -p CapabilityBoundingSet -p RestrictAddressFamilies -p MemoryDenyWriteExecute -p BindPaths \
-    -p TimeoutStopUSec -p Restart -p LimitNOFILE -p UMask -p MemoryMax -p LoadCredential | tee /tmp/show.txt
+    -p TimeoutStopUSec -p Restart -p LimitNOFILE -p UMask -p MemoryMax -p Type | tee /tmp/show.txt
 for want in 'User=openalgo' 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'ProtectHome=yes' 'PrivateTmp=yes' \
     'CapabilityBoundingSet=$' 'MemoryDenyWriteExecute=yes' 'TimeoutStopUSec=50s' 'Restart=on-failure' 'LimitNOFILE=65536' \
-    'MemoryMax=3221225472' 'BindPaths=/var/lib/openalgo/main' 'LoadCredential=proxy-secret:/etc/openalgo/proxy/main.secret'; do
+    'MemoryMax=3221225472' 'BindPaths=/var/lib/openalgo/main' 'Type=exec'; do
     grep -qE "^${want}" /tmp/show.txt || bad "The unit lacks ${want}."
 done
+# systemctl show prints LoadCredential as [unprintable] (systemd 255), so
+# the unit's text and the credential the running instance got are checked.
+systemctl cat openalgo@main | grep -qx 'LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret' \
+    || bad "The unit lacks LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret."
+cmp -s /etc/openalgo/proxy/main.secret /run/credentials/openalgo@main.service/proxy-secret \
+    || bad "The running instance's credential is not /etc/openalgo/proxy/main.secret."
 
 step "The site, the headers and the app"
 "${here}/web-checks.sh" "$domain" 5000 || fail=1
