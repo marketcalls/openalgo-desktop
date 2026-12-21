@@ -22,35 +22,56 @@ fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
     h
 }
 
-fn classify_behind(trusted: Option<&str>, peer: &str, pairs: &[(&str, &str)]) -> Source {
-    let own = |p: Option<u16>| p == Some(APP_PORT);
-    let listener = Listener {
-        own_port: &own,
+/// The proxy's secret in these tests (the installers write 64 hex digits).
+const SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn secret() -> Option<ProxySecret> {
+    Some(ProxySecret::new(SECRET).unwrap())
+}
+
+/// `pairs` with the proxy's secret, as the installed nginx site sends it
+/// on every request.
+fn with_secret(pairs: &[(&str, &str)]) -> HeaderMap {
+    let mut h = headers(pairs);
+    h.insert(PROXY_SECRET_HEADER, HeaderValue::from_static(SECRET));
+    h
+}
+
+fn listener_behind<'a>(
+    own: &'a dyn Fn(Option<u16>) -> bool,
+    trusted: Option<&str>,
+    header: ClientIpHeader,
+) -> Listener<'a> {
+    Listener {
+        own_port: own,
         trusted_proxy: trusted.map(|t| TrustedProxy {
             address: ip(t),
-            header: ClientIpHeader::RealIp,
+            header,
+            secret: secret(),
         }),
-    };
-    classify(Some(ip(peer)), &headers(pairs), None, &listener)
+    }
+}
+
+/// Who `peer` is behind the proxy at `trusted`, for a request carrying
+/// `pairs` and the proxy's secret (whoever sends it).
+fn classify_behind(trusted: Option<&str>, peer: &str, pairs: &[(&str, &str)]) -> Source {
+    let own = |p: Option<u16>| p == Some(APP_PORT);
+    let listener = listener_behind(&own, trusted, ClientIpHeader::RealIp);
+    classify(Some(ip(peer)), &with_secret(pairs), None, &listener)
 }
 
 /// [`classify_behind`] with the visitor read from `header`.
 fn classify_reading(header: ClientIpHeader, peer: &str, pairs: &[(&str, &str)]) -> Source {
     let own = |p: Option<u16>| p == Some(APP_PORT);
-    let listener = Listener {
-        own_port: &own,
-        trusted_proxy: Some(TrustedProxy {
-            address: ip("127.0.0.1"),
-            header,
-        }),
-    };
-    classify(Some(ip(peer)), &headers(pairs), None, &listener)
+    let listener = listener_behind(&own, Some("127.0.0.1"), header);
+    classify(Some(ip(peer)), &with_secret(pairs), None, &listener)
 }
 
 fn real_ip_proxy() -> Option<TrustedProxy> {
     Some(TrustedProxy {
         address: ip("127.0.0.1"),
         header: ClientIpHeader::RealIp,
+        secret: secret(),
     })
 }
 
@@ -234,8 +255,8 @@ fn a_proxied_caller_is_never_this_computer() {
 /// A program on the server reaching the app directly (`openalgo-server
 /// status --health`, the trader's script over SSH) comes from the trusted
 /// proxy's own address with no forwarding header, exactly as a visitor does
-/// through a proxy that sends none. In the server build neither is this
-/// computer: both are the tunnel identity (security review 2026-12-20).
+/// through a proxy that sends none. Neither is this computer: both are the
+/// tunnel identity (security review 2026-12-20).
 #[test]
 fn the_trusted_proxy_without_a_forwarding_header_is_never_this_computer() {
     let direct = classify_behind(
@@ -243,40 +264,157 @@ fn the_trusted_proxy_without_a_forwarding_header_is_never_this_computer() {
         "127.0.0.1",
         &[("host", "127.0.0.1:5000")],
     );
-    let want = if crate::edition::SERVER {
-        Source::Tunnel
-    } else {
-        Source::Local
-    };
-    assert_eq!(direct, want);
+    assert_eq!(direct, Source::Tunnel);
     // In Docker the trusted proxy is the compose network's gateway.
     let gateway = classify_behind(
         Some("172.30.0.1"),
         "172.30.0.1",
         &[("host", "algo.example.com")],
     );
-    let want = if crate::edition::SERVER {
-        Source::Tunnel
-    } else {
-        Source::Lan(ip("172.30.0.1"))
+    assert_eq!(gateway, Source::Tunnel);
+}
+
+/// Security audit 2026-12-21, M2: the proxy's address is every program on
+/// the server too, so a forwarding header names a visitor only on a
+/// request that carries the proxy's secret, exactly once. Without it, with
+/// a wrong one, or with a proxy started without one, the request is the
+/// tunnel identity: no program picks its own visitor address.
+#[test]
+fn a_request_without_the_proxys_secret_names_nobody() {
+    let own = |p: Option<u16>| p == Some(APP_PORT);
+    let listener = listener_behind(&own, Some("127.0.0.1"), ClientIpHeader::RealIp);
+    let from_proxy = |h: &HeaderMap| classify(Some(ip("127.0.0.1")), h, None, &listener);
+    assert_eq!(
+        from_proxy(&with_secret(NGINX)),
+        Source::Proxied(ip("203.0.113.7"))
+    );
+    assert_eq!(from_proxy(&headers(NGINX)), Source::Tunnel);
+    let mut wrong = headers(NGINX);
+    wrong.insert(
+        PROXY_SECRET_HEADER,
+        HeaderValue::from_static(
+            "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdee",
+        ),
+    );
+    assert_eq!(from_proxy(&wrong), Source::Tunnel);
+    // A prefix of the secret is a wrong secret.
+    let mut prefix = headers(NGINX);
+    prefix.insert(PROXY_SECRET_HEADER, HeaderValue::from_static(&SECRET[..32]));
+    assert_eq!(from_proxy(&prefix), Source::Tunnel);
+    let mut twice = with_secret(NGINX);
+    twice.append(PROXY_SECRET_HEADER, HeaderValue::from_static(SECRET));
+    assert_eq!(from_proxy(&twice), Source::Tunnel);
+    // No https either, whatever X-Forwarded-Proto says.
+    assert!(proxied_https(
+        Some(ip("127.0.0.1")),
+        real_ip_proxy(),
+        &with_secret(NGINX)
+    ));
+    assert!(!proxied_https(
+        Some(ip("127.0.0.1")),
+        real_ip_proxy(),
+        &headers(NGINX)
+    ));
+    assert!(!proxied_https(
+        Some(ip("127.0.0.1")),
+        real_ip_proxy(),
+        &wrong
+    ));
+    // A proxy configured without a secret vouches for nothing.
+    let unproven = Listener {
+        own_port: &own,
+        trusted_proxy: Some(TrustedProxy {
+            address: ip("127.0.0.1"),
+            header: ClientIpHeader::RealIp,
+            secret: None,
+        }),
     };
-    assert_eq!(gateway, want);
+    assert_eq!(
+        classify(Some(ip("127.0.0.1")), &with_secret(NGINX), None, &unproven),
+        Source::Tunnel
+    );
+    assert!(!proxied_https(
+        Some(ip("127.0.0.1")),
+        unproven.trusted_proxy,
+        &with_secret(NGINX)
+    ));
+}
+
+/// Security audit 2026-12-21, M1: with a trusted proxy configured (every
+/// `openalgo-server serve`), no loopback peer is this computer: a program
+/// binding 127.0.0.2 or ::1 is the tunnel identity, with or without the
+/// proxy's secret and its headers. The desktop, which has no trusted
+/// proxy, keeps its own programs local.
+#[test]
+fn every_other_loopback_peer_behind_a_proxy_is_the_tunnel_identity() {
+    let bare = [("host", "127.0.0.1:5000")];
+    for peer in ["127.0.0.2", "127.1.2.3", "::1", "::ffff:127.0.0.2"] {
+        assert_eq!(
+            classify_behind(Some("127.0.0.1"), peer, &bare),
+            Source::Tunnel,
+            "{}",
+            peer
+        );
+        assert_eq!(
+            classify_behind(Some("127.0.0.1"), peer, NGINX),
+            Source::Tunnel,
+            "{}",
+            peer
+        );
+        // In Docker too, where the proxy is the gateway.
+        assert_eq!(
+            classify_behind(Some("172.30.0.1"), peer, &bare),
+            Source::Tunnel,
+            "{}",
+            peer
+        );
+    }
+    let own = |p: Option<u16>| p == Some(APP_PORT);
+    let desktop = Listener {
+        own_port: &own,
+        trusted_proxy: None,
+    };
+    assert_eq!(
+        classify(Some(ip("127.0.0.2")), &headers(&bare), None, &desktop),
+        Source::Local
+    );
+    // An in-process call is this computer in both.
+    let listener = listener_behind(&own, Some("127.0.0.1"), ClientIpHeader::RealIp);
+    assert_eq!(
+        classify(None, &headers(&[]), None, &listener),
+        Source::Local
+    );
+}
+
+#[test]
+fn a_proxy_secret_is_long_visible_and_never_shown() {
+    assert!(ProxySecret::new(&SECRET[..31]).is_err());
+    assert!(ProxySecret::new("0123456789abcdef 0123456789abcdef").is_err());
+    assert!(ProxySecret::new("").is_err());
+    // The file's trailing newline is not part of it.
+    assert_eq!(
+        ProxySecret::new(&format!("{}\n", SECRET)).unwrap(),
+        ProxySecret::new(SECRET).unwrap()
+    );
+    let shown = format!("{:?}", real_ip_proxy());
+    assert!(!shown.contains(SECRET), "{}", shown);
+    assert!(!shown.contains(&SECRET[..8]), "{}", shown);
 }
 
 #[test]
 fn only_the_trusted_proxy_says_the_browser_used_https() {
-    let h = headers(&[("x-real-ip", "203.0.113.7"), ("x-forwarded-proto", "https")]);
+    let h = with_secret(&[("x-real-ip", "203.0.113.7"), ("x-forwarded-proto", "https")]);
     let proxy = real_ip_proxy();
     assert!(proxied_https(Some(ip("127.0.0.1")), proxy, &h));
     // A program on the proxy's own address that names no visitor.
-    let direct = headers(&[("x-forwarded-proto", "https")]);
+    let direct = with_secret(&[("x-forwarded-proto", "https")]);
     assert!(!proxied_https(Some(ip("127.0.0.1")), proxy, &direct));
     assert!(!proxied_https(Some(ip("198.51.100.9")), proxy, &h));
     assert!(!proxied_https(Some(ip("127.0.0.1")), None, &h));
     assert!(!proxied_https(None, proxy, &h));
-    let plain = headers(&[("x-real-ip", "203.0.113.7"), ("x-forwarded-proto", "http")]);
+    let plain = with_secret(&[("x-real-ip", "203.0.113.7"), ("x-forwarded-proto", "http")]);
     assert!(!proxied_https(Some(ip("127.0.0.1")), proxy, &plain));
-    let twice = headers(&[
+    let twice = with_secret(&[
         ("x-real-ip", "203.0.113.7"),
         ("x-forwarded-proto", "https"),
         ("x-forwarded-proto", "http"),

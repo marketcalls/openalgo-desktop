@@ -6,7 +6,9 @@
 # The web's TLS settings and headers, plus Referrer-Policy and
 # Permissions-Policy with the values the app sends. The app sends its own
 # security headers too, so nginx hides those and sends one copy of each.
-# What reaches the app about the visitor: snippets/openalgo-proxy.conf.
+# What reaches the app about the visitor: snippets/openalgo-proxy.conf, and
+# the instance's proxy secret (/etc/openalgo/proxy/@INSTANCE@.nginx, root
+# only), without which the app names no visitor.
 
 server {
     listen 80;
@@ -79,6 +81,12 @@ server {
     # through nginx is allowed what the app allows; server/ci/web-checks.sh
     # fails when the two differ.
     add_header Permissions-Policy "camera=(), microphone=(self), geolocation=(), payment=(), usb=(), screen-wake-lock=(), web-share=()" always;
+    # The app sends its own Content-Security-Policy and
+    # Cross-Origin-Opener-Policy on every answer; an answer nginx makes
+    # itself (413, 429, 502, 504) gets a closed one (conf.d/openalgo.conf's
+    # maps; an empty value sends nothing).
+    add_header Content-Security-Policy $openalgo_csp_fallback always;
+    add_header Cross-Origin-Opener-Policy $openalgo_coop_fallback always;
 
     # The feed, with and without the trailing slash.
     location = /ws {
@@ -87,6 +95,7 @@ server {
         proxy_send_timeout 86400s;
         proxy_buffering off;
         include snippets/openalgo-proxy.conf;
+        include /etc/openalgo/proxy/@INSTANCE@.nginx;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
     }
@@ -97,6 +106,7 @@ server {
         proxy_send_timeout 86400s;
         proxy_buffering off;
         include snippets/openalgo-proxy.conf;
+        include /etc/openalgo/proxy/@INSTANCE@.nginx;
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";
     }
@@ -109,6 +119,7 @@ server {
         proxy_connect_timeout 300s;
         proxy_send_timeout 300s;
         include snippets/openalgo-proxy.conf;
+        include /etc/openalgo/proxy/@INSTANCE@.nginx;
         # Plain HTTP only (web issue #1807).
         proxy_set_header Connection "";
     }
@@ -118,6 +129,7 @@ server {
     location /assets/ {
         proxy_pass http://127.0.0.1:@HTTP_PORT@;
         include snippets/openalgo-proxy.conf;
+        include /etc/openalgo/proxy/@INSTANCE@.nginx;
         proxy_set_header Connection "";
     }
 
@@ -133,6 +145,7 @@ server {
         proxy_buffers 4 256k;
         proxy_busy_buffers_size 256k;
         include snippets/openalgo-proxy.conf;
+        include /etc/openalgo/proxy/@INSTANCE@.nginx;
         # Plain HTTP only (web issue #1807).
         proxy_set_header Connection "";
     }

@@ -1189,3 +1189,71 @@ async fn sec06_key_bearing_answers_are_never_cached() {
         assert!(cache.contains("no-store"), "{}: {:?}", what, cache);
     }
 }
+
+/// Security audit 2026-12-21, L6: the answers that carry a webhook's
+/// credential, a Chartink strategy's `webhook_id` and a strategy's
+/// `webhook_token` (create and rotate), are never cached either.
+#[tokio::test]
+async fn webhook_credential_answers_are_never_cached() {
+    let h = H::new();
+    h.setup();
+    let (cookie, csrf) = h.session(true);
+    let post = |path: &str, body: Value| with_session(post_json(path, body), &cookie, Some(&csrf));
+    let no_store = |what: &str, headers: &axum::http::HeaderMap| {
+        let cache = headers
+            .get(header::CACHE_CONTROL)
+            .and_then(|c| c.to_str().ok())
+            .unwrap_or_default();
+        assert!(cache.contains("no-store"), "{}: {:?}", what, cache);
+    };
+    let (s, headers, body) = h
+        .send(post(
+            "/chartink/api/strategy",
+            json!({"name": "momentum", "strategy_type": "positional"}),
+        ))
+        .await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    no_store("chartink create", &headers);
+    let id = v["data"]["strategy_id"].as_i64().unwrap();
+    for path in [
+        format!("/chartink/api/strategy/{}", id),
+        "/chartink/api/strategies".to_string(),
+    ] {
+        let (s, headers, body) = h.send(with_session(get(&path), &cookie, None)).await;
+        assert_eq!(s, StatusCode::OK, "{}", path);
+        assert!(
+            String::from_utf8_lossy(&body).contains("webhook_id"),
+            "{}",
+            path
+        );
+        no_store(&path, &headers);
+    }
+    let (s, headers, body) = h
+        .send(post(
+            "/strategy/api/strategies",
+            json!({
+                "name": "Guarded", "underlying": "NIFTY", "underlying_exchange": "NSE_INDEX",
+                "strategy_type": "positional",
+                "legs": [{"id": 1, "segment": "options", "expiry": "weekly", "lots": 1,
+                    "position": "S", "option_type": "CE", "strike_mode": "atm",
+                    "atm_offset": "ATM", "sl_pts": 20, "trail": {"x": 0, "y": 0}}],
+            }),
+        ))
+        .await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s, StatusCode::CREATED, "{}", v);
+    assert!(v["webhook_token"].is_string(), "{}", v);
+    no_store("strategy create", &headers);
+    let sid = v["data"]["id"].as_i64().unwrap();
+    let (s, headers, body) = h
+        .send(post(
+            &format!("/strategy/api/strategies/{}/webhook/rotate", sid),
+            json!({}),
+        ))
+        .await;
+    let v: Value = serde_json::from_slice(&body).unwrap();
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert!(v["webhook_token"].is_string(), "{}", v);
+    no_store("strategy rotate", &headers);
+}

@@ -7,11 +7,16 @@
 //! The server build runs behind nginx (docs/server-build.md, W5): there,
 //! and only there, the forwarding headers of one peer, the trusted proxy
 //! (`openalgo-server serve --trusted-proxy`), name the visitor
-//! ([`Source::Proxied`]). Every other peer's headers are never read as an
-//! address.
+//! ([`Source::Proxied`]), and only on a request that carries the proxy's
+//! secret ([`PROXY_SECRET_HEADER`], `--proxy-secret-file`): the proxy's
+//! address alone is also every program on the server, any of which could
+//! otherwise pick its own visitor address (security audit 2026-12-21, M2).
+//! Every other peer's headers are never read as an address.
 
 use axum::http::{header, HeaderMap};
+use sha2::{Digest, Sha256};
 use std::net::{IpAddr, Ipv4Addr};
+use subtle::ConstantTimeEq;
 
 /// Where a request comes from. Classified once per request or feed
 /// connection by [`classify`] and stored; every per-caller control (rate
@@ -22,8 +27,10 @@ use std::net::{IpAddr, Ipv4Addr};
 pub enum Source {
     /// A program on this computer: a loopback peer (127.0.0.0/8, ::1, or
     /// loopback inside IPv6) that sent no forwarding-type header and names
-    /// this computer on the listener's own port. A peer using one of this
-    /// machine's LAN addresses is a device on the network, like any other.
+    /// this computer on the listener's own port, where no trusted proxy is
+    /// configured (the desktop); with one (the server build) only an
+    /// in-process call. A peer using one of this machine's LAN addresses
+    /// is a device on the network, like any other.
     Local,
     /// A device on the network: a socket peer that is not loopback. Its
     /// headers are never read.
@@ -35,7 +42,8 @@ pub enum Source {
     /// every tunnel caller is one shared identity ([`PROXIED_CALLER`]).
     Tunnel,
     /// A visitor reaching the server build through its reverse proxy: the
-    /// socket peer is the trusted proxy, and the address is the one that
+    /// socket peer is the trusted proxy, the request carries the proxy's
+    /// secret ([`PROXY_SECRET_HEADER`]), and the address is the one that
     /// proxy wrote in `X-Real-IP` (else the last `X-Forwarded-For` entry,
     /// the one it appended). Counted, limited and banned per address as a
     /// device on the network is, but it is never this computer, whatever
@@ -187,33 +195,101 @@ impl ClientIpHeader {
     }
 }
 
+/// The header the trusted proxy proves itself in: the installed nginx site
+/// sets it to the instance's secret on every request it forwards
+/// (`proxy_set_header`, replacing any copy the client sent), from a file
+/// only root reads (docs/server-build.md, W5).
+pub const PROXY_SECRET_HEADER: &str = "x-openalgo-proxy-secret";
+
+/// The trusted proxy's secret (`--proxy-secret-file`), kept only as its
+/// SHA-256: a request is compared by the digest of what it carries, in
+/// constant time, so neither the comparison's time nor a memory dump
+/// gives the secret away. `Debug` never shows it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct ProxySecret([u8; 32]);
+
+impl std::fmt::Debug for ProxySecret {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ProxySecret(redacted)")
+    }
+}
+
+impl ProxySecret {
+    /// The shortest secret accepted, in characters (the installers write
+    /// 64 hex digits).
+    pub const MIN_LEN: usize = 32;
+
+    /// The secret from its file's text (surrounding white space dropped):
+    /// at least [`Self::MIN_LEN`] visible ASCII characters, which a header
+    /// can carry as they are.
+    pub fn new(text: &str) -> Result<Self, String> {
+        let secret = text.trim();
+        if secret.len() < Self::MIN_LEN || !secret.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(format!(
+                "The proxy secret must be at least {} visible characters with no spaces (the \
+                 installers write 64 hex digits).",
+                Self::MIN_LEN
+            ));
+        }
+        Ok(Self(Sha256::digest(secret.as_bytes()).into()))
+    }
+
+    /// Whether the request carries this secret in [`PROXY_SECRET_HEADER`],
+    /// exactly once.
+    fn carried_by(&self, headers: &HeaderMap) -> bool {
+        let mut sent = headers.get_all(PROXY_SECRET_HEADER).iter();
+        match (sent.next(), sent.next()) {
+            (Some(v), None) => {
+                let digest: [u8; 32] = Sha256::digest(v.as_bytes()).into();
+                bool::from(digest.ct_eq(&self.0))
+            }
+            _ => false,
+        }
+    }
+}
+
 /// The reverse proxy trusted to name visitors (the server build's
-/// `--trusted-proxy` and `--client-ip-header`; never in the desktop app).
+/// `--trusted-proxy`, `--client-ip-header` and `--proxy-secret-file`;
+/// never in the desktop app).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TrustedProxy {
     /// The one address it connects from, canonical.
     pub address: IpAddr,
     pub header: ClientIpHeader,
+    /// The secret it sends on every request; `None` (a server listening
+    /// on loopback started without one) means no request is ever taken
+    /// as forwarded by it.
+    pub secret: Option<ProxySecret>,
 }
 
 impl TrustedProxy {
-    /// Whether the socket peer is this proxy.
+    /// Whether the socket peer has the proxy's address. Not proof that the
+    /// proxy sent the request: see [`Self::vouches_for`].
     pub fn is(&self, peer: IpAddr) -> bool {
         crate::server::addr::canonical(peer) == self.address
     }
+
+    /// Whether the proxy itself sent this request: the peer has its
+    /// address and the request carries its secret.
+    pub fn vouches_for(&self, peer: IpAddr, headers: &HeaderMap) -> bool {
+        self.is(peer) && self.secret.is_some_and(|s| s.carried_by(headers))
+    }
 }
 
-/// Whether the browser reached the trusted proxy over https: the peer is
-/// that proxy, it named the visitor (a request it forwarded, so
-/// [`Source::Proxied`]) and it sent `X-Forwarded-Proto: https` exactly
-/// once. What any other peer, or a direct program on the proxy's
-/// address, says about its scheme is ignored.
+/// Whether the browser reached the trusted proxy over https: the proxy
+/// vouches for the request (its address and its secret), it named the
+/// visitor (a request it forwarded, so [`Source::Proxied`]) and it sent
+/// `X-Forwarded-Proto: https` exactly once. What any other peer, or a
+/// direct program on the proxy's address, says about its scheme is
+/// ignored.
 pub fn proxied_https(
     peer: Option<IpAddr>,
     trusted_proxy: Option<TrustedProxy>,
     headers: &HeaderMap,
 ) -> bool {
-    let Some(proxy) = trusted_proxy.filter(|p| peer.is_some_and(|peer| p.is(peer))) else {
+    let Some(proxy) =
+        trusted_proxy.filter(|p| peer.is_some_and(|peer| p.vouches_for(peer, headers)))
+    else {
         return false;
     };
     let mut proto = headers.get_all("x-forwarded-proto").iter();
@@ -271,15 +347,20 @@ pub struct Listener<'a> {
 /// request target's authority (HTTP/2 `:authority`, or an absolute-form
 /// HTTP/1.1 target).
 ///
-/// * The trusted proxy sending a forwarding-type header is
-///   [`Source::Proxied`] with the visitor its chosen header names
-///   ([`ClientIpHeader`]), or [`Source::Tunnel`]
-///   when it names none it can be held to. Without one it is
-///   [`Source::Tunnel`] in the server build: the proxy's address is also
-///   every program on the server (natively) or every host process (in
-///   Docker), and a proxy of the operator's own that sends no forwarding
-///   header must not make each visitor this computer (security review
-///   2026-12-20). The desktop has no trusted proxy.
+/// * A request the trusted proxy vouches for (its address and its secret,
+///   [`TrustedProxy::vouches_for`]) that carries a forwarding-type header
+///   is [`Source::Proxied`] with the visitor its chosen header names
+///   ([`ClientIpHeader`]), or [`Source::Tunnel`] when it names none it can
+///   be held to.
+/// * With a trusted proxy configured (`openalgo-server serve` always
+///   configures one; the desktop never does), any other request from the
+///   proxy's address, or from any loopback address, is [`Source::Tunnel`]:
+///   that address is also every program on the server (natively) or every
+///   host process (in Docker), a proxy of the operator's own that sends no
+///   forwarding header must not make each visitor this computer (security
+///   review 2026-12-20), and a program binding 127.0.0.2 must not be this
+///   computer either (security audit 2026-12-21, M1). Only in-process
+///   calls are this computer there.
 /// * A peer that is not loopback is [`Source::Lan`], by canonical address
 ///   (one of this machine's own LAN addresses included); its headers are
 ///   never read (anyone can send them).
@@ -298,14 +379,14 @@ pub fn classify(
 ) -> Source {
     let own_port = listener.own_port;
     if let Some(peer) = peer.map(crate::server::addr::canonical) {
-        if let Some(proxy) = listener.trusted_proxy.filter(|p| p.is(peer)) {
-            if forwarded(headers) {
+        if let Some(proxy) = listener.trusted_proxy {
+            if proxy.vouches_for(peer, headers) && forwarded(headers) {
                 return proxy
                     .header
                     .visitor(headers)
                     .map_or(Source::Tunnel, Source::Proxied);
             }
-            if crate::edition::SERVER {
+            if proxy.is(peer) || peer.is_loopback() {
                 return Source::Tunnel;
             }
         }

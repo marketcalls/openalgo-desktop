@@ -6,7 +6,7 @@ use crate::security::{totp, Secret};
 use crate::server::envelope::{error, json_response, EarlyReply};
 use crate::server::form::FormData;
 use crate::server::middleware::{
-    claim_sign_in, clear_session_cookie, login_limited, redirect, same_origin_navigation,
+    claim_signed_in, clear_session_cookie, login_limited, redirect, same_origin_navigation,
     sign_in_from, sign_in_refused, with_cookie, Sess, Src, User,
 };
 use crate::server::routes::webui::no_store;
@@ -670,7 +670,7 @@ pub async fn change_password_api(
     change_password_common(
         &ctx,
         source,
-        &u.username,
+        &u,
         &old,
         &new,
         &confirm,
@@ -702,7 +702,7 @@ pub async fn change_password_legacy(
     change_password_common(
         &ctx,
         source,
-        &u.username,
+        &u,
         &old,
         &new,
         &confirm,
@@ -715,34 +715,37 @@ pub async fn change_password_legacy(
 /// signed-in session: under the sign-in limits (5 a minute, 25 an hour per
 /// address) and spending the source's budget like a sign-in, so a stolen
 /// cookie cannot guess either there (web login eval
-/// `password-change-is-rate-limited`).
-fn claim_limited(
-    ctx: &AppState,
+/// `password-change-is-rate-limited`); never held up by the account's
+/// remote budget, which strangers can spend, but by the session's own
+/// (`claim_signed_in`).
+fn claim_limited<'a>(
+    ctx: &'a AppState,
     source: crate::server::middleware::Source,
-) -> Result<crate::server::middleware::SignInAttempt<'_>, EarlyReply> {
+    session_id: &str,
+) -> Result<crate::server::middleware::SignInAttempt<'a>, EarlyReply> {
     if let Some(r) = login_limited(ctx, source.ip()) {
         return Err(Box::new(r));
     }
-    claim_sign_in(ctx, source)
+    claim_signed_in(ctx, source, session_id)
 }
 
 async fn change_password_common(
     ctx: &Arc<AppState>,
     source: crate::server::middleware::Source,
-    username: &str,
+    user: &crate::server::middleware::AuthedUser,
     old: &str,
     new: &str,
     confirm: &str,
     success: &str,
 ) -> Response {
     // The handler has already refused a request from another site.
-    let attempt = match claim_limited(ctx, source) {
+    let attempt = match claim_limited(ctx, source, &user.session_id) {
         Ok(a) => a,
         Err(r) => return *r,
     };
     let (c2, u, o, n, cf) = (
         ctx.clone(),
-        username.to_string(),
+        user.username.clone(),
         Secret::new(old),
         Secret::new(new),
         Secret::new(confirm),
@@ -849,6 +852,11 @@ pub async fn profile_data(State(ctx): Ctx, User(u): User) -> Response {
     match AuthService::profile(&ctx, &u.username) {
         Ok(Some((row, secret))) => {
             let account = row.email.clone().unwrap_or_else(|| row.username.clone());
+            // Where the authenticator is enrolled on the command line (the
+            // server), its seed never leaves the terminal: a stolen session
+            // would otherwise copy the second factor (security audit
+            // 2026-12-21, M3).
+            let secret = secret.filter(|_| !ctx.account_rules.account_on_command_line());
             let (qr, sec) = match secret {
                 Some(s) => (
                     totp::qr_png_base64(&totp::provisioning_uri(s.expose(), &account)).ok(),
@@ -909,7 +917,7 @@ pub async fn two_factor_configure(
             "TOTP code is required to change 2FA settings.",
         );
     }
-    let attempt = match claim_limited(&ctx, source) {
+    let attempt = match claim_limited(&ctx, source, &u.session_id) {
         Ok(a) => a,
         Err(r) => return *r,
     };

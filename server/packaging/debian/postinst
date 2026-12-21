@@ -15,6 +15,28 @@ case "$1" in
         fi
         install -d -m 0700 -o openalgo -g openalgo /var/lib/openalgo
         install -d -m 0755 /etc/openalgo
+        # Every native instance needs its proxy secret to start (the unit
+        # loads it as a credential). update.sh and the installers make it
+        # and the nginx line that sends it; an instance from an earlier
+        # version updated with apt alone gets the secret here, and its
+        # site sends it once update.sh or install.sh runs again.
+        install -d -m 0700 -o root -g root /etc/openalgo/proxy
+        missing=""
+        for conf in /etc/openalgo/*.conf; do
+            [ -f "$conf" ] || continue
+            instance=$(basename "$conf" .conf)
+            secret="/etc/openalgo/proxy/${instance}.secret"
+            [ -s "$secret" ] && continue
+            tmp=$(mktemp /etc/openalgo/proxy/.secret.XXXXXX)
+            od -An -tx1 -N32 /dev/urandom | tr -d ' \n' > "$tmp"
+            echo >> "$tmp"
+            chmod 0600 "$tmp"
+            mv "$tmp" "$secret"
+            missing="${missing} ${instance}"
+        done
+        if [ -n "$missing" ]; then
+            echo "openalgo-server: made the proxy secret of${missing}. Run update.sh (or the installer) once so nginx sends it; until then the app treats every visitor as one remote caller."
+        fi
         if [ -d /run/systemd/system ]; then
             systemctl --system daemon-reload >/dev/null || true
         fi

@@ -38,9 +38,16 @@ for ip in $bindings; do
     [ "$ip" = "127.0.0.1" ] || bad "A port is published on ${ip}, not 127.0.0.1."
 done
 [ -n "$bindings" ] || bad "No port is published."
-# Only the data volume is mounted, never the Docker socket.
-mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Destination}} {{end}}' "$c")
-[ "$mounts" = "volume:/data " ] || bad "Mounts: ${mounts} (expected only the data volume)."
+# Only the data volume and the proxy's secret are mounted, never the
+# Docker socket; the secret is a file the image's user alone may read.
+mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Destination}}{{"\n"}}{{end}}' "$c" | sed '/^$/d' | sort | tr '\n' ' ')
+[ "$mounts" = "bind:/run/secrets/proxy_secret volume:/data " ] \
+    || bad "Mounts: ${mounts} (expected the data volume and the proxy's secret)."
+secret=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.Source}}{{end}}{{end}}' "$c")
+[ -n "$secret" ] && [ "$(sudo stat -c '%a %u:%g' "$secret")" = "400 1000:1000" ] \
+    || bad "The proxy's secret on the host is $(sudo stat -c '%a %u:%g' "$secret" 2>/dev/null || echo missing), not 400 1000:1000."
+docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.RW}}{{end}}{{end}}' "$c" | grep -qx false \
+    || bad "The proxy's secret is mounted writable."
 docker inspect -f '{{range .Mounts}}{{.Source}}{{end}}' "$c" | grep -q docker.sock && bad "The Docker socket is mounted."
 
 # The app process itself, as the kernel sees it.

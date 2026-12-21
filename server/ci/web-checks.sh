@@ -80,6 +80,20 @@ check_headers "an API answer" nginx
 code=$(req -X POST -H 'Content-Type: application/json' -d '{}' "${site}/api/v1/no-such-endpoint")
 case "$code" in 4??|5??) ok "an unknown endpoint answers ${code}" ;; *) bad "An unknown endpoint answered ${code}." ;; esac
 check_headers "an error" nginx
+for name in Content-Security-Policy Cross-Origin-Opener-Policy; do
+    [ "$(header_count "$name")" = 1 ] || bad "An app answer through nginx carries ${name} $(header_count "$name") times, not once."
+done
+
+echo "== An answer nginx makes itself carries a closed CSP and COOP"
+# A body over client_max_body_size (101m) is refused by nginx (413) from
+# its Content-Length, before the app sees it.
+code=$(req -X POST -H 'Content-Type: application/json' -H 'Content-Length: 209715200' --data-binary '' "${site}/api/v1/ping")
+[ "$code" = 413 ] && ok "nginx refuses an oversized body (413)" || bad "An oversized body answered ${code}, not nginx's 413."
+check_headers "nginx's own 413" nginx
+header_value Content-Security-Policy | grep -q "default-src 'none'" \
+    || bad "nginx's own 413 has no closed CSP: $(header_value Content-Security-Policy)"
+[ "$(header_value Cross-Origin-Opener-Policy)" = same-origin ] \
+    || bad "nginx's own 413 has no Cross-Origin-Opener-Policy same-origin."
 
 echo "== The session cookie"
 req "${site}/auth/csrf-token" >/dev/null

@@ -605,6 +605,8 @@ pub enum Admission {
 pub struct RateLimiter {
     /// Per-account sign-in failure budget.
     pub backoff: LoginBackoff,
+    /// Each signed-in session's own budget of password and code checks.
+    pub session_checks: crate::server::session_checks::SessionChecks,
     map: Mutex<HashMap<(Bucket, IpAddr), VecDeque<Instant>>>,
     /// The table's size; 0 means [`MAX_ENTRIES`]. Tests shrink it so a full
     /// table takes hundreds of callers, not thousands.

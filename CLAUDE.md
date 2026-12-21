@@ -418,8 +418,15 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   `docker-compose.yaml`. A `#[cfg(feature = ...)]` adds no `#[allow]`.
 - **The trusted-proxy rule.** Forwarding headers name a visitor only when
   the socket peer is exactly the `--trusted-proxy` address (nginx on
-  loopback natively, the compose network's gateway in Docker); that caller
-  is `Source::Proxied(addr)`, never `Lan` or `Local`. Only the one header
+  loopback natively, the compose network's gateway in Docker) **and** the
+  request carries the instance's proxy secret once in
+  `X-OpenAlgo-Proxy-Secret` (`ProxySecret`, compared in constant time; the
+  secret comes from `--proxy-secret-file`, a systemd credential or a
+  compose secret, never the environment or a log). That caller is
+  `Source::Proxied(addr)`, never `Lan` or `Local`, and only its
+  `X-Forwarded-Proto` counts (`proxied_https`); the same address without
+  the secret is `Tunnel`. `serve` refuses a non-loopback `--http` without
+  both flags (2026-12-21 audit, M2 and L1). Only the one header
   `--client-ip-header` chooses is read (`x-real-ip`, the default and the
   installed site's, or the last `x-forwarded-for` entry); the other is
   ignored, and a forwarded request without it is `Tunnel`. Any other
@@ -429,11 +436,12 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   through nginx from the server itself carries 127.0.0.1. Every check that
   means this computer (account setup, `/mcp` with Remote MCP off, remote
   order placement) reads the `Source`, never `ip().is_loopback()` or
-  `is_local(ip)`. In the server build a request from the trusted proxy's
-  address without a forwarding header is `Tunnel`, never `Local`: that
-  address is also every program on the server (natively) or every host
-  process (Docker), and a proxy that sends no header must not make each
-  visitor this computer. Only in-process calls are `Local` there.
+  `is_local(ip)`. Behind a trusted proxy (always in `serve`) every
+  loopback peer that is not the proven proxy (`127.0.0.2`, `::1`, the
+  proxy's address without its secret or forwarding header) is `Tunnel`,
+  never `Local` (2026-12-21 audit, M1): on a server a loopback address is
+  every program on the host, and in Docker the gateway is every host
+  process. Only in-process calls are `Local` there.
 - **The server answers as product `desktop`, edition `server`.**
   `/auth/app-info` and the device discovery document keep `"product":
   "desktop"` (the only value OpenAlgo Mobile 0.2.x reads as Desktop) and
@@ -1741,7 +1749,19 @@ differences with their reasons):
   account_generation`, bumped by every change that replaces or deletes the
   login, never by a logout); a new way of replacing the login goes through
   one of those `SecurityManager` calls or bumps it. In memory, bounded
-  (`server::sign_in_proofs`, docs/security/known-residuals.md).
+  (`server::sign_in_proofs`, docs/security/known-residuals.md). A proof
+  exempts only from the account's budget, never from the per-address
+  request limits (`login_limited`) or the source's own budget, which bound
+  what strangers sharing a proven address (NAT) get.
+- A check of the password or code from a signed-in session (a password
+  change, `/auth/2fa/configure`, a device approval's confirmation) is not
+  held by the account's remote budget, which strangers can fill (2026-12-21
+  audit, M5), so it spends the session's own budget instead
+  (`server::session_checks`: 5 wrong answers an hour, whatever the
+  address), and a session that spends it is signed out. A new check of
+  that kind goes through `claim_signed_in` (or `session_checks::claim`),
+  never through the account exemption alone: a stolen cookie replayed from
+  many addresses must not get a guess per address.
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

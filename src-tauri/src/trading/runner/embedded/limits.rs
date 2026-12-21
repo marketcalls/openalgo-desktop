@@ -25,6 +25,11 @@ pub struct RunLimits {
     pub bar_budget: Duration,
     /// How long closing a run waits for its thread to end.
     pub close_within: Duration,
+    /// Runs open at once on this host: each may hold [`Self::memory_bytes`],
+    /// so this many at their ceiling still fit the container's 2 GB and
+    /// the unit's `MemoryMax=` with the app beside them (security audit
+    /// 2026-12-21, L10).
+    pub max_runs: usize,
 }
 
 impl Default for RunLimits {
@@ -40,8 +45,18 @@ impl Default for RunLimits {
             // Half the bar poll (`RunnerOptions::bar_poll`, 10 s).
             bar_budget: Duration::from_secs(5),
             close_within: Duration::from_secs(5),
+            max_runs: 5,
         }
     }
+}
+
+/// What a start is told when [`RunLimits::max_runs`] runs are already open.
+pub(super) fn too_many_runs(max: usize) -> String {
+    format!(
+        "The strategy could not be started because {} strategies are already running on this \
+         server, the most it runs at once. Stop one of them, then start this one.",
+        max
+    )
 }
 
 /// Why a run's engine was stopped by the host rather than by its script.

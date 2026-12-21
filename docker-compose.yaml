@@ -17,7 +17,15 @@
 # below are Compose's own defaults, read on the host by Compose only.
 #
 # The app trusts visitor addresses only from the network's gateway (the
-# host's nginx): keep --trusted-proxy equal to the gateway below.
+# host's nginx), and only on requests that carry the proxy's secret: keep
+# --trusted-proxy equal to the gateway below. The secret is the file
+# proxy-secret beside this file (64 hex digits; the installer writes it,
+# root-only on the host, owned by 1000:1000 with mode 0400 so the app can
+# read it), handed to the container as a Docker secret; nginx sends the
+# same value in X-OpenAlgo-Proxy-Secret. Without nginx (Docker Desktop),
+# make one first:
+#   openssl rand -hex 32 > proxy-secret
+#   sudo chown 1000:1000 proxy-secret && sudo chmod 0400 proxy-secret
 
 name: openalgo-server
 
@@ -26,13 +34,15 @@ services:
     image: ghcr.io/marketcalls/openalgo-server:${OPENALGO_VERSION:-latest}
     container_name: openalgo-server
     command: ["serve", "--data", "/data", "--http", "0.0.0.0:5000", "--ws", "0.0.0.0:8765",
-              "--trusted-proxy", "172.30.0.1"]
+              "--trusted-proxy", "172.30.0.1",
+              "--proxy-secret-file", "/run/secrets/proxy_secret"]
     ports:
       - "127.0.0.1:${HTTP_PORT:-5000}:5000"
       - "127.0.0.1:${WS_PORT:-8765}:8765"
     volumes:
       - openalgo_data:/data
     networks: [openalgo]
+    secrets: [proxy_secret]
     user: "1000:1000"
     read_only: true
     tmpfs:
@@ -63,3 +73,7 @@ networks:
       config:
         - subnet: 172.30.0.0/24
           gateway: 172.30.0.1
+
+secrets:
+  proxy_secret:
+    file: ./proxy-secret

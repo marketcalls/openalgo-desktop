@@ -250,6 +250,11 @@ pub fn confirm(ctx: &AppState, body: &Map<String, Value>, who: &Confirming<'_>) 
         }
         Ok(Err(ConfirmRefusal::Wrong { with_code: false })) => refuse("wrong"),
         Ok(Err(ConfirmRefusal::Busy(_))) => refuse("busy"),
+        Ok(Err(ConfirmRefusal::SignedOut)) => refuse_with(
+            "signed_out",
+            crate::server::session_checks::SESSION_SPENT,
+            401,
+        ),
         Err(e) => failed("confirm-password", &e),
     }
 }

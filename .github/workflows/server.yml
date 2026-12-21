@@ -67,7 +67,10 @@ jobs:
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
       - name: The reference compose file parses
-        run: OPENALGO_VERSION=ci docker compose -f docker-compose.yaml config -q
+        # With an empty stand-in for the proxy's secret the installer writes.
+        run: |
+          : > proxy-secret
+          OPENALGO_VERSION=ci docker compose -f docker-compose.yaml config -q
 
   server-deb:
     name: server-deb (${{ matrix.arch }})
@@ -99,9 +102,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: 1.99.1
-      - name: cargo build --release (server)
+      - name: cargo build --release (server), with cargo auditable
+        # The dependency tree goes into the binary (as in the image), so
+        # cargo audit bin and Trivy can check an installed server's crates.
         working-directory: src-tauri
-        run: cargo build --release --locked --no-default-features --features server --bin openalgo-server
+        run: |
+          # The tool itself is built without the job's -D warnings.
+          env -u RUSTFLAGS cargo install --locked cargo-auditable@0.7.8
+          cargo auditable build --release --locked --no-default-features --features server --bin openalgo-server
       - name: The binary carries the strategy engine (dist/runner-embedded.js)
         run: server/ci/check-engine.sh src-tauri/target/release/openalgo-server dist/runner-embedded.js
       - name: Built on the oldest supported glibc (2.35)
@@ -209,6 +217,15 @@ jobs:
       - name: hadolint
         run: docker run --rm -i hadolint/hadolint:v2.16.1@sha256:e34c5043282e5d76212d5aff8e0cf002fb9348d6ccf19bd487b4a4675a16ff6d hadolint --failure-threshold info - < Dockerfile
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: The app's version, for the image's version label
+        # The installers refuse an image published under a version tag whose
+        # label names another version (check_image_version, L3 of the
+        # 1.0.14 audit); release.yml checks it before tagging.
+        id: version
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)
+          [ -n "$version" ] || { echo "::error::No version in src-tauri/Cargo.toml."; exit 1; }
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
       - id: meta
         uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
@@ -216,6 +233,7 @@ jobs:
           labels: |
             org.opencontainers.image.title=OpenAlgo server
             org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.version=${{ steps.version.outputs.version }}
       - name: Build for the tests
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:

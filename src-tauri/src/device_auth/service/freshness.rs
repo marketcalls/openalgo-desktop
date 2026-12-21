@@ -22,7 +22,8 @@
 use crate::db::sqlite::user;
 use crate::device_auth::audit;
 use crate::error::Result;
-use crate::server::ratelimit::SignInSource;
+use crate::server::ratelimit::{Claim, SignInSource};
+use crate::server::session_checks::{self, SessionCheck};
 use crate::server::source::Source;
 use crate::session::web::WebSession;
 use crate::state::AppState;
@@ -214,6 +215,35 @@ pub enum ConfirmRefusal {
     Wrong { with_code: bool },
     /// The sign-in budget of this source asks to wait (`reason: busy`).
     Busy(Duration),
+    /// The session gave too many wrong answers and was ended
+    /// (`server::session_checks`): sign in again.
+    SignedOut,
+}
+
+/// The confirmation's sign-in budgets, claimed before anything is checked.
+/// The session is signed in: strangers spending the account's remote
+/// budget never hold its owner's confirmation up; this source's own budget
+/// does, and the session's own, which no number of addresses adds to
+/// (security audit 2026-12-21, M5).
+fn claim_budgets(
+    ctx: &AppState,
+    session_id: &str,
+    source: SignInSource,
+) -> std::result::Result<(Claim, SessionCheck), ConfirmRefusal> {
+    let session_check = session_checks::claim(ctx, session_id).ok_or(ConfirmRefusal::SignedOut)?;
+    let standing =
+        crate::server::sign_in_proofs::Standing::signed_in(ctx.security.account_generation());
+    match ctx
+        .limiter
+        .backoff
+        .claim_as(source, Some(standing), ctx.limiter.now())
+    {
+        Ok(attempt) => Ok((attempt, session_check)),
+        Err(wait) => {
+            ctx.limiter.session_checks.give_back(&session_check);
+            Err(ConfirmRefusal::Busy(wait))
+        }
+    }
 }
 
 /// The approval page's "Confirm your password" (web `confirm_password`):
@@ -257,11 +287,11 @@ pub fn confirm_password(
         ctx.device_auth.approvals.released(&claim);
         return Ok(Err(ConfirmRefusal::TotpRequired));
     }
-    let attempt = match ctx.limiter.backoff.claim(source, ctx.limiter.now()) {
-        Ok(a) => a,
-        Err(wait) => {
+    let (attempt, session_check) = match claim_budgets(ctx, c.session_id, source) {
+        Ok(claimed) => claimed,
+        Err(refusal) => {
             ctx.device_auth.approvals.released(&claim);
-            return Ok(Err(ConfirmRefusal::Busy(wait)));
+            return Ok(Err(refusal));
         }
     };
     let checked = check(ctx, c, &row, needs_code, code);
@@ -270,6 +300,7 @@ pub fn confirm_password(
         Err(e) => {
             ctx.device_auth.approvals.released(&claim);
             ctx.limiter.backoff.release(&attempt);
+            ctx.limiter.session_checks.give_back(&session_check);
             return Err(e);
         }
     };
@@ -281,8 +312,11 @@ pub fn confirm_password(
             true,
             json!({"failures_in_window": count, "locked": locked}),
         );
+        let signed_out = session_checks::end_if_spent(ctx, c.session_id);
         return Ok(Err(if locked {
             ConfirmRefusal::Locked
+        } else if signed_out {
+            ConfirmRefusal::SignedOut
         } else {
             ConfirmRefusal::Wrong {
                 with_code: needs_code,
@@ -291,6 +325,7 @@ pub fn confirm_password(
     }
     // A password check of a signed-in session proves no new source.
     let _ = ctx.limiter.backoff.succeed(&attempt);
+    ctx.limiter.session_checks.give_back(&session_check);
     if !ctx.device_auth.approvals.succeeded(&claim, Instant::now()) {
         return Ok(Err(ConfirmRefusal::Locked));
     }

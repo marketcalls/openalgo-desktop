@@ -16,6 +16,8 @@ const OTHER_VISITOR: &str = "203.0.113.8";
 const DEVICE: &str = "192.168.1.50";
 const DOMAIN: &str = "algo.example.com";
 const SITE: &str = "https://algo.example.com";
+/// The instance's proxy secret, as the installers write it.
+const SECRET: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
 fn ip(s: &str) -> IpAddr {
     s.parse().unwrap()
@@ -37,13 +39,26 @@ fn behind_proxy(h: &H) {
         Some(crate::server::source::TrustedProxy {
             address: ip(PROXY),
             header: crate::server::source::ClientIpHeader::RealIp,
+            secret: Some(crate::server::source::ProxySecret::new(SECRET).unwrap()),
         }),
     );
     h.ctx().reload_config().unwrap();
 }
 
-/// The request as nginx forwards it for `visitor` (`Host` is the domain).
+/// The request as nginx forwards it for `visitor` (`Host` is the domain),
+/// with the proxy's secret.
 fn proxied(r: Request<Body>, visitor: &str) -> Request<Body> {
+    let mut r = forged(r, visitor);
+    r.headers_mut().insert(
+        crate::server::source::PROXY_SECRET_HEADER,
+        SECRET.parse().unwrap(),
+    );
+    r
+}
+
+/// The same request without the proxy's secret: a program on the server
+/// writing nginx's headers itself.
+fn forged(r: Request<Body>, visitor: &str) -> Request<Body> {
     let mut r = from_peer(r, PROXY);
     r.headers_mut()
         .insert(header::HOST, DOMAIN.parse().unwrap());
@@ -327,11 +342,83 @@ async fn mcp_behind_the_proxy_is_not_local() {
         assert_eq!(s, StatusCode::NOT_FOUND, "{}", visitor);
     }
     let (s, _, _) = h.send(from_peer(call(), PROXY)).await;
-    if crate::edition::SERVER {
-        assert_eq!(s, StatusCode::NOT_FOUND);
-    } else {
-        assert_ne!(s, StatusCode::NOT_FOUND);
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// Security audit 2026-12-21, M2: a program on the server that connects
+/// to the app from the proxy's address and writes nginx's headers itself,
+/// without the proxy's secret or with a wrong one, names nobody: its
+/// failed sign-ins spend the shared tunnel budget, never the visitor's it
+/// claimed, and it gets no https. M1: a program on another loopback
+/// address is not this computer either: no `/mcp` with Remote MCP off, no
+/// sign-in without a page's `Origin`.
+#[tokio::test]
+async fn a_request_without_the_proxys_secret_is_not_proxied() {
+    fn no_secret(r: Request<Body>) -> Request<Body> {
+        forged(r, VISITOR)
     }
+    fn wrong_secret(r: Request<Body>) -> Request<Body> {
+        let mut r = forged(r, VISITOR);
+        r.headers_mut().insert(
+            crate::server::source::PROXY_SECRET_HEADER,
+            SECRET.replace('f', "e").parse().unwrap(),
+        );
+        r
+    }
+    fn on_the_site(r: Request<Body>) -> Request<Body> {
+        let mut r = over_https(r);
+        r.headers_mut()
+            .insert(header::ORIGIN, SITE.parse().unwrap());
+        r
+    }
+    let tunnel = SignInSource::Tunnel;
+    let visitor = SignInSource::Network(ip(VISITOR));
+    for (what, make) in [
+        ("no secret", no_secret as fn(Request<Body>) -> Request<Body>),
+        ("a wrong secret", wrong_secret),
+    ] {
+        let h = H::new();
+        h.setup();
+        behind_proxy(&h);
+        let (s, v) = h.json(on_the_site(make(wrong_login()))).await;
+        assert_eq!(s, StatusCode::UNAUTHORIZED, "{}: {}", what, v);
+        assert_eq!(failures(&h, tunnel), 1, "{}", what);
+        assert_eq!(failures(&h, visitor), 0, "{}", what);
+        // The proxy does not vouch for https, whatever X-Forwarded-Proto
+        // says. (HSTS may still be sent: the request names the https
+        // public host, W5.)
+        let r = over_https(make(get("/auth/csrf-token")));
+        let proxy = h.ctx().server_config().trusted_proxy;
+        assert!(
+            !crate::server::source::proxied_https(Some(ip(PROXY)), proxy, r.headers()),
+            "{}",
+            what
+        );
+    }
+    // With the secret the same sign-in is the visitor's.
+    let h = H::new();
+    h.setup();
+    behind_proxy(&h);
+    let (s, v) = h.json(site_page(wrong_login(), VISITOR)).await;
+    assert_eq!(s, StatusCode::UNAUTHORIZED, "{}", v);
+    assert_eq!(failures(&h, visitor), 1);
+    assert_eq!(failures(&h, tunnel), 0);
+    let r = site_page(get("/auth/csrf-token"), VISITOR);
+    let proxy = h.ctx().server_config().trusted_proxy;
+    assert!(crate::server::source::proxied_https(
+        Some(ip(PROXY)),
+        proxy,
+        r.headers()
+    ));
+    // 127.0.0.2 behind the proxy is not this computer.
+    let mut mcp = post_json("/mcp", json!({"jsonrpc": "2.0", "id": 1, "method": "ping"}));
+    mcp.headers_mut()
+        .insert(header::AUTHORIZATION, "Bearer not-a-token".parse().unwrap());
+    let (s, _, _) = h.send(from_peer(mcp, "127.0.0.2")).await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+    let (s, v) = h.json(from_peer(wrong_login(), "127.0.0.2")).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
+    assert_eq!(failures(&h, SignInSource::Local), 0);
 }
 
 /// In the server build a visitor's loopback `Origin` is a page on the

@@ -1,7 +1,10 @@
 //! The operator's terminal for `setup` and `reset`: answers typed at the
 //! prompt, passwords without echo. Only a terminal is accepted: a password
 //! never comes from a pipe, a file, an argument or the environment, so it
-//! cannot end up in a shell history, a process list or a unit file.
+//! cannot end up in a shell history, a process list or a unit file; and
+//! the authenticator's key and QR code are shown only on a terminal, never
+//! written to a pipe or a file that keeps them (security audit 2026-12-21,
+//! L5).
 
 use crate::security::Secret;
 use std::io::{BufRead, IsTerminal, Write};
@@ -20,9 +23,11 @@ pub(super) trait Terminal {
 /// Said when standard input is not a terminal.
 pub(super) fn not_a_terminal(command: &str) -> String {
     format!(
-        "openalgo-server {} asks for the password on the terminal, so run it in one (for example \
-         over SSH, or with docker compose exec -it). It never reads a password from a pipe, a \
-         file, an argument or the environment. Nothing was changed.",
+        "openalgo-server {} asks for the password on the terminal and shows the authenticator's \
+         key there, so run it in one, with its input and output on the terminal (for example \
+         over SSH, or with docker compose run --rm -it). It never reads a password from a pipe, \
+         a file, an argument or the environment, and never writes the key to one. Nothing was \
+         changed.",
         command
     )
 }
@@ -34,9 +39,11 @@ const INPUT_ENDED: &str = "The input ended before every answer was given. Nothin
 pub(super) struct Tty;
 
 impl Tty {
-    /// The terminal, or the sentence refusing to run without one.
+    /// The terminal, or the sentence refusing to run without one: input
+    /// and output both on it.
     pub(super) fn open(command: &str) -> Result<Self, String> {
-        if std::io::stdin().is_terminal() && no_echo_supported() {
+        if std::io::stdin().is_terminal() && std::io::stdout().is_terminal() && no_echo_supported()
+        {
             Ok(Tty)
         } else {
             Err(not_a_terminal(command))
