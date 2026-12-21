@@ -50,22 +50,31 @@ prepare() {
 
 # Let's Encrypt reaches the server on port 80, so in every install log the
 # firewall step comes before the certificate step.
+# The first line of <file> matching the extended regex <pattern>, or nothing.
+# (A grep without a match fails the pipeline, which set -e would end on.)
+first_line() {
+    awk -v re="$2" '$0 ~ re {print NR; exit}' "$1"
+}
+
 check_firewall_first() {
     local log fw cert seen=0
     step "The firewall opens HTTP and HTTPS before the certificate"
-    for log in /var/log/openalgo-install/install*.log; do
+    for log in "${OPENALGO_INSTALL_LOGS:-/var/log/openalgo-install}"/install*.log; do
         [ -f "$log" ] || continue
-        cert=$(grep -nE "self-signed certificate for|Getting a certificate for|^Certificate for .*: already there" "$log" | head -n 1 | cut -d: -f1)
-        [ -n "$cert" ] || continue
+        cert=$(first_line "$log" "self-signed certificate for|Getting a certificate for|^Certificate for .*: already there")
+        if [ -z "$cert" ]; then
+            echo "$(basename "$log"): stopped before the certificate step"
+            continue
+        fi
         seen=1
-        fw=$(grep -n "^Firewall: only SSH, HTTP and HTTPS in" "$log" | head -n 1 | cut -d: -f1)
+        fw=$(first_line "$log" "^Firewall: only SSH, HTTP and HTTPS in")
         if [ -n "$fw" ] && [ "$fw" -lt "$cert" ]; then
             ok "$(basename "$log"): firewall (line ${fw}) before the certificate (line ${cert})"
         else
             bad "$(basename "$log"): the certificate (line ${cert}) comes before the firewall (line ${fw:-none})."
         fi
     done
-    [ "$seen" -eq 1 ] || bad "No install log reached the certificate step."
+    [ "$seen" -eq 1 ] || bad "No install log in ${OPENALGO_INSTALL_LOGS:-/var/log/openalgo-install} reached the certificate step."
     grep -Eq "^Nginx Full +ALLOW" /tmp/ufw.txt && ok "ufw lets HTTP and HTTPS in" || bad "ufw does not let HTTP and HTTPS in (Nginx Full)."
 }
 
