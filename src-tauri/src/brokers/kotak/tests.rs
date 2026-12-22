@@ -680,6 +680,26 @@ fn master_contract_per_segment_rules() {
     assert!(r.by_symbol("BFO", "SENSEX29OCT26FUT").is_some());
 }
 
+/// Kotak numbers each exchange on its own: token 590145 was SILVERBEES on
+/// BSE and NATURALGAS27APR27FUT on MCX (web openalgo#2881, which lost the
+/// later segment's row).
+#[test]
+fn a_token_shared_by_two_exchanges_keeps_both_contracts() {
+    let mut all = rows_of("BSE_CM");
+    let mut mcx = rows_of("MCX_FO");
+    let shared = all[0].token.clone();
+    mcx[0].token = shared.clone();
+    let (cash, contract) = (all[0].clone(), mcx[0].clone());
+    all.extend(mcx);
+    let r = SymbolResolver::new();
+    r.load(all);
+    for want in [cash, contract] {
+        let by_token = r.by_token(&want.exchange, &shared).unwrap();
+        assert_eq!(by_token.symbol, want.symbol);
+        assert!(r.by_symbol(&want.exchange, &want.symbol).is_some());
+    }
+}
+
 #[test]
 fn master_contract_helpers() {
     assert_eq!(
