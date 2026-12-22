@@ -20,16 +20,34 @@ const SPIN: &str = "version 1\n\nstrategy(\"Spin\", qty = 1)\n\nspins = 0.0\nwhi
 /// Holds an array at the engine's element ceiling from its first bar.
 const HOARD: &str = "version 1\n\nstrategy(\"Hoard\", qty = 1)\n\nvar kept: array<number> = []\nfor i = 1 to 1_000_000\n    push(kept, close)\nplot(size(kept), \"Held\")\n";
 
+/// Orders nothing at all from bar `index` on, which the engine refuses
+/// (OS7004): the script stops on that bar.
+fn stops_on_bar(index: usize) -> String {
+    format!("version 1\n\nstrategy(\"Stops\", qty = 1)\n\nif bar.index >= {index}\n    buy(qty = 0)\n")
+}
+
+/// Reads another instrument, which this engine does not load (OS6006).
+const NOT_LOADED: &str = "version 1\n\nstrategy(\"Other\", qty = 1)\n\nx = req.symbol(\"NSE:INFY\", \"1m\", close)\nplot(x, \"x\")\n";
+
 const WAIT: Duration = Duration::from_secs(120);
+
+/// A run that ended is not running a moment later. Far below the heartbeat
+/// (60 s here), which ends a run nothing answers for with another reason.
+const AT_ONCE: Duration = Duration::from_secs(15);
 
 /// The runner with the embedded host instead of the recording one.
 async fn embedded(limits: RunLimits) -> (T, Arc<EmbeddedHost>) {
+    embedded_with(limits, runner_bundle()).await
+}
+
+/// As [`embedded`], running `bundle` in place of the runner's own.
+async fn embedded_with(limits: RunLimits, bundle: Arc<str>) -> (T, Arc<EmbeddedHost>) {
     let t = setup().await;
     let host = Arc::new(EmbeddedHost::with(
         &t.h.ctx,
         tokio::runtime::Handle::current(),
         limits,
-        Some(runner_bundle()),
+        Some(bundle),
     ));
     t.h.ctx.trading.runner.set_host(host.clone());
     (t, host)
@@ -147,6 +165,88 @@ async fn a_live_run_trades_its_new_bar_in_the_sandbox_and_pauses_cleanly() {
     assert_eq!(host.open_count(), 0);
     assert!(!t.h.ctx.trading.runner.is_running(&id));
     assert_eq!(t.fake.placed.lock().len(), 1);
+}
+
+/// Wait for `run` to end by itself, at once, and answer its log: it ended
+/// once, and its thread with it.
+async fn ended_at_once(t: &T, host: &EmbeddedHost, run: &str) -> String {
+    until(AT_ONCE, "the run to end by itself", || {
+        !t.h.ctx.trading.runner.is_running(run)
+    })
+    .await;
+    until(AT_ONCE, "its thread to end", || host.open_count() == 0).await;
+    let said = log_of(t, run);
+    assert_eq!(said.matches("=== Stopped: ").count(), 1, "{}", said);
+    said
+}
+
+/// The session ended before it had told anyone, so the run was shown as
+/// running, with nothing executing its bars or its exits, until the
+/// heartbeat ended it 90 seconds later with another reason.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_that_stops_on_a_live_bar_ends_its_run_at_once_with_its_reason() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    let id = deploy_script(&t, "stops.oscript", &stops_on_bar(3), "SBIN").await;
+    t.start(&id).await;
+    until(WAIT, "the replay", || {
+        log_of(&t, &id).contains("Replayed 3 bars of history")
+    })
+    .await;
+    t.fake.more_bars.store(1, Ordering::SeqCst);
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    let said = ended_at_once(&t, &host, &id).await;
+    assert!(
+        said.contains("=== Stopped: stops.oscript stopped on bar 3: OS7004 "),
+        "{}",
+        said
+    );
+    assert!(t.fake.placed.lock().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_that_stops_in_its_replay_ends_its_run_at_once_with_its_reason() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    let id = deploy_script(&t, "stops.oscript", &stops_on_bar(1), "SBIN").await;
+    t.start(&id).await;
+    let said = ended_at_once(&t, &host, &id).await;
+    assert!(
+        said.contains("=== Stopped: stops.oscript stopped on bar 1: OS7004 "),
+        "{}",
+        said
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_script_the_engine_does_not_load_ends_its_run_at_once_with_its_reason() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    let id = deploy_script(&t, "other.oscript", NOT_LOADED, "SBIN").await;
+    t.start(&id).await;
+    let said = ended_at_once(&t, &host, &id).await;
+    assert!(
+        said.contains("=== Stopped: other.oscript could not be loaded: OS6006 "),
+        "{}",
+        said
+    );
+}
+
+/// The host's own half: a session that settles, or fails, having told
+/// nobody still ends its run.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_session_that_settles_without_a_word_ends_its_run_at_once() {
+    for settles in ["Promise.resolve()", "Promise.reject(new Error('gone'))"] {
+        let bundle = format!("var openalgoRunner = {{ startRun: () => {} }};", settles);
+        let (t, host) = embedded_with(RunLimits::default(), Arc::from(bundle)).await;
+        let id = deploy_script(&t, "t.oscript", UP_CLOSE, "SBIN").await;
+        t.start(&id).await;
+        let said = ended_at_once(&t, &host, &id).await;
+        assert!(
+            said.contains(
+                "=== Stopped: t.oscript was stopped because its run ended without a reason OpenAlgo could read. Nothing further was sent for it."
+            ),
+            "{}",
+            said
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

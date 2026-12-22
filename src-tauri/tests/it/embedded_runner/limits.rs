@@ -79,6 +79,7 @@ fn every_sentence_names_the_strategy_and_says_nothing_further_was_sent() {
             budget: Duration::from_secs(120),
             replaying: true,
         },
+        ScriptStop::Ended,
         ScriptStop::Failed("detail for the log".into()),
     ];
     for stop in stops {

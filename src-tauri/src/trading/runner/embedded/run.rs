@@ -4,8 +4,12 @@
 //! The thread creates one QuickJS runtime with the run's limits, evaluates
 //! the bundle and calls `openalgoRunner.startRun(run, token, host)`, then
 //! drives the run's events until the session ends, the run is closed, or
-//! the host stops it for memory or time. A run the host stopped ends as a
-//! page that stopped ends: its channel's `/ended` with the trader's sentence.
+//! the host stops it for memory or time. A run that was not closed ends as a
+//! page that stopped ends: its channel's `/ended` with the trader's
+//! sentence. That includes a session that settled by itself: nothing runs
+//! its bars or its exits any more, so it must not go on being shown as
+//! running. The runner answers a run it has ended already with a refusal, so
+//! this word is never a second end.
 
 use super::event_loop::{Event, EventLoop, Next};
 use super::limits::{RunLimits, ScriptStop};
@@ -34,8 +38,8 @@ pub(super) struct RunStart {
     pub watch: Arc<Watch>,
     pub sender: SyncSender<Event>,
     pub events: Receiver<Event>,
-    /// The request that tells the runner a run the host stopped has ended;
-    /// the host aborts it if the run is closed first.
+    /// The request that tells the runner a run nobody closed has ended; the
+    /// host aborts it if the run is closed first.
     pub ending: Arc<Mutex<Option<JoinHandle<()>>>>,
 }
 
@@ -54,22 +58,27 @@ pub(super) fn run(start: RunStart) {
         ending,
     } = start;
     let lp = EventLoop::new(channel.clone(), sender, events);
-    let outcome = ScriptRuntime::watched(&limits, watch).and_then(|script| {
-        let result = session(&script, &lp, &limits, &bundle, (&run_id, &token));
-        // Every callback the loop holds goes before the runtime it lives in.
-        lp.clear();
-        result
-    });
-    let Err(stop) = outcome else {
-        return;
+    let stop = match ScriptRuntime::watched(&limits, watch) {
+        Ok(script) => {
+            let stop = session(&script, &lp, &limits, &bundle, (&run_id, &token));
+            // Every callback the loop holds goes before the runtime it
+            // lives in.
+            lp.clear();
+            stop
+        }
+        Err(refused) => refused,
     };
     let Some(sentence) = stop.sentence(&file) else {
         return;
     };
-    if let ScriptStop::Failed(detail) = &stop {
-        tracing::error!("The strategy engine failed for {}: {}", run_id, detail);
-    } else {
-        tracing::warn!("{}", sentence);
+    match &stop {
+        ScriptStop::Failed(detail) => {
+            tracing::error!("The strategy engine failed for {}: {}", run_id, detail);
+        }
+        // Usually a run that was closed a moment ago: the runner logs the
+        // end if it was still running.
+        ScriptStop::Ended => {}
+        _ => tracing::warn!("{}", sentence),
     }
     let call = PageCall {
         method: "POST".into(),
@@ -80,42 +89,46 @@ pub(super) fn run(start: RunStart) {
     *ending.lock() = Some(channel.send(call, |_| {}));
 }
 
-/// Load the bundle, start the session, drive it to its end.
+/// Load the bundle, start the session, drive it to its end; answers why it
+/// ended.
 fn session(
     script: &ScriptRuntime,
     lp: &EventLoop,
     limits: &RunLimits,
     bundle: &str,
     (run_id, token): (&str, &str),
-) -> Result<(), ScriptStop> {
-    script
+) -> ScriptStop {
+    let started = script
         .evaluate(bundle, limits.replay_budget)
-        .map_err(while_replaying)?;
-    let done = script
-        .turn(limits.replay_budget, |ctx| {
-            let host = lp.install(ctx)?;
-            let runner: Object = ctx.globals().get("openalgoRunner")?;
-            let start: Function = runner.get("startRun")?;
-            let promise: Promise = start.call((run_id, token, host))?;
-            Ok(Persistent::save(ctx, promise))
-        })
-        .map_err(while_replaying)?;
-    drive(script, lp, limits, &done)
+        .and_then(|()| {
+            script.turn(limits.replay_budget, |ctx| {
+                let host = lp.install(ctx)?;
+                let runner: Object = ctx.globals().get("openalgoRunner")?;
+                let start: Function = runner.get("startRun")?;
+                let promise: Promise = start.call((run_id, token, host))?;
+                Ok(Persistent::save(ctx, promise))
+            })
+        });
+    match started {
+        Ok(done) => drive(script, lp, limits, &done),
+        Err(stop) => while_replaying(stop),
+    }
 }
 
-/// Deliver events and timers until the session's promise settles.
+/// Deliver events and timers until the run is closed or stopped, or its
+/// session's promise settles; answers which.
 fn drive(
     script: &ScriptRuntime,
     lp: &EventLoop,
     limits: &RunLimits,
     done: &Persistent<Promise<'static>>,
-) -> Result<(), ScriptStop> {
+) -> ScriptStop {
     loop {
         if script.watch().stopped() {
-            return Err(ScriptStop::Stopped);
+            return ScriptStop::Stopped;
         }
         if settled(script, done) {
-            return Ok(());
+            return ScriptStop::Ended;
         }
         let replaying = !lp.is_live();
         let budget = if replaying {
@@ -138,9 +151,9 @@ fn drive(
                 tracing::warn!("A strategy's callback failed: {}", detail);
             }
             Err(ScriptStop::OverBudget { budget, .. }) => {
-                return Err(ScriptStop::OverBudget { budget, replaying });
+                return ScriptStop::OverBudget { budget, replaying };
             }
-            Err(other) => return Err(other),
+            Err(other) => return other,
         }
     }
 }

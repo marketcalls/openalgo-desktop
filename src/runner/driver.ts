@@ -151,6 +151,8 @@ export class Driver {
   private reported: PageState = { waiting: false, stuck: false }
   private retryTimer: ReturnType<typeof setTimeout> | null = null
   private asking = false
+  /** The app being told that the script stopped, and why (see `told`). */
+  private telling: Promise<void> = Promise.resolve()
   private currentTime = 0
   private readonly lines: string[] = []
   private readonly barMs: number | null
@@ -183,6 +185,17 @@ export class Driver {
   /** Whether a batch is pending an answer from the app. */
   get isWaiting(): boolean {
     return this.waiting !== null
+  }
+
+  /**
+   * Settles once the app has been told that the script stopped, if it did;
+   * never rejects. A session waits for it before it ends: the server's
+   * engine ends with its session, and a request not sent by then is never
+   * sent, so the run would go on being shown as running with nothing
+   * executing its bars or its exits.
+   */
+  get told(): Promise<void> {
+    return this.telling
   }
 
   say(line: string): void {
@@ -252,7 +265,7 @@ export class Driver {
     this.stopRetrying()
     this.stopped = true
     this.say(message)
-    void this.flush().then(() => this.transport.ended(message).catch(() => undefined))
+    this.telling = this.flush().then(() => this.transport.ended(message).catch(() => undefined))
   }
 
   private reject(intents: readonly OrderIntent[], text: string): void {
