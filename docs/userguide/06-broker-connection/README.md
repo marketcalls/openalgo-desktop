@@ -122,8 +122,8 @@ What happens next depends on how your broker signs in:
 | Kind | Brokers | What you do |
 | --- | --- | --- |
 | On the broker's website | Zerodha, Fyers, Upstox, Dhan, Arrow, Paytm Money, Pocketful, HDFC Sky, HDFC Securities, IIFL Capital, Alice Blue, CompositEdge, Flattrade, Shoonya, Zebu, TradeSmart, Rupeezy, Nuvama | Log in on the broker's page and approve access; the broker sends you back to OpenAlgo |
-| A form in the app | Angel One, Kotak Securities, 5 Paisa, Firstock, Motilal Oswal, mStock, Tradejini, Nubra, IndMoney, Definedge, Groww; Samco on its own **Connect** page | Type the TOTP, PIN, OTP or password the card asks for. OpenAlgo uses them for that login only and does not save them |
-| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, RMoney, Wisdom Capital, CoinDCX, Delta Exchange, Sahi, Dhan (Sandbox) | Nothing to type |
+| A form in the app | Angel One, Kotak Securities, 5 Paisa, Firstock, Motilal Oswal, mStock, Tradejini, Nubra, IndMoney, Definedge, Groww, Sahi (TOTP only if your key uses it); Samco on its own **Connect** page | Type the TOTP, PIN, OTP or password the card asks for. OpenAlgo uses them for that login only and does not save them |
+| One click from saved keys | 5 Paisa (XTS), JainamXts, Ibulls, IIFL, RMoney, Wisdom Capital, CoinDCX, Delta Exchange, Dhan (Sandbox) | Nothing to type |
 
 For the XTS brokers (and CompositEdge), also fill in the **Market Data App
 Key** and **Market Data Secret Key**: quotes and the live feed need them.

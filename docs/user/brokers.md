@@ -143,6 +143,7 @@ fresh code.
 | Motilal Oswal | User ID, password, date of birth, TOTP |
 | mStock by Mirae Asset | Password, TOTP |
 | Tradejini | CubePlus login PIN, TOTP |
+| Sahi | TOTP if your Sahi API key uses TOTP; leave it empty to sign in with the saved key and secret |
 | Nubra | The OTP that Nubra texts to your registered mobile when the form opens |
 | IndMoney | MPIN and TOTP |
 | Definedge | The OTP that Definedge sends to your registered mobile or email when the form opens |
@@ -167,7 +168,7 @@ Notes:
 ## Brokers that sign in with saved keys
 
 The Symphony XTS brokers (5 Paisa (XTS), JainamXts, Ibulls, IIFL, RMoney,
-Wisdom Capital), CoinDCX, Delta Exchange, Sahi and Dhan (Sandbox) sign in with the keys you saved:
+Wisdom Capital), CoinDCX, Delta Exchange and Dhan (Sandbox) sign in with the keys you saved:
 **Login with** signs you in with one click, with nothing to type. For the
 XTS brokers (and CompositEdge, which signs in on its own website), also fill
 in the **Market Data App Key** and **Market Data Secret Key** on the Broker

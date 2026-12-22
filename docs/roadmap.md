@@ -239,6 +239,12 @@ The engine work needs a design note the maintainer approves before it is built.
   - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
   - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
   - `update.sh` on a Docker host leaves `openalgo-ctl`, `common.sh` and the nginx files at the version of the last `install-docker.sh` run, and old images are never removed, so they fill the disk over time.
+  - A damaged Historify file (`historify.duckdb`) stops the whole app from opening, with no window that says why, unless the damage is only a crash log it cannot replay. It should be moved aside and reported, as that log is, and any other failure to open the data should be shown in a window (`state.rs` `Stores::open`, `desktop.rs`).
+  - An MCX option leaves the live expiry lists at 23:30 on its expiry day, also in the months the evening session runs to 23:55 (`options_service::cutoff`).
+  - The P&L Tracker leaves out what it could not read without saying so: positions carried from earlier days when the position book fails, and a traded symbol whose candles fail. The page should say what is missing (the web does the same).
+  - CSV files of the order book, trade book, positions and holdings write a negative number as text (`'-120.50`), because the guard against spreadsheet formulas takes the minus sign for one, and are named by the UTC date, so between 00:00 and 05:30 IST by the day before (the web does the same).
+  - The four book pages replace the rows last shown with the error when a refresh fails; they should keep them and say when they were read, as the Health page does (PROD-PAR-01).
+  - The comment on `order_router::should_route_to_pending` still says that the web executes an order whose mode cannot be read; it refuses since web #2702.
   - `change-domain.sh` moves nginx to the new domain before it sets the app's own addresses: if that last step fails, neither domain works until the script is run again, and the second run overwrites the saved copy of the old site.
   - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
   - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.

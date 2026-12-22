@@ -44,7 +44,7 @@ POST endpoints take the API key as `apikey` in the JSON body. GET endpoints (`/i
 }
 ```
 
-The `X-API-KEY` header is not read by `/api/v1` endpoints, exactly as on the web: a request that sends the key only in the header gets `400 {"status": "error", "message": {"apikey": ["Missing data for required field."]}}`. The Telegram and WhatsApp endpoints are the exception: they also read `X-API-KEY`.
+The `X-API-KEY` header is not read by `/api/v1` endpoints, exactly as on the web: a request that sends the key only in the header gets `400 {"status": "error", "message": {"apikey": ["Missing data for required field."]}}`. The Telegram, WhatsApp, Slack and Discord endpoints are the exception: they also read `X-API-KEY`.
 
 Requests are JSON with `Content-Type: application/json`. Request schemas are strict, as on the web: a field the endpoint does not know is refused with `Unknown field.` The exceptions are `/placegttorder` and `/modifygttorder`, which ignore extra fields, and `POST /chart`, which stores them. A trailing slash on the path is accepted (`/ping/` is `/ping`).
 
@@ -52,7 +52,7 @@ Never put broker credentials or broker tokens in these requests. The API key rea
 
 ## Endpoint Index
 
-The desktop serves **69 method/path pairs**: every one OpenAlgo web documents except the six portfolio and SIP backtester endpoints ([below](#not-in-the-desktop)). A resource with both GET and POST counts twice. All paths are under `/api/v1`.
+The desktop serves **72 method/path pairs**: every one OpenAlgo web documents except the six portfolio and SIP backtester endpoints ([below](#not-in-the-desktop)). A resource with both GET and POST counts twice, and so does `/sectorrotation`, which also answers with a slash at its end. All paths are under `/api/v1`.
 
 ### Order Management
 
@@ -188,6 +188,8 @@ The module's TradingView webhook, `POST http://127.0.0.1:5000/strategy/webhook/<
 | GET | `/telegram/stats` | [Telegram API](./telegram-services/README.md) |
 | GET, POST | `/telegram/preferences` | [Telegram API](./telegram-services/README.md) |
 | POST | `/whatsapp/notify` | [WhatsApp notification](./whatsapp-services/notify.md) |
+| POST | `/slack/notify` | [Alerts in the user guide](../userguide/23-telegram-bot/README.md) |
+| POST | `/discord/notify` | [Alerts in the user guide](../userguide/23-telegram-bot/README.md) |
 
 The Telegram resource counts as 11 method/path pairs. See also the [WhatsApp overview](./whatsapp-services/README.md).
 

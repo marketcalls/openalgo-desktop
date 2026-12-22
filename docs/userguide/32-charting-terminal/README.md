@@ -93,8 +93,8 @@ saved state cannot be read, it starts **off**.
 Orders from the chart are tagged with the strategy name `chart-trading` and
 follow Live or Analyze mode like every other order. They are sent with your
 API key, so with **Semi-Auto** on they wait in the
-[Action Center](../22-action-center/README.md) (the chart then reports
-"placeorder returned no orderid"), and dragging or cancelling an order line on
+[Action Center](../22-action-center/README.md) (the chart then says "Order
+waiting for your approval in Action Center"), and dragging or cancelling an order line on
 the chart is refused in Semi-Auto. Use the dock for those.
 
 Closing a position, cancelling and modifying work whether One-Click is on or

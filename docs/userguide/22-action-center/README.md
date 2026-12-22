@@ -36,7 +36,7 @@ API, exactly as on the web.
 | --- | --- |
 | Programs using your API key: Python scripts, Amibroker, Excel, TradingView or GoCharting alerts sent to `/api/v1`, AI clients (MCP) | New orders wait for approval |
 | Chartink strategies | New orders wait for approval (they use the API path) |
-| New orders from the app's order windows: the Place Order dialog, the Strategy Builder's basket, Arbitrage, and Buy and Sell on the charting terminal | Wait for approval. On the chart the order is reported as "placeorder returned no orderid"; it is not lost, it is waiting in the Action Center |
+| New orders from the app's order windows: the Place Order dialog, the Strategy Builder's basket, Arbitrage, and Buy and Sell on the charting terminal | Wait for approval. The chart says "Order waiting for your approval in Action Center" |
 | A Live OpenScript run started from the charting terminal | Its orders wait for approval, and the run follows each one (below) |
 | Close, cancel and modify buttons on the app's pages (Positions, Order Book, the terminal's bottom dock), and the scalping terminal | Sent at once. They are you acting in the app |
 | The strategy module's Live runs (the **Strategies** page) | Sent at once. A stop-loss exit that waits for a person is not a stop loss |

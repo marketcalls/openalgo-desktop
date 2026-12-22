@@ -229,12 +229,6 @@ positions in Live mode.
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
 | Problems | Logged | A `scalping_protection` alert on the Health page |
 
-## Known gaps
-
-As of this writing, the One-Click badge in the header reads "One-Click
-ARMED" when One-Click is on, a word the desktop's vocabulary rules do not use
-on screen; it means One-Click is on.
-
 ## Developer reference
 
 | Piece | Where |

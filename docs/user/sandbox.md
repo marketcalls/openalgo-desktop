@@ -45,7 +45,9 @@ its results are a check of your order flow, not a forecast of live results.
   included.
 - **Fills depend on your broker's prices.** With no broker connected, or no
   usable price for a symbol (none at all, one outside the day's high and low,
-  or one older than 30 seconds), orders wait instead of filling. Market data
+  or one older than 30 seconds), orders wait instead of filling. A MARKET
+  order is refused when the symbol has no price at all and you hold no
+  position in it, because its margin cannot be worked out. Market data
   entitlements and outages at your broker affect the sandbox the same way.
 - **Margin is a simple leverage rule** (the leverage settings on the Sandbox
   page), not your broker's SPAN and exposure margin.

@@ -169,7 +169,7 @@ past 32, which lost a trailing stop's earlier peak and the dip after it
 (PROD-REL-01). Prices the reader itself missed are counted and raise a
 `strategy_ticks_missed` health alert.
 
-**Seeing it.** PR #178 (`origin/pr/health-feed-losses`) counts all of it:
+**Seeing it.** OpenAlgo counts all of it:
 
 | Count | Where | Resets |
 | --- | --- | --- |
@@ -183,7 +183,6 @@ reached a reader that had fallen behind and were skipped (scalping stops 30,
 apps on the market data feed 10). Each acts on the next update."). Folds alone
 never mark the feed as a warning; a skip or a drop does. See
 [Health monitoring](health-monitoring.md#market-data-freshness-and-skips).
-Without #178 the skips are written to the log only.
 
 What to do when skips keep appearing: subscribe fewer instruments, close the
 pages and programs you do not use, and keep other heavy work off the computer
@@ -243,7 +242,7 @@ from a misbehaving client:
 | One message | 1 MiB | Close 1009 |
 | Messages per connection | 6,000 burst, 1,000 a second; 8 MiB burst, 2 MiB a second | Close 1008 "too many messages" |
 | Subscriptions per client | 3,000 | The subscribe is refused with an error frame |
-| Connections | 64 from this computer; 256 in all; 32 per network address | Further connections are refused |
+| Connections | 64 from this computer; apart from those, 256 from other devices and the tunnel, 32 per network address; 64 more may wait while they authenticate | Further connections are refused |
 | Silence | A ping every 20 seconds; no frame from the client for 40 seconds | The connection is dropped |
 
 Subscribing every instrument in one message, or one per message as a script
@@ -292,10 +291,10 @@ wrong API key counts against that caller's failure budget.
 | | OpenAlgo web | OpenAlgo Desktop |
 | --- | --- | --- |
 | Pieces | Broker adapters, a ZeroMQ bus on port 5555, the WebSocket proxy on 8765, a `MarketDataService` for the backend | One process: the broker manager, bounded channels, the feed server on 8765; backend readers subscribe to the manager directly |
-| Broker connections | A pool of up to 3 connections of 1,000 symbols each | One connection per feed (market, depth, order updates), up to 3,000 instruments |
+| Broker connections | A pool of up to 3 connections of 1,000 symbols each | The same pool: up to 3 connections of 1,000 instruments each, fewer where the broker allows less |
 | Slow clients | Every tick forwarded; no server-side throttle in current code (the web's own architecture page still says 50 ms) | Every tick forwarded; a slow client's queue folds to the latest price per instrument |
 | Strategy readers | A 10,000-tick FIFO that sheds | Every price decided on arrival; only the actions wait, with missed prices counted |
-| Losses | Logged | Counted and shown in health (PR #178) |
+| Losses | Logged | Counted and shown in health |
 | Client limits | None | Message size, message budget, connection pools, handshake checks |
 | After a sign-out, a broker change or a new key | Closed with 1012 when the broker token changes; kept through a new API key | Closed with the error frame and 4401 on each |
 

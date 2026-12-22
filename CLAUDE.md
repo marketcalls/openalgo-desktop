@@ -237,8 +237,8 @@ All 40 web brokers are in scope, Delta Exchange and CoinDCX (crypto) among them.
 | --- | --- | --- |
 | Noren / Finvasia | generic `NorenBroker<Config>` with hooks | shoonya, flattrade, tradesmart, zebu (firstock is separate: own JSON transport) |
 | Symphony XTS | generic `XtsBroker<Config>` | fivepaisaxts, jainamxts, compositedge, rmoney, ibulls, wisdom, and others per the audit |
-| OAuth redirect | per broker | zerodha, upstox, fyers, dhan, groww, arrow, paytm, aliceblue, definedge, pocketful, hdfcsky, hdfcsecurities, rupeezy, nuvama (its feed is plain TCP, through a loopback line relay) |
-| Direct login + TOTP | per broker | angel, kotak, mstock, motilal, samco, sahi, tradejini, fivepaisa, nubra, indmoney |
+| OAuth redirect | per broker | zerodha, upstox, fyers, dhan, arrow, paytm, aliceblue, pocketful, hdfcsky, hdfcsecurities, rupeezy, nuvama (its feed is plain TCP, through a loopback line relay) |
+| Direct login + TOTP | per broker | angel, kotak, mstock, motilal, samco, sahi, tradejini, fivepaisa, nubra, indmoney, groww (TOTP, a pasted token or the saved keys), definedge (texted OTP) |
 | Bespoke | per broker | iiflcapital (REST + MQTT), deltaexchange (HMAC, `CRYPTO` exchange, leverage), coindcx (HMAC, `CRYPTO`, leverage, a Socket.IO relay) |
 
 Priority order: zerodha, fyers, upstox, dhan, kotak, groww, angel, then the
@@ -1417,12 +1417,13 @@ and add each new one here.
   60,000. The web multiplies P&L only. Capital stays in rupees and crypto
   prices in dollars, with no conversion; the user docs say so.
 - **Crypto books get P&L snapshots every day.** The 23:59 snapshot and
-  the catch-up backfill use the trading calendar (weekdays) for the Indian
-  exchanges, but a book that held or traded CRYPTO on a day gets that day's
-  snapshot, weekends included (`squareoff::snapshot_day`). The web applies
-  the trading calendar to every book. CRYPTO has no square-off time, so no
-  MIS sweep and no leftover-MIS settlement at the 03:00 boundary touches a
-  crypto position.
+  the catch-up backfill use the market calendar (no weekends, no holidays)
+  for the Indian exchanges, but a book that held or traded CRYPTO on a day
+  gets that day's snapshot, whatever the day (`squareoff::snapshot_day`).
+  The web snapshots every day on an install set up for a crypto broker and
+  follows the calendar otherwise; the desktop has no such switch and asks
+  the book. CRYPTO has no square-off time, so no MIS sweep and no
+  leftover-MIS settlement at the 03:00 boundary touches a crypto position.
 - **A size is never truncated.** A fractional smart-order `position_size`
   or GTT quantity is refused wherever it cannot be carried exactly: in the
   sandbox, on every venue but CRYPTO, and for any GTT
