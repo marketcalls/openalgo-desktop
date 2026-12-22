@@ -50,7 +50,9 @@ systemctl() {
     esac
 }
 same "the ports of ssh.socket" "$(ssh_ports | tr '\n' ' ')" "22 2200 2222 "
+same "fail2ban closes every SSH port" "$(fail2ban_jails 127.0.0.1/8 0 | grep '^port')" "port = ssh,2200,2222"
 SOCKET=off
+same "fail2ban with SSH on 22 alone" "$(fail2ban_jails 127.0.0.1/8 0 | grep '^port')" "port = ssh"
 same "ssh.socket off" "$(ssh_ports | tr '\n' ' ')" "22 "
 # ufw is only ever added to: every SSH port let in before it is turned on.
 SOCKET=on

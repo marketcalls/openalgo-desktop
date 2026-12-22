@@ -1758,11 +1758,13 @@ signin_jail_wanted() {
 # in 10 minutes, a 1 hour ban from HTTP and HTTPS only, so SSH is never
 # closed by it; the app's own limits slow a guesser long before that).
 # <ignore> is never banned by either; <signin_ignore> adds what only the
-# sign-in jail must never ban (the sites' proxies).
+# sign-in jail must never ban (the sites' proxies). A ban closes every port
+# SSH listens on: fail2ban's own default is port 22 alone.
 fail2ban_jails() {
     local ignore="$1" signin="$2" signin_ignore="${3:-}"
     printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file.\n'
-    printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
+    printf '[sshd]\nenabled = true\nport = ssh%s\n' "$(ssh_ports | awk '$1 != 22 {printf ",%s", $1}')"
+    printf 'maxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
     # Without rsyslog (Debian 12 and 13) SSH logins are only in the journal.
     [ -f /var/log/auth.log ] || printf 'backend = systemd\n'
     [ "$signin" -eq 1 ] || return 0
