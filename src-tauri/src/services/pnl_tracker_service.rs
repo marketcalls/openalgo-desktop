@@ -308,6 +308,62 @@ fn group_trades(trades: &[Value], today: NaiveDate) -> Vec<TradeGroup> {
     groups
 }
 
+/// Units of the position `key` that today's trades already draw under
+/// another product of the same contract: what those trades opened that the
+/// book no longer shows there. A trader converts a position (MIS bought,
+/// converted to CNC) and its trades keep the product they were made with;
+/// some brokers name the two books' products differently (Delta Exchange:
+/// NRML trades, CNC spot positions) or give trades none. Without this the
+/// position is drawn twice, once from its trades and once as carried
+/// forward. Signed: positive for a long position.
+fn moved_in(
+    key: &PositionKey,
+    groups: &[TradeGroup],
+    current: &[(PositionKey, PositionNow)],
+) -> f64 {
+    groups
+        .iter()
+        .filter(|(other, _)| {
+            other.symbol == key.symbol
+                && other.exchange == key.exchange
+                && other.product != key.product
+        })
+        .map(|(other, list)| {
+            let traded: f64 = list
+                .iter()
+                .map(|t| if t.action == "BUY" { t.qty } else { -t.qty })
+                .sum();
+            let row = current.iter().find(|(k, _)| k == other).map(|(_, p)| *p);
+            let left = row.unwrap_or_default();
+            // A carried position these trades closed is flat for that
+            // reason, not because it moved; so is one whose book is past
+            // what was traded, or on the other side of it.
+            let closed_carried =
+                left.quantity == 0.0 && left.pnl != 0.0 && closed_leg(list, left.pnl).is_some();
+            let still_there = left.quantity * traded.signum();
+            if closed_carried || still_there < 0.0 || still_there >= traded.abs() {
+                0.0
+            } else {
+                traded - left.quantity
+            }
+        })
+        .sum()
+}
+
+/// The part of `quantity` that `moved` does not account for.
+fn beyond_moved(quantity: f64, moved: f64) -> f64 {
+    if quantity * moved <= 0.0 {
+        return quantity;
+    }
+    let rest = quantity.abs() - moved.abs();
+    // Fractional crypto sizes do not subtract exactly.
+    if rest <= quantity.abs() * 1e-9 {
+        0.0
+    } else {
+        rest * quantity.signum()
+    }
+}
+
 /// A symbol's position windows from its trades, by start time: a buy
 /// opens a long window, a sell closes long windows first in first out
 /// (splitting one it closes in part) or, with none open, opens a short one.
@@ -619,6 +675,74 @@ where
     frame2
 }
 
+/// Join the positions carried into today: those still open that no trade of
+/// today explains, and those today's trades closed (their column replaces
+/// the one drawn from the trades alone). Whether any was joined.
+async fn join_carried<F, Fut>(
+    frame: &mut Frame,
+    groups: &[TradeGroup],
+    current: &[(PositionKey, PositionNow)],
+    history: &F,
+    (date, now): (NaiveDate, Ist),
+) -> bool
+where
+    F: Fn(String, String, NaiveDate) -> Fut,
+    Fut: Future<Output = Option<Candles>>,
+{
+    let mut carried = false;
+    for (key, pos) in current {
+        let col = key.column();
+        let traded = groups.iter().find(|g| &g.0 == key);
+        let moved = moved_in(key, groups, current);
+        if pos.quantity != 0.0 && traded.is_none() {
+            let carried_now = PositionNow {
+                quantity: beyond_moved(pos.quantity, moved),
+                ..*pos
+            };
+            if carried_now.quantity == 0.0 {
+                continue;
+            }
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
+                .await
+                .filter(|c| !c.is_empty())
+            else {
+                continue;
+            };
+            if frame.join(&col, &open_position_series(&c, now, &carried_now)) {
+                carried = true;
+            }
+        } else if pos.quantity == 0.0 && pos.pnl != 0.0 {
+            let Some(leg) = traded.and_then(|g| closed_leg(&g.1, pos.pnl)) else {
+                continue;
+            };
+            // Bought today under another product, converted and sold: its
+            // two trades already draw it.
+            let held = if leg.was_long {
+                leg.total_qty
+            } else {
+                -leg.total_qty
+            };
+            if beyond_moved(held, moved) == 0.0 {
+                continue;
+            }
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
+                .await
+                .filter(|c| !c.is_empty())
+            else {
+                continue;
+            };
+            let series = closed_leg_series(&leg, &c, now, pos.pnl);
+            if frame.has(&col) {
+                frame.drop(&col);
+            }
+            if frame.join(&col, &series) {
+                carried = true;
+            }
+        }
+    }
+    carried
+}
+
 /// The tracker body. `trades` and `positions` are the trade and position
 /// book rows; `history(symbol, exchange, date)` returns 1-minute candles
 /// (`None` when the broker had none).
@@ -657,40 +781,7 @@ where
         frame.join(&key.column(), &series);
     }
 
-    // Carried-forward positions.
-    let mut carried = false;
-    for (key, pos) in &current {
-        let col = key.column();
-        let traded = groups.iter().find(|g| &g.0 == key);
-        if pos.quantity != 0.0 && traded.is_none() {
-            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
-                .await
-                .filter(|c| !c.is_empty())
-            else {
-                continue;
-            };
-            if frame.join(&col, &open_position_series(&c, now, pos)) {
-                carried = true;
-            }
-        } else if pos.quantity == 0.0 && pos.pnl != 0.0 {
-            let Some(leg) = traded.and_then(|g| closed_leg(&g.1, pos.pnl)) else {
-                continue;
-            };
-            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
-                .await
-                .filter(|c| !c.is_empty())
-            else {
-                continue;
-            };
-            let series = closed_leg_series(&leg, &c, now, pos.pnl);
-            if frame.has(&col) {
-                frame.drop(&col);
-            }
-            if frame.join(&col, &series) {
-                carried = true;
-            }
-        }
-    }
+    let carried = join_carried(&mut frame, &groups, &current, &history, (date, now)).await;
 
     let totals: Vec<(i64, f64)> = if frame.cols.is_empty() && !current.is_empty() {
         let frame2 = open_positions_frame(&current, &history, date, now).await;
@@ -813,6 +904,90 @@ mod tests {
         // At 09:25 the close is 108: the carried 5 from 97 are worth 55,
         // and the round trip realized 30.
         assert_eq!(v["data"]["current_mtm"], 85.0, "{}", v);
+    }
+
+    /// The tracker's last mark at 09:25 for one contract, whose close is 100
+    /// until 09:17 and a rupee more each minute after, to 108.
+    async fn mark_at_0925(trades: Vec<Value>, positions: Vec<Value>) -> Value {
+        let now = Kolkata
+            .with_ymd_and_hms(2026, 10, 5, 9, 25, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let candles: Candles = (15..=25)
+            .map(|m| (ist(9, m), 100.0 + f64::from(m.saturating_sub(17))))
+            .collect();
+        let v = compute(&trades, &positions, now, |_, _, _| {
+            let c = candles.clone();
+            async move { Some(c) }
+        })
+        .await;
+        v["data"]["current_mtm"].clone()
+    }
+
+    fn traded(product: &str, action: &str, qty: i64, price: f64, at: &str) -> Value {
+        json!({"symbol": "SBIN", "exchange": "NSE", "product": product, "action": action,
+               "quantity": qty, "average_price": price,
+               "timestamp": format!("2026-10-05 {}", at)})
+    }
+
+    fn held(product: &str, quantity: i64, average: f64, pnl: f64) -> Value {
+        json!({"symbol": "SBIN", "exchange": "NSE", "product": product, "quantity": quantity,
+               "average_price": average, "ltp": 108.0, "pnl": pnl})
+    }
+
+    /// A converted position's trades keep the product they were made with,
+    /// so the position looked carried forward and was drawn a second time:
+    /// 10 bought at 100 and worth 80 at 108 showed as 160.
+    #[tokio::test]
+    async fn a_converted_position_is_drawn_once() {
+        let bought = || traded("MIS", "BUY", 10, 100.0, "09:17:00");
+        // Converted whole: the old row is gone, or stays with nothing in it.
+        let whole = held("CNC", 10, 100.0, 80.0);
+        assert_eq!(
+            mark_at_0925(vec![bought()], vec![whole.clone()]).await,
+            80.0
+        );
+        let emptied = held("MIS", 0, 0.0, 0.0);
+        assert_eq!(
+            mark_at_0925(vec![bought()], vec![emptied, whole]).await,
+            80.0
+        );
+        // Converted in part.
+        let halves = vec![held("MIS", 5, 100.0, 40.0), held("CNC", 5, 100.0, 40.0)];
+        assert_eq!(mark_at_0925(vec![bought()], halves).await, 80.0);
+        // Converted, then sold at 103 under the new product: 30 realized.
+        let sold = traded("CNC", "SELL", 10, 103.0, "09:20:00");
+        let flat = vec![held("CNC", 0, 0.0, 30.0)];
+        assert_eq!(mark_at_0925(vec![bought(), sold], flat).await, 30.0);
+    }
+
+    /// Delta Exchange names its trades NRML and its spot positions CNC, as
+    /// the web's adapter does: what was bought today is drawn from its
+    /// trade, and only what was there before as carried forward.
+    #[tokio::test]
+    async fn a_position_named_with_another_product_than_its_trades_is_drawn_once() {
+        let bought = traded("NRML", "BUY", 10, 100.0, "09:17:00");
+        let today = held("CNC", 10, 100.0, 80.0);
+        assert_eq!(mark_at_0925(vec![bought.clone()], vec![today]).await, 80.0);
+        let with_earlier = held("CNC", 15, 99.0, 135.0);
+        assert_eq!(
+            mark_at_0925(vec![bought.clone()], vec![with_earlier]).await,
+            125.0
+        );
+        // Trades a broker gives no product.
+        let mut unnamed = bought;
+        unnamed["product"] = json!("");
+        let mis = held("MIS", 10, 100.0, 80.0);
+        assert_eq!(mark_at_0925(vec![unnamed], vec![mis]).await, 80.0);
+    }
+
+    /// Two carried positions on one contract, one closed today: the other
+    /// did not come from it and is still drawn.
+    #[tokio::test]
+    async fn a_carried_position_beside_a_closed_one_is_still_drawn() {
+        let closed = traded("NRML", "BUY", 10, 103.0, "09:20:00");
+        let rows = vec![held("NRML", 0, 0.0, 20.0), held("CNC", 10, 97.0, 110.0)];
+        assert_eq!(mark_at_0925(vec![closed], rows).await, 130.0);
     }
 
     #[tokio::test]
