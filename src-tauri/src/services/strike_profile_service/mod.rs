@@ -15,6 +15,7 @@
 //! the other chain tools, which refuse such a chain (TOOLS-13), it is
 //! neither refused nor marked unavailable.
 
+use super::chain_tools_service::first_lot_size;
 use super::core::{float, Reply};
 use super::oi_units::{contract_expiry, units_per_oi};
 use super::options_service::{option_chain_answer, ChainAnswer};
@@ -301,7 +302,7 @@ fn column_units_per_oi(req: &ProfileRequest, body: &Value) -> f64 {
         .get("underlying")
         .and_then(Value::as_str)
         .unwrap_or(&req.underlying);
-    let lot = lot_size(body).as_f64().unwrap_or(1.0);
+    let lot = first_lot_size(body).and_then(|v| v.as_f64()).unwrap_or(1.0);
     let expiry = contract_expiry(body.get("expiry_date").and_then(Value::as_str));
     units_per_oi(&req.exchange, lot, underlying, expiry, 1.0)
 }
@@ -354,7 +355,7 @@ fn add_column(
         "dte": calendar_dte(expiry_ts, now),
         "years": float(py_round(years, 6)),
         "forward": float(py_round(forward, 2)),
-        "lot_size": lot_size(body),
+        "lot_size": first_lot_size(body),
         "available": true,
         "net_gex": float(r4(total_gex)),
         "net_dex": float(r4(total_dex)),
@@ -363,22 +364,6 @@ fn add_column(
         meta: meta.as_object().cloned().unwrap_or_default(),
         cells,
     });
-}
-
-/// The first leg's lot size: each row's call, else its put.
-fn lot_size(body: &Value) -> Value {
-    rows(body)
-        .iter()
-        .find_map(|row| {
-            let leg = ["ce", "pe"].iter().find_map(|s| {
-                row.get(*s)
-                    .filter(|l| l.as_object().is_some_and(|m| !m.is_empty()))
-            })?;
-            leg.get("lotsize")
-                .filter(|v| v.as_f64().is_some_and(|x| x != 0.0))
-                .cloned()
-        })
-        .unwrap_or(Value::Null)
 }
 
 /// Years to expiry from the chain's own expiry and server timestamps.

@@ -8,9 +8,11 @@ use super::chain_greeks::{add_leg_greeks, ChainTime};
 use super::expiry_cutoff::exercise_delivers_underlying;
 use super::*;
 use crate::analytics::parity_forward::{self as parity, CheckedForward, StrikePair};
+use crate::brokers::common::symbols::SymbolGeneration;
 use crate::brokers::types::{ChainQuoteRequest, ChainQuotes};
 use crate::error::AppError;
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 
 /// An option chain with what the broker could not supply: legs that came
 /// back without a quote, and legs whose open interest did not come back.
@@ -53,6 +55,8 @@ struct Prepared {
     strikes: Vec<f64>,
     atm: usize,
     window: Vec<WindowStrike>,
+    /// The master the window was read from; it holds the exact lot sizes.
+    master: Arc<SymbolGeneration>,
 }
 
 async fn prepare(
@@ -84,6 +88,7 @@ async fn prepare(
         strikes,
         atm,
         window,
+        master: snap,
     })
 }
 
@@ -138,7 +143,7 @@ pub async fn option_chain_structure(
     strike_count: Option<i64>,
 ) -> Result<Value, Reply> {
     let p = prepare(ctx, underlying, exchange, expiry_date, strike_count).await?;
-    let rows = chain_rows(&p.window, &HashMap::new(), p.atm);
+    let rows = chain_rows(&p.window, &HashMap::new(), p.atm, &p.master);
     Ok(chain_body(ctx, &p, rows, false, false, None))
 }
 
@@ -177,7 +182,7 @@ pub async fn option_chain_answer(
         .filter(|k| !quotes.contains_key(&k.symbol))
         .map(|k| k.symbol.clone())
         .collect();
-    let mut rows = chain_rows(&p.window, &quotes, p.atm);
+    let mut rows = chain_rows(&p.window, &quotes, p.atm, &p.master);
     let forward = if with_greeks {
         let r = interest_rate.unwrap_or(0.0) / 100.0;
         let time = chain_time(ctx, &p);
@@ -228,7 +233,7 @@ fn strike_window(strikes: &[f64], atm: usize, strike_count: Option<i64>) -> (usi
 
 /// The window's strikes with their CE and PE contracts from the master.
 fn window_strikes(
-    snap: &crate::brokers::common::symbols::SymbolGeneration,
+    snap: &SymbolGeneration,
     u: &Underlying,
     opt_ex: &str,
     window: &[f64],
@@ -298,13 +303,20 @@ fn chain_rows(
     window: &[WindowStrike],
     quotes: &HashMap<String, Quote>,
     atm: usize,
+    master: &SymbolGeneration,
 ) -> Vec<ChainRow> {
     window
         .iter()
         .map(|w| {
             let leg = |r: &Option<SymToken>, call: bool| {
-                r.as_ref()
-                    .map(|r| leg_json(r, &label(w.index, atm, call), quotes.get(&r.symbol)))
+                r.as_ref().map(|r| {
+                    leg_json(
+                        r,
+                        master.lotsize_json(r),
+                        &label(w.index, atm, call),
+                        quotes.get(&r.symbol),
+                    )
+                })
             };
             (w.strike, leg(&w.ce, true), leg(&w.pe, false))
         })

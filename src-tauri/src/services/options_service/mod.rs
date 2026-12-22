@@ -347,7 +347,8 @@ fn offset_index(offset: &str, atm: usize, call: bool, len: usize) -> Result<Opti
 pub struct ResolvedOption {
     pub symbol: String,
     pub exchange: String,
-    pub lotsize: i64,
+    /// The lot size as the web serves it: a fraction where the lot is one.
+    pub lotsize: Value,
     pub tick_size: f64,
     pub freeze_qty: i64,
     pub underlying_ltp: f64,
@@ -658,7 +659,7 @@ pub async fn resolve_option(
     Ok(ResolvedOption {
         symbol: row.symbol.clone(),
         exchange: row.exchange.clone(),
-        lotsize: i64::from(row.lot_size),
+        lotsize: snap.lotsize_json(row),
         tick_size: row.tick_size,
         freeze_qty: ctx.freeze.for_option(&row.symbol, &row.exchange),
         underlying_ltp: ltp,
@@ -695,7 +696,7 @@ fn label(idx: usize, atm: usize, call: bool) -> String {
     format!("{}{}", if itm { "ITM" } else { "OTM" }, n)
 }
 
-fn leg_json(row: &SymToken, label: &str, q: Option<&Quote>) -> Map<String, Value> {
+fn leg_json(row: &SymToken, lotsize: Value, label: &str, q: Option<&Quote>) -> Map<String, Value> {
     let z = Quote::default();
     let q = q.unwrap_or(&z);
     let v = json!({
@@ -704,7 +705,7 @@ fn leg_json(row: &SymToken, label: &str, q: Option<&Quote>) -> Map<String, Value
         "bid_qty": q.bid_qty, "ask_qty": q.ask_qty,
         "open": num(q.open), "high": num(q.high), "low": num(q.low),
         "prev_close": num(q.close), "volume": q.volume, "oi": q.oi,
-        "lotsize": row.lot_size, "tick_size": float(row.tick_size),
+        "lotsize": lotsize, "tick_size": float(row.tick_size),
     });
     v.as_object().cloned().unwrap_or_default()
 }

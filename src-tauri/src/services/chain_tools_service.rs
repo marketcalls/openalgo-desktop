@@ -118,6 +118,18 @@ fn rows(body: &Value) -> Vec<Value> {
         .unwrap_or_default()
 }
 
+/// The lot size of the first leg that has one, the call before the put, as
+/// the chain serves it: a fraction where the lot is one.
+pub(crate) fn first_lot_size(body: &Value) -> Option<Value> {
+    rows(body)
+        .iter()
+        .flat_map(|row| [leg(row, "ce"), leg(row, "pe")])
+        .flatten()
+        .filter_map(|l| l.get("lotsize"))
+        .find(|v| v.as_f64().is_some_and(|x| x != 0.0))
+        .cloned()
+}
+
 fn field(body: &Value, k: &str) -> Value {
     body.get(k).cloned().unwrap_or(Value::Null)
 }
@@ -152,7 +164,7 @@ struct OiSnapshot {
     body: Value,
     chain: Vec<StrikeOi>,
     strikes: Vec<Value>,
-    lot_size: Option<i64>,
+    lot_size: Value,
     total_ce_oi: f64,
     total_pe_oi: f64,
     pcr_oi: Option<f64>,
@@ -173,17 +185,11 @@ async fn oi_snapshot(
     require_oi(&answer, underlying, expiry)?;
     let body = answer.body;
     let (mut ce_oi, mut pe_oi, mut ce_vol, mut pe_vol) = (0.0, 0.0, 0.0, 0.0);
-    let mut lot_size = None;
+    let lot_size = first_lot_size(&body).unwrap_or_else(|| json!(1));
     let mut chain = Vec::new();
     let mut strikes = Vec::new();
     for item in rows(&body) {
         let (ce, pe) = (leg(&item, "ce"), leg(&item, "pe"));
-        for l in [ce, pe].into_iter().flatten() {
-            let lot = l.get("lotsize").and_then(Value::as_i64).unwrap_or(0);
-            if lot_size.is_none() && lot != 0 {
-                lot_size = Some(lot);
-            }
-        }
         ce_oi += lf(ce, "oi");
         pe_oi += lf(pe, "oi");
         ce_vol += lf(ce, "volume");
@@ -232,7 +238,7 @@ pub async fn oi_data(ctx: &AppState, underlying: &str, exchange: &str, expiry: &
         "underlying": s.body.get("underlying").cloned().unwrap_or_else(|| json!(underlying)),
         "spot_price": field(&s.body, "underlying_ltp"),
         "futures_price": s.futures_price,
-        "lot_size": s.lot_size.unwrap_or(1),
+        "lot_size": s.lot_size,
         "oi_unit": oi_unit(exchange),
         "pcr_oi": pcr_json(s.pcr_oi),
         "pcr_volume": pcr_json(s.pcr_volume),
@@ -270,7 +276,7 @@ pub async fn max_pain(ctx: &AppState, underlying: &str, exchange: &str, expiry: 
         .unwrap_or(underlying);
     let per_contract = units_per_oi(
         exchange,
-        s.lot_size.unwrap_or(1) as f64,
+        s.lot_size.as_f64().unwrap_or(1.0),
         underlying_name,
         contract_expiry(Some(expiry)),
         1.0,
@@ -294,7 +300,7 @@ pub async fn max_pain(ctx: &AppState, underlying: &str, exchange: &str, expiry: 
         "futures_price": s.futures_price,
         "atm_strike": field(&s.body, "atm_strike"),
         "max_pain_strike": float(strike),
-        "lot_size": s.lot_size.unwrap_or(1),
+        "lot_size": s.lot_size,
         "pcr_oi": pcr_json(s.pcr_oi),
         "pcr_volume": pcr_json(s.pcr_volume),
         "expiry_date": expiry,
@@ -376,13 +382,12 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
     let forward = chain_forward_or_spot(&body, spot, ctx.now()).price;
     let opt_ex = chain_options_exchange(exchange);
     let per_count = price_units_per_oi(&body, underlying, &opt_ex);
-    let mut lot_size = None;
     let mut out = Vec::new();
     let mut gex_rows = Vec::new();
     let mut any_float = (false, false, false);
     for item in rows(&body) {
         let k = item.get("strike").and_then(Value::as_f64).unwrap_or(0.0);
-        let mut side = |l: Option<&Map<String, Value>>| -> (f64, f64, f64, bool) {
+        let side = |l: Option<&Map<String, Value>>| -> (f64, f64, f64, bool) {
             let Some(sym) = ls(l, "symbol") else {
                 return (0.0, 0.0, 1.0, false);
             };
@@ -390,12 +395,9 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
             let ltp = lf(l, "ltp");
             let lot = l
                 .and_then(|m| m.get("lotsize"))
-                .and_then(Value::as_i64)
-                .filter(|x| *x != 0)
-                .unwrap_or(1);
-            if lot_size.is_none() {
-                lot_size = Some(lot);
-            }
+                .and_then(Value::as_f64)
+                .filter(|x| *x != 0.0)
+                .unwrap_or(1.0);
             if ltp > 0.0 && oi > 0.0 {
                 if let Some(g) = leg_greeks(ctx, &sym, &opt_ex, forward, ltp) {
                     let gamma = g
@@ -405,10 +407,10 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
                         .unwrap_or(0.0);
                     // The theoretical (deep ITM) answer carries an integer 0.
                     let is_float = g["greeks"]["gamma"].is_f64();
-                    return (oi, gamma, per_count(lot as f64), is_float);
+                    return (oi, gamma, per_count(lot), is_float);
                 }
             }
-            (oi, 0.0, per_count(lot as f64), false)
+            (oi, 0.0, per_count(lot), false)
         };
         let (ce_oi, ce_g, ce_lot, ce_f) = side(leg(&item, "ce"));
         let (pe_oi, pe_g, pe_lot, pe_f) = side(leg(&item, "pe"));
@@ -437,7 +439,7 @@ pub async fn gex(ctx: &AppState, underlying: &str, exchange: &str, expiry: &str)
         "underlying": body.get("underlying").cloned().unwrap_or_else(|| json!(underlying)),
         "spot_price": field(&body, "underlying_ltp"),
         "futures_price": futures_price,
-        "lot_size": lot_size.unwrap_or(1),
+        "lot_size": first_lot_size(&body).unwrap_or_else(|| json!(1)),
         "oi_unit": oi_unit(&opt_ex),
         "atm_strike": field(&body, "atm_strike"),
         "expiry_date": expiry,
@@ -790,18 +792,12 @@ pub async fn oi_profile(
         },
         Err(r) => return r,
     };
-    let mut lot_size = None;
     let mut chain_rows = Vec::new();
     let mut wanted: Vec<String> = Vec::new();
     for item in rows(&body) {
         let mut side = |l: Option<&Map<String, Value>>| -> (f64, Option<String>) {
             let oi = lf(l, "oi");
             let sym = ls(l, "symbol");
-            if let Some(lot) = l.and_then(|m| m.get("lotsize")).and_then(Value::as_i64) {
-                if lot_size.is_none() && lot != 0 {
-                    lot_size = Some(lot);
-                }
-            }
             if let Some(s) = sym.as_ref().filter(|_| oi > 0.0) {
                 wanted.push(s.clone());
             }
@@ -864,7 +860,7 @@ pub async fn oi_profile(
         "underlying": body.get("underlying").cloned().unwrap_or_else(|| json!(underlying)),
         "spot_price": field(&body, "underlying_ltp"),
         "atm_strike": field(&body, "atm_strike"),
-        "lot_size": lot_size.unwrap_or(1),
+        "lot_size": first_lot_size(&body).unwrap_or_else(|| json!(1)),
         "expiry_date": expiry,
         "futures_symbol": fut.map(|(s, _)| json!(s)).unwrap_or(Value::Null),
         "interval": interval,

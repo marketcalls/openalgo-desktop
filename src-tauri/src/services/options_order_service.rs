@@ -384,7 +384,8 @@ impl MultiOrder<'_> {
         };
         let opt_ex = option_exchange(&s(self.req, "exchange"));
         let symbol = format!("{}{}{}{}", base, expiry, format_strike(value), ot);
-        let Some(row) = self.ctx.symbols.by_symbol(&opt_ex, &symbol) else {
+        let master = self.ctx.symbols.snapshot();
+        let Some(row) = master.by_symbol(&opt_ex, &symbol).cloned() else {
             return Err(Reply::error(
                 404,
                 format!(
@@ -393,11 +394,12 @@ impl MultiOrder<'_> {
                 ),
             ));
         };
+        let lotsize = master.lotsize_json(&row);
         Ok(ResolvedOption {
             freeze_qty: self.ctx.freeze.for_option(&row.symbol, &row.exchange),
             symbol: row.symbol,
             exchange: row.exchange,
-            lotsize: i64::from(row.lot_size),
+            lotsize,
             tick_size: row.tick_size,
             underlying_ltp: self.shared_ltp.unwrap_or(f64::NAN),
             strike: value,
