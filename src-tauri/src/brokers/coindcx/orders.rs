@@ -229,10 +229,14 @@ impl CoinDcxBroker {
         o: &ResolvedOrder,
         q: &CryptoQuantity,
     ) -> Result<OrderResponse> {
-        let kind = tradable(&o.symbol, o.exchange, &o.instrument)?;
-        let r = match kind {
+        let r = match tradable(&o.symbol, o.exchange, &o.instrument)? {
             Tradable::Spot => {
                 let body = spot_payload(o, q, &new_client_order_id())?;
+                // Before it is sent: an order whose answer is lost can
+                // only be looked up in its market.
+                self.order_markets
+                    .before_order(&o.instrument.brsymbol, self.rest().now_ms())
+                    .await;
                 self.write(auth, "/exchange/v1/orders/create", &body, Clock::Order)
                     .await?
             }
@@ -249,15 +253,10 @@ impl CoinDcxBroker {
             }
         };
         match created_id(&r) {
-            Some(order_id) => {
-                if kind == Tradable::Spot {
-                    self.touched.touch(&o.instrument.brsymbol);
-                }
-                Ok(OrderResponse {
-                    order_id,
-                    message: None,
-                })
-            }
+            Some(order_id) => Ok(OrderResponse {
+                order_id,
+                message: None,
+            }),
             None => Err(not_placed(&r)),
         }
     }
@@ -382,79 +381,6 @@ impl CoinDcxBroker {
         } else {
             Err(not_changed(&r))
         }
-    }
-
-    /// Cancel every open order (web `cancel_all_orders_api`): futures with
-    /// one bulk call after reading them, spot per market. A read that fails
-    /// lists its orders as failed.
-    pub(crate) async fn cancel_all(&self, auth: &AuthToken) -> Result<CancelAllResult> {
-        let mut out = CancelAllResult::default();
-        let open = match self.open_futures_order_ids(auth).await {
-            Ok(ids) => ids,
-            Err(e @ AppError::Busy(_)) => return Err(e),
-            Err(e) => {
-                tracing::error!("CoinDCX cancel all: futures read failed: {}", e.code());
-                out.failed.push("futures orders (read failed)".into());
-                return Ok(out);
-            }
-        };
-        if !open.is_empty() {
-            let r = self
-                .signed(
-                    auth,
-                    Method::POST,
-                    "/exchange/v1/derivatives/futures/positions/cancel_all_open_orders",
-                    &json!({"margin_currency_short_name": [MARGIN_CURRENCY]}),
-                    Clock::Order,
-                )
-                .await?;
-            let done = r.ok() && acknowledged(r.data.as_ref());
-            (if done {
-                &mut out.cancelled
-            } else {
-                &mut out.failed
-            })
-            .extend(open);
-        }
-        let spot = async {
-            let markets = self.spot_markets_now(auth).await?;
-            self.spot_open_orders(auth, &markets).await
-        };
-        let spot = match spot.await {
-            Ok(s) => s,
-            Err(e @ AppError::Busy(_)) => return Err(e),
-            Err(e) => {
-                tracing::error!("CoinDCX cancel all: spot read failed: {}", e.code());
-                out.failed.push("spot orders (read failed)".into());
-                return Ok(out);
-            }
-        };
-        let mut by_market: std::collections::BTreeMap<String, Vec<String>> = Default::default();
-        for o in &spot {
-            by_market
-                .entry(o.str("market"))
-                .or_default()
-                .push(o.str("id"));
-        }
-        for (market, ids) in by_market {
-            let r = self
-                .signed(
-                    auth,
-                    Method::POST,
-                    "/exchange/v1/orders/cancel_all",
-                    &json!({"market": market}),
-                    Clock::CancelAll,
-                )
-                .await?;
-            let done = r.ok() && acknowledged(r.data.as_ref());
-            (if done {
-                &mut out.cancelled
-            } else {
-                &mut out.failed
-            })
-            .extend(ids);
-        }
-        Ok(out)
     }
 
     /// Exit every open futures position with CoinDCX's Exit Position call

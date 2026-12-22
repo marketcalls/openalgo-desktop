@@ -11,6 +11,7 @@ pub mod mapping;
 pub mod master_contract;
 pub mod mcx_contracts;
 pub mod mpp;
+pub mod order_markets;
 pub mod order_poll;
 pub mod outcome;
 pub mod position_read;

@@ -4,9 +4,10 @@
 //! Futures books are signed `POST` list calls, paged 100 rows at a time
 //! (at most 20 pages), that need a `side`, so both sides are read. Spot has
 //! no call that lists every open order: `active_orders` needs a market, so
-//! the markets looked at are those this adapter traded, those whose coin
-//! has a locked balance (a resting sell locks the coin) and those of
-//! today's fills. A read that fails is an error, never an empty book.
+//! the markets looked at are those orders were sent to (`markets.rs`),
+//! those whose coin has a locked balance (a resting sell locks the coin)
+//! and those of today's fills. A read that fails is an error, never an
+//! empty book.
 
 use super::client::{failure, Effect, Reply};
 use super::mapping::{self, to_number, Kind, RawPosition, Row, EXCHANGE, MARGIN_CURRENCY};
@@ -15,52 +16,21 @@ use super::CoinDcxBroker;
 use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Trade};
 use crate::error::{AppError, Result};
 use chrono::{TimeZone, Utc};
-use parking_lot::Mutex;
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::collections::BTreeSet;
 
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 20;
+/// Order ids one `status_multiple` read takes (CoinDCX's documentation; the
+/// web asks for 50).
+const IDS_PER_READ: usize = 10;
 pub const FUTURES_OPEN_STATUSES: &str = "open,partially_filled,untriggered";
 const FUTURES_ALL_STATUSES: &str =
     "open,filled,partially_filled,partially_cancelled,cancelled,rejected,untriggered";
 const FUTURES_FILLED_STATUSES: &str = "filled,partially_filled,partially_cancelled";
 /// Cash legs, never reported as spot holdings.
 const SPOT_CASH: [&str; 2] = ["INR", "USDT"];
-
-/// Spot markets this adapter traded, remembered for a week (web
-/// `_touched_spot_markets`, 256 markets).
-#[derive(Debug, Default)]
-pub struct TouchedMarkets(Mutex<HashMap<String, Instant>>);
-
-const TOUCHED_MAX: usize = 256;
-const TOUCHED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
-
-impl TouchedMarkets {
-    pub fn touch(&self, market: &str) {
-        let now = Instant::now();
-        let mut m = self.0.lock();
-        m.retain(|_, at| now.duration_since(*at) < TOUCHED_FOR);
-        if !m.contains_key(market) && m.len() >= TOUCHED_MAX {
-            if let Some(oldest) = m.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) {
-                m.remove(&oldest);
-            }
-        }
-        m.insert(market.to_string(), now);
-    }
-
-    fn markets(&self) -> Vec<String> {
-        let now = Instant::now();
-        self.0
-            .lock()
-            .iter()
-            .filter(|(_, at)| now.duration_since(**at) < TOUCHED_FOR)
-            .map(|(k, _)| k.clone())
-            .collect()
-    }
-}
 
 /// IST midnight of today, epoch ms.
 pub fn start_of_ist_day_ms(now_ms: i64) -> i64 {
@@ -207,7 +177,7 @@ impl CoinDcxBroker {
 
     /// Spot markets that may hold open orders (web `_spot_markets_to_check`).
     fn spot_markets_to_check(&self, balances: &[Value], trades: &[Value]) -> Vec<String> {
-        let mut markets: BTreeSet<String> = self.touched.markets().into_iter().collect();
+        let mut markets: BTreeSet<String> = self.order_markets.markets().into_iter().collect();
         let locked: BTreeSet<String> = balances
             .iter()
             .filter(|b| to_number(b.get("locked_balance")).unwrap_or(0.0) > 0.0)
@@ -235,18 +205,22 @@ impl CoinDcxBroker {
         markets.into_iter().collect()
     }
 
-    pub(crate) async fn spot_markets_now(&self, auth: &AuthToken) -> Result<Vec<String>> {
-        let balances = self.spot_balances(auth).await?;
-        let trades = self.spot_trades_today(auth).await?;
-        Ok(self.spot_markets_to_check(&balances, &trades))
-    }
-
-    pub(crate) async fn spot_open_orders(
+    /// Every open spot order this app can list, given the balances (a
+    /// resting buy locks only INR or USDT, which names no market).
+    pub(crate) async fn listed_spot_orders(
         &self,
         auth: &AuthToken,
-        markets: &[String],
+        balances: &[Value],
     ) -> Result<Vec<Row>> {
+        let trades = self.spot_trades_today(auth).await?;
+        let markets = self.spot_markets_to_check(balances, &trades);
+        self.spot_open_orders(auth, &markets).await
+    }
+
+    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Vec<Row>> {
         let mut out = Vec::new();
+        let looked_at = self.rest().now_ms();
+        let mut nothing_open = Vec::new();
         for market in markets {
             let r = self
                 .signed(
@@ -261,6 +235,10 @@ impl CoinDcxBroker {
                 Some(o) if r.ok() => o.get("orders").and_then(Value::as_array).cloned(),
                 _ => return Err(failure(&r)),
             };
+            // An answer without the list says nothing about the market.
+            if orders.as_ref().is_some_and(Vec::is_empty) {
+                nothing_open.push(market.clone());
+            }
             out.extend(
                 orders
                     .unwrap_or_default()
@@ -269,12 +247,15 @@ impl CoinDcxBroker {
                     .map(|v| Row::new(Kind::Spot, v)),
             );
         }
+        self.order_markets
+            .nothing_open(nothing_open, looked_at)
+            .await;
         Ok(out)
     }
 
     async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Vec<Row>> {
         let mut out = Vec::new();
-        for chunk in ids.chunks(50) {
+        for chunk in ids.chunks(IDS_PER_READ) {
             let r = self
                 .signed(
                     auth,
@@ -499,14 +480,5 @@ mod tests {
             .timestamp_millis();
         assert_eq!(start_of_ist_day_ms(now), start);
         assert_eq!(ist_today(now), "2026-12-18");
-    }
-
-    #[test]
-    fn touched_markets_are_bounded() {
-        let t = TouchedMarkets::default();
-        for i in 0..(TOUCHED_MAX + 10) {
-            t.touch(&format!("M{}", i));
-        }
-        assert_eq!(t.markets().len(), TOUCHED_MAX);
     }
 }

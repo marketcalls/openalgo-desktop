@@ -593,6 +593,7 @@ impl AppState {
         crate::services::order_reconciler::register(&ctx.bus, &ctx.reconciler);
         ctx.reconciler.start();
         crate::services::broker_config_service::BrokerConfigService::apply_rate_plans(ctx);
+        crate::services::order_markets_service::start(ctx);
         crate::services::request_budget_service::restore(ctx);
         crate::services::request_budget_service::start(ctx);
         crate::agent::start(ctx);

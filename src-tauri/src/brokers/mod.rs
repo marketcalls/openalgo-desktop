@@ -246,6 +246,11 @@ pub trait Broker: Send + Sync {
         Err(AppError::Unsupported("leverage"))
     }
 
+    /// Keep in `store`, and read back from it, the markets this adapter
+    /// sent orders to. Called once at start, before a session. Default:
+    /// nothing to keep, the broker lists every open order.
+    fn keep_order_markets(&self, _store: Arc<dyn common::order_markets::OrderMarketStore>) {}
+
     /// Cancel every `open` / `trigger pending` order (web
     /// `cancel_all_orders_api`). Default: order book, then one cancel each.
     async fn cancel_all_orders(&self, auth: &AuthToken) -> Result<CancelAllResult> {

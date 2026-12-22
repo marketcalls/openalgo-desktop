@@ -9,8 +9,10 @@
 //!   retries; `ratelimit.rs`: the per-call clocks and the host cool-down;
 //! * `auth.rs`: the sign-in; the session is `api_key:api_secret`;
 //! * `master_contract.rs`: spot markets, futures instruments, options;
-//! * `orders.rs`: place, modify, cancel, cancel-all, close-all, leverage;
-//!   `books.rs`: order, trade and position books; `mapping.rs`: rows;
+//! * `orders.rs`: place, modify, cancel, close-all, leverage;
+//!   `cancel_all.rs`: Cancel All; `books.rs`: order, trade and position
+//!   books; `mapping.rs`: rows; `markets.rs`: the spot markets orders went
+//!   to, kept across a restart;
 //! * `data.rs`: quotes, depth, multiquotes; `history.rs`: candles;
 //!   `funds.rs`: funds in INR;
 //! * `streaming.rs`: the feed; `stream_relay.rs`: the loopback relay that
@@ -22,11 +24,13 @@
 
 mod auth;
 mod books;
+mod cancel_all;
 pub mod client;
 mod data;
 mod funds;
 mod history;
 pub mod mapping;
+mod markets;
 pub mod master_contract;
 mod orders;
 pub mod ratelimit;
@@ -37,6 +41,7 @@ mod tests;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::order_markets::OrderMarketStore;
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -57,8 +62,8 @@ pub const SUPPORTED_EXCHANGES: &[Exchange] = &[Exchange::Crypto];
 pub struct CoinDcxBroker {
     market: Arc<Market>,
     stream: Endpoints,
-    /// Spot markets this adapter traded (their open orders are looked up).
-    touched: books::TouchedMarkets,
+    /// Spot markets orders went to (their open orders are looked up).
+    order_markets: markets::OrderMarkets,
     /// Pair -> the leverage set just before its next order.
     leverages: Mutex<HashMap<String, u32>>,
 }
@@ -90,7 +95,7 @@ impl CoinDcxBroker {
         Self {
             market: Arc::new(Market::new(rest, symbols)),
             stream,
-            touched: Default::default(),
+            order_markets: Default::default(),
             leverages: Mutex::new(HashMap::new()),
         }
     }
@@ -232,6 +237,10 @@ impl Broker for CoinDcxBroker {
         leverage: u32,
     ) -> Result<()> {
         self.update_leverage(auth, instrument, leverage).await
+    }
+
+    fn keep_order_markets(&self, store: Arc<dyn OrderMarketStore>) {
+        self.order_markets.keep_in(store);
     }
 
     async fn cancel_all_orders(&self, auth: &AuthToken) -> Result<CancelAllResult> {

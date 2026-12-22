@@ -18,6 +18,7 @@ use openalgo_desktop_lib::brokers::coindcx::ratelimit::Pacing;
 use openalgo_desktop_lib::brokers::coindcx::stream_relay::Endpoints;
 use openalgo_desktop_lib::brokers::coindcx::CoinDcxBroker;
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
+use openalgo_desktop_lib::brokers::common::order_markets::{OrderMarket, OrderMarketStore};
 use openalgo_desktop_lib::brokers::common::outcome::{self, PlaceOutcome};
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::types::*;
@@ -723,6 +724,163 @@ async fn cancel_all_fails_when_the_open_orders_cannot_be_read() {
     let s = serve(&m).await;
     let r = broker(&s).cancel_all_orders(&auth()).await.unwrap();
     assert!(r.cancelled.is_empty() && !r.failed.is_empty());
+}
+
+/// The order markets, kept in memory in place of the app's database.
+#[derive(Default)]
+struct Kept(Mutex<Vec<OrderMarket>>);
+
+impl OrderMarketStore for Kept {
+    fn load(&self) -> Result<Vec<OrderMarket>, AppError> {
+        Ok(self.0.lock().clone())
+    }
+    fn save(&self, market: &OrderMarket) -> Result<(), AppError> {
+        self.0.lock().push(market.clone());
+        Ok(())
+    }
+    fn forget(&self, market: &str, used_at_ms: i64) -> Result<(), AppError> {
+        self.0
+            .lock()
+            .retain(|m| m.market != market || m.used_at_ms > used_at_ms);
+        Ok(())
+    }
+}
+
+const ACTIVE: &str = "/exchange/v1/orders/active_orders";
+const CANCEL_MARKET: &str = "/exchange/v1/orders/cancel_all";
+const BALANCES: &str = "/exchange/v1/users/balances";
+
+/// No futures orders and no spot trades today.
+fn quiet_account() -> Mock {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/orders",
+        200,
+        json!([]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m
+}
+
+fn resting_buy(id: &str) -> Value {
+    json!({"orders": [{
+        "id": id, "market": "BTCINR", "side": "buy", "status": "open",
+        "order_type": "limit_order", "total_quantity": 1, "remaining_quantity": 1,
+        "price_per_unit": 1, "created_at": NOW_MS,
+    }]})
+}
+
+/// A resting spot buy locks only INR, which names no market. The market of
+/// an order whose answer was lost is remembered, also by the next start.
+#[tokio::test]
+async fn an_unanswered_spot_buy_is_in_the_book_after_a_restart() {
+    let store = Arc::new(Kept::default());
+    let m = quiet_account();
+    m.on("POST", CREATE, 504, "");
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "INR", "balance": "10", "locked_balance": "1"}]),
+    );
+    m.json("POST", ACTIVE, 200, resting_buy("815052513"));
+    let s = serve(&m).await;
+    let before = broker(&s);
+    before.keep_order_markets(store.clone());
+    let (auth, o, q) = (auth(), order("BTCINR", "LIMIT", 1.0), qty("1"));
+    let sent = outcome::placing(before.place_order_exact(&auth, &o, &q)).await;
+    assert!(outcome::classify(&sent).is_uncertain());
+    drop(before);
+
+    let after = broker(&s);
+    after.keep_order_markets(store);
+    let book = after.get_order_book(&auth).await.unwrap();
+    assert_eq!(m.calls(ACTIVE)[0].json()["market"], "BTCINR");
+    assert_eq!(book.len(), 1);
+    assert_eq!((book[0].order_id.as_str(), book[0].status.as_str()), ("815052513", "open"));
+}
+
+/// INR still locked after cancelling is a buy placed elsewhere, in a
+/// market this app cannot know: never "everything cancelled".
+#[tokio::test]
+async fn cancel_all_says_so_when_locked_money_shows_an_order_it_cannot_list() {
+    let m = quiet_account();
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([
+            {"currency": "INR", "balance": "10", "locked_balance": "500"},
+            {"currency": "USDT", "balance": "1", "locked_balance": "0"},
+        ]),
+    );
+    let s = serve(&m).await;
+    let r = broker(&s).cancel_all_orders(&auth()).await.unwrap();
+    assert!(r.cancelled.is_empty());
+    assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+    assert!(
+        r.failed[0].contains("holding INR") && r.failed[0].contains("CoinDCX app"),
+        "{:?}",
+        r.failed
+    );
+}
+
+/// The money of the orders it did cancel is released a moment later.
+#[tokio::test]
+async fn cancel_all_succeeds_once_the_locked_money_is_released() {
+    let m = quiet_account();
+    let balances = |locked: &str| json!([{"currency": "INR", "balance": "10", "locked_balance": locked}]);
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "5"}]}));
+    m.json("POST", BALANCES, 200, balances("1"));
+    m.json("POST", BALANCES, 200, balances("1"));
+    m.json("POST", BALANCES, 200, balances("0"));
+    m.json("POST", ACTIVE, 200, resting_buy("5"));
+    m.json(
+        "POST",
+        CANCEL_MARKET,
+        200,
+        json!({"message": "success", "status": 200, "code": 200}),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    b.place_order_exact(&auth(), &order("BTCINR", "LIMIT", 1.0), &qty("1"))
+        .await
+        .unwrap();
+    let r = b.cancel_all_orders(&auth()).await.unwrap();
+    assert_eq!(r.cancelled, ["5"]);
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+}
+
+/// The halves are apart: futures that cannot be read do not leave the spot
+/// orders working.
+#[tokio::test]
+async fn cancel_all_still_cancels_spot_when_futures_cannot_be_read() {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/orders",
+        500,
+        json!({"message": "down"}),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "BTC", "balance": "0", "locked_balance": "0"}]),
+    );
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "5"}]}));
+    m.json("POST", ACTIVE, 200, resting_buy("5"));
+    m.json("POST", CANCEL_MARKET, 200, json!({"message": "success"}));
+    let s = serve(&m).await;
+    let b = broker(&s);
+    b.place_order_exact(&auth(), &order("BTCINR", "LIMIT", 1.0), &qty("1"))
+        .await
+        .unwrap();
+    let r = b.cancel_all_orders(&auth()).await.unwrap();
+    assert_eq!(r.cancelled, ["5"]);
+    assert_eq!(r.failed, ["futures orders (read failed)"]);
 }
 
 #[tokio::test]
