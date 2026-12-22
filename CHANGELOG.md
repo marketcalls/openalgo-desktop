@@ -113,6 +113,9 @@ the security review of this release; both builds have them.
   an hour, from wherever it is used, before it is signed out, so a stolen
   session cannot be used to guess them; the answer that signs it out says
   so.
+- **Automatic bans for missing pages** (off by default) no longer count the
+  ones another site's page makes your browser ask for, or your own while
+  you are signed in, so neither can get your own address banned.
 - **The market data feed keeps its places for clients that sent their API
   key**: connections from the network or a tunnel that never do wait apart,
   in a small room that makes place for the next caller.
