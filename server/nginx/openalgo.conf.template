@@ -41,6 +41,7 @@ server {
     server_name @DOMAIN@;
     server_tokens off;
     limit_req_status 429;
+    limit_conn_status 429;
     # The app's largest request is a Historify upload (100 MiB of data plus
     # 1 MiB of form); the app refuses anything over a route's own limit.
     client_max_body_size 101m;
@@ -100,8 +101,10 @@ server {
     add_header Content-Security-Policy $openalgo_csp_fallback always;
     add_header Cross-Origin-Opener-Policy $openalgo_coop_fallback always;
 
-    # The feed, with and without the trailing slash.
+    # The feed, with and without the trailing slash. One address holds at
+    # most 40 connections, above the app's own 32 (conf.d/openalgo.conf).
     location = /ws {
+        limit_conn openalgo_feed 40;
         proxy_pass http://127.0.0.1:@WS_PORT@;
         proxy_read_timeout 86400s;
         proxy_send_timeout 86400s;
@@ -113,6 +116,7 @@ server {
     }
 
     location /ws/ {
+        limit_conn openalgo_feed 40;
         proxy_pass http://127.0.0.1:@WS_PORT@/;
         proxy_read_timeout 86400s;
         proxy_send_timeout 86400s;
@@ -154,11 +158,13 @@ server {
         log_not_found off;
     }
 
-    # Pages, sign-in, broker callbacks and webhooks. Broker sign-in can take
-    # 60 to 90 s on a cold start, as on the web. The sign-in limit counts
-    # only /auth/login and /auth/login/totp (conf.d/openalgo.conf's map).
+    # Pages and their data, live updates (/socket.io/), sign-in, broker
+    # callbacks and webhooks, never below the app's own limits: a webhook
+    # refused here is an order lost. Broker sign-in can take 60 to 90 s on a
+    # cold start, as on the web. The sign-in limit counts only /auth/login
+    # and /auth/login/totp (conf.d/openalgo.conf's map).
     location / {
-        limit_req zone=openalgo_general burst=20 nodelay;
+        limit_req zone=openalgo_general burst=200 nodelay;
         limit_req zone=openalgo_signin burst=10 nodelay;
         proxy_pass http://127.0.0.1:@HTTP_PORT@;
         proxy_read_timeout 300s;
