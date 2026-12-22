@@ -18,7 +18,10 @@
 #   its account, and an account already there counts as done;
 # - offline means the unit disabled, and a marker that keeps every start
 #   (the installer's, openalgo-ctl's, update.sh's) refusing until a run
-#   makes the account or the link; a stop that failed is reported loudly.
+#   makes the account or the link; a stop that failed is reported loudly;
+# - a marker that cannot be written leaves a second block that every start
+#   honours and only a made account or link lifts: a native unit masked, a
+#   Docker instance's own marker.
 #
 #   server/ci/test-account-step.sh
 
@@ -28,6 +31,9 @@ set -euo pipefail
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # shellcheck source-path=SCRIPTDIR source=../install/lib/common.sh
 . "${here}/../install/lib/common.sh"
+# openalgo-ctl too, for cmd_restart (its main does not run when sourced).
+# shellcheck source=/dev/null # checked on its own
+. "${here}/../install/openalgo-ctl"
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
@@ -79,7 +85,17 @@ check_setup() {
     [ "$ASKS" = 1 ] && asks=true
     printf '{"status": "success", "needs_setup": %s, "needs_setup_link": %s}\n' "$needs" "$asks"
 }
-systemctl() { echo "systemctl $*" >> "$calls"; return "$SYSTEMCTL_RC"; }
+# systemctl keeps a unit's mask in a file, so it lasts across cases.
+systemctl() {
+    echo "systemctl $*" >> "$calls"
+    case "$1" in
+        mask) : > "${tmp}/masked" ;;
+        unmask) rm -f "${tmp}/masked" ;;
+        is-enabled) if [ -e "${tmp}/masked" ]; then echo masked; else echo enabled; fi ;;
+    esac
+    return "$SYSTEMCTL_RC"
+}
+compose() { echo "compose $*" >> "$calls"; }
 instance_running() { [ "$RUNNING" = 1 ]; }
 wait_for_app() { return 0; }
 ensure_proxy_secret() { :; }
@@ -88,13 +104,18 @@ OPENALGO_TEST_DOMAIN=algo.ci.test
 # The instance an interrupted run left: its files written, never started.
 printf 'HTTP_PORT=5000\nWS_PORT=8765\n' > "${OPENALGO_CONF_DIR}/main.conf"
 printf '%s\n' "$OPENALGO_TEST_DOMAIN" > "${OPENALGO_CONF_DIR}/main.domain"
+# A Docker instance beside it.
+mkdir -p "${OPENALGO_DOCKER_ROOT}/dock"
+printf 'ports: ["127.0.0.1:5001:5000"]\n' > "${OPENALGO_DOCKER_ROOT}/dock/docker-compose.yaml"
+printf '%s\n' "$OPENALGO_TEST_DOMAIN" > "${OPENALGO_DOCKER_ROOT}/dock/domain"
+DOCK_MARKER="${OPENALGO_DOCKER_ROOT}/dock/.offline"
 
 fail=0
 bad() { echo "::error::$1"; fail=1; }
 ok() { echo "ok: $1"; }
-# What was done, without start_and_wait's unmask (checked on its own).
-did() { grep -v '^systemctl unmask' "$calls" | tr '\n' ' ' || true; }
-first2() { grep -v '^systemctl unmask' "$calls" | head -n 2 | tr '\n' ' ' || true; }
+# What was done, without the mask checks (kept_offline, back_online).
+did() { grep -v '^systemctl is-enabled' "$calls" | tr '\n' ' ' || true; }
+first2() { grep -v '^systemctl is-enabled' "$calls" | head -n 2 | tr '\n' ' ' || true; }
 # Runs case <name> in a new bash under set -euo pipefail, as the
 # installers run (a subshell would not do: bash ignores set -e in anything
 # called from an `if`, as run is), with these functions and settings: its
@@ -102,12 +123,12 @@ first2() { grep -v '^systemctl unmask' "$calls" | head -n 2 | tr '\n' ' ' || tru
 # marker unless KEEP_MARKER=1.
 run() {
     : > "$calls"
-    [ "${KEEP_MARKER:-0}" = 1 ] || rm -rf "${OPENALGO_CONF_DIR}/offline"
+    [ "${KEEP_MARKER:-0}" = 1 ] || rm -rf "${OPENALGO_CONF_DIR}/offline" "${tmp}/masked" "$DOCK_MARKER"
     local rc=0
     bash -c "set -euo pipefail
         . '${here}/../install/lib/common.sh'
         $(declare -f)
-        $(declare -p OPENALGO_CONF_DIR OPENALGO_DOCKER_ROOT calls LINK SETUP NEEDS ASKS CHECK \
+        $(declare -p tmp OPENALGO_CONF_DIR OPENALGO_DOCKER_ROOT calls LINK SETUP NEEDS ASKS CHECK \
             RUNNING SYSTEMCTL_RC OPENALGO_TEST_DOMAIN ADMIN_USER ADMIN_EMAIL ADMIN_PASSWORD)
         $1" > "${tmp}/said" 2>&1 || rc=$?
     return "$rc"
@@ -167,7 +188,57 @@ if ! run unwritable && ! grep -q "server setup-link" "$calls" && grep -qx "syste
 else
     bad "A marker that could not be written did: $(did); said: $(cat "${tmp}/said")"
 fi
+# The masked unit is the block now: no start, nothing unmasked, until an
+# account step succeeds.
+masked_start() { SETUP_LINK=0; start_and_wait main; }
+if [ -e "${tmp}/masked" ] && ! KEEP_MARKER=1 run masked_start && ! grep -q "^systemctl \(unmask\|enable\|start\)" "$calls" \
+    && grep -q "sudo systemctl unmask openalgo@main" "${tmp}/said"; then
+    ok "a masked unit is not started or unmasked by a rerun without the account options"
+else
+    bad "A masked unit, rerun without the account options, did: $(did); said: $(cat "${tmp}/said")"
+fi
+masked_restart() { cmd_restart main; }
+if ! KEEP_MARKER=1 run masked_restart && ! grep -q "^systemctl \(unmask\|enable\|start\)" "$calls"; then
+    ok "openalgo-ctl restart refuses a masked unit"
+else
+    bad "openalgo-ctl restart on a masked unit did: $(did)"
+fi
 rm -f "${OPENALGO_CONF_DIR}/offline"
+masked_then_link() { SETUP_LINK=1; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if KEEP_MARKER=1 run masked_then_link && [ ! -e "${tmp}/masked" ] \
+    && [ "$(grep -v '^systemctl is-enabled' "$calls" | tr '\n' ' ')" = "server setup-link systemctl unmask openalgo@main ${START} " ]; then
+    ok "a made setup link lifts the mask, and then the instance starts"
+else
+    bad "A made setup link on a masked unit did: $(did)"
+fi
+
+# Docker: the instance's own marker is the block.
+rm -rf "${OPENALGO_CONF_DIR}/offline"
+: > "${OPENALGO_CONF_DIR}/offline"
+dock_unwritable() { SETUP_LINK=1; issue_setup_link_early docker dock "$OPENALGO_TEST_DOMAIN"; start_and_wait dock; }
+if ! KEEP_MARKER=1 run dock_unwritable && [ -e "$DOCK_MARKER" ] && grep -qx "compose dock down" "$calls" \
+    && ! grep -q "compose dock up" "$calls" && grep -q "so only ${DOCK_MARKER} keeps dock" "${tmp}/said"; then
+    ok "Docker: a marker that cannot be written leaves the instance's own marker, and the warning names it"
+else
+    bad "Docker, a marker that could not be written, did: $(did); said: $(cat "${tmp}/said")"
+fi
+dock_start() { SETUP_LINK=0; start_and_wait dock; }
+dock_ctl_start() { start_instance dock; }
+dock_restart() { cmd_restart dock; }
+for c in dock_start dock_ctl_start dock_restart; do
+    if ! KEEP_MARKER=1 run "$c" && ! grep -q "compose dock up" "$calls" && grep -q "delete ${DOCK_MARKER}" "${tmp}/said"; then
+        ok "Docker's own marker refuses a start (${c})"
+    else
+        bad "Docker's own marker did not refuse ${c}: $(did)"
+    fi
+done
+rm -f "${OPENALGO_CONF_DIR}/offline"
+dock_then_link() { SETUP_LINK=1; issue_setup_link_early docker dock "$OPENALGO_TEST_DOMAIN"; start_and_wait dock; }
+if KEEP_MARKER=1 run dock_then_link && [ ! -e "$DOCK_MARKER" ] && grep -qx "compose dock up -d" "$calls"; then
+    ok "Docker: a made setup link lifts the instance's own marker, and then it starts"
+else
+    bad "Docker, a made setup link, did: $(did); marker left: $([ -e "$DOCK_MARKER" ] && echo yes || echo no)"
+fi
 
 # The marker keeps every start refusing until a run makes the link.
 mkdir -p "${MARKER%/*}" && : > "$MARKER"
@@ -220,9 +291,8 @@ fi
 # instance; a running one is stopped first unless it says it has its
 # account.
 rerun_scripted() { SETUP_LINK=0; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
-if run rerun_scripted && [ "$(did)" = "server setup ${START} " ] \
-    && [ "$(grep '^systemctl' "$calls" | tr '\n' ' ')" = "systemctl unmask openalgo@main ${START} " ]; then
-    ok "a rerun with --admin-user creates the account before the instance starts (unmasked first)"
+if run rerun_scripted && [ "$(did)" = "server setup ${START} " ]; then
+    ok "a rerun with --admin-user creates the account before the instance starts"
 else
     bad "A rerun with --admin-user did: $(did)"
 fi

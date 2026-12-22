@@ -183,4 +183,7 @@ main() {
     esac
 }
 
-main "$@"
+# Run, unless sourced by server/ci/test-account-step.sh to call its commands.
+if [ "${BASH_SOURCE[0]}" = "$0" ]; then
+    main "$@"
+fi

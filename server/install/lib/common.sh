@@ -724,12 +724,17 @@ take_offline() {
         docker) compose "$instance" down >> "$LOG_FILE" 2>&1 || true ;;
     esac
     if ! write_offline_marker "$instance"; then
-        # The second block: a masked unit starts for nothing until
-        # start_and_wait unmasks it.
-        log_message "WARNING: $(offline_marker "$instance") could not be written, so nothing but systemd keeps ${instance} from starting again with the open setup form." "$RED" || true
+        # A second block, which kept_offline reads too and only back_online
+        # lifts: a native unit masked, a Docker instance's own marker.
+        local held=nothing
         if [ "$kind" = native ]; then
-            systemctl mask "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true
+            if systemctl mask "openalgo@${instance}" >> "$LOG_FILE" 2>&1; then
+                held="only its masked unit (sudo systemctl unmask openalgo@${instance} lifts it)"
+            fi
+        elif : > "$(docker_offline_marker "$instance")" 2> /dev/null; then
+            held="only $(docker_offline_marker "$instance")"
         fi
+        log_message "WARNING: $(offline_marker "$instance") could not be written, so ${held} keeps ${instance} from starting again with the open setup form." "$RED" || true
     fi
     if instance_running "$instance"; then
         log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
@@ -742,10 +747,32 @@ offline_marker() {
     printf '%s/offline/%s\n' "$OPENALGO_CONF_DIR" "$1"
 }
 
-# Whether <instance> was taken offline; says how to bring it back.
+# A Docker instance's own offline marker, for when offline_marker cannot
+# be written.
+docker_offline_marker() {
+    printf '%s/%s/.offline\n' "$OPENALGO_DOCKER_ROOT" "$1"
+}
+
+# Whether a native unit is masked (the printed word: is-enabled exits
+# non-zero for other states too).
+unit_masked() {
+    [ "$(systemctl is-enabled "openalgo@${1}" 2> /dev/null || true)" = masked ]
+}
+
+# Whether <instance> was taken offline (its marker, a Docker instance's
+# own marker, or a masked unit); says how to bring it back.
 kept_offline() {
-    [ -e "$(offline_marker "$1")" ] || return 1
-    log_message "${1} was taken offline because its account or setup link could not be made, so it is not started (its site would show the open setup form). Run the installer again with the same options; to serve the open form anyway, delete $(offline_marker "$1")." "$RED" || true
+    local instance="$1" way
+    if [ -e "$(offline_marker "$instance")" ]; then
+        way="delete $(offline_marker "$instance")"
+    elif [ -e "$(docker_offline_marker "$instance")" ]; then
+        way="delete $(docker_offline_marker "$instance")"
+    elif [ "$(instance_kind "$instance")" = native ] && unit_masked "$instance"; then
+        way="unmask it: sudo systemctl unmask openalgo@${instance}"
+    else
+        return 1
+    fi
+    log_message "${instance} was taken offline because its account or setup link could not be made, so it is not started (its site would show the open setup form). Run the installer again with the same options; to serve the open form anyway, ${way}." "$RED" || true
     return 0
 }
 
@@ -765,8 +792,13 @@ mark_offline() {
     die "$(offline_marker "$1") could not be written, so ${1} was not set up. Check the disk and /etc/openalgo, then run the installer again."
 }
 
+# Lifts every block take_offline set: only a made account, a made setup
+# link or an account confirmed to exist calls it.
 back_online() {
-    rm -f "$(offline_marker "$1")"
+    rm -f "$(offline_marker "$1")" "$(docker_offline_marker "$1")" 2> /dev/null || true
+    if [ "$(instance_kind "$1")" = native ] && unit_masked "$1"; then
+        systemctl unmask "openalgo@${1}" >> "$LOG_FILE" 2>&1 || true
+    fi
 }
 
 # Stops <instance> before its account is made; one that cannot be stopped
@@ -2117,8 +2149,6 @@ start_and_wait() {
         kept_offline "$instance" && exit 1
         log_message "\nStarting ${instance}..." "$BLUE"
         if [ "$(instance_kind "$instance")" = native ]; then
-            # take_offline masks the unit when it cannot write its marker.
-            systemctl unmask "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true
             systemctl enable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 \
                 || check_status "openalgo@${instance} did not start (see: sudo journalctl -u openalgo@${instance})."
         else

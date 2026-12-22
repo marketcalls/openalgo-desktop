@@ -842,10 +842,12 @@ an opt-in per instance.
   `start_and_wait`, `openalgo-ctl restart` and `update.sh` refuse to
   start it. The marker is written before each scripted account or setup
   link is attempted, so a run that dies half-way leaves it offline, and a
-  marker that cannot be written stops the install before anything starts
-  (with the unit masked as a second block, which `start_and_wait`
-  unmasks); only a later run whose scripted account or setup link
-  succeeds removes it (deleting it by hand serves the open form instead).
+  marker that cannot be written stops the install before anything starts,
+  leaving a second block that every start honours (`kept_offline`): a
+  native unit masked, or a Docker instance's own marker
+  (`/opt/openalgo-server/<instance>/.offline`). Only a later run whose
+  scripted account or setup link succeeds, or that finds the account
+  already there, lifts the marker and either block (`back_online`) (deleting it by hand serves the open form instead).
   "The account already exists" is read from `openalgo-server
   setup-link`'s exit code 3, never from its text, which a container
   runtime's messages share.

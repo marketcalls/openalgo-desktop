@@ -233,9 +233,12 @@ account as it is and says so. If the account cannot be created (or, with
 OpenAlgo stopped, and switched off so neither a reboot, `openalgo-ctl
 restart` nor `update.sh` starts it, rather than serve the open setup
 form; fix the cause it names and run it again with the same options,
-which starts it again. (To serve the open form instead, delete
-`/etc/openalgo/offline/<instance>` and run the installer without those
-options.)
+which starts it again. (To serve the open form instead, lift what the
+installer names, usually by deleting `/etc/openalgo/offline/<instance>`;
+if that file could not be written, the unit is masked instead (`sudo
+systemctl unmask openalgo@<instance>`), or for Docker the instance has
+its own `/opt/openalgo-server/<instance>/.offline`. Then run the installer
+without those options.)
 
 ## Several traders on one server
 
