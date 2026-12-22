@@ -231,8 +231,10 @@ fn claim_budgets(
     source: SignInSource,
 ) -> std::result::Result<(Claim, SessionCheck), ConfirmRefusal> {
     let session_check = session_checks::claim(ctx, session_id).ok_or(ConfirmRefusal::SignedOut)?;
-    let standing =
-        crate::server::sign_in_proofs::Standing::signed_in(ctx.security.account_generation());
+    let standing = crate::server::sign_in_proofs::Standing::signed_in(
+        ctx.security.account_generation(),
+        session_id,
+    );
     match ctx
         .limiter
         .backoff

@@ -11,15 +11,14 @@
 use super::auth::claim_limited;
 use crate::server::envelope::{error, EarlyReply};
 use crate::server::form::FormData;
-use crate::server::middleware::{clear_session_cookie, sign_in_refused, AuthedUser, Src, User};
+use crate::server::middleware::{sign_in_refused, AuthedUser, Src, User};
 use crate::server::routes::webui::no_store;
-use crate::server::session_checks::SESSION_SPENT;
 use crate::server::sign_in_guard::SignInAttempt;
 use crate::services::two_factor_service::{self as two_factor, Confirm, Off, Start};
 use crate::state::AppState;
 use axum::{
     extract::State,
-    http::{header, HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
     Json,
 };
@@ -63,24 +62,14 @@ fn admit<'a>(
 /// A wrong answer counts and is told as `wrong` (a 400, so the page stays
 /// to show it), or, when it spent the session's budget and so ended the
 /// session, as signed out; anything else gives the attempt back.
-fn settle(
-    ctx: &AppState,
-    attempt: SignInAttempt<'_>,
-    session_id: &str,
-    wrong: Option<&str>,
-) -> Option<Response> {
-    let Some(message) = wrong else {
-        attempt.released();
-        return None;
-    };
-    attempt.failed();
-    if ctx.sessions.get(session_id, ctx.now()).is_none() {
-        let mut resp = error(StatusCode::UNAUTHORIZED, SESSION_SPENT);
-        resp.headers_mut()
-            .append(header::SET_COOKIE, clear_session_cookie());
-        return Some(resp);
+fn settle(attempt: SignInAttempt<'_>, wrong: Option<&str>) -> Option<Response> {
+    match wrong {
+        None => {
+            attempt.released();
+            None
+        }
+        Some(message) => Some(attempt.failed(error(StatusCode::BAD_REQUEST, message))),
     }
-    Some(error(StatusCode::BAD_REQUEST, message))
 }
 
 fn failed(e: crate::error::AppError) -> Response {
@@ -110,7 +99,7 @@ pub async fn enroll(
         .blocking(move |c| two_factor::start(c, &sid, &name, password.expose()))
         .await;
     let wrong = matches!(r, Ok(Start::WrongPassword)).then_some(WRONG_PASSWORD);
-    if let Some(answer) = settle(&ctx, attempt, &u.session_id, wrong) {
+    if let Some(answer) = settle(attempt, wrong) {
         return answer;
     }
     match r {
@@ -148,7 +137,7 @@ pub async fn enroll_confirm(
         .blocking(move |c| two_factor::confirm(c, &sid, &name, &code))
         .await;
     let wrong = matches!(r, Ok(Confirm::WrongCode)).then_some(WRONG_CODE);
-    if let Some(answer) = settle(&ctx, attempt, &u.session_id, wrong) {
+    if let Some(answer) = settle(attempt, wrong) {
         return answer;
     }
     match r {
@@ -190,7 +179,7 @@ pub async fn off(
         Ok(Off::WrongCode) => Some(WRONG_CODE),
         _ => None,
     };
-    if let Some(answer) = settle(&ctx, attempt, &u.session_id, wrong) {
+    if let Some(answer) = settle(attempt, wrong) {
         return answer;
     }
     match r {

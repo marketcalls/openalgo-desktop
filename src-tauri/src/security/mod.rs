@@ -184,7 +184,9 @@ pub struct SecurityManager {
     /// (account setup, password change, fresh start, account reset), never
     /// at a logout. A proven sign-in source belongs to the generation it
     /// signed in under (`ratelimit::LoginBackoff`), so every way of
-    /// replacing the login forgets them.
+    /// replacing the login forgets them. Counted from zero at each start:
+    /// on disk a proof is tied to the stored password hash itself
+    /// (`server::sign_in_proofs::saved`), which each of these replaces.
     account_generation: std::sync::atomic::AtomicU64,
     /// What shows a sign-in comes from the app window (`window`).
     window: window::WindowProof,
@@ -311,6 +313,14 @@ impl SecurityManager {
             return None;
         }
         Some(issue())
+    }
+
+    /// Run `f` only while `generation` is still the account's, holding the
+    /// lock every change of the login holds: what `f` records belongs to
+    /// the login it was made under.
+    pub fn while_generation<T>(&self, generation: u64, f: impl FnOnce() -> T) -> Option<T> {
+        let _change = self.vault_lock.lock();
+        (self.account_generation() == generation).then(f)
     }
 
     // ------------------------------------------------- install and lock

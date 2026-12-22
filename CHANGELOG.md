@@ -102,14 +102,17 @@ the security review of this release; both builds have them.
 - **Guesses at your password from many addresses are bounded together**:
   at most 20 failed sign-ins a minute and 100 an hour from everywhere but
   this computer, on top of each address's own limit. An address or a
-  browser that signed in in the last 30 days is not held by that bound, so
-  strangers cannot lock you out; sign-ins at this computer never wait.
+  browser that signed in in the last 30 days is not held by that bound,
+  however many addresses the guesses come from and also after a restart, so
+  strangers cannot lock you out; sign-ins at this computer never wait. The
+  browser you change your password in stays known.
 - **Changing your password and your two-factor settings** are under the
   sign-in limits (5 a minute, 25 an hour per address). Strangers filling
   the account's bound cannot stop you doing either while you are signed
   in, and a signed-in browser gets at most five wrong passwords or codes
   an hour, from wherever it is used, before it is signed out, so a stolen
-  session cannot be used to guess them.
+  session cannot be used to guess them; the answer that signs it out says
+  so.
 - **On the server, the stored authenticator secret is never sent to a
   browser**: Profile shows a new one only after your password, once, never
   cached, and turns it on only after a code from the app. The Chartink and

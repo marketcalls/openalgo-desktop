@@ -16,7 +16,7 @@ use crate::services::setup_link;
 
 /// The app as `openalgo-server serve` opens it: no keychain, locked, the
 /// server's rules.
-fn server_app(dir: &std::path::Path) -> Arc<AppState> {
+pub(super) fn server_app(dir: &std::path::Path) -> Arc<AppState> {
     let ctx = AppState::open(
         dir,
         crate::state::OpenOptions {
@@ -32,7 +32,7 @@ fn server_app(dir: &std::path::Path) -> Arc<AppState> {
     ctx
 }
 
-async fn close(ctx: Arc<AppState>) {
+pub(super) async fn close(ctx: Arc<AppState>) {
     ctx.shutdown().await;
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
     while Arc::strong_count(&ctx) > 1 && tokio::time::Instant::now() < deadline {
@@ -147,7 +147,7 @@ async fn set_up_with(ctx: &Arc<AppState>, token: &str) -> (StatusCode, Value) {
 }
 
 /// The API answer of a locked app: the web's 503 envelope.
-async fn api_is_locked(ctx: &Arc<AppState>) -> bool {
+pub(super) async fn api_is_locked(ctx: &Arc<AppState>) -> bool {
     let (s, _, v) = send_to(
         ctx,
         post_json(
