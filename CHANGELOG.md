@@ -219,6 +219,9 @@ to `123499819` (the web's v3 look is in 1.0.15), and
 - **OpenScript schedules**: a strategy that is refused at its scheduled
   start raises an alert on the Health page with the reason, until it
   starts. It was only in the log.
+- **Flow's HTTP Request node** also refuses `168.63.129.16`, the address an
+  Azure machine reaches its platform at, and the old IPv6 site-local range
+  `fec0::/10`. OpenAlgo web sends to both.
 
 ### RMoney
 
