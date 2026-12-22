@@ -26,6 +26,32 @@ function reason(err: unknown, fallback: string): string {
   return err instanceof Error && err.message ? err.message : fallback
 }
 
+/**
+ * Whether two-factor sign-in is on could not be read. The card says that and
+ * nothing else: shown as "Off", it asked a trader who has it on to set up a
+ * second authenticator.
+ */
+function StatusNotRead({ message, onRetry }: { message: string; onRetry: () => void }) {
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <ShieldCheck className="h-5 w-5" />
+          Two-factor sign-in
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <Alert variant="destructive">
+          <AlertDescription>{message}</AlertDescription>
+        </Alert>
+        <Button type="button" variant="outline" onClick={onRetry}>
+          Try again
+        </Button>
+      </CardContent>
+    </Card>
+  )
+}
+
 export default function ServerTwoFactor() {
   const [on, setOn] = useState<boolean | null>(null)
   const [password, setPassword] = useState('')
@@ -35,11 +61,12 @@ export default function ServerTwoFactor() {
   const [error, setError] = useState('')
 
   const load = async () => {
+    setError('')
     try {
       const r = await webClient.get<{ totp_required_for_login?: boolean }>('/auth/2fa/status')
       setOn(r.data.totp_required_for_login === true)
     } catch {
-      setError('Two-factor sign-in settings could not be loaded. Reload the page.')
+      setError('OpenAlgo could not read whether two-factor sign-in is on. Try again in a moment.')
     }
   }
 
@@ -81,9 +108,10 @@ export default function ServerTwoFactor() {
     )
     setCode('')
     if (r) {
+      // The server's answer is what says it is on, not another read.
+      setOn(true)
       setEnrollment(null)
       showToast.success('Two-factor sign-in is on.', 'system')
-      await load()
     }
   }
 
@@ -97,12 +125,13 @@ export default function ServerTwoFactor() {
     setPassword('')
     setCode('')
     if (r) {
+      setOn(false)
       showToast.success('Two-factor sign-in is off.', 'system')
-      await load()
     }
   }
 
-  if (on === null && !error) {
+  if (on === null) {
+    if (error) return <StatusNotRead message={error} onRetry={load} />
     return (
       <div className="flex items-center justify-center py-6">
         <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
