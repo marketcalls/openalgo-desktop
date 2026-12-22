@@ -820,7 +820,7 @@ fn the_openscript_pages_say_what_a_live_run_here_sends() {
         ));
     }
     assert!(matches!(
-        plan(&intent("place", "lots"), Some(50)),
+        plan(&intent("place", "lots"), Some(50.0)),
         Planned::Place(_)
     ));
     let set = shipped();

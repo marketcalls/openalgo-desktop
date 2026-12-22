@@ -790,7 +790,7 @@ mod tests {
         let ticker = ticker_candles(ctx, "SENSEX", "BSE_INDEX", "15m", day, day)
             .await
             .unwrap();
-        assert_eq!(ticker.len(), 2);
+        assert_eq!(ticker.candles.len(), 2);
 
         *mock.trims_after_close.lock() = false;
         let r = history(ctx, "SENSEX", "BSE_INDEX", "15m", day, day, "api").await;
