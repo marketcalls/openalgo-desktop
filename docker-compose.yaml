@@ -60,7 +60,7 @@ services:
       driver: json-file
       options: { max-size: "10m", max-file: "5" }
     restart: unless-stopped
-    # The app stops within 40 s plus 5 s for blocking work.
+    # The app stops within 35 s plus 5 s for blocking work.
     stop_signal: SIGTERM
     stop_grace_period: 45s
 

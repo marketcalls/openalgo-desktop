@@ -18,9 +18,10 @@ use std::process::ExitCode;
 use std::sync::Arc;
 use std::time::Duration;
 
-/// How long the services get to stop: inside Docker's 45 s grace period
-/// (`stop_grace_period`) and systemd's stop timeout.
-const STOP_WITHIN: Duration = Duration::from_secs(40);
+/// How long the services get to stop. With [`RUNTIME_DRAIN`] after it, a
+/// stop takes 40 s at most, which leaves 5 s of Docker's 45 s grace period
+/// (`stop_grace_period`; systemd's stop timeout is 50 s) before a kill.
+const STOP_WITHIN: Duration = Duration::from_secs(35);
 /// How long the runtime waits for blocking work still running after the
 /// services stopped.
 const RUNTIME_DRAIN: Duration = Duration::from_secs(5);
@@ -109,8 +110,8 @@ async fn open_and_serve(
         args.ws_port,
         Some(args.trusted_proxy),
     );
-    // Before any listener starts: the account only from the command line,
-    // and two-factor sign-in required (W6).
+    // Before any listener starts: any browser may create the account until a
+    // setup link is made, and changing two-factor asks for the password (W6).
     ctx.account_rules.use_server_rules();
     // OpenScript live runs in this process, set before the services start
     // so a scheduled start finds it (docs/server-build.md, W4).
