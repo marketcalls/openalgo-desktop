@@ -141,7 +141,7 @@ pub async fn get_funds(b: &CoinDcxBroker, auth: &AuthToken) -> Result<Funds> {
             .iter()
             .map(RawPosition::futures)
             .collect();
-        b.attach_prices(&mut positions).await?;
+        b.attach_prices(&mut positions).await;
         pnl = unrealised(&positions);
     }
     add_spot(&mut amounts, &b.spot_balances(auth).await?)?;

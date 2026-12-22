@@ -484,9 +484,10 @@ impl CoinDcxBroker {
     }
 
     /// Set each position's last price from the live snapshots (web
-    /// `attach_prices`). A price that cannot be read leaves it unset: the
-    /// position still shows, without a last price.
-    pub(crate) async fn attach_prices(&self, positions: &mut [RawPosition]) -> Result<()> {
+    /// `attach_prices`). A price that cannot be read, or not in time while
+    /// CoinDCX limits its price host, leaves it unset: the position still
+    /// shows, without a last price.
+    pub(crate) async fn attach_prices(&self, positions: &mut [RawPosition]) {
         let need = |k: Kind| positions.iter().any(|p| p.kind == k);
         let (futures, spot) = (need(Kind::Futures), need(Kind::Spot));
         let snaps = async {
@@ -504,10 +505,9 @@ impl CoinDcxBroker {
         };
         let (f, s) = match snaps.await {
             Ok(v) => v,
-            Err(e @ AppError::Busy(_)) => return Err(e),
             Err(e) => {
                 tracing::warn!("CoinDCX last prices unavailable: {}", e.code());
-                return Ok(());
+                return;
             }
         };
         for p in positions.iter_mut() {
@@ -522,12 +522,11 @@ impl CoinDcxBroker {
                     .and_then(|r| to_number(r.get("ls"))),
             };
         }
-        Ok(())
     }
 
     pub(crate) async fn positions(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Position>>> {
         let mut raw = self.raw_positions(auth).await?;
-        self.attach_prices(&mut raw).await?;
+        self.attach_prices(&mut raw).await;
         let symbols = self.resolver();
         Ok(raw
             .iter()

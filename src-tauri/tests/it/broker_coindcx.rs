@@ -858,6 +858,27 @@ async fn todays_fills_of_an_older_order_are_in_the_trade_book() {
     assert_eq!(trades[0].symbol, "BTCUSDFUT");
 }
 
+/// While CoinDCX limits its price host the positions still show, without
+/// a last price.
+#[tokio::test]
+async fn positions_show_while_the_price_host_is_limited() {
+    let m = futures_account(2.0, json!({}));
+    m.json("POST", BALANCES, 200, json!([]));
+    m.on("GET", "/market_data/v3/current_prices/futures/rt", 429, "");
+    let s = serve(&m).await;
+    let cooldowns = [
+        Duration::from_millis(1),
+        Duration::from_secs(20),
+        Duration::from_secs(60),
+    ];
+    let b = broker_with(&s, cooldowns);
+    for _ in 0..2 {
+        let rows = b.get_positions(&auth()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].quantity, rows[0].ltp), (2, 0.0));
+    }
+}
+
 /// The order markets, kept in memory in place of the app's database.
 #[derive(Default)]
 struct Kept(Mutex<Vec<OrderMarket>>);
