@@ -199,13 +199,19 @@ pub fn host_is_recognised(ctx: &AppState, host: &str) -> bool {
 }
 
 /// A device on a public address over plain HTTP.
+#[cfg(feature = "desktop")]
 pub const HTTPS_REQUIRED: &str = concat!(
     "This device is not on your local network. Sign in through \
 ",
     crate::product_name!(),
     "'s ngrok address, which uses https."
 );
+/// A device on a public address over plain HTTP.
+#[cfg(not(feature = "desktop"))]
+pub const HTTPS_REQUIRED: &str =
+    "This device reached OpenAlgo without https. Sign in at the server's https address.";
 /// A caller behind a tunnel or proxy that is not the built-in one.
+#[cfg(feature = "desktop")]
 pub const UNPLACED: &str = concat!(
     crate::product_name!(),
     " cannot tell which network this device connects \
@@ -213,6 +219,10 @@ from. Sign in from your local network or through ",
     crate::product_name!(),
     "'s own ngrok address."
 );
+/// A caller behind a tunnel or proxy that is not the trusted one.
+#[cfg(not(feature = "desktop"))]
+pub const UNPLACED: &str = "OpenAlgo cannot tell which network this device connects from. \
+Sign in at the server's https address.";
 
 #[cfg(test)]
 mod tests;
