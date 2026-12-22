@@ -47,6 +47,11 @@ OPENALGO_BACKUP_ROOT=/var/backups/openalgo
 # oldest beyond this. update.sh's own copy lives only for its update.
 OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
+# The files and openalgo-ctl install-docker.sh puts on a host without the
+# package (install_tools).
+OPENALGO_TOOLS=/usr/local/share/openalgo-server
+# shellcheck disable=SC2034 # used by install-docker.sh
+OPENALGO_TOOLS_CTL=/usr/local/bin/openalgo-ctl
 OPENALGO_LOG_DIR=/var/log/openalgo-install
 OPENALGO_BIN=/usr/bin/openalgo-server
 OPENALGO_USER=openalgo
@@ -107,7 +112,7 @@ declare -A SETUP_LINK_SAID=()
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=4
+OPENALGO_COMMON_API=5
 
 # ---------------------------------------------------------------- messages
 
@@ -1187,13 +1192,14 @@ package_path() {
 # docker-compose.yaml, install/...): beside this script in a checkout,
 # installed by the package or by install-docker.sh, or taken from the
 # release's signed package (release_files), never from the repository's
-# moving branch.
+# moving branch. With "fresh", never the copy install-docker.sh installed:
+# what replaces that copy comes from the checkout or this run's release.
 shared_file() {
-    local rel="$1" here candidate packaged
+    local rel="$1" here candidate packaged installed="${OPENALGO_TOOLS}/${1#install/}"
+    [ "${2:-}" != fresh ] || installed=""
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     packaged=$(package_path "$rel")
-    for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" \
-        "/${packaged}" "/usr/local/share/openalgo-server/${rel#install/}"; do
+    for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" "/${packaged}" "$installed"; do
         if [ -f "$candidate" ]; then
             echo "$candidate"
             return 0

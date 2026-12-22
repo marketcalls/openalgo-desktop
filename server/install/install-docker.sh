@@ -50,9 +50,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=4) lacks what it calls.
+        # OPENALGO_COMMON_API=5) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=5' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -127,18 +127,20 @@ install_docker() {
 }
 
 # openalgo-ctl and the files it and update.sh use, for a host without the
-# native package: this version's, every run.
+# native package: this version's, every run. A second run works from the
+# common.sh the first one put here, so these come "fresh", never from the
+# copies they replace.
 install_tools() {
-    local share=/usr/local/share/openalgo-server f
+    local f
     [ -x /usr/bin/openalgo-ctl ] && return 0
-    install -d -m 0755 "$share" "${share}/lib" "${share}/nginx"
-    install -m 0644 "$(shared_file install/lib/common.sh)" "${share}/lib/common.sh"
+    install -d -m 0755 "$OPENALGO_TOOLS" "${OPENALGO_TOOLS}/lib" "${OPENALGO_TOOLS}/nginx"
+    install -m 0644 "$(shared_file install/lib/common.sh fresh)" "${OPENALGO_TOOLS}/lib/common.sh"
     for f in openalgo-http.conf openalgo-proxy.conf openalgo-default.conf \
         openalgo-challenge.conf.template openalgo.conf.template; do
-        install -m 0644 "$(shared_file "nginx/${f}")" "${share}/nginx/${f}"
+        install -m 0644 "$(shared_file "nginx/${f}" fresh)" "${OPENALGO_TOOLS}/nginx/${f}"
     done
-    install -m 0644 "$(shared_file docker-compose.yaml)" "${share}/docker-compose.yaml"
-    install -m 0755 "$(shared_file install/openalgo-ctl)" /usr/local/bin/openalgo-ctl
+    install -m 0644 "$(shared_file docker-compose.yaml fresh)" "${OPENALGO_TOOLS}/docker-compose.yaml"
+    install -m 0755 "$(shared_file install/openalgo-ctl fresh)" "$OPENALGO_TOOLS_CTL"
 }
 
 # The reference compose file with this instance's name, image, ports and
