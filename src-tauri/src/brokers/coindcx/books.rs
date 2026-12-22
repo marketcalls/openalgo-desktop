@@ -95,7 +95,12 @@ impl CoinDcxBroker {
     }
 
     /// Every page of a futures list call (web `_paged`).
-    async fn paged(&self, auth: &AuthToken, path: &str, body: &Value) -> Result<Vec<Value>> {
+    pub(super) async fn paged(
+        &self,
+        auth: &AuthToken,
+        path: &str,
+        body: &Value,
+    ) -> Result<Vec<Value>> {
         let mut out = Vec::new();
         for page in 1..=MAX_PAGES {
             let mut payload = body.clone();

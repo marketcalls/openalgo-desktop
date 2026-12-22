@@ -3,10 +3,8 @@
 //!
 //! * spot: `POST /exchange/v1/orders/create` (market name, MARKET and
 //!   LIMIT only); futures: `POST .../derivatives/futures/orders/create`
-//!   wrapped as `{"order": ...}`, USDT margined, with the leverage set
-//!   just before (`set_leverage`) carried in the payload so CoinDCX refuses
-//!   an order whose leverage does not match the position rather than
-//!   trading at one nobody chose;
+//!   wrapped as `{"order": ...}`, USDT margined, with the leverage
+//!   `leverage.rs` allows it;
 //! * CoinDCX has no API for option orders: an option is refused with the
 //!   way forward;
 //! * spot order ids are numbers, futures ids UUIDs: cancel and modify are
@@ -224,11 +222,13 @@ fn not_changed(r: &Reply) -> AppError {
 }
 
 impl CoinDcxBroker {
+    /// Place an order; `leverage` is the one the trader chose for futures.
     pub(crate) async fn place(
         &self,
         auth: &AuthToken,
         o: &ResolvedOrder,
         q: &CryptoQuantity,
+        leverage: Option<u32>,
     ) -> Result<OrderResponse> {
         let r = match tradable(&o.symbol, o.exchange, &o.instrument)? {
             Tradable::Spot => {
@@ -242,7 +242,12 @@ impl CoinDcxBroker {
                     .await?
             }
             Tradable::Perpetual => {
-                let leverage = self.leverage_for(&o.instrument.brsymbol);
+                // An order that cannot be sent changes no leverage.
+                futures_payload(o, q, None)?;
+                let leverage = match leverage {
+                    Some(l) => self.leverage_before(auth, o, l).await,
+                    None => None,
+                };
                 let body = json!({"order": futures_payload(o, q, leverage)?});
                 self.write(
                     auth,
@@ -260,44 +265,6 @@ impl CoinDcxBroker {
             }),
             None => Err(not_placed(&r)),
         }
-    }
-
-    /// Set a futures position's leverage before the order (web
-    /// `_set_leverage`). The value is kept for the order that follows even
-    /// when CoinDCX refuses the update, so a mismatch fails at the broker.
-    pub(crate) async fn update_leverage(
-        &self,
-        auth: &AuthToken,
-        row: &SymToken,
-        leverage: u32,
-    ) -> Result<()> {
-        if row.instrument_type != "PERPFUT" {
-            return Ok(());
-        }
-        self.leverages.lock().insert(row.brsymbol.clone(), leverage);
-        let body = json!({
-            "leverage": leverage.to_string(),
-            "pair": row.brsymbol,
-            "margin_currency_short_name": MARGIN_CURRENCY,
-        });
-        let r = self
-            .write(
-                auth,
-                "/exchange/v1/derivatives/futures/positions/update_leverage",
-                &body,
-                Clock::Private,
-            )
-            .await?;
-        if r.ok() && acknowledged(r.data.as_ref()) {
-            Ok(())
-        } else {
-            Err(AppError::Broker(r.message()))
-        }
-    }
-
-    /// The leverage set for `pair` just before this order, taken once.
-    fn leverage_for(&self, pair: &str) -> Option<u32> {
-        self.leverages.lock().remove(pair)
     }
 
     /// Cancel one order, routed by its id's shape (web `cancel_order`).
@@ -472,7 +439,7 @@ fn coin_balance(balances: &[Value], coin: &str) -> Result<Decimal> {
 }
 
 /// The net size of a futures pair; 0 without a position in it.
-fn pair_size(positions: &[Value], pair: &str) -> Result<Decimal> {
+pub(super) fn pair_size(positions: &[Value], pair: &str) -> Result<Decimal> {
     let mut total = Decimal::ZERO;
     for p in positions.iter().filter(|p| text(p.get("pair")) == pair) {
         total += to_decimal(p.get("active_pos")).ok_or_else(|| unread("CoinDCX"))?;

@@ -499,49 +499,95 @@ async fn a_change_is_never_sent_again_without_a_definite_answer() {
     }
 }
 
-#[tokio::test]
-async fn futures_order_is_wrapped_and_carries_the_leverage_set_before() {
+const LEVERAGE: &str = "/exchange/v1/derivatives/futures/positions/update_leverage";
+const FUTURES_CREATE: &str = "/exchange/v1/derivatives/futures/orders/create";
+const POSITIONS: &str = "/exchange/v1/derivatives/futures/positions";
+
+/// A futures account holding `size` of BTC, where setting a leverage is
+/// answered with `leverage`.
+fn futures_account(size: f64, leverage: Value) -> Mock {
     let m = Mock::default();
     m.json(
         "POST",
-        "/exchange/v1/derivatives/futures/positions/update_leverage",
+        POSITIONS,
         200,
-        json!({"message": "success", "status": 200, "code": 200}),
+        json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": size}]),
     );
-    m.json(
-        "POST",
-        "/exchange/v1/derivatives/futures/orders/create",
-        200,
-        json!([{"id": "u-1"}]),
-    );
-    let s = serve(&m).await;
-    let b = broker(&s);
-    let row = b
-        .symbols()
-        .unwrap()
-        .by_symbol("CRYPTO", "BTCUSDFUT")
-        .unwrap();
-    b.set_leverage(&auth(), &row, 5).await.unwrap();
+    m.json("POST", LEVERAGE, 200, leverage);
+    m.json("POST", FUTURES_CREATE, 200, json!([{"id": "u-1"}]));
+    m
+}
+
+/// The futures order CoinDCX got for a BUY of 0.5 at a chosen leverage.
+async fn order_sent(m: &Mock, leverage: Option<u32>) -> Value {
+    let s = serve(m).await;
+    let (b, auth, q) = (broker(&s), auth(), qty("0.5"));
     let o = order("BTCUSDFUT", "MARKET", 0.0);
-    assert_eq!(
-        b.place_order_exact(&auth(), &o, &qty("0.5"))
-            .await
-            .unwrap()
-            .order_id,
-        "u-1"
-    );
-    // The leverage goes with the next order only.
-    b.place_order_exact(&auth(), &o, &qty("0.5")).await.unwrap();
-    let lev = &m.calls("/exchange/v1/derivatives/futures/positions/update_leverage")[0];
-    assert!(lev.signed_ok());
-    assert_eq!(lev.json()["leverage"], "5");
-    assert_eq!(lev.json()["pair"], "B-BTC_USDT");
-    let creates = m.calls("/exchange/v1/derivatives/futures/orders/create");
-    let first = creates[0].json();
-    assert_eq!(first["order"]["pair"], "B-BTC_USDT");
-    assert_eq!(first["order"]["leverage"], 5);
-    assert_eq!(first["order"]["total_quantity"], "0.5");
-    assert!(creates[1].json()["order"].get("leverage").is_none());
+    let placed = outcome::placing(b.place_order_with_leverage(&auth, &o, &q, leverage)).await;
+    assert_eq!(placed.unwrap().order_id, "u-1");
+    let sent = m.calls(FUTURES_CREATE);
+    assert_eq!(sent.len(), 1);
+    sent[0].json()["order"].clone()
+}
+
+#[tokio::test]
+async fn a_futures_entry_is_wrapped_and_carries_the_leverage_it_set() {
+    for held in [0.0, 1.0] {
+        let m = futures_account(
+            held,
+            json!({"message": "success", "status": 200, "code": 200}),
+        );
+        let o = order_sent(&m, Some(5)).await;
+        assert_eq!(o["pair"], "B-BTC_USDT");
+        assert_eq!(o["leverage"], 5);
+        assert_eq!(o["total_quantity"], "0.5");
+        let set = &m.calls(LEVERAGE)[0];
+        assert!(set.signed_ok());
+        assert_eq!(set.json()["leverage"], "5");
+        assert_eq!(set.json()["pair"], "B-BTC_USDT");
+    }
+}
+
+/// CoinDCX refuses an order whose leverage is not the position's, so a
+/// refused change is not carried into the order.
+#[tokio::test]
+async fn a_refused_leverage_is_left_out_of_the_order() {
+    let m = futures_account(1.0, json!({"message": "Leverage too high", "status": "error"}));
+    let o = order_sent(&m, Some(50)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    // A server error while setting it says nothing about the order.
+    let m = futures_account(0.0, json!({}));
+    m.routes.lock().remove(&format!("POST {LEVERAGE}"));
+    m.on("POST", LEVERAGE, 503, "");
+    let o = order_sent(&m, Some(5)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert_eq!(m.calls(LEVERAGE).len(), 1);
+}
+
+/// A BUY against a short closes it: the leverage saved since the entry is
+/// neither set nor sent.
+#[tokio::test]
+async fn an_order_against_the_position_changes_no_leverage() {
+    let m = futures_account(-0.5, json!({"message": "success", "code": 200}));
+    let o = order_sent(&m, Some(10)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert!(m.calls(LEVERAGE).is_empty());
+}
+
+/// Without a position to judge by, the order goes at the pair's leverage.
+#[tokio::test]
+async fn an_unreadable_position_leaves_the_leverage_alone() {
+    let m = futures_account(0.0, json!({"message": "success", "code": 200}));
+    m.routes.lock().remove(&format!("POST {POSITIONS}"));
+    m.json("POST", POSITIONS, 500, json!({"message": "down"}));
+    let o = order_sent(&m, Some(10)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert!(m.calls(LEVERAGE).is_empty());
+    // No leverage chosen: nothing is read or set.
+    let m = futures_account(0.0, json!({"message": "success", "code": 200}));
+    let o = order_sent(&m, None).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert_eq!(m.all().len(), 1);
 }
 
 #[tokio::test]

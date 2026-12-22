@@ -231,6 +231,31 @@ pub trait Broker: Send + Sync {
         "IN_stock"
     }
 
+    /// Place a `CRYPTO` order with the leverage the trader chose for it
+    /// (`None`: keep the broker's), inside the order's placement. Default:
+    /// set it on the instrument, then place the order; a refused setting is
+    /// logged and the order still goes, as on the web.
+    async fn place_order_with_leverage(
+        &self,
+        auth: &AuthToken,
+        order: &ResolvedOrder,
+        quantity: &CryptoQuantity,
+        leverage: Option<u32>,
+    ) -> Result<OrderResponse> {
+        if let Some(l) = leverage {
+            let set = self.set_leverage(auth, &order.instrument, l);
+            if let Err(e) = common::outcome::before_send(set).await {
+                tracing::warn!(
+                    "Leverage {}x for {} was not set ({}); the order goes at the leverage the broker has",
+                    l,
+                    order.symbol,
+                    e.code()
+                );
+            }
+        }
+        self.place_order_exact(auth, order, quantity).await
+    }
+
     /// Set the leverage used for new orders on one instrument.
     async fn set_leverage(
         &self,

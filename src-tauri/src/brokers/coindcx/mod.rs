@@ -9,7 +9,8 @@
 //!   retries; `ratelimit.rs`: the per-call clocks and the host cool-down;
 //! * `auth.rs`: the sign-in; the session is `api_key:api_secret`;
 //! * `master_contract.rs`: spot markets, futures instruments, options;
-//! * `orders.rs`: place, modify, cancel, close-all, leverage;
+//! * `orders.rs`: place, modify, cancel, close-all; `leverage.rs`: which
+//!   futures orders set and carry a leverage;
 //!   `cancel_all.rs`: Cancel All; `books.rs`: order, trade and position
 //!   books; `mapping.rs`: rows; `markets.rs`: the spot markets orders went
 //!   to, kept across a restart;
@@ -29,6 +30,7 @@ pub mod client;
 mod data;
 mod funds;
 mod history;
+mod leverage;
 pub mod mapping;
 mod markets;
 pub mod master_contract;
@@ -50,9 +52,7 @@ use crate::error::Result;
 use async_trait::async_trait;
 use client::Rest;
 use data::Market;
-use parking_lot::Mutex;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use stream_relay::{Endpoints, Seeder, StreamKind};
 
@@ -64,8 +64,6 @@ pub struct CoinDcxBroker {
     stream: Endpoints,
     /// Spot markets orders went to (their open orders are looked up).
     order_markets: markets::OrderMarkets,
-    /// Pair -> the leverage set just before its next order.
-    leverages: Mutex<HashMap<String, u32>>,
 }
 
 impl CoinDcxBroker {
@@ -96,7 +94,6 @@ impl CoinDcxBroker {
             market: Arc::new(Market::new(rest, symbols)),
             stream,
             order_markets: Default::default(),
-            leverages: Mutex::new(HashMap::new()),
         }
     }
 
@@ -195,7 +192,7 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn place_order(&self, auth: &AuthToken, order: &ResolvedOrder) -> Result<OrderResponse> {
-        self.place(auth, order, &CryptoQuantity::whole(order.quantity))
+        self.place(auth, order, &CryptoQuantity::whole(order.quantity), None)
             .await
     }
 
@@ -205,7 +202,17 @@ impl Broker for CoinDcxBroker {
         order: &ResolvedOrder,
         quantity: &CryptoQuantity,
     ) -> Result<OrderResponse> {
-        self.place(auth, order, quantity).await
+        self.place(auth, order, quantity, None).await
+    }
+
+    async fn place_order_with_leverage(
+        &self,
+        auth: &AuthToken,
+        order: &ResolvedOrder,
+        quantity: &CryptoQuantity,
+        leverage: Option<u32>,
+    ) -> Result<OrderResponse> {
+        self.place(auth, order, quantity, leverage).await
     }
 
     async fn modify_order(
