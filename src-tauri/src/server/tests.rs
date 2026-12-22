@@ -248,7 +248,7 @@ mod key_vault;
 // W3, W6: the server's rules: no keychain, the account from the command
 // line only, two-factor sign-in required and enrolled first.
 mod server_rules;
-// Pre-release review 2026-12-22 (H1, H2): strangers never keep the owner
+// Pre-release review 2026-12-22 (H1, H2, L1): strangers never keep the owner
 // from signing in, before or after a restart.
 mod owner_sign_in;
 // NEW-SEC-01: browser origins compared whole, apart from Host names.

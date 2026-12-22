@@ -135,6 +135,16 @@ impl Standing {
             holder: Some(Holder::new("session", session_id)),
         }
     }
+
+    /// The current one-time setup link's `token`, already checked
+    /// (`services::setup_link`): only the server's terminal hands it out,
+    /// so strangers' wrong links never hold it up.
+    pub fn with_setup_link(generation: u64, token: &str) -> Self {
+        Self {
+            generation,
+            holder: Some(Holder::new("setup_link", token)),
+        }
+    }
 }
 
 #[derive(Default)]
