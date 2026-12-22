@@ -185,6 +185,7 @@ create_docker_instance() {
             || die "${dir} already serves $(instance_domain "$INSTANCE")."
         ensure_proxy_secret "$INSTANCE" docker
         upgrade_compose "$INSTANCE" || die "The compose file of ${INSTANCE} could not take the proxy secret."
+        scripted_account_before_start docker "$INSTANCE"
         issue_setup_link_early docker "$INSTANCE" "$DOMAIN"
         log_message "Instance ${INSTANCE} for ${DOMAIN}: already set up." "$GREEN"
         return 0

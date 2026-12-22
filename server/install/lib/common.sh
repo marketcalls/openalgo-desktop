@@ -631,7 +631,24 @@ scripted_account() {
     fi
     log_message "$said" "$YELLOW"
     scrub_password
+    take_offline "$instance"
     die "The OpenAlgo account of ${instance} was not created, so ${instance} was left stopped (its site would have shown the open setup form). Fix the cause above and run the installer again with the same options."
+}
+
+# A scripted install's account for <instance> of <kind> that a run set up
+# before (an install interrupted after writing its files, or run again):
+# created before anything starts the instance, so its site never shows
+# the open setup form. A running instance that has its account is left
+# alone; one still waiting for it is stopped first (setup needs the data
+# folder to itself). An account already there is left as it is.
+scripted_account_before_start() {
+    local kind="$1" instance="$2"
+    [ -n "$ADMIN_USER" ] || return 0
+    if instance_running "$instance"; then
+        needs_account "$instance" || return 0
+        stop_instance "$instance"
+    fi
+    scripted_account "$kind" "$instance"
 }
 
 # What <instance> (running) says in /auth/check-setup.
@@ -673,8 +690,26 @@ issue_setup_link_early() {
 # Stops <instance> and the install when it would otherwise serve the open
 # setup form against --setup-link.
 no_open_form() {
-    stop_instance "$1" >> "$LOG_FILE" 2>&1 || true
+    take_offline "$1"
     die "No setup link could be made for ${1}, so it was left stopped (its site would have shown the open setup form). Fix the cause above and run this again."
+}
+
+# Takes <instance> offline so that it stays off after a reboot, on every
+# path that refuses to serve the open setup form: a native unit stopped and
+# disabled, a Docker instance's container removed (its data volume kept).
+# A successful run of the installer starts it again (start_and_wait
+# enables the unit, or brings the container up). If it is still running,
+# says so loudly: its site is open to whoever finds it.
+take_offline() {
+    local instance="$1"
+    case "$(instance_kind "$instance")" in
+        native) systemctl disable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 ;;
+        docker) compose "$instance" down >> "$LOG_FILE" 2>&1 ;;
+    esac
+    if instance_running "$instance"; then
+        log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
+    fi
+    return 0
 }
 
 # A setup link of <instance> (the text setup-link printed), shown for the
@@ -1972,6 +2007,7 @@ create_native_instance() {
         [ "$(instance_domain "$instance")" = "$domain" ] \
             || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
         ensure_proxy_secret "$instance" native
+        scripted_account_before_start native "$instance"
         issue_setup_link_early native "$instance" "$domain"
         log_message "Instance ${instance} for ${domain}: already set up." "$GREEN"
         return 0
