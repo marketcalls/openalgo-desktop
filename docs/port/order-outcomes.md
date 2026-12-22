@@ -128,7 +128,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | angel | `status: false` on a non-5xx | ambiguous replies | per order, read back |
 | aliceblue | the two refusal answers | success without an id | constant |
 | arrow | error envelope on a non-5xx | success without `orderNo` | none |
-| coindcx | a 4xx, or a 2xx whose body carries a failure status, `message` or `error` (the web's refusal over 200); a stop on spot, an option, a symbol not in the master, before sending | 5xx, a 2xx without an id or a failure | none |
+| coindcx | a 4xx with a readable answer, or a 2xx whose body carries an explicit failure (the web's refusal over 200); a stop on spot, an option, a symbol not in the master, before sending | 5xx, a 403 web page, a 2xx without an id or an explicit failure; none is sent again (only a plain 429 is) | none |
 | definedge | non-success body on a non-5xx | success without an id, unreadable answer | none |
 | deltaexchange | `success: false` on a non-5xx, 403 IP block, spent quota | success without an id, undecodable `result` | none |
 | dhan | error body on a non-5xx | 2xx without `orderId` | none |
