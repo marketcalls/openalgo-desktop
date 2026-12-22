@@ -738,7 +738,9 @@ fn from_lan(mut r: Request<Body>) -> Request<Body> {
 /// Web test_a_stale_or_malformed_hash_is_a_json_404_never_counted and
 /// test_a_views_own_404_is_json_and_never_counted (design review M1): a
 /// reader asking for stale module hashes is never banned for it; the same
-/// number of unknown addresses bans a device.
+/// number of unknown addresses bans a visitor who is not signed in (a
+/// signed-in session is no scanner, `auto_ban`). A device's reads, which
+/// carry no session, are in `chart_sync_devices`.
 #[tokio::test]
 async fn a_stale_or_malformed_hash_is_a_json_404_never_counted() {
     let c = C::new();
@@ -774,9 +776,8 @@ async fn a_stale_or_malformed_hash_is_a_json_404_never_counted() {
     );
 
     for i in 0..10 {
-        let _ =
-            c.h.send(from_lan(c.get(&format!("/chart-sync/api/nothing-{}", i))))
-                .await;
+        let unknown = get(&format!("/chart-sync/api/nothing-{}", i));
+        let _ = c.h.send(from_lan(unknown)).await;
     }
     c.h.ctx().monitor.drain_now(c.h.ctx());
     assert!(
