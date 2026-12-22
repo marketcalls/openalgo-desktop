@@ -1303,7 +1303,9 @@ install_nginx_file() {
 }
 
 # Port 80 or 443 held by anything but nginx (another web server, a panel)
-# would leave nginx unable to listen: say which, before changing anything.
+# would leave nginx unable to listen: say which. The installers ask first
+# thing, before they change anything, and again before nginx is set up, for
+# a program that took the port meanwhile.
 check_web_ports() {
     local port holders
     for port in 80 443; do

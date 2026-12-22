@@ -185,6 +185,26 @@ else
 fi
 echo "${install_dir}/lib/common.sh" > "${tmp}/library"
 
+# ---- Another web server on port 80: refused before anything is changed.
+# nginx itself, on a server already set up, does not count.
+for command in "install.sh --domain a.example.com" "install-docker.sh --domain a.example.com" \
+    "install-multi.sh --site trader1=a.example.com"; do
+    fresh
+    # shellcheck disable=SC2086 # the script and its options
+    if ! BUSY=apache2 run $command --yes && [ -z "$(did)" ] \
+        && [ -z "$(find "${tmp}/etc" -mindepth 1)" ] && said "Port 80 is already in use by apache2"; then
+        ok "${command%% *}: port 80 in use, nothing changed"
+    else
+        bad "${command%% *} changed the server although port 80 was in use."
+    fi
+done
+fresh
+if BUSY=nginx run install.sh --yes --domain algo.example.com && called "start main"; then
+    ok "nginx on port 80 is ours"
+else
+    bad "install.sh took nginx for another program on port 80."
+fi
+
 # ---- An instance stopped for a backup, an account command or a domain
 # change is started again however the run ends.
 existing() {

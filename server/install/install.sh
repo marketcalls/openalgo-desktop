@@ -101,6 +101,7 @@ init_log install
 note_skip_verify
 detect_os native
 detect_arch
+check_web_ports
 INSTANCE=main
 read_admin_account
 read_domain "$DOMAIN_ARG"

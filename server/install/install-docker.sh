@@ -227,6 +227,7 @@ init_log install-docker
 note_skip_verify
 detect_os docker
 detect_arch
+check_web_ports
 read_admin_account
 read_domain "$DOMAIN_ARG"
 read_email "$EMAIL" "$DOMAIN" "$NO_TLS"

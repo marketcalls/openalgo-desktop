@@ -77,6 +77,7 @@ init_log install-multi
 note_skip_verify
 detect_os native
 detect_arch
+check_web_ports
 read_admin_account
 
 # Asked when no --site was given.
