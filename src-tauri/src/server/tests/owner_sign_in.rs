@@ -1,8 +1,8 @@
-//! Pre-release review 2026-12-22 (H1, H2): the owner of an OpenAlgo
+//! Pre-release review 2026-12-22 (H1, H2, L1): the owner of an OpenAlgo
 //! server signs in while strangers do their worst against its sign-in:
 //! from more addresses than the tables hold, across a restart, and after a
 //! password change. What lets the owner in is a browser or an address that
-//! signed in before.
+//! signed in before; what the setup form asks for is its link.
 
 use super::evals_login::known_from;
 use super::server_rules::{api_is_locked, close, server_app};
@@ -10,6 +10,7 @@ use super::*;
 use crate::server::ratelimit::BACKOFF_NETWORK_SOURCES;
 use crate::server::sign_in_guard::{claim_sign_in, login_limited, SignInCaller};
 use crate::server::source::Source;
+use crate::services::setup_link;
 use axum::response::IntoResponse;
 
 const HOME: &str = "198.51.100.7";
@@ -257,4 +258,41 @@ async fn a_kept_proof_of_another_login_counts_for_nothing() {
     held_up(&ctx, Browser(HOME, None), NEXT_PASSWORD).await;
     held_up(&ctx, Browser("203.0.113.60", Some(&known)), NEXT_PASSWORD).await;
     close(ctx).await;
+}
+
+/// L1: strangers trying links spend the account's budget, and the owner
+/// opening the link the terminal printed is not held up by them.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn wrong_setup_links_do_not_hold_up_the_real_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let link = setup_link::issue(dir.path(), ctx.now()).unwrap();
+    strangers_try(&ctx, 0, 300);
+    let (s, v) = set_up_from(&ctx, "203.0.113.250", "not-the-link").await;
+    assert_eq!(s, StatusCode::TOO_MANY_REQUESTS, "{}", v);
+    assert!(AuthService::needs_setup(&ctx).unwrap());
+    let (s, v) = set_up_from(&ctx, "203.0.113.60", link.expose()).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert!(!AuthService::needs_setup(&ctx).unwrap());
+    close(ctx).await;
+}
+
+/// The setup page's form with the link's `token`, from a browser at `ip`.
+async fn set_up_from(ctx: &Arc<AppState>, ip: &str, token: &str) -> (StatusCode, Value) {
+    let (_, h, v) = send_to(ctx, get("/auth/csrf-token")).await;
+    let fields = [
+        ("username", USER),
+        ("email", EMAIL),
+        ("password", PASSWORD),
+        ("confirm_password", PASSWORD),
+        ("setup_token", token),
+    ];
+    let r = with_session(
+        form("/setup", &fields),
+        &cookie_from(&h).unwrap(),
+        v["csrf_token"].as_str(),
+    );
+    let (s, _, v) = send_to(ctx, at(ctx, r, ip)).await;
+    (s, v)
 }

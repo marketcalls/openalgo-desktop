@@ -64,6 +64,14 @@ impl SignInCaller {
         }
     }
 
+    /// Whoever opened the current setup link, whose `token` was checked.
+    pub fn with_setup_link(ctx: &AppState, source: Source, token: &str) -> Self {
+        Self {
+            source,
+            standing: Standing::with_setup_link(ctx.security.account_generation(), token),
+        }
+    }
+
     fn budget(&self) -> SignInSource {
         sign_in_source(self.source)
     }

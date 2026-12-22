@@ -4,12 +4,15 @@
 //! alone while no account exists, as on the web, or with the one-time
 //! setup link's token on an instance that asks for one.
 //!
-//! The token is a credential guessed like a password, and a form sent
-//! after setup closed is someone trying to claim a server that has its
-//! account: a request from another site is refused before anything
-//! counts, every request is under the sign-in limits of its address, and a
-//! wrong, missing or expired token, or a form once the account exists,
-//! spends the source's sign-in budget (`claim_sign_in`).
+//! A form sent with a wrong link, or after setup closed, is someone trying
+//! to claim the server: a request from another site is refused before
+//! anything counts, every request is under the sign-in limits of its
+//! address, and a wrong, missing or expired token, or a form once the
+//! account exists, spends the source's sign-in budget (`claim_sign_in`).
+//! The link itself is 32 random bytes nobody can guess, so it is checked
+//! first: its holder has a budget of its own, and strangers trying links
+//! never keep the owner from the one the terminal printed (pre-release
+//! review 2026-12-22, L1).
 
 use super::auth::setup_answer;
 use crate::security::account_rules::SETUP_NEEDS_LINK;
@@ -38,7 +41,8 @@ pub(super) async fn setup(
     if let Some(r) = sign_in_refused(ctx, headers, source) {
         return r;
     }
-    let caller = SignInCaller::signing_in(ctx, source, headers);
+    let token = Secret::new(form.get(TOKEN_FIELD).unwrap_or_default());
+    let caller = caller(ctx, source, headers, &token).await;
     if let Some(r) = login_limited(ctx, &caller) {
         return r;
     }
@@ -46,7 +50,6 @@ pub(super) async fn setup(
         Ok(a) => a,
         Err(r) => return *r,
     };
-    let token = Secret::new(form.get(TOKEN_FIELD).unwrap_or_default());
     let username = form.non_empty("username").unwrap_or_default();
     let email = form.non_empty("email").unwrap_or_default();
     let password = Secret::new(form.get("password").unwrap_or_default());
@@ -71,6 +74,25 @@ pub(super) async fn setup(
         })
         .await;
     answer(attempt, r)
+}
+
+/// Who sent the form: the holder of the current setup link when `token` is
+/// it, otherwise a visitor like any other.
+async fn caller(
+    ctx: &Arc<AppState>,
+    source: Source,
+    headers: &HeaderMap,
+    token: &Secret,
+) -> SignInCaller {
+    let given = token.clone();
+    let holds_link = ctx
+        .off_runtime(move |c| setup_link::is_current(c, given.expose()))
+        .await;
+    if holds_link.unwrap_or(false) {
+        SignInCaller::with_setup_link(ctx, source, token.expose())
+    } else {
+        SignInCaller::signing_in(ctx, source, headers)
+    }
 }
 
 /// A wrong or expired link, or a form once setup is closed, counts as a
