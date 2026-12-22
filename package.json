@@ -92,7 +92,7 @@
     "nanoid": "^3.3.18",
     "postcss-selector-parser": "^7.1.6",
     "source-map-js": "^1.2.2",
-    "probe-image-size": "^7.4.0",
+    "probe-image-size": "^7.5.0",
     "katex": "^0.18.2",
     "css-what": "^8.1.0",
     "@openuidev/react-headless": {
