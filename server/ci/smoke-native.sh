@@ -5,8 +5,10 @@
 #
 #   server/ci/smoke-native.sh <openalgo-server .deb> [--rollback] [--scripted | --setup-link]
 #
-# By default the account is created on the site's setup form, as on
-# OpenAlgo web. --rollback also proves update.sh puts the old version back
+# By default install.sh first runs on a terminal, its questions answered as
+# a trader answers them (yes to fail2ban) and SSH_CLIENT and SSH_CONNECTION
+# unset as sudo leaves them, and the account is created on the site's setup
+# form, as on OpenAlgo web. --rollback also proves update.sh puts the old version back
 # when a new one does not start (about five minutes). --scripted installs
 # with the account given (--admin-user, --admin-email,
 # --admin-password-stdin) and proves the password reaches no log, process
@@ -107,7 +109,12 @@ elif [ -n "$setup_link" ]; then
     grep -q "was made before the instance was started" /var/log/openalgo-install/install_*.log \
         || bad "The setup link was not made before the instance's first start."
 else
-    "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
+    printf '%s\t%s\n' "time zone" y "one-time setup link" n "Set up fail2ban" y "Also ban addresses" y \
+        "root can sign in" n > /tmp/answers.txt
+    env -u SSH_CLIENT -u SSH_CONNECTION python3 "${here}/on-terminal.py" /tmp/answers.txt -- \
+        "${install_dir}/install.sh" --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
+    grep -q "fail2ban is on" /tmp/first.txt || bad "The install did not set up fail2ban when asked to."
+    fail2ban-client status sshd >/dev/null || bad "fail2ban's sshd jail is not running."
     grep -q "Open https://${domain}/ now and create your OpenAlgo account" /tmp/first.txt \
         || bad "The install did not tell the trader to create the account on the site."
     grep -q "/setup#" /tmp/first.txt && bad "The default install printed a setup link."

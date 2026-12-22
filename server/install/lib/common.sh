@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# A cron job's PATH has no sbin folder, where nginx, ufw, sshd and runuser are.
+export PATH="${PATH}:/usr/local/sbin:/usr/sbin:/sbin"
+
 OPENALGO_REPO="marketcalls/openalgo-desktop"
 OPENALGO_IMAGE="ghcr.io/marketcalls/openalgo-server"
 OPENALGO_CONF_DIR=/etc/openalgo
@@ -1484,13 +1487,15 @@ open_web_ports() {
 }
 
 # The address of the SSH session running this installer, or nothing (the
-# web's fail2ban_ssh_client_ip). sudo drops SSH_CLIENT, so the terminal's
-# login record is read too; a multiplexer or a local console leaves text
-# that is not an address there ("tmux(12345).%0", ":0"), which is not used.
+# web's fail2ban_ssh_client_ip). sudo drops SSH_CLIENT and SSH_CONNECTION,
+# so the terminal's login record is read too (`who` fails without a
+# terminal); a multiplexer or a local console leaves text that is not an
+# address there ("tmux(12345).%0", ":0"), which is not used.
 ssh_client_address() {
-    local ip="${SSH_CLIENT%% *}"
-    [ -n "$ip" ] || ip="${SSH_CONNECTION%% *}"
-    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1)
+    local ip="${SSH_CLIENT:-}"
+    ip="${ip:-${SSH_CONNECTION:-}}"
+    ip="${ip%% *}"
+    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1) || true
     # The [2001:db8::1] and fe80::1%eth0 forms.
     ip="${ip#\[}"
     ip="${ip%\]}"

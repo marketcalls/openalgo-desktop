@@ -217,14 +217,14 @@ check_fail2ban() {
     step "fail2ban, as a trader answering yes"
     log="/var/log/nginx/${domain}_access.log"
     curl -sk -m 10 -o /dev/null -X POST -d 'username=x&password=y' "https://${domain}/auth/login" || true
-    (
-        # shellcheck source-path=SCRIPTDIR source=../install/lib/common.sh
-        . "${here}/../install/lib/common.sh"
-        # The trader's yes to the fail2ban question (called by setup_fail2ban).
-        # shellcheck disable=SC2329
+    # In a bash of its own: in a subshell left of `||` set -e is off, so a
+    # step that failed inside went unseen. Without SSH's variables, as sudo
+    # leaves them. ask_yes_no is the trader's yes to the questions.
+    # shellcheck disable=SC2016 # expanded by that bash
+    env -u SSH_CLIENT -u SSH_CONNECTION bash -c 'set -euo pipefail
+        . "$1"
         ask_yes_no() { return 0; }
-        setup_fail2ban
-    ) || bad "setup_fail2ban failed."
+        setup_fail2ban' setup_fail2ban "${here}/../install/lib/common.sh" || bad "setup_fail2ban failed."
     for jail in sshd openalgo-signin; do
         fail2ban-client status "$jail" >/dev/null 2>&1 && ok "jail ${jail} running" || bad "fail2ban's ${jail} jail is not running."
     done

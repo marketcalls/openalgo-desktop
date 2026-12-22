@@ -72,8 +72,10 @@ jobs:
         run: server/ci/test-host-rules.sh
       - name: The account steps never leave the open setup form against the operator's choice
         run: server/ci/test-account-step.sh
+      - name: The installers and openalgo-ctl from first line to last, the host stubbed
+        run: server/ci/test-installers.sh
       - name: The CI scripts compile
-        run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
+        run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py server/ci/on-terminal.py
       - name: The reference compose file parses
         # With an empty stand-in for the proxy's secret the installer writes.
         run: |
@@ -163,7 +165,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The account from the site's setup form, as on OpenAlgo web.
+          # On a terminal, with yes to fail2ban; the account from the site's
+          # setup form, as on OpenAlgo web.
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
           # ufw on with only SSH first, as many VPS images come; the
           # account only with the one-time setup link (--setup-link).
