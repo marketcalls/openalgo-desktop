@@ -1358,10 +1358,12 @@ async fn api_books_report_exact_crypto_sizes_like_the_web() {
         .collect();
     assert_eq!(q, [&json!(6.0), &json!(0.0005)]);
 
-    // Orders: the raw size (whole contracts stay integers).
+    // Orders: the raw size (whole contracts stay integers), with the one
+    // still working since 1 October.
     let (_, body) = app.post("/api/v1/orderbook", json!({})).await;
     let orders = body["data"]["orders"].as_array().unwrap();
-    assert_eq!(orders.len(), 6);
+    assert_eq!(orders.len(), 7);
+    assert!(orders.iter().any(|o| o["orderid"] == "27:6999"));
     let spot = orders
         .iter()
         .find(|o| o["symbol"] == "BTCINR")
