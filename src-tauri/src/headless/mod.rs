@@ -44,6 +44,9 @@ pub fn main(args: &[String]) -> ExitCode {
             return ExitCode::from(USAGE_ERROR);
         }
     };
+    if !matches!(command, Command::Serve(_) | Command::Mcp(_)) {
+        crate::startup::init_command_logging();
+    }
     match command {
         Command::Help => say(cli::USAGE),
         Command::Version => say(&format!("openalgo-server {}", env!("CARGO_PKG_VERSION"))),

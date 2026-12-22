@@ -34,6 +34,23 @@ pub(crate) fn init_logging(development: bool, plain: bool) {
         .try_init();
 }
 
+/// Errors on standard error for `openalgo-server`'s commands other than
+/// `serve`: the cause behind a refusal ("could not open its data folder"),
+/// which the operator could not see at all. Nothing else is printed, so an
+/// installer may read a command's output.
+#[cfg(feature = "server")]
+pub(crate) fn init_command_logging() {
+    let errors = tracing_subscriber::fmt::layer()
+        .with_writer(std::io::stderr)
+        .with_ansi(false)
+        .with_target(false)
+        .without_time();
+    let _ = tracing_subscriber::registry()
+        .with(tracing_subscriber::EnvFilter::new("error"))
+        .with(errors)
+        .try_init();
+}
+
 /// The stores and brokers the desktop app opens with: the installed app's.
 #[cfg(feature = "desktop")]
 pub(crate) fn open_options() -> state::OpenOptions {
