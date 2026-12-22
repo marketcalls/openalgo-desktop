@@ -39,7 +39,7 @@ use super::stream_relay::{
 };
 use crate::brokers::common::relay;
 use crate::brokers::common::streaming::{
-    now_ms, AbsentFields, BrokerFeed, FeedEvent, FeedMode, FeedSubscription, Message,
+    now_ms, AbsentFields, BrokerFeed, ExtraField, FeedEvent, FeedMode, FeedSubscription, Message,
     NormalizedDepth, NormalizedTick, QuoteField, WsRequest,
 };
 use crate::brokers::types::DepthLevel;
@@ -678,6 +678,17 @@ impl CoinDcxFeed {
             .map(|b| {
                 let mut t = self.tick(first, &m, Some(b), now);
                 t.mark_absent(QuoteField::Ltp);
+                // A side the book emptied has no best price: said, or the
+                // bridge keeps the last one (the web's frames do, and show
+                // a bid nobody has any more).
+                if bid.is_none() {
+                    t.extras.clear(ExtraField::BidPrice);
+                    t.extras.clear(ExtraField::BidQuantity);
+                }
+                if ask.is_none() {
+                    t.extras.clear(ExtraField::AskPrice);
+                    t.extras.clear(ExtraField::AskQuantity);
+                }
                 FeedEvent::Tick(t)
             })
             .into_iter()
