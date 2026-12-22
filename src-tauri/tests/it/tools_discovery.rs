@@ -417,7 +417,7 @@ fn assert_calendars(broker: &str, rows: Vec<SymToken>, now: DateTime<Utc>, cases
     let today = now.with_timezone(&Kolkata).date_naive();
     let g = SymbolGeneration::build(rows, 1);
     for (ex, und, kind, want) in cases {
-        let got = expiries(g.rows(), Some(*ex), Some(*und), Some(*kind), now);
+        let got = expiries(g.rows(), Some(*ex), Some(*und), Some(*kind), None, now);
         assert_eq!(got, *want, "{} {} {} {} (pages)", broker, ex, und, kind);
         let api = expiry_dates(g.rows(), und, ex, *kind == "futures", today);
         assert_eq!(
