@@ -42,6 +42,18 @@ fn a_heap_that_grows_without_end_is_stopped_even_inside_a_catch() {
     assert!(t.elapsed() < Duration::from_secs(10), "{:?}", t.elapsed());
 }
 
+/// The refusal is caught and the call ends before the interpreter looks at
+/// the run again: it still stops, at once and for that reason.
+#[test]
+fn a_call_that_catches_a_refused_allocation_is_still_stopped_for_memory() {
+    let rt = limited(32 * 1024 * 1024);
+    let stopped = rt.evaluate(
+        "try { new ArrayBuffer(1e9) } catch (e) {}",
+        Duration::from_secs(30),
+    );
+    assert_eq!(stopped, Err(ScriptStop::OutOfMemory));
+}
+
 #[test]
 fn deep_recursion_is_a_script_error_not_a_crash() {
     let rt = limited(64 * 1024 * 1024);

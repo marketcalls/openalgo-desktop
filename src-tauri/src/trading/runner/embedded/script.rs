@@ -122,7 +122,9 @@ impl ScriptRuntime {
 
     /// Run `f` and every job it queued under one deadline: one call into
     /// the run. Any failure is classified by what the host saw, so a stop
-    /// for memory or time is never reported as a script error.
+    /// for memory or time is never reported as a script error. A call that
+    /// was refused memory has failed even when it caught that itself and
+    /// carried on: what it computed after that is not what its script says.
     pub(super) fn turn<R>(
         &self,
         budget: Duration,
@@ -144,7 +146,12 @@ impl ScriptRuntime {
             Ok(value)
         });
         *self.watch.deadline.lock() = None;
-        out.map_err(|detail: String| self.classify(detail))
+        match out {
+            Ok(_) if self.watch.memory_exhausted.load(Ordering::SeqCst) => {
+                Err(ScriptStop::OutOfMemory)
+            }
+            out => out.map_err(|detail: String| self.classify(detail)),
+        }
     }
 
     /// Run `f` with the context, outside any deadline (installing host
