@@ -57,8 +57,8 @@ use super::socketio::{self, EioPacket, SioPacket};
 use super::{BinaryDecoder, EventCode, MarketKeys, XtsConfig};
 use crate::brokers::common::mapping::Exchange;
 use crate::brokers::common::streaming::{
-    BrokerFeed, FeedEvent, FeedMode, FeedSubscription, Message, PrepareError, ReleaseAnswer,
-    WsRequest,
+    BrokerFeed, Ended, FeedEvent, FeedMode, FeedSubscription, Message, PrepareError, Reconnect,
+    ReleaseAnswer, WsRequest,
 };
 use crate::error::{AppError, Result};
 use crate::security::Secret;
@@ -281,6 +281,11 @@ pub struct XtsFeed {
     /// The socket's token came from a login this feed made, not one
     /// already known (a refusal then needs the trader).
     fresh_login: bool,
+}
+
+/// Whether an HTTP status at the WebSocket upgrade refuses the token.
+fn refuses_token(status: u16) -> bool {
+    matches!(status, 400 | 401 | 403)
 }
 
 /// Silence during an open session after which the feed reconnects (web
@@ -607,8 +612,7 @@ impl XtsFeed {
                     "Market data socket refused: {}",
                     socketio::error_message(&v)
                 );
-                if self.cfg.hooks.one_market_session && !self.fresh_login {
-                    // A token another login replaced: renew, then connect.
+                if self.may_renew() {
                     self.token_refused
                         .store(true, std::sync::atomic::Ordering::SeqCst);
                     return vec![FeedEvent::Reply(Message::Close(None))];
@@ -726,9 +730,20 @@ impl BrokerFeed for XtsFeed {
         url.expose().into_client_request().map_err(|_| invalid())
     }
 
-    /// XTS answers a stale token with 400 as well as 401 / 403.
+    /// XTS answers a stale token with 400 as well as 401 / 403. The trader is
+    /// asked to log in only when the feed cannot renew it itself (`on_ended`).
     fn is_auth_failure(&self, http_status: Option<u16>) -> bool {
-        matches!(http_status, Some(400) | Some(401) | Some(403))
+        http_status.is_some_and(refuses_token) && !self.may_renew()
+    }
+
+    /// A refused upgrade is a refused token like a refused connect: renewed
+    /// once, then connected again.
+    fn on_ended(&mut self, ended: Ended<'_>) -> Reconnect {
+        if matches!(ended, Ended::Refused(status) if refuses_token(status)) && self.may_renew() {
+            self.token_refused
+                .store(true, std::sync::atomic::Ordering::SeqCst);
+        }
+        Reconnect::Backoff
     }
 
     fn on_connected(&mut self) -> Vec<Message> {
