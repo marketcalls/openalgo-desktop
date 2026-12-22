@@ -167,10 +167,34 @@ async fn every_route_that_checks_a_password_or_code_is_limited() {
                 )
             }),
         ),
+        (
+            "/auth/2fa/enroll",
+            Box::new(|| post_json("/auth/2fa/enroll", json!({"password": "x"}))),
+        ),
+        (
+            "/auth/2fa/enroll/confirm",
+            Box::new(|| post_json("/auth/2fa/enroll/confirm", code.clone())),
+        ),
+        (
+            "/auth/2fa/off",
+            Box::new(|| {
+                post_json(
+                    "/auth/2fa/off",
+                    json!({"password": "x", "totp_code": "123456"}),
+                )
+            }),
+        ),
     ];
     for (path, request) in cases {
         let h = H::new();
         h.setup();
+        // Profile's two-factor routes are served under the server's rules.
+        if matches!(
+            path,
+            "/auth/2fa/enroll" | "/auth/2fa/enroll/confirm" | "/auth/2fa/off"
+        ) {
+            h.ctx().account_rules.use_server_rules();
+        }
         let (cookie, csrf) = h.session(true);
         let here: std::net::IpAddr = "127.0.0.1".parse().unwrap();
         let now = h.ctx().limiter.now();
