@@ -401,6 +401,41 @@ fn order_mapping_statuses_and_symbols() {
     assert_eq!(spot.row.status, "open");
 }
 
+/// A cancelled order's remaining size is 0, so `total - remaining` alone
+/// reads it as filled in full.
+#[test]
+fn a_cancelled_or_rejected_order_reports_only_what_filled() {
+    let m = master();
+    // (kind, status, total, remaining, cancelled, average price) -> fill
+    let cases = [
+        (Kind::Futures, "cancelled", 10, 0, Some(10), 0.0, Some(0)),
+        (Kind::Futures, "partially_cancelled", 10, 0, Some(6), 101.5, Some(4)),
+        (Kind::Futures, "rejected", 10, 0, None, 0.0, Some(0)),
+        (Kind::Futures, "filled", 10, 0, Some(0), 101.5, Some(10)),
+        (Kind::Futures, "partially_filled", 10, 7, Some(0), 101.5, Some(3)),
+        (Kind::Spot, "cancelled", 10, 0, None, 0.0, Some(0)),
+        // The rest still shown as remaining.
+        (Kind::Spot, "partially_cancelled", 10, 6, None, 101.5, Some(4)),
+        // Something filled, and the row does not say how much.
+        (Kind::Spot, "partially_cancelled", 10, 0, None, 101.5, None),
+        (Kind::Spot, "cancelled", 10, 0, None, 101.5, None),
+    ];
+    for (kind, status, total, remaining, cancelled, avg, want) in cases {
+        let mut v = json!({
+            "id": "1", "pair": "B-BTC_USDT", "market": "BTCINR", "side": "buy",
+            "status": status, "order_type": "limit_order", "avg_price": avg,
+            "total_quantity": total, "remaining_quantity": remaining,
+        });
+        if let Some(c) = cancelled {
+            v["cancelled_quantity"] = json!(c);
+        }
+        let row = map_order(&Row::new(kind, v.clone()), &m).row;
+        assert_eq!(row.reported_filled_quantity, want, "{v}");
+        assert_eq!(row.filled_quantity, want.unwrap_or(0), "{v}");
+        assert_eq!(row.quantity, 10);
+    }
+}
+
 // -- stream ---------------------------------------------------------------------------
 
 fn ticker() -> Value {
