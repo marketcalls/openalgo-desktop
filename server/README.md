@@ -302,8 +302,8 @@ same `--admin-*` options. In place of the package it:
    (5000 and 8765 for the first instance, published on `127.0.0.1` only) and
    its own Docker network (`172.30.0.0/24` for the first, `172.30.1.0/24` for
    the second, and so on).
-5. Writes the instance's proxy secret (below) and asks for your login, with
-   the container stopped (`docker compose run`).
+5. Writes the instance's proxy secret (below) and sets its public addresses,
+   with the container stopped (`docker compose run`).
 6. Starts the container and waits until Docker reports it healthy.
 
 For a second trader on the same server, run `install-docker.sh` again with
@@ -505,7 +505,9 @@ To go back, put back a backup made with `openalgo-ctl backup` before the
 update (`update.sh` deletes its own copy once the update succeeds),
 together with the older version. Everything that happened since that backup
 (orders recorded, settings changed) is lost, so take a backup of the current
-state first.
+state first. Only the newest five backups are kept, so if you already have
+five, copy the one you want somewhere else before you take another: a new
+backup removes the oldest.
 
 **Native**, for the instance `main` (repeat the data steps for each instance):
 
