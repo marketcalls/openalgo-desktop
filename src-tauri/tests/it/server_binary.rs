@@ -365,6 +365,42 @@ fn setup_and_reset_refuse_without_a_terminal() {
     }
 }
 
+/// L6 (pre-release review 2026-12-22): a command that cannot open the data
+/// folder says why on standard error, not only that it could not; the
+/// cause was logged where nothing listened. A command that works prints
+/// its answer alone, which the installers read.
+#[test]
+fn a_command_that_fails_shows_the_cause() {
+    let root = tempfile::tempdir().unwrap();
+    let data = data_folder(&root);
+    let arg = data.to_str().unwrap();
+    let (status, said) = run_with_input(&["config", "--data", arg, "show"], "");
+    assert!(status.success(), "{}", said);
+    assert_eq!(
+        said.trim(),
+        "host_server   (not set)\nwebsocket_url (not set)"
+    );
+    for entry in std::fs::read_dir(&data).unwrap().flatten() {
+        if entry
+            .file_name()
+            .to_string_lossy()
+            .starts_with("openalgo.db")
+        {
+            std::fs::remove_file(entry.path()).unwrap();
+        }
+    }
+    std::fs::write(data.join("openalgo.db"), "not a database, ".repeat(512)).unwrap();
+    let (status, said) = run_with_input(&["config", "--data", arg, "show"], "");
+    assert!(!status.success(), "{}", said);
+    assert!(said.contains("could not open its data folder"), "{}", said);
+    assert!(
+        said.contains("ERROR Could not open the data folder"),
+        "{}",
+        said
+    );
+    assert!(said.contains("not a database"), "{}", said);
+}
+
 /// The account `openalgo-server setup` makes when two-factor sign-in is
 /// turned on there, with the authenticator of `totp_secret` (the command
 /// itself needs a real terminal for that, so its result is written through
