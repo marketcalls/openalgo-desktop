@@ -17,8 +17,9 @@
 #       running), the kernel settings applied, the journal capped, SSH and
 #       forwarding untouched, the firewall, and nginx (server_tokens off,
 #       the sign-in limit live and not spent by cross-site requests, HTTP/2,
-#       the API's limit not below the app's), and in every install log the
-#       firewall set up before the certificate. --fail2ban turns fail2ban on as
+#       the limits on the API, pages and webhooks not below the app's: 60
+#       webhook requests at once all reach the app), and in every install log
+#       the firewall set up before the certificate. --fail2ban turns fail2ban on as
 #       a trader answering yes does and checks the jails and the sign-in
 #       filter against a real log line.
 
@@ -143,6 +144,29 @@ check_logs_and_ssh() {
     grep -Eq '^(OpenSSH|22/tcp) +ALLOW' /tmp/ufw.txt || bad "ufw does not let SSH in."
 }
 
+# 60 requests at once from one address, as TradingView sends its alerts at a
+# candle's close: every one reaches the app. The app refuses these made-up
+# addresses itself, some with its own 429 (failed webhooks are counted), so
+# an answer is nginx's by the footer of nginx's error pages, not by its code.
+check_burst() {
+    local domain="$1" path="$2" method="$3" dir n refused answered
+    dir=$(mktemp -d)
+    for n in $(seq 1 60); do
+        curl -sk -m 30 -X "$method" -o "${dir}/${n}.body" -w '%{http_code}\n' \
+            "https://${domain}${path}" > "${dir}/${n}.code" 2>/dev/null &
+    done
+    wait
+    # A connection that failed is written as 000 by curl.
+    answered=$(cat "${dir}"/*.code | grep -Evc '^000$' || true)
+    refused=$( (grep -l '<center>nginx' "${dir}"/*.body 2>/dev/null || true) | wc -l | tr -d ' ')
+    rm -rf "$dir"
+    if [ "$answered" = 60 ] && [ "$refused" = 0 ]; then
+        ok "60 ${method} ${path} at once all reached the app"
+    else
+        bad "60 ${method} ${path} at once: ${answered} answered, ${refused} of them by nginx, not the app."
+    fi
+}
+
 check_nginx() {
     local domain="$1" code limited=0 cross=0 h
     step "nginx: server_tokens, HTTP/2, the request limits"
@@ -154,6 +178,17 @@ check_nginx() {
     # shellcheck disable=SC2016 # nginx's variables, matched as text
     grep -q 'limit_req_zone $binary_remote_addr zone=openalgo_api:10m rate=100r/s;' /tmp/nginx-T.txt \
         || bad "The API zone is not 100 a second (the app's own /api/v1 limit)."
+    # shellcheck disable=SC2016 # nginx's variables, matched as text
+    grep -q 'limit_req_zone $binary_remote_addr zone=openalgo_general:10m rate=100r/s;' /tmp/nginx-T.txt \
+        || bad "The zone of pages and webhooks is not 100 a second."
+    grep -q 'limit_req zone=openalgo_general burst=200 nodelay;' /tmp/nginx-T.txt \
+        || bad "The site does not take a burst of 200 page and webhook requests."
+    [ "$(grep -c 'limit_conn openalgo_feed 40;' /tmp/nginx-T.txt)" -ge 2 ] \
+        || bad "The feed (/ws and /ws/) has no connection limit per address."
+    check_burst "$domain" /strategy/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /chartink/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /flow/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /favicon.ico GET
     [ "$(grep -Ec '^[[:space:]]*server_tokens off;' /tmp/nginx-T.txt)" -ge 4 ] || bad "server_tokens is not off in every OpenAlgo server block."
     h=$(curl -sk -m 10 -D - -o /dev/null "https://${domain}/" | tr -d '\r' | grep -i '^server:' || true)
     [ "$h" = "Server: nginx" ] || [ "$h" = "server: nginx" ] && ok "Server header names no version" || bad "Server header: ${h:-none}."

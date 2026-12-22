@@ -1126,7 +1126,11 @@ Docker).
    `client_max_body_size` set to the app's own body limit, and
    `limit_req` per visitor never below the app's own limits: 100 r/s
    (burst 200) on `/api/` (the app's `API_RATE_LIMIT`; the web Docker
-   installer's 50 r/s is below the web's own 100), 10 r/s on `/`, and 10
+   installer's 50 r/s is below the web's own 100) and on `/`, which carries
+   the webhooks, the pages' data routes and `/socket.io/` (the web Docker
+   installer's 10 r/s refused alerts the app takes, and an alert refused is
+   an order lost), at most 40 feed connections at once per address and site
+   (`limit_conn`, above the app's 32), and 10
    a minute (burst 10) on `/auth/login` and `/auth/login/totp`, keyed by a
    map that gives a cross-site or same-site request (`Sec-Fetch-Site`) no
    key, so a page on another site cannot spend the trader's allowance
