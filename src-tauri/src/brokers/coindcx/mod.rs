@@ -9,8 +9,11 @@
 //!   retries; `ratelimit.rs`: the per-call clocks and the host cool-down;
 //! * `auth.rs`: the sign-in; the session is `api_key:api_secret`;
 //! * `master_contract.rs`: spot markets, futures instruments, options;
-//! * `orders.rs`: place, modify, cancel, cancel-all, close-all, leverage;
-//!   `books.rs`: order, trade and position books; `mapping.rs`: rows;
+//! * `orders.rs`: place, modify, cancel, close-all; `leverage.rs`: which
+//!   futures orders set and carry a leverage;
+//!   `cancel_all.rs`: Cancel All; `books.rs`: order, trade and position
+//!   books; `mapping.rs`: rows; `markets.rs`: the spot markets orders went
+//!   to, kept across a restart;
 //! * `data.rs`: quotes, depth, multiquotes; `history.rs`: candles;
 //!   `funds.rs`: funds in INR;
 //! * `streaming.rs`: the feed; `stream_relay.rs`: the loopback relay that
@@ -22,11 +25,14 @@
 
 mod auth;
 mod books;
+mod cancel_all;
 pub mod client;
 mod data;
 mod funds;
 mod history;
+mod leverage;
 pub mod mapping;
+mod markets;
 pub mod master_contract;
 mod orders;
 pub mod ratelimit;
@@ -37,6 +43,8 @@ mod tests;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::order_markets::OrderMarketStore;
+use crate::brokers::common::sizes::{BookSizes, ExactMarketData, Sizes, Volumes};
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -45,9 +53,7 @@ use crate::error::Result;
 use async_trait::async_trait;
 use client::Rest;
 use data::Market;
-use parking_lot::Mutex;
 use serde_json::Value;
-use std::collections::HashMap;
 use std::sync::Arc;
 use stream_relay::{Endpoints, Seeder, StreamKind};
 
@@ -57,10 +63,8 @@ pub const SUPPORTED_EXCHANGES: &[Exchange] = &[Exchange::Crypto];
 pub struct CoinDcxBroker {
     market: Arc<Market>,
     stream: Endpoints,
-    /// Spot markets this adapter traded (their open orders are looked up).
-    touched: books::TouchedMarkets,
-    /// Pair -> the leverage set just before its next order.
-    leverages: Mutex<HashMap<String, u32>>,
+    /// Spot markets orders went to (their open orders are looked up).
+    order_markets: markets::OrderMarkets,
 }
 
 impl CoinDcxBroker {
@@ -90,8 +94,7 @@ impl CoinDcxBroker {
         Self {
             market: Arc::new(Market::new(rest, symbols)),
             stream,
-            touched: Default::default(),
-            leverages: Mutex::new(HashMap::new()),
+            order_markets: Default::default(),
         }
     }
 
@@ -190,7 +193,7 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn place_order(&self, auth: &AuthToken, order: &ResolvedOrder) -> Result<OrderResponse> {
-        self.place(auth, order, &CryptoQuantity::whole(order.quantity))
+        self.place(auth, order, &CryptoQuantity::whole(order.quantity), None)
             .await
     }
 
@@ -200,7 +203,17 @@ impl Broker for CoinDcxBroker {
         order: &ResolvedOrder,
         quantity: &CryptoQuantity,
     ) -> Result<OrderResponse> {
-        self.place(auth, order, quantity).await
+        self.place(auth, order, quantity, None).await
+    }
+
+    async fn place_order_with_leverage(
+        &self,
+        auth: &AuthToken,
+        order: &ResolvedOrder,
+        quantity: &CryptoQuantity,
+        leverage: Option<u32>,
+    ) -> Result<OrderResponse> {
+        self.place(auth, order, quantity, leverage).await
     }
 
     async fn modify_order(
@@ -234,12 +247,24 @@ impl Broker for CoinDcxBroker {
         self.update_leverage(auth, instrument, leverage).await
     }
 
+    fn keep_order_markets(&self, store: Arc<dyn OrderMarketStore>) {
+        self.order_markets.keep_in(store);
+    }
+
     async fn cancel_all_orders(&self, auth: &AuthToken) -> Result<CancelAllResult> {
         self.cancel_all(auth).await
     }
 
     async fn close_all_positions(&self, auth: &AuthToken) -> Result<CloseAllResult> {
         self.close_all(auth).await
+    }
+
+    fn position_key(&self, symbol: &str, exchange: Exchange, _product: Product) -> String {
+        // Every spot market of a coin trades one balance (`open_position`).
+        match self.resolver().by_symbol(exchange.as_str(), symbol) {
+            Some(r) if r.instrument_type == "SPOT" => format!("{}:coin:{}", exchange, r.name),
+            _ => format!("{}:{}", exchange, symbol),
+        }
     }
 
     async fn get_open_position(
@@ -316,7 +341,7 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_quote(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
-        self.market.quote(key).await
+        Ok(self.market.quote(key).await?.0)
     }
 
     async fn get_multiquotes(
@@ -324,15 +349,20 @@ impl Broker for CoinDcxBroker {
         _auth: &AuthToken,
         keys: &[QuoteKey],
     ) -> Result<Vec<QuoteResult>> {
-        self.market.multiquotes(keys).await
+        let rows = self.market.multiquotes(keys).await?;
+        Ok(rows.into_iter().map(|(row, _)| row).collect())
     }
 
     async fn get_market_depth(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<MarketDepth> {
-        self.market.depth(key).await
+        Ok(self.market.depth(key).await?.0)
     }
 
     async fn get_history(&self, _auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
-        self.market.history(req).await
+        Ok(self.market.history(req).await?.0)
+    }
+
+    fn exact_market_data(&self) -> Option<&dyn ExactMarketData> {
+        Some(self)
     }
 
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {
@@ -349,5 +379,37 @@ impl Broker for CoinDcxBroker {
             self.stream.clone(),
             seeder,
         )))
+    }
+}
+
+/// CoinDCX's sizes are coins, so its market data carries the exact ones.
+#[async_trait]
+impl ExactMarketData for CoinDcxBroker {
+    async fn exact_quote(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<(Quote, Sizes)> {
+        self.market.quote(key).await
+    }
+
+    async fn exact_multiquotes(
+        &self,
+        _auth: &AuthToken,
+        keys: &[QuoteKey],
+    ) -> Result<Vec<(QuoteResult, Sizes)>> {
+        self.market.multiquotes(keys).await
+    }
+
+    async fn exact_depth(
+        &self,
+        _auth: &AuthToken,
+        key: &QuoteKey,
+    ) -> Result<(MarketDepth, Sizes, BookSizes)> {
+        self.market.depth(key).await
+    }
+
+    async fn exact_history(
+        &self,
+        _auth: &AuthToken,
+        req: &HistoryRequest,
+    ) -> Result<(Vec<Candle>, Volumes)> {
+        self.market.history(req).await
     }
 }

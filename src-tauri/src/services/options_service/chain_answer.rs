@@ -8,6 +8,7 @@ use super::chain_greeks::{add_leg_greeks, ChainTime};
 use super::expiry_cutoff::exercise_delivers_underlying;
 use super::*;
 use crate::analytics::parity_forward::{self as parity, CheckedForward, StrikePair};
+use crate::brokers::common::sizes::{self, Sizes};
 use crate::brokers::common::symbols::SymbolGeneration;
 use crate::brokers::types::{ChainQuoteRequest, ChainQuotes};
 use crate::error::AppError;
@@ -171,7 +172,7 @@ pub async fn option_chain_answer(
             "No valid option symbols found for the given parameters",
         ));
     }
-    let fetched = chain_quotes(&p.h, &p.u, &keys, strike_count).await?;
+    let (fetched, sizes) = chain_quotes(&p.h, &p.u, &keys, strike_count).await?;
     let quotes: HashMap<String, Quote> = fetched
         .quotes
         .into_iter()
@@ -183,6 +184,12 @@ pub async fn option_chain_answer(
         .map(|k| k.symbol.clone())
         .collect();
     let mut rows = chain_rows(&p.window, &quotes, p.atm, &p.master);
+    for leg in rows.iter_mut().flat_map(|(_, ce, pe)| [ce, pe]).flatten() {
+        let symbol = leg.get("symbol").and_then(Value::as_str);
+        if let Some(exact) = symbol.and_then(|s| sizes.get(s)).copied() {
+            exact.write(leg);
+        }
+    }
     let forward = if with_greeks {
         let r = interest_rate.unwrap_or(0.0) / 100.0;
         let time = chain_time(ctx, &p);
@@ -257,6 +264,10 @@ fn window_strikes(
         .collect()
 }
 
+/// The legs' exact sizes by symbol, where the broker counts coins
+/// (`common::sizes`): an open interest of 0.4 BTC is not none.
+type LegSizes = HashMap<String, Sizes>;
+
 /// The legs' quotes: through the broker's chain quotes (which say which
 /// legs came back without OI) when the expiry reads, else a batch quote.
 async fn chain_quotes(
@@ -264,8 +275,22 @@ async fn chain_quotes(
     u: &Underlying,
     keys: &[QuoteKey],
     strike_count: Option<i64>,
-) -> Result<ChainQuotes, Reply> {
+) -> Result<(ChainQuotes, LegSizes), Reply> {
     let fetched = match parse_compact_expiry(&u.expiry) {
+        _ if h.broker.exact_market_data().is_some() => {
+            let rows = sizes::multiquotes(&*h.broker, &h.auth, keys).await;
+            rows.map(|rows| {
+                let exact = rows.iter().map(|(r, s)| (r.symbol.clone(), *s)).collect();
+                let without_oi = rows
+                    .iter()
+                    .filter(|(r, s)| r.data.is_some() && s.oi.is_none());
+                let quotes = ChainQuotes {
+                    oi_missing: without_oi.map(|(r, _)| r.symbol.clone()).collect(),
+                    quotes: rows.into_iter().map(|(r, _)| r).collect(),
+                };
+                (quotes, exact)
+            })
+        }
         Some(expiry) => {
             let req = ChainQuoteRequest {
                 underlying: QuoteKey::new(u.quote_exchange.clone(), u.quote_symbol.clone()),
@@ -273,16 +298,16 @@ async fn chain_quotes(
                 keys: keys.to_vec(),
                 strikes_each_side: strike_count.filter(|n| *n > 0).map(|n| n as usize),
             };
-            h.broker.get_chain_quotes(&h.auth, &req).await
+            let quotes = h.broker.get_chain_quotes(&h.auth, &req).await;
+            quotes.map(|q| (q, LegSizes::new()))
         }
-        None => h
-            .broker
-            .get_multiquotes(&h.auth, keys)
-            .await
-            .map(|quotes| ChainQuotes {
+        None => h.broker.get_multiquotes(&h.auth, keys).await.map(|quotes| {
+            let quotes = ChainQuotes {
                 quotes,
                 oi_missing: HashSet::new(),
-            }),
+            };
+            (quotes, LegSizes::new())
+        }),
     };
     fetched.map_err(|e| match e {
         // Not sent: the web answers its busy refusal as is (429), since a

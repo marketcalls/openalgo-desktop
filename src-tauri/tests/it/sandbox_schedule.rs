@@ -630,6 +630,25 @@ async fn on_an_index_expiry_day_the_expiring_index_contracts_settle_at_1530() {
     env.shutdown().await;
 }
 
+/// A crypto option settles when its broker settles it: CoinDCX's at 13:30
+/// IST, not at the 15:30 the web closes every other exchange at.
+#[tokio::test]
+async fn a_crypto_option_settles_at_its_brokers_time() {
+    let env = Env::at("2026-10-27 10:00:00");
+    let (symbol, exchange) = ("BTC27OCT26100000CE", "CRYPTO");
+    env.ltp(symbol, exchange, "500");
+    place(&env, req(symbol, exchange, "BUY", 2, "MARKET", "NRML")).await;
+
+    env.set_time("2026-10-27 13:29:59");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 0);
+    assert_eq!(env.qty(symbol, exchange, "NRML").await, 2);
+
+    env.set_time("2026-10-27 13:30:00");
+    assert_eq!(env.sb.square_off_now().await.unwrap().settled_expired, 1);
+    assert_eq!(env.qty(symbol, exchange, "NRML").await, 0);
+    env.shutdown().await;
+}
+
 /// The same moment ends orders and settles the book when it is read: at
 /// 15:30 a resting order on the expiring NIFTY option is cancelled and the
 /// position book shows the option settled, while a resting order on the

@@ -36,7 +36,7 @@
     ],
     "notes": [
       "The corpus is pinned to web 1c88438ec, before CoinDCX: the values are worked by hand from the web adapter at 0535289d2. _publish_for_ids widens high and low with each unseeded price, sets close = ltp / (1 + pc / 100) when a change comes and change = ltp - close; _on_depth keeps the book per (product, s), drops a 0 quantity, and publishes 5 levels a side with their sums to the Depth subscriptions.",
-      "Book quantities are coins; the shared feed carries whole units, so 2.5 is 2 (recorded for the maintainer in the lane report)."
+      "Book quantities are coins and go out as the web's doubles: 2.5 and 0.4 as sent, the totals their sums."
     ]
   },
   "deviations": []

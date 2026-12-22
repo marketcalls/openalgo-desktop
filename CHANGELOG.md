@@ -177,8 +177,8 @@ to `123499819` (the web's v3 look is in 1.0.15), and
   (CoinDCX, below). `coindcx` is in the broker list of `/api/v1` and of the
   WebSocket's `get_supported_brokers`, it answers `broker_type: crypto`,
   and its books, quotes, depth and history answer as the web's do, with
-  the differences listed in the sync record (whole units where the shared
-  rows carry whole numbers, and the shared rows' fixed keys).
+  the differences listed in the sync record (the shared rows' fixed keys,
+  and defects not copied: `docs/web-sync/crypto-orders-2026-12-22.md`).
 - marketcalls/openalgo#2837 (OpenAlgo web ef8b8f98c) steadies two of the
   web's Telegram tests; the desktop's tests now hold the same bounds,
   including a bot resumed at sign-in under Telegram's flood control.
@@ -258,11 +258,13 @@ many crypto lots are below one coin. OpenAlgo web rounds in the same places.
   key, and quotes, charts and the live feed used to log each other out.
   They now share one, a new login is made only when RMoney refused the
   current session, and the live feed reconnects with a session renewed
-  elsewhere instead of going quiet.
+  elsewhere instead of going quiet, also when RMoney refuses the old one as
+  the feed connects.
 - **Charts** load long ranges quickly (daily history in one request), bars
   sit on the session's grid with no repeated times, a candle RMoney sends
   with a price outside its own range is left out, and trades after the
-  close go into the day's last bar.
+  close go into the day's last bar. A bar still forming never replaces a
+  finished one.
 - **Symbols**: calendar spreads no longer take the real future's symbol,
   one row is kept per symbol (the newest listing), a failed download keeps
   your existing symbols, and a failed index list keeps the stored indices.
@@ -321,17 +323,37 @@ many crypto lots are below one coin. OpenAlgo web rounds in the same places.
   CoinDCX has no API for option orders, so an option order is refused with
   a note to use the CoinDCX app or website. Close All exits futures
   positions and leaves the coins you hold on spot alone.
+- **Orders you can rely on**: an order CoinDCX gave no clear answer to is
+  never sent twice; a smart order on spot counts all of a coin you hold,
+  under its INR and its USDT market alike; an exit is never refused for a
+  leverage setting; a working order stays in the order book past midnight
+  and after a restart; a cancelled order shows only what filled; and
+  Cancel All tells you when INR or USDT is still held by orders CoinDCX
+  does not let OpenAlgo list.
 - **Market data**: quotes, depth, multiquotes and charts for spot,
   perpetuals and options (option charts from CoinDCX's mark-price
   candles), and the live feed in LTP, Quote and Depth (5 levels), with
-  options on CoinDCX's second stream.
+  options on CoinDCX's second stream. Sizes keep their decimals (`0.4`
+  BTC on a level is `0.4`).
 - **Funds** are in rupees: INR and USDT, on spot and in the futures
   wallet, with USDT valued at the live USDT/INR price.
 - **Rate limits**: requests are paced per CoinDCX host, and when CoinDCX
   limits your computer OpenAlgo pauses for 5, 20, then 60 seconds and
-  says so instead of retrying into the block.
+  says so instead of retrying into the block. Positions still show then,
+  without a last price.
 - Analyzer mode (the sandbox) trades CoinDCX's `CRYPTO` symbols like Delta
-  Exchange's.
+  Exchange's. A contract settles at its own exchange's time: 13:30 on
+  CoinDCX, 17:30 on Delta Exchange (21:30 for XAUT).
+
+### Crypto strategies (CoinDCX and Delta Exchange)
+
+- **A size in lots is refused where a lot is a fraction of a coin.** Such
+  a lot counted as one whole coin, so an OpenScript run, a strategy or a
+  Flow options node sized at 1 lot of a 0.001 BTC market would have ordered
+  1 BTC. The message says to size in units; a script reads the exact lot.
+- **Stop finds a crypto run's position** whatever product the exchange
+  reports it under, and closes no more than the run's own size.
+- **Delta Exchange's working orders stay in the order book past midnight.**
 
 ### Options tools
 
@@ -342,8 +364,8 @@ many crypto lots are below one coin. OpenAlgo web rounds in the same places.
   close. Strategy Builder counts a currency leg that OpenAlgo has no expiry
   time for to 12:30, where it counted every such leg to 15:30, and the
   straddle charts count days to expiry to each contract's own cut-off, the
-  one its Greeks use (12:30 for currency, 17:30 for crypto and 21:30 for
-  XAUT, the close of the day's session for MCX and NCO, otherwise 15:30).
+  one its Greeks use (12:30 for currency; 13:30 for CoinDCX, 17:30 for
+  Delta Exchange and 21:30 for its XAUT; the close of the day's session for MCX and NCO, otherwise 15:30).
 - **No false gamma flip** (marketcalls/openalgo#2792): where every gamma
   rounds to zero, as for strikes far from the price just before expiry,
   Strike Profile showed a flip at the price nearest the underlying. A flip

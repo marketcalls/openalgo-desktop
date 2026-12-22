@@ -1593,12 +1593,45 @@ async fn rmoney_renews_a_refused_market_session_once() {
     );
 }
 
+/// A server that refuses every WebSocket upgrade with `400`, as XTS does
+/// for a token it no longer knows.
+async fn upgrade_refuser(log: Arc<Mutex<Vec<String>>>) -> String {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = listener.accept().await {
+            let _ = s.read(&mut [0u8; 4096]).await;
+            log.lock().push("ws|refused".to_string());
+            let _ = s
+                .write_all(
+                    b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n",
+                )
+                .await;
+        }
+    });
+    base
+}
+
 /// A refused connect on the shared session renews it once and connects
 /// again; a token refused right after its own login needs the trader.
 #[tokio::test]
 async fn rmoney_feed_renews_a_refused_session_before_giving_up() {
     let ws_log = Arc::new(Mutex::new(Vec::new()));
     let sock = socket_server(ws_log.clone(), true).await;
+    renews_once_then_asks_the_trader(sock, ws_log).await;
+}
+
+/// The same when XTS refuses the token at the WebSocket upgrade: the feed
+/// asked the trader to log in without renewing it.
+#[tokio::test]
+async fn rmoney_feed_renews_a_session_refused_at_the_upgrade() {
+    let ws_log = Arc::new(Mutex::new(Vec::new()));
+    let sock = upgrade_refuser(ws_log.clone()).await;
+    renews_once_then_asks_the_trader(sock, ws_log).await;
+}
+
+async fn renews_once_then_asks_the_trader(sock: String, ws_log: Arc<Mutex<Vec<String>>>) {
     let (b, fake, _) = broker(&rmoney::CONFIG).await;
     b.authenticate(creds()).await.unwrap();
     let b = b.with_socket_base(&sock);

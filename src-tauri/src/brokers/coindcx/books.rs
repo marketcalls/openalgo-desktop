@@ -4,69 +4,58 @@
 //! Futures books are signed `POST` list calls, paged 100 rows at a time
 //! (at most 20 pages), that need a `side`, so both sides are read. Spot has
 //! no call that lists every open order: `active_orders` needs a market, so
-//! the markets looked at are those this adapter traded, those whose coin
-//! has a locked balance (a resting sell locks the coin) and those of
-//! today's fills. A read that fails is an error, never an empty book.
+//! the markets looked at are those orders were sent to (`markets.rs`),
+//! those whose coin has a locked balance (a resting sell locks the coin)
+//! and those of today's fills. A read that fails is an error, never an
+//! empty book.
 
-use super::client::{failure, Reply};
+use super::client::{failure, Effect, Reply};
 use super::mapping::{self, to_number, Kind, RawPosition, Row, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
 use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Trade};
 use crate::error::{AppError, Result};
 use chrono::{TimeZone, Utc};
-use parking_lot::Mutex;
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::collections::{BTreeSet, HashMap};
-use std::time::{Duration, Instant};
+use std::collections::BTreeSet;
 
+const FUTURES_ORDERS: &str = "/exchange/v1/derivatives/futures/orders";
 const PAGE_SIZE: usize = 100;
 const MAX_PAGES: usize = 20;
+/// Order ids one `status_multiple` read takes (CoinDCX's documentation; the
+/// web asks for 50).
+const IDS_PER_READ: usize = 10;
 pub const FUTURES_OPEN_STATUSES: &str = "open,partially_filled,untriggered";
-const FUTURES_ALL_STATUSES: &str =
-    "open,filled,partially_filled,partially_cancelled,cancelled,rejected,untriggered";
+const FUTURES_FINISHED_STATUSES: &str = "filled,partially_cancelled,cancelled,rejected";
 const FUTURES_FILLED_STATUSES: &str = "filled,partially_filled,partially_cancelled";
 /// Cash legs, never reported as spot holdings.
 const SPOT_CASH: [&str; 2] = ["INR", "USDT"];
-
-/// Spot markets this adapter traded, remembered for a week (web
-/// `_touched_spot_markets`, 256 markets).
-#[derive(Debug, Default)]
-pub struct TouchedMarkets(Mutex<HashMap<String, Instant>>);
-
-const TOUCHED_MAX: usize = 256;
-const TOUCHED_FOR: Duration = Duration::from_secs(7 * 24 * 3600);
-
-impl TouchedMarkets {
-    pub fn touch(&self, market: &str) {
-        let now = Instant::now();
-        let mut m = self.0.lock();
-        m.retain(|_, at| now.duration_since(*at) < TOUCHED_FOR);
-        if !m.contains_key(market) && m.len() >= TOUCHED_MAX {
-            if let Some(oldest) = m.iter().min_by_key(|(_, at)| **at).map(|(k, _)| k.clone()) {
-                m.remove(&oldest);
-            }
-        }
-        m.insert(market.to_string(), now);
-    }
-
-    fn markets(&self) -> Vec<String> {
-        let now = Instant::now();
-        self.0
-            .lock()
-            .iter()
-            .filter(|(_, at)| now.duration_since(**at) < TOUCHED_FOR)
-            .map(|(k, _)| k.clone())
-            .collect()
-    }
-}
 
 /// IST midnight of today, epoch ms.
 pub fn start_of_ist_day_ms(now_ms: i64) -> i64 {
     let off = crate::clock::IST_OFFSET_SECS * 1000;
     let day = 86_400_000;
     (now_ms + off).div_euclid(day) * day - off
+}
+
+/// Whether an order was placed, filled or ended since `start_ms`.
+fn touched_since(o: &Value, start_ms: i64) -> bool {
+    ["created_at", "updated_at"]
+        .iter()
+        .any(|k| mapping::epoch_ms(o.get(*k)).unwrap_or(0) >= start_ms)
+}
+
+/// Whether the rows came newest first and reach back past `start_ms`: what
+/// was not read is then older still.
+fn reaches_past(rows: &[Value], start_ms: i64) -> bool {
+    let created: Vec<i64> = rows
+        .iter()
+        .filter_map(|o| mapping::epoch_ms(o.get("created_at")))
+        .collect();
+    created.len() == rows.len()
+        && created.windows(2).all(|w| w[0] >= w[1])
+        && created.last().is_some_and(|at| *at < start_ms)
 }
 
 /// Today in IST, `YYYY-MM-DD`.
@@ -79,6 +68,21 @@ fn ist_today(now_ms: i64) -> String {
                 .to_string()
         })
         .unwrap_or_default()
+}
+
+fn futures_orders_body(statuses: &str, side: &str) -> Value {
+    json!({
+        "status": statuses,
+        "side": side,
+        "margin_currency_short_name": [MARGIN_CURRENCY],
+    })
+}
+
+fn too_many_pages(path: &str) -> AppError {
+    AppError::Broker(format!(
+        "CoinDCX {} returned more than {} pages",
+        path, MAX_PAGES
+    ))
 }
 
 fn dicts(list: &[Value]) -> impl Iterator<Item = &Value> {
@@ -94,6 +98,7 @@ fn list_of(r: &Reply) -> Result<&Vec<Value>> {
 }
 
 impl CoinDcxBroker {
+    /// One signed read.
     pub(crate) async fn signed(
         &self,
         auth: &AuthToken,
@@ -103,11 +108,46 @@ impl CoinDcxBroker {
         clock: Clock,
     ) -> Result<Reply> {
         let creds = super::auth::credentials(auth)?;
-        self.rest().private(creds, method, path, body, clock).await
+        self.rest()
+            .private(creds, (method, path), body, clock, Effect::Read)
+            .await
+    }
+
+    /// One signed call that may change an order, a position or a setting:
+    /// repeated only after a plain HTTP 429 (`client`).
+    pub(crate) async fn write(
+        &self,
+        auth: &AuthToken,
+        path: &str,
+        body: &Value,
+        clock: Clock,
+    ) -> Result<Reply> {
+        let creds = super::auth::credentials(auth)?;
+        self.rest()
+            .private(creds, (Method::POST, path), body, clock, Effect::Write)
+            .await
     }
 
     /// Every page of a futures list call (web `_paged`).
-    async fn paged(&self, auth: &AuthToken, path: &str, body: &Value) -> Result<Vec<Value>> {
+    pub(super) async fn paged(
+        &self,
+        auth: &AuthToken,
+        path: &str,
+        body: &Value,
+    ) -> Result<Vec<Value>> {
+        match self.pages(auth, path, body).await? {
+            (rows, true) => Ok(rows),
+            (_, false) => Err(too_many_pages(path)),
+        }
+    }
+
+    /// The pages of a futures list call, and whether they are all of them.
+    async fn pages(
+        &self,
+        auth: &AuthToken,
+        path: &str,
+        body: &Value,
+    ) -> Result<(Vec<Value>, bool)> {
         let mut out = Vec::new();
         for page in 1..=MAX_PAGES {
             let mut payload = body.clone();
@@ -119,28 +159,46 @@ impl CoinDcxBroker {
             let rows = list_of(&r)?;
             out.extend(dicts(rows).cloned());
             if rows.len() < PAGE_SIZE {
-                return Ok(out);
+                return Ok((out, true));
             }
         }
-        Err(AppError::Broker(format!(
-            "CoinDCX {} returned more than {} pages",
-            path, MAX_PAGES
-        )))
+        Ok((out, false))
     }
 
-    /// Futures orders on both sides (CoinDCX requires `side`).
-    async fn futures_orders(&self, auth: &AuthToken, statuses: &str) -> Result<Vec<Row>> {
+    /// Every working futures order, on both sides (CoinDCX requires
+    /// `side`) and of any day.
+    async fn open_futures_orders(&self, auth: &AuthToken) -> Result<Vec<Row>> {
         let mut out = Vec::new();
         for side in ["buy", "sell"] {
-            let body = json!({
-                "status": statuses,
-                "side": side,
-                "margin_currency_short_name": [MARGIN_CURRENCY],
-            });
-            let rows = self
-                .paged(auth, "/exchange/v1/derivatives/futures/orders", &body)
-                .await?;
+            let body = futures_orders_body(FUTURES_OPEN_STATUSES, side);
+            let rows = self.paged(auth, FUTURES_ORDERS, &body).await?;
             out.extend(rows.into_iter().map(|v| Row::new(Kind::Futures, v)));
+        }
+        Ok(out)
+    }
+
+    /// Futures orders of these statuses placed, filled or ended since
+    /// `start_ms`. CoinDCX filters by status only, so the account's whole
+    /// history is read, up to the page limit; past it, what was read still
+    /// holds today's when it came newest first.
+    async fn futures_orders_since(
+        &self,
+        auth: &AuthToken,
+        statuses: &str,
+        start_ms: i64,
+    ) -> Result<Vec<Row>> {
+        let mut out = Vec::new();
+        for side in ["buy", "sell"] {
+            let body = futures_orders_body(statuses, side);
+            let (rows, all) = self.pages(auth, FUTURES_ORDERS, &body).await?;
+            if !all && !reaches_past(&rows, start_ms) {
+                return Err(too_many_pages(FUTURES_ORDERS));
+            }
+            out.extend(
+                rows.into_iter()
+                    .filter(|o| touched_since(o, start_ms))
+                    .map(|v| Row::new(Kind::Futures, v)),
+            );
         }
         Ok(out)
     }
@@ -148,7 +206,7 @@ impl CoinDcxBroker {
     /// Ids of the open futures orders (cancel-all reads them first).
     pub(crate) async fn open_futures_order_ids(&self, auth: &AuthToken) -> Result<Vec<String>> {
         Ok(self
-            .futures_orders(auth, FUTURES_OPEN_STATUSES)
+            .open_futures_orders(auth)
             .await?
             .iter()
             .map(|o| o.str("id"))
@@ -189,7 +247,7 @@ impl CoinDcxBroker {
 
     /// Spot markets that may hold open orders (web `_spot_markets_to_check`).
     fn spot_markets_to_check(&self, balances: &[Value], trades: &[Value]) -> Vec<String> {
-        let mut markets: BTreeSet<String> = self.touched.markets().into_iter().collect();
+        let mut markets: BTreeSet<String> = self.order_markets.markets().into_iter().collect();
         let locked: BTreeSet<String> = balances
             .iter()
             .filter(|b| to_number(b.get("locked_balance")).unwrap_or(0.0) > 0.0)
@@ -217,18 +275,22 @@ impl CoinDcxBroker {
         markets.into_iter().collect()
     }
 
-    pub(crate) async fn spot_markets_now(&self, auth: &AuthToken) -> Result<Vec<String>> {
-        let balances = self.spot_balances(auth).await?;
-        let trades = self.spot_trades_today(auth).await?;
-        Ok(self.spot_markets_to_check(&balances, &trades))
-    }
-
-    pub(crate) async fn spot_open_orders(
+    /// Every open spot order this app can list, given the balances (a
+    /// resting buy locks only INR or USDT, which names no market).
+    pub(crate) async fn listed_spot_orders(
         &self,
         auth: &AuthToken,
-        markets: &[String],
+        balances: &[Value],
     ) -> Result<Vec<Row>> {
+        let trades = self.spot_trades_today(auth).await?;
+        let markets = self.spot_markets_to_check(balances, &trades);
+        self.spot_open_orders(auth, &markets).await
+    }
+
+    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Vec<Row>> {
         let mut out = Vec::new();
+        let looked_at = self.rest().now_ms();
+        let mut nothing_open = Vec::new();
         for market in markets {
             let r = self
                 .signed(
@@ -243,6 +305,10 @@ impl CoinDcxBroker {
                 Some(o) if r.ok() => o.get("orders").and_then(Value::as_array).cloned(),
                 _ => return Err(failure(&r)),
             };
+            // An answer without the list says nothing about the market.
+            if orders.as_ref().is_some_and(Vec::is_empty) {
+                nothing_open.push(market.clone());
+            }
             out.extend(
                 orders
                     .unwrap_or_default()
@@ -251,12 +317,15 @@ impl CoinDcxBroker {
                     .map(|v| Row::new(Kind::Spot, v)),
             );
         }
+        self.order_markets
+            .nothing_open(nothing_open, looked_at)
+            .await;
         Ok(out)
     }
 
     async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Vec<Row>> {
         let mut out = Vec::new();
-        for chunk in ids.chunks(50) {
+        for chunk in ids.chunks(IDS_PER_READ) {
             let r = self
                 .signed(
                     auth,
@@ -284,16 +353,21 @@ impl CoinDcxBroker {
         Ok(out)
     }
 
-    /// Today's futures orders plus spot orders, open and from today's fills
-    /// (web `get_order_book`).
+    /// Every working order, whatever day it was placed, plus the orders
+    /// that were placed, filled or ended today (web `get_order_book`).
+    ///
+    /// The web keeps the futures orders placed today only, so a stop or a
+    /// limit still working at CoinDCX leaves its book at midnight.
     pub(crate) async fn order_book(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
         let start = start_of_ist_day_ms(self.rest().now_ms());
-        let mut rows: Vec<Row> = self
-            .futures_orders(auth, FUTURES_ALL_STATUSES)
-            .await?
-            .into_iter()
-            .filter(|o| mapping::epoch_ms(o.v.get("created_at")).unwrap_or(0) >= start)
-            .collect();
+        // Open first: an order that fills between the two reads is in the
+        // second, and its later row is the one kept.
+        let open = self.open_futures_orders(auth).await?;
+        let mut rows = self
+            .futures_orders_since(auth, FUTURES_FINISHED_STATUSES, start)
+            .await?;
+        let ended: BTreeSet<String> = rows.iter().map(|o| o.str("id")).collect();
+        rows.extend(open.into_iter().filter(|o| !ended.contains(&o.str("id"))));
         let balances = self.spot_balances(auth).await?;
         let trades = self.spot_trades_today(auth).await?;
         let markets = self.spot_markets_to_check(&balances, &trades);
@@ -325,10 +399,9 @@ impl CoinDcxBroker {
         let start = start_of_ist_day_ms(now);
         let today = ist_today(now);
         let pairs: BTreeSet<String> = self
-            .futures_orders(auth, FUTURES_FILLED_STATUSES)
+            .futures_orders_since(auth, FUTURES_FILLED_STATUSES, start)
             .await?
             .iter()
-            .filter(|o| mapping::epoch_ms(o.v.get("created_at")).unwrap_or(0) >= start)
             .map(|o| o.str("pair"))
             .filter(|p| !p.is_empty())
             .collect();
@@ -411,9 +484,10 @@ impl CoinDcxBroker {
     }
 
     /// Set each position's last price from the live snapshots (web
-    /// `attach_prices`). A price that cannot be read leaves it unset: the
-    /// position still shows, without a last price.
-    pub(crate) async fn attach_prices(&self, positions: &mut [RawPosition]) -> Result<()> {
+    /// `attach_prices`). A price that cannot be read, or not in time while
+    /// CoinDCX limits its price host, leaves it unset: the position still
+    /// shows, without a last price.
+    pub(crate) async fn attach_prices(&self, positions: &mut [RawPosition]) {
         let need = |k: Kind| positions.iter().any(|p| p.kind == k);
         let (futures, spot) = (need(Kind::Futures), need(Kind::Spot));
         let snaps = async {
@@ -431,10 +505,9 @@ impl CoinDcxBroker {
         };
         let (f, s) = match snaps.await {
             Ok(v) => v,
-            Err(e @ AppError::Busy(_)) => return Err(e),
             Err(e) => {
                 tracing::warn!("CoinDCX last prices unavailable: {}", e.code());
-                return Ok(());
+                return;
             }
         };
         for p in positions.iter_mut() {
@@ -449,12 +522,11 @@ impl CoinDcxBroker {
                     .and_then(|r| to_number(r.get("ls"))),
             };
         }
-        Ok(())
     }
 
     pub(crate) async fn positions(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Position>>> {
         let mut raw = self.raw_positions(auth).await?;
-        self.attach_prices(&mut raw).await?;
+        self.attach_prices(&mut raw).await;
         let symbols = self.resolver();
         Ok(raw
             .iter()
@@ -483,12 +555,17 @@ mod tests {
         assert_eq!(ist_today(now), "2026-12-18");
     }
 
+    /// Past the page limit the rows read still hold today's only when they
+    /// came newest first and reach back to an earlier day.
     #[test]
-    fn touched_markets_are_bounded() {
-        let t = TouchedMarkets::default();
-        for i in 0..(TOUCHED_MAX + 10) {
-            t.touch(&format!("M{}", i));
-        }
-        assert_eq!(t.markets().len(), TOUCHED_MAX);
+    fn a_long_history_must_reach_back_past_today() {
+        let at = |created: &[i64]| -> Vec<Value> {
+            created.iter().map(|c| json!({"created_at": c})).collect()
+        };
+        assert!(reaches_past(&at(&[30, 20, 9]), 10));
+        assert!(!reaches_past(&at(&[30, 20, 10]), 10));
+        assert!(!reaches_past(&at(&[9, 20, 30]), 10));
+        assert!(!reaches_past(&[json!({"created_at": 9}), json!({})], 10));
+        assert!(!reaches_past(&[], 10));
     }
 }

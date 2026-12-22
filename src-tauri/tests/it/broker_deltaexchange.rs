@@ -596,6 +596,42 @@ fn books_mock() -> Mock {
     m
 }
 
+/// A stop placed days ago still works at Delta, so it stays in the book;
+/// one that ended today is there too, and one that ended earlier is not.
+#[tokio::test]
+async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
+    let order = |id: i64, state: &str, created: &str, updated: &str| {
+        json!({
+            "id": id, "product_id": 27, "product_symbol": "BTCUSD", "side": "sell",
+            "order_type": "market_order", "stop_order_type": "stop_loss_order",
+            "state": state, "size": 1, "unfilled_size": 1, "stop_price": "50000",
+            "created_at": created, "updated_at": updated,
+        })
+    };
+    let m = Mock::default();
+    let rows = |list: Value| json!({"success": true, "result": list}).to_string();
+    let old = "2026-09-29T05:00:00Z";
+    m.on(
+        "GET",
+        "/v2/orders",
+        200,
+        rows(json!([order(1, "open", old, old)])),
+    );
+    m.on(
+        "GET",
+        "/v2/orders/history",
+        200,
+        rows(json!([
+            order(2, "closed", old, "2026-10-03T05:00:00Z"),
+            order(3, "cancelled", old, "2026-10-01T05:00:00Z"),
+        ])),
+    );
+    let s = serve(&m).await;
+    let book = broker(&s).get_order_book(&auth()).await.unwrap();
+    let ids: Vec<&str> = book.iter().map(|o| o.order_id.as_str()).collect();
+    assert_eq!(ids, ["27:1", "27:2"]);
+}
+
 #[tokio::test]
 async fn order_and_trade_books_show_today_in_ist_with_openalgo_symbols() {
     let m = books_mock();
@@ -603,12 +639,13 @@ async fn order_and_trade_books_show_today_in_ist_with_openalgo_symbols() {
     let b = broker(&s);
     let book = b.get_order_book(&auth()).await.unwrap();
     let ids: Vec<&str> = book.iter().map(|o| o.order_id.as_str()).collect();
-    // 6999 is from 1 Oct; 7001 appears in both lists once.
+    // 6999 is from 1 Oct and still works; 7001 appears in both lists once.
     assert_eq!(
         ids,
         [
             "27:7001",
             "3136:7002",
+            "27:6999",
             "95011:7003",
             "1600:7004",
             "3136:7005",
@@ -621,6 +658,7 @@ async fn order_and_trade_books_show_today_in_ist_with_openalgo_symbols() {
         [
             "BTCUSDFUT",
             "ETHUSDFUT",
+            "BTCUSDFUT",
             "BTC27NOV2662000CE",
             "BTCINR",
             "ETHUSDFUT",

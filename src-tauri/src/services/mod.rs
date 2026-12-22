@@ -69,6 +69,7 @@ pub(crate) mod oi_units;
 pub mod options_order_service;
 pub mod options_service;
 pub mod order_log_service;
+pub mod order_markets_service;
 pub mod order_reconciler;
 pub mod order_router;
 pub mod order_service;

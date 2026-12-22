@@ -129,6 +129,8 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "106_mcp_remote_orders",
         crate::mcp::store::migrate_remote_orders,
     ),
+    // 107 is taken by the sign-in work of the same release.
+    ("108_broker_order_markets", super::order_markets::migrate),
 ];
 
 /// Run all database migrations

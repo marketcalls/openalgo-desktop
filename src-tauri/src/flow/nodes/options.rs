@@ -17,6 +17,7 @@ use super::orders::{
     VALID_PRODUCT_TYPES,
 };
 use super::NodeFamily;
+use crate::brokers::common::symbols::SymToken;
 use crate::brokers::common::underlying::extract_underlying;
 use crate::flow::contract::client::{OptionsMultiOrder, OptionsOrder};
 use crate::flow::contract::env::SymbolQuery;
@@ -110,13 +111,13 @@ const FALLBACK_LOT_SIZES: [(&str, i64); 8] = [
     ("SENSEX50", 25),
 ];
 
-/// The lot size the master lists for `underlying` on `fo_exchange`, read
-/// once; `None` when no row names it.
-fn listed_lot_size(
+/// The contract the master lists for `underlying` on `fo_exchange` that its
+/// lot size is read from; `None` when no row names it.
+fn sizing_row(
     ctx: &NodeCtx,
     underlying: &str,
     fo_exchange: &str,
-) -> Result<Option<i64>, String> {
+) -> Result<Option<SymToken>, String> {
     let query = |name: Option<&str>, prefix: Option<&str>, limit: Option<usize>| SymbolQuery {
         name: name.map(str::to_string),
         symbol_prefix: prefix.map(str::to_string),
@@ -125,24 +126,23 @@ fn listed_lot_size(
         ..SymbolQuery::default()
     };
     let symbols = &ctx.env.symbols;
-    let by_name = symbols.rows(&query(Some(underlying), None, None))?;
-    if let Some(row) = by_name.iter().find(|r| r.lot_size > 0) {
-        return Ok(Some(i64::from(row.lot_size)));
+    let mut by_name = symbols.rows(&query(Some(underlying), None, None))?;
+    if let Some(i) = by_name.iter().position(|r| r.lot_size > 0) {
+        return Ok(Some(by_name.swap_remove(i)));
     }
     // Some brokers put the contract description in `name`; the OpenAlgo
     // symbol reads the same on every broker. NIFTY must not take
     // NIFTYNXT50's lot, so each candidate's underlying is read back.
     let by_prefix = symbols.rows(&query(None, Some(underlying), None))?;
     Ok(by_prefix
-        .iter()
+        .into_iter()
         .filter(|r| r.lot_size > 0)
-        .find(|r| extract_underlying(&r.symbol, fo_exchange).as_deref() == Some(underlying))
-        .map(|r| i64::from(r.lot_size)))
+        .find(|r| extract_underlying(&r.symbol, fo_exchange).as_deref() == Some(underlying)))
 }
 
 /// `_resolve_lot_size`: the lot size from the master contract, failing
-/// closed; the built-in table only when the exchange has no contracts
-/// loaded at all.
+/// closed (a lot that is a fraction of a coin too: it says 1 on the row);
+/// the built-in table only when the exchange has no contracts loaded at all.
 pub fn resolve_lot_size(ctx: &NodeCtx, underlying: &str, fo_exchange: &str) -> Result<i64, String> {
     let unreadable = |e: String| {
         tracing::warn!(
@@ -156,8 +156,8 @@ pub fn resolve_lot_size(ctx: &NodeCtx, underlying: &str, fo_exchange: &str) -> R
             underlying, fo_exchange
         )
     };
-    if let Some(lot) = listed_lot_size(ctx, underlying, fo_exchange).map_err(unreadable)? {
-        return Ok(lot);
+    if let Some(row) = sizing_row(ctx, underlying, fo_exchange).map_err(unreadable)? {
+        return ctx.env.symbols.whole_lot(&row);
     }
     let seeded = ctx
         .env

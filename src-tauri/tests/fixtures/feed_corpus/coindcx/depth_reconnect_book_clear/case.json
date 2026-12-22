@@ -34,7 +34,7 @@
     ],
     "notes": [
       "Worked by hand from the web adapter at 0535289d2 (the corpus pin predates CoinDCX).",
-      "An emptied book: the web publishes empty sides with 0 totals and keeps the last best bid and ask in its merged dict (_on_depth sets them only from a non-empty side); the desktop does the same, since the shared tick cannot clear an extra (recorded for the maintainer in the lane report).",
+      "An emptied book: both publish empty sides with 0 totals. The web keeps the last best bid and ask in its merged dict (_on_depth sets them only from a non-empty side), so its frame offers a bid of 94.5 nobody has any more; the desktop clears them with the side (a web defect, not copied: stale data).",
       "After a reconnect the web keeps its merged dict (_on_close clears only the books) and does not seed again, so its first frame after it carries the old day range, bid, ask and an empty depth; the desktop starts the merge afresh (CLAUDE.md feed parity: a reconnect starts the merge afresh) and seeds again from REST, so the frame after the reconnect is the new snapshot, without a book until one comes."
     ]
   },

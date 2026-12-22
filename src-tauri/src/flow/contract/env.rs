@@ -35,6 +35,11 @@ pub struct SymbolQuery {
 /// The symbol master (lot sizes, strikes, expiries, underlyings).
 pub trait SymbolMaster: Send + Sync {
     fn rows(&self, q: &SymbolQuery) -> Result<Vec<SymToken>, String>;
+    /// The whole units in one lot of `row`, or the trader's reason there is
+    /// no such number (`SymbolGeneration::whole_lot`).
+    fn whole_lot(&self, row: &SymToken) -> Result<i64, String> {
+        Ok(i64::from(row.lot_size))
+    }
 }
 
 /// The strategy book: one strategy's legs, as the web's

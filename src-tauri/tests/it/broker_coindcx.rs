@@ -18,10 +18,20 @@ use openalgo_desktop_lib::brokers::coindcx::ratelimit::Pacing;
 use openalgo_desktop_lib::brokers::coindcx::stream_relay::Endpoints;
 use openalgo_desktop_lib::brokers::coindcx::CoinDcxBroker;
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
+use openalgo_desktop_lib::brokers::common::order_markets::{OrderMarket, OrderMarketStore};
+use openalgo_desktop_lib::brokers::common::outcome::{self, PlaceOutcome};
+use openalgo_desktop_lib::brokers::common::sizes;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::types::*;
-use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials};
+use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials, BrokerRegistry};
+use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::error::AppError;
+use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
+use openalgo_desktop_lib::services::auth_service::AuthService;
+use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
+use openalgo_desktop_lib::services::market_data_service as market;
+use openalgo_desktop_lib::services::options_service::option_chain;
+use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -186,9 +196,15 @@ fn option_instrument() -> Value {
 
 fn master() -> SymbolResolver {
     let r = SymbolResolver::new();
-    r.load_master(mc::assemble([
+    load_contracts(&r);
+    r
+}
+
+fn load_contracts(symbols: &SymbolResolver) {
+    symbols.load_master(mc::assemble([
         mc::spot_rows(&[
             spot_market("BTCINR", "I-BTC_INR", "BTC"),
+            spot_market("BTCUSDT", "B-BTC_USDT", "BTC"),
             spot_market("USDTINR", "I-USDT_INR", "USDT"),
         ]),
         mc::futures_rows(&[
@@ -197,7 +213,6 @@ fn master() -> SymbolResolver {
         ]),
         mc::option_rows(&[option_instrument()]),
     ]));
-    r
 }
 
 fn broker_with(s: &Server, cooldowns: [Duration; 3]) -> CoinDcxBroker {
@@ -390,49 +405,215 @@ async fn place_without_an_id_or_a_failure_is_never_a_refusal() {
     }
 }
 
+const CREATE: &str = "/exchange/v1/orders/create";
+/// The page CoinDCX's hosts answer from Cloudflare.
+const WEB_PAGE: &str = "<!DOCTYPE html><html><body>Service unavailable</body></html>";
+
+/// What one BTCINR order did, answered by `m`.
+async fn placed(m: &Mock) -> PlaceOutcome {
+    let s = serve(m).await;
+    let b = broker(&s);
+    let (auth, o, q) = (auth(), order("BTCINR", "LIMIT", 1.0), qty("1"));
+    outcome::classify(&outcome::placing(b.place_order_exact(&auth, &o, &q)).await)
+}
+
+/// A server error or a web page may stand for an order that was placed:
+/// it is sent once, and stays unconfirmed. The web repeats both.
 #[tokio::test]
-async fn futures_order_is_wrapped_and_carries_the_leverage_set_before() {
+async fn an_order_is_never_sent_again_after_a_server_error_or_a_web_page() {
+    for (status, body) in [
+        (503, WEB_PAGE),
+        (403, WEB_PAGE),
+        (502, WEB_PAGE),
+        (500, r#"{"message": "Something went wrong"}"#),
+        (504, ""),
+    ] {
+        let m = Mock::default();
+        m.on("POST", CREATE, status, body);
+        // A second send would be answered as placed.
+        m.json("POST", CREATE, 200, json!({"orders": [{"id": "2"}]}));
+        let done = placed(&m).await;
+        assert!(done.is_uncertain(), "{status} {body}: {done:?}");
+        assert_eq!(m.calls(CREATE).len(), 1, "{status} {body}");
+        if let PlaceOutcome::Uncertain { reason, .. } = done {
+            assert!(!reason.contains("limiting"), "{status}: {reason}");
+        }
+    }
+}
+
+/// A plain 429 says the order was not taken, so it is sent again.
+#[tokio::test]
+async fn an_order_is_sent_again_after_a_plain_429() {
+    let m = Mock::default();
+    m.on("POST", CREATE, 429, "");
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "7"}]}));
+    assert_eq!(
+        placed(&m).await,
+        PlaceOutcome::Accepted {
+            order_id: "7".into()
+        }
+    );
+    assert_eq!(m.calls(CREATE).len(), 2);
+}
+
+/// `{"message": "success"}` without an id may be a placed order; an error
+/// status or a failure code is CoinDCX's refusal.
+#[tokio::test]
+async fn only_an_explicit_failure_over_http_200_is_a_refusal() {
+    for (reply, refused) in [
+        (
+            json!({"message": "success", "status": 200, "code": 200}),
+            false,
+        ),
+        (json!({"message": "Order received"}), false),
+        (
+            json!({"message": "Insufficient funds", "status": "error"}),
+            true,
+        ),
+        (json!({"message": "Invalid price", "code": 422}), true),
+        (json!({"error": "Market is closed"}), true),
+    ] {
+        let m = Mock::default();
+        m.json("POST", CREATE, 200, reply.clone());
+        let done = placed(&m).await;
+        assert_eq!(done.is_uncertain(), !refused, "{reply}: {done:?}");
+    }
+}
+
+/// A cancel, a price change or an exit that met a server error or a web
+/// page is sent once and says it may have been made.
+#[tokio::test]
+async fn a_change_is_never_sent_again_without_a_definite_answer() {
+    const CANCEL: &str = "/exchange/v1/orders/cancel";
+    const EDIT: &str = "/exchange/v1/derivatives/futures/orders/edit";
+    const EXIT: &str = "/exchange/v1/derivatives/futures/positions/exit";
+    for status in [403, 503] {
+        let m = Mock::default();
+        for path in [CANCEL, EDIT, EXIT] {
+            m.on("POST", path, status, WEB_PAGE);
+            m.json(
+                "POST",
+                path,
+                200,
+                json!({"message": "success", "code": 200}),
+            );
+        }
+        m.json(
+            "POST",
+            "/exchange/v1/derivatives/futures/positions",
+            200,
+            json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": 1.0}]),
+        );
+        let s = serve(&m).await;
+        // A host that keeps answering pages would refuse the next call.
+        let b = broker(&s);
+        let cancel = b.cancel_order(&auth(), "815052513").await.unwrap_err();
+        let m_ = modify(UUID, "BTCUSDFUT", "LIMIT", 100.5);
+        let edit = b.modify_order_exact(&auth(), &m_, &qty("1")).await;
+        for e in [cancel, edit.unwrap_err()] {
+            assert!(e.client_message().contains("may have been made"), "{e:?}");
+        }
+        let exits = b.close_all_positions(&auth()).await.unwrap();
+        assert!(exits.placed.is_empty());
+        assert_eq!(exits.uncertain, ["BTCUSDFUT (CRYPTO)"]);
+        for path in [CANCEL, EDIT, EXIT] {
+            assert_eq!(m.calls(path).len(), 1, "{status} {path}");
+        }
+    }
+}
+
+const LEVERAGE: &str = "/exchange/v1/derivatives/futures/positions/update_leverage";
+const FUTURES_CREATE: &str = "/exchange/v1/derivatives/futures/orders/create";
+const POSITIONS: &str = "/exchange/v1/derivatives/futures/positions";
+
+/// A futures account holding `size` of BTC, where setting a leverage is
+/// answered with `leverage`.
+fn futures_account(size: f64, leverage: Value) -> Mock {
     let m = Mock::default();
     m.json(
         "POST",
-        "/exchange/v1/derivatives/futures/positions/update_leverage",
+        POSITIONS,
         200,
-        json!({"message": "success", "status": 200, "code": 200}),
+        json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": size}]),
     );
-    m.json(
-        "POST",
-        "/exchange/v1/derivatives/futures/orders/create",
-        200,
-        json!([{"id": "u-1"}]),
-    );
-    let s = serve(&m).await;
-    let b = broker(&s);
-    let row = b
-        .symbols()
-        .unwrap()
-        .by_symbol("CRYPTO", "BTCUSDFUT")
-        .unwrap();
-    b.set_leverage(&auth(), &row, 5).await.unwrap();
+    m.json("POST", LEVERAGE, 200, leverage);
+    m.json("POST", FUTURES_CREATE, 200, json!([{"id": "u-1"}]));
+    m
+}
+
+/// The futures order CoinDCX got for a BUY of 0.5 at a chosen leverage.
+async fn order_sent(m: &Mock, leverage: Option<u32>) -> Value {
+    let s = serve(m).await;
+    let (b, auth, q) = (broker(&s), auth(), qty("0.5"));
     let o = order("BTCUSDFUT", "MARKET", 0.0);
-    assert_eq!(
-        b.place_order_exact(&auth(), &o, &qty("0.5"))
-            .await
-            .unwrap()
-            .order_id,
-        "u-1"
+    let placed = outcome::placing(b.place_order_with_leverage(&auth, &o, &q, leverage)).await;
+    assert_eq!(placed.unwrap().order_id, "u-1");
+    let sent = m.calls(FUTURES_CREATE);
+    assert_eq!(sent.len(), 1);
+    sent[0].json()["order"].clone()
+}
+
+#[tokio::test]
+async fn a_futures_entry_is_wrapped_and_carries_the_leverage_it_set() {
+    for held in [0.0, 1.0] {
+        let m = futures_account(
+            held,
+            json!({"message": "success", "status": 200, "code": 200}),
+        );
+        let o = order_sent(&m, Some(5)).await;
+        assert_eq!(o["pair"], "B-BTC_USDT");
+        assert_eq!(o["leverage"], 5);
+        assert_eq!(o["total_quantity"], "0.5");
+        let set = &m.calls(LEVERAGE)[0];
+        assert!(set.signed_ok());
+        assert_eq!(set.json()["leverage"], "5");
+        assert_eq!(set.json()["pair"], "B-BTC_USDT");
+    }
+}
+
+/// CoinDCX refuses an order whose leverage is not the position's, so a
+/// refused change is not carried into the order.
+#[tokio::test]
+async fn a_refused_leverage_is_left_out_of_the_order() {
+    let m = futures_account(
+        1.0,
+        json!({"message": "Leverage too high", "status": "error"}),
     );
-    // The leverage goes with the next order only.
-    b.place_order_exact(&auth(), &o, &qty("0.5")).await.unwrap();
-    let lev = &m.calls("/exchange/v1/derivatives/futures/positions/update_leverage")[0];
-    assert!(lev.signed_ok());
-    assert_eq!(lev.json()["leverage"], "5");
-    assert_eq!(lev.json()["pair"], "B-BTC_USDT");
-    let creates = m.calls("/exchange/v1/derivatives/futures/orders/create");
-    let first = creates[0].json();
-    assert_eq!(first["order"]["pair"], "B-BTC_USDT");
-    assert_eq!(first["order"]["leverage"], 5);
-    assert_eq!(first["order"]["total_quantity"], "0.5");
-    assert!(creates[1].json()["order"].get("leverage").is_none());
+    let o = order_sent(&m, Some(50)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    // A server error while setting it says nothing about the order.
+    let m = futures_account(0.0, json!({}));
+    m.routes.lock().remove(&format!("POST {LEVERAGE}"));
+    m.on("POST", LEVERAGE, 503, "");
+    let o = order_sent(&m, Some(5)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert_eq!(m.calls(LEVERAGE).len(), 1);
+}
+
+/// A BUY against a short closes it: the leverage saved since the entry is
+/// neither set nor sent.
+#[tokio::test]
+async fn an_order_against_the_position_changes_no_leverage() {
+    let m = futures_account(-0.5, json!({"message": "success", "code": 200}));
+    let o = order_sent(&m, Some(10)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert!(m.calls(LEVERAGE).is_empty());
+}
+
+/// Without a position to judge by, the order goes at the pair's leverage.
+#[tokio::test]
+async fn an_unreadable_position_leaves_the_leverage_alone() {
+    let m = futures_account(0.0, json!({"message": "success", "code": 200}));
+    m.routes.lock().remove(&format!("POST {POSITIONS}"));
+    m.json("POST", POSITIONS, 500, json!({"message": "down"}));
+    let o = order_sent(&m, Some(10)).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert!(m.calls(LEVERAGE).is_empty());
+    // No leverage chosen: nothing is read or set.
+    let m = futures_account(0.0, json!({"message": "success", "code": 200}));
+    let o = order_sent(&m, None).await;
+    assert!(o.get("leverage").is_none(), "{o}");
+    assert_eq!(m.all().len(), 1);
 }
 
 #[tokio::test]
@@ -618,6 +799,259 @@ async fn cancel_all_fails_when_the_open_orders_cannot_be_read() {
     assert!(r.cancelled.is_empty() && !r.failed.is_empty());
 }
 
+const FUTURES_ORDERS: &str = "/exchange/v1/derivatives/futures/orders";
+const DAY_MS: i64 = 86_400_000;
+
+fn futures_order(id: &str, status: &str, created_at: i64, updated_at: i64) -> Value {
+    json!({
+        "id": id, "pair": "B-BTC_USDT", "side": "sell", "status": status,
+        "order_type": "stop_market", "total_quantity": 1.0, "remaining_quantity": 1.0,
+        "stop_price": 50000.0, "created_at": created_at, "updated_at": updated_at,
+    })
+}
+
+/// A stop placed days ago still works at CoinDCX, so it stays in the book.
+/// An older order that ended today is there too, once, as it ended.
+#[tokio::test]
+async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
+    let m = Mock::default();
+    let old = NOW_MS - 3 * DAY_MS;
+    // Open buys and sells, then finished buys and sells.
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        FUTURES_ORDERS,
+        200,
+        json!([
+            futures_order("stop", "untriggered", old, old),
+            futures_order("filling", "open", old, old),
+        ]),
+    );
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        FUTURES_ORDERS,
+        200,
+        json!([
+            futures_order("filling", "filled", old, NOW_MS),
+            futures_order("yesterday", "cancelled", old, NOW_MS - DAY_MS),
+        ]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m.json("POST", BALANCES, 200, json!([]));
+    let s = serve(&m).await;
+    let book = broker(&s).get_order_book(&auth()).await.unwrap();
+    let mut rows: Vec<(&str, &str)> = book
+        .iter()
+        .map(|o| (o.order_id.as_str(), o.status.as_str()))
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(rows, [("filling", "complete"), ("stop", "open")]);
+}
+
+/// Today's fills of an order placed yesterday are in the trade book.
+#[tokio::test]
+async fn todays_fills_of_an_older_order_are_in_the_trade_book() {
+    let m = Mock::default();
+    let filled = futures_order("a", "filled", NOW_MS - DAY_MS, NOW_MS);
+    m.json("POST", FUTURES_ORDERS, 200, json!([filled]));
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/trades",
+        200,
+        json!([{"order_id": "a", "pair": "B-BTC_USDT", "side": "sell", "price": 50000.0,
+                "quantity": 1.0, "timestamp": NOW_MS}]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    let s = serve(&m).await;
+    let trades = broker(&s).get_trade_book(&auth()).await.unwrap();
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].symbol, "BTCUSDFUT");
+}
+
+/// While CoinDCX limits its price host the positions still show, without
+/// a last price.
+#[tokio::test]
+async fn positions_show_while_the_price_host_is_limited() {
+    let m = futures_account(2.0, json!({}));
+    m.json("POST", BALANCES, 200, json!([]));
+    m.on("GET", "/market_data/v3/current_prices/futures/rt", 429, "");
+    let s = serve(&m).await;
+    let cooldowns = [
+        Duration::from_millis(1),
+        Duration::from_secs(20),
+        Duration::from_secs(60),
+    ];
+    let b = broker_with(&s, cooldowns);
+    for _ in 0..2 {
+        let rows = b.get_positions(&auth()).await.unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!((rows[0].quantity, rows[0].ltp), (2, 0.0));
+    }
+}
+
+/// The order markets, kept in memory in place of the app's database.
+#[derive(Default)]
+struct Kept(Mutex<Vec<OrderMarket>>);
+
+impl OrderMarketStore for Kept {
+    fn load(&self) -> Result<Vec<OrderMarket>, AppError> {
+        Ok(self.0.lock().clone())
+    }
+    fn save(&self, market: &OrderMarket) -> Result<(), AppError> {
+        self.0.lock().push(market.clone());
+        Ok(())
+    }
+    fn forget(&self, market: &str, used_at_ms: i64) -> Result<(), AppError> {
+        self.0
+            .lock()
+            .retain(|m| m.market != market || m.used_at_ms > used_at_ms);
+        Ok(())
+    }
+}
+
+const ACTIVE: &str = "/exchange/v1/orders/active_orders";
+const CANCEL_MARKET: &str = "/exchange/v1/orders/cancel_all";
+const BALANCES: &str = "/exchange/v1/users/balances";
+
+/// No futures orders and no spot trades today.
+fn quiet_account() -> Mock {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/orders",
+        200,
+        json!([]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m
+}
+
+fn resting_buy(id: &str) -> Value {
+    json!({"orders": [{
+        "id": id, "market": "BTCINR", "side": "buy", "status": "open",
+        "order_type": "limit_order", "total_quantity": 1, "remaining_quantity": 1,
+        "price_per_unit": 1, "created_at": NOW_MS,
+    }]})
+}
+
+/// A resting spot buy locks only INR, which names no market. The market of
+/// an order whose answer was lost is remembered, also by the next start.
+#[tokio::test]
+async fn an_unanswered_spot_buy_is_in_the_book_after_a_restart() {
+    let store = Arc::new(Kept::default());
+    let m = quiet_account();
+    m.on("POST", CREATE, 504, "");
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "INR", "balance": "10", "locked_balance": "1"}]),
+    );
+    m.json("POST", ACTIVE, 200, resting_buy("815052513"));
+    let s = serve(&m).await;
+    let before = broker(&s);
+    before.keep_order_markets(store.clone());
+    let (auth, o, q) = (auth(), order("BTCINR", "LIMIT", 1.0), qty("1"));
+    let sent = outcome::placing(before.place_order_exact(&auth, &o, &q)).await;
+    assert!(outcome::classify(&sent).is_uncertain());
+    drop(before);
+
+    let after = broker(&s);
+    after.keep_order_markets(store);
+    let book = after.get_order_book(&auth).await.unwrap();
+    assert_eq!(m.calls(ACTIVE)[0].json()["market"], "BTCINR");
+    assert_eq!(book.len(), 1);
+    assert_eq!(
+        (book[0].order_id.as_str(), book[0].status.as_str()),
+        ("815052513", "open")
+    );
+}
+
+/// INR still locked after cancelling is a buy placed elsewhere, in a
+/// market this app cannot know: never "everything cancelled".
+#[tokio::test]
+async fn cancel_all_says_so_when_locked_money_shows_an_order_it_cannot_list() {
+    let m = quiet_account();
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([
+            {"currency": "INR", "balance": "10", "locked_balance": "500"},
+            {"currency": "USDT", "balance": "1", "locked_balance": "0"},
+        ]),
+    );
+    let s = serve(&m).await;
+    let r = broker(&s).cancel_all_orders(&auth()).await.unwrap();
+    assert!(r.cancelled.is_empty());
+    assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+    assert!(
+        r.failed[0].contains("holding INR") && r.failed[0].contains("CoinDCX app"),
+        "{:?}",
+        r.failed
+    );
+}
+
+/// The money of the orders it did cancel is released a moment later.
+#[tokio::test]
+async fn cancel_all_succeeds_once_the_locked_money_is_released() {
+    let m = quiet_account();
+    let balances =
+        |locked: &str| json!([{"currency": "INR", "balance": "10", "locked_balance": locked}]);
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "5"}]}));
+    m.json("POST", BALANCES, 200, balances("1"));
+    m.json("POST", BALANCES, 200, balances("1"));
+    m.json("POST", BALANCES, 200, balances("0"));
+    m.json("POST", ACTIVE, 200, resting_buy("5"));
+    m.json(
+        "POST",
+        CANCEL_MARKET,
+        200,
+        json!({"message": "success", "status": 200, "code": 200}),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    b.place_order_exact(&auth(), &order("BTCINR", "LIMIT", 1.0), &qty("1"))
+        .await
+        .unwrap();
+    let r = b.cancel_all_orders(&auth()).await.unwrap();
+    assert_eq!(r.cancelled, ["5"]);
+    assert!(r.failed.is_empty(), "{:?}", r.failed);
+}
+
+/// The halves are apart: futures that cannot be read do not leave the spot
+/// orders working.
+#[tokio::test]
+async fn cancel_all_still_cancels_spot_when_futures_cannot_be_read() {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/orders",
+        500,
+        json!({"message": "down"}),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "BTC", "balance": "0", "locked_balance": "0"}]),
+    );
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "5"}]}));
+    m.json("POST", ACTIVE, 200, resting_buy("5"));
+    m.json("POST", CANCEL_MARKET, 200, json!({"message": "success"}));
+    let s = serve(&m).await;
+    let b = broker(&s);
+    b.place_order_exact(&auth(), &order("BTCINR", "LIMIT", 1.0), &qty("1"))
+        .await
+        .unwrap();
+    let r = b.cancel_all_orders(&auth()).await.unwrap();
+    assert_eq!(r.cancelled, ["5"]);
+    assert_eq!(r.failed, ["futures orders (read failed)"]);
+}
+
 #[tokio::test]
 async fn a_position_read_failure_is_an_error_not_flat() {
     let m = Mock::default();
@@ -634,6 +1068,62 @@ async fn a_position_read_failure_is_an_error_not_flat() {
         .get_open_position_exact(&auth(), "BTCUSDFUT", Exchange::Crypto, Product::Nrml)
         .await
         .is_err());
+}
+
+/// A coin is one holding whichever market an order names, what resting
+/// sells hold included; the currencies left out of the position book
+/// (USDT) have a size too.
+#[tokio::test]
+async fn a_spot_target_is_judged_on_the_whole_coin() {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([
+            {"currency": "BTC", "balance": "0.3", "locked_balance": "0.2"},
+            {"currency": "USDT", "balance": "25.5", "locked_balance": "0"},
+        ]),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    let auth = auth();
+    let size = |symbol: &'static str| {
+        b.get_open_position_exact(&auth, symbol, Exchange::Crypto, Product::Cnc)
+    };
+    assert_eq!(size("BTCINR").await.unwrap().to_string(), "0.5");
+    assert_eq!(size("BTCUSDT").await.unwrap().to_string(), "0.5");
+    assert_eq!(size("USDTINR").await.unwrap().to_string(), "25.5");
+    // One coin, one lock: two targets on it are decided one after the other.
+    let key = |symbol: &str, p: Product| b.position_key(symbol, Exchange::Crypto, p);
+    assert_eq!(key("BTCINR", Product::Cnc), key("BTCUSDT", Product::Nrml));
+    assert_ne!(key("BTCINR", Product::Cnc), key("BTCUSDFUT", Product::Nrml));
+}
+
+/// A size CoinDCX sent in a form that cannot be read is not flat.
+#[tokio::test]
+async fn an_unreadable_size_is_an_error_not_flat() {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "BTC", "balance": null}]),
+    );
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/positions",
+        200,
+        json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": "-"}]),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    for symbol in ["BTCINR", "BTCUSDFUT"] {
+        let size = b
+            .get_open_position_exact(&auth(), symbol, Exchange::Crypto, Product::Nrml)
+            .await;
+        assert!(size.is_err(), "{symbol}: {size:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -653,16 +1143,17 @@ async fn an_option_quote_comes_from_the_ticker() {
     let m = Mock::default();
     m.json("GET", "/api/v1/options/ticker", 200, ticker());
     let s = serve(&m).await;
-    let q = broker(&s)
-        .get_quote(&auth(), &key("BTC17DEC2644250CE"))
+    let b = broker(&s);
+    let (q, sizes) = sizes::quote(&b, &auth(), &key("BTC17DEC2644250CE"))
         .await
         .unwrap();
     assert_eq!(
         (q.ltp, q.high, q.low, q.bid, q.ask),
         (720.0, 920.0, 695.0, 725.0, 730.0)
     );
-    // Fractional coin figures are whole units in the shared quote.
+    // The shared quote holds whole units, the exact coins are beside it.
     assert_eq!((q.volume, q.oi), (5, 2));
+    assert_eq!((sizes.volume, sizes.oi), (Some(5.27), Some(2.63)));
     assert!((q.close - 720.0 / 1.0714285).abs() < 1e-6);
     let call = &m.calls("/api/v1/options/ticker")[0];
     assert_eq!(call.query, format!("symbol={OPTION}"));
@@ -713,13 +1204,135 @@ async fn option_depth_reads_the_book() {
         json!({"status": "success", "data": {"bids": {"725": "1.08", "720": "2"}, "asks": {"730": "0.33"}}}),
     );
     let s = serve(&m).await;
-    let d = broker(&s)
-        .get_market_depth(&auth(), &key("BTC17DEC2644250CE"))
+    let b = broker(&s);
+    let (d, sizes, book) = sizes::depth(&b, &auth(), &key("BTC17DEC2644250CE"))
         .await
         .unwrap();
     assert_eq!((d.bids[0].price, d.bids[0].quantity), (725.0, 1));
     assert_eq!(d.asks[0].price, 730.0);
     assert_eq!(d.ltp, 720.0);
+    assert_eq!(
+        (&book.buy[..], &book.sell[..]),
+        (&[1.08, 2.0][..], &[0.33][..])
+    );
+    assert_eq!((book.total_buy, book.total_sell), (Some(3.08), Some(0.33)));
+    assert_eq!((sizes.volume, sizes.oi), (Some(5.27), Some(2.63)));
+}
+
+/// The app with CoinDCX signed in on `s`'s fake.
+fn app(s: &Server) -> (Arc<AppState>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let symbols = SymbolResolver::new();
+    let rest = Rest::new(reqwest::Client::new(), s.url.clone(), s.url.clone())
+        .with_clock(clock)
+        .with_pacing(Pacing::unpaced([Duration::from_millis(1); 3]));
+    let coindcx = CoinDcxBroker::from_rest(rest, symbols.clone(), Endpoints::default());
+    let now = chrono::DateTime::from_timestamp_millis(NOW_MS).unwrap();
+    let ctx = AppState::open(
+        dir.path(),
+        OpenOptions {
+            keystore: Arc::new(MemoryKeyStore::new()),
+            clock: ManualClock::new(now),
+            brokers: Arc::new(BrokerRegistry::with_symbols(
+                symbols.clone(),
+                vec![Arc::new(coindcx) as Arc<dyn Broker>],
+            )),
+        },
+    )
+    .unwrap();
+    load_contracts(&symbols);
+    AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+    let session = BrokerSession {
+        broker_id: "coindcx".into(),
+        auth_token: format!("{}:{}", KEY, SECRET).into(),
+        feed_token: None,
+        user_id: "<USER_ID>".into(),
+        user_name: None,
+        authenticated_at: ctx.now(),
+    };
+    BrokerAuthService::persist(&ctx, &session).unwrap();
+    (ctx, dir)
+}
+
+/// A size below one coin was 0 in every answer (0.33 BTC on the ask, 0.4 BTC
+/// of open interest) and a bar of three 0.5 BTC candles had no volume.
+/// Every size is the exact one, as a double, as the web sends it.
+#[tokio::test]
+async fn sizes_below_one_coin_reach_the_api() {
+    let m = Mock::default();
+    let mut t = ticker();
+    t["data"][0]["openInterest"] = json!("0.4");
+    m.json("GET", "/api/v1/options/ticker", 200, t);
+    m.json(
+        "GET",
+        &format!("/api/v1/options/orderbook/{OPTION}"),
+        200,
+        json!({"status": "success", "data": {"bids": {"725": "1.08", "720": "2"}, "asks": {"730": "0.33"}}}),
+    );
+    m.json(
+        "GET",
+        "/market_data/v3/current_prices/futures/rt",
+        200,
+        json!({"prices": {"B-BTC_USDT": {"ls": 44_000.0, "h": 45_000.0, "l": 43_000.0, "pc": 1.0}}}),
+    );
+    m.json(
+        "GET",
+        "/market_data/v3/orderbook/B-BTC_USDT-futures/10",
+        200,
+        json!({"bids": {"43990": "1"}, "asks": {"44010": "1"}}),
+    );
+    let start = T0 / 1000;
+    m.json(
+        "GET",
+        "/market_data/candlesticks",
+        200,
+        json!({"s": "ok", "data": [candle(T0, 1.0, 1.0, 1.0, 1.0)]}),
+    );
+    let mut minute: Vec<Value> = (0..3)
+        .map(|i| candle(T0 + i * 60_000, 1.0, 1.0, 1.0, 1.0))
+        .collect();
+    minute.iter_mut().for_each(|c| c["volume"] = json!(0.5));
+    m.json("GET", "/market_data/candles", 200, Value::Array(minute));
+    let s = serve(&m).await;
+    let (ctx, _dir) = app(&s);
+
+    let q = market::quotes(&ctx, "BTC17DEC2644250CE", "CRYPTO")
+        .await
+        .body;
+    assert_eq!(
+        (&q["data"]["volume"], &q["data"]["oi"]),
+        (&json!(5.27), &json!(0.4)),
+        "{q}"
+    );
+    let many = [("BTC17DEC2644250CE".to_string(), "CRYPTO".to_string())];
+    let many = market::multiquotes(&ctx, &many).await.body;
+    assert_eq!(many["results"][0]["data"]["oi"], json!(0.4), "{many}");
+    let d = &market::depth(&ctx, "BTC17DEC2644250CE", "CRYPTO")
+        .await
+        .body["data"];
+    assert_eq!(d["asks"][0], json!({"price": 730, "quantity": 0.33}), "{d}");
+    assert_eq!(
+        d["asks"][1],
+        json!({"price": 0, "quantity": 0}),
+        "padded, {d}"
+    );
+    assert_eq!(
+        (&d["totalbuyqty"], &d["oi"]),
+        (&json!(3.08), &json!(0.4)),
+        "{d}"
+    );
+    let day = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+    let h = market::history(&ctx, "BTCINR", "CRYPTO", "5m", day, day, "api")
+        .await
+        .body;
+    assert_eq!(h["data"][0]["volume"], json!(1.5), "{h}");
+    assert_eq!(h["data"][0]["timestamp"], json!(start));
+
+    let chain = option_chain(&ctx, "BTC", "CRYPTO", "17DEC26", None, false, None)
+        .await
+        .body;
+    assert_eq!(chain["chain"][0]["ce"]["oi"], json!(0.4), "{chain}");
+    ctx.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------

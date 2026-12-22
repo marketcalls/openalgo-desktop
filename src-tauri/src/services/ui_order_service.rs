@@ -90,7 +90,7 @@ pub async fn close_position(ctx: &AppState, symbol: &str, exchange: &str, produc
         );
     };
     // Decide once, under the position's lock (shared with smart orders).
-    let key = format!("{}:{}:{}", ex, symbol, pr);
+    let key = h.broker.position_key(symbol, ex, pr);
     let _guard = stripe(&key).lock().await;
     let decision = if ex == Exchange::Crypto && h.broker.broker_type() == "crypto" {
         // A crypto position can be fractional (a spot balance): close its

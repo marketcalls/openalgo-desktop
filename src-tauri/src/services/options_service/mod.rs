@@ -4,11 +4,13 @@
 
 use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::market_data_service::fetch_quote;
+use crate::brokers::catalog::crypto_expiry_time;
 use crate::brokers::common::master_contract::{format_strike, parse_oa_expiry};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::{Quote, QuoteKey};
 use crate::db::sqlite::market_calendar as cal;
 use crate::services::contract_session;
+use crate::services::tools_service::CRYPTO;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
 use chrono_tz::Asia::Kolkata;
@@ -137,12 +139,12 @@ pub fn cutoff(exchange: &str) -> NaiveTime {
 }
 
 /// The time on its expiry day until which a contract is still listed live
-/// in the option tools: the venue's expiry cut-off (IST). Delta Exchange
-/// settles crypto contracts at 12:00 UTC (17:30 IST, the product master's
-/// `settlement_time`); BSE currency options expire at 12:30 like CDS.
-pub fn listing_cutoff(exchange: &str) -> NaiveTime {
+/// in the option tools: the venue's expiry cut-off (IST). A crypto contract
+/// is listed until its `broker` settles it; BSE currency options expire at
+/// 12:30 like CDS.
+fn listing_cutoff(exchange: &str, underlying: Option<&str>, broker: Option<&str>) -> NaiveTime {
     match exchange.to_ascii_uppercase().as_str() {
-        "CRYPTO" => NaiveTime::from_hms_opt(17, 30, 0).unwrap_or_default(),
+        CRYPTO => crypto_expiry_time(broker, underlying.unwrap_or_default()),
         "BCD" => cutoff("CDS"),
         other => cutoff(other),
     }
@@ -154,7 +156,7 @@ pub fn listing_cutoff(exchange: &str) -> NaiveTime {
 /// since openalgo#2727) and stays listed until then; the web lists every
 /// expiry in the master all day. An index contract there stops at its 15:30
 /// cut-off, and so does one whose underlying is not known.
-fn listed_until(exchange: &str, underlying: Option<&str>) -> NaiveTime {
+fn listed_until(exchange: &str, underlying: Option<&str>, broker: Option<&str>) -> NaiveTime {
     let ex = exchange.to_ascii_uppercase();
     let stock = underlying.is_some_and(|u| !contract_session::is_index_underlying(u));
     let close = cal::DEFAULT_TIMINGS
@@ -168,7 +170,7 @@ fn listed_until(exchange: &str, underlying: Option<&str>) -> NaiveTime {
         {
             close
         }
-        _ => listing_cutoff(&ex),
+        _ => listing_cutoff(&ex, underlying, broker),
     }
 }
 
@@ -182,11 +184,24 @@ pub fn listed_live(
     underlying: Option<&str>,
     now: DateTime<Utc>,
 ) -> bool {
+    listed_live_at(None, expiry, exchange, underlying, now)
+}
+
+/// [`listed_live`] for a contract in `broker`'s master, whose crypto options
+/// settle at that broker's time.
+pub fn listed_live_at(
+    broker: Option<&str>,
+    expiry: &str,
+    exchange: &str,
+    underlying: Option<&str>,
+    now: DateTime<Utc>,
+) -> bool {
     let Some(d) = parse_oa_expiry(expiry) else {
         return false;
     };
+    let until = listed_until(exchange, underlying, broker);
     Kolkata
-        .from_local_datetime(&NaiveDateTime::new(d, listed_until(exchange, underlying)))
+        .from_local_datetime(&NaiveDateTime::new(d, until))
         .single()
         .is_some_and(|t| t.with_timezone(&Utc) > now)
 }

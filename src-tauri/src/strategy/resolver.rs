@@ -48,11 +48,11 @@ pub fn derivatives_exchange(exchange: &str) -> String {
     }
 }
 
-/// The contract lot size for a base or an exact symbol on an exchange, or
-/// `None` when it cannot be said (cash venue, no master, no match). Matched
-/// on the underlying read from each contract's symbol first, then on the
-/// symbol anchored at the root: `GOLD` must not borrow `GOLDM`'s lot size.
-pub fn lot_size_for(g: &SymbolGeneration, symbol: &str, exchange: &str) -> Option<i64> {
+/// The contract a base or an exact symbol takes its lot size from, or
+/// `None` when there is none (cash venue, no master, no match). Matched on
+/// the underlying read from each contract's symbol first, then on the symbol
+/// anchored at the root: `GOLD` must not borrow `GOLDM`'s lot size.
+fn lot_row<'a>(g: &'a SymbolGeneration, symbol: &str, exchange: &str) -> Option<&'a SymToken> {
     let venue = exchange.to_ascii_uppercase();
     if !DERIVATIVE_EXCHANGES.contains(&venue.as_str()) || symbol.is_empty() {
         return None;
@@ -67,7 +67,7 @@ pub fn lot_size_for(g: &SymbolGeneration, symbol: &str, exchange: &str) -> Optio
         .into_iter()
         .find(|r| r.lot_size > 0)
     {
-        return Some(i64::from(row.lot_size));
+        return Some(row);
     }
     g.search_prefix(&root, Some(&venue), 200)
         .into_iter()
@@ -76,7 +76,12 @@ pub fn lot_size_for(g: &SymbolGeneration, symbol: &str, exchange: &str) -> Optio
             let tail = &r.symbol[root.len().min(r.symbol.len())..];
             tail.is_empty() || tail.chars().next().is_some_and(|c| c.is_ascii_digit())
         })
-        .map(|r| i64::from(r.lot_size))
+}
+
+/// The contract lot size for a base or an exact symbol ([`lot_row`]) in
+/// whole units, or `None` when it cannot be said.
+pub fn lot_size_for(g: &SymbolGeneration, symbol: &str, exchange: &str) -> Option<i64> {
+    lot_row(g, symbol, exchange).and_then(|r| g.whole_lot(r).ok())
 }
 
 /// Whether the master lists this exact symbol on this exchange. True when
@@ -104,8 +109,9 @@ pub fn resolve_quantity(
     if count <= 0 {
         return Err("Quantity must be greater than zero".into());
     }
-    let lot = lot_size_for(g, symbol, exchange);
+    let lot = lot_row(g, symbol, exchange).map(|r| g.whole_lot(r));
     if qty_mode != "lots" {
+        let lot = lot.and_then(Result::ok);
         if let Some(l) = lot {
             if count % l != 0 {
                 return Err(format!(
@@ -117,7 +123,7 @@ pub fn resolve_quantity(
         return Ok((count, lot));
     }
     match lot {
-        Some(l) => Ok((count * l, Some(l))),
+        Some(lot) => lot.map(|l| (count * l, Some(l))),
         None => Err(format!(
             "No lot size is known for {} on {}. Download the master contract, or set the quantity in units.",
             symbol, exchange
@@ -276,22 +282,16 @@ pub struct ResolvedLeg {
 }
 
 fn finish(
+    g: &SymbolGeneration,
     row: &SymToken,
     lots: i64,
     strike: Option<f64>,
     expiry: Option<&ExpiryResult>,
     ltp: Option<f64>,
 ) -> Result<ResolvedLeg, Failure> {
-    if row.lot_size <= 0 {
-        return Err(fail(
-            "invalid_lotsize",
-            format!(
-                "The master contract gives {} on {} a lot size of {}, so no quantity can be derived from it. Re-download the master contract.",
-                row.symbol, row.exchange, row.lot_size
-            ),
-        ));
-    }
-    let lotsize = i64::from(row.lot_size);
+    let lotsize = g
+        .whole_lot(row)
+        .map_err(|why| fail("invalid_lotsize", why))?;
     Ok(ResolvedLeg {
         symbol: row.symbol.clone(),
         exchange: row.exchange.clone(),
@@ -373,7 +373,7 @@ pub async fn resolve_leg(
 
     if segment == "futures" {
         let row = futures_row(g, &exchange, &base, &expiry)?;
-        return finish(row, lots, None, Some(&expiry), None);
+        return finish(g, row, lots, None, Some(&expiry), None);
     }
 
     let option_type = option_type_of(leg)?;
@@ -406,7 +406,7 @@ pub async fn resolve_leg(
         ));
     };
     let row = option_row(g, (&base, &exchange), &expiry, strike, &option_type)?;
-    finish(row, lots, Some(strike), Some(&expiry), ltp)
+    finish(g, row, lots, Some(strike), Some(&expiry), ltp)
 }
 
 /// A leg's lots: one when absent, else a whole number above zero.
@@ -457,7 +457,7 @@ fn cash_leg(
             ),
         ));
     };
-    finish(row, lots, None, None, None)
+    finish(g, row, lots, None, None, None)
 }
 
 /// A futures leg's contract for the expiry.
@@ -670,4 +670,34 @@ fn parse_literal_expiry(text: &str) -> Option<ExpiryResult> {
         expiry_symbol: date.format("%d%b%y").to_string().to_ascii_uppercase(),
         fallback: false,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::agent::tools::testkit::row;
+    use std::collections::HashMap;
+
+    /// The master row of a perpetual sized in thousandths of a coin says a
+    /// lot of 1: three lots of it are not three bitcoin. Counting lots of it
+    /// is refused; a size in units goes through as it is.
+    #[test]
+    fn a_count_of_fractional_lots_is_refused() {
+        let perp = row("BTCUSDT.P", "CRYPTO", "PERPFUT", "", 0.0, 1);
+        let nifty = row("NIFTY27OCT26FUT", "NFO", "FUT", "27-OCT-26", 0.0, 75);
+        let lots = HashMap::from([(perp.token.clone(), 0.001)]);
+        let g = SymbolGeneration::build(vec![perp, nifty], 1).with_lot_sizes(&lots);
+        let size =
+            |count, mode, symbol, exchange| resolve_quantity(&g, count, mode, symbol, exchange);
+        let refused = size(3, "lots", "BTCUSDT.P", "CRYPTO").unwrap_err();
+        assert!(refused.contains("is 0.001"), "{refused}");
+        assert_eq!(size(3, "units", "BTCUSDT.P", "CRYPTO"), Ok((3, None)));
+        assert_eq!(
+            size(3, "lots", "NIFTY27OCT26FUT", "NFO"),
+            Ok((225, Some(75)))
+        );
+        let row = g.by_symbol("CRYPTO", "BTCUSDT.P").unwrap();
+        let failure = finish(&g, row, 3, None, None, None).unwrap_err();
+        assert!(failure.error.contains("is 0.001"), "{:?}", failure);
+    }
 }

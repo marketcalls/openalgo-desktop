@@ -37,6 +37,7 @@ fn quote_fields(key: &InstrumentKey, t: &NormalizedTick, known: AbsentFields) ->
         broker_fields: t.broker_fields.clone(),
         numbers: t.numbers,
         time_text: t.time_text,
+        sizes: t.sizes,
     }
 }
 
@@ -95,8 +96,14 @@ pub(in crate::feed) fn snapshot_update(key: InstrumentKey, s: &Snapshot) -> Opti
     }
     if let Some(last) = s.book() {
         if let Some(q) = u.quote.as_mut() {
-            q.total_buy_quantity = q.total_buy_quantity.or(last.total_buy);
-            q.total_sell_quantity = q.total_sell_quantity.or(last.total_sell);
+            if q.total_buy_quantity.is_none() {
+                q.total_buy_quantity = last.total_buy;
+                q.sizes.total_buy = last.book.sizes.total_buy;
+            }
+            if q.total_sell_quantity.is_none() {
+                q.total_sell_quantity = last.total_sell;
+                q.sizes.total_sell = last.book.sizes.total_sell;
+            }
         }
         u.depth = Some(last.book.clone());
     }
@@ -138,9 +145,11 @@ pub(crate) fn depth_update(
     let lacks = d.absent.union(book_lacks);
     if !lacks.contains(F::TotalBuyQuantity) {
         q.total_buy_quantity = Some(d.total_buy_quantity);
+        q.sizes.total_buy = d.sizes.total_buy;
     }
     if !lacks.contains(F::TotalSellQuantity) {
         q.total_sell_quantity = Some(d.total_sell_quantity);
+        q.sizes.total_sell = d.sizes.total_sell;
     }
     let orders = !d.absent.contains(F::Orders);
     let side = |v: &[crate::brokers::types::DepthLevel]| -> Vec<DepthLevel> {
@@ -165,6 +174,7 @@ pub(crate) fn depth_update(
             sell: side(&d.sell),
             levels: None,
             time_ms: d.feed_time_ms,
+            sizes: d.sizes.clone(),
         }),
         exact_mode: true,
         token: None,

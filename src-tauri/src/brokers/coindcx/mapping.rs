@@ -202,6 +202,37 @@ fn whole(d: Decimal) -> i32 {
     d.trunc().to_i32().unwrap_or(0)
 }
 
+/// What an order filled, exactly, or `None` where its row does not say.
+///
+/// CoinDCX's `remaining_quantity` is what can still fill, so it drops to 0
+/// when an order is cancelled and the rest shows as `cancelled_quantity`:
+/// `total - remaining` alone (the web's fill) reads a cancelled order as
+/// filled in full. Its spot REST rows are documented without the cancelled
+/// size; there `cancelled` means nothing filled (a part that did is
+/// `partially_cancelled`), unless the row carries an average price.
+fn filled_size(o: &Row) -> Option<Decimal> {
+    let total = o.dec("total_quantity")?;
+    let remaining = o.dec("remaining_quantity")?;
+    let cancelled = o.dec("cancelled_quantity").unwrap_or_default();
+    let status = o.str("status").trim().to_ascii_lowercase();
+    let filled = match status.as_str() {
+        "rejected" => Decimal::ZERO,
+        "cancelled" | "canceled" | "partially_cancelled" | "partially_canceled" => {
+            if cancelled > Decimal::ZERO {
+                total - cancelled
+            } else if remaining > Decimal::ZERO {
+                total - remaining
+            } else if status.starts_with("cancel") && o.num("avg_price").unwrap_or(0.0) == 0.0 {
+                Decimal::ZERO
+            } else {
+                return None;
+            }
+        }
+        _ => total - remaining - cancelled,
+    };
+    Some(filled.max(Decimal::ZERO))
+}
+
 /// An order-book row with its exact size (web `map_order_data` and
 /// `transform_order_data`). The filled quantity goes out only when it is
 /// whole: the shared row carries whole units, and a truncated fill would
@@ -220,7 +251,7 @@ pub fn map_order(o: &Row, symbols: &SymbolResolver) -> ExactRow<Order> {
     };
     let total = o.dec("total_quantity");
     let remaining = o.dec("remaining_quantity");
-    let filled = total.zip(remaining).map(|(t, r)| t - r);
+    let filled = filled_size(o);
     let size = total.unwrap_or_default().normalize();
     let row = Order {
         order_id: o.str("id"),

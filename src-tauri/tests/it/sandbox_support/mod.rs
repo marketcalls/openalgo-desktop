@@ -53,6 +53,15 @@ pub fn symbols() -> StaticSymbols {
             ..SymbolMeta::default()
         },
     );
+    // A CoinDCX option: settled at 08:00 UTC on its expiry day.
+    s.insert(
+        "BTC27OCT26100000CE",
+        "CRYPTO",
+        SymbolMeta {
+            settles_at: chrono::NaiveTime::from_hms_opt(13, 30, 0),
+            ..SymbolMeta::default()
+        },
+    );
     s.insert(
         "SENSEX",
         "BSE_INDEX",

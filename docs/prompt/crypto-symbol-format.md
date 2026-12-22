@@ -192,9 +192,10 @@ USDT-margined perpetual futures and options on BTC, ETH, SOL and XAUT.
 - Spot takes MARKET and LIMIT orders, and its modify changes the price only;
   futures take MARKET, LIMIT, SL and SL-M. Spot order ids are numbers and
   futures order ids are UUIDs; pass them as they come back.
-- The leverage set on the Leverage page is sent with the next futures order,
-  so CoinDCX refuses an order whose leverage does not match the position
-  instead of trading at a leverage nobody chose.
+- The leverage set on the Leverage page is set for the pair before a futures
+  order that opens or adds, and goes with the order once CoinDCX has taken
+  it. An order against the open position leaves the leverage as it is, so an
+  exit is never refused for it.
 - The books report `CNC` for spot and `NRML` for futures. Spot balances show
   as positions; there are no holdings.
 

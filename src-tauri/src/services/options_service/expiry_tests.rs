@@ -154,6 +154,38 @@ async fn the_cutoff_follows_the_venue() {
     );
 }
 
+/// CoinDCX settles every option at 13:30 IST, XAUT ones too: with its
+/// master loaded the Greeks count to that time, and a contract stops being
+/// listed then. The web prices them to Delta's times, four hours too long.
+#[tokio::test]
+async fn a_crypto_cutoff_follows_the_broker() {
+    let now = ist(2026, 11, 27, 12, 30);
+    let t = at(now);
+    let stamp = crate::brokers::common::symbols::MasterStamp {
+        broker: "coindcx".into(),
+        stored_at: now,
+    };
+    let cleared = t.ctx.symbols.clear_generation();
+    let loaded = t
+        .ctx
+        .symbols
+        .load_master_if(Default::default(), cleared, stamp);
+    assert!(loaded.is_some());
+    for (symbol, forward, price) in [
+        ("BTC27NOV2690000CE", 90_000.0, 400.0),
+        ("XAUT27NOV264000CE", 4000.0, 30.0),
+    ] {
+        let r = greeks(&t.ctx, symbol, "CRYPTO", forward, price);
+        assert_eq!(r.status, 200, "{}", r.body);
+        assert_eq!(r.body["days_to_expiry"], json!(0.0417), "{symbol}");
+    }
+    let listed = |broker, now| listed_live_at(broker, "27-NOV-26", "CRYPTO", Some("BTC"), now);
+    assert!(listed(Some("coindcx"), now));
+    let after = ist(2026, 11, 27, 13, 30);
+    assert!(!listed(Some("coindcx"), after));
+    assert!(listed(Some("deltaexchange"), after));
+}
+
 /// A batch leg whose session has closed has no time value and no implied
 /// volatility (web openalgo#2774), not the IV 0 of a solved leg.
 #[tokio::test]

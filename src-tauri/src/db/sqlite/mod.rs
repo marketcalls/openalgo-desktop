@@ -22,6 +22,7 @@ pub(crate) mod migrations;
 pub mod models;
 pub mod monitor;
 pub mod oauth_state;
+pub mod order_markets;
 pub mod rate_plan;
 pub mod request_count;
 mod settings;

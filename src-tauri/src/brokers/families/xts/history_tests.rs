@@ -44,6 +44,25 @@ fn a_finished_bar_and_the_forming_one_never_share_a_label() {
     assert_eq!(two, ["11:13", "11:15"]);
 }
 
+/// A tick at second :59 does not finish a bar: the five-minute bar forming
+/// at 10:17:59 is the 10:15 bar, and the finished 10:10 bar stays.
+#[test]
+fn a_bar_forming_at_second_59_keeps_its_own_label() {
+    let sent = |e: i64| e + IST_OFFSET_SECS;
+    let out = bar_starts(
+        vec![
+            candle(sent(ist("10:14:59")), 10.0, 11.0, 9.0, 10.0),
+            candle(sent(ist("10:17:59")), 10.0, 12.0, 10.0, 11.5),
+        ],
+        300,
+        "NSE",
+    );
+    let bars: Vec<(String, f64)> = out.iter().map(|c| (hhmm(c.timestamp), c.close)).collect();
+    assert_eq!(bars, [("10:10".into(), 10.0), ("10:15".into(), 11.5)]);
+    // The session's last 30m bar is cut short by the close.
+    assert_eq!(hhmm(bar_start(ist("15:29:59"), 1800, "NSE")), "15:15");
+}
+
 #[test]
 fn bars_sit_on_the_grid_the_session_opens_on() {
     // 30m bars start 09:15 and 09:45, not on the clock's :00 and :30.

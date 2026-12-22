@@ -13,22 +13,37 @@ use serde::ser::{SerializeMap, Serializer};
 use serde::Serialize;
 use serde_json::Value;
 
+/// A level's size: whole units, or the exact size a broker of coins sent.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum SizeOut {
+    Whole(i64),
+    Exact(f64),
+}
+
 #[derive(Serialize)]
 struct LevelOut {
     price: f64,
-    quantity: i64,
+    quantity: SizeOut,
     #[serde(skip_serializing_if = "Option::is_none")]
     orders: Option<i64>,
 }
 
-impl From<&DepthLevel> for LevelOut {
-    fn from(l: &DepthLevel) -> Self {
-        Self {
+/// One side of a book, up to `n` levels; `exact` has the exact size of each
+/// level where the broker gave them.
+fn side(levels: &[DepthLevel], exact: &[f64], n: usize) -> Vec<LevelOut> {
+    levels
+        .iter()
+        .take(n)
+        .enumerate()
+        .map(|(i, l)| LevelOut {
             price: l.price,
-            quantity: l.quantity,
+            quantity: exact
+                .get(i)
+                .map_or(SizeOut::Whole(l.quantity), |x| SizeOut::Exact(*x)),
             orders: l.orders,
-        }
-    }
+        })
+        .collect()
 }
 
 #[derive(Serialize)]
@@ -276,11 +291,15 @@ fn number_of(source: Source) -> Option<Number> {
     })
 }
 
-/// `v` in the JSON number form the packet marked for its value, else in
-/// the broker's (`Dialect::floats` names the keys its web adapter writes
-/// as doubles), else as it is: an integer for a count, a double for a
-/// price.
+/// `v` as the exact size the broker sent for it, where it can be a fraction
+/// of a coin; else in the JSON number form the packet marked for its value,
+/// else in the broker's (`Dialect::floats` names the keys its web adapter
+/// writes as doubles), else as it is: an integer for a count, a double for
+/// a price.
 fn shaped(v: Value, number: Option<Number>, key: &str, q: &QuoteFields, dia: &Dialect) -> Value {
+    if let Some(size) = number.and_then(|n| q.sizes.of(n)) {
+        return Value::from(size);
+    }
     match number.and_then(|n| q.numbers.form(n)) {
         Some(NumberForm::Integer) => as_integer(v),
         Some(NumberForm::Double) => as_double(v),
@@ -525,8 +544,8 @@ fn book(update: &MarketUpdate, mode: Mode, depth: u8) -> Option<BookOut> {
     };
     match held {
         Some(b) => Some(BookOut {
-            buy: b.buy.iter().take(n).map(LevelOut::from).collect(),
-            sell: b.sell.iter().take(n).map(LevelOut::from).collect(),
+            buy: side(&b.buy, &b.sizes.buy, n),
+            sell: side(&b.sell, &b.sizes.sell, n),
             timestamp: None,
         }),
         None if update.key.is_index() => Some(BookOut {

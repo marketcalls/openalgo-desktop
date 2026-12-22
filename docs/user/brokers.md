@@ -209,9 +209,18 @@ show quotes, depth, the live feed and mark-price charts, but CoinDCX has no
 API for option orders: OpenAlgo refuses them with a note to use the CoinDCX
 app or website. Funds are shown in INR (USDT valued at the USDT/INR price).
 A spot modify changes the price only. Close All exits futures positions
-only; coins you hold on spot are left alone. When CoinDCX limits requests
-from your computer, OpenAlgo pauses its calls for a short while and asks
-you to try again in about a minute.
+only; coins you hold on spot are left alone. A smart order on spot counts
+all of a coin you hold, whether you name its INR or its USDT market. Your
+leverage setting applies when an order opens or adds to a futures position;
+an order that reduces or closes one leaves the leverage as it is.
+
+CoinDCX lists open spot orders only one market at a time, so OpenAlgo asks
+for the markets you hold and the ones you have traded through it. An open
+spot buy you placed in the CoinDCX app may not show. Cancel All tells you
+when some of your INR or USDT is still held by orders it cannot see: cancel
+those in the CoinDCX app. When CoinDCX limits requests from your computer,
+OpenAlgo pauses its calls for a short while and asks you to try again in
+about a minute; positions still show then, without a last price.
 
 **Dhan (Sandbox) streams simulated prices, not market prices.** Dhan's
 sandbox has no live feed, so OpenAlgo makes one up, exactly as OpenAlgo web

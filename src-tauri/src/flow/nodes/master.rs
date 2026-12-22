@@ -60,6 +60,11 @@ impl SymbolMaster for SymbolStoreMaster {
             .cloned()
             .collect())
     }
+
+    fn whole_lot(&self, row: &SymToken) -> Result<i64, String> {
+        let app = self.app.upgrade().ok_or_else(|| CLOSING.to_string())?;
+        app.symbols.snapshot().whole_lot(row)
+    }
 }
 
 #[cfg(test)]
@@ -119,6 +124,11 @@ mod tests {
             ..SymbolQuery::default()
         };
         assert_eq!(m.rows(&by_name).map(|r| r[0].lot_size), Ok(75));
+        assert_eq!(
+            m.rows(&by_name).and_then(|r| m.whole_lot(&r[0])),
+            Ok(75),
+            "one lot of it, in units"
+        );
         drop(t);
         assert_eq!(
             m.rows(&SymbolQuery::default()).err().as_deref(),

@@ -52,7 +52,10 @@ impl Runner {
             "inputs": inputs,
             "facts": facts,
             "product": orders::product_for(&info.product),
-            "lotSize": self.services().lot_size(&info.symbol, &info.exchange),
+            "lotSize": self
+                .services()
+                .lot_size(&info.symbol, &info.exchange)
+                .and_then(crate::trading::instrument::positive),
             "barPollMs": self.options.read().bar_poll.as_millis() as u64,
         })))
     }

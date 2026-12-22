@@ -269,7 +269,7 @@ pub async fn ticker(
         ),
         Ok(c) => send(crate::services::Reply::ok(json!({
             "status": "success",
-            "data": c.iter().map(market::candle_json).collect::<Vec<_>>(),
+            "data": c.json(),
         }))),
         Err(r) if txt => plain(
             StatusCode::from_u16(r.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR),

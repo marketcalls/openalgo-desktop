@@ -29,20 +29,22 @@
 //! and a price outside the day's range widens it. What the streams never
 //! carry (open, average price, last quantity, trade time; volume and OI
 //! outside options) is left out, never sent as 0. A book keeps at most five
-//! levels a side, as the web publishes; quantities are coin units, truncated
-//! to whole units by the shared book (recorded for the maintainer). A new
-//! subscription is seeded with the REST snapshot (web `_seed`); a
-//! reconnect starts the merge afresh and does not seed again.
+//! levels a side, as the web publishes; quantities are coin units, and the
+//! exact ones go beside the shared rows' whole ones (`common::sizes`). A new
+//! subscription is seeded with the REST snapshot (web `_seed`), and so is
+//! every instrument again after a reconnect, which starts the merge afresh
+//! (the web keeps its merged values and does not seed again).
 
+use super::data::levels;
 use super::stream_relay::{
     self, event_frame, seed_request_frame, Endpoints, Seeder, StreamKind, StreamRelay, SEED_KEY,
 };
 use crate::brokers::common::relay;
+use crate::brokers::common::sizes::{whole, BookSizes, Sizes};
 use crate::brokers::common::streaming::{
-    now_ms, AbsentFields, BrokerFeed, FeedEvent, FeedMode, FeedSubscription, Message,
+    now_ms, AbsentFields, BrokerFeed, ExtraField, FeedEvent, FeedMode, FeedSubscription, Message,
     NormalizedDepth, NormalizedTick, QuoteField, WsRequest,
 };
-use crate::brokers::types::DepthLevel;
 use crate::error::{AppError, Result};
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -284,6 +286,19 @@ pub struct Book {
     pub asks: Side,
 }
 
+/// A side's levels, best first: (price, quantity).
+type Levels = Vec<(f64, f64)>;
+
+impl Book {
+    /// The levels a frame shows (bids, asks) and their exact sizes.
+    fn shown(&self) -> (Levels, Levels, BookSizes) {
+        let bids = self.bids.best(true, DEPTH_LEVELS);
+        let asks = self.asks.best(false, DEPTH_LEVELS);
+        let sizes = BookSizes::of(&bids, &asks);
+        (bids, asks, sizes)
+    }
+}
+
 #[derive(Debug, Clone)]
 struct Sub {
     symbol: String,
@@ -345,7 +360,7 @@ pub struct CoinDcxFeed {
     channel_users: HashMap<String, usize>,
     cache: HashMap<Key, Merged>,
     books: HashMap<Key, Book>,
-    /// Instruments already seeded; a reconnect does not seed again.
+    /// Instruments already seeded in this session.
     seeded: HashSet<String>,
 }
 
@@ -429,18 +444,25 @@ impl CoinDcxFeed {
             high: f.high.unwrap_or(0.0),
             low: f.low.unwrap_or(0.0),
             close: m.close.unwrap_or(0.0),
-            volume: f.volume.map(|v| v.trunc() as i64).unwrap_or(0),
-            oi: f.oi.map(|v| v.trunc() as i64).unwrap_or(0),
+            volume: whole(f.volume),
+            oi: whole(f.oi),
             change: m.change().unwrap_or(0.0),
             change_percent: f.change_percent.unwrap_or(0.0),
             timestamp_ms: now,
             absent: NEVER_SENT,
+            sizes: Sizes {
+                volume: f.volume,
+                oi: f.oi,
+                bid_quantity: f.bid_qty,
+                ask_quantity: f.ask_qty,
+                ..Default::default()
+            },
             ..Default::default()
         };
         t.extras.bid_price = f.bid_price;
-        t.extras.bid_quantity = f.bid_qty.map(|q| q.trunc() as i64);
+        t.extras.bid_quantity = f.bid_qty.map(|q| whole(Some(q)));
         t.extras.ask_price = f.ask_price;
-        t.extras.ask_quantity = f.ask_qty.map(|q| q.trunc() as i64);
+        t.extras.ask_quantity = f.ask_qty.map(|q| whole(Some(q)));
         for (known, field) in [
             (f.ltp.is_some(), QuoteField::Ltp),
             (f.high.is_some(), QuoteField::High),
@@ -464,15 +486,10 @@ impl CoinDcxFeed {
         }
         match book.filter(|_| sub.mode == FeedMode::Depth) {
             Some(b) => {
-                let sum = |s: &Side, bids: bool| {
-                    s.best(bids, DEPTH_LEVELS)
-                        .iter()
-                        .map(|l| l.1)
-                        .sum::<f64>()
-                        .trunc() as i64
-                };
-                t.total_buy_quantity = sum(&b.bids, true);
-                t.total_sell_quantity = sum(&b.asks, false);
+                let (_, _, sizes) = b.shown();
+                t.total_buy_quantity = whole(sizes.total_buy);
+                t.total_sell_quantity = whole(sizes.total_sell);
+                (t.sizes.total_buy, t.sizes.total_sell) = (sizes.total_buy, sizes.total_sell);
             }
             None => {
                 t.mark_absent(QuoteField::TotalBuyQuantity);
@@ -483,13 +500,7 @@ impl CoinDcxFeed {
     }
 
     fn depth(sub: &Sub, m: Option<&Merged>, b: &Book, now: i64) -> NormalizedDepth {
-        let level = |&(price, qty): &(f64, f64)| DepthLevel {
-            price,
-            quantity: qty.trunc() as i64,
-            orders: 0,
-        };
-        let buy: Vec<DepthLevel> = b.bids.best(true, DEPTH_LEVELS).iter().map(level).collect();
-        let sell: Vec<DepthLevel> = b.asks.best(false, DEPTH_LEVELS).iter().map(level).collect();
+        let (bids, asks, sizes) = b.shown();
         let ltp = m.and_then(|m| m.f.ltp);
         let mut absent = AbsentFields::of(&[QuoteField::Orders]);
         if ltp.is_none() {
@@ -499,24 +510,13 @@ impl CoinDcxFeed {
             symbol: sub.symbol.clone(),
             exchange: sub.exchange.clone(),
             ltp: ltp.unwrap_or(0.0),
-            total_buy_quantity: b
-                .bids
-                .best(true, DEPTH_LEVELS)
-                .iter()
-                .map(|l| l.1)
-                .sum::<f64>()
-                .trunc() as i64,
-            total_sell_quantity: b
-                .asks
-                .best(false, DEPTH_LEVELS)
-                .iter()
-                .map(|l| l.1)
-                .sum::<f64>()
-                .trunc() as i64,
-            buy,
-            sell,
+            total_buy_quantity: whole(sizes.total_buy),
+            total_sell_quantity: whole(sizes.total_sell),
+            buy: levels(&bids),
+            sell: levels(&asks),
             timestamp_ms: now,
             absent,
+            sizes,
             ..Default::default()
         }
     }
@@ -678,6 +678,17 @@ impl CoinDcxFeed {
             .map(|b| {
                 let mut t = self.tick(first, &m, Some(b), now);
                 t.mark_absent(QuoteField::Ltp);
+                // A side the book emptied has no best price: said, or the
+                // bridge keeps the last one (the web's frames do, and show
+                // a bid nobody has any more).
+                if bid.is_none() {
+                    t.extras.clear(ExtraField::BidPrice);
+                    t.extras.clear(ExtraField::BidQuantity);
+                }
+                if ask.is_none() {
+                    t.extras.clear(ExtraField::AskPrice);
+                    t.extras.clear(ExtraField::AskQuantity);
+                }
                 FeedEvent::Tick(t)
             })
             .into_iter()
@@ -764,9 +775,8 @@ impl BrokerFeed for CoinDcxFeed {
             .map_err(|_| AppError::Internal("CoinDCX feed relay address is invalid".into()))
     }
 
-    /// A new connection starts afresh: the manager sends every
-    /// subscription again, and the relay's new session joins nothing yet.
-    /// A new session starts afresh: the manager subscribes again, and each
+    /// A new session starts afresh: the manager sends every subscription
+    /// again, the relay's session joins nothing until then, and each
     /// instrument is seeded again from REST, so its first frames are whole.
     fn on_connected(&mut self) -> Vec<Message> {
         self.subs.clear();

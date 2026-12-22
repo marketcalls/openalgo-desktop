@@ -387,7 +387,7 @@ async fn a_5_and_a_20_holder_each_get_books_at_their_own_depth() {
             n
         ],
         levels: Some(levels),
-        time_ms: None,
+        ..Default::default()
     };
     let main = MarketUpdate {
         mode: Mode::Depth,

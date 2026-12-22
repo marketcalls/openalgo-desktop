@@ -143,14 +143,13 @@ fn crypto_quantity(req: &Value) -> crate::error::Result<CryptoQuantity> {
     )
 }
 
-/// Venues with `leverage_config` (Delta Exchange) take the instrument's
-/// leverage before each order (web `place_order_api`): the request's own
-/// `leverage`, else the value saved on the Leverage page; 0 keeps the
-/// broker's current leverage. A refusal is logged and the order still goes
-/// out at the broker's leverage, as on the web by default.
-async fn apply_leverage(h: &BrokerHandle, ctx: &AppState, req: &Value, order: &ResolvedOrder) {
+/// The leverage for an order on a venue with `leverage_config` (Delta
+/// Exchange, CoinDCX; web `place_order_api`): the request's own `leverage`,
+/// else the value saved on the Leverage page; `None` (0) keeps the
+/// broker's.
+fn chosen_leverage(h: &BrokerHandle, ctx: &AppState, req: &Value) -> Option<u32> {
     if !h.broker.leverage_config() {
-        return;
+        return None;
     }
     let requested = match req.get("leverage") {
         Some(Value::Number(n)) => n.as_f64(),
@@ -171,18 +170,8 @@ async fn apply_leverage(h: &BrokerHandle, ctx: &AppState, req: &Value, order: &R
             }
         },
     };
-    if !leverage.is_finite() || leverage < 1.0 || leverage > f64::from(u32::MAX) {
-        return;
-    }
-    let lev = leverage.trunc() as u32;
-    if let Err(e) = h.broker.set_leverage(&h.auth, &order.instrument, lev).await {
-        tracing::warn!(
-            "Leverage {}x for {} was not applied ({}); the order uses the broker's current leverage",
-            lev,
-            order.symbol,
-            e.code()
-        );
-    }
+    (leverage.is_finite() && leverage >= 1.0 && leverage <= f64::from(u32::MAX))
+        .then(|| leverage.trunc() as u32)
 }
 
 /// What an API-key client reads when the order mode cannot be read (web
@@ -333,7 +322,6 @@ pub async fn place_live(h: &BrokerHandle, ctx: &AppState, req: &Value) -> Reply 
         Ok(Err(e)) => return broker_error_reply(&e, "Failed to place order due to internal error"),
         Err(refused) => return refused,
     };
-    apply_leverage(h, ctx, req, &order).await;
     let crypto = if order.exchange == Exchange::Crypto {
         match crypto_quantity(req) {
             Ok(q) => Some(q),
@@ -342,11 +330,16 @@ pub async fn place_live(h: &BrokerHandle, ctx: &AppState, req: &Value) -> Reply 
     } else {
         None
     };
+    let leverage = chosen_leverage(h, ctx, req);
     // One placement: what happens inside is classified accepted, refused or
     // uncertain (LOG-08).
     let placed = outcome::placing(broker_call(&h.id, async {
         match &crypto {
-            Some(q) => h.broker.place_order_exact(&h.auth, &order, q).await,
+            Some(q) => {
+                h.broker
+                    .place_order_with_leverage(&h.auth, &order, q, leverage)
+                    .await
+            }
             None => {
                 h.broker
                     .place_order_with_strategy(&h.auth, &order, &s(req, "strategy"))

@@ -437,6 +437,7 @@ impl Runner {
         &self,
         info: &RunInfo,
         held: &[store::Holding],
+        listed: &[books::Listed],
         deadline: Instant,
         look: Duration,
     ) -> Result<Vec<i64>, String> {
@@ -468,17 +469,9 @@ impl Runner {
             let last_try = Instant::now() >= deadline;
             match read {
                 Ok((positions, holdings)) => {
-                    let sizes: Vec<Option<i64>> = held
+                    let sizes: Vec<Option<i64>> = listed
                         .iter()
-                        .map(|h| {
-                            books::destination_net(
-                                &positions,
-                                holdings.as_ref(),
-                                &h.symbol,
-                                &h.exchange,
-                                &h.product,
-                            )
-                        })
+                        .map(|c| books::destination_net(&positions, holdings.as_ref(), c))
                         .collect();
                     match sizes.iter().position(Option::is_none) {
                         None => return Ok(sizes.into_iter().flatten().collect()),
@@ -542,9 +535,26 @@ impl Runner {
         if held.is_empty() {
             return Ok(Vec::new());
         }
-        let actuals = self.destination_sizes(info, held, deadline, look).await?;
-        let mut out = Vec::new();
-        for (h, actual) in held.iter().zip(actuals) {
+        let services = self.services();
+        let listed: Vec<books::Listed> = held
+            .iter()
+            .map(|h| books::Listed::of(services.as_ref(), info.mode, h))
+            .collect();
+        let actuals = self
+            .destination_sizes(info, held, &listed, deadline, look)
+            .await?;
+        let mut out: Vec<(&store::Holding, i64)> = Vec::new();
+        for (n, h) in held.iter().enumerate() {
+            // Two products of one crypto contract are one position there:
+            // what the first exit closes is no longer there for the second.
+            let closing: i64 = held[..n]
+                .iter()
+                .zip(&listed)
+                .filter(|(_, c)| **c == listed[n])
+                .filter_map(|(earlier, _)| out.iter().find(|(o, _)| std::ptr::eq(*o, earlier)))
+                .map(|(o, units)| o.quantity.signum() * units)
+                .sum();
+            let actual = actuals[n] - closing;
             match orders::exit_cap(h.quantity, actual) {
                 orders::ExitCap::Nothing => {}
                 orders::ExitCap::DestinationFlat => self.write_log(

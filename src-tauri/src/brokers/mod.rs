@@ -231,6 +231,31 @@ pub trait Broker: Send + Sync {
         "IN_stock"
     }
 
+    /// Place a `CRYPTO` order with the leverage the trader chose for it
+    /// (`None`: keep the broker's), inside the order's placement. Default:
+    /// set it on the instrument, then place the order; a refused setting is
+    /// logged and the order still goes, as on the web.
+    async fn place_order_with_leverage(
+        &self,
+        auth: &AuthToken,
+        order: &ResolvedOrder,
+        quantity: &CryptoQuantity,
+        leverage: Option<u32>,
+    ) -> Result<OrderResponse> {
+        if let Some(l) = leverage {
+            let set = self.set_leverage(auth, &order.instrument, l);
+            if let Err(e) = common::outcome::before_send(set).await {
+                tracing::warn!(
+                    "Leverage {}x for {} was not set ({}); the order goes at the leverage the broker has",
+                    l,
+                    order.symbol,
+                    e.code()
+                );
+            }
+        }
+        self.place_order_exact(auth, order, quantity).await
+    }
+
     /// Set the leverage used for new orders on one instrument.
     async fn set_leverage(
         &self,
@@ -245,6 +270,11 @@ pub trait Broker: Send + Sync {
     async fn get_leverage(&self, _auth: &AuthToken, _instrument: &SymbolData) -> Result<f64> {
         Err(AppError::Unsupported("leverage"))
     }
+
+    /// Keep in `store`, and read back from it, the markets this adapter
+    /// sent orders to. Called once at start, before a session. Default:
+    /// nothing to keep, the broker lists every open order.
+    fn keep_order_markets(&self, _store: Arc<dyn common::order_markets::OrderMarketStore>) {}
 
     /// Cancel every `open` / `trigger pending` order (web
     /// `cancel_all_orders_api`). Default: order book, then one cancel each.
@@ -305,6 +335,13 @@ pub trait Broker: Send + Sync {
             result.record(&label, placed);
         }
         Ok(result)
+    }
+
+    /// The position `get_open_position` answers for, as a lock key: a smart
+    /// order or a close holds it from reading the position until its order
+    /// is placed, so two that name one position differently must share it.
+    fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
+        format!("{}:{}:{}", exchange, symbol, product)
     }
 
     /// Net quantity of one OpenAlgo symbol/exchange/product (web
@@ -490,6 +527,12 @@ pub trait Broker: Send + Sync {
 
     /// Candles for `req`, epoch seconds, oldest first, with OI.
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>>;
+
+    /// Quotes, depth and candles with sizes that are fractions of a coin
+    /// (`common::sizes`), where this broker has them (CoinDCX).
+    fn exact_market_data(&self) -> Option<&dyn common::sizes::ExactMarketData> {
+        None
+    }
 
     /// Whether this broker's history for `req` can carry bars that start
     /// after the session close (Dhan appends one to index series after the

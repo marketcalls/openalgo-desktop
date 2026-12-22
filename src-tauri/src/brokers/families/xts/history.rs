@@ -26,27 +26,22 @@ fn session_open(epoch: i64, exchange: &str) -> Option<i64> {
 
 /// The start of a bar stamped `epoch` (web `_bar_starts`). RMoney stamps a
 /// finished bar with its last second (11:14:59 for the two-minute bar from
-/// 11:13) and the forming bar with its latest tick; rounding both down to
-/// the clock put them on one label and put 30m bars at 09:30 rather than
-/// on the 09:15 open's grid. A finished bar is placed by its start, the
-/// forming one by its stamp, both on the grid anchored at the open; a bar
-/// before the open falls back to the clock.
+/// 11:13) and the forming bar with its latest tick, so either stamp lies
+/// inside its own bar: the bar is the one holding it on the grid anchored at
+/// the open. A bar before the open falls back to the clock.
 ///
-/// Deviation: the web anchors on the market calendar's session open for
-/// the day; the desktop on the regular open (`session_open`), which is the
-/// same on every regular day. On a special session (Muhurat) an intraday
-/// bar may sit off that session's own grid.
+/// Two deviations. The web takes every stamp at second :59 for a finished
+/// bar and steps back a whole interval, so a five-minute bar forming at
+/// 10:17:59 took the label of the finished 10:10 bar and replaced it. And it
+/// anchors on the market calendar's session open for the day; the desktop on
+/// the regular open (`session_open`), which is the same on every regular
+/// day. On a special session (Muhurat) an intraday bar may sit off that
+/// session's own grid.
 pub(crate) fn bar_start(epoch: i64, interval: i64, exchange: &str) -> i64 {
-    let finished = epoch.rem_euclid(60) == 59;
-    let inside = if finished {
-        epoch + 1 - interval
-    } else {
-        epoch
-    };
     let anchor = session_open(epoch, exchange)
-        .filter(|open| *open <= inside)
+        .filter(|open| *open <= epoch)
         .unwrap_or(0);
-    anchor + (inside - anchor).div_euclid(interval) * interval
+    anchor + (epoch - anchor).div_euclid(interval) * interval
 }
 
 /// Intraday candles as sent (epochs carrying XTS's 5:30 h shift), labelled

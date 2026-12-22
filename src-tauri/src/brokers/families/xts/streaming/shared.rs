@@ -80,6 +80,12 @@ impl Connector {
 }
 
 impl XtsFeed {
+    /// Whether a refused token is one another login replaced, which the feed
+    /// renews; one it has just logged in for needs the trader.
+    pub(super) fn may_renew(&self) -> bool {
+        self.cfg.hooks.one_market_session && !self.fresh_login
+    }
+
     /// Has another caller renewed the shared session since this socket
     /// connected? Its token is then dead, and the feed reconnects with the
     /// new one (a member with one session per key only).

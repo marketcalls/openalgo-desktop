@@ -6,6 +6,7 @@ use super::{
     Absence, BookSnapshot, HeldOrder, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
     TIMESTAMP_SLACK_SECS,
 };
+use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{BookOrder, RunMode};
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use parking_lot::Mutex;
@@ -20,7 +21,8 @@ pub struct Unconfirmed<'a> {
     /// `BUY` / `SELL`.
     pub action: &'a str,
     pub quantity: i64,
-    /// Compared only when both sides name one.
+    /// Compared only when both sides name one, and not on CRYPTO
+    /// ([`product_told`]).
     pub product: Option<&'a str>,
     pub client_tag: Option<&'a str>,
     pub placed_at: Option<DateTime<Utc>>,
@@ -77,6 +79,14 @@ pub fn book_time(row: &Value) -> Option<DateTime<Utc>> {
     None
 }
 
+/// Whether a book row's product says what the order was sent with. A crypto
+/// broker keeps none: its adapter reports every derivative as NRML and every
+/// coin as CNC, so an order sent as MIS was never found again and its
+/// position never read as the owner's.
+pub(super) fn product_told(exchange: &str) -> bool {
+    !exchange.trim().eq_ignore_ascii_case(CRYPTO)
+}
+
 /// Find an unconfirmed placement in one book read (P1-4).
 ///
 /// * When the broker reports the client tag of every order
@@ -101,7 +111,11 @@ pub fn find_placed<'a>(
             && same(&r.action, u.action)
             && r.quantity == u.quantity
             && match (u.product, r.product.trim()) {
-                (Some(p), rp) if !p.trim().is_empty() && !rp.is_empty() => same(p, rp),
+                (Some(p), rp)
+                    if !p.trim().is_empty() && !rp.is_empty() && product_told(u.exchange) =>
+                {
+                    same(p, rp)
+                }
                 _ => true,
             }
             && super::shape::same_shape(u, r)

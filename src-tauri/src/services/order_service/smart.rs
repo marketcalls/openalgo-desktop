@@ -264,7 +264,7 @@ async fn smart_order_live(
         return Reply::error(400, "Invalid exchange or product");
     };
     // Decide once, under the position's lock: read, decide, dispatch.
-    let key = format!("{}:{}:{}", exchange, symbol, product);
+    let key = h.broker.position_key(&symbol, exchange, product);
     let _guard = stripe(&key).lock().await;
     let current = match h
         .broker

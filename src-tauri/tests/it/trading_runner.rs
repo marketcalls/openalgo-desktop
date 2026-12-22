@@ -49,6 +49,8 @@ struct Fake {
     unreadable_positions: AtomicBool,
     unreadable_mode: AtomicBool,
     lagging_positions: AtomicBool,
+    /// The books name every product NRML, as a crypto adapter's do.
+    crypto_books: AtomicBool,
     next: AtomicU64,
     placed: Mutex<Vec<(RunMode, Value, bool)>>,
     orders: Mutex<Vec<FakeOrder>>,
@@ -183,6 +185,7 @@ impl Fake {
     /// held there outside any strategy.
     fn positions(&self, mode: RunMode) -> Vec<Value> {
         let mut net: HashMap<(String, String, String), i64> = HashMap::new();
+        let crypto = self.crypto_books.load(Ordering::SeqCst);
         for o in self.orders.lock().iter().filter(|o| o.mode == mode) {
             let s = &o.status;
             let filled = if s["order_status"] == "complete" {
@@ -197,13 +200,22 @@ impl Fake {
             let key = (
                 s["symbol"].as_str().unwrap_or_default().to_string(),
                 s["exchange"].as_str().unwrap_or_default().to_string(),
-                s["product"].as_str().unwrap_or_default().to_string(),
+                if crypto {
+                    "NRML".to_string()
+                } else {
+                    s["product"].as_str().unwrap_or_default().to_string()
+                },
             );
             *net.entry(key).or_default() += side * filled;
         }
         for (m, symbol, q) in self.outside.lock().iter() {
             if *m == mode {
-                *net.entry((symbol.clone(), "NSE".into(), "MIS".into()))
+                let (exchange, product) = if crypto {
+                    ("CRYPTO", "NRML")
+                } else {
+                    ("NSE", "MIS")
+                };
+                *net.entry((symbol.clone(), exchange.into(), product.into()))
                     .or_default() += q;
             }
         }
@@ -362,8 +374,8 @@ impl RunnerServices for Fake {
     async fn holdings(&self, _mode: RunMode) -> Result<Value, Value> {
         Ok(json!({"status": "success", "data": {"holdings": [], "statistics": {}}}))
     }
-    fn lot_size(&self, _s: &str, _e: &str) -> Option<i64> {
-        Some(1)
+    fn lot_size(&self, _s: &str, _e: &str) -> Option<f64> {
+        Some(1.0)
     }
     fn is_trading_day(&self, _e: &str, _d: NaiveDate) -> bool {
         !self.closed_market.load(Ordering::SeqCst)
@@ -464,6 +476,10 @@ impl T {
 
     /// Save a script with its program and deploy it; answers the deployment.
     async fn deploy(&self, symbol: &str) -> String {
+        self.deploy_on(symbol, "NSE", "MIS").await
+    }
+
+    async fn deploy_on(&self, symbol: &str, exchange: &str, product: &str) -> String {
         let source = "version 1\nstrategy(\"t\", qty = 1)\nif close > open\n    buy()\n";
         let program = json!({"source": {"hash": source_hash(source)}}).to_string();
         let (s, _) = self
@@ -478,7 +494,7 @@ impl T {
             .call(
                 Method::POST,
                 "/openscript/runner/config/t.oscript",
-                Some(json!({"symbol": symbol, "exchange": "NSE", "interval": "1m", "product": "MIS"})),
+                Some(json!({"symbol": symbol, "exchange": exchange, "interval": "1m", "product": product})),
             )
             .await;
         assert_eq!(s, StatusCode::OK, "{}", v);
@@ -914,6 +930,29 @@ async fn stop_after_switching_sides_closes_the_live_fills_alone() {
     assert_eq!(live.len(), 2, "the live entry and one exit");
     assert_eq!(live[1]["action"], "SELL");
     assert_eq!(live[1]["quantity"], 2, "the live fills, never 2 + 3");
+}
+
+/// A crypto broker's position book says NRML whatever the order said, and
+/// a deployment that saved no product trades as MIS. Stop never found its
+/// position there and refused to close it.
+#[tokio::test]
+async fn stop_closes_a_live_crypto_position_by_its_contract() {
+    let t = setup().await;
+    t.fake.crypto_books.store(true, Ordering::SeqCst);
+    let id = t.deploy_on("BTCUSDFUT", "CRYPTO", "").await;
+    t.go_live(&id).await;
+    // The account holds more than the run bought: only the run's own goes.
+    t.fake.hold_outside(RunMode::Live, "BTCUSDFUT", 10);
+    t.buy(&id, 1, 2).await;
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    assert_eq!(t.fake.placed_on(RunMode::Live)[0]["product"], "MIS");
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let live = t.fake.placed_on(RunMode::Live);
+    assert_eq!(live.len(), 2, "the entry and one exit");
+    assert_eq!(live[1]["symbol"], "BTCUSDFUT");
+    assert_eq!(live[1]["action"], "SELL");
+    assert_eq!(live[1]["quantity"], 2, "the run's own size, never 12");
 }
 
 #[tokio::test]

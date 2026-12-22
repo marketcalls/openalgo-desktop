@@ -988,7 +988,7 @@ fn each_depth_holder_gets_only_books_at_its_own_depth() {
             n
         ],
         levels: Some(levels),
-        time_ms: None,
+        ..Default::default()
     };
     let frame = |u: &MarketUpdate, depth: u8| -> Option<Value> {
         reaches(u, Mode::Depth, depth, "dhan").then(|| {
