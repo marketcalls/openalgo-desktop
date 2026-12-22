@@ -38,7 +38,7 @@ ExecStart=/usr/bin/openalgo-server serve --data /var/lib/openalgo/%i --http 127.
 # A crash or a failed start is retried; a stop by the operator is not.
 Restart=on-failure
 RestartSec=5
-# The app stops within 40 s plus 5 s for blocking work.
+# The app stops within 35 s plus 5 s for blocking work.
 KillSignal=SIGTERM
 TimeoutStopSec=50
 LimitNOFILE=65536
