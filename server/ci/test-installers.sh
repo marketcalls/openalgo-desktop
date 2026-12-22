@@ -39,7 +39,7 @@ init_log() { LOG_FILE="${T}/log"; }
 detect_os() { OS_ID=ubuntu OS_VERSION=24.04; }
 detect_arch() { ARCH=amd64; }
 for step in setup_timezone setup_swap install_host_packages ensure_package install_cosign \
-    setup_firewall open_web_ports harden_host offer_root_keys_only ensure_proxy_secret; do
+    setup_firewall install_nginx_shared upgrade_site nginx open_web_ports harden_host offer_root_keys_only ensure_proxy_secret; do
     eval "${step}() { call ${step}; }"
 done
 setup_nginx_common() { check_web_ports; call setup_nginx_common; }
@@ -64,13 +64,14 @@ latest_version() { echo 1.0.14; }
 release_files() { echo "${T}/release"; }
 # Port 80 or 443 held by BUSY.
 ss() { [ -z "${BUSY:-}" ] || echo "LISTEN 0 511 *:80 *:* users:((\"${BUSY}\",pid=9,fd=4))"; }
-# An instance runs while ${T}/running/<instance> is there.
+# An instance runs while ${T}/running/<instance> is there. (No bare `return`
+# in what an EXIT trap calls: there it means the status before the trap.)
 systemctl() {
     local unit="${*: -1}"
     unit="${unit#openalgo@}"
     case "$1" in
-        is-active) [ -e "${T}/running/${unit}" ]; return ;;
-        is-enabled) echo enabled; return ;;
+        is-active) [ -e "${T}/running/${unit}" ] ;;
+        is-enabled) echo enabled ;;
         start | enable) call "start ${unit}"; : > "${T}/running/${unit}" ;;
         stop) call "stop ${unit}"; rm -f "${T}/running/${unit}" ;;
         *) call "systemctl $*" ;;
@@ -98,7 +99,7 @@ run() {
     local script="$1" rc=0
     shift
     : > "${tmp}/calls"
-    T="$tmp" bash "${tmp}/run/${script}" "$@" > "${tmp}/said" 2>&1 < "${STDIN:-/dev/null}" || rc=$?
+    { T="$tmp" bash "${tmp}/run/${script}" "$@" > "${tmp}/said" 2>&1 < "${STDIN:-/dev/null}" || rc=$?; } 2>/dev/null
     return "$rc"
 }
 did() { tr '\n' ';' < "${tmp}/calls"; }
@@ -183,5 +184,84 @@ else
     bad "install-docker.sh did not set up a second domain."
 fi
 echo "${install_dir}/lib/common.sh" > "${tmp}/library"
+
+# ---- An instance stopped for a backup, an account command or a domain
+# change is started again however the run ends.
+existing() {
+    fresh
+    printf 'HTTP_PORT=5000\nWS_PORT=8765\n' > "${tmp}/etc/main.conf"
+    echo algo.example.com > "${tmp}/etc/main.domain"
+    mkdir "${tmp}/data/main"
+    : > "${tmp}/running/main"
+}
+half_copy='cp() { mkdir -p "$3"; : > "${3}/half"; echo "cp: No space left on device" >&2; return 1; }'
+no_copies() { [ -z "$(find "${tmp}/backups" -mindepth 2)" ]; }
+existing
+if ! CASE="$half_copy" run openalgo-ctl backup main && [ "$(did)" = "stop main;start main;" ] \
+    && said "Could not back up main" && said "Starting main again" && no_copies; then
+    ok "openalgo-ctl backup that fails starts the instance again and keeps no half copy"
+else
+    bad "A failed openalgo-ctl backup left the instance stopped or half a copy."
+fi
+# A lost SSH session: the shell gets SIGHUP and its terminal is gone.
+for command in setup "two-factor off" reset; do
+    existing
+    # shellcheck disable=SC2086 # the command and its argument
+    if ! CASE='run_server_command() { call "server $3"; exec 2>&-; kill -HUP $$; sleep 1; }' run openalgo-ctl $command main \
+        && [ "$(did)" = "stop main;server ${command% *};start main;" ]; then
+        ok "openalgo-ctl ${command}: started again after a lost session"
+    else
+        bad "openalgo-ctl ${command} left the instance stopped after a lost session."
+    fi
+done
+# Ctrl+C at the command's own question.
+printf '%s\t%s\n' "you sign in again" y "New password" $'\003' > "${tmp}/answers"
+existing
+: > "${tmp}/calls"
+if ! CASE='run_server_command() { call "server $3"; bash -c "read -r -p \"New password: \" x"; }' T="$tmp" \
+    python3 "${here}/on-terminal.py" "${tmp}/answers" -- bash "${tmp}/run/openalgo-ctl" setup main > "${tmp}/said" 2>&1 \
+    && [ "$(did)" = "stop main;server setup;start main;" ] && said "Starting main again"; then
+    ok "openalgo-ctl setup: started again after Ctrl+C"
+else
+    bad "openalgo-ctl setup left the instance stopped after Ctrl+C."
+fi
+# One taken offline (kept_offline) stays off, and so does one that was not
+# running.
+existing
+if ! CASE='run_server_command() { mkdir -p "${T}/etc/offline"; : > "${T}/etc/offline/main"; kill -TERM $$; sleep 1; }' \
+    run openalgo-ctl setup main && [ "$(did)" = "stop main;" ] && said "main was taken offline"; then
+    ok "an instance taken offline is not started again"
+else
+    bad "openalgo-ctl started an instance that is kept offline."
+fi
+existing
+rm "${tmp}/running/main"
+if ! CASE="$half_copy" run openalgo-ctl backup main && [ -z "$(did)" ]; then
+    ok "a stopped instance stays stopped"
+else
+    bad "openalgo-ctl backup started an instance that was stopped."
+fi
+existing
+if ! SERVER_FAILS="config set" run change-domain.sh main --domain new.example.com --yes --no-tls \
+    && called "stop main" && [ "$(tail -n 1 "${tmp}/calls")" = "start main" ]; then
+    ok "change-domain.sh that fails after the stop starts the instance again"
+else
+    bad "A failed change-domain.sh left the instance stopped."
+fi
+# update.sh: the second instance's copy fails, so nothing is updated and
+# the first one's copy goes too.
+existing
+printf 'HTTP_PORT=5001\nWS_PORT=8766\n' > "${tmp}/etc/other.conf"
+mkdir "${tmp}/data/other"
+: > "${tmp}/running/other"
+second_fails="cp() { case \"\$3\" in */other/*) ;; *) command cp \"\$@\"; return ;; esac; ${half_copy#*\{}"
+if ! CASE="$second_fails"'; installed_version() { echo 1.0.14; }
+    download_deb() { echo "/x/$1"; }; dpkg-deb() { echo 1.0.15; }; dpkg() { return 1; }; install_deb() { call install_deb; }' \
+    run update.sh --version 1.0.15 --force && ! called install_deb && no_copies \
+    && [ -e "${tmp}/running/main" ] && [ -e "${tmp}/running/other" ] && said "The backup of other failed, so nothing was updated."; then
+    ok "update.sh whose backup fails keeps no copy and starts both instances"
+else
+    bad "update.sh with a failed backup kept a copy or left an instance stopped."
+fi
 
 exit "$fail"

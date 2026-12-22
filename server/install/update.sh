@@ -118,20 +118,6 @@ running_image_version() {
     fi
 }
 
-# Instances this run stopped. A step that dies (die exits the script, even
-# inside `|| rc=1`: the package manager's lock held past its timeout, a full
-# disk) must not leave traders offline, so on any exit each one that is not
-# running is started again (security review 2026-12-20).
-STOPPED=()
-# shellcheck disable=SC2329 # run by the EXIT trap below
-start_stopped() {
-    local i
-    for i in "${STOPPED[@]+"${STOPPED[@]}"}"; do
-        instance_running "$i" && continue
-        log_message "Starting ${i} again (sign in afterwards)." "$YELLOW"
-        start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED"
-    done
-}
 trap start_stopped EXIT
 
 # Native instances share one package: all are stopped and backed up, the
@@ -172,12 +158,14 @@ update_native() {
         || { log_message "The installed version ${old} cannot be fetched again to roll back to, so nothing was updated." "$RED"; return 1; }
     log_message "\nUpdating openalgo-server ${old} to ${new} (${instances[*]})..." "$BLUE"
     for i in "${instances[@]}"; do
-        STOPPED+=("$i")
-        stop_instance "$i"
+        stop_for_now "$i"
         if ! backups[$i]=$(backup_instance "$i" in-flight); then
             log_message "The backup of ${i} failed, so nothing was updated." "$RED"
             local j
-            for j in "${instances[@]}"; do start_instance "$j" || true; done
+            for j in "${instances[@]}"; do
+                start_instance "$j" || true
+                drop_backup "$j" "${backups[$j]:-}"
+            done
             return 1
         fi
         log_message "Backup of ${i}: ${backups[$i]}" "$GREEN"
@@ -238,8 +226,7 @@ update_docker() {
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
-    STOPPED+=("$i")
-    stop_instance "$i"
+    stop_for_now "$i"
     if ! backup=$(backup_instance "$i" in-flight); then
         log_message "The backup of ${i} failed, so it was not updated." "$RED"
         start_instance "$i" || true

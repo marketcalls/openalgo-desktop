@@ -914,6 +914,28 @@ instance_running() {
     esac
 }
 
+# Instances this run stopped for a while. An entry script sets
+# `trap start_stopped EXIT`, so a step that dies (die exits the script, even
+# inside `|| rc=1`: the package manager's lock held past its timeout, a full
+# disk), Ctrl+C or a lost SSH session does not leave traders offline: each
+# one that is not running is started again (security review 2026-12-20),
+# unless it is kept offline (start_instance). Nothing here may stop the
+# loop, a message to a terminal that is gone included.
+STOPPED=()
+stop_for_now() {
+    STOPPED+=("$1")
+    stop_instance "$1"
+}
+
+start_stopped() {
+    local i
+    for i in "${STOPPED[@]}"; do
+        instance_running "$i" && continue
+        log_message "Starting ${i} again (sign in afterwards)." "$YELLOW" || true
+        start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED" || true
+    done
+}
+
 # ---------------------------------------------------------------- Docker instances
 
 # docker compose in the instance's folder, so a docker-compose.override.yaml
@@ -2005,15 +2027,22 @@ print_host_summary() {
 # are kept (prune_backups); with "in-flight" (update.sh) nothing else is
 # touched and the caller removes the copy once it is no longer needed
 # (drop_backup), as the app's own upgrade backups live only for the start
-# that made them (REL-02).
+# that made them (REL-02). A copy gets its name only once it is whole: one
+# that failed is removed, and one that was interrupted (.partial) with the
+# next backup or a reset.
 backup_instance() {
-    local instance="$1" kind="${2:-kept}" src dest
+    local instance="$1" kind="${2:-kept}" src dest partial="${OPENALGO_BACKUP_ROOT}/${1}/.partial"
     src=$(instance_data_path "$instance")
     [ -d "$src" ] || die "The data folder of ${instance} (${src}) is missing."
     dest="${OPENALGO_BACKUP_ROOT}/${instance}/$(date +%Y%m%d_%H%M%S)"
     [ "$kind" = kept ] || dest="${dest}_update"
     install -d -m 0700 "${OPENALGO_BACKUP_ROOT}" "${OPENALGO_BACKUP_ROOT}/${instance}"
-    cp -a "$src" "$dest" || check_status "Could not back up ${instance}."
+    rm -rf -- "$partial"
+    if ! cp -a "$src" "$partial"; then
+        rm -rf -- "$partial"
+        die "Could not back up ${instance}, so the incomplete copy was removed. Is the disk full? (df -h ${OPENALGO_BACKUP_ROOT})"
+    fi
+    mv "$partial" "$dest" || check_status "Could not back up ${instance}."
     [ "$kind" != kept ] || prune_backups "$instance" "$OPENALGO_BACKUPS_KEPT"
     echo "$dest"
 }
@@ -2038,6 +2067,7 @@ prune_backups() {
     local instance="$1" keep="$2" dir old
     dir="${OPENALGO_BACKUP_ROOT}/${instance}"
     [ -d "$dir" ] || return 0
+    rm -rf -- "${dir:?}/.partial"
     while IFS= read -r old; do
         [ -n "$old" ] || continue
         rm -rf -- "${dir:?}/${old}"

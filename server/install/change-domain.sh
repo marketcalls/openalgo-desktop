@@ -70,7 +70,8 @@ if [ -f "$site" ]; then
 fi
 open_web_ports
 setup_site "$EMAIL" "$NO_TLS"
-stop_instance "$INSTANCE"
+trap start_stopped EXIT
+if instance_running "$INSTANCE"; then stop_for_now "$INSTANCE"; fi
 configure_public_address "$KIND" "$INSTANCE" "$DOMAIN"
 if [ "$KIND" = native ]; then
     printf '%s\n' "$DOMAIN" > "${OPENALGO_CONF_DIR}/${INSTANCE}.domain"
