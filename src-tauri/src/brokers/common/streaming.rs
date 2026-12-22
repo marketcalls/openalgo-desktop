@@ -54,6 +54,10 @@
 //!   `NumberForm::Double` (Jainam's 1105 text event), for this packet;
 //!   `t.time_text = Some(TimeText::TimeOfDay)` for the text form of its trade
 //!   time (Definedge passes `HH:MM:SS` or epoch seconds through).
+//! * **Fractions of a coin:** `t.sizes.volume = Some(0.4)` beside the whole
+//!   `t.volume` (0), and `d.sizes = BookSizes::of(..)` beside a book's whole
+//!   levels and totals (`common::sizes`): the frames send the exact sizes, as
+//!   doubles. Left empty by every broker of whole units.
 //! * **Broker-only fields** ([`BrokerField`]): `t.broker_fields.set(
 //!   BrokerField::IndicativeEquilibriumPrice, BrokerValue::Float(v))`. The
 //!   set of keys is fixed in `fields.rs`, so a broker field can never
@@ -70,6 +74,7 @@
 //! broker, what its web adapter publishes and which of these the adapter
 //! fills.
 
+use super::sizes::{BookSizes, Sizes};
 use crate::brokers::types::DepthLevel;
 use crate::error::Result;
 use async_trait::async_trait;
@@ -220,6 +225,10 @@ pub struct NormalizedTick {
     /// What this packet says is gone (`mark_cleared`).
     #[serde(skip_serializing_if = "AbsentFields::is_empty")]
     pub cleared: AbsentFields,
+    /// The exact sizes behind this packet's whole ones, where they can be
+    /// fractions of a coin (`common::sizes`).
+    #[serde(skip_serializing_if = "Sizes::is_empty")]
+    pub sizes: Sizes,
 }
 
 impl NormalizedTick {
@@ -309,6 +318,10 @@ pub struct NormalizedDepth {
     /// `update_type`): its Depth frame names them, over the tick's.
     #[serde(skip_serializing_if = "BrokerFields::is_empty")]
     pub broker_fields: BrokerFields,
+    /// The exact sizes of its levels and its totals, where they can be
+    /// fractions of a coin (`common::sizes`).
+    #[serde(skip)]
+    pub sizes: BookSizes,
 }
 
 /// A normalised order update (web `order_update` event fields).

@@ -23,6 +23,7 @@ use super::data::Instrument;
 use super::data::Market;
 use super::mapping::to_number;
 use crate::brokers::common::history::{merge_bars, sort_dedupe};
+use crate::brokers::common::sizes::{whole, Volumes};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::{Candle, HistoryRequest};
 use crate::error::{AppError, Result};
@@ -132,25 +133,42 @@ pub fn ist_day(d: NaiveDate, end_of_day: bool) -> i64 {
     }
 }
 
-/// One candle from a CoinDCX row (`time` in ms); `None` without the
-/// prices or the time. A missing volume is 0.
-pub fn parse_candle(c: &Value) -> Option<Candle> {
+/// Candles whose `volume` is the whole part of the exact one beside them.
+type Candles = (Vec<Candle>, Volumes);
+
+/// One candle from a CoinDCX row (`time` in ms) and its volume in coins;
+/// `None` without the prices or the time. A missing volume is 0.
+pub fn parse_candle(c: &Value) -> Option<(Candle, f64)> {
     let n = |k: &str| to_number(c.get(k));
-    Some(Candle {
+    let volume = n("volume").unwrap_or(0.0);
+    let candle = Candle {
         timestamp: (n("time")? / 1000.0).floor() as i64,
         open: n("open")?,
         high: n("high")?,
         low: n("low")?,
         close: n("close")?,
-        volume: n("volume").map(|v| v.trunc() as i64).unwrap_or(0),
+        volume: whole(Some(volume)),
         oi: 0,
-    })
+    };
+    Some((candle, volume))
 }
 
-/// `minutes`-minute bars binned from the epoch, left-labelled.
-pub fn resample_epoch(candles: Vec<Candle>, minutes: i64) -> Vec<Candle> {
+/// `minutes`-minute bars binned from the epoch, left-labelled, each with the
+/// exact sum of its candles' volumes: a sum of whole parts loses up to a coin
+/// for every candle.
+fn resample_epoch((candles, volumes): Candles, minutes: i64) -> Candles {
     let span = minutes * 60;
-    merge_bars(candles, |t| Some(t - t.rem_euclid(span)))
+    let bar_of = |t: i64| t - t.rem_euclid(span);
+    let mut sums = Volumes::new();
+    for c in &candles {
+        let volume = volumes.get(&c.timestamp).copied().unwrap_or_default();
+        *sums.entry(bar_of(c.timestamp)).or_default() += volume;
+    }
+    let mut bars = merge_bars(candles, |t| Some(bar_of(t)));
+    for bar in &mut bars {
+        bar.volume = whole(sums.get(&bar.timestamp).copied());
+    }
+    (bars, sums)
 }
 
 fn candles_failed(r: &Reply) -> AppError {
@@ -158,7 +176,7 @@ fn candles_failed(r: &Reply) -> AppError {
 }
 
 impl Market {
-    pub(crate) async fn history(&self, req: &HistoryRequest) -> Result<Vec<Candle>> {
+    pub(crate) async fn history(&self, req: &HistoryRequest) -> Result<Candles> {
         if !TIMEFRAME_MAP.iter().any(|(k, _)| *k == req.interval) {
             let all: Vec<&str> = TIMEFRAME_MAP.iter().map(|(k, _)| *k).collect();
             return Err(AppError::Validation(format!(
@@ -171,7 +189,7 @@ impl Market {
         let mut start = ist_day(req.start, false);
         let end = ist_day(req.end, true).min(self.rest.now_ms() / 1000);
         if end < start {
-            return Ok(Vec::new());
+            return Ok(Default::default());
         }
         let one_minute_based = req.interval == "1m"
             || resampled(kind, &req.interval).is_some_and(|(src, _)| src == "1m");
@@ -187,7 +205,7 @@ impl Market {
                 start = horizon;
             }
         }
-        let candles = match native(kind, &req.interval) {
+        let (mut candles, volumes) = match native(kind, &req.interval) {
             Some(res) => self.fetch_native(&row, kind, res, start, end).await?,
             None => {
                 let (source, minutes) = resampled(kind, &req.interval).ok_or_else(|| {
@@ -208,10 +226,8 @@ impl Market {
                 )
             }
         };
-        Ok(candles
-            .into_iter()
-            .filter(|c| c.timestamp >= start && c.timestamp <= end)
-            .collect())
+        candles.retain(|c| c.timestamp >= start && c.timestamp <= end);
+        Ok((candles, volumes))
     }
 
     /// Today's open and volume and the previous close from the two latest
@@ -223,14 +239,15 @@ impl Market {
     ) -> Result<super::data::DayFigures> {
         let end = self.rest.now_ms() / 1000;
         let res = native(kind, "D").unwrap_or("1d");
-        let days = self
+        let (days, volumes) = self
             .fetch_native(row, kind, res, end - 4 * 86_400, end)
             .await?;
         let Some(today) = days.last() else {
             return Ok((None, None, None));
         };
         let prev = days.len().checked_sub(2).map(|i| days[i].close);
-        Ok((Some(today.open), Some(today.volume as f64), prev))
+        let volume = volumes.get(&today.timestamp).copied();
+        Ok((Some(today.open), volume, prev))
     }
 
     /// Candles in the product's own resolution, ascending, de-duplicated.
@@ -241,13 +258,20 @@ impl Market {
         resolution: &str,
         start: i64,
         end: i64,
-    ) -> Result<Vec<Candle>> {
+    ) -> Result<Candles> {
         let raw = match kind {
             Instrument::Spot => self.spot_candles(row, resolution, start, end).await?,
             Instrument::Perpetual => self.futures_candles(row, resolution, start, end).await?,
             Instrument::Option => self.option_candles(row, resolution, start, end).await?,
         };
-        Ok(sort_dedupe(raw.iter().filter_map(parse_candle).collect()))
+        let mut candles = Vec::with_capacity(raw.len());
+        let mut volumes = Volumes::with_capacity(raw.len());
+        for (candle, volume) in raw.iter().filter_map(parse_candle) {
+            // The first of two rows for one time stays, as in `sort_dedupe`.
+            volumes.entry(candle.timestamp).or_insert(volume);
+            candles.push(candle);
+        }
+        Ok((sort_dedupe(candles), volumes))
     }
 
     async fn spot_candles(
@@ -411,14 +435,14 @@ impl Market {
 mod tests {
     use super::*;
 
-    fn c(t: i64, o: f64, v: i64) -> Candle {
+    fn c(t: i64, o: f64) -> Candle {
         Candle {
             timestamp: t,
             open: o,
             high: o + 1.0,
             low: o - 1.0,
             close: o + 0.5,
-            volume: v,
+            volume: 0,
             oi: 0,
         }
     }
@@ -427,16 +451,17 @@ mod tests {
     fn bars_are_binned_from_the_epoch() {
         // 05:30, 05:35 ... UTC on the epoch day; 15m bars start at :30 and :45.
         let base = 5 * 3600 + 30 * 60;
-        let five: Vec<Candle> = (0..4)
-            .map(|i| c(base + i * 300, 10.0 + i as f64, 1))
-            .collect();
-        let bars = resample_epoch(five, 15);
+        let five: Vec<Candle> = (0..4).map(|i| c(base + i * 300, 10.0 + i as f64)).collect();
+        // Three candles of 0.5 BTC are a bar of 1.5, never of 0.
+        let half = five.iter().map(|c| (c.timestamp, 0.5)).collect();
+        let (bars, volumes) = resample_epoch((five, half), 15);
         assert_eq!(bars.len(), 2);
         assert_eq!(bars[0].timestamp, base);
         assert_eq!(bars[0].open, 10.0);
         assert_eq!(bars[0].close, 12.5);
-        assert_eq!(bars[0].volume, 3);
+        assert_eq!((bars[0].volume, volumes[&base]), (1, 1.5));
         assert_eq!(bars[1].timestamp, base + 900);
+        assert_eq!((bars[1].volume, volumes[&(base + 900)]), (0, 0.5));
     }
 
     #[test]
@@ -462,9 +487,11 @@ mod tests {
         );
         assert_eq!(ist_day(d, true) - ist_day(d, false), 86_399);
         let row = serde_json::json!({"time": 1_791_000_060_500_i64, "open": "1", "high": 2, "low": 0.5, "close": 1.5});
-        let k = parse_candle(&row).unwrap();
+        let (k, volume) = parse_candle(&row).unwrap();
         assert_eq!(k.timestamp, 1_791_000_060);
-        assert_eq!(k.volume, 0);
+        assert_eq!((k.volume, volume), (0, 0.0));
+        let row = serde_json::json!({"time": 60_000, "open": 1, "high": 1, "low": 1, "close": 1, "volume": "0.62"});
+        assert_eq!(parse_candle(&row).unwrap().1, 0.62);
         assert!(parse_candle(&serde_json::json!({"time": 1, "open": 1})).is_none());
     }
 }

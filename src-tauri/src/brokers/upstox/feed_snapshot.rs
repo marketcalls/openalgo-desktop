@@ -187,6 +187,7 @@ impl Snapshot {
             absent: AbsentFields::of(&[QuoteField::Orders]),
             feed_time_ms: None,
             broker_fields: Default::default(),
+            sizes: Default::default(),
         };
         vec![FeedEvent::Tick(t), FeedEvent::Depth(depth)]
     }

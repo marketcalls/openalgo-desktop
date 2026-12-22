@@ -6,6 +6,7 @@ use super::core::{broker_handle, float, num, BrokerHandle, Reply};
 use super::schemas::SUPPORTED_INTERVALS;
 use crate::brokers::common::history;
 use crate::brokers::common::mapping::{Action, PriceType, Product};
+use crate::brokers::common::sizes::{self, whole, Sizes, Volumes};
 use crate::brokers::types::{Candle, DepthLevel, HistoryRequest, MarginLeg, Quote, QuoteKey};
 use crate::error::AppError;
 use crate::state::AppState;
@@ -48,6 +49,15 @@ pub fn quote_json(q: &Quote) -> Value {
     })
 }
 
+/// [`quote_json`] with the exact sizes of a broker that counts coins.
+fn sized_quote_json(q: &Quote, exact: &Sizes) -> Value {
+    let mut v = quote_json(q);
+    if let Some(row) = v.as_object_mut() {
+        exact.write(row);
+    }
+    v
+}
+
 /// One quote, as the web's `get_quotes` (status and message on failure).
 pub async fn fetch_quote(
     ctx: &AppState,
@@ -55,9 +65,17 @@ pub async fn fetch_quote(
     symbol: &str,
     exchange: &str,
 ) -> Result<Quote, Reply> {
+    sized_quote(ctx, h, symbol, exchange).await.map(|(q, _)| q)
+}
+
+async fn sized_quote(
+    ctx: &AppState,
+    h: &BrokerHandle,
+    symbol: &str,
+    exchange: &str,
+) -> Result<(Quote, Sizes), Reply> {
     validate_symbol(ctx, symbol, exchange).map_err(|m| Reply::error(400, m))?;
-    h.broker
-        .get_quote(&h.auth, &QuoteKey::new(exchange, symbol))
+    sizes::quote(&*h.broker, &h.auth, &QuoteKey::new(exchange, symbol))
         .await
         .map_err(|e| Reply::broker_failure(&e, 500))
 }
@@ -68,8 +86,10 @@ pub async fn quotes(ctx: &AppState, symbol: &str, exchange: &str) -> Reply {
         Ok(h) => h,
         Err(r) => return r,
     };
-    match fetch_quote(ctx, &h, symbol, exchange).await {
-        Ok(q) => Reply::ok(json!({"status": "success", "data": quote_json(&q)})),
+    match sized_quote(ctx, &h, symbol, exchange).await {
+        Ok((q, exact)) => {
+            Reply::ok(json!({"status": "success", "data": sized_quote_json(&q, &exact)}))
+        }
         Err(r) => r,
     }
 }
@@ -105,12 +125,13 @@ pub async fn multiquotes(ctx: &AppState, symbols: &[(String, String)]) -> Reply 
             }),
         );
     }
-    match h.broker.get_multiquotes(&h.auth, &valid).await {
+    match sizes::multiquotes(&*h.broker, &h.auth, &valid).await {
         Ok(rows) => {
-            for r in rows {
+            for (r, exact) in rows {
                 match (r.data, r.error) {
                     (Some(q), _) => results.push(json!({
-                        "symbol": r.symbol, "exchange": r.exchange, "data": quote_json(&q),
+                        "symbol": r.symbol, "exchange": r.exchange,
+                        "data": sized_quote_json(&q, &exact),
                     })),
                     (None, e) => results.push(json!({
                         "symbol": r.symbol, "exchange": r.exchange,
@@ -145,25 +166,28 @@ pub async fn depth(ctx: &AppState, symbol: &str, exchange: &str) -> Reply {
     if let Err(m) = validate_symbol(ctx, symbol, exchange) {
         return Reply::error(400, m);
     }
-    match h
-        .broker
-        .get_market_depth(&h.auth, &QuoteKey::new(exchange, symbol))
-        .await
-    {
-        Ok(d) => Reply::ok(json!({"status": "success", "data": {
-            "asks": levels(&d.asks),
-            "bids": levels(&d.bids),
-            "high": num(d.high),
-            "low": num(d.low),
-            "ltp": num(d.ltp),
-            "ltq": d.ltq,
-            "oi": d.oi,
-            "open": num(d.open),
-            "prev_close": num(d.prev_close),
-            "totalbuyqty": d.total_buy_qty,
-            "totalsellqty": d.total_sell_qty,
-            "volume": d.volume,
-        }})),
+    match sizes::depth(&*h.broker, &h.auth, &QuoteKey::new(exchange, symbol)).await {
+        Ok((d, exact, book)) => {
+            let mut data = json!({
+                "asks": levels(&d.asks),
+                "bids": levels(&d.bids),
+                "high": num(d.high),
+                "low": num(d.low),
+                "ltp": num(d.ltp),
+                "ltq": d.ltq,
+                "oi": d.oi,
+                "open": num(d.open),
+                "prev_close": num(d.prev_close),
+                "totalbuyqty": d.total_buy_qty,
+                "totalsellqty": d.total_sell_qty,
+                "volume": d.volume,
+            });
+            if let Some(row) = data.as_object_mut() {
+                exact.write(row);
+                book.write(row);
+            }
+            Reply::ok(json!({"status": "success", "data": data}))
+        }
         Err(e) => Reply::broker_failure(&e, 500),
     }
 }
@@ -180,6 +204,44 @@ pub fn candle_json(c: &Candle) -> Value {
     })
 }
 
+/// A history's candles, with their exact volumes where the broker counts
+/// coins (`common::sizes`).
+#[derive(Debug, Default)]
+pub struct Bars {
+    pub candles: Vec<Candle>,
+    volumes: Volumes,
+}
+
+impl Bars {
+    /// The exact volume of `c`; `None` where there is none, or where its
+    /// volume was worked out again since (bars folded together).
+    fn exact_volume(&self, c: &Candle) -> Option<f64> {
+        let exact = self.volumes.get(&c.timestamp).copied();
+        exact.filter(|v| whole(Some(*v)) == c.volume)
+    }
+
+    /// The candles as `/history` lists them.
+    pub fn json(&self) -> Vec<Value> {
+        let row = |c: &Candle| {
+            let mut v = candle_json(c);
+            if let (Some(row), Some(volume)) = (v.as_object_mut(), self.exact_volume(c)) {
+                row.insert("volume".into(), float(volume));
+            }
+            v
+        };
+        self.candles.iter().map(row).collect()
+    }
+}
+
+/// [`broker_bars`] for a reader of whole volumes.
+pub async fn broker_candles(
+    ctx: &AppState,
+    h: &BrokerHandle,
+    req: &HistoryRequest,
+) -> crate::error::Result<Vec<Candle>> {
+    broker_bars(ctx, h, req).await.map(|b| b.candles)
+}
+
 /// The broker's candles for `req`, without the bars outside the session
 /// where the broker sends them (web nubra `keep_session_candles`,
 /// openalgo#2798), each session opening at the pre-open
@@ -193,12 +255,12 @@ pub fn candle_json(c: &Candle) -> Value {
 /// service reads. Every history read
 /// (`/api/v1/history`, the ticker, the charts, Historify) comes through
 /// here.
-pub async fn broker_candles(
+async fn broker_bars(
     ctx: &AppState,
     h: &BrokerHandle,
     req: &HistoryRequest,
-) -> crate::error::Result<Vec<Candle>> {
-    let mut candles = h.broker.get_history(&h.auth, req).await?;
+) -> crate::error::Result<Bars> {
+    let (mut candles, volumes) = sizes::history(&*h.broker, &h.auth, req).await?;
     if let Some(bar_secs) = h.broker.history_session_bar_seconds(req) {
         let exchange = history::session_exchange(&req.key.exchange);
         candles = history::keep_session_candles(candles, bar_secs, |day| {
@@ -216,12 +278,11 @@ pub async fn broker_candles(
         candles =
             history::fold_bars_after_close(candles, |day| session_close_ms(ctx, day, exchange));
     }
-    if !h.broker.history_trims_after_close(req) {
-        return Ok(candles);
+    if h.broker.history_trims_after_close(req) {
+        candles =
+            history::drop_bars_after_close(candles, |day| session_close_ms(ctx, day, exchange));
     }
-    Ok(history::drop_bars_after_close(candles, |day| {
-        session_close_ms(ctx, day, exchange)
-    }))
+    Ok(Bars { candles, volumes })
 }
 
 /// `exchange`'s session on `day` as `(open, close)` epoch seconds, its
@@ -276,11 +337,11 @@ async fn broker_history(
     interval: &str,
     start: NaiveDate,
     end: NaiveDate,
-) -> Result<Vec<Candle>, Reply> {
+) -> Result<Bars, Reply> {
     // Like the web, an interval the broker does not offer is refused by
     // the broker itself.
     if end < start {
-        return Ok(Vec::new());
+        return Ok(Bars::default());
     }
     let req = HistoryRequest {
         key: QuoteKey::new(exchange, symbol),
@@ -288,7 +349,7 @@ async fn broker_history(
         start,
         end,
     };
-    broker_candles(ctx, h, &req)
+    broker_bars(ctx, h, &req)
         .await
         .map_err(|e| Reply::broker_failure(&e, 500))
 }
@@ -317,8 +378,7 @@ pub async fn history(
         return Reply::error(400, m);
     }
     match broker_history(ctx, &h, symbol, exchange, interval, start, end).await {
-        Ok(c) => Reply::ok(json!({"status": "success",
-            "data": c.iter().map(candle_json).collect::<Vec<_>>()})),
+        Ok(bars) => Reply::ok(json!({"status": "success", "data": bars.json()})),
         Err(r) => r,
     }
 }
@@ -405,9 +465,9 @@ fn py_float(x: f64) -> String {
 }
 
 /// Ticker text lines: `EXCH:SYM,YYYY-MM-DD[,HH:MM:SS],o,h,l,c,v`, IST.
-pub fn ticker_text(exchange: &str, symbol: &str, interval: &str, candles: &[Candle]) -> String {
+pub fn ticker_text(exchange: &str, symbol: &str, interval: &str, bars: &Bars) -> String {
     let daily = interval.eq_ignore_ascii_case("D");
-    candles
+    bars.candles
         .iter()
         .map(|c| {
             let t = chrono_tz::Asia::Kolkata
@@ -422,7 +482,8 @@ pub fn ticker_text(exchange: &str, symbol: &str, interval: &str, candles: &[Cand
                 py_float(c.high),
                 py_float(c.low),
                 py_float(c.close),
-                c.volume
+                bars.exact_volume(c)
+                    .map_or_else(|| c.volume.to_string(), py_float)
             );
             if daily {
                 format!("{}:{},{},{}", exchange, symbol, date, ohlcv)
@@ -449,7 +510,7 @@ pub async fn ticker_candles(
     interval: &str,
     start: NaiveDate,
     end: NaiveDate,
-) -> Result<Vec<Candle>, Reply> {
+) -> Result<Bars, Reply> {
     let h = broker_handle(ctx)?;
     let start = clamp_range(interval, start, end);
     broker_history(ctx, &h, symbol, exchange, interval, start, end).await
@@ -626,14 +687,26 @@ mod tests {
             volume: 653284,
             oi: 0,
         };
+        let mut bars = Bars {
+            candles: vec![c],
+            ..Default::default()
+        };
         assert_eq!(
-            ticker_text("NSE", "RELIANCE", "5m", &[c]),
+            ticker_text("NSE", "RELIANCE", "5m", &bars),
             "NSE:RELIANCE,2026-10-01,09:15:00,1180.1,1182.5,1177.0,1180.2,653284"
         );
         assert_eq!(
-            ticker_text("NSE", "RELIANCE", "D", &[c]),
+            ticker_text("NSE", "RELIANCE", "D", &bars),
             "NSE:RELIANCE,2026-10-01,1180.1,1182.5,1177.0,1180.2,653284"
         );
+        // A volume in coins is the exact one; one worked out again since (a
+        // bar folded into this one) is the bar's own.
+        bars.candles[0].volume = 0;
+        bars.volumes.insert(c.timestamp, 0.62);
+        assert!(ticker_text("NSE", "RELIANCE", "D", &bars).ends_with(",1180.2,0.62"));
+        assert_eq!(bars.json()[0]["volume"], json!(0.62));
+        bars.candles[0].volume = 7;
+        assert_eq!(bars.json()[0]["volume"], json!(7));
         let d = |s: &str| NaiveDate::parse_from_str(s, "%Y-%m-%d").unwrap();
         assert_eq!(
             clamp_range("5m", d("2026-01-01"), d("2026-10-01")),

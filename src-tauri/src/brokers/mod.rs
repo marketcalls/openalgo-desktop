@@ -528,6 +528,12 @@ pub trait Broker: Send + Sync {
     /// Candles for `req`, epoch seconds, oldest first, with OI.
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>>;
 
+    /// Quotes, depth and candles with sizes that are fractions of a coin
+    /// (`common::sizes`), where this broker has them (CoinDCX).
+    fn exact_market_data(&self) -> Option<&dyn common::sizes::ExactMarketData> {
+        None
+    }
+
     /// Whether this broker's history for `req` can carry bars that start
     /// after the session close (Dhan appends one to index series after the
     /// close; web openalgo#2308). The history service then drops them

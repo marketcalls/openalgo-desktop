@@ -19,6 +19,7 @@ pub mod python;
 pub mod ratelimit;
 pub mod redact;
 pub mod relay;
+pub mod sizes;
 pub mod streaming;
 pub mod symbols;
 pub mod underlying;

@@ -20,10 +20,18 @@ use openalgo_desktop_lib::brokers::coindcx::CoinDcxBroker;
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
 use openalgo_desktop_lib::brokers::common::order_markets::{OrderMarket, OrderMarketStore};
 use openalgo_desktop_lib::brokers::common::outcome::{self, PlaceOutcome};
+use openalgo_desktop_lib::brokers::common::sizes;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::types::*;
-use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials};
+use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials, BrokerRegistry};
+use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::error::AppError;
+use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
+use openalgo_desktop_lib::services::auth_service::AuthService;
+use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
+use openalgo_desktop_lib::services::market_data_service as market;
+use openalgo_desktop_lib::services::options_service::option_chain;
+use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
@@ -188,7 +196,12 @@ fn option_instrument() -> Value {
 
 fn master() -> SymbolResolver {
     let r = SymbolResolver::new();
-    r.load_master(mc::assemble([
+    load_contracts(&r);
+    r
+}
+
+fn load_contracts(symbols: &SymbolResolver) {
+    symbols.load_master(mc::assemble([
         mc::spot_rows(&[
             spot_market("BTCINR", "I-BTC_INR", "BTC"),
             spot_market("BTCUSDT", "B-BTC_USDT", "BTC"),
@@ -200,7 +213,6 @@ fn master() -> SymbolResolver {
         ]),
         mc::option_rows(&[option_instrument()]),
     ]));
-    r
 }
 
 fn broker_with(s: &Server, cooldowns: [Duration; 3]) -> CoinDcxBroker {
@@ -1131,16 +1143,17 @@ async fn an_option_quote_comes_from_the_ticker() {
     let m = Mock::default();
     m.json("GET", "/api/v1/options/ticker", 200, ticker());
     let s = serve(&m).await;
-    let q = broker(&s)
-        .get_quote(&auth(), &key("BTC17DEC2644250CE"))
+    let b = broker(&s);
+    let (q, sizes) = sizes::quote(&b, &auth(), &key("BTC17DEC2644250CE"))
         .await
         .unwrap();
     assert_eq!(
         (q.ltp, q.high, q.low, q.bid, q.ask),
         (720.0, 920.0, 695.0, 725.0, 730.0)
     );
-    // Fractional coin figures are whole units in the shared quote.
+    // The shared quote holds whole units, the exact coins are beside it.
     assert_eq!((q.volume, q.oi), (5, 2));
+    assert_eq!((sizes.volume, sizes.oi), (Some(5.27), Some(2.63)));
     assert!((q.close - 720.0 / 1.0714285).abs() < 1e-6);
     let call = &m.calls("/api/v1/options/ticker")[0];
     assert_eq!(call.query, format!("symbol={OPTION}"));
@@ -1191,13 +1204,135 @@ async fn option_depth_reads_the_book() {
         json!({"status": "success", "data": {"bids": {"725": "1.08", "720": "2"}, "asks": {"730": "0.33"}}}),
     );
     let s = serve(&m).await;
-    let d = broker(&s)
-        .get_market_depth(&auth(), &key("BTC17DEC2644250CE"))
+    let b = broker(&s);
+    let (d, sizes, book) = sizes::depth(&b, &auth(), &key("BTC17DEC2644250CE"))
         .await
         .unwrap();
     assert_eq!((d.bids[0].price, d.bids[0].quantity), (725.0, 1));
     assert_eq!(d.asks[0].price, 730.0);
     assert_eq!(d.ltp, 720.0);
+    assert_eq!(
+        (&book.buy[..], &book.sell[..]),
+        (&[1.08, 2.0][..], &[0.33][..])
+    );
+    assert_eq!((book.total_buy, book.total_sell), (Some(3.08), Some(0.33)));
+    assert_eq!((sizes.volume, sizes.oi), (Some(5.27), Some(2.63)));
+}
+
+/// The app with CoinDCX signed in on `s`'s fake.
+fn app(s: &Server) -> (Arc<AppState>, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let symbols = SymbolResolver::new();
+    let rest = Rest::new(reqwest::Client::new(), s.url.clone(), s.url.clone())
+        .with_clock(clock)
+        .with_pacing(Pacing::unpaced([Duration::from_millis(1); 3]));
+    let coindcx = CoinDcxBroker::from_rest(rest, symbols.clone(), Endpoints::default());
+    let now = chrono::DateTime::from_timestamp_millis(NOW_MS).unwrap();
+    let ctx = AppState::open(
+        dir.path(),
+        OpenOptions {
+            keystore: Arc::new(MemoryKeyStore::new()),
+            clock: ManualClock::new(now),
+            brokers: Arc::new(BrokerRegistry::with_symbols(
+                symbols.clone(),
+                vec![Arc::new(coindcx) as Arc<dyn Broker>],
+            )),
+        },
+    )
+    .unwrap();
+    load_contracts(&symbols);
+    AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+    let session = BrokerSession {
+        broker_id: "coindcx".into(),
+        auth_token: format!("{}:{}", KEY, SECRET).into(),
+        feed_token: None,
+        user_id: "<USER_ID>".into(),
+        user_name: None,
+        authenticated_at: ctx.now(),
+    };
+    BrokerAuthService::persist(&ctx, &session).unwrap();
+    (ctx, dir)
+}
+
+/// A size below one coin was 0 in every answer (0.33 BTC on the ask, 0.4 BTC
+/// of open interest) and a bar of three 0.5 BTC candles had no volume.
+/// Every size is the exact one, as a double, as the web sends it.
+#[tokio::test]
+async fn sizes_below_one_coin_reach_the_api() {
+    let m = Mock::default();
+    let mut t = ticker();
+    t["data"][0]["openInterest"] = json!("0.4");
+    m.json("GET", "/api/v1/options/ticker", 200, t);
+    m.json(
+        "GET",
+        &format!("/api/v1/options/orderbook/{OPTION}"),
+        200,
+        json!({"status": "success", "data": {"bids": {"725": "1.08", "720": "2"}, "asks": {"730": "0.33"}}}),
+    );
+    m.json(
+        "GET",
+        "/market_data/v3/current_prices/futures/rt",
+        200,
+        json!({"prices": {"B-BTC_USDT": {"ls": 44_000.0, "h": 45_000.0, "l": 43_000.0, "pc": 1.0}}}),
+    );
+    m.json(
+        "GET",
+        "/market_data/v3/orderbook/B-BTC_USDT-futures/10",
+        200,
+        json!({"bids": {"43990": "1"}, "asks": {"44010": "1"}}),
+    );
+    let start = T0 / 1000;
+    m.json(
+        "GET",
+        "/market_data/candlesticks",
+        200,
+        json!({"s": "ok", "data": [candle(T0, 1.0, 1.0, 1.0, 1.0)]}),
+    );
+    let mut minute: Vec<Value> = (0..3)
+        .map(|i| candle(T0 + i * 60_000, 1.0, 1.0, 1.0, 1.0))
+        .collect();
+    minute.iter_mut().for_each(|c| c["volume"] = json!(0.5));
+    m.json("GET", "/market_data/candles", 200, Value::Array(minute));
+    let s = serve(&m).await;
+    let (ctx, _dir) = app(&s);
+
+    let q = market::quotes(&ctx, "BTC17DEC2644250CE", "CRYPTO")
+        .await
+        .body;
+    assert_eq!(
+        (&q["data"]["volume"], &q["data"]["oi"]),
+        (&json!(5.27), &json!(0.4)),
+        "{q}"
+    );
+    let many = [("BTC17DEC2644250CE".to_string(), "CRYPTO".to_string())];
+    let many = market::multiquotes(&ctx, &many).await.body;
+    assert_eq!(many["results"][0]["data"]["oi"], json!(0.4), "{many}");
+    let d = &market::depth(&ctx, "BTC17DEC2644250CE", "CRYPTO")
+        .await
+        .body["data"];
+    assert_eq!(d["asks"][0], json!({"price": 730, "quantity": 0.33}), "{d}");
+    assert_eq!(
+        d["asks"][1],
+        json!({"price": 0, "quantity": 0}),
+        "padded, {d}"
+    );
+    assert_eq!(
+        (&d["totalbuyqty"], &d["oi"]),
+        (&json!(3.08), &json!(0.4)),
+        "{d}"
+    );
+    let day = NaiveDate::from_ymd_opt(2026, 12, 16).unwrap();
+    let h = market::history(&ctx, "BTCINR", "CRYPTO", "5m", day, day, "api")
+        .await
+        .body;
+    assert_eq!(h["data"][0]["volume"], json!(1.5), "{h}");
+    assert_eq!(h["data"][0]["timestamp"], json!(start));
+
+    let chain = option_chain(&ctx, "BTC", "CRYPTO", "17DEC26", None, false, None)
+        .await
+        .body;
+    assert_eq!(chain["chain"][0]["ce"]["oi"], json!(0.4), "{chain}");
+    ctx.shutdown().await;
 }
 
 // ---------------------------------------------------------------------------

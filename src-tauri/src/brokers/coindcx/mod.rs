@@ -44,6 +44,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::order_markets::OrderMarketStore;
+use crate::brokers::common::sizes::{BookSizes, ExactMarketData, Sizes, Volumes};
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -340,7 +341,7 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_quote(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
-        self.market.quote(key).await
+        Ok(self.market.quote(key).await?.0)
     }
 
     async fn get_multiquotes(
@@ -348,15 +349,20 @@ impl Broker for CoinDcxBroker {
         _auth: &AuthToken,
         keys: &[QuoteKey],
     ) -> Result<Vec<QuoteResult>> {
-        self.market.multiquotes(keys).await
+        let rows = self.market.multiquotes(keys).await?;
+        Ok(rows.into_iter().map(|(row, _)| row).collect())
     }
 
     async fn get_market_depth(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<MarketDepth> {
-        self.market.depth(key).await
+        Ok(self.market.depth(key).await?.0)
     }
 
     async fn get_history(&self, _auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
-        self.market.history(req).await
+        Ok(self.market.history(req).await?.0)
+    }
+
+    fn exact_market_data(&self) -> Option<&dyn ExactMarketData> {
+        Some(self)
     }
 
     async fn download_master_contract(&self, _auth: &AuthToken) -> Result<Vec<SymbolData>> {
@@ -373,5 +379,37 @@ impl Broker for CoinDcxBroker {
             self.stream.clone(),
             seeder,
         )))
+    }
+}
+
+/// CoinDCX's sizes are coins, so its market data carries the exact ones.
+#[async_trait]
+impl ExactMarketData for CoinDcxBroker {
+    async fn exact_quote(&self, _auth: &AuthToken, key: &QuoteKey) -> Result<(Quote, Sizes)> {
+        self.market.quote(key).await
+    }
+
+    async fn exact_multiquotes(
+        &self,
+        _auth: &AuthToken,
+        keys: &[QuoteKey],
+    ) -> Result<Vec<(QuoteResult, Sizes)>> {
+        self.market.multiquotes(keys).await
+    }
+
+    async fn exact_depth(
+        &self,
+        _auth: &AuthToken,
+        key: &QuoteKey,
+    ) -> Result<(MarketDepth, Sizes, BookSizes)> {
+        self.market.depth(key).await
+    }
+
+    async fn exact_history(
+        &self,
+        _auth: &AuthToken,
+        req: &HistoryRequest,
+    ) -> Result<(Vec<Candle>, Volumes)> {
+        self.market.history(req).await
     }
 }

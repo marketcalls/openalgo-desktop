@@ -11,6 +11,7 @@
 //! Production wires the broker streaming manager through `feed::bridge`;
 //! tests use [`FakeSource`].
 
+use crate::brokers::common::sizes::{BookSizes, Sizes};
 use crate::brokers::common::streaming::{BrokerFields, NumberForms, QuoteExtras, TimeText};
 use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -136,6 +137,8 @@ pub struct DepthBook {
     /// The book packet's own time, epoch ms, where the broker sends one
     /// (Fyers TBT `feed_time`).
     pub time_ms: Option<i64>,
+    /// The exact size of each level, where they can be fractions of a coin.
+    pub sizes: BookSizes,
 }
 
 /// The quote fields an update knows, each `None` when the broker's stream
@@ -170,6 +173,9 @@ pub struct QuoteFields {
     pub numbers: NumberForms,
     /// The text form of the trade time (`NormalizedTick::time_text`).
     pub time_text: Option<TimeText>,
+    /// The exact sizes behind the whole ones (`NormalizedTick::sizes`),
+    /// which a frame sends instead.
+    pub sizes: Sizes,
 }
 
 /// A normalized update from the broker feed.

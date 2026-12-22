@@ -15,13 +15,14 @@
 //! contract, of a host that blocks bursts). Every failure is an error: a
 //! quote or depth never answers with zeros.
 //!
-//! Quantities are coin units and the shared quote and book rows carry
-//! whole numbers, so a fractional size (`0.25` BTC) is truncated, as Delta
-//! Exchange's are (recorded for the maintainer, 1.0.14 sync record).
+//! Quantities are coin units, fractions of a coin included (`0.25` BTC).
+//! The shared quote and book rows hold their whole part; the exact sizes go
+//! beside them (`common::sizes`), and every answer carries those.
 
 use super::client::Rest;
 use super::client::{error_message, Reply};
 use super::mapping::{text, to_number, EXCHANGE, SPOT_TOKEN_PREFIX};
+use crate::brokers::common::sizes::{whole, BookSizes, Sizes};
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::{DepthLevel, MarketDepth, Quote, QuoteKey, QuoteResult};
@@ -136,18 +137,19 @@ pub fn price_ago(ltp: Option<f64>, pct: Option<f64>) -> Option<f64> {
     (p != -100.0).then(|| l / (1.0 + p / 100.0))
 }
 
-fn whole(x: Option<f64>) -> i64 {
-    x.map(|v| v.trunc() as i64).unwrap_or(0)
-}
-
 /// A quote from an option ticker row (web `_option_quote`): the ticker has
 /// no open or previous close, so both are the price 24 hours ago, derived
 /// from the 24-hour change (a fraction there).
-pub fn option_quote(key: &QuoteKey, row: &Value) -> Quote {
+pub fn option_quote(key: &QuoteKey, row: &Value) -> (Quote, Sizes) {
+    let sizes = Sizes {
+        volume: to_number(row.get("volume24h")),
+        oi: to_number(row.get("openInterest")),
+        ..Default::default()
+    };
     let ltp = to_number(row.get("lastPrice"));
     let pct = to_number(row.get("change24h")).map(|f| f * 100.0);
     let ago = price_ago(ltp, pct).unwrap_or(0.0);
-    Quote {
+    let quote = Quote {
         symbol: key.symbol.clone(),
         exchange: key.exchange.clone(),
         ltp: ltp.unwrap_or(0.0),
@@ -155,12 +157,13 @@ pub fn option_quote(key: &QuoteKey, row: &Value) -> Quote {
         high: to_number(row.get("highPrice24h")).unwrap_or(0.0),
         low: to_number(row.get("lowPrice24h")).unwrap_or(0.0),
         close: ago,
-        volume: whole(to_number(row.get("volume24h"))),
+        volume: whole(sizes.volume),
         bid: to_number(row.get("bidPrice")).unwrap_or(0.0),
         ask: to_number(row.get("askPrice")).unwrap_or(0.0),
-        oi: whole(to_number(row.get("openInterest"))),
+        oi: whole(sizes.oi),
         ..Default::default()
-    }
+    };
+    (quote, sizes)
 }
 
 /// The daily figures a spot or perpetual quote takes from the two latest
@@ -168,10 +171,10 @@ pub fn option_quote(key: &QuoteKey, row: &Value) -> Quote {
 pub type DayFigures = (Option<f64>, Option<f64>, Option<f64>);
 
 /// A spot or perpetual quote (web `get_quotes`).
-pub fn price_quote(key: &QuoteKey, f: PriceFields, day: DayFigures) -> Quote {
+pub fn price_quote(key: &QuoteKey, f: PriceFields, day: DayFigures) -> (Quote, Sizes) {
     let (ltp, high, low, _pct, bid, ask) = f;
     let (open, volume, prev) = day;
-    Quote {
+    let quote = Quote {
         symbol: key.symbol.clone(),
         exchange: key.exchange.clone(),
         ltp: ltp.unwrap_or(0.0),
@@ -183,7 +186,12 @@ pub fn price_quote(key: &QuoteKey, f: PriceFields, day: DayFigures) -> Quote {
         bid: bid.unwrap_or(0.0),
         ask: ask.unwrap_or(0.0),
         ..Default::default()
-    }
+    };
+    let sizes = Sizes {
+        volume,
+        ..Default::default()
+    };
+    (quote, sizes)
 }
 
 /// A multiquotes entry from the snapshot (web `get_multiquotes`): open and
@@ -206,18 +214,26 @@ pub fn snapshot_quote(key: &QuoteKey, f: PriceFields) -> Quote {
     }
 }
 
-/// Five-level depth with the quote's prices (web `get_depth`).
-pub fn depth_of(key: &QuoteKey, book: &Book, q: &Quote) -> MarketDepth {
-    let level = |&(price, qty): &(f64, f64)| DepthLevel {
-        price,
-        quantity: qty.trunc() as i64,
-        orders: 0,
-    };
-    MarketDepth {
+/// A book's levels as the shared rows hold them.
+pub(super) fn levels(side: &[(f64, f64)]) -> Vec<DepthLevel> {
+    side.iter()
+        .map(|&(price, size)| DepthLevel {
+            price,
+            quantity: whole(Some(size)),
+            orders: 0,
+        })
+        .collect()
+}
+
+/// Five-level depth with the quote's prices (web `get_depth`), and the
+/// book's exact sizes.
+pub fn depth_of(key: &QuoteKey, book: &Book, q: &Quote) -> (MarketDepth, BookSizes) {
+    let sizes = BookSizes::of(&book.0, &book.1);
+    let depth = MarketDepth {
         symbol: key.symbol.clone(),
         exchange: key.exchange.clone(),
-        bids: book.0.iter().map(level).collect(),
-        asks: book.1.iter().map(level).collect(),
+        bids: levels(&book.0),
+        asks: levels(&book.1),
         ltp: q.ltp,
         ltq: 0,
         open: q.open,
@@ -226,9 +242,10 @@ pub fn depth_of(key: &QuoteKey, book: &Book, q: &Quote) -> MarketDepth {
         prev_close: q.close,
         volume: q.volume,
         oi: q.oi,
-        total_buy_qty: book.0.iter().map(|l| l.1).sum::<f64>().trunc() as i64,
-        total_sell_qty: book.1.iter().map(|l| l.1).sum::<f64>().trunc() as i64,
-    }
+        total_buy_qty: whole(sizes.total_buy),
+        total_sell_qty: whole(sizes.total_sell),
+    };
+    (depth, sizes)
 }
 
 /// What market data needs, shared with the stream relay (which seeds a new
@@ -463,7 +480,7 @@ impl Market {
         ))
     }
 
-    pub(crate) async fn quote(&self, key: &QuoteKey) -> Result<Quote> {
+    pub(crate) async fn quote(&self, key: &QuoteKey) -> Result<(Quote, Sizes)> {
         let (row, kind) = self.instrument(key)?;
         if kind == Instrument::Option {
             return Ok(option_quote(key, &self.option_ticker(&row.brsymbol).await?));
@@ -478,43 +495,43 @@ impl Market {
         Ok(price_quote(key, (ltp, high, low, pct, bid, ask), day))
     }
 
-    pub(crate) async fn depth(&self, key: &QuoteKey) -> Result<MarketDepth> {
+    pub(crate) async fn depth(&self, key: &QuoteKey) -> Result<(MarketDepth, Sizes, BookSizes)> {
         let (row, kind) = self.instrument(key)?;
         let book = self.fetch_book(&row, kind, 5).await?;
-        let q = self.quote(key).await?;
-        Ok(depth_of(key, &book, &q))
+        let (q, sizes) = self.quote(key).await?;
+        let (depth, book_sizes) = depth_of(key, &book, &q);
+        Ok((depth, sizes, book_sizes))
     }
 
     /// Quotes for many symbols from the shared snapshots, one call per
     /// product (web `get_multiquotes`). A symbol that fails carries its
     /// error; a throttle refusal fails the whole call.
-    pub(crate) async fn multiquotes(&self, keys: &[QuoteKey]) -> Result<Vec<QuoteResult>> {
+    pub(crate) async fn multiquotes(&self, keys: &[QuoteKey]) -> Result<Vec<(QuoteResult, Sizes)>> {
         let mut out = Vec::with_capacity(keys.len());
         for key in keys {
             let one = async {
                 let (row, kind) = self.instrument(key)?;
                 if kind == Instrument::Option {
-                    let mut q = option_quote(key, &self.option_ticker(&row.brsymbol).await?);
-                    q.volume = 0;
-                    return Ok(q);
+                    let ticker = self.option_ticker(&row.brsymbol).await?;
+                    let (mut q, mut sizes) = option_quote(key, &ticker);
+                    (q.volume, sizes.volume) = (0, None);
+                    return Ok((q, sizes));
                 }
-                Ok(snapshot_quote(key, self.price_fields(&row, kind).await?))
+                let prices = self.price_fields(&row, kind).await?;
+                Ok((snapshot_quote(key, prices), Sizes::default()))
             };
-            match one.await {
-                Ok(q) => out.push(QuoteResult {
-                    symbol: key.symbol.clone(),
-                    exchange: key.exchange.clone(),
-                    data: Some(q),
-                    error: None,
-                }),
+            let (data, error, sizes) = match one.await {
+                Ok((q, sizes)) => (Some(q), None, sizes),
                 Err(e @ AppError::Busy(_)) => return Err(e),
-                Err(e) => out.push(QuoteResult {
-                    symbol: key.symbol.clone(),
-                    exchange: key.exchange.clone(),
-                    data: None,
-                    error: Some(e.client_message()),
-                }),
-            }
+                Err(e) => (None, Some(e.client_message()), Sizes::default()),
+            };
+            let row = QuoteResult {
+                symbol: key.symbol.clone(),
+                exchange: key.exchange.clone(),
+                data,
+                error,
+            };
+            out.push((row, sizes));
         }
         Ok(out)
     }
