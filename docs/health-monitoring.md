@@ -161,6 +161,7 @@ never offers it).
 | `order_facts_gap` | fail | Order updates from the broker may have been missed | By itself, once the order book has been read again |
 | `order_unconfirmed_held` | fail | A Live order has no definite outcome (see [Unconfirmed orders](#unconfirmed-orders)) | When the order is found, or marked not placed |
 | `openscript_orders` | fail | A Live OpenScript run's orders have had no answer for over a minute | By itself, once the answer comes |
+| `scheduled_start_missed_*` | fail | An OpenScript strategy was not started at its scheduled time; the message says why. One alert per strategy | When that strategy starts, or with **Resolve** |
 | `scalping_protection` | fail | A scalping stop needs you: its exits could not be saved or read back, the position book does not show the position, or it was set on another broker account ([Scalping](scalping.md#the-protection-rules)) | Not by itself |
 | `market_data_port_in_use`, `market_data_feed_failed` | fail | The market data feed for your apps (port 8765) could not start | By itself, once it starts |
 | `master_contract_unavailable` | fail | The day's symbol list could not be loaded | By itself, once it loads |

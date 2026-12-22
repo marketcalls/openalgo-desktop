@@ -216,6 +216,25 @@ async fn carrier_grade_nat_is_refused() {
     assert!(guard::is_refused("::ffff:100.64.0.1".parse().unwrap()));
 }
 
+/// Two more that Python counts as public (the web sends there): the address
+/// every Azure machine reaches its platform at, and the old IPv6
+/// site-local range. Their neighbours stay public.
+#[test]
+fn the_azure_platform_and_site_local_addresses_are_refused() {
+    for refused in [
+        "168.63.129.16",
+        "::ffff:168.63.129.16",
+        "fec0::1",
+        "fec0:0:0:ffff::1",
+        "feff:ffff::1",
+    ] {
+        assert!(guard::is_refused(refused.parse().unwrap()), "{}", refused);
+    }
+    for public in ["168.63.129.15", "168.63.129.17", "2606:4700::1111"] {
+        assert!(!guard::is_refused(public.parse().unwrap()), "{}", public);
+    }
+}
+
 /// N-httpRequest-08: the request connects to the address the check
 /// vetted (an IPv4 one when there is one), never a fresh lookup; a URL the
 /// two parsers read differently is refused.
@@ -548,12 +567,13 @@ fn urls_split_as_python_splits_them() {
 }
 
 /// N-httpRequest-06: Python 3.12's refused classes, address by address,
-/// plus carrier-grade NAT.
+/// plus carrier-grade NAT and the site-local range.
 #[test]
 fn refused_addresses_match_python() {
-    let cgnat = |ip: IpAddr| {
+    let refused_here_only = |ip: IpAddr| {
         let v4 = match ip {
             IpAddr::V4(a) => Some(a),
+            IpAddr::V6(a) if a.segments()[0] & 0xffc0 == 0xfec0 => return true,
             IpAddr::V6(a) => a.to_ipv4_mapped(),
         };
         v4.is_some_and(|a| a.octets()[0] == 100 && (a.octets()[1] & 0xc0) == 64)
@@ -562,7 +582,7 @@ fn refused_addresses_match_python() {
     assert!(all.len() > 150);
     for case in all {
         let ip: IpAddr = case["address"].as_str().unwrap().parse().unwrap();
-        let want = case["web_refuses"].as_bool().unwrap() || cgnat(ip);
+        let want = case["web_refuses"].as_bool().unwrap() || refused_here_only(ip);
         assert_eq!(guard::is_refused(ip), want, "{}", ip);
     }
 }

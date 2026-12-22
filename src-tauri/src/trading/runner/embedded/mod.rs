@@ -49,7 +49,7 @@ use script::Watch;
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::sync::{Arc, Weak};
-use tokio::runtime::Handle;
+use tokio::runtime::{Handle, RuntimeFlavor};
 use tokio::task::JoinHandle;
 
 /// The runner bundle's name in the built interface (`dist/`).
@@ -203,9 +203,23 @@ impl EmbeddedHost {
     }
 }
 
+/// Do `work`, which waits for a run's thread to end, without holding up the
+/// app: the runner closes a run from an async worker, and on a server with
+/// one CPU that worker also serves every request and judges every tick. A
+/// runtime of one thread (the tests') has no other worker to hand over to.
+fn off_the_worker<R>(work: impl FnOnce() -> R) -> R {
+    let several = Handle::try_current()
+        .is_ok_and(|runtime| runtime.runtime_flavor() == RuntimeFlavor::MultiThread);
+    if several {
+        tokio::task::block_in_place(work)
+    } else {
+        work()
+    }
+}
+
 impl RunnerHost for EmbeddedHost {
     fn open(&self, launch: &Launch) -> Result<(), String> {
-        self.reap();
+        off_the_worker(|| self.reap());
         // Counted and taken under one hold, so starts at the same time
         // cannot pass the cap together. A run opened again takes its own
         // place.
@@ -222,7 +236,7 @@ impl RunnerHost for EmbeddedHost {
             runs.insert(launch.run_id.clone(), slot)
         };
         if let Some(old) = replaced {
-            self.finish(&launch.run_id, old);
+            off_the_worker(|| self.finish(&launch.run_id, old));
         }
         Ok(())
     }
@@ -230,7 +244,7 @@ impl RunnerHost for EmbeddedHost {
     fn close(&self, run_id: &str) {
         let slot = self.runs.lock().remove(run_id);
         if let Some(slot) = slot {
-            self.finish(run_id, slot);
+            off_the_worker(|| self.finish(run_id, slot));
         }
     }
 
@@ -241,6 +255,13 @@ impl RunnerHost for EmbeddedHost {
             .filter(|s| !s.thread.is_finished())
             .count()
     }
+
+    fn busy(&self, run_id: &str) -> bool {
+        self.runs
+            .lock()
+            .get(run_id)
+            .is_some_and(|s| s.watch.working())
+    }
 }
 
 impl Drop for EmbeddedHost {
@@ -249,5 +270,73 @@ impl Drop for EmbeddedHost {
         for (id, slot) in runs {
             self.finish(&id, slot);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::time::{Duration, Instant};
+
+    /// A run whose thread takes `needs` to end once it is asked to.
+    fn slow_run(needs: Duration) -> RunSlot {
+        let watch = Arc::new(Watch::default());
+        let (wake, events) = mpsc::sync_channel(CHANNEL_SIZE);
+        let (ended_tx, ended) = mpsc::channel::<()>();
+        let seen = watch.clone();
+        let thread = std::thread::spawn(move || {
+            let _ended = ended_tx;
+            while !seen.stopped() {
+                let _ = events.recv();
+            }
+            std::thread::sleep(needs);
+        });
+        RunSlot {
+            watch,
+            wake,
+            thread,
+            ended,
+            ending: Arc::default(),
+        }
+    }
+
+    /// One worker, as on a server with one CPU: while a run is closing,
+    /// the rest of the app goes on, and the close still waits for the run.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
+    async fn closing_a_run_does_not_hold_up_the_app() {
+        let host = Arc::new(EmbeddedHost {
+            app: Weak::new(),
+            runtime: Handle::current(),
+            limits: RunLimits::default(),
+            bundle: None,
+            runs: Mutex::new(HashMap::new()),
+        });
+        let needs = Duration::from_millis(600);
+        host.runs.lock().insert("slow".into(), slow_run(needs));
+        let begun = Arc::new(AtomicBool::new(false));
+        let over = Arc::new(AtomicBool::new(false));
+        let closing = tokio::spawn({
+            let (host, begun, over) = (host.clone(), begun.clone(), over.clone());
+            async move {
+                let asked = Instant::now();
+                begun.store(true, Ordering::SeqCst);
+                host.close("slow");
+                over.store(true, Ordering::SeqCst);
+                asked.elapsed()
+            }
+        });
+        let rest_of_the_app = tokio::spawn(async move {
+            while !begun.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            for _ in 0..10 {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            !over.load(Ordering::SeqCst)
+        });
+        assert!(rest_of_the_app.await.unwrap(), "it waited for the close");
+        assert!(closing.await.unwrap() >= needs);
+        assert_eq!(host.open_count(), 0);
     }
 }

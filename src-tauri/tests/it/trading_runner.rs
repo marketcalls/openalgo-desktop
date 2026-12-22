@@ -18,7 +18,7 @@ use openalgo_desktop_lib::strategy::dispatch::{
 };
 use openalgo_desktop_lib::trading::runner::host::{fragment_of, RecordingHost, RunnerHost};
 use openalgo_desktop_lib::trading::runner::reconcile::RunnerOrders;
-use openalgo_desktop_lib::trading::runner::services::{Bar, RunnerServices};
+use openalgo_desktop_lib::trading::runner::services::{AppServices, Bar, RunnerServices};
 use openalgo_desktop_lib::trading::runner::RunnerOptions;
 use openalgo_desktop_lib::trading::scripts::source_hash;
 use openalgo_desktop_lib::trading::Trading;
@@ -73,6 +73,8 @@ struct Fake {
     /// Bars the history holds after the first three, each closing up: a
     /// new bar for a run already replaying.
     more_bars: AtomicU64,
+    /// The app's own services, for the alerts of missed scheduled starts.
+    health: Mutex<Option<AppServices>>,
 }
 
 /// A placement the destination neither accepted nor refused.
@@ -379,6 +381,16 @@ impl RunnerServices for Fake {
     }
     fn alert(&self, _message: String) {}
     fn alert_cleared(&self) {}
+    fn start_missed(&self, run_id: &str, message: String) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.start_missed(run_id, message);
+        }
+    }
+    fn started(&self, run_id: &str) {
+        if let Some(app) = self.health.lock().as_ref() {
+            app.started(run_id);
+        }
+    }
     async fn order_book_rows(&self, _mode: RunMode) -> Result<Vec<BookOrder>, String> {
         Ok(Vec::new())
     }
@@ -418,6 +430,7 @@ async fn setup() -> T {
     let host = Arc::new(RecordingHost::new());
     let fake = Arc::new(Fake::default());
     fake.analyzer.store(true, Ordering::SeqCst);
+    *fake.health.lock() = Some(AppServices::new(Arc::downgrade(&h.ctx)));
     let runner = &h.ctx.trading.runner;
     runner.set_host(host.clone());
     runner.set_services(fake.clone());
@@ -1690,6 +1703,74 @@ async fn refusals_read_like_the_web() {
         .call(Method::GET, "/openscript/runner/instruments?q=S", None)
         .await;
     assert_eq!((s, v["data"].clone()), (StatusCode::OK, json!([])));
+}
+
+impl T {
+    /// Give `run` a schedule that starts it at `at`, from Monday to Friday.
+    async fn schedule(&self, run: &str, at: &str) {
+        let (s, v) = self
+            .call(
+                Method::POST,
+                &format!("/openscript/runner/schedule/{}", run),
+                Some(json!({"start_time": at})),
+            )
+            .await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+    }
+
+    /// The open Health alerts for scheduled starts that did not happen, as
+    /// the page reads them.
+    async fn missed_starts(&self) -> Vec<Value> {
+        let (s, v) = self.call(Method::GET, "/health/api/alerts", None).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        let rows = v["alerts"].as_array().or(v.as_array()).cloned();
+        rows.unwrap_or_else(|| panic!("{}", v))
+            .into_iter()
+            .filter(|a| {
+                a["alert_type"]
+                    .as_str()
+                    .is_some_and(|t| t.starts_with("scheduled_start_missed_"))
+            })
+            .collect()
+    }
+}
+
+/// A scheduled start that was refused said so only in the log: the trader
+/// found out by looking for trades that never came.
+#[tokio::test]
+async fn a_refused_scheduled_start_is_a_health_alert_until_the_strategy_starts() {
+    let t = setup().await;
+    let first = t.deploy("SBIN").await;
+    let second = t.deploy("INFY").await;
+    // Monday 5 October 2026, 10:00 IST.
+    t.schedule(&first, "10:05").await;
+    t.schedule(&second, "10:05").await;
+    let runner = t.h.ctx.trading.runner.clone();
+    runner.tick().await;
+    assert!(t.missed_starts().await.is_empty());
+
+    // One is running already: its schedule has nothing left to do. The other
+    // is refused.
+    t.start(&first).await;
+    t.host
+        .refuse_next("The strategy could not be started because the engine is full.");
+    t.h.clock.set(ist(2026, 10, 5, 10, 5));
+    runner.tick().await;
+    assert!(!runner.is_running(&second));
+    let missed = t.missed_starts().await;
+    assert_eq!(missed.len(), 1, "{:?}", missed);
+    assert_eq!(
+        missed[0]["message"],
+        "OpenScript t.oscript on INFY NSE at 1m was not started on its schedule at 10:05 IST, so it is not running. The strategy could not be started because the engine is full. It starts at its next scheduled time unless you start it from the Strategies panel before then."
+    );
+    assert_eq!(missed[0]["resolvable"], true);
+
+    // Another strategy's start leaves it; its own ends it.
+    runner.pause(&first).unwrap();
+    t.start(&first).await;
+    assert_eq!(t.missed_starts().await.len(), 1);
+    t.start(&second).await;
+    assert!(t.missed_starts().await.is_empty());
 }
 
 #[tokio::test]

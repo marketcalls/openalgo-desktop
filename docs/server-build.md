@@ -604,13 +604,14 @@ cannot drift.
 - **Limits per run.** Each runtime gets a memory limit
   (`set_memory_limit`, 256 MB to start, set from W4's measurements) and a
   stack limit, and an interrupt handler that stops the run when the trader
-  stops it or when one call into the script runs past its deadline (one
-  bar: 5 seconds, half the bar poll; the history replay: 120 seconds). The
-  engine's own language limits (a million array elements and the rest of
+  stops it or when the script runs past its deadline (one bar: 5 seconds,
+  half the bar poll, each bar timed by itself when several arrive together;
+  the history replay as a whole: 120 seconds). The engine's own language limits (a million array elements and the rest of
   its `DEFAULT_LIMITS`) are unchanged, so the host's limits are backstops
   sized above any script that runs on the chart, never a second, stricter
   language. A run stopped by either ends the way a page that stopped ends
-  today (`/ended` with the sentence), with a trader's sentence, for
+  today (`/ended` with the sentence), as does one whose session settled
+  without the run having been closed, with a trader's sentence, for
   example: "Supertrend breakout was stopped because it needed more memory
   than one strategy may use on this server. Nothing further was sent for
   it. Shorten its history or simplify the script, then start it again." and
@@ -1496,8 +1497,9 @@ Also:
   after the service starts (a reboot, an upgrade, a crash) the vault is
   locked until the trader signs in. Until then `/api/v1` answers 503,
   webhooks and bots do not run and broker sessions do not resume. A trader
-  who relies on TradingView alerts must sign in after a server restart, and
-  the server tells them on their alert channels when it waits for that.
+  who relies on TradingView alerts must sign in after a server restart. The
+  server cannot message them then, because the Telegram, Slack and Discord
+  keys are in the vault too: it writes one line to its log.
   This differs from the web, whose keys sit in `.env` and work at once.
 - **One broker logged in at a time**, the 03:00 IST boundary, sandbox mode,
   Semi-Auto and the Action Center, exactly as on desktop.
@@ -1519,7 +1521,7 @@ otherwise.
 | Gap | The web | This plan, now |
 | --- | --- | --- |
 | **Time zone of the server.** A server often runs on UTC. | #2792 moved market timings and the session window to IST midnight after a UTC server showed NSE at 03:45 to 10:00. | The desktop's sessions, calendar and square-off already work in IST. Four places still read the computer's own zone (`chrono::Local`): the alert time (`messaging/alerts.rs` `local_time`), the Telegram chart's date window (`messaging/telegram/bot.rs`), the Groww order reference date (`brokers/groww/orders.rs`) and the system information page (`services/system_info.rs`). They move to IST, with a test that runs them on a UTC clock. The installer's "switch the server to IST" question stays, but correctness must not depend on it. |
-| **Sign in after every restart.** | Keys sit in `.env`; webhooks work at once after a reboot. | The vault stays locked until the trader signs in (decided 18 December 2026). The server tells the trader on their alert channels (Telegram, Slack, Discord) when it has started and is waiting for a sign-in, so a reboot at 02:00 is not found at 09:15. |
+| **Sign in after every restart.** | Keys sit in `.env`; webhooks work at once after a reboot. | The vault stays locked until the trader signs in (decided 18 December 2026). The server cannot tell the trader on Telegram, Slack or Discord that it is waiting for a sign-in, because their keys are locked too. It writes one line to its log (`headless/serve.rs`), and the user guide says to check `openalgo-ctl status` before the market opens after a reboot at night. |
 | **Remote MCP on a server.** | `install.sh` asks whether Remote MCP is on and whether AI clients may place orders. | On a server every MCP client is remote (W5: a proxied caller is never this computer), so the 1.0.13 defaults (Remote MCP off, order placement through it off) apply to all of them. The installer does not ask; the user guide says where the switch is (Admin, Remote MCP). |
 | **Agent engines' command sandbox.** | `install.sh` offers bubblewrap so an agent bot's commands run in a box. | Not needed in 1.0.14: the desktop's Agent runs no engine commands yet. When the engines arrive (1.0.15), the server installers offer bubblewrap as the web's does. |
 | **Several instances on one host.** | `install-multi.sh` gives each instance its own cookie names (`session<i>`, `csrf_token<i>`). | The desktop's cookie is host-only (`session`, no `Domain`), so instances on different subdomains never share it. Instances are reached by subdomain only, never by port on one host name; the installers enforce that. |

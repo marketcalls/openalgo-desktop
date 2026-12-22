@@ -41,7 +41,7 @@ export interface SetupLink {
    * the page was opened without it. Never on the desktop.
    */
   blocked: 'checking' | 'missing' | null
-  /** The token to send with the account, on the server. */
+  /** The token to send with the account; never on the desktop. */
   token: string | null
 }
 
@@ -73,7 +73,9 @@ export function useSetupLink(): SetupLink {
   }, [asks])
   let blocked: SetupLink['blocked'] = null
   if (asks) blocked = needed === null ? 'checking' : needed ? 'missing' : null
-  return { blocked, token: server ? token : null }
+  // Not only once the server is known to be one: the fragment is gone from
+  // the address bar, so a token held back here would be lost.
+  return { blocked, token: edition === 'desktop' ? null : token }
 }
 
 /** What a server page shows instead of the form while `blocked`. */

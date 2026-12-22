@@ -20,8 +20,9 @@ pub struct RunLimits {
     /// How long one call into the run may take while it loads the program
     /// and replays history.
     pub replay_budget: Duration,
-    /// How long one call into the run may take once it is live: one bar,
-    /// or one answer from the app.
+    /// How long one bar may take once the run is live, and one call into it
+    /// for anything else (an answer from the app, a timer). Bars that
+    /// arrive together are timed one by one.
     pub bar_budget: Duration,
     /// How long closing a run waits for its thread to end.
     pub close_within: Duration,
@@ -66,9 +67,13 @@ pub enum ScriptStop {
     Stopped,
     /// It needed more memory than [`RunLimits::memory_bytes`].
     OutOfMemory,
-    /// One call into it ran past its budget, while it loaded and replayed
-    /// history (`replaying`) or on a live bar.
+    /// It ran past its budget, while it loaded and replayed history
+    /// (`replaying`) or on one live bar.
     OverBudget { budget: Duration, replaying: bool },
+    /// Its session settled without having been asked to end. The session
+    /// tells the app itself why its script stopped, and the run is closed
+    /// by then, so this is what is left when that word did not arrive.
+    Ended,
     /// The script, the bundle or the engine failed; the detail is for the
     /// log, never for the trader.
     Failed(String),
@@ -99,6 +104,10 @@ impl ScriptStop {
                 "{} was stopped because one bar took longer than {} seconds to run. Nothing further was sent for it. Simplify the script, then start it again.",
                 file,
                 budget.as_secs()
+            )),
+            Self::Ended => Some(format!(
+                "{} was stopped because its run ended without a reason OpenAlgo could read. Nothing further was sent for it. Check what it holds, then start it again; if it stops again, send the server's log to support.",
+                file
             )),
             Self::Failed(_) => Some(format!(
                 "{} was stopped because the strategy engine on this server failed while running it. Nothing further was sent for it. Start it again; if it stops again, send the server's log to support.",

@@ -6,10 +6,13 @@
 //! request. Every address the host resolves to must be public: Python 3.12's
 //! `ipaddress` classes (private, loopback, link-local, reserved, multicast,
 //! unspecified), written out here as address blocks because Rust has no
-//! `is_private`/`is_reserved` for IPv6, plus 100.64.0.0/10 (carrier-grade
-//! NAT, the Tailscale range), which Python counts as public (parity
-//! N-httpRequest-07). The request then connects to a vetted address only,
-//! never to a second lookup of the name (N-httpRequest-08).
+//! `is_private`/`is_reserved` for IPv6, plus three that Python counts as
+//! public: 100.64.0.0/10 (carrier-grade NAT, the Tailscale range; parity
+//! N-httpRequest-07), 168.63.129.16 (the platform address every Azure
+//! machine reaches, OpenAlgo's own server included) and fec0::/10 (the old
+//! site-local range, still used inside some networks). The request then
+//! connects to a vetted address only, never to a second lookup of the name
+//! (N-httpRequest-08).
 
 use super::url::urlsplit;
 use crate::flow::contract::env::OutboundHttp;
@@ -22,6 +25,7 @@ const V4_REFUSED: &[([u8; 4], u32)] = &[
     ([10, 0, 0, 0], 8),
     ([100, 64, 0, 0], 10),
     ([127, 0, 0, 0], 8),
+    ([168, 63, 129, 16], 32),
     ([169, 254, 0, 0], 16),
     ([172, 16, 0, 0], 12),
     ([192, 0, 0, 0], 24),
@@ -39,7 +43,7 @@ const V4_ALLOWED: &[[u8; 4]] = &[[192, 0, 0, 9], [192, 0, 0, 10]];
 
 /// IPv6 blocks refused: the reserved blocks (which hold loopback,
 /// unspecified, IPv4-compatible, NAT64 and discard), documentation, 6to4,
-/// unique-local, link-local and multicast.
+/// unique-local, link-local, site-local and multicast.
 const V6_REFUSED: &[(u128, u32)] = &[
     (0x0000 << 112, 8),
     (0x0100 << 112, 8),
@@ -61,6 +65,7 @@ const V6_REFUSED: &[(u128, u32)] = &[
     (0xfc00 << 112, 7),
     (0xfe00 << 112, 9),
     (0xfe80 << 112, 10),
+    (0xfec0 << 112, 10),
     (0xff00 << 112, 8),
 ];
 

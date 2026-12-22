@@ -5,7 +5,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DeviceSignInDesktopNote } from './DeviceSignInDesktopNote'
 
 const server = vi.hoisted(() => ({ get: vi.fn() }))
+const build = vi.hoisted(() => ({ edition: 'desktop' as 'desktop' | 'server' | null }))
 vi.mock('@/api/server-settings', () => ({ serverSettingsApi: server }))
+vi.mock('@/lib/edition', () => ({ useEdition: () => build.edition }))
 
 function settings(lan: boolean) {
   return {
@@ -30,6 +32,7 @@ function renderNote() {
 
 beforeEach(() => {
   server.get.mockReset()
+  build.edition = 'desktop'
 })
 
 // Admin, Device sign-in on the desktop: a phone reaches OpenAlgo Desktop only
@@ -60,5 +63,21 @@ describe('DeviceSignInDesktopNote', () => {
     expect(note.textContent).toContain('but not the live feed')
     expect(note.textContent).toContain('none is signed out')
     expect(screen.queryByRole('link', { name: 'Server Settings' })).not.toBeInTheDocument()
+  })
+
+  it('on a server gives its own address, and no switch or tunnel it does not have', () => {
+    build.edition = 'server'
+    renderNote()
+    const note = screen.getByTestId('device-sign-in-desktop-note').textContent
+    expect(note).toContain(window.location.origin)
+    expect(note).toContain('none is signed out')
+    expect(note).not.toMatch(/cannot reach|Allow access from other devices|ngrok|OpenAlgo Desktop/)
+    expect(server.get).not.toHaveBeenCalled()
+  })
+
+  it('says nothing until it knows which build it is on', () => {
+    build.edition = null
+    renderNote()
+    expect(screen.queryByTestId('device-sign-in-desktop-note')).not.toBeInTheDocument()
   })
 })

@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Button } from '@/components/ui/button'
 import { isDesktopShell, resetAccountFromDesktop } from '@/lib/desktop'
+import { useEdition } from '@/lib/edition'
 import { showToast } from '@/utils/toast'
 
 /**
@@ -9,13 +10,15 @@ import { showToast } from '@/utils/toast'
  * handled by setting a new one (`StartFreshCard`), which keeps the account;
  * this removes it. The reset runs only inside the OpenAlgo Desktop window,
  * after the trader confirms in a system dialog; a browser tab shows where
- * to go.
+ * to go. An OpenAlgo server has no such window and nothing that removes its
+ * account, so there the card is left out: the new password above is the way.
  */
 export function ResetAccountCard() {
   const navigate = useNavigate()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const inShell = isDesktopShell()
+  const onServer = useEdition() === 'server'
 
   const onReset = async () => {
     setBusy(true)
@@ -32,6 +35,8 @@ export function ResetAccountCard() {
       setBusy(false)
     }
   }
+
+  if (onServer) return null
 
   return (
     <section

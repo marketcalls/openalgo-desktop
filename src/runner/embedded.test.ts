@@ -41,6 +41,8 @@ interface Seen {
 function fakeHost(answers: Record<string, unknown[]>) {
   const seen: Seen[] = []
   let live = 0
+  let replayed = 0
+  let executed = 0
   const host: EmbeddedHost = {
     async request(method, path, token, body): Promise<HostAnswer> {
       seen.push({ method, path, token, body })
@@ -51,8 +53,12 @@ function fakeHost(answers: Record<string, unknown[]>) {
     live() {
       live += 1
     },
+    bar() {
+      if (live === 0) replayed += 1
+      else executed += 1
+    },
   }
-  return { host, seen, lives: () => live }
+  return { host, seen, lives: () => live, bars: () => ({ replayed, executed }) }
 }
 
 describe('the embedded runner entry', () => {
@@ -86,7 +92,12 @@ describe('the embedded runner entry', () => {
       close: 101 + i,
       volume: 10,
     }))
-    const { host, seen, lives } = fakeHost({
+    const {
+      host,
+      seen,
+      lives,
+      bars: timed,
+    } = fakeHost({
       spec: [
         {
           status: 'success',
@@ -104,10 +115,26 @@ describe('the embedded runner entry', () => {
         },
       ],
       bars: [{ status: 'success', data: bars }],
-      inbox: [{ status: 'success', messages: [], stop: true }],
+      // Two bars together, as after an outage.
+      inbox: [
+        {
+          status: 'success',
+          messages: [
+            {
+              seq: 1,
+              incarnation: 1,
+              kind: 'bars',
+              bars: [3, 4].map((i) => ({ ...bars[0], time: T0 + i * MIN })),
+            },
+          ],
+          stop: true,
+        },
+      ],
     })
     await startRun('openscript_up', 'secret', host)
     expect(lives()).toBe(1)
+    // The host times each bar by itself.
+    expect(timed()).toEqual({ replayed: 3, executed: 2 })
     const asked = seen.map((s) => `${s.method} ${s.path.replace(/\?.*$/, '')}`)
     expect(asked[0]).toBe('GET /openscript/runner/host/openscript_up/spec')
     expect(asked[1]).toBe('GET /openscript/runner/host/openscript_up/bars')

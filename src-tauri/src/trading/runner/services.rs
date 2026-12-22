@@ -98,6 +98,11 @@ pub trait RunnerServices: Send + Sync {
     fn alert(&self, message: String);
     /// That alert is over: no run is held back any more.
     fn alert_cleared(&self);
+    /// Tell the trader on the Health page that a deployment's scheduled
+    /// start did not happen, and why.
+    fn start_missed(&self, run_id: &str, message: String);
+    /// The deployment has started: its missed start is over.
+    fn started(&self, run_id: &str);
     /// Ask the order reconciler to read the order book now (an uncertain
     /// placement was just recorded).
     fn request_reconcile(&self) {}
@@ -336,6 +341,18 @@ impl RunnerServices for AppServices {
     fn alert_cleared(&self) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::services::health_service::openscript_alert_resolved(&ctx);
+        }
+    }
+
+    fn start_missed(&self, run_id: &str, message: String) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::services::health_service::openscript_start_missed(&ctx, run_id, message);
+        }
+    }
+
+    fn started(&self, run_id: &str) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::services::health_service::openscript_started(&ctx, run_id);
         }
     }
 

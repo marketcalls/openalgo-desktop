@@ -216,6 +216,9 @@ to `123499819` (the web's v3 look is in 1.0.15), and
   timeout" and the bot gave up. The token check before it refuses only a
   token Telegram refuses; a server error or a "too many requests" there no
   longer stops the start.
+- **OpenScript schedules**: a strategy that is refused at its scheduled
+  start raises an alert on the Health page with the reason, until it
+  starts. It was only in the log.
 
 ### RMoney
 

@@ -12,7 +12,8 @@ import Setup from './Setup'
 const TOKEN = `${'A'.repeat(20)}-_${'b'.repeat(21)}`
 
 interface Serve {
-  edition: 'server' | 'desktop'
+  /** Null: `/auth/app-info` answers with an error. */
+  edition: 'server' | 'desktop' | null
   /** Whether the server instance asks for its setup link. */
   link?: boolean
   setupReply?: { status: number; body: unknown }
@@ -30,7 +31,9 @@ function serve({ edition, link = false, setupReply }: Serve) {
           status,
           headers: { 'content-type': 'application/json' },
         })
-      if (url === '/auth/app-info') return json({ status: 'success', edition })
+      if (url === '/auth/app-info') {
+        return edition ? json({ status: 'success', edition }) : json({ status: 'error' }, 502)
+      }
       if (url === '/auth/check-setup') {
         const reply: Record<string, unknown> = { status: 'success', needs_setup: true }
         if (edition === 'server') reply.needs_setup_link = link
@@ -99,6 +102,17 @@ describe('Setup page on the server', () => {
     await waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].get('setup_token')).toBe(TOKEN)
     expect(posted[0].get('username')).toBe('trader')
+  })
+
+  it('still sends the token when the page could not learn which build it is on', async () => {
+    const { posted, asked } = serve({ edition: null, link: true })
+    window.history.replaceState(null, '', `/setup#${TOKEN}`)
+    render(<Setup />)
+    await screen.findByRole('button', { name: /create account/i })
+    await waitFor(() => expect(asked).toContain('/auth/app-info'))
+    fillAndSubmit()
+    await waitFor(() => expect(posted).toHaveLength(1))
+    expect(posted[0].get('setup_token')).toBe(TOKEN)
   })
 
   it('shows why the server refused the link', async () => {

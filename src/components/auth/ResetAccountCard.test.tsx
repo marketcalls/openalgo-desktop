@@ -7,7 +7,10 @@ const tauri = vi.hoisted(() => ({
   inShell: false,
   invoke: vi.fn(async (_cmd: string): Promise<unknown> => undefined),
 }))
+const build = vi.hoisted(() => ({ edition: 'desktop' as 'desktop' | 'server' | null }))
 const navigate = vi.fn()
+
+vi.mock('@/lib/edition', () => ({ useEdition: () => build.edition }))
 
 vi.mock('@tauri-apps/api/core', () => ({
   isTauri: () => tauri.inShell,
@@ -35,6 +38,13 @@ describe('ResetAccountCard', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     tauri.inShell = false
+    build.edition = 'desktop'
+  })
+
+  it('is left out on a server, which has no desktop window to send the trader to', () => {
+    build.edition = 'server'
+    const { container } = renderCard()
+    expect(container).toBeEmptyDOMElement()
   })
 
   it('in a browser tab explains where to reset and offers no button', () => {

@@ -36,7 +36,8 @@ describe('Two-factor sign-in on the server', () => {
     expect(await screen.findByText(KEY)).toBeInTheDocument()
     expect(client.post).toHaveBeenCalledWith('/auth/2fa/enroll', { password: 'Secret@123' })
 
-    status(true)
+    // The answer to the code says it is on; the status is not read again.
+    client.get.mockRejectedValue(new Error('offline'))
     client.post.mockResolvedValueOnce({ data: { status: 'success' } })
     fireEvent.change(screen.getByLabelText('Code from the app'), { target: { value: '123456' } })
     fireEvent.click(screen.getByRole('button', { name: 'Confirm and turn on' }))
@@ -63,6 +64,23 @@ describe('Two-factor sign-in on the server', () => {
     expect(screen.queryByLabelText('Code from the app')).toBeNull()
   })
 
+  it('never shows a status it could not read as off, and reads it again when asked', async () => {
+    client.get.mockRejectedValue(new Error('offline'))
+    render(<ServerTwoFactor />)
+    expect(
+      await screen.findByText(/could not read whether two-factor sign-in is on/)
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/^Off:/)).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Turn on two-factor sign-in' })).toBeNull()
+
+    status(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Try again' }))
+    expect(
+      await screen.findByRole('button', { name: 'Turn off two-factor sign-in' })
+    ).toBeInTheDocument()
+    expect(screen.queryByText(/could not read whether/)).toBeNull()
+  })
+
   it('turns it off with the password and a code, and names the lost-phone command', async () => {
     status(true)
     client.post.mockResolvedValueOnce({ data: { status: 'success' } })
@@ -72,7 +90,7 @@ describe('Two-factor sign-in on the server', () => {
       target: { value: 'Secret@123' },
     })
     fireEvent.change(screen.getByLabelText('Code from the app'), { target: { value: '654321' } })
-    status(false)
+    client.get.mockRejectedValue(new Error('offline'))
     fireEvent.click(screen.getByRole('button', { name: 'Turn off two-factor sign-in' }))
     await waitFor(() =>
       expect(client.post).toHaveBeenCalledWith('/auth/2fa/off', {

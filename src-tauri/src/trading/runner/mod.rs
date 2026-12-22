@@ -737,7 +737,7 @@ impl Runner {
                 let (Some(runner), Some(entry)) = (me.upgrade(), weak.upgrade()) else {
                     return;
                 };
-                if entry.last_seen.lock().elapsed() > heartbeat {
+                if runner.page_is_silent(&entry, heartbeat) {
                     runner.end_run(
                         &entry.info.run_id,
                         "Stopped: the strategy page stopped answering. Its position was left as it is. Started again, it begins holding nothing; Stop closes what this strategy holds",
@@ -752,6 +752,19 @@ impl Runner {
             }
         });
         *entry.pump.lock() = Some(handle);
+    }
+
+    /// Whether the run's page has asked nothing for longer than
+    /// `heartbeat`. A run its host knows to be at work (a long replay, a
+    /// catch-up of many bars) is heard from: the host's own limits are what
+    /// end it, with their reason.
+    fn page_is_silent(&self, entry: &RunEntry, heartbeat: Duration) -> bool {
+        let host = self.host.read().clone();
+        if host.is_some_and(|h| h.busy(&entry.info.run_id)) {
+            *entry.last_seen.lock() = Instant::now();
+            return false;
+        }
+        entry.last_seen.lock().elapsed() > heartbeat
     }
 
     async fn pump_bars(&self, entry: &RunEntry) {
@@ -864,24 +877,23 @@ impl Runner {
             tracing::info!("{} was not started on schedule: nobody is signed in", name);
             return;
         }
-        let exchange = self
+        let saved = self
             .db
             .conn()
             .ok()
-            .and_then(|c| store::read(&c, name).ok().flatten())
-            .map(|d| d.exchange)
-            .unwrap_or_default();
-        if !exchange.is_empty() && !services.is_trading_day(&exchange, date) {
+            .and_then(|c| store::read(&c, name).ok().flatten());
+        let exchange = saved.as_ref().map_or("", |d| d.exchange.as_str());
+        if !exchange.is_empty() && !services.is_trading_day(exchange, date) {
             tracing::info!("{} was not started: the market is closed today", name);
             return;
         }
-        if let Some(r) = self.why_not_runnable(name) {
-            tracing::warn!("{} was not started on schedule: {}", name, r.message);
-            return;
-        }
-        match self.start(name) {
+        let started = match self.why_not_runnable(name) {
+            Some(refusal) => Err(refusal),
+            None => self.start(name),
+        };
+        match started {
             Ok(info) => tracing::info!("Started {} on schedule as {}", name, info.run_id),
-            Err(r) => tracing::warn!("{} did not start on schedule: {}", name, r.message),
+            Err(r) => self.scheduled_start_refused(name, saved.as_ref(), &r.message),
         }
     }
 

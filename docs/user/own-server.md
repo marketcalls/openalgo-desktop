@@ -274,6 +274,9 @@ Leave Remote MCP off if you do not use an AI client. More in
   and replaying its history takes more than 120 seconds, or if one bar takes
   more than 5 seconds, OpenAlgo stops that run and says why, and the others
   carry on ([Troubleshooting](troubleshooting.md#a-strategy-was-stopped-for-memory-or-a-slow-bar)).
+  A server runs at most five strategies at once: a sixth is refused with a
+  message, and one refused at its scheduled time raises an alert on the
+  Health page.
 - **The server looks after its own security updates.** The installer turns
   on automatic security updates (security fixes only), tightens the
   kernel's network settings and caps the system journal at 1 GB. The
