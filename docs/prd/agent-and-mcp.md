@@ -1,0 +1,140 @@
+# The Agent, the chart Assistant and MCP
+
+Two ways to work with an AI model. The Agent is inside the app: the trader
+asks in plain words, and it reads prices, positions and charts, and prepares
+orders for the trader to approve. MCP is for an AI program the trader already
+uses, such as Claude Desktop: the program connects to the app and uses its
+tools. In both the model is never trusted with an order: rules it cannot
+change decide what is sent.
+
+## Scope
+
+- In: the Agent page, the Assistant beside the chart, voice, models and their
+  keys, web search, the Agent's order limits; the MCP tools, tokens, Remote
+  MCP and its switch for orders.
+- Out: what the chart itself can do
+  ([charting-terminal.md](charting-terminal.md)), running a workflow or a
+  script the Agent wrote ([flow.md](flow.md),
+  [openscript-live.md](openscript-live.md)).
+- Both builds. On a server every MCP caller counts as a remote one.
+- What the trader writes and what the tools read is sent to the model
+  provider the trader chose. A model on the trader's own computer keeps it
+  there.
+
+## Requirements
+
+### Models
+
+- **FR-AI-01** The Agent answers only once a model has passed its test; the first model that passes becomes the default. (`src-tauri/src/agent/models/store/mod.rs`)
+- **FR-AI-02** A model can come from OpenAI, Anthropic, Ollama, any address that speaks the OpenAI protocol, or another provider by its name; one the app cannot reach is refused by name. (`src-tauri/src/agent/providers/mod.rs`)
+- **FR-AI-03** Keys for models, web search and voice are stored encrypted and never shown again; the pages show a fingerprint. (`src-tauri/src/agent/models/secrets.rs`)
+- **FR-AI-04** With a ChatGPT Plus or Pro sign-in the Agent runs on that plan, and shows such a turn as covered by it, without a price. (`src-tauri/src/agent/chatgpt/mod.rs`)
+- **FR-AI-05** Model requests never go to a cloud machine's own data address and never follow a redirect. (`src-tauri/src/agent/providers/egress.rs`)
+
+### A turn
+
+- **FR-AI-06** An answer ends when the trader stops it, leaves the page or signs out, and after 15 minutes at the latest. (`src-tauri/src/agent/run/mod.rs`)
+- **FR-AI-07** Conversations are kept; changing or deleting a question also removes what followed it, for the model too. (`src-tauri/src/agent/conversations/store.rs`)
+- **FR-AI-08** Each answer shows its tokens and cost; a price that is not known is shown as unknown, never as zero. (`src-tauri/src/agent/run/usage.rs`)
+- **FR-AI-09** An answer cannot load a picture from the internet or run a script in the app. (`src/components/agent/Message.tsx`)
+
+### Orders by the Agent
+
+- **FR-AI-10** Trading is off until the trader switches it on; while it is off the model is offered no order tool. (`src-tauri/src/agent/settings/schema.rs`)
+- **FR-AI-11** Every order, change, cancellation and square-off waits for the trader's approval on a card that says in words what will be sent. (`src-tauri/src/agent/tools/orders/mod.rs`)
+- **FR-AI-12** An approval counts once, and only within ten minutes. (`src-tauri/src/agent/safety/approval.rs`)
+- **FR-AI-13** A card whose order details did not arrive cannot be approved. (`src/components/agent/OrderApproval.tsx`)
+- **FR-AI-14** After the approval the app still checks the trader's own limits, and an order over a limit is not sent. (`src-tauri/src/agent/safety/risk/mod.rs`)
+- **FR-AI-15** The value and price limits need a current price: when none can be read, those two checks are skipped and the other limits still apply. (`src-tauri/src/agent/safety/risk/mod.rs`)
+- **FR-AI-16** The limits are checked on what is really sent: for a smart order the difference to the position, for a change the order in the order book. (`src-tauri/src/agent/tools/orders/smart.rs`)
+- **FR-AI-17** A smart order is not sent when the position has changed since the card was shown. (`src-tauri/src/agent/tools/orders/smart.rs`)
+- **FR-AI-18** An order whose answer was lost is reported as unknown, and the same order is not sent a second time. (`src-tauri/src/agent/tools/orders/pipeline.rs`)
+- **FR-AI-19** The count of orders and the check for repeated orders continue after a restart of the app. (`src-tauri/src/agent/safety/counters.rs`)
+- **FR-AI-20** The Agent's kill switch, set on the page or by a file in the data folder, stops every order tool, cancellations included. (`src-tauri/src/agent/safety/kill_switch.rs`)
+- **FR-AI-21** In analyzer mode the Agent's orders go to the sandbox; in Semi-Auto new orders wait in the Action Center and changes and cancellations are refused. (`src-tauri/src/agent/tools/orders/pipeline.rs`)
+- **FR-AI-22** Every attempt, result and decision is kept in an audit trail, without keys or passwords. (`src-tauri/src/agent/safety/audit/mod.rs`)
+
+### What the Agent writes and draws
+
+- **FR-AI-23** A workflow the Agent wrote is saved only after approval, and is saved switched off. (`src-tauri/src/agent/tools/flow_gen.rs`)
+- **FR-AI-24** An OpenScript file is saved only after approval; an existing one is replaced only when that was asked for, and a copy is kept. (`src-tauri/src/agent/tools/openscript_gen.rs`)
+- **FR-AI-25** The Assistant works on the chart that is on screen when the question is sent, and only adds and removes marks of its own. (`src-tauri/src/agent/chart_contract.rs`)
+
+### Web search
+
+- **FR-AI-26** A search on the web contains only words the trader wrote; nothing the model invented or read elsewhere leaves the app. (`src-tauri/src/agent/websearch/taint.rs`)
+- **FR-AI-27** A page is opened only when the trader gave its address, or named its company, or a search in the same turn found it, and never inside the trader's own network. (`src-tauri/src/agent/websearch/fetch_url.rs`)
+- **FR-AI-28** Text from the web reaches the model marked as somebody else's words. (`src-tauri/src/agent/tools/websearch/mod.rs`)
+- **FR-AI-29** Web calls have a limit for a turn and for a day, and the trader can switch web search off for a turn. (`src-tauri/src/agent/tools/websearch/budget.rs`)
+
+### Voice
+
+- **FR-AI-30** Voice is off until switched on, and the app's window can use the microphone only while it is on. (`src-tauri/src/agent/voice/mod.rs`)
+- **FR-AI-31** Orders by voice need the trading switch and a voice switch of its own. (`src-tauri/src/agent/voice/mod.rs`)
+- **FR-AI-32** Only a plain "yes" in time approves a spoken order, once; it never approves an order that was asked for by typing. (`src-tauri/src/agent/voice/approval.rs`)
+
+### MCP
+
+- **FR-AI-33** The app offers the 51 tools of OpenAlgo web, with the same names, descriptions and inputs. (`src-tauri/src/mcp/catalog/mod.rs`)
+- **FR-AI-34** Every MCP call needs a token; the app stores only its digest, and a revoked token stops working at once. (`src-tauri/src/mcp/store.rs`)
+- **FR-AI-35** A read-only token neither sees nor can use a tool that places, changes or cancels orders or switches the analyzer mode. (`src-tauri/src/mcp/http.rs`)
+- **FR-AI-36** An MCP order goes the way of an API order: analyzer mode and Semi-Auto apply to it. (`src-tauri/src/mcp/dispatch.rs`)
+- **FR-AI-37** A program on another computer or behind a tunnel finds no MCP while Remote MCP is off; programs on the desktop computer itself always do. (`src-tauri/src/mcp/http.rs`)
+- **FR-AI-38** Orders through Remote MCP have a switch of their own that is off at first; until it is on, remote programs can only read. (`src-tauri/src/mcp/store.rs`)
+- **FR-AI-39** The MCP kill switch revokes every token and switches order tools off for all AI programs. (`src-tauri/src/mcp/admin.rs`)
+- **FR-AI-40** Each token has limits on how often it calls and how much one call may ask for. (`src-tauri/src/mcp/research/limits.rs`)
+- **FR-AI-41** Every tool call is recorded with its token, tool and outcome, and with a digest instead of its inputs. (`src-tauri/src/mcp/store.rs`)
+- **FR-AI-42** The local bridge (`mcp` on the command line) takes its token only from the environment, does not open the data folder and sends the token to another computer only over HTTPS. (`src-tauri/src/mcp/stdio.rs`)
+- **FR-AI-43** An order without a clear answer is never reported to the AI program as safe to repeat. (`src-tauri/src/mcp/envelope.rs`)
+- **FR-AI-44** Until the trader has signed in, and after a sign-out, MCP answers that the app is locked. (`src-tauri/src/mcp/http.rs`)
+- **FR-AI-45** A page of another website cannot use MCP through the trader's browser. (`src-tauri/src/mcp/http.rs`)
+
+## Limits and defaults
+
+| Item | Value |
+| --- | --- |
+| Time to approve an order | 10 minutes |
+| Longest answer | 15 minutes, 25 tool calls |
+| Answers at the same time | 6 |
+| Questions | 30 a minute, 32,000 characters each |
+| Files with a question | at most 4, 4 MB each, 8 MB together |
+| Agent orders in a conversation | 20 (the count ends 6 hours after its first order) |
+| Quantity in one order | 10,000 |
+| Value of one order | Rs 5,00,000 |
+| Limit price away from the last price | at most 5% |
+| The same order again | refused for 10 seconds |
+| Funds an order may use | 100% |
+| Cancel all and close all by the Agent | not allowed until switched on |
+| Agent orders only in analyzer mode | off; can be switched on |
+| Web calls | 10 a turn (at most 50), 200 a day (at most 10,000) |
+| Time for a spoken yes | 30 seconds (5 to 300) |
+| Voice ends when nobody speaks | after 180 seconds (30 to 3,600) |
+| MCP tools with a read-only token | 40 of 51 |
+| MCP calls for each token | 60 a minute for market data, 60 for the account, 5 for orders, 120 requests in all |
+| Open MCP event streams | at most 4, 5 minutes each |
+| MCP analysis | 25 symbols in a screen, 8 timeframes, 5,000 bars, 3,660 days |
+| MCP calls kept in the record | the last 5,000 |
+
+## Different from OpenAlgo web
+
+- The limits check what a smart order really sends, and a change against the
+  order in the book. The web checks the larger of target and quantity, and
+  does not check the size or price of a change.
+- The count of orders and the check for repeats survive a restart; the web
+  forgets them.
+- A spoken yes cannot approve an order that was asked for by typing.
+- Amazon Bedrock, SageMaker and Google Vertex are not offered, because the app
+  offers only the providers its own library reaches.
+- MCP takes tokens from the API Key page only. There is no OAuth sign-in for
+  hosted AI services yet, so the setting to approve such programs has no
+  effect, and the page says so.
+- The analysis tools compute 27 indicators and refuse the others.
+
+## Related
+
+- Scenarios: [agent.feature](../bdd/agent.feature),
+  [mcp.feature](../bdd/mcp.feature)
+- [Connecting Claude Desktop and Claude Code](../user/mcp.md)
+- [MCP tool reference](../mcp-tool-reference.md)
+- [orders.md](orders.md), [sandbox.md](sandbox.md),
+  [webhooks.md](webhooks.md) for the tunnel

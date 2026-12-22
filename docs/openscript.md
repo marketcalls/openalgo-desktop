@@ -242,7 +242,10 @@ more than five minutes late (the computer was asleep or OpenAlgo was closed)
 is not run, only logged. A start that is refused at its time (no compiled
 program, the broker not connected, five strategies already running on a
 server) raises an alert on the Health page saying why, which goes once the
-strategy starts.
+strategy starts. A scheduled stop pauses the strategy, as **Pause** does: it
+ends the run and leaves the position for you to manage, unlike **Stop** in the
+panel, which closes it first. No page sets a schedule yet; it is saved through
+`POST /openscript/runner/schedule/<name>`, as on the web.
 
 ### What survives a restart
 
@@ -303,12 +306,6 @@ need the run's secret.
 
 As of this writing:
 
-- The note at the bottom of the **Strategies** panel is the web's text. It
-  says a run "is a process on the server" that closing the browser does not
-  stop, and that a run "stops itself if it changes" when the analyzer
-  setting changes. In the desktop, quitting OpenAlgo pauses every run, and a
-  run's side is fixed at start, so turning analyzer mode on or off does not
-  stop it or move its orders.
 - There is no log viewer in the app; read the files in `openscript_logs`.
 - On the chart, a read finer than the chart whose interval the chart's
   divides, written with its unit (`"1m"` on a five minute chart, `"15m"` on

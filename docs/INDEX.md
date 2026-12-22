@@ -136,6 +136,8 @@ desktop counterpart.
 | --- | --- |
 | First-time contributor setup: dev ports, the `dev_server` example, the shared build folder, the CI gates, code health | [contributing.md](contributing.md) |
 | The rules every change follows: the web compatibility contract, invariants, conventions, code health, known pitfalls | [CLAUDE.md](../CLAUDE.md) |
+| What the app promises, area by area: requirements, limits, and deliberate differences from the web (PRD) | [prd/README.md](prd/README.md) |
+| The same behaviour as Given, When, Then scenarios, each with the test that proves it (BDD) | [bdd/README.md](bdd/README.md) |
 | System design: the two builds, processes, the axum server, the 8765 feed, services, the event bus, the sandbox engine, databases, the key vault, the order reconciler, the OpenScript runner host (a window on desktop, embedded QuickJS on a server) | [architecture.md](architecture.md) |
 | The market data path in detail: broker feeds, fan-out on 8765, folding and skips under load, Socket.IO pushes | [websocket-architecture.md](websocket-architecture.md) |
 | Adding or changing a broker in Rust | [broker-integration-guide.md](broker-integration-guide.md) · the `broker-integration` skill ([.claude/skills/broker-integration/SKILL.md](../.claude/skills/broker-integration/SKILL.md)) |

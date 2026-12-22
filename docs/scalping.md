@@ -18,7 +18,6 @@ Open it from the profile menu, **Scalping** (`/scalping`).
 - [Sandbox and Live](#sandbox-and-live)
 - [Switching brokers, quitting and the next day](#switching-brokers-quitting-and-the-next-day)
 - [Differences from OpenAlgo web](#differences-from-openalgo-web)
-- [Known gaps](#known-gaps)
 - [Developer reference](#developer-reference)
 
 ## Choosing what to trade
