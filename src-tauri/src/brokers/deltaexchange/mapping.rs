@@ -275,6 +275,9 @@ pub struct DeltaOrder {
     pub time_in_force: String,
     #[serde(deserialize_with = "string_lenient")]
     pub created_at: String,
+    /// When it last changed (filled, cancelled), where Delta sends it.
+    #[serde(deserialize_with = "string_lenient")]
+    pub updated_at: String,
 }
 
 impl DeltaOrder {

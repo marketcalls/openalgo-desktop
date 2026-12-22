@@ -193,12 +193,15 @@ pub async fn get_order_book(b: &DeltaBroker, auth: &AuthToken) -> Result<Vec<Ord
         .collect())
 }
 
-/// `get_order_book` with exact sizes.
+/// `get_order_book` with exact sizes: every working order, whatever day
+/// it was placed, plus the orders placed or ended today. The web keeps
+/// those placed today only, so a stop still working at Delta leaves its
+/// book at midnight.
 pub async fn get_order_book_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Order>>> {
-    let mut rows: Vec<DeltaOrder> = b
+    let open: Vec<DeltaOrder> = b
         .signed(
             auth,
             Method::GET,
@@ -210,15 +213,17 @@ pub async fn get_order_book_exact(
     let history: Vec<DeltaOrder> = b
         .signed(auth, Method::GET, "/v2/orders/history", &[], None)
         .await?;
-    rows.extend(history);
     let today = mapping::ist_date(b.now());
+    let ended = history.into_iter().filter(|o| {
+        mapping::is_on_ist_day(&o.created_at, today) || mapping::is_on_ist_day(&o.updated_at, today)
+    });
     let symbols = b.resolver();
     let mut seen = HashSet::new();
-    Ok(rows
-        .iter()
-        .filter(|o| mapping::is_on_ist_day(&o.created_at, today))
+    Ok(open
+        .into_iter()
+        .chain(ended)
         .filter(|o| seen.insert(o.composite_id()))
-        .map(|o| mapping::map_order_exact(o, symbols))
+        .map(|o| mapping::map_order_exact(&o, symbols))
         .collect())
 }
 

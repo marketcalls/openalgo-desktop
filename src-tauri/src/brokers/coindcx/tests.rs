@@ -409,13 +409,37 @@ fn a_cancelled_or_rejected_order_reports_only_what_filled() {
     // (kind, status, total, remaining, cancelled, average price) -> fill
     let cases = [
         (Kind::Futures, "cancelled", 10, 0, Some(10), 0.0, Some(0)),
-        (Kind::Futures, "partially_cancelled", 10, 0, Some(6), 101.5, Some(4)),
+        (
+            Kind::Futures,
+            "partially_cancelled",
+            10,
+            0,
+            Some(6),
+            101.5,
+            Some(4),
+        ),
         (Kind::Futures, "rejected", 10, 0, None, 0.0, Some(0)),
         (Kind::Futures, "filled", 10, 0, Some(0), 101.5, Some(10)),
-        (Kind::Futures, "partially_filled", 10, 7, Some(0), 101.5, Some(3)),
+        (
+            Kind::Futures,
+            "partially_filled",
+            10,
+            7,
+            Some(0),
+            101.5,
+            Some(3),
+        ),
         (Kind::Spot, "cancelled", 10, 0, None, 0.0, Some(0)),
         // The rest still shown as remaining.
-        (Kind::Spot, "partially_cancelled", 10, 6, None, 101.5, Some(4)),
+        (
+            Kind::Spot,
+            "partially_cancelled",
+            10,
+            6,
+            None,
+            101.5,
+            Some(4),
+        ),
         // Something filled, and the row does not say how much.
         (Kind::Spot, "partially_cancelled", 10, 0, None, 101.5, None),
         (Kind::Spot, "cancelled", 10, 0, None, 101.5, None),

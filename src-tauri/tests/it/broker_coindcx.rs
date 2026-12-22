@@ -449,9 +449,15 @@ async fn an_order_is_sent_again_after_a_plain_429() {
 #[tokio::test]
 async fn only_an_explicit_failure_over_http_200_is_a_refusal() {
     for (reply, refused) in [
-        (json!({"message": "success", "status": 200, "code": 200}), false),
+        (
+            json!({"message": "success", "status": 200, "code": 200}),
+            false,
+        ),
         (json!({"message": "Order received"}), false),
-        (json!({"message": "Insufficient funds", "status": "error"}), true),
+        (
+            json!({"message": "Insufficient funds", "status": "error"}),
+            true,
+        ),
         (json!({"message": "Invalid price", "code": 422}), true),
         (json!({"error": "Market is closed"}), true),
     ] {
@@ -473,7 +479,12 @@ async fn a_change_is_never_sent_again_without_a_definite_answer() {
         let m = Mock::default();
         for path in [CANCEL, EDIT, EXIT] {
             m.on("POST", path, status, WEB_PAGE);
-            m.json("POST", path, 200, json!({"message": "success", "code": 200}));
+            m.json(
+                "POST",
+                path,
+                200,
+                json!({"message": "success", "code": 200}),
+            );
         }
         m.json(
             "POST",
@@ -552,7 +563,10 @@ async fn a_futures_entry_is_wrapped_and_carries_the_leverage_it_set() {
 /// refused change is not carried into the order.
 #[tokio::test]
 async fn a_refused_leverage_is_left_out_of_the_order() {
-    let m = futures_account(1.0, json!({"message": "Leverage too high", "status": "error"}));
+    let m = futures_account(
+        1.0,
+        json!({"message": "Leverage too high", "status": "error"}),
+    );
     let o = order_sent(&m, Some(50)).await;
     assert!(o.get("leverage").is_none(), "{o}");
     // A server error while setting it says nothing about the order.
@@ -773,6 +787,77 @@ async fn cancel_all_fails_when_the_open_orders_cannot_be_read() {
     assert!(r.cancelled.is_empty() && !r.failed.is_empty());
 }
 
+const FUTURES_ORDERS: &str = "/exchange/v1/derivatives/futures/orders";
+const DAY_MS: i64 = 86_400_000;
+
+fn futures_order(id: &str, status: &str, created_at: i64, updated_at: i64) -> Value {
+    json!({
+        "id": id, "pair": "B-BTC_USDT", "side": "sell", "status": status,
+        "order_type": "stop_market", "total_quantity": 1.0, "remaining_quantity": 1.0,
+        "stop_price": 50000.0, "created_at": created_at, "updated_at": updated_at,
+    })
+}
+
+/// A stop placed days ago still works at CoinDCX, so it stays in the book.
+/// An older order that ended today is there too, once, as it ended.
+#[tokio::test]
+async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
+    let m = Mock::default();
+    let old = NOW_MS - 3 * DAY_MS;
+    // Open buys and sells, then finished buys and sells.
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        FUTURES_ORDERS,
+        200,
+        json!([
+            futures_order("stop", "untriggered", old, old),
+            futures_order("filling", "open", old, old),
+        ]),
+    );
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        FUTURES_ORDERS,
+        200,
+        json!([
+            futures_order("filling", "filled", old, NOW_MS),
+            futures_order("yesterday", "cancelled", old, NOW_MS - DAY_MS),
+        ]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    m.json("POST", BALANCES, 200, json!([]));
+    let s = serve(&m).await;
+    let book = broker(&s).get_order_book(&auth()).await.unwrap();
+    let mut rows: Vec<(&str, &str)> = book
+        .iter()
+        .map(|o| (o.order_id.as_str(), o.status.as_str()))
+        .collect();
+    rows.sort_unstable();
+    assert_eq!(rows, [("filling", "complete"), ("stop", "open")]);
+}
+
+/// Today's fills of an order placed yesterday are in the trade book.
+#[tokio::test]
+async fn todays_fills_of_an_older_order_are_in_the_trade_book() {
+    let m = Mock::default();
+    let filled = futures_order("a", "filled", NOW_MS - DAY_MS, NOW_MS);
+    m.json("POST", FUTURES_ORDERS, 200, json!([filled]));
+    m.json("POST", FUTURES_ORDERS, 200, json!([]));
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/trades",
+        200,
+        json!([{"order_id": "a", "pair": "B-BTC_USDT", "side": "sell", "price": 50000.0,
+                "quantity": 1.0, "timestamp": NOW_MS}]),
+    );
+    m.json("POST", "/exchange/v1/orders/trade_history", 200, json!([]));
+    let s = serve(&m).await;
+    let trades = broker(&s).get_trade_book(&auth()).await.unwrap();
+    assert_eq!(trades.len(), 1);
+    assert_eq!(trades[0].symbol, "BTCUSDFUT");
+}
+
 /// The order markets, kept in memory in place of the app's database.
 #[derive(Default)]
 struct Kept(Mutex<Vec<OrderMarket>>);
@@ -845,7 +930,10 @@ async fn an_unanswered_spot_buy_is_in_the_book_after_a_restart() {
     let book = after.get_order_book(&auth).await.unwrap();
     assert_eq!(m.calls(ACTIVE)[0].json()["market"], "BTCINR");
     assert_eq!(book.len(), 1);
-    assert_eq!((book[0].order_id.as_str(), book[0].status.as_str()), ("815052513", "open"));
+    assert_eq!(
+        (book[0].order_id.as_str(), book[0].status.as_str()),
+        ("815052513", "open")
+    );
 }
 
 /// INR still locked after cancelling is a buy placed elsewhere, in a
@@ -877,7 +965,8 @@ async fn cancel_all_says_so_when_locked_money_shows_an_order_it_cannot_list() {
 #[tokio::test]
 async fn cancel_all_succeeds_once_the_locked_money_is_released() {
     let m = quiet_account();
-    let balances = |locked: &str| json!([{"currency": "INR", "balance": "10", "locked_balance": locked}]);
+    let balances =
+        |locked: &str| json!([{"currency": "INR", "balance": "10", "locked_balance": locked}]);
     m.json("POST", CREATE, 200, json!({"orders": [{"id": "5"}]}));
     m.json("POST", BALANCES, 200, balances("1"));
     m.json("POST", BALANCES, 200, balances("1"));
@@ -982,7 +1071,12 @@ async fn a_spot_target_is_judged_on_the_whole_coin() {
 #[tokio::test]
 async fn an_unreadable_size_is_an_error_not_flat() {
     let m = Mock::default();
-    m.json("POST", BALANCES, 200, json!([{"currency": "BTC", "balance": null}]));
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([{"currency": "BTC", "balance": null}]),
+    );
     m.json(
         "POST",
         "/exchange/v1/derivatives/futures/positions",

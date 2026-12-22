@@ -143,8 +143,8 @@ impl OrderMarkets {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::brokers::common::symbols::SymbolResolver;
     use crate::brokers::coindcx::CoinDcxBroker;
+    use crate::brokers::common::symbols::SymbolResolver;
     use crate::brokers::{Broker, BrokerRegistry};
     use crate::error::Result;
     use crate::security::keystore::{KeyStore, MemoryKeyStore};
@@ -188,7 +188,9 @@ mod tests {
 
         // A look right after the order does not forget it; one weeks later
         // that still finds the order never asks to.
-        again.nothing_open(vec!["BTCINR".into()], NOW + 60_000).await;
+        again
+            .nothing_open(vec!["BTCINR".into()], NOW + 60_000)
+            .await;
         assert_eq!(again.markets(), ["BTCINR"]);
         again
             .nothing_open(vec!["BTCINR".into()], NOW + 2 * KEEP_MS)
@@ -217,7 +219,9 @@ mod tests {
             OpenOptions {
                 keystore: keys.clone() as Arc<dyn KeyStore>,
                 clock: Arc::new(crate::clock::SystemClock),
-                brokers: Arc::new(BrokerRegistry::with(vec![broker.clone() as Arc<dyn Broker>])),
+                brokers: Arc::new(BrokerRegistry::with(
+                    vec![broker.clone() as Arc<dyn Broker>],
+                )),
             },
         )
         .unwrap()
