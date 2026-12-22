@@ -503,6 +503,23 @@ impl Sandbox {
         .await
     }
 
+    /// An order's limit and trigger price as they were placed, not rounded
+    /// to two decimals as the replies carry them.
+    pub async fn order_prices(&self, orderid: &str) -> SbResult<(Decimal, Decimal)> {
+        let orderid = orderid.to_string();
+        blocking(self.core(), move |c| {
+            c.db.with_conn(|conn| orders::get_by_orderid(conn, c.user(), &orderid))?
+                .map(|o| {
+                    (
+                        o.price.unwrap_or_default(),
+                        o.trigger_price.unwrap_or_default(),
+                    )
+                })
+                .ok_or_else(|| SandboxError::not_found(format!("Order {orderid} not found")))
+        })
+        .await
+    }
+
     /// `openposition`: the session quantity of one position (0 when none).
     pub async fn open_position(
         &self,

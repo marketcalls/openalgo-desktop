@@ -217,6 +217,31 @@ to `123499819` (the web's v3 look is in 1.0.15), and
   token Telegram refuses; a server error or a "too many requests" there no
   longer stops the start.
 
+### Prices and lot sizes finer than two decimals
+
+Currency contracts tick at 0.0025 and most crypto markets finer still, and
+many crypto lots are below one coin. OpenAlgo web rounds in the same places.
+
+- **Modify Order starts from the price you placed.** The Order Book shows
+  two decimals, and the form sent those back: changing only the quantity of
+  an order at 84.3525 moved it to 84.35, and a coin at 0.0049 to 0. For
+  currency and crypto orders the form now reads the order's own price
+  first, and says so if it cannot. `/api/v1/orderbook` still rounds, as the
+  web's does.
+- **The order ticket keeps a price on its tick**: 0.08123 became 0.08 when
+  you left the box. It takes a size below one where the lot is a fraction
+  (0.005 BTC), and nine chart lots of 0.001 are 0.009, not
+  0.009000000000000001.
+- **An order OpenAlgo could not confirm is found again** when its price has
+  more than two decimals. It was compared with the rounded price, never
+  matched, and waited for you on the Health page.
+- **`/api/v1/orderstatus`** gives a crypto order's exact size, as
+  `/api/v1/orderbook` does, and both give a fractional `filled_quantity`
+  where the broker reports one.
+- **Search, the option chain and the OI tools** use the exact lot size
+  (0.01 BTC, not 1). Gamma Exposure on Bitcoin options was a hundred times
+  too large.
+
 ### RMoney
 
 - **Sign in with your saved keys** (marketcalls/openalgo#2849). RMoney no

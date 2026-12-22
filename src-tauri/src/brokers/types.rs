@@ -381,6 +381,9 @@ impl std::fmt::Display for CryptoQuantity {
 pub struct ExactRow<T> {
     pub row: T,
     pub quantity: Decimal,
+    /// An order's exact filled size, where the broker's book reports it;
+    /// `None` on every other row.
+    pub filled: Option<Decimal>,
 }
 
 impl<T> ExactRow<T> {
@@ -389,6 +392,7 @@ impl<T> ExactRow<T> {
         Self {
             row,
             quantity: Decimal::from(units),
+            filled: None,
         }
     }
 }

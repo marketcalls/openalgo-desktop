@@ -14,7 +14,7 @@ use chrono_tz::Asia::Kolkata;
 use http_body_util::BodyExt;
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::mock::{MockBroker, MockCall};
-use openalgo_desktop_lib::brokers::types::{Candle, Order, Position, Quote, Trade};
+use openalgo_desktop_lib::brokers::types::{Candle, ExactRow, Order, Position, Quote, Trade};
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::action_center;
@@ -412,6 +412,7 @@ const ROUTES: &[(&str, &str)] = &[
     ("POST", "/close_all_positions"),
     ("POST", "/cancel_all_orders"),
     ("POST", "/cancel_order"),
+    ("GET", "/order_prices?orderid=1"),
     ("POST", "/modify_order"),
     ("POST", "/modify_gtt_order"),
     ("POST", "/cancel_gtt_order"),
@@ -713,6 +714,113 @@ async fn page_order_actions_run_live_with_the_api_results_and_events() {
     assert_eq!(s, StatusCode::OK);
     // No page action was queued.
     assert_eq!(h.rec.count("action_center.pending_order_created"), 0);
+}
+
+/// Modify sends the form's price back, so the form starts from the price the
+/// order was placed at. The order book rounds it to two decimals, as the
+/// web's does: a currency order at 84.3525 came back as 84.35, and changing
+/// only its quantity moved its price.
+#[tokio::test]
+async fn the_modify_form_gets_the_prices_the_order_was_placed_at() {
+    let h = H::new(true).await;
+    *h.mock.order_book.lock() = Some(Ok(vec![Order {
+        price: 84.3525,
+        trigger_price: 84.3475,
+        order_type: "SL".into(),
+        ..order_row("77", "trigger pending")
+    }]));
+    let (_, book) = h.api("/api/v1/orderbook", json!({})).await;
+    assert_eq!(book["data"]["orders"][0]["price"], json!(84.35));
+    let (s, v) = h.get("/order_prices?orderid=77").await;
+    assert_eq!(
+        (s, v),
+        (
+            StatusCode::OK,
+            json!({"status": "success",
+                "data": {"price": 84.3525, "trigger_price": 84.3475}})
+        )
+    );
+    let (s, v) = h.get("/order_prices?orderid=78").await;
+    assert_eq!(s, StatusCode::NOT_FOUND, "{v}");
+    let (s, _) = h.get("/order_prices").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST);
+
+    // The sandbox's own order, and never the broker's.
+    h.analyze(true);
+    let mut order = place_body();
+    order["pricetype"] = json!("LIMIT");
+    order["price"] = json!(84.3525);
+    let (s, v) = h.api("/api/v1/placeorder", order).await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    let id = v["orderid"].as_str().unwrap().to_string();
+    let (s, v) = h.get(&format!("/order_prices?orderid={id}")).await;
+    assert_eq!(
+        (s, &v["data"]),
+        (
+            StatusCode::OK,
+            &json!({"price": 84.3525, "trigger_price": 0.0})
+        )
+    );
+    let (s, _) = h.get("/order_prices?orderid=77").await;
+    assert_eq!(s, StatusCode::NOT_FOUND);
+}
+
+/// `/api/v1/orderstatus` reads the same exact sizes as `/orderbook`: an
+/// order for 0.5 of a coin read 0, and its fraction filled was left out.
+#[tokio::test]
+async fn order_status_and_book_carry_a_fractional_crypto_size() {
+    let h = H::new(true).await;
+    let half = |filled: &str| ExactRow {
+        row: Order {
+            symbol: "BTCUSDT".into(),
+            exchange: "CRYPTO".into(),
+            quantity: 0,
+            reported_filled_quantity: None,
+            ..order_row("91", "open")
+        },
+        quantity: "0.5".parse().unwrap(),
+        filled: Some(filled.parse().unwrap()),
+    };
+    *h.mock.exact_orders.lock() = Some(vec![half("0.125")]);
+    let (s, v) = h
+        .api(
+            "/api/v1/orderstatus",
+            json!({"strategy": "t", "orderid": "91"}),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{v}");
+    assert_eq!(v["data"]["quantity"], json!(0.5));
+    assert_eq!(v["data"]["filled_quantity"], json!(0.125));
+    *h.mock.exact_orders.lock() = Some(vec![half("0")]);
+    let (_, v) = h
+        .api(
+            "/api/v1/orderstatus",
+            json!({"strategy": "t", "orderid": "91"}),
+        )
+        .await;
+    assert_eq!(v["data"]["filled_quantity"], json!(0));
+}
+
+/// The reconciler compares an unconfirmed order's price with the book's, so
+/// it reads the broker's own price: at 84.35 a currency order sent at
+/// 84.3525 was never found, and stayed held for the trader.
+#[tokio::test]
+async fn the_reconcilers_book_keeps_the_brokers_own_prices() {
+    use openalgo_desktop_lib::strategy::dispatch::{AppGateway, OrderGateway, RunMode};
+    let h = H::new(true).await;
+    let at = |order_type: &str| Order {
+        price: 84.3525,
+        trigger_price: 84.3475,
+        order_type: order_type.into(),
+        ..order_row(order_type, "open")
+    };
+    *h.mock.order_book.lock() = Some(Ok(vec![at("SL"), at("MARKET")]));
+    let rows = AppGateway::new(Arc::downgrade(&h.ctx))
+        .order_book_rows(RunMode::Live)
+        .await
+        .unwrap();
+    assert_eq!((rows[0].price, rows[0].trigger_price), (84.3525, 84.3475));
+    assert_eq!(rows[1].price, 0.0, "a MARKET order carries no price");
 }
 
 #[tokio::test]

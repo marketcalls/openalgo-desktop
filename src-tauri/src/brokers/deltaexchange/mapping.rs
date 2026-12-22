@@ -328,6 +328,7 @@ pub fn map_order_exact(o: &DeltaOrder, symbols: &SymbolResolver) -> ExactRow<Ord
     ExactRow {
         row: map_order(o, symbols),
         quantity: dec(&o.size).normalize(),
+        filled: None,
     }
 }
 
@@ -381,6 +382,7 @@ pub fn map_trade_exact(t: &DeltaFill, symbols: &SymbolResolver) -> ExactRow<Trad
     ExactRow {
         row: map_trade(t, symbols),
         quantity: dec(&t.size).normalize(),
+        filled: None,
     }
 }
 
@@ -512,6 +514,7 @@ pub fn map_position_exact(p: &RawPosition, symbols: &SymbolResolver) -> ExactRow
     ExactRow {
         row: position_whole(p, symbols),
         quantity: p.size.normalize(),
+        filled: None,
     }
 }
 

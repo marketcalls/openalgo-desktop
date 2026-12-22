@@ -53,6 +53,18 @@ pub async fn cancel_order(State(ctx): Ctx, body: JsonBody) -> Response {
     send(ui::cancel_order(&ctx, &body.0).await)
 }
 
+/// GET /order_prices?orderid= (desktop only): the prices the Modify form
+/// starts from.
+pub async fn order_prices(State(ctx): Ctx, Query(q): Query<HashMap<String, String>>) -> Response {
+    let Some(orderid) = q.get("orderid").filter(|o| !o.is_empty()) else {
+        return send(crate::services::core::Reply::error(
+            400,
+            "Order ID is required",
+        ));
+    };
+    send(crate::services::account_service::order_prices(&ctx, orderid).await)
+}
+
 /// POST /modify_order
 pub async fn modify_order(State(ctx): Ctx, body: JsonBody) -> Response {
     send(ui::modify_order(&ctx, &body.0).await)

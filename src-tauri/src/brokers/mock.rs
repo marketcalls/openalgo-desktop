@@ -213,6 +213,9 @@ pub struct MockBroker {
     /// after the feed forgot its references and before a new session
     /// begins (`BrokerRuntime::activate`). Taken on first use.
     pub logout_gate: Mutex<Option<std::sync::Arc<PlaceGate>>>,
+    /// The order book with exact sizes, as a crypto broker reports it;
+    /// `None` answers the whole-unit `order_book`.
+    pub exact_orders: Mutex<Option<Vec<ExactRow<Order>>>>,
     /// Contract multipliers by token sent with the master.
     pub contract_values: Mutex<HashMap<String, f64>>,
     /// The strategy of each live placement the order service sent.
@@ -304,6 +307,7 @@ impl MockBroker {
             depth_feed: Mutex::new(None),
             logouts: Mutex::new(0),
             logout_gate: Mutex::new(None),
+            exact_orders: Mutex::new(None),
             contract_values: Mutex::new(HashMap::new()),
             carry: Mutex::new(None),
             carried: Mutex::new(None),
@@ -627,6 +631,21 @@ impl Broker for MockBroker {
     async fn get_order_book(&self, _: &AuthToken) -> Result<Vec<Order>> {
         self.record(MockCall::OrderBook);
         out(&self.order_book, Vec::new)
+    }
+    async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
+        if let Some(rows) = self.exact_orders.lock().clone() {
+            return Ok(rows);
+        }
+        let whole = |o: Order| {
+            let units = i64::from(o.quantity);
+            ExactRow::whole(o, units)
+        };
+        Ok(self
+            .get_order_book(auth)
+            .await?
+            .into_iter()
+            .map(whole)
+            .collect())
     }
     async fn get_trade_book(&self, _: &AuthToken) -> Result<Vec<Trade>> {
         self.record(MockCall::TradeBook);

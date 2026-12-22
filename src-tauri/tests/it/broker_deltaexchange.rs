@@ -1358,6 +1358,7 @@ fn closing_a_fractional_crypto_position_sells_its_exact_size() {
             sell_value: 0.0,
         },
         quantity: Decimal::from_str(q).unwrap(),
+        filled: None,
     };
     let rows = [
         pos("BTCINR", "CNC", "0.0105"),

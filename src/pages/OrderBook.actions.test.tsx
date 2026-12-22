@@ -19,8 +19,10 @@ const mocks = vi.hoisted(() => ({
   modifyOrder: vi.fn(),
   getQuotes: vi.fn(),
 }))
+const getOrderPrices = vi.hoisted(() => vi.fn())
 
 vi.mock('@/api/trading', () => ({ tradingApi: mocks }))
+vi.mock('@/api/orderPrices', () => ({ getOrderPrices }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
 }))
@@ -172,6 +174,50 @@ describe('Order book', () => {
     const [, body] = mocks.modifyOrder.mock.calls[0]
     expect(body).toMatchObject({ pricetype: 'LIMIT', price: 799.05, quantity: 10 })
     expect(body).not.toHaveProperty('trigger_price')
+  })
+
+  // The book rounds to two decimals, so on a finer tick the form reads the
+  // order's own price; changing only the quantity used to send 84.35.
+  describe('on a tick finer than two decimals', () => {
+    const USDINR = order({ symbol: 'USDINR30OCT26FUT', exchange: 'CDS', price: 84.35 })
+    const openModify = async () => {
+      await renderBook([OPEN_LIMIT, USDINR])
+      const name = 'Modify order for USDINR30OCT26FUT'
+      fireEvent.click(screen.getByRole('button', { name }))
+      return screen.findByRole('dialog')
+    }
+
+    it('starts from the price the order was placed at', async () => {
+      getOrderPrices.mockResolvedValue({ price: 84.3525, trigger_price: 0 })
+      const dialog = await openModify()
+      await waitFor(() => expect(within(dialog).getByLabelText('Price')).toHaveValue(84.3525))
+      fireEvent.change(within(dialog).getByLabelText('Quantity'), { target: { value: '20' } })
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Modify Order' }))
+
+      await waitFor(() => expect(mocks.modifyOrder).toHaveBeenCalledTimes(1))
+      expect(mocks.modifyOrder.mock.calls[0][1]).toMatchObject({ price: 84.3525, quantity: 20 })
+    })
+
+    it('sends nothing until the price has been read', async () => {
+      getOrderPrices.mockReturnValue(new Promise(() => {}))
+      const dialog = await openModify()
+      expect(within(dialog).getByRole('button', { name: 'Modify Order' })).toBeDisabled()
+      expect(within(dialog).getByRole('status')).toHaveTextContent('exact price')
+    })
+
+    it('says so when the price cannot be read', async () => {
+      getOrderPrices.mockRejectedValue(new Error('network'))
+      const dialog = await openModify()
+      expect(await within(dialog).findByText(/rounded to 2 decimals/)).toBeInTheDocument()
+      expect(within(dialog).getByRole('button', { name: 'Modify Order' })).toBeEnabled()
+    })
+  })
+
+  it('does not ask for a price the book already shows exactly', async () => {
+    await renderBook([OPEN_LIMIT])
+    fireEvent.click(screen.getByRole('button', { name: 'Modify order for SBIN' }))
+    await screen.findByRole('dialog')
+    expect(getOrderPrices).not.toHaveBeenCalled()
   })
 
   it('says so when the order book cannot be loaded', async () => {

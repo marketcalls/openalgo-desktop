@@ -65,6 +65,19 @@ pub fn order_row(o: &Order) -> Value {
     row
 }
 
+/// An order row with the prices as the broker gave them, for code that
+/// compares them with what was sent or sends them back. The public book
+/// rounds to two decimals, as the web's does, which is not the order's
+/// price on a finer tick (currency at 0.0025, most crypto).
+pub fn unrounded_order_row(o: &Order) -> Value {
+    let mut row = order_row(o);
+    if !o.order_type.eq_ignore_ascii_case("MARKET") {
+        set(&mut row, "price", json!(o.price));
+    }
+    set(&mut row, "trigger_price", json!(o.trigger_price));
+    row
+}
+
 /// The `order_tag` key a broker's web book rows carry (Kotak `GuiOrdId`,
 /// web #2145); other brokers' rows have no such key.
 fn with_order_tag(row: &mut Value, tag: Option<&str>) {
@@ -210,6 +223,9 @@ pub fn exact_order_row(e: &ExactRow<Order>) -> Value {
     let mut row = order_row(&e.row);
     if is_crypto_row(&e.row.exchange) {
         set(&mut row, "quantity", crypto_size(e.quantity));
+        if let Some(filled) = e.filled {
+            set(&mut row, "filled_quantity", crypto_size(filled));
+        }
     }
     row
 }
@@ -428,24 +444,64 @@ pub async fn order_status(ctx: &AppState, req: &Value) -> Reply {
         Ok(h) => h,
         Err(r) => return r,
     };
-    let orders = match h.broker.get_order_book(&h.auth).await {
-        Ok(o) => o,
+    let found = match live_order(&h, &orderid).await {
+        Ok(found) => found,
         Err(e) => return broker_fail(&e),
     };
-    let Some(order) = orders.iter().find(|o| o.order_id == orderid) else {
+    let Some(exact) = found else {
         return Reply::error(404, format!("Order {} not found", orderid));
     };
+    let order = &exact.row;
     let mut average_price = 0.0;
     if order.status.eq_ignore_ascii_case("complete") {
         if let Ok(trades) = h.broker.get_trade_book(&h.auth).await {
             average_price = traded_average_price(order, &trades).unwrap_or(0.0);
         }
     }
-    let mut row = order_row(order);
-    if let Some(m) = row.as_object_mut() {
-        m.insert("average_price".into(), float(average_price));
-    }
+    let mut row = exact_order_row(&exact);
+    set(&mut row, "average_price", float(average_price));
     Reply::ok(json!({"status": "success", "data": row}))
+}
+
+/// One order from the connected broker's book, with its exact size on a
+/// crypto venue.
+async fn live_order(
+    h: &BrokerHandle,
+    orderid: &str,
+) -> crate::error::Result<Option<ExactRow<Order>>> {
+    let rows = h.broker.get_order_book_exact(&h.auth).await?;
+    Ok(rows.into_iter().find(|e| e.row.order_id == orderid))
+}
+
+/// The limit and trigger price of one order as the broker holds them, for
+/// the Order Book page's Modify form: the public book it lists from rounds
+/// both to two decimals, and a modification sends the form's price back.
+pub async fn order_prices(ctx: &AppState, orderid: &str) -> Reply {
+    let analyze = match analyze_mode(ctx) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    if analyze {
+        return match ctx.sandbox.order_prices(orderid).await {
+            Ok((price, trigger)) => prices_reply(crypto_float(price), crypto_float(trigger)),
+            Err(e) => Reply::sandbox(&e),
+        };
+    }
+    let h = match handle(ctx) {
+        Ok(h) => h,
+        Err(r) => return r,
+    };
+    match live_order(&h, orderid).await {
+        Ok(Some(e)) => prices_reply(json!(e.row.price), json!(e.row.trigger_price)),
+        Ok(None) => Reply::error(404, "This order is no longer in the order book."),
+        Err(e) => broker_fail(&e),
+    }
+}
+
+fn prices_reply(price: Value, trigger_price: Value) -> Reply {
+    Reply::ok(json!({"status": "success", "data": {
+        "price": price, "trigger_price": trigger_price,
+    }}))
 }
 
 /// `openposition`.
