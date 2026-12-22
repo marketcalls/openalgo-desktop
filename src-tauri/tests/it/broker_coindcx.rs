@@ -18,6 +18,7 @@ use openalgo_desktop_lib::brokers::coindcx::ratelimit::Pacing;
 use openalgo_desktop_lib::brokers::coindcx::stream_relay::Endpoints;
 use openalgo_desktop_lib::brokers::coindcx::CoinDcxBroker;
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
+use openalgo_desktop_lib::brokers::common::outcome::{self, PlaceOutcome};
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials};
@@ -387,6 +388,112 @@ async fn place_without_an_id_or_a_failure_is_never_a_refusal() {
             matches!(e, AppError::Uncertain(_))
         };
         assert!(unknown, "{status} {reply}: {e:?}");
+    }
+}
+
+const CREATE: &str = "/exchange/v1/orders/create";
+/// The page CoinDCX's hosts answer from Cloudflare.
+const WEB_PAGE: &str = "<!DOCTYPE html><html><body>Service unavailable</body></html>";
+
+/// What one BTCINR order did, answered by `m`.
+async fn placed(m: &Mock) -> PlaceOutcome {
+    let s = serve(m).await;
+    let b = broker(&s);
+    let (auth, o, q) = (auth(), order("BTCINR", "LIMIT", 1.0), qty("1"));
+    outcome::classify(&outcome::placing(b.place_order_exact(&auth, &o, &q)).await)
+}
+
+/// A server error or a web page may stand for an order that was placed:
+/// it is sent once, and stays unconfirmed. The web repeats both.
+#[tokio::test]
+async fn an_order_is_never_sent_again_after_a_server_error_or_a_web_page() {
+    for (status, body) in [
+        (503, WEB_PAGE),
+        (403, WEB_PAGE),
+        (502, WEB_PAGE),
+        (500, r#"{"message": "Something went wrong"}"#),
+        (504, ""),
+    ] {
+        let m = Mock::default();
+        m.on("POST", CREATE, status, body);
+        // A second send would be answered as placed.
+        m.json("POST", CREATE, 200, json!({"orders": [{"id": "2"}]}));
+        let done = placed(&m).await;
+        assert!(done.is_uncertain(), "{status} {body}: {done:?}");
+        assert_eq!(m.calls(CREATE).len(), 1, "{status} {body}");
+        if let PlaceOutcome::Uncertain { reason, .. } = done {
+            assert!(!reason.contains("limiting"), "{status}: {reason}");
+        }
+    }
+}
+
+/// A plain 429 says the order was not taken, so it is sent again.
+#[tokio::test]
+async fn an_order_is_sent_again_after_a_plain_429() {
+    let m = Mock::default();
+    m.on("POST", CREATE, 429, "");
+    m.json("POST", CREATE, 200, json!({"orders": [{"id": "7"}]}));
+    assert_eq!(
+        placed(&m).await,
+        PlaceOutcome::Accepted {
+            order_id: "7".into()
+        }
+    );
+    assert_eq!(m.calls(CREATE).len(), 2);
+}
+
+/// `{"message": "success"}` without an id may be a placed order; an error
+/// status or a failure code is CoinDCX's refusal.
+#[tokio::test]
+async fn only_an_explicit_failure_over_http_200_is_a_refusal() {
+    for (reply, refused) in [
+        (json!({"message": "success", "status": 200, "code": 200}), false),
+        (json!({"message": "Order received"}), false),
+        (json!({"message": "Insufficient funds", "status": "error"}), true),
+        (json!({"message": "Invalid price", "code": 422}), true),
+        (json!({"error": "Market is closed"}), true),
+    ] {
+        let m = Mock::default();
+        m.json("POST", CREATE, 200, reply.clone());
+        let done = placed(&m).await;
+        assert_eq!(done.is_uncertain(), !refused, "{reply}: {done:?}");
+    }
+}
+
+/// A cancel, a price change or an exit that met a server error or a web
+/// page is sent once and says it may have been made.
+#[tokio::test]
+async fn a_change_is_never_sent_again_without_a_definite_answer() {
+    const CANCEL: &str = "/exchange/v1/orders/cancel";
+    const EDIT: &str = "/exchange/v1/derivatives/futures/orders/edit";
+    const EXIT: &str = "/exchange/v1/derivatives/futures/positions/exit";
+    for status in [403, 503] {
+        let m = Mock::default();
+        for path in [CANCEL, EDIT, EXIT] {
+            m.on("POST", path, status, WEB_PAGE);
+            m.json("POST", path, 200, json!({"message": "success", "code": 200}));
+        }
+        m.json(
+            "POST",
+            "/exchange/v1/derivatives/futures/positions",
+            200,
+            json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": 1.0}]),
+        );
+        let s = serve(&m).await;
+        // A host that keeps answering pages would refuse the next call.
+        let b = broker(&s);
+        let cancel = b.cancel_order(&auth(), "815052513").await.unwrap_err();
+        let m_ = modify(UUID, "BTCUSDFUT", "LIMIT", 100.5);
+        let edit = b.modify_order_exact(&auth(), &m_, &qty("1")).await;
+        for e in [cancel, edit.unwrap_err()] {
+            assert!(e.client_message().contains("may have been made"), "{e:?}");
+        }
+        let exits = b.close_all_positions(&auth()).await.unwrap();
+        assert!(exits.placed.is_empty());
+        assert_eq!(exits.uncertain, ["BTCUSDFUT (CRYPTO)"]);
+        for path in [CANCEL, EDIT, EXIT] {
+            assert_eq!(m.calls(path).len(), 1, "{status} {path}");
+        }
     }
 }
 

@@ -5,6 +5,7 @@
 //! work with a signed `POST /exchange/v1/users/info`; the stored session is
 //! `api_key:api_secret`, encrypted at rest like every broker token.
 
+use super::client::Effect;
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
 use crate::brokers::types::AuthToken;
@@ -92,10 +93,10 @@ pub async fn authenticate(b: &CoinDcxBroker, creds: BrokerCredentials) -> Result
         .rest()
         .private(
             (&key, &secret),
-            Method::POST,
-            "/exchange/v1/users/info",
+            (Method::POST, "/exchange/v1/users/info"),
             &json!({}),
             Clock::Private,
+            Effect::Read,
         )
         .await?;
     match r.status {

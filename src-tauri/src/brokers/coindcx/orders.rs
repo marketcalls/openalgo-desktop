@@ -11,9 +11,13 @@
 //!   way forward;
 //! * spot order ids are numbers, futures ids UUIDs: cancel and modify are
 //!   routed by the id's shape;
-//! * a refusal answered over HTTP 200 is a refusal.
+//! * a refusal answered over HTTP 200 is a refusal, when it says so: an
+//!   error status, an `error` or a failure code. A `message` alone does
+//!   not: CoinDCX's success answers carry one;
+//! * a server error or a web page answers nothing: an order may have been
+//!   placed (unconfirmed), a change may have been made.
 
-use super::client::{failure, Reply};
+use super::client::Reply;
 use super::mapping::{plain, plain_f64, to_number, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
@@ -180,17 +184,42 @@ pub fn created_id(r: &Reply) -> Option<String> {
     (r.ok() && !id.is_empty()).then_some(id)
 }
 
-/// A placement answer without an order id: a refusal on a 4xx or on a
-/// 2xx that carries CoinDCX's own failure (the web's refusal over 200),
-/// unknown on a server error or a 2xx that says nothing.
+/// What a trader reads when a cancel or a change got no definite answer.
+pub const UNCONFIRMED_CHANGE: &str = "CoinDCX did not confirm this change. It may have been made: check the order book before trying again.";
+
+/// CoinDCX's own failure in a body: an error status, an `error`, or a code
+/// of 400 and up. A `message` alone is not one (`{"message": "success"}`).
+fn says_failed(data: Option<&Value>) -> bool {
+    let Some(Value::Object(o)) = data else {
+        return false;
+    };
+    let failure_code = |k: &str| to_number(o.get(k)).is_some_and(|n| n >= 400.0);
+    let status = super::mapping::text(o.get("status")).to_ascii_lowercase();
+    matches!(status.as_str(), "error" | "failed" | "failure")
+        || failure_code("status")
+        || failure_code("code")
+        || !super::mapping::text(o.get("error")).is_empty()
+}
+
+/// A placement (or a position exit) that was not acknowledged: a refusal
+/// on a 4xx or a 2xx that carries CoinDCX's own failure (the web's refusal
+/// over 200), unknown on a server error, a web page or a 2xx that says
+/// nothing.
 fn not_placed(r: &Reply) -> AppError {
-    let failed = r.data.as_ref().is_some_and(|d| {
-        let status = d.get("status").and_then(Value::as_str).unwrap_or("");
-        matches!(status, "error" | "failed" | "failure")
-            || d.get("message").is_some()
-            || d.get("error").is_some()
-    });
-    outcome::not_accepted(r.status, failed, r.message())
+    if r.data.is_none() && r.inconclusive() {
+        outcome::note_server_error();
+        return AppError::uncertain(outcome::UNCERTAIN_MESSAGE, None);
+    }
+    outcome::not_accepted(r.status, says_failed(r.data.as_ref()), r.message())
+}
+
+/// A cancel or a change CoinDCX did not acknowledge: its refusal, or that
+/// it may have been made.
+fn not_changed(r: &Reply) -> AppError {
+    if r.inconclusive() {
+        return AppError::Broker(UNCONFIRMED_CHANGE.into());
+    }
+    outcome::refusal_with_status(if r.status == 200 { 400 } else { r.status }, r.message())
 }
 
 impl CoinDcxBroker {
@@ -204,21 +233,14 @@ impl CoinDcxBroker {
         let r = match kind {
             Tradable::Spot => {
                 let body = spot_payload(o, q, &new_client_order_id())?;
-                self.signed(
-                    auth,
-                    Method::POST,
-                    "/exchange/v1/orders/create",
-                    &body,
-                    Clock::Order,
-                )
-                .await?
+                self.write(auth, "/exchange/v1/orders/create", &body, Clock::Order)
+                    .await?
             }
             Tradable::Perpetual => {
                 let leverage = self.leverage_for(&o.instrument.brsymbol);
                 let body = json!({"order": futures_payload(o, q, leverage)?});
-                self.signed(
+                self.write(
                     auth,
-                    Method::POST,
                     "/exchange/v1/derivatives/futures/orders/create",
                     &body,
                     Clock::Order,
@@ -259,9 +281,8 @@ impl CoinDcxBroker {
             "margin_currency_short_name": MARGIN_CURRENCY,
         });
         let r = self
-            .signed(
+            .write(
                 auth,
-                Method::POST,
                 "/exchange/v1/derivatives/futures/positions/update_leverage",
                 &body,
                 Clock::Private,
@@ -293,19 +314,14 @@ impl CoinDcxBroker {
                 json!({"id": id}),
             )
         };
-        let r = self
-            .signed(auth, Method::POST, path, &body, Clock::Order)
-            .await?;
+        let r = self.write(auth, path, &body, Clock::Order).await?;
         if r.ok() && acknowledged(r.data.as_ref()) {
             Ok(OrderResponse {
                 order_id: id.to_string(),
                 message: None,
             })
         } else {
-            Err(outcome::refusal_with_status(
-                if r.status == 200 { 400 } else { r.status },
-                r.message(),
-            ))
+            Err(not_changed(&r))
         }
     }
 
@@ -357,19 +373,14 @@ impl CoinDcxBroker {
                 json!({"id": id, "total_quantity": plain(q.as_decimal()), "price": price}),
             )
         };
-        let r = self
-            .signed(auth, Method::POST, path, &body, Clock::Order)
-            .await?;
+        let r = self.write(auth, path, &body, Clock::Order).await?;
         if r.ok() && (r.list().is_some() || acknowledged(r.data.as_ref())) {
             Ok(OrderResponse {
                 order_id: id.to_string(),
                 message: None,
             })
         } else {
-            Err(outcome::refusal_with_status(
-                if r.status == 200 { 400 } else { r.status },
-                r.message(),
-            ))
+            Err(not_changed(&r))
         }
     }
 
@@ -468,9 +479,8 @@ impl CoinDcxBroker {
             );
             let exit = async {
                 let r = self
-                    .signed(
+                    .write(
                         auth,
-                        Method::POST,
                         "/exchange/v1/derivatives/futures/positions/exit",
                         &json!({"id": id}),
                         Clock::Order,
@@ -481,13 +491,8 @@ impl CoinDcxBroker {
                         order_id: id.clone(),
                         message: None,
                     })
-                } else if r.status >= 500 {
-                    Err(failure(&r))
                 } else {
-                    Err(outcome::refusal_with_status(
-                        if r.status == 200 { 400 } else { r.status },
-                        r.message(),
-                    ))
+                    Err(not_placed(&r))
                 }
             };
             out.record(&label, outcome::placing(exit).await);

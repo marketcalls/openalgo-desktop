@@ -8,10 +8,15 @@
 //!
 //! A throttle answer (HTTP 429, or the Cloudflare page CoinDCX's hosts
 //! answer a burst with: a 403 or 503 whose body is HTML) cools the host
-//! down (`ratelimit::Pacing::penalize`) and the call is sent again at most
-//! twice while the cool-down is short. A throttled request was not
-//! processed, so an order is retried too, as on the web; a timeout or a
-//! dropped send never is.
+//! down (`ratelimit::Pacing::penalize`) and a read is sent again at most
+//! twice while the cool-down is short.
+//!
+//! A write ([`Effect::Write`]: an order, a change, a cancel, an exit) is
+//! sent again only after a plain HTTP 429, which says it was not taken. A
+//! 503 is CoinDCX being down, perhaps after it took the order, and a web
+//! page does not say who answered: either may stand for a placed order, so
+//! neither is repeated and an order stays unconfirmed (the web repeats
+//! both). A timeout or a dropped send is never repeated.
 
 use super::ratelimit::{Clock, Pacing, LIMITED_MESSAGE, MAX_COOLDOWN_WAIT, MAX_RETRIES};
 use crate::brokers::common::outcome;
@@ -35,6 +40,14 @@ fn system_clock_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
+/// Whether a call only reads, or may change an order, a position or a
+/// setting at CoinDCX.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Effect {
+    Read,
+    Write,
+}
+
 /// One answer: the status, the parsed JSON (`None` for an empty or
 /// non-JSON body) and the raw text.
 #[derive(Debug, Clone)]
@@ -52,6 +65,12 @@ impl Reply {
     /// The broker's own words for a failure (web `error_message`).
     pub fn message(&self) -> String {
         error_message(self.data.as_ref(), Some(self.status), &self.text)
+    }
+
+    /// An answer that says nothing about what CoinDCX did with the call: a
+    /// server error, or a web page instead of its JSON.
+    pub fn inconclusive(&self) -> bool {
+        self.status >= 500 || is_html(&self.text)
     }
 
     /// The body as a list, when it is one.
@@ -180,12 +199,13 @@ impl Rest {
         (self.clock)()
     }
 
-    /// Send one request through `clock`, retrying a throttle answer while
-    /// the cool-down is short (web `_send`). `build` makes the request
-    /// afresh for each attempt.
+    /// Send one request through `clock`, repeating it while the cool-down
+    /// is short when `effect` allows it after this answer (module doc).
+    /// `build` makes the request afresh for each attempt.
     async fn send(
         &self,
         clock: Clock,
+        effect: Effect,
         what: &str,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<Reply> {
@@ -195,9 +215,15 @@ impl Rest {
             let resp = build().send().await?;
             let status = resp.status().as_u16();
             let text = resp.text().await?;
-            if !is_limited(status, &text) {
-                self.pacing.reset_strikes(clock);
-                if status >= 500 {
+            let limited = is_limited(status, &text);
+            let not_taken = status == 429 || (limited && effect == Effect::Read);
+            if !not_taken {
+                if limited {
+                    self.pacing.penalize(clock);
+                } else {
+                    self.pacing.reset_strikes(clock);
+                }
+                if status >= 500 || (limited && effect == Effect::Write) {
                     outcome::note_server_error();
                 }
                 let data = serde_json::from_str::<Value>(&text).ok();
@@ -226,14 +252,14 @@ impl Rest {
     pub async fn private(
         &self,
         creds: (&str, &str),
-        method: Method,
-        path: &str,
+        (method, path): (Method, &str),
         body: &Value,
         clock: Clock,
+        effect: Effect,
     ) -> Result<Reply> {
         let (key, secret) = creds;
         let url = format!("{}{}", self.api_url, path);
-        self.send(clock, path, || {
+        self.send(clock, effect, path, || {
             let text = signed_body(body, self.now_ms());
             self.http
                 .request(method.clone(), &url)
@@ -278,7 +304,7 @@ impl Rest {
         params: &[(&str, String)],
         timeout: Option<Duration>,
     ) -> Result<Reply> {
-        self.send(clock, path, || {
+        self.send(clock, Effect::Read, path, || {
             let mut req = self
                 .http
                 .get(url)

@@ -8,7 +8,7 @@
 //! has a locked balance (a resting sell locks the coin) and those of
 //! today's fills. A read that fails is an error, never an empty book.
 
-use super::client::{failure, Reply};
+use super::client::{failure, Effect, Reply};
 use super::mapping::{self, to_number, Kind, RawPosition, Row, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
@@ -94,6 +94,7 @@ fn list_of(r: &Reply) -> Result<&Vec<Value>> {
 }
 
 impl CoinDcxBroker {
+    /// One signed read.
     pub(crate) async fn signed(
         &self,
         auth: &AuthToken,
@@ -103,7 +104,24 @@ impl CoinDcxBroker {
         clock: Clock,
     ) -> Result<Reply> {
         let creds = super::auth::credentials(auth)?;
-        self.rest().private(creds, method, path, body, clock).await
+        self.rest()
+            .private(creds, (method, path), body, clock, Effect::Read)
+            .await
+    }
+
+    /// One signed call that may change an order, a position or a setting:
+    /// repeated only after a plain HTTP 429 (`client`).
+    pub(crate) async fn write(
+        &self,
+        auth: &AuthToken,
+        path: &str,
+        body: &Value,
+        clock: Clock,
+    ) -> Result<Reply> {
+        let creds = super::auth::credentials(auth)?;
+        self.rest()
+            .private(creds, (Method::POST, path), body, clock, Effect::Write)
+            .await
     }
 
     /// Every page of a futures list call (web `_paged`).
