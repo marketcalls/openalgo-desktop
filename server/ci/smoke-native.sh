@@ -219,6 +219,7 @@ if [ -n "$setup_link" ]; then
     done
     printf '%s\n' "${link#*#}" | in_journal && bad "The setup link's token is in the journal."
 fi
+[ -z "$scripted" ] || link=--exists
 "${here}/account-checks.sh" "$domain" "$password" "$link" || fail=1
 rc=0
 openalgo-ctl setup-link main > /tmp/link.txt 2>&1 || rc=$?
@@ -303,6 +304,15 @@ if [ "$rollback" = --rollback ]; then
         | grep -qx 503 || bad "The instance is not answering after the rollback."
     [ -z "$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -name '*_update')" ] \
         || bad "update.sh kept its backup after the rollback came up."
+fi
+
+# Last while the app runs: the failed webhook calls count against this
+# address. check-host.sh's other checks follow in a step of their own, with
+# the package removed.
+if wait_locked; then
+    "${here}/check-host.sh" bursts "$domain" || fail=1
+else
+    bad "The instance does not answer before the burst check."
 fi
 
 step "apt remove keeps the data"

@@ -3,16 +3,18 @@
 # fresh install over HTTPS, as a trader's browser makes it
 # (docs/server-build.md, W6). Two-factor sign-in is off by default.
 #
-#   server/ci/account-checks.sh <domain> <password> [<setup link>]
+#   server/ci/account-checks.sh <domain> <password> [<setup link>|--exists]
 #
 # Without a setup link (the default install, as on OpenAlgo web): the
 # site says it asks for none, its setup form alone creates the account, and
 # a second form is refused. With a setup link (--setup-link): the site says
 # it asks for one, /setup is refused without its token and with a wrong
-# one, creates the account once with it, and is closed afterwards. Then,
-# for every kind of install: the password alone signs in and opens the
-# keys; the session cookie is HttpOnly, SameSite=Lax and Secure; Profile
-# shows a new authenticator only after the password, never cached.
+# one, creates the account once with it, and is closed afterwards. With
+# --exists (the installer made the account from --admin-user): the setup
+# form is closed from the start. Then, for every kind of install: the
+# password alone signs in and opens the keys; the session cookie is
+# HttpOnly, SameSite=Lax and Secure; Profile shows a new authenticator only
+# after the password, never cached.
 
 # `ok` only prints, so `test && ok || bad` cannot run both.
 # shellcheck disable=SC2015
@@ -53,7 +55,13 @@ asks_link() {
     req "${site}/auth/check-setup" >/dev/null
     sed -n 's/.*"needs_setup_link": *\([a-z]*\).*/\1/p' "$tmp/b"
 }
-if [ -n "$link" ]; then
+if [ "$link" = --exists ]; then
+    echo "== The account the installer made"
+    [ "$(asks_link)" = false ] && ok "the site asks for no setup link" || bad "The site asks for a setup link: $(head -c 300 "$tmp/b")"
+    code=$(post /setup "{${other}}")
+    [ "$code" = 400 ] && grep -q 'already exists' "$tmp/b" && ok "the setup form is refused; setup is closed" \
+        || bad "/setup beside the installer's account answered ${code}: $(head -c 300 "$tmp/b")"
+elif [ -n "$link" ]; then
     echo "== The account from the setup link"
     token="${link#*#}"
     [ "$(asks_link)" = true ] && ok "the site asks for its setup link" || bad "The site does not say it asks for its link: $(head -c 300 "$tmp/b")"

@@ -17,11 +17,16 @@
 #       running), the kernel settings applied, the journal capped, SSH and
 #       forwarding untouched, the firewall, and nginx (server_tokens off,
 #       the sign-in limit live and not spent by cross-site requests, HTTP/2,
-#       the limits on the API, pages and webhooks not below the app's: 60
-#       webhook requests at once all reach the app), and in every install log
-#       the firewall set up before the certificate. --fail2ban turns fail2ban on as
-#       a trader answering yes does and checks the jails and the sign-in
-#       filter against a real log line.
+#       the limits on the API, pages and webhooks not below the app's), and
+#       in every install log the firewall set up before the certificate.
+#       --fail2ban turns fail2ban on as a trader answering yes does and
+#       checks the jails and the sign-in filter against a real log line.
+#       Native: also passes with the package removed, as smoke-native.sh
+#       leaves it. Docker: with the bursts below, since the app still runs.
+#
+#   server/ci/check-host.sh bursts <domain>
+#       With the app running: 60 webhook requests at once, and 60 of a page's
+#       files, all reach the app.
 
 # `ok` only prints, so `test && ok || bad` cannot run both.
 # shellcheck disable=SC2015
@@ -167,6 +172,15 @@ check_burst() {
     fi
 }
 
+check_bursts() {
+    local domain="$1"
+    step "nginx passes a burst on to the app"
+    check_burst "$domain" /strategy/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /chartink/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /flow/webhook/ci-not-a-webhook POST
+    check_burst "$domain" /favicon.ico GET
+}
+
 check_nginx() {
     local domain="$1" code limited=0 cross=0 h
     step "nginx: server_tokens, HTTP/2, the request limits"
@@ -185,10 +199,6 @@ check_nginx() {
         || bad "The site does not take a burst of 200 page and webhook requests."
     [ "$(grep -c 'limit_conn openalgo_feed 40;' /tmp/nginx-T.txt)" -ge 2 ] \
         || bad "The feed (/ws and /ws/) has no connection limit per address."
-    check_burst "$domain" /strategy/webhook/ci-not-a-webhook POST
-    check_burst "$domain" /chartink/webhook/ci-not-a-webhook POST
-    check_burst "$domain" /flow/webhook/ci-not-a-webhook POST
-    check_burst "$domain" /favicon.ico GET
     [ "$(grep -Ec '^[[:space:]]*server_tokens off;' /tmp/nginx-T.txt)" -ge 4 ] || bad "server_tokens is not off in every OpenAlgo server block."
     h=$(curl -sk -m 10 -D - -o /dev/null "https://${domain}/" | tr -d '\r' | grep -i '^server:' || true)
     [ "$h" = "Server: nginx" ] || [ "$h" = "server: nginx" ] && ok "Server header names no version" || bad "Server header: ${h:-none}."
@@ -248,8 +258,10 @@ case "${1:-}" in
         check_logs_and_ssh
         check_firewall_first
         check_nginx "$domain"
+        [ "$mode" != docker ] || check_bursts "$domain"
         [ "${4:-}" != --fail2ban ] || check_fail2ban "$domain"
         ;;
-    *) echo "Use: check-host.sh prepare [--ufw-ssh-only] | check <domain> <native|docker> [--fail2ban]" >&2; exit 2 ;;
+    bursts) check_bursts "${2:?give the domain}" ;;
+    *) echo "Use: check-host.sh prepare [--ufw-ssh-only] | check <domain> <native|docker> [--fail2ban] | bursts <domain>" >&2; exit 2 ;;
 esac
 exit "$fail"
