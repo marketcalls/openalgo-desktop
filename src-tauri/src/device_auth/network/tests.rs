@@ -144,9 +144,17 @@ async fn host_is_recognised_cases() {
 
 /// The sentences the app shows as they are (design 6.6).
 #[test]
-fn the_refusals_name_desktop_and_the_way_out() {
-    assert!(HTTPS_REQUIRED.contains("ngrok address"));
-    assert!(UNPLACED.contains("local network"));
+fn the_refusals_name_the_way_out_of_this_build() {
+    if crate::edition::SERVER {
+        // The server build has no tunnel and no local network to offer.
+        for s in [HTTPS_REQUIRED, UNPLACED] {
+            assert!(s.contains("https address"), "{}", s);
+            assert!(!s.contains("ngrok"), "{}", s);
+        }
+    } else {
+        assert!(HTTPS_REQUIRED.contains("ngrok address"));
+        assert!(UNPLACED.contains("local network"));
+    }
     for s in [HTTPS_REQUIRED, UNPLACED] {
         assert!(!s.contains("OpenAlgo web"));
         assert!(!s.contains("HTTP "));

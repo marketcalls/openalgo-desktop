@@ -35,8 +35,8 @@ Code (MCP)](user/mcp.md) first. This page does not repeat it.
    API, webhooks and MCP stay locked until you sign in (the keys that unlock
    your data come from your password). Until then every request answers:
    "OpenAlgo is locked: nobody has signed in since it started, or you logged
-   out. Sign in to OpenAlgo Desktop on this computer, then try again." Logging
-   out locks it again.
+   out. Sign in to OpenAlgo Desktop, then try again." Logging out locks it
+   again.
 2. **Your broker is connected**, for market data and live orders.
 3. **An OpenAlgo API key exists** on the API Key page. The tools run through
    the same `/api/v1` handlers as the Python SDK and use that key internally.

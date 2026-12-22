@@ -9,7 +9,7 @@
 //! | only the public host and loopback answer, never an IP address | `server::host` |
 //! | no loopback in the page's `connect-src` | `server::csp` |
 //! | no tunnel, no access-from-other-devices switch, listeners from the command line | `services::tunnel`, `server::routes::settings` |
-//! | the account is created on the command line, never in a browser | `server::routes::auth` |
+//! | once a setup link was made, only its holder may create the account | `server::routes::setup_link` |
 //! | the broker redirect follows the public host | `config::ServerConfig::public_base_url` |
 //! | trader-facing text names "OpenAlgo server" | [`product_name!`](crate::product_name) |
 

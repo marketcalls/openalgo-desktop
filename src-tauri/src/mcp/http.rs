@@ -72,7 +72,7 @@ pub const LOCKED_MESSAGE: &str = concat!(
     "OpenAlgo is locked: nobody has signed in since it started, or \
 you logged out. Sign in to ",
     crate::product_name!(),
-    " on this computer, then try again."
+    ", then try again."
 );
 pub const LOCKED_ERROR: &str = "locked";
 
