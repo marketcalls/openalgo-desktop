@@ -6,7 +6,7 @@
 use super::contract_session::is_index_underlying;
 use super::core::float;
 use super::freeze_qty_service::FreezeLimits;
-use super::options_service::listed_live;
+use super::options_service::listed_live_at;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::common::symbols::{SymToken, SymbolGeneration};
 use crate::brokers::common::underlying::{
@@ -255,14 +255,16 @@ pub fn api_search_with(
 /// (`CE`/`PE`) or futures (`FUT`) as the symbol says, so MCX's separate
 /// option and future calendars stay apart, and a date is listed until the
 /// venue's expiry cut-off on that day (a stock contract on NFO or BFO until
-/// the 15:45 close, `options_service::listed_live`). Expired and unreadable dates are
-/// never listed: the page selects the first date. The web reads `name`
-/// and keeps expired dates on the typed path (CLAUDE.md, known pitfalls).
+/// the 15:45 close, a crypto option until `broker`'s settlement:
+/// `options_service::listed_live_at`). Expired and unreadable dates are never
+/// listed: the page selects the first date. The web reads `name` and keeps
+/// expired dates on the typed path (CLAUDE.md, known pitfalls).
 pub fn expiries(
     rows: &[SymToken],
     exchange: Option<&str>,
     underlying: Option<&str>,
     instrumenttype: Option<&str>,
+    broker: Option<&str>,
     now: DateTime<Utc>,
 ) -> Vec<String> {
     let und = underlying
@@ -289,7 +291,7 @@ pub fn expiries(
     }
     let mut live: Vec<(NaiveDate, &str)> = set
         .into_iter()
-        .filter(|(e, x)| listed_live(e, x, und.as_deref(), now))
+        .filter(|(e, x)| listed_live_at(broker, e, x, und.as_deref(), now))
         .filter_map(|(e, _)| parse_oa_expiry(e).map(|d| (d, e)))
         .collect();
     live.sort();
@@ -299,11 +301,12 @@ pub fn expiries(
 
 /// `/search/api/underlyings`: underlyings with a live option, or with
 /// `include_futures` also those with a live future; exchange test symbols
-/// removed; sorted.
+/// removed; sorted. `broker` is the one whose master the rows are.
 pub fn underlyings(
     rows: &[SymToken],
     exchange: Option<&str>,
     include_futures: bool,
+    broker: Option<&str>,
     now: DateTime<Utc>,
 ) -> Vec<String> {
     let mut set = BTreeSet::new();
@@ -328,7 +331,9 @@ pub fn underlyings(
         let index = is_index_underlying(&u);
         if *live
             .entry((r.expiry.as_str(), r.exchange.as_str(), index))
-            .or_insert_with(|| listed_live(&r.expiry, &r.exchange, Some(u.as_str()), now))
+            .or_insert_with(|| {
+                listed_live_at(broker, &r.expiry, &r.exchange, Some(u.as_str()), now)
+            })
         {
             set.insert(u);
         }
@@ -341,6 +346,26 @@ pub fn underlyings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The lists of a master whose broker does not matter (no crypto option).
+    fn expiries(
+        rows: &[SymToken],
+        exchange: Option<&str>,
+        underlying: Option<&str>,
+        instrumenttype: Option<&str>,
+        now: DateTime<Utc>,
+    ) -> Vec<String> {
+        super::expiries(rows, exchange, underlying, instrumenttype, None, now)
+    }
+
+    fn underlyings(
+        rows: &[SymToken],
+        exchange: Option<&str>,
+        include_futures: bool,
+        now: DateTime<Utc>,
+    ) -> Vec<String> {
+        super::underlyings(rows, exchange, include_futures, None, now)
+    }
 
     fn row(
         symbol: &str,
@@ -783,6 +808,33 @@ mod tests {
             ["20-OCT-26"]
         );
     }
+
+    /// CoinDCX's options settle at 13:30, Delta Exchange's at 17:30: a
+    /// settled contract leaves both lists at its own broker's time.
+    #[test]
+    fn a_crypto_expiry_leaves_the_lists_at_its_brokers_time() {
+        let rows = [row(
+            "BTC13OCT26100000CE",
+            "CRYPTO",
+            "BTC",
+            "13-OCT-26",
+            1.0,
+            "CE",
+        )];
+        for (broker, last, settled) in [
+            ("coindcx", ist(13, 13, 29), ist(13, 13, 30)),
+            ("deltaexchange", ist(13, 17, 29), ist(13, 17, 30)),
+        ] {
+            let dates =
+                |now| super::expiries(&rows, Some("CRYPTO"), Some("BTC"), None, Some(broker), now);
+            let names = |now| super::underlyings(&rows, Some("CRYPTO"), false, Some(broker), now);
+            assert_eq!(dates(last), ["13-OCT-26"], "{broker}");
+            assert_eq!(names(last), ["BTC"], "{broker}");
+            assert!(dates(settled).is_empty(), "{broker}");
+            assert!(names(settled).is_empty(), "{broker}");
+        }
+    }
+
     /// openalgo#2727: a stock option trades to the 15:45 close on its expiry
     /// day, so it stays listed until then (the web lists every expiry in the
     /// master all day); an index option stops at its 15:30 cut-off.

@@ -66,6 +66,7 @@ pub async fn api_expiries(State(ctx): Ctx, Query(q): Q) -> Response {
         arg(&q, "exchange"),
         arg(&q, "underlying"),
         arg(&q, "instrumenttype"),
+        snap.broker(),
         ctx.now(),
     );
     ok(json!({"status": "success", "expiries": expiries}))
@@ -78,6 +79,12 @@ pub async fn api_underlyings(State(ctx): Ctx, Query(q): Q) -> Response {
         Some("1" | "true" | "yes")
     );
     let snap = ctx.symbols.snapshot();
-    let list = svc::underlyings(snap.rows(), arg(&q, "exchange"), include_futures, ctx.now());
+    let list = svc::underlyings(
+        snap.rows(),
+        arg(&q, "exchange"),
+        include_futures,
+        snap.broker(),
+        ctx.now(),
+    );
     ok(json!({"status": "success", "underlyings": list}))
 }

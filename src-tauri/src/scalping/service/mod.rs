@@ -323,6 +323,7 @@ pub fn all_underlyings(ctx: &AppState, exchange: &str, instrumenttype: &str) -> 
         snap.rows(),
         Some(&exchange),
         include_futures,
+        snap.broker(),
         ctx.now(),
     );
     let is_index =
