@@ -239,7 +239,10 @@ A deployment can be given IST times to start and stop by itself, with days
 (Monday to Friday when none are given). A scheduled start needs OpenAlgo to
 be open and signed in, and a trading day on the run's exchange. A start found
 more than five minutes late (the computer was asleep or OpenAlgo was closed)
-is not run, only logged.
+is not run, only logged. A start that is refused at its time (no compiled
+program, the broker not connected, five strategies already running on a
+server) raises an alert on the Health page saying why, which goes once the
+strategy starts.
 
 ### What survives a restart
 

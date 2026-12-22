@@ -92,7 +92,50 @@ impl Runner {
         }
         let result = self.launch(&saved, &host, &where_);
         self.reg.lock().starting.remove(&run_id);
+        if result.is_ok() {
+            self.services().started(&run_id);
+        }
         result
+    }
+
+    /// A deployment's schedule came due and it was not started, because of
+    /// `why`. Nobody was at the screen for it, so it is told on the Health
+    /// page and not only in the log: a strategy a trader counts on that is
+    /// not running looks like one with nothing to do. One the trader has
+    /// started already is no miss, nor is one OpenAlgo is closing on.
+    pub(super) fn scheduled_start_refused(
+        &self,
+        name: &str,
+        saved: Option<&store::Deployment>,
+        why: &str,
+    ) {
+        let run_id = self.as_run_id(name);
+        tracing::warn!("{} was not started on schedule: {}", run_id, why);
+        if self.is_running(&run_id)
+            || self.is_starting(&run_id)
+            || self.shutting_down.load(Ordering::SeqCst)
+        {
+            return;
+        }
+        let what = saved.map_or_else(
+            || name.to_string(),
+            |d| {
+                format!(
+                    "{} on {} {} at {}",
+                    d.script, d.symbol, d.exchange, d.interval
+                )
+            },
+        );
+        let at = self.clock.now().with_timezone(&Kolkata).format("%H:%M");
+        // Some refusals are sentences and some are clauses of one.
+        let why = why.trim_end_matches('.');
+        self.services().start_missed(
+            &run_id,
+            format!(
+                "OpenScript {} was not started on its schedule at {} IST, so it is not running. {}. It starts at its next scheduled time unless you start it from the Strategies panel before then.",
+                what, at, why
+            ),
+        );
     }
 
     fn launch(

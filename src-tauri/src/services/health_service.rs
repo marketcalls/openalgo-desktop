@@ -424,13 +424,38 @@ pub fn openscript_alert(ctx: &AppState, message: String) {
 
 /// The OpenScript order alert is over: no run's page waits any more.
 pub fn openscript_alert_resolved(ctx: &AppState) {
+    resolve_quietly(ctx, OPENSCRIPT_ALERT);
+}
+
+/// Resolve the open alerts of `metric`; a failure is only logged.
+fn resolve_quietly(ctx: &AppState, metric: &str) {
     let r = ctx
         .logs
         .conn()
-        .and_then(|c| store::auto_resolve(&c, OPENSCRIPT_ALERT, ctx.now()));
+        .and_then(|c| store::auto_resolve(&c, metric, ctx.now()));
     if let Err(e) = r {
-        tracing::warn!("The {} alert was not resolved: {}", OPENSCRIPT_ALERT, e);
+        tracing::warn!("The {} alert was not resolved: {}", metric, e);
     }
+}
+
+/// Alert type and metric of a scheduled OpenScript start that was refused.
+/// One per deployment (`run_id`): two strategies that miss the same minute
+/// are two alerts, not one written over the other.
+fn missed_start_alert(run_id: &str) -> String {
+    format!("scheduled_start_missed_{}", run_id)
+}
+
+/// Raise the alert of a scheduled start that did not happen, with the
+/// runner's trader text. It stays until the deployment starts or the trader
+/// resolves it: nobody was looking when the schedule was missed.
+pub fn openscript_start_missed(ctx: &AppState, run_id: &str, message: String) {
+    let kind = missed_start_alert(run_id);
+    raise_fail(ctx, &kind, &kind, message);
+}
+
+/// The deployment has started, so its missed start is over.
+pub fn openscript_started(ctx: &AppState, run_id: &str) {
+    resolve_quietly(ctx, &missed_start_alert(run_id));
 }
 
 /// Record one failing alert on the Health page.
@@ -707,9 +732,10 @@ pub fn stats_json(rows: &[HealthRow], hours: i64) -> Value {
 /// order wait, slow strategy exits, the market data feed and the master
 /// contract. The Health
 /// page offers Resolve on the others (lost records, missed strategy prices,
-/// bans, a recovered Historify log, a scalping stop kept), which stay until
-/// the trader has read them. The web page offers no Resolve at all, so an
-/// alert nothing resolves stays listed there for good.
+/// bans, a recovered Historify log, a scalping stop kept, a scheduled start
+/// missed), which stay until the trader has read them. The web page offers
+/// no Resolve at all, so an alert nothing resolves stays listed there for
+/// good.
 fn resolves_itself(metric: &str) -> bool {
     SAMPLED_METRICS.contains(&metric)
         || [
@@ -845,6 +871,7 @@ mod tests {
             "banned_devices_on_network",
             "historify_recovery",
             SCALPING_METRIC,
+            missed_start_alert("openscript_a").as_str(),
         ] {
             assert!(!resolves_itself(m), "{}", m);
         }
