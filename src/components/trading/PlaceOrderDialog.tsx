@@ -23,6 +23,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useLiveQuote } from '@/hooks/useLiveQuote'
+import { roundToStep } from '@/lib/stepSize'
 import { isQueuedAnswer, WAITING_FOR_APPROVAL } from '@/lib/trading/semiAutoQueue'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -110,19 +111,9 @@ export function lotsFor(quantity: number | undefined, lotSize: number): number {
   return Math.max(1, Math.round(quantity / lotSize))
 }
 
-// Tick size validation helpers
-function roundToTick(price: number, tickSize: number): number {
-  if (tickSize <= 0) return price
-  // Use toFixed to avoid floating point precision issues (e.g., 140.95000000000002)
-  return Number((Math.round(price / tickSize) * tickSize).toFixed(2))
-}
-
 function adjustPrice(price: number, tickSize: number, direction: 'up' | 'down'): number {
-  const rounded = roundToTick(price, tickSize)
-  if (direction === 'up') {
-    return Number((rounded + tickSize).toFixed(2))
-  }
-  return Math.max(0, Number((rounded - tickSize).toFixed(2)))
+  const moved = roundToStep(price, tickSize) + (direction === 'up' ? tickSize : -tickSize)
+  return Math.max(0, roundToStep(moved, tickSize))
 }
 
 // Check if exchange is F&O/Commodity/Currency (uses NRML/MIS)
@@ -165,6 +156,10 @@ export function PlaceOrderDialog({
   const [isDepthExpanded, setIsDepthExpanded] = useState(false)
   const [quantityMode, setQuantityMode] = useState<'lots' | 'shares'>('lots')
   const [lotMultiplier, setLotMultiplier] = useState(1)
+  // What is being typed into the quantity box where a lot is below one
+  // (0.001 BTC): "0.0" on the way to 0.005 is not a quantity to round yet.
+  const [typedQuantity, setTypedQuantity] = useState<string | null>(null)
+  const fractionalLot = lotSize > 0 && lotSize < 1
 
   // Equity trades on either cash exchange. The caller supplies the starting
   // exchange; for NSE/BSE the user may switch, since the same scrip is listed
@@ -210,12 +205,12 @@ export function PlaceOrderDialog({
   // Object.is, as effect dependencies are, so a NaN price counts as unchanged
   // instead of resetting the form on every render.
   const [seenInputs, setSeenInputs] = useState<typeof formInputs | null>(null)
-  if (
+  const isResetting =
     seenInputs === null ||
     (Object.keys(formInputs) as Array<keyof typeof formInputs>).some(
       (key) => !Object.is(formInputs[key], seenInputs[key])
     )
-  ) {
+  if (isResetting) {
     setSeenInputs(formInputs)
     if (open) {
       setFormAction(initialAction)
@@ -243,6 +238,7 @@ export function PlaceOrderDialog({
       // for however many lots its pane asked for, and a box reading 1 over
       // an order of 150 is the mistake the ticket exists to prevent.
       setLotMultiplier(lotsFor(initialQuantity, lotSize))
+      setTypedQuantity(null)
       setFormExchange(exchange)
     }
   }
@@ -266,8 +262,12 @@ export function PlaceOrderDialog({
   // Set price to LTP when switching to LIMIT and LTP is available. During
   // render, so the box never shows 0 first; it settles at once because the
   // price it writes is never 0.
-  const ltpPrice = mergedData.ltp ? roundToTick(mergedData.ltp, tickSize) : 0
-  if (formPriceType !== 'MARKET' && formPrice === 0 && ltpPrice !== 0) setFormPrice(ltpPrice)
+  const ltpPrice = mergedData.ltp ? roundToStep(mergedData.ltp, tickSize) : 0
+  // Not in the pass that resets the form: it still sees the old price of 0 and
+  // would write the LTP over the price the caller supplied.
+  if (!isResetting && formPriceType !== 'MARKET' && formPrice === 0 && ltpPrice !== 0) {
+    setFormPrice(ltpPrice)
+  }
 
   // Validation - determine which price fields are needed:
   // LIMIT: price only
@@ -375,6 +375,11 @@ export function PlaceOrderDialog({
 
   // Quantity change handler
   const handleQuantityChange = (value: string) => {
+    if (fractionalLot) {
+      setTypedQuantity(value)
+      setFormQuantity(parseFloat(value) || 0)
+      return
+    }
     const num = parseInt(value, 10) || 0
     if (quantityMode === 'lots') {
       // In lots mode, multiply by lot size
@@ -386,6 +391,13 @@ export function PlaceOrderDialog({
       setFormQuantity(roundedQty)
       setLotMultiplier(roundedQty / lotSize)
     }
+  }
+
+  // A typed fraction settles on a whole number of lots when the box is left.
+  const settleQuantity = () => {
+    if (typedQuantity === null) return
+    setTypedQuantity(null)
+    setFormQuantity(Math.max(lotSize, roundToStep(formQuantity, lotSize)))
   }
 
   // Get display quantity based on mode
@@ -496,9 +508,12 @@ export function PlaceOrderDialog({
             </div>
             <Input
               type="number"
-              value={displayQuantity}
+              aria-label="Quantity"
+              value={typedQuantity ?? displayQuantity}
               onChange={(e) => handleQuantityChange(e.target.value)}
-              min={1}
+              onBlur={settleQuantity}
+              min={fractionalLot ? lotSize : 1}
+              step={fractionalLot ? lotSize : undefined}
             />
             {usesLots && (
               <div className="flex justify-between text-[10px] text-muted-foreground">
@@ -584,7 +599,7 @@ export function PlaceOrderDialog({
                   type="number"
                   value={formPrice}
                   onChange={(e) => setFormPrice(parseFloat(e.target.value) || 0)}
-                  onBlur={() => setFormPrice(roundToTick(formPrice, tickSize))}
+                  onBlur={() => setFormPrice(roundToStep(formPrice, tickSize))}
                   className="flex-1 text-center"
                   step={tickSize}
                   min={0}
@@ -623,7 +638,7 @@ export function PlaceOrderDialog({
                   type="number"
                   value={formTriggerPrice}
                   onChange={(e) => setFormTriggerPrice(parseFloat(e.target.value) || 0)}
-                  onBlur={() => setFormTriggerPrice(roundToTick(formTriggerPrice, tickSize))}
+                  onBlur={() => setFormTriggerPrice(roundToStep(formTriggerPrice, tickSize))}
                   className="flex-1 text-center"
                   step={tickSize}
                   min={0}
