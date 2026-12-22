@@ -28,6 +28,9 @@ pub mod page;
 mod reconnect;
 mod texts;
 
+#[cfg(test)]
+mod lifecycle_tests;
+
 use crate::events::OrderMeta;
 use crate::messaging::alerts;
 use crate::messaging::channels::formatting::AlertMessage;
@@ -330,8 +333,11 @@ impl TelegramService {
     /// `resume_after_restart`; the desktop's keys open the token only once
     /// the trader signs in). Returns at once: the task reaches Telegram, and
     /// keeps trying while Telegram cannot be reached, until Stop Bot. A bot
-    /// whose task is alive is left alone.
+    /// whose task is alive is left alone. The settings are read once it is
+    /// this call's turn: read before, a Stop Bot or a sign-out it had waited
+    /// for was undone by the "started" and the token of the moment before.
     pub async fn resume(&self, ctx: &Arc<AppState>) {
+        let mut lc = self.lifecycle.lock().await;
         let cfg = match Self::config(ctx) {
             Ok(c) => c,
             Err(e) => {
@@ -345,7 +351,6 @@ impl TelegramService {
         let (true, Some(token)) = (cfg.is_active, cfg.token) else {
             return;
         };
-        let mut lc = self.lifecycle.lock().await;
         if lc.as_ref().is_some_and(|r| !r.join.is_finished()) {
             return;
         }
@@ -506,11 +511,13 @@ impl TelegramService {
         (true, "Bot stopped successfully".into())
     }
 
-    /// App exit: end the task without touching `is_active`, so the bot comes
-    /// back on the next launch as the web's does.
+    /// App exit and sign-out: end the task without touching `is_active`, so
+    /// the bot comes back on the next launch as the web's does. A start
+    /// waits for it, as for a stop: one let through while the old task was
+    /// ending had its bot marked as not running.
     pub async fn shutdown(&self) {
-        let run = self.lifecycle.lock().await.take();
-        if let Some(run) = run {
+        let mut lc = self.lifecycle.lock().await;
+        if let Some(run) = lc.take() {
             self.end_run(run).await;
         }
         self.running.store(false, Ordering::SeqCst);
