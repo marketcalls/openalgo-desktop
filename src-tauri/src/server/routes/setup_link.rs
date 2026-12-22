@@ -9,7 +9,7 @@
 //! account: a request from another site is refused before anything
 //! counts, every request is under the sign-in limits of its address, and a
 //! wrong, missing or expired token, or a form once the account exists,
-//! spends the source's sign-in budget (`claim_sign_in_as`).
+//! spends the source's sign-in budget (`claim_sign_in`).
 
 use super::auth::setup_answer;
 use crate::security::account_rules::SETUP_NEEDS_LINK;
@@ -17,7 +17,7 @@ use crate::security::Secret;
 use crate::server::envelope::error;
 use crate::server::form::FormData;
 use crate::server::middleware::{sign_in_refused, Source};
-use crate::server::sign_in_guard::{claim_sign_in_as, login_limited, SignInAttempt};
+use crate::server::sign_in_guard::{claim_sign_in, login_limited, SignInAttempt, SignInCaller};
 use crate::services::setup_link::{self, NewAccount, Outcome, LINK_EXPIRED};
 use crate::state::AppState;
 use axum::{
@@ -38,10 +38,11 @@ pub(super) async fn setup(
     if let Some(r) = sign_in_refused(ctx, headers, source) {
         return r;
     }
-    if let Some(r) = login_limited(ctx, source.ip()) {
+    let caller = SignInCaller::signing_in(ctx, source, headers);
+    if let Some(r) = login_limited(ctx, &caller) {
         return r;
     }
-    let attempt = match claim_sign_in_as(ctx, source, headers) {
+    let attempt = match claim_sign_in(ctx, &caller) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -82,19 +83,17 @@ fn answer(attempt: SignInAttempt<'_>, r: Result<Outcome, tokio::task::JoinError>
     };
     match outcome {
         Outcome::BadLink | Outcome::Expired => {
-            attempt.failed();
             tracing::warn!("Account setup refused: no valid setup link");
             let message = if matches!(outcome, Outcome::Expired) {
                 LINK_EXPIRED
             } else {
                 SETUP_NEEDS_LINK
             };
-            error(StatusCode::FORBIDDEN, message)
+            attempt.failed(error(StatusCode::FORBIDDEN, message))
         }
         Outcome::Closed(e) => {
-            attempt.failed();
             tracing::warn!("Account setup refused: the account already exists");
-            setup_answer(Ok(Err(e)))
+            attempt.failed(setup_answer(Ok(Err(e))))
         }
         Outcome::NotCreated(e) => {
             attempt.released();

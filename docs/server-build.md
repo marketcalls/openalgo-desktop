@@ -942,8 +942,8 @@ an opt-in per instance.
     switch, which needs a code only) is refused.
   - Each is one check of the password or a code from a signed-in session:
     refused from another site first, then counted against the session's
-    own budget (5 wrong answers an hour, then it is signed out) and the
-    per-address and source sign-in budgets.
+    own budget (5 wrong answers an hour, then it is signed out and told
+    so) and the per-address and source sign-in budgets.
   - A lost phone: `sudo openalgo-ctl two-factor off [instance]` (behind
     `openalgo-server two-factor off --data <dir>`, root only through the
     data folder's owner) asks for the account's password on the terminal

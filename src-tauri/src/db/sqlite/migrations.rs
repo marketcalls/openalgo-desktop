@@ -129,6 +129,7 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "106_mcp_remote_orders",
         crate::mcp::store::migrate_remote_orders,
     ),
+    ("107_sign_in_proofs", super::sign_in_proofs::migrate),
 ];
 
 /// Run all database migrations
