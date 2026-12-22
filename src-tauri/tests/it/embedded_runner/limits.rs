@@ -54,6 +54,20 @@ fn a_call_that_catches_a_refused_allocation_is_still_stopped_for_memory() {
     assert_eq!(stopped, Err(ScriptStop::OutOfMemory));
 }
 
+/// A run refused memory is over: a later call, which fits in the memory
+/// that is left, is refused too and never answers from what the run was
+/// left with.
+#[test]
+fn a_run_refused_memory_answers_no_later_call() {
+    let rt = limited(32 * 1024 * 1024);
+    let budget = Duration::from_secs(30);
+    let _ = rt.evaluate("try { new ArrayBuffer(1e9) } catch (e) {}", budget);
+    assert_eq!(
+        rt.call_text("eval", &["'after'"], budget),
+        Err(ScriptStop::OutOfMemory)
+    );
+}
+
 #[test]
 fn deep_recursion_is_a_script_error_not_a_crash() {
     let rt = limited(64 * 1024 * 1024);
