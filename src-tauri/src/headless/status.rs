@@ -4,6 +4,7 @@
 //! server only what any caller may ask (`/api/v1/ping` without a key, which
 //! answers 503 while the keys are locked, as the web's envelope says).
 
+use super::account::check_owner;
 use super::{refuse, say};
 use crate::db::upgrade::{DataFolderLock, Refusal};
 use std::io::{Read, Write};
@@ -23,7 +24,12 @@ pub(super) fn run(data: &Path, http: SocketAddr) -> ExitCode {
         lines.push("Running:      no (the folder does not exist yet)".into());
         return say(&lines.join("\n"));
     }
-    match DataFolderLock::acquire(data) {
+    // Asking for the lock writes its file: never as another user.
+    if let Err(message) = check_owner(data, "status") {
+        refuse(&message);
+        return ExitCode::FAILURE;
+    }
+    match DataFolderLock::acquire_or_refuse(data) {
         Ok(_free) => {
             lines.push("Running:      no".into());
             say(&lines.join("\n"))

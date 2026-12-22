@@ -299,7 +299,7 @@ pub(super) fn with_app<T>(
     work: impl FnOnce(&AppState) -> Result<T, String>,
 ) -> Result<T, String> {
     check_owner(data, command)?;
-    let _lock = match DataFolderLock::acquire(data) {
+    let _lock = match DataFolderLock::acquire_or_refuse(data) {
         Ok(lock) => lock,
         Err(Refusal::InUse) => {
             return Err(format!(

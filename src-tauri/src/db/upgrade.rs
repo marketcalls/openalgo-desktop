@@ -202,6 +202,9 @@ pub enum Refusal {
     /// This version could not be recorded in the folder before opening it,
     /// so nothing was opened or changed (NEW-REL-06).
     NotRecorded { detail: String },
+    /// The server build could not open the folder's lock file, so it cannot
+    /// tell whether another server has the folder open.
+    LockFile { path: PathBuf, detail: String },
 }
 
 impl Refusal {
@@ -233,6 +236,10 @@ Check that there is free disk space and that the data folder and that file are n
 Close OpenAlgo; in the data folder delete data-version.json and every file ending in -wal, -shm or .wal; copy the files from that folder into the data folder, replacing the ones there; then start OpenAlgo again.",
                 backup.display()
             ),
+            Refusal::LockFile { path, .. } => format!(
+                "OpenAlgo could not open {}, the file that keeps two servers from using one data folder, so nothing was opened or changed. Check that the data folder and every file in it belong to the user the OpenAlgo service runs as, then run this again.",
+                path.display()
+            ),
         }
     }
 
@@ -241,7 +248,8 @@ Close OpenAlgo; in the data folder delete data-version.json and every file endin
         match self {
             Refusal::BackupFailed { detail }
             | Refusal::RestoreFailed { detail, .. }
-            | Refusal::NotRecorded { detail } => detail.clone(),
+            | Refusal::NotRecorded { detail }
+            | Refusal::LockFile { detail, .. } => detail.clone(),
             Refusal::Restored { cause, .. } => cause.clone(),
             other => format!("{:?}", other),
         }
@@ -849,10 +857,31 @@ impl DataFolderLock {
     /// Take the lock, or `Err(Refusal::InUse)` when another copy holds it.
     /// A file system without locks is used unlocked (logged).
     pub fn acquire(dir: &Path) -> Result<Option<Self>, Refusal> {
-        if let Err(e) = crate::security::fsperm::ensure_private_dir(dir) {
-            tracing::warn!("Could not prepare the data folder for its lock: {}", e);
-            return Ok(None);
+        match Self::open_file(dir) {
+            Ok(file) => Self::lock(file),
+            Err(e) => {
+                tracing::warn!("Could not open the data folder lock: {}", e);
+                Ok(None)
+            }
         }
+    }
+
+    /// [`Self::acquire`] for `openalgo-server`: a lock file that cannot be
+    /// opened (one a command run as root left behind) refuses the folder
+    /// too. Going on without the lock would let a second server or a
+    /// `config` open the stores beside the running one, unseen (pre-release
+    /// review 2026-12-22, L3).
+    #[cfg(feature = "server")]
+    pub fn acquire_or_refuse(dir: &Path) -> Result<Option<Self>, Refusal> {
+        let file = Self::open_file(dir).map_err(|e| Refusal::LockFile {
+            path: dir.join(LOCK_FILE),
+            detail: e.to_string(),
+        })?;
+        Self::lock(file)
+    }
+
+    fn open_file(dir: &Path) -> io::Result<fs::File> {
+        crate::security::fsperm::ensure_private_dir(dir)?;
         let mut opts = fs::OpenOptions::new();
         opts.read(true).write(true).create(true).truncate(false);
         #[cfg(unix)]
@@ -860,13 +889,10 @@ impl DataFolderLock {
             use std::os::unix::fs::OpenOptionsExt;
             opts.mode(0o600);
         }
-        let file = match opts.open(dir.join(LOCK_FILE)) {
-            Ok(f) => f,
-            Err(e) => {
-                tracing::warn!("Could not open the data folder lock: {}", e);
-                return Ok(None);
-            }
-        };
+        opts.open(dir.join(LOCK_FILE))
+    }
+
+    fn lock(file: fs::File) -> Result<Option<Self>, Refusal> {
         match file.try_lock() {
             Ok(()) => Ok(Some(Self { _file: file })),
             Err(fs::TryLockError::WouldBlock) => Err(Refusal::InUse),
