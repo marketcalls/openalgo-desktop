@@ -549,6 +549,7 @@ fn search_and_orders() -> Vec<RouteSpec> {
         ),
         r!(POST, "/cancel_all_orders", User, orders::cancel_all_orders),
         r!(POST, "/cancel_order", User, orders::cancel_order),
+        r!(GET, "/order_prices", User, orders::order_prices),
         r!(POST, "/modify_order", User, orders::modify_order),
         r!(POST, "/modify_gtt_order", User, orders::modify_gtt_order),
         r!(POST, "/cancel_gtt_order", User, orders::cancel_gtt_order),

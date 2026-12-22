@@ -15,7 +15,7 @@ use chrono_tz::Asia::Kolkata;
 use http_body_util::BodyExt;
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::mock::{MockBroker, MockCall};
-use openalgo_desktop_lib::brokers::types::{Candle, Quote};
+use openalgo_desktop_lib::brokers::types::{Candle, MasterContract, Quote};
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
@@ -335,6 +335,52 @@ async fn anonymous_sessions_are_refused_and_writes_need_the_csrf_token() {
 }
 
 // --------------------------------------------------------- validation
+
+/// A lot below one (0.01 BTC) is kept beside the master row, whose own lot
+/// is then 1. Search and the option tools serve the exact lot, as the web
+/// does: with 1, gamma exposure came out a hundred times too large.
+#[tokio::test]
+async fn a_fractional_lot_reaches_search_and_the_option_tools() {
+    use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
+    let h = H::new(true);
+    let mut m = MasterContract::new(master());
+    for r in m.rows.iter_mut().filter(|r| r.strike > 0.0) {
+        r.lot_size = 1;
+        m.lot_sizes.insert(r.token.clone(), 0.01);
+    }
+    h.ctx.symbols.load_master(m);
+
+    let (_, v) = h.get("/search/api/search?q=NIFTY30OCT2625000CE").await;
+    assert_eq!(v["results"][0]["lotsize"], json!(0.01), "{v}");
+    let (_, v) = h.get("/search/api/search?q=NIFTY30OCT26FUT").await;
+    assert_eq!(v["results"][0]["lotsize"], json!(75), "{v}");
+
+    for p in [
+        "/oitracker/api/oi-data",
+        "/oitracker/api/maxpain",
+        "/gex/api/gex-data",
+        "/oiprofile/api/profile-data",
+    ] {
+        let (s, v) = h.post(p, nifty()).await;
+        assert_eq!(s, StatusCode::OK, "{p} {v}");
+        assert_eq!(v["lot_size"], json!(0.01), "{p}");
+    }
+
+    let key = ApiKeyService::current(&h.ctx).unwrap().unwrap();
+    let ask = |extra: Value| {
+        let mut b = json!({"apikey": key.expose(), "underlying": "NIFTY", "exchange": "NSE_INDEX",
+            "expiry_date": "30OCT26"});
+        b.as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        b
+    };
+    let (_, v) = h.post("/api/v1/optionchain", ask(json!({}))).await;
+    assert_eq!(v["chain"][0]["ce"]["lotsize"], json!(0.01), "{v}");
+    let pick = json!({"offset": "ATM", "option_type": "CE"});
+    let (_, v) = h.post("/api/v1/optionsymbol", ask(pick)).await;
+    assert_eq!(v["lotsize"], json!(0.01), "{v}");
+}
 
 #[tokio::test]
 async fn chain_tools_validate_like_the_web() {

@@ -614,6 +614,10 @@ describe('orderUnits', () => {
     expect(orderUnits(0, true, 50)).toBe(50)
     expect(orderUnits(Number.NaN, false, 1)).toBe(1)
   })
+
+  it('counts lots below one exactly, not as 0.009000000000000001', () => {
+    expect(orderUnits(9, true, 0.001)).toBe(0.009)
+  })
 })
 
 describe('buildOrderTicket', () => {

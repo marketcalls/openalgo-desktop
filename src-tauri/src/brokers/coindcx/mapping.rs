@@ -251,6 +251,7 @@ pub fn map_order(o: &Row, symbols: &SymbolResolver) -> ExactRow<Order> {
     ExactRow {
         row,
         quantity: size,
+        filled,
     }
 }
 
@@ -281,6 +282,7 @@ pub fn map_trade(t: &Row, symbols: &SymbolResolver) -> ExactRow<Trade> {
     ExactRow {
         row,
         quantity: size,
+        filled: None,
     }
 }
 
@@ -356,5 +358,6 @@ pub fn map_position(p: &RawPosition, symbols: &SymbolResolver) -> ExactRow<Posit
     ExactRow {
         row,
         quantity: p.size,
+        filled: None,
     }
 }

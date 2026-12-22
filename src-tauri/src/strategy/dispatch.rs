@@ -698,7 +698,7 @@ impl OrderGateway for AppGateway {
                         average_price = p;
                     }
                 }
-                let mut row = crate::services::account_service::order_row(o);
+                let mut row = crate::services::account_service::unrounded_order_row(o);
                 row["average_price"] = json!(average_price);
                 row["filled_quantity"] = json!(o.filled_quantity);
                 let mut b = BookOrder::from_row(&row)?;

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { type QuotesData, tradingApi } from '@/api/trading'
+import { OrderPriceNote } from '@/components/desktop/OrderPriceNote'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import GttTab from '@/components/trading/GttTab'
 import {
@@ -52,6 +53,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { hasFineTicks, useExactOrderPrices } from '@/hooks/useExactOrderPrices'
 import { type OrderEventType, useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 // Note: AlertDialog still used for Cancel All Orders
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
@@ -208,6 +210,10 @@ export default function OrderBook() {
     pricetype: 'MARKET' as string,
     product: 'MIS' as string,
   })
+  const exactPrices = useExactOrderPrices((prices) =>
+    setModifyForm((form) => ({ ...form, ...prices }))
+  )
+  const priceStep = hasFineTicks(modifyingOrder?.exchange) ? 'any' : '0.05'
 
   // Filter and Sort orders
   const sortedAndFilteredOrders = useMemo(() => {
@@ -361,6 +367,7 @@ export default function OrderBook() {
     })
     setQuotes(null)
     setModifyDialogOpen(true)
+    exactPrices.read(order)
 
     // Fetch quotes for the symbol
     if (apiKey) {
@@ -979,7 +986,8 @@ export default function OrderBook() {
                 <Input
                   id="price"
                   type="number"
-                  step="0.05"
+                  step={priceStep}
+                  disabled={exactPrices.reading === 'loading'}
                   value={modifyForm.price}
                   onChange={(e) =>
                     setModifyForm({ ...modifyForm, price: parseFloat(e.target.value) || 0 })
@@ -997,7 +1005,8 @@ export default function OrderBook() {
                 <Input
                   id="trigger_price"
                   type="number"
-                  step="0.05"
+                  step={priceStep}
+                  disabled={exactPrices.reading === 'loading'}
                   value={modifyForm.trigger_price}
                   onChange={(e) =>
                     setModifyForm({ ...modifyForm, trigger_price: parseFloat(e.target.value) || 0 })
@@ -1006,6 +1015,7 @@ export default function OrderBook() {
                 />
               </div>
             )}
+            <OrderPriceNote reading={exactPrices.reading} />
             {/* Info for MARKET orders */}
             {modifyForm.pricetype === 'MARKET' && (
               <div className="text-sm text-muted-foreground text-center py-2">
@@ -1017,7 +1027,9 @@ export default function OrderBook() {
             <Button variant="outline" onClick={() => setModifyDialogOpen(false)}>
               Cancel
             </Button>
-            <Button onClick={handleModifyOrder}>Modify Order</Button>
+            <Button onClick={handleModifyOrder} disabled={exactPrices.reading === 'loading'}>
+              Modify Order
+            </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

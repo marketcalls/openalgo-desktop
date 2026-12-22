@@ -53,6 +53,7 @@ const SHARED_PREFIXES = [
   '/cancel_all_orders',
   '/cancel_order',
   '/modify_order',
+  '/order_prices',
   '/modify_gtt_order',
   '/cancel_gtt_order',
   // Flow: the /flow pages and their /flow/api data.

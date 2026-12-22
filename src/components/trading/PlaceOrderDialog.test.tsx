@@ -162,6 +162,59 @@ describe('PlaceOrderDialog', () => {
     )
   })
 
+  it('keeps a price on a tick finer than two decimals', async () => {
+    const place = vi.fn(async () => ({ orderId: 'ORD-4' }))
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        symbol="DOGEINR"
+        exchange="CRYPTO"
+        quantity={1}
+        lotSize={1}
+        tickSize={0.00001}
+        priceType="LIMIT"
+        price={0.08123}
+        place={place}
+      />
+    )
+    const user = userEvent.setup()
+    const price = screen.getAllByRole('spinbutton')[1]
+    await user.click(price)
+    await user.tab()
+    expect(price).toHaveValue(0.08123)
+    await user.click(screen.getByRole('button', { name: '+' }))
+    expect(price).toHaveValue(0.08124)
+    await user.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() =>
+      expect(place).toHaveBeenCalledWith(expect.objectContaining({ price: 0.08124 }))
+    )
+  })
+
+  it('takes a size below one where the lot is a fraction', async () => {
+    const place = vi.fn(async () => ({ orderId: 'ORD-5' }))
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        symbol="BTCUSDFUT"
+        exchange="CRYPTO"
+        quantity={0.001}
+        lotSize={0.001}
+        tickSize={0.1}
+        place={place}
+      />
+    )
+    const user = userEvent.setup()
+    const quantity = screen.getByRole('spinbutton', { name: 'Quantity' })
+    expect(quantity).toHaveValue(0.001)
+    await user.clear(quantity)
+    await user.type(quantity, '0.0052')
+    expect(quantity).toHaveValue(0.0052)
+    await user.click(screen.getByRole('button', { name: 'Place BUY Order' }))
+    await waitFor(() =>
+      expect(place).toHaveBeenCalledWith(expect.objectContaining({ quantity: 0.005 }))
+    )
+  })
+
   it('renders inside the container it is given', () => {
     const host = document.createElement('div')
     host.id = 'fullscreen-pane'

@@ -229,6 +229,7 @@ export interface DrawStats {
 }
 
 import type { AgentChartCommand } from '@/lib/agent/stream'
+import { roundToStep } from '@/lib/stepSize'
 import type { AppMode, ThemeMode } from '@/stores/themeStore'
 import {
   type AlertChart,
@@ -1017,7 +1018,7 @@ export const ORDER_COOLDOWN_MS = 120
  */
 export function orderUnits(qty: number, lots: boolean, lotsize: number): number {
   const n = Math.max(1, Math.floor(qty || 1))
-  return lots ? n * lotsize : n
+  return lots ? roundToStep(n * lotsize, lotsize) : n
 }
 
 /**

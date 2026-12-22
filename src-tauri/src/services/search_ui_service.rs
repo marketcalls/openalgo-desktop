@@ -8,7 +8,7 @@ use super::core::float;
 use super::freeze_qty_service::FreezeLimits;
 use super::options_service::listed_live;
 use crate::brokers::common::master_contract::parse_oa_expiry;
-use crate::brokers::common::symbols::SymToken;
+use crate::brokers::common::symbols::{SymToken, SymbolGeneration};
 use crate::brokers::common::underlying::{
     contract_kind, is_derivative_of, row_underlying, ContractKind,
 };
@@ -21,9 +21,11 @@ pub use crate::brokers::common::underlying::{extract_underlying, is_fno, FNO_EXC
 /// Web `fno_search_symbols` default limit.
 pub const FNO_LIMIT: usize = 10_000;
 
-/// The public row shape of `/search/api/search`, with the row's contract
-/// multiplier (crypto masters; `null` for instruments that have none).
-pub fn api_row_with(r: &SymToken, contract_value: Option<f64>, freeze: &FreezeLimits) -> Value {
+/// The public row shape of `/search/api/search`, with what `master` keeps
+/// beside the row: the exact lot size where it is a fraction, and the
+/// contract multiplier (crypto masters; `null` for instruments that have
+/// none).
+pub fn api_row_with(r: &SymToken, master: &SymbolGeneration, freeze: &FreezeLimits) -> Value {
     json!({
         "symbol": r.symbol,
         "brsymbol": r.brsymbol,
@@ -33,8 +35,8 @@ pub fn api_row_with(r: &SymToken, contract_value: Option<f64>, freeze: &FreezeLi
         "token": r.token,
         "expiry": r.expiry,
         "strike": float(r.strike),
-        "lotsize": r.lot_size,
-        "contract_value": contract_value,
+        "lotsize": master.lotsize_json(r),
+        "contract_value": master.contract_value(&r.exchange, &r.token),
         "instrumenttype": r.instrument_type,
         "freeze_qty": freeze.for_option(&r.symbol, &r.exchange),
     })
@@ -183,19 +185,19 @@ pub fn api_search(
         f,
         exchanges,
         inst_types,
-        &|_| None,
+        &SymbolGeneration::default(),
         &FreezeLimits::default(),
     )
 }
 
-/// `api_search` with each row's contract multiplier (web `search.py`
-/// returns `contract_value` from the master).
+/// `api_search` with the lot size and contract multiplier `master` holds
+/// for each row (web `search.py` returns both from the master).
 pub fn api_search_with(
     rows: &[SymToken],
     f: &FnoFilter<'_>,
     exchanges: &[String],
     inst_types: &[String],
-    contract_value: &dyn Fn(&SymToken) -> Option<f64>,
+    master: &SymbolGeneration,
     freeze: &FreezeLimits,
 ) -> Value {
     let has_fno_filters = f.expiry.is_some()
@@ -235,7 +237,7 @@ pub fn api_search_with(
             };
             for r in found {
                 if seen.insert((r.symbol.clone(), r.exchange.clone())) {
-                    out.push(api_row_with(r, contract_value(r), freeze));
+                    out.push(api_row_with(r, master, freeze));
                 }
             }
         }
