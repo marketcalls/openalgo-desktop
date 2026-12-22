@@ -835,12 +835,18 @@ an opt-in per instance.
   writing its files) makes the link the same way before it starts the
   instance. A link that cannot be made, then or at the end, stops the
   install with the instance offline, so `--setup-link` never leaves the
-  open form serving. Offline means it stays off after a reboot
-  (`take_offline`: a native unit stopped and disabled, a Docker
-  instance's container removed, its volume kept; the next successful run
-  starts it again), and an instance that could not be stopped is reported
-  loudly (`server/ci/test-account-step.sh`, with the server commands,
-  systemd and Docker stubbed).
+  open form serving. Offline (`take_offline`) means a native unit
+  stopped and disabled (a reboot does not start it) or a Docker
+  instance's container removed (its volume kept), plus a marker,
+  `/etc/openalgo/offline/<instance>`, while which `start_instance`,
+  `start_and_wait`, `openalgo-ctl restart` and `update.sh` refuse to
+  start it; only a later run whose scripted account or setup link
+  succeeds removes it (deleting it by hand serves the open form instead).
+  `update.sh` stops, backs up and starts only the instances running when
+  it began, and leaves a stopped Docker instance un-updated. An instance
+  that could not be stopped is reported loudly
+  (`server/ci/test-account-step.sh`, every case under `set -e` with the
+  server commands, the setup check, systemd and Docker stubbed).
   An installer run again on an instance that asks for its link and has no
   account prints a new one. `sudo openalgo-ctl setup-link [instance]`
   prints a new one, replacing the last, and works while the server runs
@@ -895,8 +901,9 @@ an opt-in per instance.
   from the shell's `printf` builtin, so it is in no process list) before
   the instance's first start, so the site never shows the setup form; a
   run whose instance was already set up creates it before anything starts
-  the instance (stopping one that runs while still waiting for its
-  account; an account already there counts as done). An account that
+  the instance (a running one is left alone only when its setup check
+  says `"needs_setup": false`; any other answer stops it first, and an
+  account already there counts as done). An account that
   cannot be created stops the install with the instance offline: a
   scripted install never falls back to the open form. The password never goes
   to the install log, which is scrubbed of it at the end as a precaution.

@@ -140,8 +140,18 @@ trap start_stopped EXIT
 # Called as `update_native ... || rc=1`, where set -e does not apply, so
 # every step that fails returns by itself.
 update_native() {
-    local instances=("$@") old new_deb new old_deb i failed=()
+    local instances=() old new_deb new old_deb i failed=()
     declare -A backups=()
+    # Only the instances running now are stopped, backed up and started
+    # again: one that was stopped (taken offline by the installer, or by
+    # hand) stays stopped, and its data is upgraded when it next starts.
+    for i in "$@"; do
+        if instance_running "$i"; then
+            instances+=("$i")
+        else
+            log_message "${i} is stopped, so it stays stopped." "$YELLOW"
+        fi
+    done
     detect_arch
     old=$(installed_version) || old=""
     [ -n "$old" ] || die "Native instances exist but the openalgo-server package is not installed."
@@ -205,6 +215,12 @@ update_native() {
 # was with a rollback.
 update_docker() {
     local i="$1" old new backup file
+    # A stopped instance (taken offline by the installer, or by hand) is
+    # not updated, so the update never starts it.
+    if ! instance_running "$i"; then
+        log_message "${i} is stopped, so it was not updated; start it and run this again to update it." "$YELLOW"
+        return 0
+    fi
     file="${OPENALGO_DOCKER_ROOT}/${i}/docker-compose.yaml"
     old=$(docker_image_of "$i")
     if [ -n "$IMAGE" ]; then

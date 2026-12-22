@@ -1,21 +1,24 @@
 #!/usr/bin/env bash
 # CI (server.yml, server-shellcheck): the installers' account steps
 # (server/install/lib/common.sh, docs/server-build.md W6) never leave a site
-# serving the open setup form against the operator's choice, with the
-# server commands, systemd and Docker stubbed:
+# serving the open setup form against the operator's choice. The server
+# commands, the setup check, systemctl and Docker are stubbed; every case
+# runs under set -e, as the installers do.
 #
 # - by default the install ends telling the trader to open the site now;
 # - with --setup-link, a rerun after an install interrupted before its link
 #   was made (the instance's files already written) makes the link before
 #   the instance is started, and prints it;
 # - with --setup-link, a link that cannot be made, early or at the end,
-#   stops the instance and the install;
-# - a scripted account (--admin-user) that cannot be created stops the
-#   install with the instance stopped, never falling back to the form;
+#   takes the instance offline and stops the install;
+# - a scripted account (--admin-user) that cannot be created does the same,
+#   never falling back to the form;
 # - a rerun with --admin-user creates the account before anything starts
-#   the instance, and an account already there counts as done;
-# - every refusal takes the instance offline so that it stays off after a
-#   reboot (the unit disabled), and says loudly when it could not.
+#   the instance; a running instance is left alone only when it says it has
+#   its account, and an account already there counts as done;
+# - offline means the unit disabled, and a marker that keeps every start
+#   (the installer's, openalgo-ctl's, update.sh's) refusing until a run
+#   makes the account or the link; a stop that failed is reported loudly.
 #
 #   server/ci/test-account-step.sh
 
@@ -32,11 +35,17 @@ OPENALGO_CONF_DIR="${tmp}/etc"
 OPENALGO_DOCKER_ROOT="${tmp}/opt"
 mkdir -p "$OPENALGO_CONF_DIR" "$OPENALGO_DOCKER_ROOT"
 calls="${tmp}/calls"
-# What the stubbed server commands answer: ok or fail.
+# What the stubbed server commands answer: ok or fail (setup: or exists).
 LINK=ok SETUP=ok
-# Whether the stubbed instance still waits for its account, asks for its
-# link (what /auth/check-setup would say), and runs.
-NEEDS=1 ASKS=0 RUNNING=0
+# What /auth/check-setup says: whether the instance still waits for its
+# account and asks for its link, or no answer at all (CHECK=none).
+NEEDS=1 ASKS=0 CHECK=answer
+# Whether the instance runs, and what systemctl returns.
+RUNNING=0 SYSTEMCTL_RC=0
+START="systemctl enable --now openalgo@main"
+STOP="systemctl stop openalgo@main"
+OFFLINE="systemctl disable --now openalgo@main"
+MARKER="${OPENALGO_CONF_DIR}/offline/main"
 
 # ---- stubs (they replace common.sh's functions of the same name; the
 # server commands run in a command substitution, so they change no state)
@@ -57,13 +66,17 @@ run_server_command() {
             ;;
     esac
 }
-stop_instance() { echo "stop $1" >> "$calls"; }
-start_and_wait() { echo "start $1" >> "$calls"; }
-ensure_proxy_secret() { :; }
-needs_account() { [ "$NEEDS" = 1 ]; }
-systemctl() { echo "systemctl $*" >> "$calls"; }
+check_setup() {
+    [ "$CHECK" = answer ] || return 7
+    local needs=false asks=false
+    [ "$NEEDS" = 1 ] && needs=true
+    [ "$ASKS" = 1 ] && asks=true
+    printf '{"status": "success", "needs_setup": %s, "needs_setup_link": %s}\n' "$needs" "$asks"
+}
+systemctl() { echo "systemctl $*" >> "$calls"; return "$SYSTEMCTL_RC"; }
 instance_running() { [ "$RUNNING" = 1 ]; }
-asks_for_setup_link() { [ "$ASKS" = 1 ]; }
+wait_for_app() { return 0; }
+ensure_proxy_secret() { :; }
 
 OPENALGO_TEST_DOMAIN=algo.ci.test
 # The instance an interrupted run left: its files written, never started.
@@ -73,11 +86,22 @@ printf '%s\n' "$OPENALGO_TEST_DOMAIN" > "${OPENALGO_CONF_DIR}/main.domain"
 fail=0
 bad() { echo "::error::$1"; fail=1; }
 ok() { echo "ok: $1"; }
-# Runs "$@" in a subshell (die exits it): its status; what it said in $tmp/said.
+did() { tr '\n' ' ' < "$calls"; }
+# Runs case <name> in a new bash under set -euo pipefail, as the
+# installers run (a subshell would not do: bash ignores set -e in anything
+# called from an `if`, as run is), with these functions and settings: its
+# status; what it said in $tmp/said. Each case starts with no offline
+# marker unless KEEP_MARKER=1.
 run() {
     : > "$calls"
+    [ "${KEEP_MARKER:-0}" = 1 ] || rm -rf "${OPENALGO_CONF_DIR}/offline"
     local rc=0
-    ( "$@" ) > "${tmp}/said" 2>&1 || rc=$?
+    bash -c "set -euo pipefail
+        . '${here}/../install/lib/common.sh'
+        $(declare -f)
+        $(declare -p OPENALGO_CONF_DIR OPENALGO_DOCKER_ROOT calls LINK SETUP NEEDS ASKS CHECK \
+            RUNNING SYSTEMCTL_RC OPENALGO_TEST_DOMAIN ADMIN_USER ADMIN_EMAIL ADMIN_PASSWORD)
+        $1" > "${tmp}/said" 2>&1 || rc=$?
     return "$rc"
 }
 
@@ -95,69 +119,96 @@ rerun_with_link() {
     SETUP_LINK=1
     create_native_instance main "$OPENALGO_TEST_DOMAIN"
     start_and_wait main
+    ASKS=1
     print_account_step main "$OPENALGO_TEST_DOMAIN"
 }
-if run rerun_with_link && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "server setup-link start main " ] \
+if run rerun_with_link && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "server setup-link ${START} " ] \
     && grep -q "/setup#" "${tmp}/said" && ! grep -q "anyone who opens the site" "${tmp}/said"; then
     ok "a rerun with --setup-link makes the link before the instance starts, and prints it"
 else
-    bad "The rerun with --setup-link did: $(tr '\n' ' ' < "$calls"); said: $(cat "${tmp}/said")"
+    bad "The rerun with --setup-link did: $(did); said: $(cat "${tmp}/said")"
 fi
 
 # --setup-link, the link cannot be made before the start.
 early_fails() { SETUP_LINK=1 LINK=fail; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
-offline="systemctl disable --now openalgo@main"
-if ! run early_fails && grep -qx "$offline" "$calls" && ! grep -q "^start" "$calls"; then
-    ok "no link before the start: the instance stays stopped and the install stops"
+if ! run early_fails && grep -qx "$OFFLINE" "$calls" && ! grep -qx "$START" "$calls" && [ -e "$MARKER" ]; then
+    ok "no link before the start: the instance is taken offline and the install stops"
 else
-    bad "A link that could not be made before the start did: $(tr '\n' ' ' < "$calls")"
+    bad "A link that could not be made before the start did: $(did)"
+fi
+
+# The marker keeps every start refusing until a run makes the link.
+start_while_offline() { start_instance main; }
+if ! KEEP_MARKER=1 run start_while_offline && ! grep -q "enable\|start" "$calls" \
+    && grep -q "was taken offline" "${tmp}/said"; then
+    ok "an instance taken offline is not started (openalgo-ctl, update.sh)"
+else
+    bad "An instance taken offline was started: $(did)"
+fi
+installer_while_offline() { SETUP_LINK=0; start_and_wait main; }
+if ! KEEP_MARKER=1 run installer_while_offline && ! grep -qx "$START" "$calls"; then
+    ok "a rerun without the options that took it offline does not start it either"
+else
+    bad "A rerun without --setup-link started the instance taken offline: $(did)"
+fi
+link_then_start() { SETUP_LINK=1; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if KEEP_MARKER=1 run link_then_start && grep -qx "$START" "$calls" && [ ! -e "$MARKER" ]; then
+    ok "a rerun that makes the link brings it back online"
+else
+    bad "A rerun that made the link did: $(did); marker left: $([ -e "$MARKER" ] && echo yes || echo no)"
 fi
 
 # --setup-link, the link cannot be made at the end on a running instance
 # that does not ask for one.
-late_fails() { SETUP_LINK=1 LINK=fail; print_account_step main "$OPENALGO_TEST_DOMAIN"; }
-if ! run late_fails && grep -qx "$offline" "$calls" && grep -q "left stopped" "${tmp}/said"; then
-    ok "no link at the end: the instance is stopped and the install stops"
+late_fails() { SETUP_LINK=1 LINK=fail RUNNING=1; print_account_step main "$OPENALGO_TEST_DOMAIN"; }
+if ! run late_fails && grep -qx "$OFFLINE" "$calls" && grep -q "left stopped" "${tmp}/said" && [ -e "$MARKER" ]; then
+    ok "no link at the end: the instance is taken offline and the install stops"
 else
-    bad "A link that could not be made at the end did: $(tr '\n' ' ' < "$calls"); said: $(cat "${tmp}/said")"
+    bad "A link that could not be made at the end did: $(did); said: $(cat "${tmp}/said")"
 fi
 
 # A scripted account that fails: never the open form.
 ADMIN_USER=trader ADMIN_EMAIL=trader@example.com ADMIN_PASSWORD='Ci-Password-1!'
-scripted_fails() { SETUP_LINK=0 SETUP=fail; print_account_step main "$OPENALGO_TEST_DOMAIN"; }
-if ! run scripted_fails && grep -qx "$offline" "$calls" && ! grep -q "^start" "$calls" \
+scripted_fails() { SETUP_LINK=0 SETUP=fail RUNNING=1; print_account_step main "$OPENALGO_TEST_DOMAIN"; }
+if ! run scripted_fails && grep -qx "$OFFLINE" "$calls" && ! grep -qx "$START" "$calls" \
     && grep -q "was not created" "${tmp}/said" && ! grep -q "anyone who opens the site" "${tmp}/said"; then
-    ok "a scripted account that fails leaves the instance stopped and the install stops"
+    ok "a scripted account that fails takes the instance offline and the install stops"
 else
-    bad "A scripted account that failed did: $(tr '\n' ' ' < "$calls"); said: $(cat "${tmp}/said")"
+    bad "A scripted account that failed did: $(did); said: $(cat "${tmp}/said")"
 fi
 scripted_fails_first() { SETUP=fail; scripted_account native main; start_and_wait main; }
-if ! run scripted_fails_first && grep -qx "$offline" "$calls" && ! grep -q "^start" "$calls"; then
+if ! run scripted_fails_first && grep -qx "$OFFLINE" "$calls" && ! grep -qx "$START" "$calls"; then
     ok "a scripted account that fails before the first start stops the install before it"
 else
-    bad "A scripted account that failed before the first start did: $(tr '\n' ' ' < "$calls")"
+    bad "A scripted account that failed before the first start did: $(did)"
 fi
 
 # A rerun with --admin-user: the account before anything starts the
-# instance; stopped first if it runs while waiting for its account; left
-# alone if it runs with its account.
-rerun_scripted() { SETUP_LINK=0 SETUP=ok; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
-if run rerun_scripted && [ "$(tr '\n' ' ' < "$calls")" = "server setup start main " ]; then
+# instance; a running one is stopped first unless it says it has its
+# account.
+rerun_scripted() { SETUP_LINK=0; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if run rerun_scripted && [ "$(did)" = "server setup ${START} " ]; then
     ok "a rerun with --admin-user creates the account before the instance starts"
 else
-    bad "A rerun with --admin-user did: $(tr '\n' ' ' < "$calls")"
+    bad "A rerun with --admin-user did: $(did)"
 fi
 rerun_scripted_running() { RUNNING=1; rerun_scripted; }
-if run rerun_scripted_running && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "stop main server setup " ]; then
+if run rerun_scripted_running && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "${STOP} server setup " ]; then
     ok "a running instance still waiting for its account is stopped before the account is created"
 else
-    bad "A rerun with --admin-user on a running instance did: $(tr '\n' ' ' < "$calls")"
+    bad "A rerun with --admin-user on a running instance did: $(did)"
+fi
+rerun_scripted_silent() { RUNNING=1 CHECK=none; rerun_scripted; }
+if run rerun_scripted_silent && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "${STOP} server setup " ]; then
+    ok "a running instance that does not answer the setup check is treated as waiting for its account"
+else
+    bad "A rerun with --admin-user on an instance that did not answer did: $(did)"
 fi
 rerun_scripted_done() { RUNNING=1 NEEDS=0; rerun_scripted; }
-if run rerun_scripted_done && ! grep -q "^stop\|server setup" "$calls"; then
-    ok "a running instance with its account is left alone"
+if run rerun_scripted_done && ! grep -q "stop\|server setup" "$calls"; then
+    ok "a running instance that says it has its account is left alone"
 else
-    bad "A rerun with --admin-user on an instance with its account did: $(tr '\n' ' ' < "$calls")"
+    bad "A rerun with --admin-user on an instance with its account did: $(did)"
 fi
 rerun_scripted_exists() { SETUP=exists; scripted_account native main; echo "still running the install"; }
 if run rerun_scripted_exists && grep -q "still running the install" "${tmp}/said"; then
@@ -166,12 +217,19 @@ else
     bad "An account already there stopped the install: $(cat "${tmp}/said")"
 fi
 
-# A refusal that cannot stop the instance says so.
-cannot_stop() { RUNNING=1 SETUP=fail; scripted_account native main; }
-if ! run cannot_stop && grep -q "WARNING: main could not be stopped" "${tmp}/said"; then
+# A stop that fails, under set -e: still checked, and said loudly.
+cannot_stop() { RUNNING=1 SETUP=fail SYSTEMCTL_RC=1; scripted_account native main; }
+if ! run cannot_stop && grep -q "WARNING: main could not be stopped" "${tmp}/said" && [ -e "$MARKER" ]; then
     ok "an instance that could not be stopped is reported loudly"
 else
     bad "An instance that could not be stopped was not reported: $(cat "${tmp}/said")"
+fi
+cannot_stop_before_setup() { RUNNING=1 SYSTEMCTL_RC=1; rerun_scripted; }
+if ! run cannot_stop_before_setup && ! grep -q "server setup" "$calls" \
+    && grep -q "could not be stopped to create its OpenAlgo account" "${tmp}/said"; then
+    ok "an instance that cannot be stopped for its account stops the install"
+else
+    bad "An instance that could not be stopped for its account did: $(did); said: $(cat "${tmp}/said")"
 fi
 grep -qF "Ci-Password-1!" "${tmp}/said" && bad "The password was printed."
 

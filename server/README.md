@@ -230,9 +230,12 @@ printf '%s' "$PW" | sudo ./install.sh --domain algo.example.com --email you@exam
 Run again on a server whose account exists, the installer leaves the
 account as it is and says so. If the account cannot be created (or, with
 `--setup-link`, the link cannot be made), the installer stops and leaves
-OpenAlgo stopped, and switched off so a reboot does not start it, rather
-than serve the open setup form; fix the cause it names and run it again
-with the same options, which starts it again.
+OpenAlgo stopped, and switched off so neither a reboot, `openalgo-ctl
+restart` nor `update.sh` starts it, rather than serve the open setup
+form; fix the cause it names and run it again with the same options,
+which starts it again. (To serve the open form instead, delete
+`/etc/openalgo/offline/<instance>` and run the installer without those
+options.)
 
 ## Several traders on one server
 

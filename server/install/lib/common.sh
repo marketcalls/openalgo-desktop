@@ -627,6 +627,7 @@ scripted_account() {
         --user "$ADMIN_USER" --email "$ADMIN_EMAIL" --password-stdin 2>&1); then
         log_message "$said" "$GREEN"
         case "$said" in *"was created"*) ACCOUNT_CREATED=1 ;; esac
+        back_online "$instance"
         return 0
     fi
     log_message "$said" "$YELLOW"
@@ -639,14 +640,19 @@ scripted_account() {
 # before (an install interrupted after writing its files, or run again):
 # created before anything starts the instance, so its site never shows
 # the open setup form. A running instance that has its account is left
-# alone; one still waiting for it is stopped first (setup needs the data
-# folder to itself). An account already there is left as it is.
+# alone, but only when it says so: any other answer (none, an error, or
+# still waiting) stops it first (setup needs the data folder to itself),
+# and setup leaves an account already there as it is.
 scripted_account_before_start() {
     local kind="$1" instance="$2"
     [ -n "$ADMIN_USER" ] || return 0
     if instance_running "$instance"; then
-        needs_account "$instance" || return 0
-        stop_instance "$instance"
+        wait_for_app "$(instance_http_port "$instance")" 60 || true
+        if check_setup "$instance" | grep -q '"needs_setup": *false'; then
+            back_online "$instance"
+            return 0
+        fi
+        stop_or_offline "$instance"
     fi
     scripted_account "$kind" "$instance"
 }
@@ -680,9 +686,10 @@ issue_setup_link_early() {
         SETUP_LINK_SAID[$instance]="$said"
         printf 'A setup link for %s was made before the instance was started (printed at the end, not kept in this log).\n' \
             "$instance" >> "$LOG_FILE"
+        back_online "$instance"
         return 0
     fi
-    case "$said" in *"already exists"*) return 0 ;; esac
+    case "$said" in *"already exists"*) back_online "$instance"; return 0 ;; esac
     log_message "$said" "$YELLOW"
     no_open_form "$instance"
 }
@@ -694,22 +701,50 @@ no_open_form() {
     die "No setup link could be made for ${1}, so it was left stopped (its site would have shown the open setup form). Fix the cause above and run this again."
 }
 
-# Takes <instance> offline so that it stays off after a reboot, on every
-# path that refuses to serve the open setup form: a native unit stopped and
-# disabled, a Docker instance's container removed (its data volume kept).
-# A successful run of the installer starts it again (start_and_wait
-# enables the unit, or brings the container up). If it is still running,
-# says so loudly: its site is open to whoever finds it.
+# Takes <instance> offline so that it stays off, on every path that
+# refuses to serve the open setup form: a native unit stopped and disabled
+# (a reboot does not start it), a Docker instance's container removed (its
+# data volume kept), and a marker (offline_marker) that keeps
+# start_instance, start_and_wait, openalgo-ctl restart and update.sh from
+# starting it. Only a run whose scripted account or setup link then
+# succeeds clears the marker (back_online). If it is still running, says
+# so loudly: its site is open to whoever finds it.
 take_offline() {
     local instance="$1"
+    local marker
+    marker=$(offline_marker "$instance")
+    { mkdir -p "${marker%/*}" && chmod 700 "${marker%/*}" && : > "$marker"; } || true
     case "$(instance_kind "$instance")" in
-        native) systemctl disable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 ;;
-        docker) compose "$instance" down >> "$LOG_FILE" 2>&1 ;;
+        native) systemctl disable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true ;;
+        docker) compose "$instance" down >> "$LOG_FILE" 2>&1 || true ;;
     esac
     if instance_running "$instance"; then
         log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
     fi
     return 0
+}
+
+# The file that marks <instance> as taken offline by take_offline.
+offline_marker() {
+    printf '%s/offline/%s\n' "$OPENALGO_CONF_DIR" "$1"
+}
+
+# Whether <instance> was taken offline; says how to bring it back.
+kept_offline() {
+    [ -e "$(offline_marker "$1")" ] || return 1
+    log_message "${1} was taken offline because its account or setup link could not be made, so it is not started (its site would show the open setup form). Run the installer again with the same options; to serve the open form anyway, delete $(offline_marker "$1")." "$RED"
+}
+
+back_online() {
+    rm -f "$(offline_marker "$1")"
+}
+
+# Stops <instance> before its account is made; one that cannot be stopped
+# is taken offline and the install stops.
+stop_or_offline() {
+    stop_instance "$1" && return 0
+    take_offline "$1"
+    die "${1} could not be stopped to create its OpenAlgo account. Fix the cause (sudo openalgo-ctl logs ${1}) and run the installer again."
 }
 
 # A setup link of <instance> (the text setup-link printed), shown for the
@@ -741,7 +776,7 @@ print_account_step() {
     local instance="$1" domain="$2" kind
     kind=$(instance_kind "$instance")
     if needs_account "$instance" && [ -n "$ADMIN_USER" ]; then
-        stop_instance "$instance"
+        stop_or_offline "$instance"
         scripted_account "$kind" "$instance"
         start_and_wait "$instance"
     fi
@@ -795,6 +830,7 @@ stop_instance() {
 }
 
 start_instance() {
+    kept_offline "$1" && return 1
     case "$(instance_kind "$1")" in
         native) systemctl start "openalgo@${1}" ;;
         docker) compose "$1" up -d ;;
@@ -2048,6 +2084,7 @@ start_and_wait() {
     local instance="$1" port
     port=$(instance_http_port "$instance")
     if ! instance_running "$instance"; then
+        kept_offline "$instance" && exit 1
         log_message "\nStarting ${instance}..." "$BLUE"
         if [ "$(instance_kind "$instance")" = native ]; then
             systemctl enable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 \
