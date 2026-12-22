@@ -241,6 +241,13 @@ impl RunnerHost for EmbeddedHost {
             .filter(|s| !s.thread.is_finished())
             .count()
     }
+
+    fn busy(&self, run_id: &str) -> bool {
+        self.runs
+            .lock()
+            .get(run_id)
+            .is_some_and(|s| s.watch.working())
+    }
 }
 
 impl Drop for EmbeddedHost {

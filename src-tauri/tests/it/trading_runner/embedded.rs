@@ -311,6 +311,51 @@ async fn one_live_bar_that_never_ends_is_stopped_at_the_bar_limit() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_pause_during_a_long_catch_up_ends_the_run_at_once() {
+    let (t, host) = embedded(RunLimits::default()).await;
+    let id = replayed_run(&t, "heavy.oscript", HEAVY).await;
+    t.fake.more_bars.store(HEAVY_LIVE_BARS, Ordering::SeqCst);
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    until(WAIT, "the catch-up to begin", || host.busy(&id)).await;
+    let asked = Instant::now();
+    t.h.ctx.trading.runner.pause(&id).unwrap();
+    assert!(
+        asked.elapsed() < Duration::from_secs(2),
+        "{:?}",
+        asked.elapsed()
+    );
+    assert_eq!(host.open_count(), 0);
+    // The last bar, the only one that orders, was never reached.
+    assert!(t.fake.placed.lock().is_empty());
+}
+
+/// A replay may take up to two minutes and asks nothing meanwhile. The
+/// heartbeat (90 s) used to end it first, as a page that stopped answering:
+/// the replay's own limit and its sentence were never reached.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_heartbeat_leaves_a_run_at_work_to_its_own_limit() {
+    let (t, host) = embedded(RunLimits {
+        replay_budget: Duration::from_secs(4),
+        ..RunLimits::default()
+    })
+    .await;
+    t.h.ctx.trading.runner.set_options(RunnerOptions {
+        heartbeat_timeout: Duration::from_secs(1),
+        order_poll: Duration::from_millis(100),
+        ..fast()
+    });
+    let id = deploy_script(&t, "spin.oscript", SPIN, "SBIN").await;
+    t.start(&id).await;
+    let said = ended_at_once(&t, &host, &id).await;
+    assert!(
+        said.contains("replaying its history took longer than 4 seconds"),
+        "{}",
+        said
+    );
+    assert!(!said.contains("stopped answering"), "{}", said);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_endless_loop_is_stopped_with_its_sentence_while_another_run_carries_on() {
     let said = stopped_beside_a_good_run(
         RunLimits {

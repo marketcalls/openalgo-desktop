@@ -33,6 +33,13 @@ pub trait RunnerHost: Send + Sync {
     fn close(&self, run_id: &str);
     /// How many runner pages are open right now.
     fn open_count(&self) -> usize;
+    /// Whether this run's engine is at work right now, within the time the
+    /// host itself allows it: a run at work asks nothing, and its silence
+    /// is not a page that stopped answering. A host that cannot see into
+    /// its page says no, and only the page's requests show it is there.
+    fn busy(&self, _run_id: &str) -> bool {
+        false
+    }
 }
 
 /// A host that opens nothing and remembers what it was asked.

@@ -39,6 +39,11 @@ impl Watch {
         }
     }
 
+    /// Whether a call into the run is in progress and within its time.
+    pub(super) fn working(&self) -> bool {
+        self.deadline.lock().is_some_and(|d| Instant::now() < d)
+    }
+
     fn should_interrupt(&self) -> bool {
         if self.stopped() || self.memory_exhausted.load(Ordering::SeqCst) {
             return true;
