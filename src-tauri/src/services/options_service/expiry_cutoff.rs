@@ -9,16 +9,13 @@
 //! (`listed_live`): a contract is listed until its session ends.
 
 use super::{expiry_datetime, parse_compact_expiry};
+use crate::brokers::catalog::crypto_expiry_time;
 use crate::services::contract_session::INDEX_DERIVATIVE_UNDERLYINGS;
 use crate::services::market_calendar_service::session_close;
+use crate::services::tools_service::CRYPTO;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveTime, Timelike, Utc};
 use chrono_tz::Asia::Kolkata;
-
-/// Underlyings that settle at another time than the rest of their exchange:
-/// Delta Exchange India's product list gives every XAUT option 16:00 UTC
-/// (web `UNDERLYING_EXPIRY_TIMES`).
-const UNDERLYING_EXPIRY_TIMES: &[(&str, &str, (u32, u32))] = &[("CRYPTO", "XAUT", (21, 30))];
 
 /// Exchanges whose options are written on a commodity future and settle on
 /// its settlement price of the expiry day: the cut-off is the close of that
@@ -30,9 +27,9 @@ const SESSION_CLOSE_EXPIRY_EXCHANGES: &[&str] = &["MCX", "NCO"];
 /// a currency contract stops trading at 12:30 on its expiry day, on NSE (CDS)
 /// and BSE (BCD) alike (SEBI Master Circular for Stock Exchanges and Clearing
 /// Corporations, chapter 5, clauses 5.1.8 and 7.1.7; BCD since
-/// openalgo#2792), and every Delta Exchange India option settles at 17:30 IST.
-const EXCHANGE_EXPIRY_TIMES: &[(&str, (u32, u32))] =
-    &[("CDS", (12, 30)), ("BCD", (12, 30)), ("CRYPTO", (17, 30))];
+/// openalgo#2792). A crypto option settles when its broker says
+/// ([`crypto_expiry_time`]).
+const EXCHANGE_EXPIRY_TIMES: &[(&str, (u32, u32))] = &[("CDS", (12, 30)), ("BCD", (12, 30))];
 
 /// NFO and BFO, and anything else on the equity-derivatives session: the
 /// settlement price is the VWAP of the last 30 minutes of cash trading,
@@ -62,11 +59,8 @@ pub fn expiry_cutoff_time(
     date: NaiveDate,
 ) -> NaiveTime {
     let ex = exchange.to_ascii_uppercase();
-    if let Some((_, _, (h, m))) = UNDERLYING_EXPIRY_TIMES
-        .iter()
-        .find(|(e, u, _)| *e == ex && *u == base)
-    {
-        return hm(*h, *m);
+    if ex == CRYPTO {
+        return crypto_expiry_time(ctx.symbols.snapshot().broker(), base);
     }
     if SESSION_CLOSE_EXPIRY_EXCHANGES.contains(&ex.as_str()) {
         if let Some(close) = session_close(ctx, date, &ex) {

@@ -204,6 +204,11 @@ impl SymbolGeneration {
         self
     }
 
+    /// The broker whose stored master this is; `None` when it came from none.
+    pub(crate) fn broker(&self) -> Option<&str> {
+        self.stamp.as_ref().map(|s| s.broker.as_str())
+    }
+
     /// The exact lot size of the row `(exchange, token)` when it is not a
     /// whole number (crypto spot); `None` means the row's `lot_size`.
     pub fn exact_lot_size(&self, exchange: &str, token: &str) -> Option<f64> {

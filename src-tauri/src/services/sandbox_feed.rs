@@ -12,6 +12,7 @@
 mod calls;
 mod held;
 
+use crate::brokers::catalog::crypto_expiry_time;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -19,6 +20,7 @@ use crate::brokers::common::underlying::row_underlying;
 use crate::brokers::types::QuoteKey;
 use crate::events::EventBus;
 use crate::sandbox::{Quote, QuoteSource, SymbolKey, SymbolMeta, SymbolSource, Tick, TickSource};
+use crate::services::tools_service::CRYPTO;
 use crate::state::AppState;
 use crate::websocket::WebSocketManager;
 use calls::{FeedCalls, Refused, WatchCmd};
@@ -36,7 +38,11 @@ pub struct MasterSymbols(pub SymbolResolver);
 impl SymbolSource for MasterSymbols {
     fn lookup(&self, symbol: &str, exchange: &str) -> Option<SymbolMeta> {
         let g = self.0.snapshot();
-        g.by_symbol(exchange, symbol).map(|r| SymbolMeta {
+        let r = g.by_symbol(exchange, symbol)?;
+        let underlying = row_underlying(r);
+        let settles_at = (exchange == CRYPTO && !r.expiry.is_empty())
+            .then(|| crypto_expiry_time(g.broker(), underlying.as_deref().unwrap_or_default()));
+        Some(SymbolMeta {
             lotsize: i64::from(r.lot_size.max(1)),
             // Crypto masters carry a multiplier (0.001 BTC per BTCUSD
             // contract); everything else is 1.
@@ -46,8 +52,9 @@ impl SymbolSource for MasterSymbols {
                 .filter(|v| *v > Decimal::ZERO)
                 .unwrap_or(Decimal::ONE),
             expiry: parse_oa_expiry(&r.expiry),
-            underlying: row_underlying(r),
+            underlying,
             instrument_type: r.instrument_type.clone(),
+            settles_at,
         })
     }
 }
@@ -653,5 +660,39 @@ mod tests {
         assert_eq!(future.underlying.as_deref(), Some("BANKNIFTY"));
         assert_eq!(future.instrument_type, "FUT");
         assert_eq!(m.lookup("SBIN", "NSE").unwrap().underlying, None);
+    }
+
+    /// A crypto contract settles at its own broker's time, and only a
+    /// contract that expires has one.
+    #[test]
+    fn master_symbols_give_when_a_crypto_contract_settles() {
+        let settles = |broker: &str, symbol: &str, expiry: &str| {
+            let r = SymbolResolver::new();
+            let master = crate::brokers::types::MasterContract {
+                rows: vec![row(symbol, "CRYPTO", 1, expiry)],
+                ..Default::default()
+            };
+            let stamp = crate::brokers::common::symbols::MasterStamp {
+                broker: broker.into(),
+                stored_at: chrono::Utc::now(),
+            };
+            r.load_master_if(master, r.clear_generation(), stamp);
+            let at = MasterSymbols(r)
+                .lookup(symbol, "CRYPTO")
+                .unwrap()
+                .settles_at;
+            at.map(|t| t.format("%H:%M").to_string())
+        };
+        let (btc, xaut) = ("BTC27OCT26100000CE", "XAUT27OCT264000CE");
+        for (broker, symbol, want) in [
+            ("coindcx", btc, "13:30"),
+            ("coindcx", xaut, "13:30"),
+            ("deltaexchange", btc, "17:30"),
+            ("deltaexchange", xaut, "21:30"),
+        ] {
+            let at = settles(broker, symbol, "27-OCT-26");
+            assert_eq!(at.as_deref(), Some(want), "{broker} {symbol}");
+        }
+        assert_eq!(settles("coindcx", "BTCUSDTFUT", ""), None);
     }
 }

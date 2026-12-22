@@ -67,6 +67,21 @@ pub fn is_crypto(broker: &str) -> bool {
     CRYPTO_BROKERS.contains(&broker)
 }
 
+/// When a crypto contract on `underlying` settles on its expiry day (IST),
+/// by the broker whose master lists it: every CoinDCX option at 08:00 UTC;
+/// Delta Exchange India at 12:00 UTC, its XAUT options at 16:00 UTC. The
+/// web's tables (`EXCHANGE_EXPIRY_TIMES`, `UNDERLYING_EXPIRY_TIMES`) go by
+/// the exchange alone and know Delta's times only; those are also the answer
+/// where no broker is named.
+pub fn crypto_expiry_time(broker: Option<&str>, underlying: &str) -> chrono::NaiveTime {
+    let (h, m) = match (broker, underlying) {
+        (Some("coindcx"), _) => (13, 30),
+        (_, "XAUT") => (21, 30),
+        _ => (17, 30),
+    };
+    chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default()
+}
+
 /// Whether `broker`'s session ends at the daily boundary (03:00 IST by
 /// default), where Indian brokers' tokens expire (SES-01). A 24x7 crypto
 /// broker's saved API key does not expire: its session lasts until logout

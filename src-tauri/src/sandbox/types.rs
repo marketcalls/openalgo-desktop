@@ -2,7 +2,7 @@
 //! strings, the error type every public call returns, decimal helpers and the
 //! symbol-master view the engine needs.
 
-use chrono::NaiveDate;
+use chrono::{NaiveDate, NaiveTime};
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::Serialize;
@@ -222,6 +222,9 @@ pub struct SymbolMeta {
     pub underlying: Option<String>,
     /// The master's `instrumenttype` (FUT, CE, OPTIDX, FUTSTK, ...).
     pub instrument_type: String,
+    /// When a crypto contract settles on its expiry day (IST), which each
+    /// broker decides for its own (`catalog::crypto_expiry_time`).
+    pub settles_at: Option<NaiveTime>,
 }
 
 impl Default for SymbolMeta {
@@ -232,6 +235,7 @@ impl Default for SymbolMeta {
             expiry: None,
             underlying: None,
             instrument_type: String::new(),
+            settles_at: None,
         }
     }
 }
