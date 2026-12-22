@@ -80,15 +80,23 @@ nothing answered on HTTPS: see
 
 ## Creating your account and two-factor sign-in
 
-The installer asks nothing about your OpenAlgo account. It ends by printing
-a one-time **setup link**, for example
-`https://algo.example.com/setup#Vq3...`. Open it in your browser, choose
-your user name, email and password, then sign in. The link works once, and
-for 7 days at most, so nobody who finds your new site first can claim it:
-keep it to yourself. The page opened without it says how to get one. Lost
-it, or it expired? Over SSH, `sudo openalgo-ctl setup-link` prints a new
-one (the old one stops working). You can also create the account over SSH
-with `sudo openalgo-ctl setup`.
+Your OpenAlgo account is created as on OpenAlgo web. When the installer
+ends, it says: "Open https://<your domain>/ now and create your OpenAlgo
+account." Open your site, fill in the setup form (user name, email and
+password), then sign in. **Do it right away**: until the account exists,
+whoever opens the site first can create it. Once it exists the form is
+closed for good, and nobody else can create an account from any browser.
+You can also create the account over SSH with `sudo openalgo-ctl setup`.
+
+**Want the form locked until you open it?** Install with `--setup-link`
+(or answer yes when the installer asks whether to require a one-time setup
+link). The installer then prints a **setup link**, for example
+`https://algo.example.com/setup#Vq3...`, and the site takes the form only
+from that link. The link works once, and for 7 days at most: keep it to
+yourself. The page opened without it says how to get one. Lost it, or it
+expired? Over SSH, `sudo openalgo-ctl setup-link` prints a new one (the
+old one stops working). The same command locks the form at any time before
+the account exists, on a server installed without `--setup-link`.
 
 **Two-factor sign-in (TOTP) is off** until you turn it on, as on OpenAlgo
 web and the desktop app. On a server that anyone on the internet can reach,
@@ -252,9 +260,11 @@ Leave Remote MCP off if you do not use an AI client. More in
   are switched off on a server: nginx on your domain is the way in.
 - **Server Settings is read-only.** The ports and the bind address come from
   the installer, and the domain changes only with `change-domain.sh`.
-- **The account is created with the installer's one-time setup link**
-  (or `openalgo-ctl setup` over SSH), and a forgotten password is reset only
-  over SSH (`openalgo-ctl reset`). Two-factor sign-in is optional, as on the
+- **The account is created on the site's setup form, as on the web**, by
+  whoever opens it first while none exists (only with the one-time setup
+  link on a server installed with `--setup-link`; or `openalgo-ctl setup`
+  over SSH), and a forgotten password is reset only over SSH
+  (`openalgo-ctl reset`). Two-factor sign-in is optional, as on the
   desktop, but Profile shows its key only after your password, once.
 - **No update notice in the app.** Update with `update.sh` outside market
   hours ([Updating](../../server/README.md#updating)).

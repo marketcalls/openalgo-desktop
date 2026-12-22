@@ -157,7 +157,12 @@ arithmetic, and one shared budget reserved before any work starts.
   request, held in the session until a code confirms it
   (`server_rules::profile_turns_two_factor_on_with_the_password_and_a_code`).
   The setup link's token (`services::setup_link`) is kept only as a hash and
-  must reach no log (`a_fresh_server_is_set_up_only_with_its_link`).
+  must reach no log (`an_instance_that_asks_for_its_link_is_set_up_only_with_it`).
+  Without a link the server takes the first visitor's setup form, as the
+  web does, and then closes it for good
+  (`a_fresh_server_is_set_up_from_the_form_like_the_web`,
+  `two_first_visitors_create_one_account`); the trade-off is in
+  `docs/security/known-residuals.md`.
 - **Logs.** `Secret` (`security/secret.rs`) prints `[REDACTED]`; broker
   errors go through `brokers::common::redact`; request bodies stored in
   `logs.db` go through `db::sqlite::logs::redact`; client-reported URLs

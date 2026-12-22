@@ -11,15 +11,18 @@
 # own domain only, never by port, so their sign-in cookies never meet. The
 # server itself is set up as by install.sh (firewall, security updates,
 # kernel settings, fail2ban when asked). Every question is asked at the
-# start. It ends by printing each new instance's one-time setup link, which
-# creates that trader's account in the browser (two-factor sign-in off until
-# they turn it on on Profile; a new link: sudo openalgo-ctl setup-link
-# <name>).
+# start. Each trader then creates their account on their site's setup form,
+# as on OpenAlgo web (two-factor sign-in off until they turn it on on
+# Profile); until they do, whoever opens that site first can. With
+# --setup-link (or yes to its question) each new instance takes the form only
+# with a one-time setup link, printed at the end (a new link: sudo
+# openalgo-ctl setup-link <name>).
 #
 # Options for unattended runs:
 #   --site <name>=<domain>   an instance (repeat for each)
 #   --email <address>        the Let's Encrypt account's address (as install.sh)
-#   --version <x.y.z>, --yes, --deb <file>, --no-tls, --skip-verify   as install.sh
+#   --version <x.y.z>, --yes, --deb <file>, --no-tls, --skip-verify, --setup-link
+#                            as install.sh
 #   --admin-user, --admin-email, --admin-password-file, --admin-password-stdin
 #                            as install.sh: the same account in every new instance
 
@@ -34,9 +37,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=3) lacks what it calls.
+        # OPENALGO_COMMON_API=4) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -63,6 +66,7 @@ while [ $# -gt 0 ]; do
         --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
         --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
         --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
+        --setup-link) SETUP_LINK=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac

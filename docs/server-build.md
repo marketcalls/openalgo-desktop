@@ -792,44 +792,78 @@ non-trusted peer changes nothing. The availability-guarantees rows for
 `Proxied`. `host_allowed` and header tests for the server feature set. The
 `security-audit` skill on the change.
 
-### W6. The account: a one-time setup link, password reset from the command line, two-factor sign-in optional
+### W6. The account: the web's setup form (a one-time setup link opt-in), password reset from the command line, two-factor sign-in optional
 
 **What.** `POST /setup` refuses every caller but this computer ("Create your
 account on the computer where OpenAlgo Desktop is installed",
 `server/routes/auth.rs`), and Start fresh and key migration need the desktop
-window's proof (`security/window.rs`). The web lets the first visitor of the
-domain create the account; the server must not let a stranger who finds a
-fresh site claim it, yet the trader sets up the account once the site is
-live, in the browser (maintainer, 2026-12-21). So the server's `/setup`
-needs a one-time setup link.
+window's proof (`security/window.rs`). On the server every visitor comes
+through nginx. The trader sets up the account once the site is live, in
+the browser (maintainer, 2026-12-21), and the way to do it is the web's
+(maintainer, 2026-12-22: "cant we have the setup like openalgo web. the
+user will fill up the form for the first time?"): while no account exists,
+whoever opens the site first fills in the setup form. A one-time setup link
+that a stranger who finds a fresh site cannot get round stays available as
+an opt-in per instance.
 
+- **The rule** (`security::account_rules`, `setup_from_any_browser`):
+  `serve` lets a browser at any address post the setup form while no
+  account exists; the desktop keeps "this computer only". Once the account
+  exists the form is closed for good: `AuthService::setup` checks for an
+  account and creates it in one transaction under the vault lock, so two
+  first visitors create one account and the other is told "An account
+  already exists" and sent to sign in.
+- **The mode is per instance: the link's record** (`services::setup_link::
+  required`). An instance asks for its setup link while its data folder
+  holds `setup-link`; a record that cannot be read, or whose presence
+  cannot be told, asks for it too (fail closed). `openalgo-server
+  setup-link` writes it, so the installers' `--setup-link` (or yes to the
+  installer's question, default no) and `sudo openalgo-ctl setup-link`
+  after the install both switch the instance to the link; creating the
+  account deletes it. Deleting the file by hand before the account exists
+  switches the form back on. `GET /auth/check-setup` answers
+  `needs_setup_link` on the server (never while an account exists); the
+  desktop's answer is the web's, unchanged.
 - **The setup link** (`services::setup_link`). `openalgo-server setup-link
   --data <dir> --site https://<domain>` draws 32 random bytes and prints
-  `https://<domain>/setup#<token>` (base64url). Every installer prints it at
-  the end, on the terminal only (the install log records that a link was
-  printed, not the link); `sudo openalgo-ctl setup-link [instance]` prints
-  a new one, replacing the last, and works while the server runs (it takes
-  no folder lock; the server reads the link at every check). Only the
-  token's SHA-256 and when it was issued are kept, in `setup-link` in the
-  data folder (owner only, written atomically), compared in constant time.
-  It works until the account exists, for 7 days at most; creating the
-  account (in the browser or on the terminal) deletes it, and `setup-link`
-  refuses once an account exists. The file is not in `db::upgrade::STORES`:
-  an update's backup has no use for it.
+  `https://<domain>/setup#<token>` (base64url). An installer run with
+  `--setup-link` makes it before the instance's first start (for Docker,
+  from a one-off container on the instance's volume), so the site never
+  shows the open form, and prints it at the end, on the terminal only (the
+  install log records that a link was made and printed, not the link); a
+  link that cannot be made stops the install before the instance starts.
+  An installer run again on an instance that asks for its link and has no
+  account prints a new one. `sudo openalgo-ctl setup-link [instance]`
+  prints a new one, replacing the last, and works while the server runs
+  (it takes no folder lock; the server reads the link at every check).
+  Only the token's SHA-256 and when it was issued are kept, in
+  `setup-link` in the data folder (owner only, written atomically),
+  compared in constant time. It works until the account exists, for 7 days
+  at most (an expired record still asks for a link: a new one is the way
+  on); creating the account (in the browser or on the terminal) deletes
+  it, and `setup-link` refuses once an account exists. The file is not in
+  `db::upgrade::STORES`: an update's backup has no use for it.
 - **The token never reaches a log.** It travels in the URL fragment, which
   browsers never send, so nginx, the app and a Referer never see it. The
   setup page reads `location.hash` once, clears it with
   `history.replaceState`, and sends the token in the form's body
-  (`setup_token`, `components/auth/SetupLink.tsx`). Without a token the
-  server's page shows "Open the setup link the installer printed (sudo
-  openalgo-ctl setup-link)" instead of the form.
-- **`POST /setup` with the link** (`server/routes/setup_link.rs`): refused
-  from another site before anything counts, under the sign-in page's
-  per-address limits, and a missing, wrong or expired token spends the
-  source's sign-in failure budget as a wrong password does. A right token
-  creates the account (`AuthService::setup`, one transaction that refuses a
-  second account, so two requests with one link create one) and deletes the
-  link; the page sends the trader to sign in.
+  (`setup_token`, `components/auth/SetupLink.tsx`). Opened without a
+  token, the server's page asks `/auth/check-setup` first: the plain form
+  when the instance asks for no link, otherwise "Open your setup link
+  (sudo openalgo-ctl setup-link)" instead of the form.
+- **`POST /setup` on the server** (`server/routes/setup_link.rs`): refused
+  from another site before anything counts (and the CSRF token checked),
+  under the sign-in page's per-address limits. Where the instance asks for
+  its link, a missing, wrong or expired token spends the source's sign-in
+  failure budget as a wrong password does, and a right one creates the
+  account and deletes the link. A form posted once the account exists
+  spends the budget too (someone trying to claim a server that has its
+  account); a field the rules refuse does not. The page sends the trader to
+  sign in.
+- **The installers' default** ends with "Open https://<domain>/ now and
+  create your OpenAlgo account. Until you do, anyone who opens the site
+  can create it." and how to require a link instead. The trade-off is in
+  `docs/security/known-residuals.md`.
 - **On the terminal** (the fallback, and scripted installs).
   `openalgo-server setup --data <dir>` asks for user name, email and
   password (no echo), then "Turn on two-factor sign-in with an
@@ -850,7 +884,7 @@ needs a one-time setup link.
   and checked against the password rules before anything is installed. The
   account is created with `setup --password-stdin` (the password piped
   from the shell's `printf` builtin, so it is in no process list) before
-  the instance's first start; no link is printed. The password never goes
+  the instance's first start, so the site never shows the setup form. The password never goes
   to the install log, which is scrubbed of it at the end as a precaution.
 - `openalgo-server reset --data <dir>` does what Start fresh does
   (`commands::start_fresh`): new keys; account, settings and history kept;
@@ -1371,7 +1405,7 @@ runners), so no Windows or macOS server job:
 | `server-test` | ubuntu-22.04, ubuntu-22.04-arm | builds `dist/runner-embedded.js` first (the other Rust jobs embed a stand-in page with no engine in it, CLAUDE.md), then `cargo test --no-default-features --features server,test-support --locked`: the HTTP contract tests against the golden fixtures, the WebSocket protocol tests, the runner, `EmbeddedHost` and its `Intl` shim and limits (W4), and the W5 and W6 tests, on the server feature set |
 | `server-conformance` | ubuntu-22.04 | checks out `marketcalls/openscript` at the commit of the pinned `openalgo-script` version's tag and runs its conformance suite through the embedded host's adapter (W4); fails on any case the desktop's run of the engine passes and the embedded host does not |
 | `server-deb` | ubuntu-22.04 (amd64), ubuntu-22.04-arm (arm64) | builds both `.deb`s, checks the glibc baseline, `dpkg-deb --info` shows no GUI dependency, uploads them as artifacts |
-| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, the printed setup link creates the account over HTTPS once (`server/ci/account-checks.sh`; the ARM row instead gives the account with `--admin-user`, `--admin-email` and `--admin-password-stdin` and proves the password is in no install log, process list or journal), the password alone signs in, Profile shows a new authenticator only after the password and never cached, the session cookie's flags, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back, and the host settings (`server/ci/check-host.sh`: security updates for the security archive only with no reboot, every kernel setting applied, the journal's cap, SSH untouched, `server_tokens off`, HTTP/2, the sign-in limit live and not spent by cross-site requests, the fail2ban jails and the sign-in filter against a real log line; `server-web-scan` runs the same after `install-docker.sh`, forwarding still on). GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
+| `server-install-smoke` | ubuntu-22.04, ubuntu-24.04, ubuntu-24.04-arm; Debian 12 and 13 in containers | on a fresh runner: `install.sh --yes --no-tls` with the CI `.deb` (a self-signed certificate in place of certbot), the service starts, the account is created over HTTPS (`server/ci/account-checks.sh`): on ubuntu-22.04 from the setup form alone, as on the web, and a second form is refused; on ubuntu-24.04 with `--setup-link`, the link made before the first start, the form refused without it and with a wrong token, the link creating the account once and in no log; the ARM row gives the account with `--admin-user`, `--admin-email` and `--admin-password-stdin` and proves the password is in no install log, process list or journal, the password alone signs in, Profile shows a new authenticator only after the password and never cached, the session cookie's flags, `/api/v1/ping` and a `/ws` subscription through nginx, `systemctl stop` within 60 s, a second `install.sh` run changes nothing, `update.sh` to the same build and back, and the host settings (`server/ci/check-host.sh`: security updates for the security archive only with no reboot, every kernel setting applied, the journal's cap, SSH untouched, `server_tokens off`, HTTP/2, the sign-in limit live and not spent by cross-site requests, the fail2ban jails and the sign-in filter against a real log line; `server-web-scan` runs the same after `install-docker.sh`, forwarding still on). GitHub has no Debian runners, so the Debian rows run in `debian:12` and `debian:13` containers on the Ubuntu runner: the package installs with no GUI dependency, the binary serves, `setup` and sign-in work; systemd, ufw and nginx are proven on the Ubuntu rows |
 | `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | `hadolint`; Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test it with the compose file of W10: healthcheck green, user 1000:1000, read-only root, no capabilities, `NoNewPrivs`, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; Trivy, failing on a fixable HIGH or CRITICAL finding outside `.trivyignore`; on `master` push by digest to GHCR |
 | `server-web-scan` | ubuntu-latest | the CI image behind a TLS-terminating nginx in the job (a self-signed certificate, the W9 site): a script of `curl` checks (every security header of W5 on a page, an API answer and an error; the cookie's `Secure`, `HttpOnly` and `SameSite=Lax`; a refused foreign `Host` and IP address; the locked 503 on `/api/v1`; an anonymous request to every non-public route refused, read from the reviewed public-route list in `server/tests.rs`; a foreign `Origin` refused on `/ws`); then an OWASP ZAP baseline scan, failing on any high-risk finding |
 | `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, sign with cosign (keyless), attach SBOM and provenance |
@@ -1463,7 +1497,7 @@ otherwise.
 | **Container hardening.** | A non-root user pinned to UID 1000; otherwise Docker's defaults (a writable root, default capabilities, no resource limits). | Distroless runtime, read-only root, no capabilities, `no-new-privileges`, resource and log limits, signed image (W10, W11). |
 | **Registry.** | Docker Hub, `marketcalls/openalgo`. | GHCR, `ghcr.io/marketcalls/openalgo-server`, pushed with GitHub's own token (W11). |
 | **Other distributions and cloud platforms.** | `install.sh` handles apt, dnf and pacman; `start.sh` configures Railway and Render from the environment. | Out of scope for 1.0.14 (non-goals): Ubuntu 22.04 or newer and Debian 12 or newer natively, everything else through Docker. |
-| **First account.** | The first visitor of the domain creates it. | Deliberately stricter: only the holder of the one-time setup link the installer printed (W6), or `openalgo-server setup` over SSH. Two-factor sign-in off by default, as on the web. |
+| **First account.** | The first visitor of the domain creates it. | The same by default (maintainer, 2026-12-22), and the installer says to open the site at once. Opt-in per instance (`--setup-link`, `openalgo-ctl setup-link`): only the holder of a one-time setup link (W6). Or `openalgo-server setup` over SSH. Two-factor sign-in off by default, as on the web. |
 | **Chromium.** | In the image for Telegram `/chart`. | No browser anywhere: Telegram charts are native, and OpenScript live runs use the embedded engine (W4). |
 
 ## Security on the open internet
@@ -1536,7 +1570,7 @@ it. Nothing ships while a line is open.
 - [ ] Session cookie `Secure`, `HttpOnly`, `SameSite=Lax` on the domain (`Strict` would break broker sign-in, W5): `server-web-scan`.
 - [ ] Only the configured domain and loopback answer; the IP address and any other name are refused by nginx and by the app (W5, W9): `host_allowed` tests; `server-web-scan`; the W9 install smoke.
 - [ ] Client identity only from the trusted proxy; budgets, limits and bans per visitor; the five availability guarantees hold for `Proxied`; a proxied caller is never this computer, `/mcp` included (W5): `source.rs` tests, `availability_guarantees_hold_on_every_surface`, an `/mcp` test through the proxy path.
-- [ ] The account only with the one-time setup link (wrong, missing, expired and reused tokens refused and counted; the token in no log) or on the terminal; two-factor sign-in off by default, turned on from Profile only after the password and a code, and then asked at every sign-in before anything opens (W6): HTTP tests on the server feature set (`server_rules`, `services::setup_link`), the command tests (`headless::account`, `headless::two_factor`, `headless::setup_link`), the binary test (`server_binary`), the page's Vitest (`Setup.server.test.tsx`, `ServerTwoFactor.test.tsx`), and the install smoke and `server-web-scan` over HTTPS (`server/ci/account-checks.sh`).
+- [ ] The account from the setup form by the first visitor, then closed for good (a second form refused and counted; two at once create one), or, on an instance that asks for it, only with the one-time setup link (wrong, missing, expired and reused tokens refused and counted; the token in no log), or on the terminal; two-factor sign-in off by default, turned on from Profile only after the password and a code, and then asked at every sign-in before anything opens (W6): HTTP tests on the server feature set (`server_rules`, `services::setup_link`), the command tests (`headless::account`, `headless::two_factor`, `headless::setup_link`), the binary test (`server_binary`), the page's Vitest (`Setup.server.test.tsx`, `ServerTwoFactor.test.tsx`), and the install smoke and `server-web-scan` over HTTPS (`server/ci/account-checks.sh`).
 - [ ] Start fresh from the command line only; Remote MCP and its order placement off by default; no tunnel and no LAN toggle in the build (W1, W6, W7): HTTP tests; `cargo tree` in `server-lint`.
 - [ ] The feed reached as `wss://<domain>/ws` through nginx with `Origin` checked (W5): `server-web-scan` and the install smoke.
 - [ ] Every non-public route refused to an anonymous request, from the reviewed list in `server/tests.rs` (W12): `server-web-scan`.
@@ -1633,7 +1667,7 @@ The maintainer's three phases, all in 1.0.14:
 | Phase | Items | Result |
 | --- | --- | --- |
 | 1. It runs without a window | W1, W2, W3, W4 (the embedded engine) | `openalgo-server serve` works on Linux behind loopback, live OpenScript runs included, the conformance suite green through the embedded host |
-| 2. Safe on the internet | W5, W6, W7, the web hardening of W5 and W6, and the time-zone fix in the gaps above | Usable through nginx on a domain, the account made with the setup link |
+| 2. Safe on the internet | W5, W6, W7, the web hardening of W5 and W6, and the time-zone fix in the gaps above | Usable through nginx on a domain, the account made on the setup form (or with the opt-in setup link) |
 | 3. Ship it | W8 to W12, then the security review | `.deb` for x64 and ARM64 on Ubuntu and Debian, the hardened and signed Docker image on GHCR, installers, proven in CI; every checklist line closed |
 | Throughout | W13 | Each phase ships with its docs |
 
@@ -1649,9 +1683,9 @@ Within phase 1, W1 and W2 come first; W3 and W4 then run in parallel.
    and would judge `1.0.14` against web's feature floors, so a Mobile
    release that knows `server` goes first, or the fallback in W7 is used.
 3. **Release version.** Decided: 1.0.14 (maintainer, 17 December 2026).
-4. **Account setup.** Keep setup on the command line only (this plan), or
-   allow a one-time setup link printed by the installer, closer to the web's
-   first-visitor setup?
+4. **Account setup.** Decided (22 December 2026): the web's first-visitor
+   setup form by default; the one-time setup link is an opt-in per
+   instance (W6).
 5. **Names.** Decided (18 December 2026): `openalgo-server` for the binary,
    the package and the image, published as
    `ghcr.io/marketcalls/openalgo-server` with GitHub's own token (W11).

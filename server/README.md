@@ -73,9 +73,10 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
-It asks every question first; after them it runs on its own. It asks
-nothing about your OpenAlgo account: it ends by printing a one-time link
-that creates the account in your browser.
+It asks every question first; after them it runs on its own. Your
+OpenAlgo account is created as on OpenAlgo web: when the installer ends,
+open your site and fill in the setup form (see
+[Create your account](#create-your-account)).
 
 1. **Your domain**, for example `algo.example.com`.
 2. **An email address for Let's Encrypt**, the contact of the server's
@@ -87,7 +88,13 @@ that creates the account in your browser.
 3. **Whether to switch the server's time zone to IST** (Asia/Kolkata), when
    it is not already. OpenAlgo keeps market times in IST whatever the
    server's zone; IST only makes the logs easier to read.
-4. **Whether to turn on fail2ban** for SSH logins: 5 failed logins in 10
+4. **Whether to require a one-time setup link** to create your OpenAlgo
+   account. The default is no: the site shows its setup form to whoever
+   opens it first, as OpenAlgo web does, so you open it as soon as the
+   installer ends. Yes (or `--setup-link`) makes the site take the form
+   only with a link the installer prints at the end. Not asked with
+   `--yes`, `--setup-link` or the `--admin-*` options.
+5. **Whether to turn on fail2ban** for SSH logins: 5 failed logins in 10
    minutes block the address for an hour. The address you run the
    installer from and the server itself are never blocked. The default is
    no. If you say yes, it then asks **whether fail2ban should also watch
@@ -104,7 +111,7 @@ that creates the account in your browser.
    a site that trusts too wide a network as its proxy (wider than /8, or
    /16 for IPv6), or real_ip set in any nginx file other than the
    OpenAlgo sites' own, keeps this off.
-5. **Only when root can sign in to SSH with a password and already has an
+6. **Only when root can sign in to SSH with a password and already has an
    SSH key:** whether to turn off root's password sign-in, so root signs in
    with its key only. The default is no, and nothing else about SSH is
    changed: you can keep signing in with a password. Not asked with `--yes`.
@@ -140,7 +147,7 @@ Then it:
    the system journal keeps at most 1 GB.
 7. Starts `openalgo@main` and waits until it answers.
 
-It ends with what you need next, and your setup link:
+It ends with what you need next:
 
 ```text
 OpenAlgo for algo.example.com is running.
@@ -150,18 +157,37 @@ OpenAlgo for algo.example.com is running.
   Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset main
 After every restart of the server, sign in again: until then the API, webhooks and bots wait.
 
+Open https://algo.example.com/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it.
+```
+
+### Create your account
+
+**Open your site as soon as the installer ends** and fill in the setup
+form: your user name, email and password. Then sign in. This is the same
+first-run form as OpenAlgo web, and the same rule applies: until the
+account exists, **whoever opens the site first can create it**. A new
+domain is rarely found within minutes, but do not leave a fresh site
+without its account. Once the account exists, the form is closed for good:
+nobody else can create one, from any browser.
+
+**Want the form locked from the start?** Install with `--setup-link` (or
+answer yes to its question). The installer then makes a one-time link
+before the site goes live and prints it at the end:
+
+```text
 Open this link in your browser to create your OpenAlgo account:
 
   https://algo.example.com/setup#Vq3...
 
-It works once, until the account exists, for 7 days.
+Until the account exists, the setup page asks for this link. It works once, until the account exists, for 7 days.
 ```
 
-**Create your account** by opening that link: choose your user name, email
-and password, then sign in. The link works once and only for 7 days, so
-nobody who finds your new site first can claim it. Keep it to yourself.
-Lost it, or it expired? `sudo openalgo-ctl setup-link` prints a new one
-(the old one stops working). The installer does not keep it in its log.
+Without the link the site shows "Open your setup link" instead of the
+form. The link works once and only for 7 days; keep it to yourself. Lost
+it, or it expired? `sudo openalgo-ctl setup-link` prints a new one (the
+old one stops working). The installer does not keep it in its log. On a
+server installed without `--setup-link`, the same command locks the form
+at any time before the account exists and prints a link.
 
 **Two-factor sign-in is off** until you turn it on, as on OpenAlgo web and
 the desktop app. For a server on the internet it is recommended: on
@@ -183,11 +209,12 @@ this server was already set up this way." To move to a newer version, use
 | `--domain <name>` | The domain, instead of asking |
 | `--email <address>` | The email address for Let's Encrypt, instead of asking. Without it and without a terminal (or with `--yes`): `admin@` your registered domain (`admin@example.com` for `algo.example.com`) |
 | `--version <x.y.z>` | A release other than the latest |
-| `--yes` | Answer every question with its default (switch to IST: yes; fail2ban: no; the Let's Encrypt address: `admin@` your domain); the SSH question is not asked |
+| `--yes` | Answer every question with its default (switch to IST: yes; a setup link: no; fail2ban: no; the Let's Encrypt address: `admin@` your domain); the SSH question is not asked |
 | `--deb <file>` | Install this package file instead of downloading one |
 | `--no-tls` | A self-signed certificate instead of Let's Encrypt. For tests only: browsers and your tools will not trust it |
 | `--skip-verify` | Do not check the package's signature (the installer warns and its log records it). Needed only for a package you built yourself |
-| `--admin-user <name>` `--admin-email <address>` | Create the account during the install instead of printing the setup link (two-factor sign-in off), with the password from one of the next two options |
+| `--setup-link` | The site takes its setup form only with a one-time setup link, made before the site goes live and printed at the end (see [Create your account](#create-your-account)) |
+| `--admin-user <name>` `--admin-email <address>` | Create the account during the install (two-factor sign-in off), with the password from one of the next two options, so the site never shows its setup form |
 | `--admin-password-file <file>` | The account's password, from a file that belongs to root and that only root can read (`chmod 600`); refused otherwise |
 | `--admin-password-stdin` | The account's password, one line on standard input |
 
@@ -212,9 +239,11 @@ sudo ./install-multi.sh
 ```
 
 It asks how many instances, then a short name (lowercase letters, digits and
-dashes, for example `trader1`) and a domain for each, and ends by printing
-each new instance's setup link: send each trader their own. Or give them on
-the command line:
+dashes, for example `trader1`) and a domain for each. Each trader then
+creates their account on their own site's setup form; until they do,
+whoever opens that site first can. With `--setup-link` (or yes to its
+question) it ends by printing each new instance's setup link instead: send
+each trader their own. Give the instances on the command line:
 
 ```bash
 sudo ./install-multi.sh --site trader1=t1.example.com --site trader2=t2.example.com
@@ -228,8 +257,8 @@ so their sign-ins never meet.
 
 To add a trader later, run `install-multi.sh` again with only the new
 `--site`; the instances already there are left as they are. The options
-`--email`, `--version`, `--yes`, `--deb`, `--no-tls` and `--skip-verify`
-work as for `install.sh`. All native instances on a server share the one
+`--email`, `--version`, `--yes`, `--deb`, `--no-tls`, `--skip-verify`
+and `--setup-link` work as for `install.sh`. All native instances on a server share the one
 `openalgo-server` package, so they move to a new version together.
 
 ## Install with Docker
@@ -243,8 +272,9 @@ sudo ./install-docker.sh
 It asks the same questions as `install.sh` (all of them first), puts the
 same nginx site, certificate and firewall in front, hardens the server the
 same way (security updates, kernel settings, the journal's cap) and ends
-with the same one-time setup link for your account. It takes the same
-`--admin-*` options. In place of the package it:
+the same way: open your site and create your account, or, with
+`--setup-link`, the one-time setup link the form then needs. It takes the
+same `--admin-*` options. In place of the package it:
 
 1. Installs a pinned copy of `cosign`, checked by its SHA-256, at
    `/usr/local/lib/openalgo-server/cosign`, apart from any cosign the server
@@ -364,8 +394,8 @@ addresses. Use **DNS only** (grey cloud), or add the
    `https://<your domain>/<broker>/callback`, for example
    `https://algo.example.com/zerodha/callback`. **Broker Configuration**
    shows the exact address for each broker.
-2. Open `https://<your domain>` and sign in with the login you created with
-   the setup link. If you turned on two-factor sign-in, type the code your
+2. Open `https://<your domain>` and sign in with the login you created on
+   the setup form. If you turned on two-factor sign-in, type the code your
    authenticator app shows too; nothing opens until it is right.
 3. Enter your broker keys on **Broker Configuration** and log in to your
    broker from **Select Broker**, as in the desktop app.
@@ -393,8 +423,8 @@ has only one.
 | `sudo openalgo-ctl logs [instance]` | The last 200 lines of its log, and new lines as they come when run in a terminal (Ctrl+C to leave) |
 | `sudo openalgo-ctl restart [instance]` | Stop and start it. You sign in again afterwards |
 | `sudo openalgo-ctl backup [instance]` | Stop it, copy its data folder to `/var/backups/openalgo/<instance>/<date>_<time>`, start it again |
-| `sudo openalgo-ctl setup-link [instance]` | Print a new one-time link that creates the OpenAlgo account in your browser (the last link stops working). Only while there is no account |
-| `sudo openalgo-ctl setup [instance]` | Create the OpenAlgo account here, over SSH, instead of with the link; on an account without two-factor sign-in, offers to turn it on |
+| `sudo openalgo-ctl setup-link [instance]` | Lock the setup form behind a one-time link and print the link (a new one replaces the last). Only while there is no account |
+| `sudo openalgo-ctl setup [instance]` | Create the OpenAlgo account here, over SSH, instead of on the site; on an account without two-factor sign-in, offers to turn it on |
 | `sudo openalgo-ctl two-factor off [instance]` | Turn two-factor sign-in off after the account's password, for a lost phone. `two-factor on` turns it on with a QR code in the terminal |
 | `sudo openalgo-ctl reset [instance]` | Start fresh after a forgotten password (see [below](#your-login-setup-two-factor-sign-in-and-a-forgotten-password)) |
 
@@ -559,14 +589,19 @@ run `openalgo-ctl backup` first if you want one to keep.
 
 ## Your login: setup, two-factor sign-in and a forgotten password
 
-On the server, the account is created only with the one-time setup link the
-installer printed (or over SSH), and reset only over SSH, so nobody who
-finds your domain can claim a fresh server or reset your password from a
-browser.
+On the server, the account is created on the site's setup form, as on
+OpenAlgo web, by whoever opens it first while no account exists; with a
+setup link, only by whoever holds the link; or over SSH. Once it exists
+nobody can create another, and it is reset only over SSH, so nobody who
+finds your domain can reset your password from a browser.
 
-- **`sudo openalgo-ctl setup-link [instance]`** prints a new setup link
-  when you lost the installer's or it expired (after 7 days). The last
-  link stops working. Once the account exists it makes none.
+- **`sudo openalgo-ctl setup-link [instance]`** locks the setup form
+  behind a one-time link and prints it, or prints a new one when you lost
+  the installer's or it expired (after 7 days). The last link stops
+  working. Once the account exists it makes none. The instance asks for
+  the link while its data folder holds the file `setup-link`; deleting
+  that file before the account exists opens the form again (on a native
+  instance: `sudo rm /var/lib/openalgo/<instance>/setup-link`).
 - **`sudo openalgo-ctl setup [instance]`** creates the account over SSH
   instead (user name, email and password), then asks whether to turn on
   two-factor sign-in (default no). On an account without two-factor
@@ -652,7 +687,7 @@ it up so that only you can use it:
 | Webhook addresses, which carry their secret, are never written to nginx's logs, and no address is logged with its query string (where the SDK sends the API key) | A log file does not give away a webhook or an API key |
 | OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
 | At most 20 failed sign-ins a minute and 100 an hour at the account from the whole internet; an address or browser that signed in in the last 30 days is not held by that limit, only by its own | Guessing your password from many addresses stays slow, and the guessers cannot lock you out. After a restart, until you sign in again, they can delay a sign-in from a new address by up to an hour |
-| The account is created only with the one-time setup link the installer printed (or over SSH), and reset only over SSH | A fresh server cannot be claimed by whoever opens it first |
+| The account is created on the site's setup form by whoever opens it first, as on OpenAlgo web, then the form is closed for good; with `--setup-link`, only with the one-time link the installer printed; reset only over SSH | Open your site right after the install. With `--setup-link` a fresh server cannot be claimed by whoever finds it first |
 | Two-factor sign-in (TOTP) is off by default, as on OpenAlgo web, and recommended: Profile shows its key only after your password, once, and turns it on only after a code from the app | With it on, a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
 | Remote MCP off; the ngrok tunnel and the "Allow access from other devices" switch are switched off on the server | AI clients reach the server only once you turn them on, and nginx is the only way in |

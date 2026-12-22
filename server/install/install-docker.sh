@@ -21,16 +21,18 @@
 # (/etc/openalgo/proxy/<instance>.secret, root only, and its copy for the
 # container); sets up the same nginx site, certificate, firewall, security
 # updates, kernel settings, journal cap and fail2ban (asked) as install.sh;
-# starts the container and waits until it is healthy; and prints the
-# one-time setup link that creates your OpenAlgo account in the browser, as
-# install.sh does. Every question is asked at the start. Several domains on
+# starts the container and waits until it is healthy; and tells you to
+# create your OpenAlgo account on the site's setup form at once, as
+# install.sh does (or, with --setup-link, prints the one-time setup link the
+# form then needs). Every question is asked at the start. Several domains on
 # one server are several runs.
 #
 # The instance's name is its domain with dashes for dots. Changes of your
 # own go in docker-compose.override.yaml beside the compose file.
 #
 # Options for unattended runs:
-#   --domain <name>, --email <address>, --version <x.y.z>, --yes, --no-tls   as install.sh
+#   --domain <name>, --email <address>, --version <x.y.z>, --yes, --no-tls, --setup-link
+#                     as install.sh
 #   --image <ref>     use this image, already on the host, instead of pulling
 #   --skip-verify     do not check the signatures of the image and the
 #                     package its files come from (warns, and the install
@@ -48,9 +50,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=3) lacks what it calls.
+        # OPENALGO_COMMON_API=4) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -77,6 +79,7 @@ while [ $# -gt 0 ]; do
         --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
         --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
         --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
+        --setup-link) SETUP_LINK=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
@@ -200,6 +203,7 @@ create_docker_instance() {
     compose "$INSTANCE" config -q || die "docker compose refused ${dir}/docker-compose.yaml."
     configure_public_address docker "$INSTANCE" "$DOMAIN"
     scripted_account docker "$INSTANCE"
+    issue_setup_link_early docker "$INSTANCE" "$DOMAIN"
     CHANGED=1
     log_message "Instance ${INSTANCE}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)) on 127.0.0.1, network 172.30.${offset}.0/24, ${image}." "$GREEN"
 }

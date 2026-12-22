@@ -3,22 +3,26 @@
 # a trader runs it, on a fresh runner, with the CI package and a self-signed
 # certificate (docs/server-build.md, W8, W9 and W12). Run as root.
 #
-#   server/ci/smoke-native.sh <openalgo-server .deb> [--rollback] [--scripted]
+#   server/ci/smoke-native.sh <openalgo-server .deb> [--rollback] [--scripted | --setup-link]
 #
-# --rollback also proves update.sh puts the old version back when a new
-# one does not start (about five minutes). --scripted installs with the
-# account given (--admin-user, --admin-email, --admin-password-stdin)
-# instead of creating it with the printed setup link, and proves the
-# password reaches no log, process list or journal.
+# By default the account is created on the site's setup form, as on
+# OpenAlgo web. --rollback also proves update.sh puts the old version back
+# when a new one does not start (about five minutes). --scripted installs
+# with the account given (--admin-user, --admin-email,
+# --admin-password-stdin) and proves the password reaches no log, process
+# list or journal. --setup-link installs with --setup-link: the link is
+# made before the first start, printed, kept out of every log, and the
+# form needs it.
 
 set -euo pipefail
 deb="$(readlink -f "${1:?give the .deb}")"
 shift
-rollback="" scripted=""
+rollback="" scripted="" setup_link=""
 for option in "$@"; do
     case "$option" in
         --rollback) rollback=--rollback ;;
         --scripted) scripted=--scripted ;;
+        --setup-link) setup_link=--setup-link ;;
         *) echo "Unknown option ${option}." >&2; exit 2 ;;
     esac
 done
@@ -97,9 +101,17 @@ if [ -n "$scripted" ]; then
         grep -rqF -f <(printf '%s\n' "$password") "$where" && bad "The password is in ${where}."
     done
     journalctl --no-pager -o cat | grep -qF -f <(printf '%s\n' "$password") && bad "The password is in the journal."
+elif [ -n "$setup_link" ]; then
+    "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" --setup-link 2>&1 | tee /tmp/first.txt
+    grep -Eq "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt || bad "The install did not print the setup link."
+    grep -q "was made before its first start" /var/log/openalgo-install/install_*.log \
+        || bad "The setup link was not made before the instance's first start."
 else
     "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
-    grep -Eq "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt || bad "The install did not print the setup link."
+    grep -q "Open https://${domain}/ now and create your OpenAlgo account" /tmp/first.txt \
+        || bad "The install did not tell the trader to create the account on the site."
+    grep -q "/setup#" /tmp/first.txt && bad "The default install printed a setup link."
+    [ -e /var/lib/openalgo/main/setup-link ] && bad "The default install made the instance ask for a setup link."
 fi
 grep -l -- "--skip-verify" /var/log/openalgo-install/install_*.log | grep -q . || bad "The install log does not record --skip-verify."
 systemctl is-active --quiet openalgo@main || bad "openalgo@main is not running."
@@ -171,6 +183,8 @@ grep -q "Nothing changed" /tmp/second.txt || bad "The second run did not say not
     || bad "The second run changed the site or the instance's files."
 if [ -n "$scripted" ]; then
     grep -q "already exists; nothing about it was changed" /tmp/second.txt || bad "The second run did not say the account was left as it was."
+elif [ -z "$setup_link" ]; then
+    grep -q "/setup#" /tmp/second.txt && bad "The second default run printed a setup link."
 fi
 
 step "openalgo-ctl"
@@ -180,8 +194,9 @@ grep -q "locked until you sign in" /tmp/status.txt || bad "openalgo-ctl status d
 
 step "The account over HTTPS, two-factor sign-in off"
 link=""
-if [ -z "$scripted" ]; then
-    # The second run replaced the first run's link; the newest is the one.
+if [ -n "$setup_link" ]; then
+    # The second run (without --setup-link) still found the instance asking
+    # for its link and replaced the first run's; the newest is the one.
     link=$(grep -Eo "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/second.txt | tail -n 1)
     old=$(grep -Eo "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt | tail -n 1)
     [ -n "$link" ] && [ "$link" != "$old" ] || bad "The second run did not print a new setup link."

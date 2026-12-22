@@ -1,7 +1,8 @@
 //! docs/server-build.md W3 and W6 over HTTP: the app opened with the
 //! server's keystore (it holds nothing; the keys come from the vault with
 //! a sign-in) and the server's account rules: the account is created in a
-//! browser only with the one-time setup link, two-factor sign-in is off
+//! browser from the setup form, as on the web, or only with the one-time
+//! setup link on an instance that asks for one; two-factor sign-in is off
 //! until the trader turns it on, and Profile shows a new authenticator
 //! only after the password, never the stored seed.
 
@@ -159,54 +160,77 @@ async fn api_is_locked(ctx: &Arc<AppState>) -> bool {
         && v == json!({"status": "error", "message": crate::services::core::API_LOCKED})
 }
 
-/// W6: a fresh server is set up only with its one-time link. Without a
-/// token, with a wrong or expired one (even from the desktop window's
-/// proof), `POST /setup` is refused and each wrong token spends the
-/// source's sign-in budget; the link's token creates the account once,
-/// then the link is gone and a second use is refused. The token reaches no
-/// file in the data folder. No route starts fresh over HTTP.
+/// The setup page's POST from a visitor at `peer` (a device on the
+/// internet, as nginx would name it), from the form alone.
+async fn set_up_from(ctx: &Arc<AppState>, peer: &str, username: &str) -> (StatusCode, Value) {
+    later(ctx);
+    let (_, h, v) = send_to(ctx, get("/auth/csrf-token")).await;
+    let cookie = cookie_from(&h).unwrap();
+    let csrf = v["csrf_token"].as_str().unwrap().to_string();
+    let fields = [
+        ("username", username),
+        ("email", EMAIL),
+        ("password", PASSWORD),
+        ("confirm_password", PASSWORD),
+    ];
+    let r = with_session(form("/setup", &fields), &cookie, Some(&csrf));
+    let mut r = super::security::from_peer(in_app(r), peer);
+    let own = format!("http://127.0.0.1:{}", ctx.server_config().http_port);
+    r.headers_mut().insert(header::ORIGIN, own.parse().unwrap());
+    let (s, _, v) = send_to(ctx, r).await;
+    (s, v)
+}
+
+fn account_name(ctx: &AppState) -> Option<String> {
+    let conn = ctx.sqlite.conn().unwrap();
+    crate::db::sqlite::user::find_first(&conn)
+        .unwrap()
+        .map(|u| u.username)
+}
+
+/// W6 (maintainer, 2026-12-22: "cant we have the setup like openalgo
+/// web"): while no account exists, the first visitor from any address
+/// creates it with the setup form alone. Then setup is closed for good: a
+/// second visitor's form is refused, spends that visitor's sign-in budget
+/// and changes nothing. No route starts fresh over HTTP.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_fresh_server_is_set_up_only_with_its_link() {
+async fn a_fresh_server_is_set_up_from_the_form_like_the_web() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = server_app(dir.path());
     ctx.limiter.freeze(Some(std::time::Instant::now()));
     let (s, _, v) = send_to(&ctx, get("/auth/check-setup")).await;
     assert_eq!(s, StatusCode::OK);
-    assert_eq!(v, json!({"status": "success", "needs_setup": true}));
+    assert_eq!(
+        v,
+        json!({"status": "success", "needs_setup": true, "needs_setup_link": false})
+    );
 
-    for token in ["", "not-the-link"] {
-        let (s, v) = set_up_with(&ctx, token).await;
-        assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
-        assert_eq!(v["message"], SETUP_NEEDS_LINK);
-    }
-    assert!(SETUP_NEEDS_LINK.contains("sudo openalgo-ctl setup-link"));
-    assert_eq!(ctx.limiter.backoff.failures(SignInSource::Local), 2);
-
-    // A link issued 8 days ago has expired.
-    let old = setup_link::issue(
-        dir.path(),
-        ctx.now() - chrono::Duration::days(setup_link::VALID_FOR_DAYS + 1),
-    )
-    .unwrap();
-    let (s, v) = set_up_with(&ctx, old.expose()).await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
-    assert_eq!(v["message"], setup_link::LINK_EXPIRED);
-    assert!(AuthService::needs_setup(&ctx).unwrap());
-
-    let stale = setup_link::issue(dir.path(), ctx.now()).unwrap();
-    let token = setup_link::issue(dir.path(), ctx.now()).unwrap();
-    let (s, v) = set_up_with(&ctx, stale.expose()).await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "a replaced link: {}", v);
-    let (s, v) = set_up_with(&ctx, token.expose()).await;
+    let (s, v) = set_up_from(&ctx, "203.0.113.7", USER).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     assert_eq!(v["redirect"], "/login");
     assert!(!AuthService::needs_setup(&ctx).unwrap());
-    assert!(!dir.path().join(setup_link::FILE).exists());
-    let (s, v) = set_up_with(&ctx, token.expose()).await;
-    assert_eq!(s, StatusCode::FORBIDDEN, "the link again: {}", v);
-    for (file, text) in folder_text(dir.path()) {
-        assert!(!text.contains(token.expose()), "{} holds the token", file);
-    }
+    assert!(!ctx.security.is_unlocked());
+    let (_, _, v) = send_to(&ctx, get("/auth/check-setup")).await;
+    assert_eq!(
+        v,
+        json!({"status": "success", "needs_setup": false, "needs_setup_link": false})
+    );
+
+    let stranger: std::net::IpAddr = "203.0.113.8".parse().unwrap();
+    let (s, v) = set_up_from(&ctx, "203.0.113.8", "intruder").await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{}", v);
+    assert_eq!(v["redirect"], "/login");
+    assert!(v["message"]
+        .as_str()
+        .unwrap()
+        .starts_with("An account already exists"));
+    assert_eq!(
+        ctx.limiter
+            .backoff
+            .failures(SignInSource::Network(stranger)),
+        1
+    );
+    assert_eq!(account_name(&ctx).as_deref(), Some(USER));
     for r in routes::table() {
         let p = r.path.to_ascii_lowercase();
         assert!(
@@ -219,7 +243,93 @@ async fn a_fresh_server_is_set_up_only_with_its_link() {
     close(ctx).await;
 }
 
-/// The setup link's account signs in with its password alone (two-factor
+/// Two first visitors at once create one account: the check that none
+/// exists and the creation are one transaction.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn two_first_visitors_create_one_account() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let (a, b) = tokio::join!(
+        set_up_from(&ctx, "203.0.113.7", "first"),
+        set_up_from(&ctx, "203.0.113.8", "second"),
+    );
+    let mut codes = [a.0, b.0];
+    codes.sort();
+    assert_eq!(
+        codes,
+        [StatusCode::OK, StatusCode::BAD_REQUEST],
+        "{} {}",
+        a.1,
+        b.1
+    );
+    let conn = ctx.sqlite.conn().unwrap();
+    let count: i64 = conn
+        .query_row("SELECT COUNT(*) FROM users", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 1);
+    drop(conn);
+    close(ctx).await;
+}
+
+/// W6, opt-in: an instance that asks for its setup link (`setup-link`
+/// issued) is set up only with it. Without a token, with a wrong, replaced
+/// or expired one (even from the desktop window's proof), `POST /setup` is
+/// refused and each wrong token spends the source's sign-in budget; the
+/// link's token creates the account once, then the link is gone and setup
+/// is closed. The token reaches no file in the data folder.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_instance_that_asks_for_its_link_is_set_up_only_with_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = server_app(dir.path());
+    ctx.limiter.freeze(Some(std::time::Instant::now()));
+    let first = setup_link::issue(dir.path(), ctx.now()).unwrap();
+    let (_, _, v) = send_to(&ctx, get("/auth/check-setup")).await;
+    assert_eq!(
+        v,
+        json!({"status": "success", "needs_setup": true, "needs_setup_link": true})
+    );
+    for token in ["", "not-the-link"] {
+        let (s, v) = set_up_with(&ctx, token).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
+        assert_eq!(v["message"], SETUP_NEEDS_LINK);
+    }
+    assert!(SETUP_NEEDS_LINK.contains("sudo openalgo-ctl setup-link"));
+    assert_eq!(ctx.limiter.backoff.failures(SignInSource::Local), 2);
+    let (s, _) = set_up_from(&ctx, "203.0.113.7", USER).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "the form alone from a visitor");
+
+    // A link issued 8 days ago has expired.
+    let old = setup_link::issue(
+        dir.path(),
+        ctx.now() - chrono::Duration::days(setup_link::VALID_FOR_DAYS + 1),
+    )
+    .unwrap();
+    let (s, v) = set_up_with(&ctx, old.expose()).await;
+    assert_eq!(s, StatusCode::FORBIDDEN, "{}", v);
+    assert_eq!(v["message"], setup_link::LINK_EXPIRED);
+    assert!(AuthService::needs_setup(&ctx).unwrap());
+
+    let token = setup_link::issue(dir.path(), ctx.now()).unwrap();
+    for replaced in [&first, &old] {
+        let (s, v) = set_up_with(&ctx, replaced.expose()).await;
+        assert_eq!(s, StatusCode::FORBIDDEN, "a replaced link: {}", v);
+    }
+    let (s, v) = set_up_with(&ctx, token.expose()).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["redirect"], "/login");
+    assert!(!AuthService::needs_setup(&ctx).unwrap());
+    assert!(!dir.path().join(setup_link::FILE).exists());
+    let (s, v) = set_up_with(&ctx, token.expose()).await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "the link again: {}", v);
+    assert_eq!(v["redirect"], "/login");
+    for (file, text) in folder_text(dir.path()) {
+        assert!(!text.contains(token.expose()), "{} holds the token", file);
+    }
+    close(ctx).await;
+}
+
+/// The account from the setup page signs in with its password alone (two-factor
 /// sign-in is off by default), from a browser: the keys open and the API
 /// answers. Until then, after every start, everything stays locked.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -227,8 +337,7 @@ async fn a_password_alone_signs_in_while_two_factor_is_off() {
     let dir = tempfile::tempdir().unwrap();
     let ctx = server_app(dir.path());
     ctx.limiter.freeze(Some(std::time::Instant::now()));
-    let token = setup_link::issue(dir.path(), ctx.now()).unwrap();
-    let (s, v) = set_up_with(&ctx, token.expose()).await;
+    let (s, v) = set_up_from(&ctx, "203.0.113.7", USER).await;
     assert_eq!(s, StatusCode::OK, "{}", v);
     assert!(!ctx.security.is_unlocked());
     assert!(api_is_locked(&ctx).await);
@@ -655,7 +764,7 @@ async fn a_reset_asks_for_the_new_authenticator() {
 #[tokio::test]
 async fn the_desktop_keeps_its_rules() {
     let h = H::new();
-    assert!(!h.ctx().account_rules.setup_needs_link());
+    assert!(!h.ctx().account_rules.setup_from_any_browser());
     assert!(!h.ctx().account_rules.authenticator_behind_password());
     let (_, v) = h.json(get("/auth/check-setup")).await;
     assert_eq!(v, json!({"status": "success", "needs_setup": true}));

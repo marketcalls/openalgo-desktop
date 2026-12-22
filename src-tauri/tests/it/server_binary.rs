@@ -435,10 +435,12 @@ fn run_with_input(args: &[&str], input: &str) -> (ExitStatus, String) {
     (out.status, said)
 }
 
-/// W6, the real server: the setup link `openalgo-server setup-link` prints
-/// while the server runs creates the account from a browser, once; without
-/// it `POST /setup` is refused and names the command. Two-factor sign-in is
-/// off, so the password alone signs in and opens the keys.
+/// W6, the real server: the setup page takes the form alone until the
+/// instance asks for its link. `openalgo-server setup-link`, run while the
+/// server runs, turns the link on at once: without it `POST /setup` is
+/// refused and names the command; with it the account is created, once,
+/// and setup is closed. Two-factor sign-in is off, so the password alone
+/// signs in and opens the keys.
 #[test]
 fn the_setup_link_creates_the_account_and_the_password_signs_in() {
     let root = tempfile::tempdir().unwrap();
@@ -451,6 +453,23 @@ fn the_setup_link_creates_the_account_and_the_password_signs_in() {
         cookie.unwrap(),
         v["csrf_token"].as_str().unwrap().to_string(),
     );
+    let (_, _, v) = call(http, "GET", "/auth/check-setup", None, "");
+    assert_eq!(v["needs_setup_link"], false, "{}", v);
+
+    let data_arg = data.to_str().unwrap();
+    let (status, said) = run_with_input(
+        &[
+            "setup-link",
+            "--data",
+            data_arg,
+            "--site",
+            "https://algo.example.com",
+        ],
+        "",
+    );
+    assert!(status.success(), "{}", said);
+    let (_, _, v) = call(http, "GET", "/auth/check-setup", None, "");
+    assert_eq!(v["needs_setup_link"], true, "{}", v);
     let (status, _, v) = call(
         http,
         "POST",
@@ -467,19 +486,6 @@ fn the_setup_link_creates_the_account_and_the_password_signs_in() {
         "{}",
         v
     );
-
-    let data_arg = data.to_str().unwrap();
-    let (status, said) = run_with_input(
-        &[
-            "setup-link",
-            "--data",
-            data_arg,
-            "--site",
-            "https://algo.example.com",
-        ],
-        "",
-    );
-    assert!(status.success(), "{}", said);
     let token = said
         .split_once("https://algo.example.com/setup#")
         .and_then(|(_, rest)| rest.split_whitespace().next())
@@ -500,7 +506,8 @@ fn the_setup_link_creates_the_account_and_the_password_signs_in() {
         Some((&cookie, &csrf)),
         &body.replace("TOKEN", &token),
     );
-    assert_eq!(status, 403, "the link a second time: {}", v);
+    assert_eq!(status, 400, "the link a second time: {}", v);
+    assert_eq!(v["redirect"], "/login", "{}", v);
     let (status, said) = run_with_input(&["setup-link", "--data", data_arg], "");
     assert!(!status.success(), "a link with an account: {}", said);
 
@@ -575,12 +582,16 @@ fn the_server_asks_for_the_code_once_two_factor_is_on() {
         Some((&cookie, &csrf)),
         r#"{"username":"other","email":"other@example.com","password":"Other@1234"}"#,
     );
-    assert_eq!(status, 403, "{}", v);
+    assert_eq!(
+        status, 400,
+        "setup is closed once the account exists: {}",
+        v
+    );
     assert!(
         v["message"]
             .as_str()
             .unwrap()
-            .contains("sudo openalgo-ctl setup-link"),
+            .starts_with("An account already exists"),
         "{}",
         v
     );

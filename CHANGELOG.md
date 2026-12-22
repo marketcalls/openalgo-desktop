@@ -42,11 +42,16 @@ in the live feed are right. OpenAlgo web's AI Agent work comes in 1.0.15.
   directly, with no tunnel.
 - **Locked after every restart, as on the desktop.** After a reboot, an
   update or a crash, the API, webhooks and bots wait until you sign in.
-- **Your account in the browser, once the site is live**: the installer
-  asks nothing about it and ends with a one-time setup link
-  (`https://<your domain>/setup#...`, 7 days; a new one with
-  `sudo openalgo-ctl setup-link`), so nobody who finds a fresh site can
-  claim it. Scripted installs can give the account instead
+- **Your account in the browser, as on OpenAlgo web**: when the
+  installer ends, open your site and fill in the setup form. Until the
+  account exists, whoever opens the site first can create it, so the
+  installer says to do it at once; after that the form is closed for good.
+  To lock the form until you open it, install with `--setup-link` (or
+  answer yes to its question): the site then takes the form only from a
+  one-time link (`https://<your domain>/setup#...`, 7 days) printed at the
+  end, and `sudo openalgo-ctl setup-link` prints a new one, or locks the
+  form later on a server installed without it. Scripted installs can give
+  the account instead
   (`--admin-user`, `--admin-email`, `--admin-password-file` or
   `--admin-password-stdin`; the password never on the command line or in
   the install log). Every installer question is asked at the start.

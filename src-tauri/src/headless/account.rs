@@ -1,7 +1,8 @@
 //! `openalgo-server setup` and `openalgo-server reset`: the account on the
 //! server's command line (docs/server-build.md, W6). On a live site the
-//! trader usually creates it in the browser with the one-time setup link
-//! instead (`setup-link`); `setup` is the terminal's way, and the scripted
+//! trader usually creates it in the browser instead, on the setup page
+//! (with the one-time setup link where the instance asks for one,
+//! `setup-link`); `setup` is the terminal's way, and the scripted
 //! installs' (`--user`, `--email`, `--password-stdin`).
 //!
 //! Both run with the server stopped (the data folder's lock refuses a

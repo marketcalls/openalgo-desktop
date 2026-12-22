@@ -7,7 +7,7 @@
 //! | `config` | show or set the public addresses while the server is stopped ([`settings`]) |
 //! | `status` | whether a server has the folder open, and whether it is waiting for a sign-in ([`status`]); with `--health`, the container healthcheck |
 //! | `setup`, `reset` | create the account, or start it fresh with a new password, while the server is stopped ([`account`]) |
-//! | `setup-link` | a one-time link that creates the account in the browser, while the server runs or not ([`setup_link`]) |
+//! | `setup-link` | makes the setup page ask for a one-time link and prints it, while the server runs or not ([`setup_link`]) |
 //! | `two-factor` | turn two-factor sign-in on (an authenticator shown here) or off (a lost phone), while the server is stopped ([`two_factor`]) |
 //! | `mcp`    | the MCP stdio server for AI clients, as `openalgo-desktop mcp` |
 //!

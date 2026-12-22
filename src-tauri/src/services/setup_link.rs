@@ -1,17 +1,28 @@
-//! The OpenAlgo server's one-time setup link (docs/server-build.md, W6):
-//! how the trader creates the account in the browser once the site is
-//! live, as on the web's first run, without a stranger who reaches the
-//! public page first claiming it.
+//! How the OpenAlgo server's account is created in the browser
+//! (docs/server-build.md, W6), and its opt-in one-time setup link.
 //!
-//! `openalgo-server setup-link` (behind `sudo openalgo-ctl setup-link`, and
-//! printed at the end of every install) draws 32 random bytes and prints
+//! By default the server behaves like the web's first run (maintainer,
+//! 2026-12-22): while no account exists, whoever opens the site first
+//! fills in the setup form. An instance can ask for a setup link instead,
+//! so a stranger who reaches a fresh site first cannot claim it: the
+//! installers' `--setup-link`, or `openalgo-server setup-link` (behind
+//! `sudo openalgo-ctl setup-link`) at any time before the account exists.
+//!
+//! **The mode is the link's record.** An instance asks for its link while
+//! its data folder holds [`FILE`] ([`required`]); a record that cannot be
+//! read, or whose presence cannot be told, asks for it too (fail closed).
+//! Creating the account (here or on the command line) deletes the record,
+//! and from then on setup is closed whatever the mode was. Deleting the
+//! file by hand before the account exists turns the link off again.
+//!
+//! `setup-link` draws 32 random bytes and prints
 //! `https://<domain>/setup#<token>`. The token rides in the URL fragment,
 //! which a browser never sends, so it reaches no nginx or app log and no
 //! Referer; the setup page moves it into the form's body. Only its SHA-256
-//! is kept, with when it was issued, in [`FILE`] in the data folder
-//! (owner-only), compared in constant time. It works until the account
-//! exists, or for [`VALID_FOR_DAYS`]; a new link replaces the last one,
-//! and creating the account (here or on the command line) deletes it.
+//! is kept, with when it was issued, owner-only, compared in constant
+//! time. It works until the account exists, or for [`VALID_FOR_DAYS`]; a
+//! new link replaces the last one. An expired link keeps the instance
+//! asking for a link: a new one is the way on.
 //!
 //! The file is read again at every check, so a link issued while the
 //! server runs works at once. It is not one of `db::upgrade::STORES`: an
@@ -66,6 +77,19 @@ pub fn issue(data: &Path, now: DateTime<Utc>) -> Result<Secret> {
     Ok(Secret::new(token))
 }
 
+/// Whether the instance with the data folder `data` asks for its setup
+/// link: its record is there, or its presence cannot be told.
+pub fn required(data: &Path) -> bool {
+    match std::fs::symlink_metadata(data.join(FILE)) {
+        Ok(_) => true,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => {
+            tracing::warn!("Could not tell whether a setup link was issued: {}", e);
+            true
+        }
+    }
+}
+
 /// Delete the setup link of `data`, if there is one: the account exists.
 pub fn forget(data: &Path) {
     match std::fs::remove_file(data.join(FILE)) {
@@ -113,17 +137,21 @@ pub fn check(data: &Path, token: &str, now: DateTime<Utc>) -> Check {
     }
 }
 
-/// What `POST /setup` with a setup link came to.
+/// What `POST /setup` on the server came to.
 #[derive(Debug)]
 pub enum Outcome {
-    /// The account was created and the link deleted.
+    /// The account was created (and a setup link deleted).
     Created,
-    /// Not this server's current link: nothing was checked or created.
+    /// The instance asks for its link and this is not its current link:
+    /// nothing was checked or created.
     BadLink,
     /// The right link, too old.
     Expired,
-    /// The link was right; the account was not created (a field the rules
-    /// refuse, an account that already exists, a failed write).
+    /// The instance asks for no link and the account already exists:
+    /// setup is closed.
+    Closed(AppError),
+    /// Not created: a field the rules refuse, a failed write, or (with the
+    /// right link) an account that already exists.
     NotCreated(AppError),
 }
 
@@ -134,28 +162,43 @@ pub struct NewAccount<'a> {
     pub password: &'a str,
 }
 
-/// Create the account with the setup link's `token`, as the desktop's
-/// setup page does (`AuthService::setup`), and delete the link once the
-/// account exists. Blocking (Argon2): call it on the blocking pool.
-/// Creating the account is one transaction that refuses a second account,
-/// so two requests with the same link create one.
+/// Create the account from the setup page, as the desktop's setup page
+/// does (`AuthService::setup`): with the setup link's `token` when the
+/// instance asks for one, from the form alone otherwise. Blocking
+/// (Argon2): call it on the blocking pool. Creating the account is one
+/// transaction that refuses a second account, so two first visitors (or
+/// two requests with the same link) create one.
 pub fn create_account(state: &AppState, token: &str, account: NewAccount<'_>) -> Outcome {
-    match check(&state.data_dir, token, state.now()) {
-        Check::Invalid => return Outcome::BadLink,
-        Check::Expired => return Outcome::Expired,
-        Check::Valid => {}
+    let with_link = required(&state.data_dir);
+    if with_link {
+        match check(&state.data_dir, token, state.now()) {
+            Check::Invalid => return Outcome::BadLink,
+            Check::Expired => return Outcome::Expired,
+            Check::Valid => {}
+        }
     }
     let created = AuthService::setup(state, account.username, account.email, account.password);
-    if created.is_ok() || !AuthService::needs_setup(state).unwrap_or(true) {
+    let exists = created.is_ok() || !AuthService::needs_setup(state).unwrap_or(true);
+    if exists {
         forget(&state.data_dir);
     }
     match created {
         Ok(()) => {
-            tracing::info!("Account created with the setup link");
+            tracing::info!(
+                "Account created from the setup page (setup link asked for: {})",
+                with_link
+            );
             Outcome::Created
         }
+        Err(e) if exists && !with_link => Outcome::Closed(e),
         Err(e) => Outcome::NotCreated(e),
     }
+}
+
+/// What `GET /auth/check-setup` adds on the server: whether the setup page
+/// needs the instance's link (never while an account exists).
+pub fn page_needs_link(state: &AppState, needs_setup: bool) -> bool {
+    needs_setup && required(&state.data_dir)
 }
 
 /// Whether the data folder `data` holds an account, read without opening

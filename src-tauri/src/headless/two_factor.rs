@@ -92,8 +92,8 @@ fn the_account(ctx: &AppState, data: &Path) -> Result<crate::db::sqlite::user::U
         .map_err(|e| failed("two-factor", e))?
         .ok_or_else(|| {
             format!(
-                "There is no account in {} yet. Create it first (the setup link, or \
-                 openalgo-server setup --data {}).",
+                "There is no account in {} yet. Create it first (the site's setup page, \
+                 or openalgo-server setup --data {}).",
                 data.display(),
                 data.display()
             )

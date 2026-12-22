@@ -1186,8 +1186,8 @@ async fn cors_allows_only_the_app_origin() {
 
 // ---------------------------------------------------- setup, login, sessions
 
-/// The desktop's browser setup; the server build creates the account on
-/// the command line only (`s05_setup_needs_the_page_token_and_this_computer`).
+/// The desktop's browser setup; the server build's is in `server_rules`
+/// (`a_fresh_server_is_set_up_from_the_form_like_the_web`).
 #[cfg(feature = "desktop")]
 #[tokio::test]
 async fn setup_login_logout_lifecycle_like_the_web() {

@@ -5,12 +5,14 @@
 #
 #   server/ci/account-checks.sh <domain> <password> [<setup link>]
 #
-# With a setup link (the default install): /setup is refused without its
-# token and with a wrong one, creates the account once with it, and refuses
-# it afterwards. Then, for either kind of install: the password alone signs
-# in and opens the keys; the session cookie is HttpOnly, SameSite=Lax and
-# Secure; Profile shows a new authenticator only after the password, never
-# cached.
+# Without a setup link (the default install, as on OpenAlgo web): the
+# site says it asks for none, its setup form alone creates the account, and
+# a second form is refused. With a setup link (--setup-link): the site says
+# it asks for one, /setup is refused without its token and with a wrong
+# one, creates the account once with it, and is closed afterwards. Then,
+# for every kind of install: the password alone signs in and opens the
+# keys; the session cookie is HttpOnly, SameSite=Lax and Secure; Profile
+# shows a new authenticator only after the password, never cached.
 
 # `ok` only prints, so `test && ok || bad` cannot run both.
 # shellcheck disable=SC2015
@@ -44,20 +46,35 @@ field() { sed -n "s/.*\"$1\": *\"\\([^\"]*\\)\".*/\\1/p" "$tmp/b"; }
 # The sign-in page's limit is 5 checks a minute per address: a new minute.
 next_minute() { sleep 61; }
 
+account='"username":"trader","email":"trader@example.com","password":"'"${password}"'","confirm_password":"'"${password}"'"'
+other='"username":"intruder","email":"intruder@example.com","password":"'"${password}"'","confirm_password":"'"${password}"'"'
+# Whether the site says it asks for its setup link: true or false.
+asks_link() {
+    req "${site}/auth/check-setup" >/dev/null
+    sed -n 's/.*"needs_setup_link": *\([a-z]*\).*/\1/p' "$tmp/b"
+}
 if [ -n "$link" ]; then
     echo "== The account from the setup link"
     token="${link#*#}"
-    account='"username":"trader","email":"trader@example.com","password":"'"${password}"'","confirm_password":"'"${password}"'"'
+    [ "$(asks_link)" = true ] && ok "the site asks for its setup link" || bad "The site does not say it asks for its link: $(head -c 300 "$tmp/b")"
     code=$(post /setup "{${account}}")
     [ "$code" = 403 ] && ok "/setup without the link's token is refused" || bad "/setup without a token answered ${code}."
     code=$(post /setup "{${account},\"setup_token\":\"${token%?}x\"}")
     [ "$code" = 403 ] && ok "a wrong token is refused" || bad "/setup with a wrong token answered ${code}."
     code=$(post /setup "{${account},\"setup_token\":\"${token}\"}")
     [ "$code" = 200 ] && ok "the link created the account" || bad "/setup with the link answered ${code}: $(head -c 300 "$tmp/b")"
-    code=$(post /setup "{${account},\"setup_token\":\"${token}\"}")
-    [ "$code" = 403 ] && ok "the link works once" || bad "/setup with the used link answered ${code}."
-    next_minute
+    code=$(post /setup "{${other},\"setup_token\":\"${token}\"}")
+    [ "$code" = 400 ] && ok "the link works once; setup is closed" || bad "/setup with the used link answered ${code}."
+else
+    echo "== The account from the setup form, as on OpenAlgo web"
+    [ "$(asks_link)" = false ] && ok "the site asks for no setup link" || bad "The site asks for a setup link: $(head -c 300 "$tmp/b")"
+    code=$(post /setup "{${account}}")
+    [ "$code" = 200 ] && ok "the form created the account" || bad "/setup answered ${code}: $(head -c 300 "$tmp/b")"
+    code=$(post /setup "{${other}}")
+    [ "$code" = 400 ] && grep -q 'already exists' "$tmp/b" && ok "a second form is refused; setup is closed" \
+        || bad "A second /setup answered ${code}: $(head -c 300 "$tmp/b")"
 fi
+next_minute
 
 echo "== The password alone signs in"
 rm -f "$jar"

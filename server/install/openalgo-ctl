@@ -7,8 +7,8 @@
 #   openalgo-ctl logs    [instance]    the instance's log (follows on a terminal)
 #   openalgo-ctl restart [instance]    restart (you sign in again afterwards)
 #   openalgo-ctl backup  [instance]    stop, copy the data folder, start
-#   openalgo-ctl setup-link [instance] a new one-time link that creates the OpenAlgo
-#                                      account in the browser (replaces the last one)
+#   openalgo-ctl setup-link [instance] until the account exists, the setup page asks for a
+#                                      one-time link: prints a new one (replaces the last)
 #   openalgo-ctl setup   [instance]    create the OpenAlgo account here instead, or turn on
 #                                      two-factor sign-in for it (stops the instance meanwhile)
 #   openalgo-ctl two-factor on|off [instance]
@@ -142,8 +142,9 @@ cmd_account() {
     return 0
 }
 
-# A new setup link (the server need not stop: it reads the link at every
-# check). Printed on the terminal only.
+# A new setup link, which also makes the instance's setup page ask for it
+# until the account exists (the server need not stop: it reads the link at
+# every check). Printed on the terminal only.
 cmd_setup_link() {
     local i="$1"
     run_server_command "$(instance_kind "$i")" "$i" setup-link --site "https://$(instance_domain "$i")"

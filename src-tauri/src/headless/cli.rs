@@ -49,9 +49,10 @@ asks nothing, for scripted installs. Two-factor sign-in starts off either
 way; setup asks whether to turn it on, Profile can turn it on later, and
 two-factor off turns it off after the account's password (a lost phone).
 
-setup-link prints a one-time link (/setup#<token>) that creates the account
-in the browser: it works until the account exists, for 7 days, and a new
-link replaces the last one.";
+Until the account exists, whoever opens the site first can create it there,
+as on OpenAlgo web. setup-link makes this instance ask for a one-time link
+instead and prints it (/setup#<token>): it works until the account exists,
+for 7 days, and a new link replaces the last one.";
 
 const DEFAULT_HTTP: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 5000);
 const DEFAULT_WS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8765);

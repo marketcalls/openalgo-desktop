@@ -161,10 +161,12 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # The account from the site's setup form, as on OpenAlgo web.
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
-          # ufw on with only SSH first, as many VPS images come.
-          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback, prepare: --ufw-ssh-only }
-          # The account from the scripted flags instead of the setup link.
+          # ufw on with only SSH first, as many VPS images come; the
+          # account only with the one-time setup link (--setup-link).
+          - { name: ubuntu-24.04, os: ubuntu-24.04, arch: amd64, kind: native, extra: --rollback --setup-link, prepare: --ufw-ssh-only }
+          # The account from the scripted flags.
           - { name: ubuntu-24.04-arm, os: ubuntu-24.04-arm, arch: arm64, kind: native, extra: --scripted }
           - { name: debian-12, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:12" }
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
@@ -346,15 +348,20 @@ jobs:
               | sudo tee /opt/openalgo-server/openalgo-ci-test/docker-compose.override.yaml
           fi
           # The CI image is built here and signed by nobody: --skip-verify,
-          # which the next step checks is warned about and logged.
-          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci"
+          # which the next step checks is warned about and logged. The
+          # account only with the one-time setup link, made from the
+          # container before its first start.
+          sudo server/install/install-docker.sh --yes --no-tls --skip-verify --setup-link --domain openalgo.ci.test --image "${IMAGE}:ci" \
+            2>&1 | tee "${RUNNER_TEMP}/first.txt"
+          grep -Eq "https://openalgo.ci.test/setup#[A-Za-z0-9_-]{43}" "${RUNNER_TEMP}/first.txt"
           sudo openalgo-ctl list
           sudo openalgo-ctl status openalgo-ci-test
       - name: A second run changes nothing
         run: |
           sudo server/install/install-docker.sh --yes --no-tls --skip-verify --domain openalgo.ci.test --image "${IMAGE}:ci" 2>&1 | tee "${RUNNER_TEMP}/second.txt"
           grep -q "Nothing changed" "${RUNNER_TEMP}/second.txt"
-          # Still no account: a new setup link, from the container.
+          # Still no account, and the instance asks for its link: a new
+          # one, from the container, without --setup-link.
           grep -Eq "https://openalgo.ci.test/setup#[A-Za-z0-9_-]{43}" "${RUNNER_TEMP}/second.txt"
       - name: The signature check fails closed
         # Without --skip-verify an image the release workflow did not sign

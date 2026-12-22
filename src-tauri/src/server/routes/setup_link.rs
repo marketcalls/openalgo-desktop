@@ -1,11 +1,14 @@
 //! `POST /setup` on the OpenAlgo server: the account created in the
-//! browser with the one-time setup link's token (`services::setup_link`,
-//! docs/server-build.md W6), from any address, since every visitor of a
-//! server comes through nginx.
+//! browser from any address, since every visitor of a server comes through
+//! nginx (`services::setup_link`, docs/server-build.md W6): from the form
+//! alone while no account exists, as on the web, or with the one-time
+//! setup link's token on an instance that asks for one.
 //!
-//! The token is a credential guessed like a password: a request from
-//! another site is refused before anything counts, every request is under
-//! the sign-in limits of its address, and a wrong, missing or expired token
+//! The token is a credential guessed like a password, and a form sent
+//! after setup closed is someone trying to claim a server that has its
+//! account: a request from another site is refused before anything
+//! counts, every request is under the sign-in limits of its address, and a
+//! wrong, missing or expired token, or a form once the account exists,
 //! spends the source's sign-in budget (`claim_sign_in_as`).
 
 use super::auth::setup_answer;
@@ -70,23 +73,37 @@ pub(super) async fn setup(
     answer(attempt, r)
 }
 
-/// A wrong or expired link counts as a failed sign-in; anything else gives
-/// the attempt back and answers as the desktop's setup page does.
+/// A wrong or expired link, or a form once setup is closed, counts as a
+/// failed sign-in; anything else gives the attempt back and answers as the
+/// desktop's setup page does.
 fn answer(attempt: SignInAttempt<'_>, r: Result<Outcome, tokio::task::JoinError>) -> Response {
-    let refused = match &r {
-        Ok(Outcome::BadLink) => Some(SETUP_NEEDS_LINK),
-        Ok(Outcome::Expired) => Some(LINK_EXPIRED),
-        _ => None,
+    let Ok(outcome) = r else {
+        attempt.released();
+        return setup_answer(Err(()));
     };
-    if let Some(message) = refused {
-        attempt.failed();
-        tracing::warn!("Account setup refused: no valid setup link");
-        return error(StatusCode::FORBIDDEN, message);
+    match outcome {
+        Outcome::BadLink | Outcome::Expired => {
+            attempt.failed();
+            tracing::warn!("Account setup refused: no valid setup link");
+            let message = if matches!(outcome, Outcome::Expired) {
+                LINK_EXPIRED
+            } else {
+                SETUP_NEEDS_LINK
+            };
+            error(StatusCode::FORBIDDEN, message)
+        }
+        Outcome::Closed(e) => {
+            attempt.failed();
+            tracing::warn!("Account setup refused: the account already exists");
+            setup_answer(Ok(Err(e)))
+        }
+        Outcome::NotCreated(e) => {
+            attempt.released();
+            setup_answer(Ok(Err(e)))
+        }
+        Outcome::Created => {
+            attempt.released();
+            setup_answer(Ok(Ok(())))
+        }
     }
-    attempt.released();
-    setup_answer(match r {
-        Ok(Outcome::NotCreated(e)) => Ok(Err(e)),
-        Ok(_) => Ok(Ok(())),
-        Err(_) => Err(()),
-    })
 }

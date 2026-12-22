@@ -1314,8 +1314,8 @@ async fn s09_other_sessions_stay_connected() {
 
 // --------------------------------------------- S-05 setup, S-13, S-16
 
-/// S-05: a cross-site form post cannot create the account, and setup is
-/// refused through a tunnel.
+/// S-05: a cross-site form post cannot create the account, and the
+/// desktop refuses setup through a tunnel.
 #[tokio::test]
 async fn s05_setup_needs_the_page_token_and_this_computer() {
     let h = H::new();
@@ -1337,11 +1337,28 @@ async fn s05_setup_needs_the_page_token_and_this_computer() {
     let (s, _) = h.json(r).await;
     assert_eq!(s, StatusCode::FORBIDDEN);
     assert!(AuthService::needs_setup(h.ctx()).unwrap());
-    // The app's own page on this computer: the desktop creates the
-    // account; the server build from a browser only with the one-time
-    // setup link (W6; `serve` switches these rules on).
+    // The app's own page: the desktop creates the account; the server
+    // build (W6; `serve` switches these rules on) only with the one-time
+    // setup link while the instance asks for one, from the form alone once
+    // the link's record is gone.
     if crate::edition::SERVER {
         h.ctx().account_rules.use_server_rules();
+        let data = &h.ctx().data_dir;
+        crate::services::setup_link::issue(data, h.ctx().now()).unwrap();
+        let (s, v) = h
+            .json(with_session(
+                multipart("/setup", &fields),
+                &cookie,
+                Some(&csrf),
+            ))
+            .await;
+        assert_eq!(s, StatusCode::FORBIDDEN);
+        assert_eq!(
+            v["message"],
+            crate::security::account_rules::SETUP_NEEDS_LINK
+        );
+        assert!(AuthService::needs_setup(h.ctx()).unwrap());
+        std::fs::remove_file(data.join(crate::services::setup_link::FILE)).unwrap();
     }
     let (s, v) = h
         .json(with_session(
@@ -1350,16 +1367,7 @@ async fn s05_setup_needs_the_page_token_and_this_computer() {
             Some(&csrf),
         ))
         .await;
-    if crate::edition::SERVER {
-        assert_eq!(s, StatusCode::FORBIDDEN);
-        assert_eq!(
-            v["message"],
-            crate::security::account_rules::SETUP_NEEDS_LINK
-        );
-        assert!(AuthService::needs_setup(h.ctx()).unwrap());
-    } else {
-        assert_eq!(s, StatusCode::OK);
-    }
+    assert_eq!(s, StatusCode::OK, "{}", v);
 }
 
 /// S-14: no path under `/webhook/` skips the CSRF check (no route lives

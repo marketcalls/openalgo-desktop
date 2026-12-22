@@ -17,11 +17,15 @@
 # the kernel's network settings and caps the journal. SSH settings are not
 # changed; when root may sign in with a password and has a key, it offers
 # (default no) to make root key-only. Every question is asked at the start;
-# then it runs on its own. It asks nothing about your OpenAlgo account: it
-# ends by printing a one-time link, https://<domain>/setup#<token>, that
-# creates the account in your browser (two-factor sign-in off; turn it on
-# later on Profile). Lost it? sudo openalgo-ctl setup-link. Running it again
-# changes nothing and says so.
+# then it runs on its own. Your OpenAlgo account is created as on OpenAlgo
+# web: open https://<domain>/ as soon as it ends and fill in the setup form
+# (two-factor sign-in off; turn it on later on Profile). Until you do,
+# whoever opens the site first can create the account. To prevent that,
+# answer yes to the setup-link question (default no) or give --setup-link:
+# the site then takes the form only with a one-time link,
+# https://<domain>/setup#<token>, printed at the end (lost it? sudo
+# openalgo-ctl setup-link, which also turns the link on later). Running it
+# again changes nothing and says so.
 #
 # Options for unattended runs:
 #   --domain <name>    the domain (its DNS must point at this server)
@@ -34,8 +38,10 @@
 #   --no-tls           a self-signed certificate instead of Let's Encrypt (tests)
 #   --skip-verify      do not check the package's signature (warns, and the
 #                      install log records it); needed for a package you built
+#   --setup-link       the account is created only with a one-time setup link,
+#                      made before the site goes live and printed at the end
 #
-# A scripted install can create the account instead of printing the link:
+# A scripted install can create the account itself:
 #   --admin-user <name> --admin-email <address>
 #   --admin-password-file <file>  the password, from a file only root can read
 #   --admin-password-stdin        the password, one line on standard input
@@ -55,9 +61,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=3) lacks what it calls.
+        # OPENALGO_COMMON_API=4) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=3' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -84,6 +90,7 @@ while [ $# -gt 0 ]; do
         --admin-email) ADMIN_EMAIL="${2:?--admin-email needs a value}"; shift 2 ;;
         --admin-password-file) ADMIN_PASSWORD_FILE="${2:?--admin-password-file needs a file}"; shift 2 ;;
         --admin-password-stdin) ADMIN_PASSWORD_STDIN=1; shift ;;
+        --setup-link) SETUP_LINK=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac

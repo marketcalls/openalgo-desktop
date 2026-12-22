@@ -6,11 +6,14 @@
 //! (the Profile TOTP tab, with the seed stored at setup). The OpenAlgo
 //! server is on the internet all day:
 //!
-//! - the account is created in the browser only with the one-time setup
-//!   link the installer prints (`services::setup_link`), or on the
-//!   server's command line (`openalgo-server setup`), so a fresh server
-//!   cannot be claimed by whoever opens its page first; it is started
-//!   fresh (`openalgo-server reset`) on the command line only;
+//! - the account is created in the browser as on the web: while none
+//!   exists, whoever opens the site first fills in the setup form
+//!   (maintainer, 2026-12-22: "cant we have the setup like openalgo web").
+//!   An instance that asks for its one-time setup link (installed with
+//!   `--setup-link`, or after `openalgo-ctl setup-link`) takes the form
+//!   only with that link (`services::setup_link`). The account can also be
+//!   created on the server's command line (`openalgo-server setup`); it is
+//!   started fresh (`openalgo-server reset`) on the command line only;
 //! - two-factor sign-in is off until the trader turns it on, as on the web
 //!   and the desktop (maintainer, 2026-12-21), but its seed is shown only
 //!   to a request that proves the password again, always a new one, and it
@@ -25,8 +28,8 @@
 
 use std::sync::atomic::{AtomicBool, Ordering};
 
-/// What a browser hears where the server creates the account only with
-/// its setup link, when the link is missing.
+/// What a browser hears from an instance that asks for its setup link,
+/// when the link is missing.
 pub const SETUP_NEEDS_LINK: &str = "Open the setup link the installer printed to create your \
 OpenAlgo account. If you no longer have it, connect to the server over SSH and run sudo \
 openalgo-ctl setup-link (add the instance's name if the server runs more than one) for a new one.";
@@ -44,9 +47,11 @@ impl AccountRules {
         self.server.store(true, Ordering::SeqCst);
     }
 
-    /// Whether a browser creates the account only with the setup link
-    /// (and nothing starts it fresh over HTTP).
-    pub fn setup_needs_link(&self) -> bool {
+    /// Whether a browser at any address may create the account while none
+    /// exists (with the instance's setup link when it asks for one), and
+    /// nothing starts it fresh over HTTP. The desktop takes the setup form
+    /// from this computer only.
+    pub fn setup_from_any_browser(&self) -> bool {
         self.server.load(Ordering::SeqCst)
     }
 
@@ -65,10 +70,10 @@ mod tests {
     #[test]
     fn the_desktop_rules_until_the_server_switches_them_on() {
         let r = AccountRules::default();
-        assert!(!r.setup_needs_link());
+        assert!(!r.setup_from_any_browser());
         assert!(!r.authenticator_behind_password());
         r.use_server_rules();
-        assert!(r.setup_needs_link());
+        assert!(r.setup_from_any_browser());
         assert!(r.authenticator_behind_password());
     }
 

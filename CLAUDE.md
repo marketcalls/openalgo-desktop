@@ -434,7 +434,7 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
   (`server::source::classify`).
 - **"This computer" is `Source::Local`, never an address.** A request
   through nginx from the server itself carries 127.0.0.1. Every check that
-  means this computer (account setup, `/mcp` with Remote MCP off, remote
+  means this computer (the desktop's account setup, `/mcp` with Remote MCP off, remote
   order placement) reads the `Source`, never `ip().is_loopback()` or
   `is_local(ip)`. Behind a trusted proxy (always in `serve`) every
   loopback peer that is not the proven proxy (`127.0.0.2`, `::1`, the
@@ -450,26 +450,41 @@ unit, the installers), `Dockerfile` and `docker-compose.yaml`.
 - **The runner's host routes answer only the in-process engine on a
   server.** `EmbeddedHost` reaches `/openscript/runner/host/` through the
   router in process; no socket, nginx included, reaches them.
-- **On a server the account is created with a one-time setup link, and
-  two-factor sign-in is the trader's choice** (maintainer, 2026-12-21: "no
-  2fa by default, user will setup his account once site goes live"). The
-  rules live in one place, `security::account_rules` (`AccountRules` on
-  `AppState`): the desktop keeps its defaults, and `serve` calls
-  `use_server_rules()` before any listener starts. Then:
-  - `POST /setup` needs the setup link's token (`services::setup_link`):
-    32 random bytes printed by `openalgo-server setup-link` (installers
-    and `sudo openalgo-ctl setup-link`) as `https://<domain>/setup#<token>`.
-    The fragment never reaches a server or a log; the page moves it into
-    the form and out of the address bar (`components/auth/SetupLink.tsx`).
-    Only its SHA-256 is kept (`setup-link` in the data folder, owner
-    only, compared in constant time, read at every check), it expires
-    after 7 days, a new link replaces the last, and creating the account
-    deletes it. A missing, wrong or expired token spends the source's
-    sign-in budget like a wrong password. `openalgo-server setup` on the
-    terminal (asked, or scripted with `--user`, `--email`,
-    `--password-stdin`) stays as the fallback; start fresh and password
-    reset stay command-line only (`reset`), never a password in an
-    argument or the environment.
+- **On a server the account is created as on the web, and two-factor
+  sign-in is the trader's choice** (maintainer, 2026-12-21: "no 2fa by
+  default, user will setup his account once site goes live"; 2026-12-22:
+  "cant we have the setup like openalgo web. the user will fill up the
+  form for the first time?"). The rules live in one place,
+  `security::account_rules` (`AccountRules` on `AppState`): the desktop
+  keeps its defaults, and `serve` calls `use_server_rules()` before any
+  listener starts. Then:
+  - `POST /setup` takes the setup form from a browser at any address while
+    no account exists; whoever opens the site first creates it, and then
+    setup is closed for good. The check and the creation are one
+    transaction (`AuthService::setup`), so two first visitors create one
+    account; a form after that spends the source's sign-in budget. The
+    installers end with "Open https://<domain>/ now and create your
+    OpenAlgo account. Until you do, anyone who opens the site can create
+    it." (`docs/security/known-residuals.md` has the trade-off).
+  - **Opt-in per instance: the one-time setup link** (`services::
+    setup_link`). An instance asks for it while its data folder holds the
+    link's record, `setup-link` (`required`; unreadable or untellable
+    counts as asking, fail closed), written by `openalgo-server
+    setup-link` (installers' `--setup-link`, made before the first start;
+    `sudo openalgo-ctl setup-link` any time before the account exists). It
+    prints `https://<domain>/setup#<token>` (32 random bytes). The fragment
+    never reaches a server or a log; the page moves it into the form and
+    out of the address bar (`components/auth/SetupLink.tsx`) and, without
+    one, asks `/auth/check-setup` (`needs_setup_link`, server only) whether
+    to show the form. Only its SHA-256 is kept (owner only, compared in
+    constant time, read at every check), it expires after 7 days, a new
+    link replaces the last, and creating the account deletes it. A
+    missing, wrong or expired token spends the source's sign-in budget
+    like a wrong password. `openalgo-server setup` on the terminal
+    (asked, or scripted with `--user`, `--email`, `--password-stdin`)
+    stays as the fallback; start fresh and password reset stay
+    command-line only (`reset`), never a password in an argument or the
+    environment.
   - Two-factor sign-in is off by default, as on the desktop and the web;
     `setup` and `reset` ask (default no). Profile turns it on only through
     `/auth/2fa/enroll` (the current password in that request; a new secret

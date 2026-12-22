@@ -10,8 +10,9 @@
 #                                       instance with (root, 0600; native and Docker)
 #   /etc/openalgo/proxy/<instance>.nginx   the nginx line that sends it (root, 0600)
 #   /var/lib/openalgo/<instance>        its data folder (owner openalgo, 0700); until
-#                                       the account exists it holds setup-link, the
-#                                       one-time setup link's hash (owner only)
+#                                       the account exists it may hold setup-link, the
+#                                       one-time setup link's hash (owner only): while
+#                                       it is there the setup page asks for the link
 #   /opt/openalgo-server/<instance>     a Docker instance: docker-compose.yaml, domain and
 #                                       proxy-secret (the secret's copy the container reads)
 #   /var/backups/openalgo/<instance>    backups (root, 0700), outside the data
@@ -87,15 +88,23 @@ SKIP_VERIFY=0
 ANSWER_IST="" ANSWER_FAIL2BAN="" ANSWER_SIGNIN_JAIL="" ANSWER_ROOT_KEYS=""
 # A scripted install's account (--admin-user, --admin-email and the
 # password from --admin-password-file or --admin-password-stdin, read once
-# by read_admin_account). Empty: the install ends with the setup link.
+# by read_admin_account). Empty: the trader creates it on the site's setup
+# page.
 ADMIN_USER="" ADMIN_EMAIL="" ADMIN_PASSWORD_FILE="" ADMIN_PASSWORD_STDIN=0 ADMIN_PASSWORD=""
 # 1 once this run created an account.
 ACCOUNT_CREATED=0
+# 1 with --setup-link (or yes to its question): a new instance asks for its
+# one-time setup link from its first start, instead of showing the setup
+# form to whoever opens the site first.
+SETUP_LINK=0
+# The setup link each new instance was given before its first start,
+# printed at the end; in memory only, never in the log.
+declare -A SETUP_LINK_SAID=()
 # Bumped when an entry script needs functions an older common.sh lacks: an
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=3
+OPENALGO_COMMON_API=4
 
 # ---------------------------------------------------------------- messages
 
@@ -174,6 +183,10 @@ ask_host_questions() {
     log_message "\nA few questions first; after them the installation runs on its own." "$BLUE"
     if [ "$(current_timezone)" != "Asia/Kolkata" ]; then
         ANSWER_IST=$(yes_or_no "$(ist_question)" y)
+    fi
+    if [ "$SETUP_LINK" -eq 0 ] && [ -z "$ADMIN_USER" ] \
+        && [ "$(yes_or_no "$SETUP_LINK_QUESTION" n)" = y ]; then
+        SETUP_LINK=1
     fi
     ANSWER_FAIL2BAN=$(yes_or_no "$FAIL2BAN_QUESTION" n)
     if [ "$ANSWER_FAIL2BAN" = y ]; then
@@ -544,11 +557,16 @@ run_server_command() {
 # ---------------------------------------------------------------- the account (W6)
 # Two-factor sign-in is off until the trader turns it on (Profile, TOTP
 # tab, or sudo openalgo-ctl two-factor on). By default an install asks
-# nothing about the account and ends with the one-time setup link that
-# creates it in the browser (print_account_step). A scripted install gives
+# nothing about the account: as on OpenAlgo web, whoever opens the site
+# first fills in its setup form, and the install ends by telling the trader
+# to do so at once (print_account_step). With --setup-link the instance asks
+# for a one-time setup link instead, issued before its first start
+# (issue_setup_link_early) and printed at the end. A scripted install gives
 # the account with --admin-user, --admin-email and the password from
 # --admin-password-file or --admin-password-stdin: never as a value on the
 # command line or in the environment, never into the install log.
+
+SETUP_LINK_QUESTION="Require a one-time setup link to create your OpenAlgo account? Without one, whoever opens the site first can create the account, so open it as soon as the installation ends."
 
 # The rules auth_service::validate_password_strength holds a password to.
 password_strong() {
@@ -609,19 +627,53 @@ scripted_account() {
         case "$said" in *"was created"*) ACCOUNT_CREATED=1 ;; esac
     else
         log_message "$said" "$YELLOW"
-        log_message "The account was not created. Open the setup link below instead." "$YELLOW"
+        log_message "The account was not created. Create it on the site's setup page instead (below)." "$YELLOW"
     fi
+}
+
+# What <instance> (running) says in /auth/check-setup.
+check_setup() {
+    curl -s -m 10 -H "Host: $(instance_domain "$1")" \
+        "http://127.0.0.1:$(instance_http_port "$1")/auth/check-setup"
 }
 
 # Whether <instance> (running) still waits for its account.
 needs_account() {
-    curl -s -m 10 -H "Host: $(instance_domain "$1")" \
-        "http://127.0.0.1:$(instance_http_port "$1")/auth/check-setup" | grep -q '"needs_setup": *true'
+    check_setup "$1" | grep -q '"needs_setup": *true'
 }
 
-# The setup link of <instance>, printed for the operator only: on the
-# terminal (standard error), never into the install log, which records only
-# that a link was printed.
+# Whether <instance> (running) asks for its setup link.
+asks_for_setup_link() {
+    check_setup "$1" | grep -q '"needs_setup_link": *true'
+}
+
+# With --setup-link, a new <instance> of <kind> for <domain> gets its setup
+# link before its first start, so its site never shows the open setup form;
+# the link is printed at the end. An account already there needs none. A
+# link that cannot be made stops the install before the instance starts.
+issue_setup_link_early() {
+    local kind="$1" instance="$2" domain="$3" said
+    [ "$SETUP_LINK" -eq 1 ] || return 0
+    if said=$(run_server_command "$kind" "$instance" setup-link --site "https://${domain}" 2>&1); then
+        SETUP_LINK_SAID[$instance]="$said"
+        printf 'A setup link for %s was made before its first start (printed at the end, not kept in this log).\n' \
+            "$instance" >> "$LOG_FILE"
+        return 0
+    fi
+    case "$said" in *"already exists"*) return 0 ;; esac
+    log_message "$said" "$YELLOW"
+    die "No setup link could be made for ${instance}, so it was not started (its site would have shown the open setup form). Fix the cause above and run this again."
+}
+
+# A setup link of <instance> (the text setup-link printed), shown for the
+# operator only: on the terminal (standard error), never into the install
+# log, which records only that a link was printed.
+show_setup_link() {
+    printf '\n%b%s%b\n\n' "$GREEN" "$2" "$NC" >&2
+    printf 'A setup link for %s was printed (not kept in this log).\n' "$1" >> "$LOG_FILE"
+}
+
+# A new setup link of <instance>, shown as show_setup_link does.
 print_setup_link() {
     local instance="$1" domain="$2" said
     if ! said=$(run_server_command "$(instance_kind "$instance")" "$instance" setup-link \
@@ -629,14 +681,15 @@ print_setup_link() {
         log_message "$said" "$YELLOW"
         return 1
     fi
-    printf '\n%b%s%b\n\n' "$GREEN" "$said" "$NC" >&2
-    printf 'A setup link for %s was printed (not kept in this log).\n' "$instance" >> "$LOG_FILE"
+    show_setup_link "$instance" "$said"
 }
 
 # The last step for each instance's account: the scripted account if one
 # was given and none exists yet (an instance that existed before this run
-# is stopped meanwhile), else the setup link; an account already there is
-# left as it is, and the run says so.
+# is stopped meanwhile); else, while no account exists, the setup link for
+# an instance that asks for one (made before its first start, or a new
+# one), or the plain instruction to create the account now; an account
+# already there is left as it is, and the run says so.
 print_account_step() {
     local instance="$1" domain="$2" kind
     kind=$(instance_kind "$instance")
@@ -646,9 +699,19 @@ print_account_step() {
         start_and_wait "$instance"
     fi
     if needs_account "$instance"; then
+        local made="${SETUP_LINK_SAID[$instance]:-}"
+        if [ -z "$made" ] && [ "$SETUP_LINK" -eq 0 ] && ! asks_for_setup_link "$instance"; then
+            log_message "\nOpen https://${domain}/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "$YELLOW"
+            log_message "To require a one-time setup link instead, run: sudo openalgo-ctl setup-link ${instance} (or install with --setup-link). Two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet." "$NC"
+            return 0
+        fi
         log_message "\nCreate your OpenAlgo account in the browser with this one-time link (two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet):" "$BLUE"
-        print_setup_link "$instance" "$domain" \
-            || log_message "No setup link was made. Run: sudo openalgo-ctl setup-link ${instance}" "$YELLOW"
+        if [ -n "$made" ]; then
+            show_setup_link "$instance" "$made"
+        else
+            print_setup_link "$instance" "$domain" \
+                || log_message "No setup link was made. Run: sudo openalgo-ctl setup-link ${instance}" "$YELLOW"
+        fi
         log_message "Lost the link, or it expired (7 days)? Run: sudo openalgo-ctl setup-link ${instance}" "$NC"
     elif [ "$ACCOUNT_CREATED" -eq 1 ]; then
         log_message "The OpenAlgo account of ${instance} was created. Sign in at https://${domain} with its password." "$GREEN"
@@ -1886,8 +1949,8 @@ check_domain_free() {
 
 # Creates native instance <instance> for <domain> with the next free ports,
 # sets its public address and creates a scripted account (--admin-user and
-# the rest) before its first start. An instance
-# that exists is kept as it is (its domain must match).
+# the rest) or, with --setup-link, its setup link before its first start.
+# An instance that exists is kept as it is (its domain must match).
 create_native_instance() {
     local instance="$1" domain="$2" offset
     if [ -f "${OPENALGO_CONF_DIR}/${instance}.conf" ]; then
@@ -1908,6 +1971,7 @@ create_native_instance() {
     install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
     configure_public_address native "$instance" "$domain"
     scripted_account native "$instance"
+    issue_setup_link_early native "$instance" "$domain"
     CHANGED=1
     log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
 }

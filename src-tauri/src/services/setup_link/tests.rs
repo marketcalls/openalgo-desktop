@@ -70,3 +70,25 @@ fn a_new_folder_has_no_account() {
     rusqlite::Connection::open(dir.path().join("openalgo.db")).unwrap();
     assert!(!account_exists(dir.path()).unwrap());
 }
+
+/// The instance asks for its link while the record is there, also an
+/// expired or damaged one, and when its presence cannot be told.
+#[test]
+fn the_record_is_the_mode() {
+    let dir = tempfile::tempdir().unwrap();
+    assert!(!required(dir.path()));
+    issue(dir.path(), now() - Duration::days(VALID_FOR_DAYS + 1)).unwrap();
+    assert!(required(dir.path()));
+    std::fs::write(dir.path().join(FILE), "damaged").unwrap();
+    assert!(required(dir.path()));
+    forget(dir.path());
+    assert!(!required(dir.path()));
+    // On Unix a path through a file is an error other than "not found"
+    // (Windows reports it as not found).
+    #[cfg(unix)]
+    {
+        let not_a_folder = dir.path().join("file");
+        std::fs::write(&not_a_folder, "").unwrap();
+        assert!(required(&not_a_folder));
+    }
+}

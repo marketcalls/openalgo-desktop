@@ -2,7 +2,7 @@ import { Check, Info, Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
-import { SetupLinkMissing, setupRefusal, useSetupLink } from '@/components/auth/SetupLink'
+import { SetupLinkBlocked, setupRefusal, useSetupLink } from '@/components/auth/SetupLink'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent } from '@/components/ui/card'
@@ -97,7 +97,7 @@ export default function Setup() {
 
   const strengthInfo = getStrengthLabel()
 
-  if (setupLink.missing) return <SetupLinkMissing />
+  if (setupLink.blocked) return <SetupLinkBlocked state={setupLink.blocked} />
 
   const handleInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const { name, value } = e.target

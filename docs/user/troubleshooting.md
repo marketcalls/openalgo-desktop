@@ -407,12 +407,32 @@ stay locked until you sign in.
   08:00 IST (after MCX closes, before the market opens) unless you give it
   `--force`.
 
+### Someone else created the account on a new server
+
+By default a new server's site shows its setup form to whoever opens it
+first, as OpenAlgo web does, and the installer says to open it at once. If
+the sign-in page appears instead of the setup form and you did not create
+the account, someone else did.
+
+- Over SSH, run `sudo openalgo-ctl reset main`. It shows the account's
+  user name, asks for a new password on the terminal, signs every browser
+  out and removes the saved broker keys, the API key and the other saved
+  secrets, so that person is locked out. Sign in with that user name and
+  your new password.
+- Reset keeps settings and history. Before you log in to your broker,
+  delete anything you did not create: Flow workflows, strategies and
+  their webhooks, OpenScript deployments, Telegram, Slack or Discord
+  alerts.
+- To lock the form on the next server you install, give the installer
+  `--setup-link`.
+
 ### The setup link is lost, expired or refused
 
-The installer printed a one-time link, `https://<your domain>/setup#...`,
-that creates your OpenAlgo account. The setup page opened without it, or
-with one that was replaced or is older than 7 days, says to open the link
-the installer printed and refuses the account.
+On a server installed with `--setup-link` (or after `sudo openalgo-ctl
+setup-link`), the installer printed a one-time link,
+`https://<your domain>/setup#...`, that creates your OpenAlgo account. The
+setup page opened without it, or with one that was replaced or is older
+than 7 days, says to open the setup link and refuses the account.
 
 - Over SSH, run `sudo openalgo-ctl setup-link main` for a new link and open
   it in your browser. The previous link stops working.

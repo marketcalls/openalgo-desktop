@@ -14,6 +14,7 @@ use crate::services::apikey_service::ApiKeyService;
 use crate::services::auth_service::{AuthService, LoginOutcome, Refusal};
 use crate::services::broker_auth_service::BrokerAuthService;
 use crate::services::security_service::record_login;
+use crate::services::setup_link;
 use crate::session::web::{WebSession, PENDING_TOTP_SECS};
 use crate::state::AppState;
 use axum::{
@@ -42,9 +43,16 @@ pub async fn csrf_token(State(ctx): Ctx, Sess(sess): Sess) -> Response {
     }
 }
 
-/// GET /auth/check-setup
+/// GET /auth/check-setup. The server also says whether its setup page
+/// needs the instance's setup link (`needs_setup_link`, W6); the desktop
+/// answers as the web does.
 pub async fn check_setup(State(ctx): Ctx) -> Response {
     match AuthService::needs_setup(&ctx) {
+        Ok(n) if ctx.account_rules.setup_from_any_browser() => ok(json!({
+            "status": "success",
+            "needs_setup": n,
+            "needs_setup_link": setup_link::page_needs_link(&ctx, n),
+        })),
         Ok(n) => ok(json!({"status": "success", "needs_setup": n})),
         Err(e) => e.into_response(),
     }
@@ -68,15 +76,16 @@ pub async fn app_info() -> Response {
 /// POST /setup (form: username, email, password[, confirm_password]).
 /// The session layer requires the CSRF token and a same-origin request;
 /// from anywhere but this computer (a tunnel, a proxy, another device) the
-/// account cannot be created at all. On the OpenAlgo server it is created
-/// only with the setup link's token (`super::setup_link`, W6).
+/// account cannot be created at all. On the OpenAlgo server any browser
+/// may create it while none exists, with the setup link's token where the
+/// instance asks for one (`super::setup_link`, W6).
 pub async fn setup(
     State(ctx): Ctx,
     Src(source): Src,
     headers: HeaderMap,
     form: FormData,
 ) -> Response {
-    if ctx.account_rules.setup_needs_link() {
+    if ctx.account_rules.setup_from_any_browser() {
         return super::setup_link::setup(&ctx, source, &headers, form).await;
     }
     if !source.is_local() {
