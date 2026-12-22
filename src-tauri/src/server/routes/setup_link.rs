@@ -16,9 +16,8 @@ use crate::security::account_rules::SETUP_NEEDS_LINK;
 use crate::security::Secret;
 use crate::server::envelope::error;
 use crate::server::form::FormData;
-use crate::server::middleware::{
-    claim_sign_in_as, login_limited, sign_in_refused, SignInAttempt, Source,
-};
+use crate::server::middleware::{sign_in_refused, Source};
+use crate::server::sign_in_guard::{claim_sign_in_as, login_limited, SignInAttempt};
 use crate::services::setup_link::{self, NewAccount, Outcome, LINK_EXPIRED};
 use crate::state::AppState;
 use axum::{

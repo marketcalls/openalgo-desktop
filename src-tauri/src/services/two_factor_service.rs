@@ -16,7 +16,7 @@
 //!
 //! Each is one check of the password or a code from a signed-in session:
 //! the routes claim it against the session's own budget and the sign-in
-//! budgets first (`middleware::claim_signed_in`), and every check here is
+//! budgets first (`sign_in_guard::claim_signed_in`), and every check here is
 //! blocking (Argon2), for the blocking pool.
 
 use crate::db::sqlite::user::{self, TwoFactorFlags};

@@ -11,11 +11,10 @@
 use super::auth::claim_limited;
 use crate::server::envelope::{error, EarlyReply};
 use crate::server::form::FormData;
-use crate::server::middleware::{
-    clear_session_cookie, sign_in_refused, AuthedUser, SignInAttempt, Src, User,
-};
+use crate::server::middleware::{clear_session_cookie, sign_in_refused, AuthedUser, Src, User};
 use crate::server::routes::webui::no_store;
 use crate::server::session_checks::SESSION_SPENT;
+use crate::server::sign_in_guard::SignInAttempt;
 use crate::services::two_factor_service::{self as two_factor, Confirm, Off, Start};
 use crate::state::AppState;
 use axum::{

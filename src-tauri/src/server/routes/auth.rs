@@ -5,10 +5,13 @@ use crate::security::{totp, Secret};
 use crate::server::envelope::{error, json_response, EarlyReply};
 use crate::server::form::FormData;
 use crate::server::middleware::{
-    claim_signed_in, clear_session_cookie, login_limited, redirect, same_origin_navigation,
-    sign_in_from, sign_in_refused, with_cookie, Sess, Src, User,
+    clear_session_cookie, redirect, same_origin_navigation, sign_in_from, sign_in_refused,
+    with_cookie, Sess, Src, User,
 };
 use crate::server::routes::webui::no_store;
+use crate::server::sign_in_guard::{
+    claim_sign_in_as, claim_signed_in, login_limited, SignInAttempt,
+};
 use crate::server::sign_in_proofs::ProvenSource;
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::auth_service::{AuthService, LoginOutcome, Refusal};
@@ -255,7 +258,7 @@ After that you can sign in here too."
 /// window is being told why.
 fn refuse(
     ctx: &AppState,
-    attempt: crate::server::middleware::SignInAttempt<'_>,
+    attempt: SignInAttempt<'_>,
     refusal: Refusal,
     username: &str,
     ip: std::net::IpAddr,
@@ -324,7 +327,7 @@ fn setup_or_signed_in(ctx: &AppState, sess: Option<&WebSession>) -> Option<Respo
 fn ask_for_code(
     ctx: &AppState,
     sess: Option<&WebSession>,
-    attempt: crate::server::middleware::SignInAttempt<'_>,
+    attempt: SignInAttempt<'_>,
     epoch: u64,
     outcome: LoginOutcome,
 ) -> Response {
@@ -383,7 +386,7 @@ pub async fn login(
     // delays never tell which name is the account's), claimed and counted
     // as a failure before the password is checked: no password is checked
     // while its wait runs, and parallel requests cannot all pass.
-    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
+    let attempt = match claim_sign_in_as(&ctx, source, &headers) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -488,7 +491,7 @@ pub async fn login_totp(
     }
     // The account's budget from this source, the same one its password
     // spends, claimed before the code is checked.
-    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
+    let attempt = match claim_sign_in_as(&ctx, source, &headers) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -706,7 +709,7 @@ pub(super) fn claim_limited<'a>(
     ctx: &'a AppState,
     source: crate::server::middleware::Source,
     session_id: &str,
-) -> Result<crate::server::middleware::SignInAttempt<'a>, EarlyReply> {
+) -> Result<SignInAttempt<'a>, EarlyReply> {
     if let Some(r) = login_limited(ctx, source.ip()) {
         return Err(Box::new(r));
     }
