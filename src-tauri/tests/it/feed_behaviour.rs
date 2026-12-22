@@ -586,20 +586,12 @@ async fn a_refused_address_is_closed_before_the_handshake() {
 /// authenticate.
 #[tokio::test]
 async fn others_cannot_fill_this_computers_connection_pool() {
-    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
     let h = start_with(FakeSource::new(known()), |c| c.max_connections = 2).await;
-    let tunnel = || async {
-        let mut r = h.url.as_str().into_client_request().unwrap();
-        r.headers_mut()
-            .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
-        let (ws, _) = tokio_tungstenite::connect_async(r).await.unwrap();
-        Client { ws }
-    };
-    let mut a = tunnel().await;
-    let mut b = tunnel().await;
-    assert_eq!(a.request(json!({"action": "ping"})).await["type"], "pong");
-    assert_eq!(b.request(json!({"action": "ping"})).await["type"], "pong");
-    let mut c = tunnel().await;
+    let mut a = through_the_tunnel(&h.url).await;
+    let mut b = through_the_tunnel(&h.url).await;
+    assert_eq!(a.auth().await["status"], "success");
+    assert_eq!(b.auth().await["status"], "success");
+    let mut c = through_the_tunnel(&h.url).await;
     assert_eq!(
         c.expect_close(Duration::from_secs(5)).await,
         Some((1013, "Too many connections".into())),
@@ -610,6 +602,64 @@ async fn others_cannot_fill_this_computers_connection_pool() {
     assert_eq!(local.auth().await["status"], "success");
     let mut second = Client::connect(&h.url).await;
     assert_eq!(second.auth().await["status"], "success");
+    h.handle.stop().await;
+}
+
+/// A client that connects from elsewhere (its forwarding header makes it a
+/// tunnel caller).
+async fn through_the_tunnel(url: &str) -> Client {
+    use tokio_tungstenite::tungstenite::client::IntoClientRequest;
+    let mut r = url.into_client_request().unwrap();
+    r.headers_mut()
+        .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
+    let (ws, _) = tokio_tungstenite::connect_async(r).await.unwrap();
+    Client { ws }
+}
+
+/// Pre-release review 2026-12-22, M1: callers from elsewhere that never
+/// authenticate wait in a room of their own. They take no place of the
+/// clients that did, and when the room is full the oldest of them leaves
+/// for the next caller, so a client that sends its key always gets in, and
+/// stays however many come after it.
+#[tokio::test]
+async fn callers_who_never_authenticate_keep_no_client_out() {
+    let h = start_with(FakeSource::new(known()), |c| {
+        c.max_connections = 1;
+        c.waiting_connections = 3;
+    })
+    .await;
+    let mut strangers = Vec::new();
+    for _ in 0..3 {
+        let mut s = through_the_tunnel(&h.url).await;
+        assert_eq!(s.request(json!({"action": "ping"})).await["type"], "pong");
+        strangers.push(s);
+    }
+    let mut client = through_the_tunnel(&h.url).await;
+    assert_eq!(client.auth().await["status"], "success");
+    assert_eq!(
+        strangers[0].expect_close(Duration::from_secs(5)).await,
+        Some((1013, "Too many connections".into())),
+        "the oldest made place"
+    );
+    for s in &mut strangers[1..] {
+        assert_eq!(s.request(json!({"action": "ping"})).await["type"], "pong");
+    }
+    // The client left the room for the main pool, which is now full: a
+    // second one is refused, the first is not disturbed.
+    assert!(eventually(Duration::from_secs(2), || h.handle.connections() == 3).await);
+    let mut second = through_the_tunnel(&h.url).await;
+    assert_eq!(
+        second.expect_close(Duration::from_secs(5)).await,
+        Some((1013, "Too many connections".into()))
+    );
+    assert_eq!(
+        client.request(json!({"action": "ping"})).await["type"],
+        "pong"
+    );
+    drop(client);
+    assert!(eventually(Duration::from_secs(2), || h.handle.connections() == 2).await);
+    let mut next = through_the_tunnel(&h.url).await;
+    assert_eq!(next.auth().await["status"], "success");
     h.handle.stop().await;
 }
 

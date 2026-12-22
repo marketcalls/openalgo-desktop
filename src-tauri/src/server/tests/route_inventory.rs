@@ -80,6 +80,7 @@ const API_ROUTES: &[(&str, &str, ApiAuth)] = {
         ("POST", "/api/v1/optiongreeks", Key),
         ("POST", "/api/v1/multioptiongreeks", Key),
         ("GET", "/api/v1/chart", Key),
+        ("POST", "/api/v1/chart", Key),
         ("POST", "/api/v1/strategy/list", Key),
         ("POST", "/api/v1/strategy/status", Key),
         ("POST", "/api/v1/strategy/start", Key),
@@ -94,12 +95,14 @@ const API_ROUTES: &[(&str, &str, ApiAuth)] = {
         ("GET", "/api/v1/sectorrotation/options", FixedList),
         ("POST", "/api/v1/telegram/notify", Key),
         ("GET", "/api/v1/telegram/config", Key),
+        ("POST", "/api/v1/telegram/config", Key),
         ("POST", "/api/v1/telegram/start", Key),
         ("POST", "/api/v1/telegram/stop", Key),
         ("GET", "/api/v1/telegram/users", Key),
         ("POST", "/api/v1/telegram/broadcast", Key),
         ("GET", "/api/v1/telegram/stats", Key),
         ("GET", "/api/v1/telegram/preferences", Key),
+        ("POST", "/api/v1/telegram/preferences", Key),
         ("POST", "/api/v1/telegram/webhook", TelegramSecret),
         ("POST", "/api/v1/whatsapp/notify", Key),
         ("POST", "/api/v1/slack/notify", Key),
@@ -128,10 +131,49 @@ fn served_api_routes() -> Vec<(String, String)> {
     for part in flat.split(".route(").skip(1) {
         let path = part.split('"').nth(1).expect("a quoted path").to_string();
         let after = &part[part.find(',').expect("a method router") + 1..];
-        let method = after.trim_start().split('(').next().unwrap_or_default();
-        out.push((method.to_uppercase(), path));
+        let methods = methods_of(after);
+        assert!(!methods.is_empty(), "no method read for {}", path);
+        out.extend(methods.into_iter().map(|m| (m, path.clone())));
     }
     out
+}
+
+/// The methods of a method router as written (`get(a).post(b)`): every
+/// call that is not inside another's parentheses, up to the one that
+/// closes `.route(`.
+fn methods_of(router: &str) -> Vec<String> {
+    let (mut depth, mut word, mut out) = (0, String::new(), Vec::new());
+    for c in router.chars() {
+        match c {
+            '(' => {
+                if depth == 0 {
+                    out.push(std::mem::take(&mut word).to_uppercase());
+                }
+                depth += 1;
+            }
+            ')' if depth == 0 => break,
+            ')' => depth -= 1,
+            c if depth == 0 && (c.is_alphanumeric() || c == '_') => word.push(c),
+            _ => word.clear(),
+        }
+    }
+    out
+}
+
+/// A route's second method is read as its first is: a chained one was
+/// missed, so three writes were served unclassified (pre-release review
+/// 2026-12-22, L4).
+#[test]
+fn chained_methods_are_read() {
+    assert_eq!(methods_of(" post(orders::place),"), ["POST"]);
+    assert_eq!(
+        methods_of(" get(chart::read).post(chart::write), ) .route("),
+        ["GET", "POST"]
+    );
+    assert_eq!(
+        methods_of("axum::routing::get(f(x)).put(g))"),
+        ["GET", "PUT"]
+    );
 }
 
 #[test]

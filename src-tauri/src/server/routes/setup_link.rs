@@ -4,21 +4,23 @@
 //! alone while no account exists, as on the web, or with the one-time
 //! setup link's token on an instance that asks for one.
 //!
-//! The token is a credential guessed like a password, and a form sent
-//! after setup closed is someone trying to claim a server that has its
-//! account: a request from another site is refused before anything
-//! counts, every request is under the sign-in limits of its address, and a
-//! wrong, missing or expired token, or a form once the account exists,
-//! spends the source's sign-in budget (`claim_sign_in_as`).
+//! A form sent with a wrong link, or after setup closed, is someone trying
+//! to claim the server: a request from another site is refused before
+//! anything counts, every request is under the sign-in limits of its
+//! address, and a wrong, missing or expired token, or a form once the
+//! account exists, spends the source's sign-in budget (`claim_sign_in`).
+//! The link itself is 32 random bytes nobody can guess, so it is checked
+//! first: its holder has a budget of its own, and strangers trying links
+//! never keep the owner from the one the terminal printed (pre-release
+//! review 2026-12-22, L1).
 
 use super::auth::setup_answer;
 use crate::security::account_rules::SETUP_NEEDS_LINK;
 use crate::security::Secret;
 use crate::server::envelope::error;
 use crate::server::form::FormData;
-use crate::server::middleware::{
-    claim_sign_in_as, login_limited, sign_in_refused, SignInAttempt, Source,
-};
+use crate::server::middleware::{sign_in_refused, Source};
+use crate::server::sign_in_guard::{claim_sign_in, login_limited, SignInAttempt, SignInCaller};
 use crate::services::setup_link::{self, NewAccount, Outcome, LINK_EXPIRED};
 use crate::state::AppState;
 use axum::{
@@ -39,14 +41,15 @@ pub(super) async fn setup(
     if let Some(r) = sign_in_refused(ctx, headers, source) {
         return r;
     }
-    if let Some(r) = login_limited(ctx, source.ip()) {
+    let token = Secret::new(form.get(TOKEN_FIELD).unwrap_or_default());
+    let caller = caller(ctx, source, headers, &token).await;
+    if let Some(r) = login_limited(ctx, &caller) {
         return r;
     }
-    let attempt = match claim_sign_in_as(ctx, source, headers) {
+    let attempt = match claim_sign_in(ctx, &caller) {
         Ok(a) => a,
         Err(r) => return *r,
     };
-    let token = Secret::new(form.get(TOKEN_FIELD).unwrap_or_default());
     let username = form.non_empty("username").unwrap_or_default();
     let email = form.non_empty("email").unwrap_or_default();
     let password = Secret::new(form.get("password").unwrap_or_default());
@@ -73,6 +76,25 @@ pub(super) async fn setup(
     answer(attempt, r)
 }
 
+/// Who sent the form: the holder of the current setup link when `token` is
+/// it, otherwise a visitor like any other.
+async fn caller(
+    ctx: &Arc<AppState>,
+    source: Source,
+    headers: &HeaderMap,
+    token: &Secret,
+) -> SignInCaller {
+    let given = token.clone();
+    let holds_link = ctx
+        .off_runtime(move |c| setup_link::is_current(c, given.expose()))
+        .await;
+    if holds_link.unwrap_or(false) {
+        SignInCaller::with_setup_link(ctx, source, token.expose())
+    } else {
+        SignInCaller::signing_in(ctx, source, headers)
+    }
+}
+
 /// A wrong or expired link, or a form once setup is closed, counts as a
 /// failed sign-in; anything else gives the attempt back and answers as the
 /// desktop's setup page does.
@@ -83,19 +105,17 @@ fn answer(attempt: SignInAttempt<'_>, r: Result<Outcome, tokio::task::JoinError>
     };
     match outcome {
         Outcome::BadLink | Outcome::Expired => {
-            attempt.failed();
             tracing::warn!("Account setup refused: no valid setup link");
             let message = if matches!(outcome, Outcome::Expired) {
                 LINK_EXPIRED
             } else {
                 SETUP_NEEDS_LINK
             };
-            error(StatusCode::FORBIDDEN, message)
+            attempt.failed(error(StatusCode::FORBIDDEN, message))
         }
         Outcome::Closed(e) => {
-            attempt.failed();
             tracing::warn!("Account setup refused: the account already exists");
-            setup_answer(Ok(Err(e)))
+            attempt.failed(setup_answer(Ok(Err(e))))
         }
         Outcome::NotCreated(e) => {
             attempt.released();

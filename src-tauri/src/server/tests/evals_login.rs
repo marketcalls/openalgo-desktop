@@ -237,7 +237,7 @@ async fn guesses_at_one_account_are_bounded() {
 }
 
 /// The cookie a complete sign-in hands out to say this browser signed in.
-fn known_from(headers: &axum::http::HeaderMap) -> Option<String> {
+pub(super) fn known_from(headers: &axum::http::HeaderMap) -> Option<String> {
     headers
         .get_all(header::SET_COOKIE)
         .iter()
@@ -500,6 +500,14 @@ async fn password_change_is_rate_limited() {
             .iter()
             .filter(|(s, m)| *s == StatusCode::BAD_REQUEST && m != expired)
             .count();
+        // The one that spent the session's budget says it is signed out.
+        let spent = crate::server::session_checks::SESSION_SPENT;
+        assert!(
+            statuses.contains(&(StatusCode::UNAUTHORIZED, spent.to_string())),
+            "{}: {:?}",
+            path,
+            statuses
+        );
         assert!(checked <= 5, "{}: {:?}", path, statuses);
         assert!(!has_session(&h, &cookie), "{}", path);
     }

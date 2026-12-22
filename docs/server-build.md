@@ -475,7 +475,9 @@ openalgo-server mcp    ...              # the existing stdio MCP server, unchang
   `docker logs` stores them. No ANSI colours when not a terminal.
 - `config` writes the server settings that the installers need into
   `openalgo.db` while the server is stopped (the data-folder lock enforces
-  it). It takes no secret: no broker key, password or API key is ever a
+  it; a lock file that cannot be opened refuses too, and `config` and
+  `status` run only as the data folder's owner, as `setup` does, so root
+  leaves no file the service cannot open). It takes no secret: no broker key, password or API key is ever a
   command-line argument.
 - No `.env` file, as on desktop. The installers write flags into the
   systemd unit's per-instance file or the compose `command:`, and settings
@@ -952,8 +954,8 @@ an opt-in per instance.
     switch, which needs a code only) is refused.
   - Each is one check of the password or a code from a signed-in session:
     refused from another site first, then counted against the session's
-    own budget (5 wrong answers an hour, then it is signed out) and the
-    per-address and source sign-in budgets.
+    own budget (5 wrong answers an hour, then it is signed out and told
+    so) and the per-address and source sign-in budgets.
   - A lost phone: `sudo openalgo-ctl two-factor off [instance]` (behind
     `openalgo-server two-factor off --data <dir>`, root only through the
     data folder's owner) asks for the account's password on the terminal
@@ -1136,7 +1138,11 @@ Docker).
    `client_max_body_size` set to the app's own body limit, and
    `limit_req` per visitor never below the app's own limits: 100 r/s
    (burst 200) on `/api/` (the app's `API_RATE_LIMIT`; the web Docker
-   installer's 50 r/s is below the web's own 100), 10 r/s on `/`, and 10
+   installer's 50 r/s is below the web's own 100) and on `/`, which carries
+   the webhooks, the pages' data routes and `/socket.io/` (the web Docker
+   installer's 10 r/s refused alerts the app takes, and an alert refused is
+   an order lost), at most 40 feed connections at once per address and site
+   (`limit_conn`, above the app's 32), and 10
    a minute (burst 10) on `/auth/login` and `/auth/login/totp`, keyed by a
    map that gives a cross-site or same-site request (`Sec-Fetch-Site`) no
    key, so a page on another site cannot spend the trader's allowance

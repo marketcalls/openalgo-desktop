@@ -5,6 +5,7 @@
 //! the data folder's lock refuses a folder a running server has open, so
 //! the two never write the settings at once.
 
+use super::account::check_owner;
 use super::cli::{ConfigChange, PublicAddress};
 use super::{refuse, say};
 use crate::config::{self, ServerConfig, ServerConfigUpdate};
@@ -31,7 +32,8 @@ pub(super) fn apply(data: &Path, change: ConfigChange) -> Result<String, String>
         // nothing, not even a migration.
         check(*key, value)?;
     }
-    let _lock = match DataFolderLock::acquire(data) {
+    check_owner(data, "config")?;
+    let _lock = match DataFolderLock::acquire_or_refuse(data) {
         Ok(lock) => lock,
         Err(Refusal::InUse) => {
             return Err(format!(

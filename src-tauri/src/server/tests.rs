@@ -248,6 +248,11 @@ mod key_vault;
 // W3, W6: the server's rules: no keychain, the account from the command
 // line only, two-factor sign-in required and enrolled first.
 mod server_rules;
+// Pre-release review 2026-12-22 (H1, H2, L1): strangers never keep the owner
+// from signing in, before or after a restart.
+mod owner_sign_in;
+// The 404 auto-ban counts scanners only (L2 of that review).
+mod auto_ban;
 // NEW-SEC-01: browser origins compared whole, apart from Host names.
 mod origin;
 // docs-35: Server Status shows the desktop's parts with their real state.

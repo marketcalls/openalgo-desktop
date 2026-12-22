@@ -20,6 +20,7 @@ pub mod origin;
 pub mod ratelimit;
 pub mod routes;
 pub mod session_checks;
+pub mod sign_in_guard;
 pub mod sign_in_proofs;
 pub(crate) mod silent_json;
 pub mod socketio;

@@ -281,7 +281,7 @@ working.
 | 1008 | `too many messages` | The connection sent thousands of messages a second or megabytes of them. Subscribing every symbol in one message, or one per message in a loop, stays far inside the limit. |
 | 1008 | `client too slow` | The client stopped reading its acknowledgements and order updates. |
 | 1009 | `message too big` | A message over 1 MiB. |
-| 1013 | `Too many connections` | Programs on this computer may hold 64 connections; every other caller shares 256, and one device on the network at most 32. |
+| 1013 | `Too many connections` | Programs on this computer may hold 64 connections; every other caller shares 256, and one device on the network at most 32. A connection from elsewhere that has not sent its API key yet waits among at most 64, 16 per device, and is closed when a newer one needs its place: authenticate as soon as you connect. |
 | 1001 | `server shutting down` | OpenAlgo is quitting, or the Market data port or address changed. |
 
 In the desktop, a connection that authenticated before you signed out,

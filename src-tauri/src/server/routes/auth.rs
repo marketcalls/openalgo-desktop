@@ -5,11 +5,14 @@ use crate::security::{totp, Secret};
 use crate::server::envelope::{error, json_response, EarlyReply};
 use crate::server::form::FormData;
 use crate::server::middleware::{
-    claim_signed_in, clear_session_cookie, login_limited, redirect, same_origin_navigation,
-    sign_in_from, sign_in_refused, with_cookie, Sess, Src, User,
+    clear_session_cookie, redirect, same_origin_navigation, sign_in_from, sign_in_refused,
+    with_cookie, Sess, Src, User,
 };
 use crate::server::routes::webui::no_store;
-use crate::server::sign_in_proofs::ProvenSource;
+use crate::server::sign_in_guard::{
+    claim_sign_in, claim_signed_in, keep_browser, login_limited, SignInAttempt, SignInCaller,
+};
+use crate::server::sign_in_proofs::{saved, ProvenSource};
 use crate::services::apikey_service::ApiKeyService;
 use crate::services::auth_service::{AuthService, LoginOutcome, Refusal};
 use crate::services::broker_auth_service::BrokerAuthService;
@@ -158,13 +161,14 @@ pub(super) async fn finish_sign_in(
     keys: crate::security::Unlocked,
 ) -> Response {
     let issued = issue_session(ctx, old_session, username, (epoch, proven), &keys);
-    let Some((s, known)) = issued else {
+    let Some((s, known, generation)) = issued else {
         tracing::warn!("Sign-in refused: the password changed while it was being checked");
         if let Some(id) = old_session {
             ctx.sessions.remove(id);
         }
         return error(StatusCode::UNAUTHORIZED, PASSWORD_CHANGED_DURING_SIGN_IN);
     };
+    saved::save(ctx, generation).await;
     // The one routing rule after a sign-in: the dashboard when the saved
     // broker session was resumed, otherwise Select Broker. The web leaves
     // the second implied (its page defaults to /broker); the desktop says
@@ -191,15 +195,15 @@ pub(super) async fn finish_sign_in(
 }
 
 /// Issue the signed-in session and install the keys, if the credentials
-/// generation is still `epoch`: the session, and the known-browser cookie
-/// value of the source it proves.
+/// generation is still `epoch`: the session, the known-browser cookie value
+/// of the source it proves, and the account generation it proves it under.
 fn issue_session(
     ctx: &AppState,
     old_session: Option<&str>,
     username: &str,
     (epoch, proven): (u64, ProvenSource),
     keys: &crate::security::Unlocked,
-) -> Option<(WebSession, String)> {
+) -> Option<(WebSession, String, u64)> {
     let now = ctx.now();
     ctx.security.issue_if_current(epoch, || {
         ctx.security.install(keys);
@@ -218,12 +222,13 @@ fn issue_session(
         ctx.sessions.cap_signed_in(&s.id);
         // Proven only now that a session is issued, under the lock a
         // password change or reset holds, and for this account generation.
-        let known = ctx.limiter.backoff.proofs.prove(
-            proven,
-            ctx.security.account_generation(),
-            ctx.limiter.now(),
-        );
-        (s, known)
+        let generation = ctx.security.account_generation();
+        let known = ctx
+            .limiter
+            .backoff
+            .proofs
+            .prove(proven, generation, ctx.limiter.now(), now);
+        (s, known, generation)
     })
 }
 
@@ -255,14 +260,13 @@ After that you can sign in here too."
 /// window is being told why.
 fn refuse(
     ctx: &AppState,
-    attempt: crate::server::middleware::SignInAttempt<'_>,
+    attempt: SignInAttempt<'_>,
     refusal: Refusal,
     username: &str,
     ip: std::net::IpAddr,
 ) -> Response {
     match refusal {
         Refusal::InvalidCredentials => {
-            attempt.failed();
             tracing::info!("Sign-in failed: invalid credentials");
             record_login(
                 ctx,
@@ -272,12 +276,11 @@ fn refuse(
                 "password",
                 Some("invalid_credentials"),
             );
-            error(StatusCode::UNAUTHORIZED, "Invalid credentials")
+            attempt.failed(error(StatusCode::UNAUTHORIZED, "Invalid credentials"))
         }
         Refusal::MoveInAppWindow => {
-            attempt.failed();
             tracing::info!("Sign-in refused: the keys move at a sign-in in the app window");
-            error(StatusCode::FORBIDDEN, SIGN_IN_IN_APP_WINDOW_FIRST)
+            attempt.failed(error(StatusCode::FORBIDDEN, SIGN_IN_IN_APP_WINDOW_FIRST))
         }
         Refusal::Explain(e) => {
             attempt.released();
@@ -324,7 +327,7 @@ fn setup_or_signed_in(ctx: &AppState, sess: Option<&WebSession>) -> Option<Respo
 fn ask_for_code(
     ctx: &AppState,
     sess: Option<&WebSession>,
-    attempt: crate::server::middleware::SignInAttempt<'_>,
+    attempt: SignInAttempt<'_>,
     epoch: u64,
     outcome: LoginOutcome,
 ) -> Response {
@@ -372,7 +375,8 @@ pub async fn login(
         return r;
     }
     let ip = source.ip();
-    if let Some(r) = login_limited(&ctx, ip) {
+    let caller = SignInCaller::signing_in(&ctx, source, &headers);
+    if let Some(r) = login_limited(&ctx, &caller) {
         return r;
     }
     let username = form.non_empty("username").unwrap_or_default();
@@ -383,7 +387,7 @@ pub async fn login(
     // delays never tell which name is the account's), claimed and counted
     // as a failure before the password is checked: no password is checked
     // while its wait runs, and parallel requests cannot all pass.
-    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
+    let attempt = match claim_sign_in(&ctx, &caller) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -474,7 +478,8 @@ pub async fn login_totp(
         return r;
     }
     let ip = source.ip();
-    if let Some(r) = login_limited(&ctx, ip) {
+    let caller = SignInCaller::signing_in(&ctx, source, &headers);
+    if let Some(r) = login_limited(&ctx, &caller) {
         return r;
     }
     let now = ctx.now();
@@ -488,7 +493,7 @@ pub async fn login_totp(
     }
     // The account's budget from this source, the same one its password
     // spends, claimed before the code is checked.
-    let attempt = match crate::server::middleware::claim_sign_in_as(&ctx, source, &headers) {
+    let attempt = match claim_sign_in(&ctx, &caller) {
         Ok(a) => a,
         Err(r) => return *r,
     };
@@ -505,9 +510,8 @@ pub async fn login_totp(
             finish_sign_in(&ctx, Some(&s.id), &user, (epoch, proven), keys).await
         }
         Ok(false) => {
-            attempt.failed();
             record_login(&ctx, &user, ip, "failed", "totp", Some("invalid_totp"));
-            error(StatusCode::UNAUTHORIZED, "Invalid TOTP code.")
+            attempt.failed(error(StatusCode::UNAUTHORIZED, "Invalid TOTP code."))
         }
         Err(e) => {
             attempt.released();
@@ -706,8 +710,9 @@ pub(super) fn claim_limited<'a>(
     ctx: &'a AppState,
     source: crate::server::middleware::Source,
     session_id: &str,
-) -> Result<crate::server::middleware::SignInAttempt<'a>, EarlyReply> {
-    if let Some(r) = login_limited(ctx, source.ip()) {
+) -> Result<SignInAttempt<'a>, EarlyReply> {
+    let caller = SignInCaller::signed_in(ctx, source, session_id);
+    if let Some(r) = login_limited(ctx, &caller) {
         return Err(Box::new(r));
     }
     claim_signed_in(ctx, source, session_id)
@@ -739,10 +744,12 @@ async fn change_password_common(
     })
     .await;
     match r {
-        Ok(Ok(())) => {
+        Ok(Ok(generation)) => {
             // The new password starts a new account generation, which
-            // forgets every proven source (`sign_in_proofs`).
+            // forgets every proven source (`sign_in_proofs`) but the
+            // browser that made the change.
             let _ = attempt.succeeded();
+            let known = keep_browser(ctx, generation).await;
             ctx.bus.publish(Event::ForceLogout {
                 message: "Your password was changed. Please log in again with the new password."
                     .into(),
@@ -750,16 +757,16 @@ async fn change_password_common(
             let mut resp = ok(json!({"status": "success", "message": success}));
             resp.headers_mut()
                 .append(header::SET_COOKIE, clear_session_cookie());
-            resp
+            with_known_browser(resp, &known)
         }
         Ok(Err(e)) => {
+            let answer = error(StatusCode::BAD_REQUEST, e.client_message());
             if matches!(&e, crate::error::AppError::Validation(m) if m == crate::services::auth_service::WRONG_CURRENT_PASSWORD)
             {
-                attempt.failed();
-            } else {
-                attempt.released();
+                return attempt.failed(answer);
             }
-            error(StatusCode::BAD_REQUEST, e.client_message())
+            attempt.released();
+            answer
         }
         Err(_) => {
             attempt.released();
@@ -913,10 +920,7 @@ pub async fn two_factor_configure(
     };
     match AuthService::verify_totp_for(&ctx, &u.username, &code) {
         Ok(true) => attempt.released(),
-        Ok(false) => {
-            attempt.failed();
-            return error(StatusCode::UNAUTHORIZED, "Invalid TOTP code.");
-        }
+        Ok(false) => return attempt.failed(error(StatusCode::UNAUTHORIZED, "Invalid TOTP code.")),
         Err(e) => {
             attempt.released();
             return e.into_response();

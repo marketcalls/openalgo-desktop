@@ -27,7 +27,7 @@ use std::collections::{HashMap, VecDeque};
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
 
-use crate::server::sign_in_proofs::{ProvenSource, SignInProofs, Standing};
+use crate::server::sign_in_proofs::{Holder, ProvenSource, SignInProofs, Standing};
 
 pub const MAX_ENTRIES: usize = 8192;
 
@@ -54,6 +54,7 @@ fn request_window(bucket: Bucket, ip: &IpAddr) -> bool {
     // dropped: a fresh one would not limit anyone.
     *ip != OVERFLOW
         && !crate::server::addr::is_aggregate(*ip)
+        && !matches!(bucket, Bucket::LoginMinute | Bucket::LoginHour)
         && (minted(ip)
             || matches!(
                 bucket,
@@ -237,6 +238,11 @@ pub const ACCOUNT_HOUR: Duration = Duration::from_secs(60 * 60);
 /// [`SignInSource::Overflow`]. This computer and the tunnel never count
 /// toward it and are never dropped.
 pub const BACKOFF_NETWORK_SOURCES: usize = 1024;
+/// Known browsers and signed-in sessions with a budget of their own
+/// ([`SignInSource::Holder`]) at once: twice the known browsers there can
+/// be, with room for sessions. Each took a complete sign-in, so strangers
+/// add none; past it, one is counted on its address as anyone is.
+pub const BACKOFF_HOLDERS: usize = 256;
 
 /// Where a sign-in attempt comes from. Each source has its own failure
 /// budget for the one account on this computer, so a caller from one source
@@ -256,6 +262,10 @@ pub enum SignInSource {
     Network(IpAddr),
     /// Network sources beyond [`BACKOFF_NETWORK_SOURCES`], together.
     Overflow,
+    /// A known browser, a signed-in session or the holder of the setup
+    /// link ([`crate::server::sign_in_proofs`]), wherever it calls from:
+    /// strangers can neither spend this budget nor push it into another.
+    Holder(Holder),
     /// Not a source: the account's budget that every source but `Local`
     /// also spends ([`ACCOUNT_FAILURES_PER_MINUTE`]).
     Remote,
@@ -269,6 +279,8 @@ pub enum SignInSource {
 pub struct Claim {
     /// The budget it was counted in.
     pub key: SignInSource,
+    /// Where it came from: what a complete sign-in proves.
+    source: SignInSource,
     /// The failure count right after it was claimed.
     count: u32,
     /// Whether it was also counted in the account's remote windows (every
@@ -321,9 +333,12 @@ fn backoff_wait(failures: u32, free: u32) -> Duration {
 /// [`ACCOUNT_FAILURES_PER_MINUTE`] failures a minute and
 /// [`ACCOUNT_FAILURES_PER_HOUR`] an hour), so guesses from many addresses
 /// are bounded together; nothing remote ever delays a sign-in at this
-/// computer, and a proven source ([`crate::server::sign_in_proofs`]) is not held by the
-/// account's budget, only by its own. A complete sign-in gives its own attempt back to the
-/// remote budget but does not clear the window. Cross-site requests are
+/// computer, and a proven source ([`crate::server::sign_in_proofs`]) is not
+/// held by the account's budget, only by one of its own that strangers can
+/// neither spend nor fill. A refused attempt is stored nowhere, so callers
+/// that are held up add nothing to the table. A complete sign-in gives its
+/// own attempt back to the remote budget but does not clear the window.
+/// Cross-site requests are
 /// refused before they get here, so a web page cannot spend the budget of
 /// this computer.
 #[derive(Default)]
@@ -342,28 +357,48 @@ impl LoginBackoff {
         source: SignInSource,
         now: Instant,
     ) -> SignInSource {
-        if !matches!(source, SignInSource::Network(_)) || map.contains_key(&source) {
-            return source;
-        }
-        let networks = |m: &HashMap<SignInSource, BackoffState>| {
-            m.keys()
-                .filter(|k| matches!(k, SignInSource::Network(_)))
-                .count()
-        };
-        if networks(map) < BACKOFF_NETWORK_SOURCES {
-            return source;
-        }
-        // Drop only budgets that are spent and forgotten: never one still
-        // waiting or still counting.
-        map.retain(|k, s| {
-            !matches!(k, SignInSource::Network(_))
-                || now.saturating_duration_since(s.last_attempt) < BACKOFF_FORGET
-        });
-        if networks(map) < BACKOFF_NETWORK_SOURCES {
+        let network = |k: &SignInSource| matches!(k, SignInSource::Network(_));
+        if !network(&source) || Self::fits(map, source, network, BACKOFF_NETWORK_SOURCES, now) {
             source
         } else {
             SignInSource::Overflow
         }
+    }
+
+    /// The budget of a proven caller, `own`
+    /// ([`SignInProofs::own_key`]): never the one new sources share.
+    fn own_slot(
+        map: &mut HashMap<SignInSource, BackoffState>,
+        own: SignInSource,
+        source: SignInSource,
+        now: Instant,
+    ) -> SignInSource {
+        let holder = |k: &SignInSource| matches!(k, SignInSource::Holder(_));
+        if !holder(&own) || Self::fits(map, own, holder, BACKOFF_HOLDERS, now) {
+            own
+        } else {
+            Self::slot(map, source, now)
+        }
+    }
+
+    /// Whether `key` has a budget already, or there is room for one more
+    /// of its `kind` under `cap`. Makes room only by dropping budgets that
+    /// are spent and forgotten: never one still waiting or still counting.
+    fn fits(
+        map: &mut HashMap<SignInSource, BackoffState>,
+        key: SignInSource,
+        kind: impl Fn(&SignInSource) -> bool,
+        cap: usize,
+        now: Instant,
+    ) -> bool {
+        let held = |m: &HashMap<SignInSource, BackoffState>| m.keys().filter(|k| kind(k)).count();
+        if map.contains_key(&key) || held(map) < cap {
+            return true;
+        }
+        map.retain(|k, s| {
+            !kind(k) || now.saturating_duration_since(s.last_attempt) < BACKOFF_FORGET
+        });
+        held(map) < cap
     }
 
     /// `key`'s state, started over when its failures are forgotten.
@@ -486,9 +521,11 @@ impl LoginBackoff {
     }
 
     /// [`Self::claim`] for a sign-in with its `standing`. A proven source
-    /// ([`SignInProofs::exempt`]) is not held by the account's budget, so a
-    /// botnet spending it cannot keep the owner out; its own budget holds
-    /// as for anyone, and its failures still count in the account's.
+    /// ([`SignInProofs::own_key`]) is not held by the account's budget, so
+    /// a botnet spending it cannot keep the owner out, nor by the one new
+    /// addresses share once a botnet has filled the table: it is counted
+    /// on its own, which holds as for anyone, and its failures still count
+    /// in the account's.
     pub fn claim_as(
         &self,
         source: SignInSource,
@@ -496,15 +533,22 @@ impl LoginBackoff {
         now: Instant,
     ) -> Result<Claim, Duration> {
         let mut map = self.map.lock();
-        let key = Self::slot(&mut map, source, now);
+        let own = standing.and_then(|st| self.proofs.own_key(source, st, now));
+        let key = match own {
+            Some(own) => Self::own_slot(&mut map, own, source, now),
+            None => Self::slot(&mut map, source, now),
+        };
         let remote = source != SignInSource::Local;
-        let exempt = standing.is_some_and(|st| self.proofs.exempt(key, st, now));
-        let account_wait = if remote && !exempt {
+        let account_wait = if remote && own.is_none() {
             Self::account_wait(&mut map, now)
         } else {
             None
         };
-        if let Some(wait) = Self::running(Self::state(&mut map, key, now), now).or(account_wait) {
+        // Read, never stored: a refused attempt that took a place in the
+        // table let strangers fill it with addresses that had not failed
+        // once (pre-release review 2026-12-22, H1).
+        let own_wait = map.get(&key).and_then(|s| Self::running(s, now));
+        if let Some(wait) = own_wait.or(account_wait) {
             return Err(wait);
         }
         let count = Self::count(Self::state(&mut map, key, now), now, BACKOFF_FREE_FAILURES);
@@ -513,20 +557,27 @@ impl LoginBackoff {
                 Self::count_remote(Self::remote_window(&mut map, window, now), window);
             }
         }
-        Ok(Claim { key, count, remote })
+        Ok(Claim {
+            key,
+            source,
+            count,
+            remote,
+        })
     }
 
-    /// The claimed attempt succeeded completely: the source's budget starts
-    /// over, and the attempt is given back to the account's remote budget.
+    /// The claimed attempt succeeded completely: the budgets of whoever
+    /// made it and of where it came from start over, and the attempt is
+    /// given back to the account's remote budget.
     /// The source to prove once its session is issued
     /// ([`SignInProofs::prove`]).
     pub fn succeed(&self, claim: &Claim) -> ProvenSource {
         let mut map = self.map.lock();
         map.remove(&claim.key);
+        map.remove(&claim.source);
         if claim.remote {
             Self::give_back_remote(&mut map);
         }
-        ProvenSource(claim.key)
+        ProvenSource(claim.source)
     }
 
     /// Clear `key`'s budget (a complete sign-in proven another way).
@@ -576,8 +627,8 @@ impl LoginBackoff {
         self.map.lock().get(&source).map_or(0, |s| s.failures)
     }
 
-    /// Budgets held (bounded by [`BACKOFF_NETWORK_SOURCES`] plus the three
-    /// fixed sources).
+    /// Budgets held (bounded by [`BACKOFF_NETWORK_SOURCES`],
+    /// [`BACKOFF_HOLDERS`], the proven addresses and the fixed sources).
     pub fn len(&self) -> usize {
         self.map.lock().len()
     }
@@ -995,6 +1046,19 @@ mod tests {
             .is_ok());
     }
 
+    /// An address no test has used yet.
+    fn stranger(n: u32) -> SignInSource {
+        Network(IpAddr::V4(Ipv4Addr::from(0x0a20_0000 + n)))
+    }
+
+    /// Sign `source` in completely under `generation` at `t`: the
+    /// known-browser cookie value it is handed.
+    fn sign_in(b: &LoginBackoff, source: SignInSource, generation: u64, t: Instant) -> String {
+        let ok = b.claim(source, t).unwrap();
+        let at = chrono::DateTime::from_timestamp(1_790_000_000, 0).unwrap();
+        b.proofs.prove(b.succeed(&ok), generation, t, at)
+    }
+
     /// A botnet that spends the account's minute and hour does not keep
     /// the owner out: the address that signed in completely, and a browser
     /// holding the known-browser cookie of that sign-in, are not held by
@@ -1002,76 +1066,123 @@ mod tests {
     /// under the account generation they signed in under.
     #[test]
     fn the_owner_gets_in_while_the_accounts_budget_is_spent() {
-        use crate::server::sign_in_proofs::{Standing, PROVEN_FOR, PROVEN_MAX};
+        use crate::server::sign_in_proofs::{PROVEN_FOR, PROVEN_MAX};
         let b = LoginBackoff::default();
         let t0 = Instant::now();
         let generation = 7;
-        let st = |known_browser| {
-            Some(Standing {
-                generation,
-                known_browser,
-            })
-        };
+        let st = |cookie: Option<&str>, t| Some(b.proofs.standing(cookie, generation, t));
         let home = Network("198.51.100.7".parse().unwrap());
-        let ok = b.claim_as(home, st(false), t0).unwrap();
-        let cookie = b.proofs.prove(b.succeed(&ok), generation, t0);
+        let cookie = sign_in(&b, home, generation, t0);
         let office = Network("198.51.100.200".parse().unwrap());
-        let ok = b.claim_as(office, st(false), t0).unwrap();
-        let _ = b.proofs.prove(b.succeed(&ok), generation, t0);
+        sign_in(&b, office, generation, t0);
         for minute in 0..5u32 {
             let t = t0 + Duration::from_secs(60 * u64::from(minute));
             for a in 0..20u32 {
-                let ip = Network(IpAddr::V4(Ipv4Addr::from(0x0a20_0000 + minute * 32 + a)));
-                b.claim_as(ip, st(false), t).unwrap();
+                b.claim_as(stranger(minute * 32 + a), st(None, t), t)
+                    .unwrap();
             }
         }
         let later = t0 + Duration::from_secs(10 * 60);
-        let stranger = Network("203.0.113.50".parse().unwrap());
+        let nobody = Network("203.0.113.50".parse().unwrap());
         assert!(
-            b.claim_as(stranger, st(false), later).is_err(),
+            b.claim_as(nobody, st(None, later), later).is_err(),
             "the hour is spent"
         );
         assert!(
-            b.claim_as(home, st(false), later).is_ok(),
+            b.claim_as(home, st(None, later), later).is_ok(),
             "the address that signed in"
         );
         let phone = Network("203.0.113.60".parse().unwrap());
-        assert!(b.claim_as(phone, st(false), later).is_err());
-        assert!(b.proofs.knows_browser(&cookie, generation, later));
-        assert!(!b
-            .proofs
-            .knows_browser("a-made-up-cookie", generation, later));
-        let known = b.proofs.knows_browser(&cookie, generation, later);
-        let pending = b.claim_as(phone, st(known), later);
-        assert!(pending.is_ok(), "the browser that signed in");
-        b.release(&pending.unwrap());
+        assert!(b.claim_as(phone, st(None, later), later).is_err());
+        assert!(b
+            .claim_as(phone, st(Some("a-made-up-cookie"), later), later)
+            .is_err());
+        let known = b.claim_as(phone, st(Some(&cookie), later), later);
+        assert!(known.is_ok(), "the browser that signed in");
+        b.release(&known.unwrap());
         assert!(
-            b.claim_as(stranger, st(false), later).is_err(),
+            b.claim_as(nobody, st(None, later), later).is_err(),
             "the owner's attempt given back does not lift the strangers' wait"
         );
         // Its own budget still holds a proven source: one failure claimed
         // above, the rest of its free ones, then one that starts the wait.
         for _ in 0..BACKOFF_FREE_FAILURES {
-            b.claim_as(home, st(false), later).unwrap();
+            b.claim_as(home, st(None, later), later).unwrap();
         }
-        assert!(b.claim_as(home, st(false), later).is_err());
+        assert!(b.claim_as(home, st(None, later), later).is_err());
         // A new login (setup, password change, fresh start, reset) is a new
         // account generation: the proofs of the old one count for nothing.
-        let next = Some(Standing {
-            generation: generation + 1,
-            known_browser: false,
-        });
-        assert!(b.claim_as(office, st(false), later).is_ok());
-        assert!(b.claim_as(office, next, later).is_err());
-        assert!(!b.proofs.knows_browser(&cookie, generation + 1, later));
+        let next = |cookie| Some(b.proofs.standing(cookie, generation + 1, later));
+        assert!(b.claim_as(office, st(None, later), later).is_ok());
+        assert!(b.claim_as(office, next(None), later).is_err());
+        assert!(b.claim_as(phone, next(Some(&cookie)), later).is_err());
         // A proof lasts 30 days, and the tables stay bounded.
-        assert!(!b.proofs.knows_browser(&cookie, generation, t0 + PROVEN_FOR));
+        let own = |t| b.proofs.own_key(phone, st(Some(&cookie), t).unwrap(), t);
+        assert!(own(t0 + PROVEN_FOR - Duration::from_secs(1)).is_some());
+        assert!(own(t0 + PROVEN_FOR).is_none());
         for i in 0..(PROVEN_MAX as u64 * 2) {
-            let t = later + Duration::from_secs(i);
-            let ok = b.claim(Local, t).unwrap();
-            let _ = b.proofs.prove(b.succeed(&ok), generation, t);
+            sign_in(&b, Local, generation, later + Duration::from_secs(i));
         }
         assert!(b.proofs.browsers_kept() <= PROVEN_MAX);
+    }
+
+    /// Pre-release review 2026-12-22, H1: a botnet with more addresses than
+    /// the table holds, its shared entry spent as well, holds up neither the
+    /// address that signed in nor the browser that did, wherever it is now.
+    /// Each has its own budget, which its own failures still spend.
+    #[test]
+    fn a_full_table_holds_up_no_proven_caller() {
+        let b = LoginBackoff::default();
+        let t0 = Instant::now();
+        let st = |cookie: Option<&str>| Some(b.proofs.standing(cookie, 1, t0));
+        let home = Network("198.51.100.7".parse().unwrap());
+        let cookie = sign_in(&b, home, 1, t0);
+        for n in 0..(BACKOFF_NETWORK_SOURCES as u32 + 50) {
+            // Addresses that failed over the hours before, which the
+            // account's budget let through a few at a time.
+            b.clear(SignInSource::Remote);
+            b.clear(SignInSource::RemoteHour);
+            let _ = b.claim_as(stranger(n), st(None), t0);
+        }
+        b.clear(SignInSource::Remote);
+        b.clear(SignInSource::RemoteHour);
+        let nobody = Network("203.0.113.50".parse().unwrap());
+        assert!(b.wait(Overflow, t0).is_some());
+        assert!(b.claim_as(nobody, st(None), t0).is_err());
+        let phone = Network("203.0.113.60".parse().unwrap());
+        for (caller, cookie) in [
+            (home, None),
+            (phone, Some(cookie.as_str())),
+            (Tunnel, Some(&cookie)),
+        ] {
+            let claim = b.claim_as(caller, st(cookie), t0).unwrap();
+            assert_ne!(claim.key, Overflow);
+            b.release(&claim);
+        }
+        for caller in [(home, None), (phone, Some(cookie.as_str()))] {
+            for _ in 0..=BACKOFF_FREE_FAILURES {
+                b.claim_as(caller.0, st(caller.1), t0).unwrap();
+            }
+            assert!(b.claim_as(caller.0, st(caller.1), t0).is_err());
+        }
+        assert!(b.len() <= BACKOFF_NETWORK_SOURCES + BACKOFF_HOLDERS + 5);
+    }
+
+    /// H1's other half: an attempt refused before anything was checked
+    /// leaves nothing in the table, so strangers who are held up cannot
+    /// fill it with addresses that never failed once.
+    #[test]
+    fn a_refused_attempt_takes_no_place_in_the_table() {
+        let b = LoginBackoff::default();
+        let t0 = Instant::now();
+        for n in 0..ACCOUNT_FAILURES_PER_MINUTE {
+            b.claim(stranger(n), t0).unwrap();
+        }
+        let held = b.len();
+        for n in 100..2_100 {
+            assert!(b.claim(stranger(n), t0).is_err());
+        }
+        assert_eq!(b.len(), held);
     }
 
     /// A complete or released sign-in gives its attempt back to the

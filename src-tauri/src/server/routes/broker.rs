@@ -8,7 +8,8 @@ use crate::error::AppError;
 use crate::security::Secret;
 use crate::server::envelope::{error, json_response};
 use crate::server::form::FormData;
-use crate::server::middleware::{login_limited, redirect, ClientIp, Sess, User};
+use crate::server::middleware::{redirect, Sess, Source, Src, User};
+use crate::server::sign_in_guard::{login_limited, SignInCaller};
 use crate::services::broker_auth_service::{BrokerAuthService, CallbackOrigin, FormLogin};
 use crate::services::broker_config_service::BrokerConfigService;
 use crate::services::broker_settings_service::{
@@ -135,7 +136,7 @@ pub async fn initiate_oauth(
 async fn form_login_open(
     ctx: &AppState,
     broker: &str,
-    ip: std::net::IpAddr,
+    source: Source,
     sess: Option<&WebSession>,
     headers: &axum::http::HeaderMap,
 ) -> Response {
@@ -155,7 +156,7 @@ async fn form_login_open(
             );
             return redirect(&format!("/broker/{}/totp?otp=send", broker));
         }
-        if let Some(r) = login_limited(ctx, ip) {
+        if let Some(r) = login_limited(ctx, &SignInCaller::of_session(ctx, source, sess)) {
             return r;
         }
         if let Err(e) = BrokerAuthService::prepare_form_login(ctx, broker).await {
@@ -185,7 +186,7 @@ async fn form_login_open(
 pub async fn oauth_callback(
     State(ctx): Ctx,
     Path(broker): Path<String>,
-    ClientIp(ip): ClientIp,
+    Src(source): Src,
     Sess(sess): Sess,
     headers: axum::http::HeaderMap,
     Query(params): Query<HashMap<String, String>>,
@@ -194,7 +195,7 @@ pub async fn oauth_callback(
         return error(StatusCode::NOT_FOUND, "Unknown broker.");
     }
     if catalog::auth_type(&broker) == AuthType::Form && params.is_empty() {
-        return form_login_open(&ctx, &broker, ip, sess.as_ref(), &headers).await;
+        return form_login_open(&ctx, &broker, source, sess.as_ref(), &headers).await;
     }
     // The broker's redirect is a top-level page load; an image or frame
     // from another site must not use up the sign-in limit (S-02).
@@ -215,7 +216,8 @@ pub async fn oauth_callback(
         }
         return redirect("/broker");
     }
-    if let Some(r) = login_limited(&ctx, ip) {
+    let caller = SignInCaller::of_session(&ctx, source, sess.as_ref());
+    if let Some(r) = login_limited(&ctx, &caller) {
         return r;
     }
     let origin = CallbackOrigin::Redirect {
@@ -239,7 +241,7 @@ pub async fn oauth_callback(
 pub async fn callback_post(
     State(ctx): Ctx,
     Path(broker): Path<String>,
-    ClientIp(ip): ClientIp,
+    Src(source): Src,
     Sess(sess): Sess,
     headers: axum::http::HeaderMap,
     Query(query): Query<HashMap<String, String>>,
@@ -248,12 +250,13 @@ pub async fn callback_post(
     if !valid_broker(&broker) {
         return error(StatusCode::NOT_FOUND, "Unknown broker.");
     }
+    let caller = SignInCaller::of_session(&ctx, source, sess.as_ref());
     if catalog::posts_callback(&broker) {
         // The broker's form post is a top-level page load (S-02).
         if crate::server::middleware::cross_site_subresource(&headers) {
             return error(StatusCode::FORBIDDEN, "Request blocked.");
         }
-        if let Some(r) = login_limited(&ctx, ip) {
+        if let Some(r) = login_limited(&ctx, &caller) {
             return r;
         }
         let mut params = form.0;
@@ -290,7 +293,7 @@ pub async fn callback_post(
             "This sign-in did not come from OpenAlgo. Reload the page and try again.",
         );
     }
-    form_login(ctx, broker, ip, form).await
+    form_login(ctx, broker, &caller, form).await
 }
 
 /// The in-app broker login form (client id, PIN, TOTP, or the broker's own
@@ -298,10 +301,10 @@ pub async fn callback_post(
 async fn form_login(
     ctx: Arc<AppState>,
     broker: String,
-    ip: std::net::IpAddr,
+    caller: &SignInCaller,
     form: FormData,
 ) -> Response {
-    if let Some(r) = login_limited(&ctx, ip) {
+    if let Some(r) = login_limited(&ctx, caller) {
         return r;
     }
     // Definedge "resend OTP" (web answers 200 either way).

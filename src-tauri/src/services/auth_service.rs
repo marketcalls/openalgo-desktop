@@ -427,13 +427,15 @@ impl AuthService {
             .map(|row| row.email.clone().unwrap_or_else(|| row.username.clone())))
     }
 
+    /// Change the password after checking the current one ([`Self::set_password`]).
+    /// Returns the account generation the new password started.
     pub fn change_password(
         state: &AppState,
         username: &str,
         old: &str,
         new: &str,
         confirm: &str,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let row = {
             let conn = state.sqlite.conn()?;
             user::find_by_username(&conn, username)?
@@ -459,13 +461,19 @@ impl AuthService {
     /// second change validated against the same old password, finishing
     /// after the first, is refused instead of overwriting it (SEC-02b).
     /// Every browser session ends and every cache is cleared after the
-    /// commit; the keys do not change, so they stay in memory.
-    pub(crate) fn set_password(state: &AppState, id: i64, old_hash: &str, new: &str) -> Result<()> {
+    /// commit; the keys do not change, so they stay in memory. Returns the
+    /// account generation it started.
+    pub(crate) fn set_password(
+        state: &AppState,
+        id: i64,
+        old_hash: &str,
+        new: &str,
+    ) -> Result<u64> {
         // Every device is signed out in the password's own transaction
         // (device sign-in design revision R4 M3; the web signs them out
         // after its commit, best effort).
         let mut devices = Default::default();
-        state.security.change_password(
+        let generation = state.security.change_password(
             &state.sqlite,
             id,
             old_hash,
@@ -486,7 +494,7 @@ impl AuthService {
         // No copy of the old password hash or vault may outlive the change
         // (REL-02 security review).
         crate::db::upgrade::purge_backups(&state.data_dir, "Password changed");
-        Ok(())
+        Ok(generation)
     }
 
     /// Every cache a change of credentials makes stale (the web's
@@ -751,6 +759,7 @@ impl AuthService {
                 // The keys go with the account; the next setup makes new
                 // ones (KEY-01).
                 crate::db::sqlite::key_vault::delete(&conn)?;
+                crate::db::sqlite::sign_in_proofs::delete_all(&conn)?;
                 Ok(())
             })();
             match r {

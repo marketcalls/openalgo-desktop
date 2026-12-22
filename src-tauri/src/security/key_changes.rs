@@ -79,7 +79,8 @@ impl SecurityManager {
     /// transaction, after both writes (every device signed out), so a
     /// change made to cut off a lost phone never commits while the phone
     /// stays signed in. The keys must be unlocked (the trader is signed in)
-    /// and stay installed.
+    /// and stay installed. Returns the account generation this change
+    /// started.
     pub fn change_password(
         &self,
         db: &SqliteDb,
@@ -88,7 +89,7 @@ impl SecurityManager {
         new_password: &str,
         stale: impl FnOnce() -> AppError,
         also: impl FnOnce(&Connection) -> Result<()>,
-    ) -> Result<()> {
+    ) -> Result<u64> {
         let _change = self.vault_lock.lock();
         let keys = self.keys()?;
         let new_hash = hashing::hash_password(keys.pepper.expose(), new_password)?;
@@ -113,7 +114,7 @@ impl SecurityManager {
             })
         })?;
         self.bump_account_generation();
-        Ok(())
+        Ok(self.account_generation())
     }
 
     // ---------------------------------------------------- fresh start

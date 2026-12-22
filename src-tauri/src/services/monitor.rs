@@ -521,6 +521,7 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
         .get(header::HOST)
         .and_then(|h| h.to_str().ok())
         .map(String::from);
+    let visitor = Visitor::of(&req);
     let started = Instant::now();
 
     let resp = match latency_type(&method, &path) {
@@ -544,7 +545,10 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
     if counts_as_invalid_key(&resp) {
         ctx.monitor.send(Record::InvalidKey { ip: ip.clone() });
     }
-    if status == StatusCode::NOT_FOUND && resp.extensions().get::<HandledNotFound>().is_none() {
+    if status == StatusCode::NOT_FOUND
+        && resp.extensions().get::<HandledNotFound>().is_none()
+        && visitor.may_be_a_scanner(&ctx)
+    {
         ctx.monitor.send(Record::NotFound {
             ip: ip.clone(),
             path: path.clone(),
@@ -561,6 +565,40 @@ pub async fn layer(State(ctx): State<Arc<AppState>>, req: Request, next: Next) -
         error,
     }));
     resp
+}
+
+/// What a request shows about who made it, for the 404 auto-ban.
+struct Visitor {
+    /// A page on another site made the browser send it.
+    from_another_site: bool,
+    session: Option<String>,
+}
+
+impl Visitor {
+    fn of(req: &Request) -> Self {
+        use crate::server::middleware::{cookie_value, cross_site_subresource};
+        Self {
+            from_another_site: cross_site_subresource(req.headers()),
+            session: cookie_value(req.headers(), crate::session::web::COOKIE_NAME),
+        }
+    }
+
+    /// Whether a 404 to this request counts toward a ban of its address.
+    /// Not one another site's page made the browser send (images pointed at
+    /// made-up paths here): with the auto-ban on, any page the trader opened
+    /// could get the trader's own address banned (pre-release review
+    /// 2026-12-22, L2). Nor one from a signed-in session, which is no
+    /// scanner. A scanner that claims to be such a page escapes only the
+    /// ban, not the request limits.
+    fn may_be_a_scanner(&self, ctx: &AppState) -> bool {
+        let signed_in = || {
+            self.session
+                .as_deref()
+                .and_then(|id| crate::session::web_session(ctx, id))
+                .is_some_and(|s| s.user.is_some())
+        };
+        !self.from_another_site && !signed_in()
+    }
 }
 
 /// Marks a 404 a route answered on purpose (a chart module hash that is

@@ -1771,13 +1771,21 @@ differences with their reasons):
   together) is a throughput cap, never a lockout: a proven source (an
   address that signed in completely within 30 days, or a browser with the
   `openalgo_known` cookie of such a sign-in) is not held by it, only by its
-  own budget, so strangers cannot keep the owner out. A proof is made only
-  once a session was issued (`finish_sign_in`, under `issue_if_current`)
-  and belongs to its account generation (`SecurityManager::
+  own budget, so strangers cannot keep the owner out. That budget is an
+  entry of its own, never the overflow entry a full table puts new callers
+  in; a request window it would share with strangers has one of its own
+  beside it (`sign_in_guard::login_limited`); and a refused attempt is
+  stored nowhere. (An exemption asked for after the overflow had replaced
+  the caller's key exempted nobody: 2026-12-22 review, H1.) A proof is made
+  only once a session was issued (`finish_sign_in`, under
+  `issue_if_current`; `keep_browser` for the browser that changes the
+  password) and belongs to its account generation (`SecurityManager::
   account_generation`, bumped by every change that replaces or deletes the
   login, never by a logout); a new way of replacing the login goes through
-  one of those `SecurityManager` calls or bumps it. In memory, bounded
-  (`server::sign_in_proofs`, docs/security/known-residuals.md). A proof
+  one of those `SecurityManager` calls or bumps it. Bounded, and kept in
+  `openalgo.db` as digests bound to the stored password hash, so a restart
+  keeps the owner's way in and no proof of an older login ever counts
+  (`server::sign_in_proofs::saved`, docs/security/known-residuals.md). A proof
   exempts only from the account's budget, never from the per-address
   request limits (`login_limited`) or the source's own budget, which bound
   what strangers sharing a proven address (NAT) get.
@@ -1790,6 +1798,12 @@ differences with their reasons):
   that kind goes through `claim_signed_in` (or `session_checks::claim`),
   never through the account exemption alone: a stolen cookie replayed from
   many addresses must not get a guess per address.
+- A pool strangers can enter before they authenticate makes place when it
+  is full (the oldest entry of whoever holds the most leaves); it never
+  refuses the next caller, or a few sockets held open keep every client out
+  (the feed's `waiting` room, 2026-12-22 review, M1). nginx's own limits
+  for a path stay above the app's (`server/nginx/openalgo-http.conf`): a
+  webhook burst nginx refuses is lost orders (H3).
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

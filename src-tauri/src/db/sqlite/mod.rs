@@ -26,6 +26,7 @@ pub mod order_markets;
 pub mod rate_plan;
 pub mod request_count;
 mod settings;
+pub mod sign_in_proofs;
 pub mod strategy_portfolio;
 pub mod symbol;
 pub(crate) mod symbol_renames;

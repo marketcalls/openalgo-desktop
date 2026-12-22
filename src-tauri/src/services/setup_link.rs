@@ -137,6 +137,13 @@ pub fn check(data: &Path, token: &str, now: DateTime<Utc>) -> Check {
     }
 }
 
+/// Whether `token` is the instance's current setup link, not expired:
+/// asked before anything counts against whoever sends it.
+/// [`create_account`] checks it again.
+pub fn is_current(state: &AppState, token: &str) -> bool {
+    !token.is_empty() && check(&state.data_dir, token, state.now()) == Check::Valid
+}
+
 /// What `POST /setup` on the server came to.
 #[derive(Debug)]
 pub enum Outcome {

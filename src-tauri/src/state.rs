@@ -595,6 +595,7 @@ impl AppState {
         crate::services::broker_config_service::BrokerConfigService::apply_rate_plans(ctx);
         crate::services::order_markets_service::start(ctx);
         crate::services::request_budget_service::restore(ctx);
+        crate::server::sign_in_proofs::saved::restore(ctx);
         crate::services::request_budget_service::start(ctx);
         crate::agent::start(ctx);
         // Analyzer mode survives restarts: resume the sandbox engine.
