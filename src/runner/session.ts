@@ -20,6 +20,8 @@ export interface SessionHooks {
   onSpec?: (spec: RunSpec) => void
   /** History is replayed and the run now executes live bars. */
   onLive?: () => void
+  /** A bar, of the replay or live, is about to be executed. */
+  beforeBar?: () => void
 }
 
 /** Wait for `work`, but no longer than `ms`: an app that never answers must
@@ -48,7 +50,7 @@ export async function runSession(
   try {
     const spec = await transport.spec()
     hooks.onSpec?.(spec)
-    const driver = new Driver(transport, await engine(), spec)
+    const driver = new Driver(transport, await engine(), spec, undefined, hooks.beforeBar)
     told = () => driver.told
     if (!driver.load()) return
     let history = await transport.bars().catch((e: unknown) => {

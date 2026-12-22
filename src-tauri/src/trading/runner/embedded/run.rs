@@ -102,7 +102,7 @@ fn session(
         .evaluate(bundle, limits.replay_budget)
         .and_then(|()| {
             script.turn(limits.replay_budget, |ctx| {
-                let host = lp.install(ctx)?;
+                let host = lp.install(ctx, script.watch(), limits.bar_budget)?;
                 let runner: Object = ctx.globals().get("openalgoRunner")?;
                 let start: Function = runner.get("startRun")?;
                 let promise: Promise = start.call((run_id, token, host))?;

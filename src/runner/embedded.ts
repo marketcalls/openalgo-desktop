@@ -26,9 +26,12 @@ export interface HostAnswer {
 export interface EmbeddedHost {
   /** One request to this run's own routes, answered in process. */
   request(method: string, path: string, token: string, body: string | null): Promise<HostAnswer>
-  /** The history replay is over: from here each call into the run has the
-   * per-bar time budget, not the replay's. */
+  /** The history replay is over: from here each bar, and each other call
+   * into the run, has the per-bar time budget, not the replay's. */
   live(): void
+  /** A bar is about to be executed: on a live run its time budget starts
+   * now, so bars that arrived together are not timed as one. */
+  bar(): void
 }
 
 /** The part of a `fetch` answer the transport reads. */
@@ -58,5 +61,6 @@ export function hostFetcher(host: EmbeddedHost): typeof fetch {
 export function startRun(run: string, token: string, host: EmbeddedHost): Promise<void> {
   return runSession(httpTransport(run, token, hostFetcher(host)), async () => loadText, {
     onLive: () => host.live(),
+    beforeBar: () => host.bar(),
   })
 }

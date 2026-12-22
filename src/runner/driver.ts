@@ -160,17 +160,20 @@ export class Driver {
   private readonly loader: Loader
   private readonly spec: RunSpec
   private readonly now: () => number
+  private readonly beforeBar: () => void
 
   constructor(
     transport: Transport,
     loader: Loader,
     spec: RunSpec,
-    now: () => number = () => Date.now()
+    now: () => number = () => Date.now(),
+    beforeBar: () => void = () => undefined
   ) {
     this.transport = transport
     this.loader = loader
     this.spec = spec
     this.now = now
+    this.beforeBar = beforeBar
     this.barMs = intervalMs(spec.run.interval)
   }
 
@@ -287,6 +290,7 @@ export class Driver {
     this.routed = []
     this.currentTime = bar.time ?? 0
     const state = { isConfirmed: confirmed, isRealtime: this.sending }
+    this.beforeBar()
     const result = isNew ? engine.append(bar, state, supplied) : engine.update(bar, state)
     const routed = this.routed
     this.routed = []

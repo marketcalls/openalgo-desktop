@@ -2,18 +2,20 @@
 //! on, on the run's own thread.
 //!
 //! The run's script sees `setTimeout`, `clearTimeout` and the host object
-//! `embedded.ts` names (`request`, `live`). A request is answered by a task
+//! `embedded.ts` names (`request`, `live`, `bar`). A request is answered by a task
 //! on the app's runtime, which sends the answer back over the run's channel;
 //! the run's thread waits on that channel until the next timer is due, and
 //! calls back into the script one event at a time.
 
 use super::requests::{PageAnswer, PageCall, PageChannel};
+use super::script::Watch;
 use rquickjs::function::Opt;
 use rquickjs::{Ctx, Exception, Function, Object, Persistent, Promise, Value};
 use std::cell::RefCell;
 use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::task::JoinHandle;
 
@@ -91,8 +93,14 @@ impl EventLoop {
     }
 
     /// Install the timers as globals, and answer the host object the
-    /// run's entry is handed.
-    pub(super) fn install<'js>(&self, ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
+    /// run's entry is handed. `bar_budget` is what each live bar may take,
+    /// timed by `watch`.
+    pub(super) fn install<'js>(
+        &self,
+        ctx: &Ctx<'js>,
+        watch: Arc<Watch>,
+        bar_budget: Duration,
+    ) -> rquickjs::Result<Object<'js>> {
         let globals = ctx.globals();
         globals.set("setTimeout", self.set_timeout(ctx)?)?;
         globals.set("clearTimeout", self.clear_timeout(ctx)?)?;
@@ -102,6 +110,19 @@ impl EventLoop {
         host.set(
             "live",
             Function::new(ctx.clone(), move || state.borrow_mut().live = true)?,
+        )?;
+        // Bars that arrived together (an outage, a slow poll) are executed
+        // in one call. Each has the budget to itself, or a run catching up
+        // would be stopped for a bar that was never slow. The replay keeps
+        // its one budget for all of its bars.
+        let state = self.state.clone();
+        host.set(
+            "bar",
+            Function::new(ctx.clone(), move || {
+                if state.borrow().live {
+                    watch.restart(bar_budget);
+                }
+            })?,
         )?;
         Ok(host)
     }

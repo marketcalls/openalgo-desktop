@@ -81,6 +81,7 @@ async function askedBySettling(source: string, inputs: unknown, silent: string[]
       })
     },
     live() {},
+    bar() {},
   }
   await startRun('r', 'secret', host)
   return { asked: [...asked], ended: [...ended] }

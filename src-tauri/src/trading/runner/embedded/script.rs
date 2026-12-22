@@ -32,6 +32,13 @@ impl Watch {
         self.stop.load(Ordering::SeqCst)
     }
 
+    /// Give the call in progress `budget` from now.
+    pub(super) fn restart(&self, budget: Duration) {
+        if let Some(deadline) = self.deadline.lock().as_mut() {
+            *deadline = Instant::now() + budget;
+        }
+    }
+
     fn should_interrupt(&self) -> bool {
         if self.stopped() || self.memory_exhausted.load(Ordering::SeqCst) {
             return true;

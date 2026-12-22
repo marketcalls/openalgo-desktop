@@ -493,9 +493,11 @@ it:
   simplify the script.
 - **"... was stopped because one bar took longer than 5 seconds to run"**.
   Simplify the script: a loop over all history on every bar is the usual
-  cause.
+  cause. Each bar has the 5 seconds to itself, also when several arrive
+  together after an interruption.
 - **"... was stopped because the strategy engine on this server failed while
-  running it"**. Start it again; if it stops again, send the server's log
+  running it"** or **"... because its run ended without a reason OpenAlgo
+  could read"**. Start it again; if it stops again, send the server's log
   (`sudo openalgo-ctl logs main`) with your report.
 
 In each case nothing further was sent for that run, and other runs carry on.

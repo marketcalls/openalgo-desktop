@@ -23,11 +23,22 @@ const HOARD: &str = "version 1\n\nstrategy(\"Hoard\", qty = 1)\n\nvar kept: arra
 /// Orders nothing at all from bar `index` on, which the engine refuses
 /// (OS7004): the script stops on that bar.
 fn stops_on_bar(index: usize) -> String {
-    format!("version 1\n\nstrategy(\"Stops\", qty = 1)\n\nif bar.index >= {index}\n    buy(qty = 0)\n")
+    format!(
+        "version 1\n\nstrategy(\"Stops\", qty = 1)\n\nif bar.index >= {index}\n    buy(qty = 0)\n"
+    )
 }
 
 /// Reads another instrument, which this engine does not load (OS6006).
 const NOT_LOADED: &str = "version 1\n\nstrategy(\"Other\", qty = 1)\n\nx = req.symbol(\"NSE:INFY\", \"1m\", close)\nplot(x, \"x\")\n";
+
+/// Takes about a tenth of a second over every bar, and buys on bar 102
+/// only.
+const HEAVY: &str = "version 1\n\nstrategy(\"Heavy\", qty = 1)\n\nwork = 0.0\nfor i = 1 to 15_000\n    work += i\nplot(work, \"Work\")\nif bar.index == 102\n    buy()\n";
+/// The live bars up to and with bar 102, after the three replayed.
+const HEAVY_LIVE_BARS: u64 = 100;
+
+/// Never finishes its first live bar.
+const SPINS_LIVE: &str = "version 1\n\nstrategy(\"Spins live\", qty = 1)\n\nspins = 0.0\nwhile bar.index >= 3\n    spins += 1\nplot(spins, \"Spins\")\n";
 
 const WAIT: Duration = Duration::from_secs(120);
 
@@ -99,7 +110,12 @@ async fn until(bound: Duration, what: &str, mut done: impl FnMut() -> bool) {
 
 /// Start the up-close strategy on SBIN and wait for its replay.
 async fn replayed_good_run(t: &T) -> String {
-    let id = deploy_script(t, "t.oscript", UP_CLOSE, "SBIN").await;
+    replayed_run(t, "t.oscript", UP_CLOSE).await
+}
+
+/// Start `source` on SBIN and wait for its replay.
+async fn replayed_run(t: &T, file: &str, source: &str) -> String {
+    let id = deploy_script(t, file, source, "SBIN").await;
     assert_eq!(t.start(&id).await["run"]["mode"], "sandbox");
     until(WAIT, "the replay", || {
         log_of(t, &id).contains("Replayed 3 bars of history")
@@ -186,12 +202,7 @@ async fn ended_at_once(t: &T, host: &EmbeddedHost, run: &str) -> String {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_script_that_stops_on_a_live_bar_ends_its_run_at_once_with_its_reason() {
     let (t, host) = embedded(RunLimits::default()).await;
-    let id = deploy_script(&t, "stops.oscript", &stops_on_bar(3), "SBIN").await;
-    t.start(&id).await;
-    until(WAIT, "the replay", || {
-        log_of(&t, &id).contains("Replayed 3 bars of history")
-    })
-    .await;
+    let id = replayed_run(&t, "stops.oscript", &stops_on_bar(3)).await;
     t.fake.more_bars.store(1, Ordering::SeqCst);
     t.h.ctx.trading.runner.pump_once(&id).await;
     let said = ended_at_once(&t, &host, &id).await;
@@ -247,6 +258,56 @@ async fn a_session_that_settles_without_a_word_ends_its_run_at_once() {
             said
         );
     }
+}
+
+/// Bars that arrived together (an outage) are executed in one call, each
+/// with the bar limit to itself: the run was stopped, its position left
+/// open, for "one bar" that took longer than it did.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_catch_up_of_many_bars_is_not_timed_as_one_bar() {
+    let bar_budget = Duration::from_millis(1500);
+    let (t, host) = embedded(RunLimits {
+        bar_budget,
+        ..RunLimits::default()
+    })
+    .await;
+    let id = replayed_run(&t, "heavy.oscript", HEAVY).await;
+    t.fake.more_bars.store(HEAVY_LIVE_BARS, Ordering::SeqCst);
+    let began = Instant::now();
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    until(WAIT, "the last bar's order", || {
+        assert!(
+            t.h.ctx.trading.runner.is_running(&id),
+            "{}",
+            log_of(&t, &id)
+        );
+        !t.fake.placed.lock().is_empty()
+    })
+    .await;
+    let took = began.elapsed();
+    assert!(took > bar_budget, "the catch-up took only {:?}", took);
+    t.h.ctx.trading.runner.pause(&id).unwrap();
+    assert_eq!(host.open_count(), 0);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn one_live_bar_that_never_ends_is_stopped_at_the_bar_limit() {
+    let (t, host) = embedded(RunLimits {
+        bar_budget: Duration::from_secs(1),
+        ..RunLimits::default()
+    })
+    .await;
+    let id = replayed_run(&t, "spins.oscript", SPINS_LIVE).await;
+    t.fake.more_bars.store(2, Ordering::SeqCst);
+    t.h.ctx.trading.runner.pump_once(&id).await;
+    let said = ended_at_once(&t, &host, &id).await;
+    assert!(
+        said.contains(
+            "spins.oscript was stopped because one bar took longer than 1 seconds to run."
+        ),
+        "{}",
+        said
+    );
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

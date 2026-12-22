@@ -604,13 +604,14 @@ cannot drift.
 - **Limits per run.** Each runtime gets a memory limit
   (`set_memory_limit`, 256 MB to start, set from W4's measurements) and a
   stack limit, and an interrupt handler that stops the run when the trader
-  stops it or when one call into the script runs past its deadline (one
-  bar: 5 seconds, half the bar poll; the history replay: 120 seconds). The
-  engine's own language limits (a million array elements and the rest of
+  stops it or when the script runs past its deadline (one bar: 5 seconds,
+  half the bar poll, each bar timed by itself when several arrive together;
+  the history replay as a whole: 120 seconds). The engine's own language limits (a million array elements and the rest of
   its `DEFAULT_LIMITS`) are unchanged, so the host's limits are backstops
   sized above any script that runs on the chart, never a second, stricter
   language. A run stopped by either ends the way a page that stopped ends
-  today (`/ended` with the sentence), with a trader's sentence, for
+  today (`/ended` with the sentence), as does one whose session settled
+  without the run having been closed, with a trader's sentence, for
   example: "Supertrend breakout was stopped because it needed more memory
   than one strategy may use on this server. Nothing further was sent for
   it. Shorten its history or simplify the script, then start it again." and
