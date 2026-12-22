@@ -121,7 +121,7 @@ jobs:
               exit 1
             fi
           }
-          pin 1 --exact tests::only_the_test_build_puts_the_scripted_broker_in_its_slot
+          pin 1 --exact startup::tests::only_the_test_build_puts_the_scripted_broker_in_its_slot
           pin 1 --exact server::routes::e2e::tests::only_the_test_build_has_the_count_route
           pin 1 --exact server::tests::the_scripted_broker_count_is_only_in_the_test_build_and_only_for_the_user
           pin 1 --exact server::tests::public_route_list_is_exactly_the_reviewed_one

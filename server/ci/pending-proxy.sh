@@ -7,7 +7,12 @@
 #
 # proxy_flag_supported <command that prints the binary's usage>
 proxy_flag_supported() {
-    "$@" --help 2>&1 | grep -q -- '--trusted-proxy'
+    # The whole usage text first, then the search: piping straight into
+    # `grep -q` lets grep exit at the first match, and under pipefail the
+    # writer's SIGPIPE (docker run on master's arm64 row) reads as "no flag".
+    local usage
+    usage=$("$@" --help 2>&1 || true)
+    grep -q -- '--trusted-proxy' <<<"$usage"
 }
 
 # Exits with an error when the flag and the setting disagree; returns 0
