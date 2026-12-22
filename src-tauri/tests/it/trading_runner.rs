@@ -926,6 +926,7 @@ async fn stop_after_switching_sides_closes_the_live_fills_alone() {
 async fn stop_closes_a_live_crypto_position_by_its_contract() {
     let t = setup().await;
     t.fake.crypto_books.store(true, Ordering::SeqCst);
+    t.fake.fill_at_once.store(true, Ordering::SeqCst);
     let id = t.deploy_on("BTCUSDFUT", "CRYPTO", "").await;
     t.go_live(&id).await;
     // The account holds more than the run bought: only the run's own goes.
