@@ -74,18 +74,6 @@ while [ $# -gt 0 ]; do
     esac
 done
 
-# The update window, 00:30 to 08:00 IST: after MCX's evening session, which
-# runs to 23:55, and before the 09:00 pre-open, with time to sign in again.
-# Crypto trades around the clock, so a crypto run is interrupted whenever it
-# runs.
-refuse_market_hours() {
-    local now
-    now=$(TZ=Asia/Kolkata date +%H%M)
-    if [ "$FORCE" -eq 0 ] && { [ "$((10#$now))" -lt 30 ] || [ "$((10#$now))" -ge 800 ]; }; then
-        die "It is $(TZ=Asia/Kolkata date +%H:%M) IST. An update restarts OpenAlgo, which then waits for you to sign in, so it runs only between 00:30 and 08:00 IST, after MCX closes and before the market opens. To update now anyway: --force."
-    fi
-}
-
 # update.sh only moves forward: the data folder records the version that
 # last opened it, and an older version refuses it. Compares release
 # versions only (x.y.z): an image given by --image by its version label,
@@ -281,7 +269,7 @@ prepare_instances() {
 require_root
 init_log update
 note_skip_verify
-refuse_market_hours
+refuse_market_hours "$FORCE" "An update"
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
 [ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."

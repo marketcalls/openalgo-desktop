@@ -541,6 +541,32 @@ configure_public_address() {
         || check_status "Could not set the feed's address."
 }
 
+# Sets the instance's public address, then writes its domain file: a file
+# that is there says the address was set. The instance must be stopped.
+set_domain() {
+    local kind="$1" instance="$2" domain="$3"
+    configure_public_address "$kind" "$instance" "$domain"
+    case "$kind" in
+        native) printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain" ;;
+        docker) printf '%s\n' "$domain" > "${OPENALGO_DOCKER_ROOT}/${instance}/domain" ;;
+    esac
+}
+
+# Refuses to set up <instance>, whose files are there, for a domain other
+# than its own. One without a domain was cut short before its address was
+# set, and would refuse every request for it: set now.
+keep_domain() {
+    local kind="$1" instance="$2" domain="$3" have
+    have=$(instance_domain "$instance")
+    if [ -z "$have" ]; then
+        check_domain_free "$domain" "$instance"
+        set_domain "$kind" "$instance" "$domain"
+        CHANGED=1
+    elif [ "$have" != "$domain" ]; then
+        die "Instance ${instance} already serves ${have}. To move it to ${domain}, use change-domain.sh."
+    fi
+}
+
 # `openalgo-server <command> --data <folder> <rest>`, native or Docker, as
 # the service's user (the data folder's owner; the commands refuse a folder
 # another user owns). setup, reset and two-factor ask on the terminal, so in
@@ -606,13 +632,15 @@ read_admin_account() {
         read -r owner mode < <(stat -c '%u %a' "$ADMIN_PASSWORD_FILE")
         [ "$owner" = 0 ] && [ $((8#${mode} & 8#077)) -eq 0 ] \
             || die "${ADMIN_PASSWORD_FILE} must belong to root and be readable by root only (sudo chown root: ${ADMIN_PASSWORD_FILE}; sudo chmod 600 ${ADMIN_PASSWORD_FILE}). Nothing was installed."
-        IFS= read -r ADMIN_PASSWORD < "$ADMIN_PASSWORD_FILE" || [ -n "$ADMIN_PASSWORD" ]
+        # read fails on a last line without its newline, and on an empty
+        # file: the rules below then say what is missing.
+        IFS= read -r ADMIN_PASSWORD < "$ADMIN_PASSWORD_FILE" || true
     elif [ "$ADMIN_PASSWORD_STDIN" -eq 1 ]; then
         if [ -t 0 ]; then
             IFS= read -r -s -p "Password for ${ADMIN_USER} (not shown): " ADMIN_PASSWORD || true
             echo >&2
         else
-            IFS= read -r ADMIN_PASSWORD || [ -n "$ADMIN_PASSWORD" ]
+            IFS= read -r ADMIN_PASSWORD || true
         fi
     else
         die "A scripted account needs its password: --admin-password-file <file> or --admin-password-stdin."
@@ -934,6 +962,19 @@ start_stopped() {
         log_message "Starting ${i} again (sign in afterwards)." "$YELLOW" || true
         start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED" || true
     done
+}
+
+# Refuses (exits) unless it is between 00:30 and 08:00 IST or <force> is 1:
+# after MCX's evening session, which runs to 23:55, and before the 09:00
+# pre-open, with time to sign in again. Crypto trades around the clock, so a
+# crypto run is interrupted whenever OpenAlgo restarts. <what> is what
+# restarts it, for the message.
+refuse_market_hours() {
+    local force="$1" what="$2" now
+    now=$(TZ=Asia/Kolkata date +%H%M)
+    if [ "$force" -eq 0 ] && { [ "$((10#$now))" -lt 30 ] || [ "$((10#$now))" -ge 800 ]; }; then
+        die "It is ${now:0:2}:${now:2} IST. ${what} restarts OpenAlgo, which then waits for you to sign in, so it runs only between 00:30 and 08:00 IST, after MCX closes and before the market opens. To do it now anyway: --force."
+    fi
 }
 
 # ---------------------------------------------------------------- Docker instances
@@ -2163,8 +2204,7 @@ check_domain_free() {
 create_native_instance() {
     local instance="$1" domain="$2" offset
     if [ -f "${OPENALGO_CONF_DIR}/${instance}.conf" ]; then
-        [ "$(instance_domain "$instance")" = "$domain" ] \
-            || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
+        keep_domain native "$instance" "$domain"
         ensure_proxy_secret "$instance" native
         scripted_account_before_start native "$instance"
         issue_setup_link_early native "$instance" "$domain"
@@ -2175,12 +2215,11 @@ create_native_instance() {
     offset=$(next_free_offset)
     install -d -m 0755 "$OPENALGO_CONF_DIR"
     ensure_proxy_secret "$instance" native
+    install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
     printf '# OpenAlgo server instance %s: its ports. No secrets belong here.\nHTTP_PORT=%s\nWS_PORT=%s\n' \
         "$instance" $((OPENALGO_FIRST_HTTP_PORT + offset)) $((OPENALGO_FIRST_WS_PORT + offset)) \
         > "${OPENALGO_CONF_DIR}/${instance}.conf"
-    printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain"
-    install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
-    configure_public_address native "$instance" "$domain"
+    set_domain native "$instance" "$domain"
     scripted_account native "$instance"
     issue_setup_link_early native "$instance" "$domain"
     CHANGED=1

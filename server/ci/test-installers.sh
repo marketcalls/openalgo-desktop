@@ -205,8 +205,55 @@ else
     bad "install.sh took nginx for another program on port 80."
 fi
 
-# ---- An instance stopped for a backup, an account command or a domain
-# change is started again however the run ends.
+# ---- An install cut short before the address was set: the next run sets it,
+# since OpenAlgo refuses every request for a domain it was not given.
+for script in install.sh install-docker.sh; do
+    fresh
+    if ! SERVER_FAILS="config set" run "$script" --yes --domain algo.example.com && ! grep -q "^start [am]" "${tmp}/calls" \
+        && run "$script" --yes --domain algo.example.com \
+        && grep -q "^server .* config set host_server https://algo.example.com$" "${tmp}/calls" \
+        && grep -q "^server .* config set websocket_url wss://algo.example.com/ws$" "${tmp}/calls" \
+        && grep -q "^start [am]" "${tmp}/calls" && run "$script" --yes --domain algo.example.com \
+        && ! grep -q "config set" "${tmp}/calls" && said "Nothing changed"; then
+        ok "${script}: an address that was not set is set by the next run, once"
+    else
+        bad "${script} did not set the address of an instance cut short."
+    fi
+done
+
+# ---- A scripted account with an empty password is refused with a reason,
+# before anything is installed.
+: > "${tmp}/empty"
+for how in --admin-password-stdin "--admin-password-file ${tmp}/empty"; do
+    fresh
+    # shellcheck disable=SC2086 # the option and its file
+    if ! CASE='stat() { echo "0 600"; }' STDIN="${tmp}/empty" run install.sh --yes --domain algo.example.com \
+        --admin-user trader --admin-email trader@example.com $how && [ -z "$(did)" ] && said "needs at least 8 characters"; then
+        ok "${how%% *}: an empty password is refused with a reason"
+    else
+        bad "${how%% *} with an empty password said nothing."
+    fi
+done
+
+# ---- install-multi.sh: the email address is settled before anything is
+# changed, and a domain in capitals is the same domain.
+sites=(--site trader1=T1.Example.com --site trader2=t2.example.com)
+fresh
+if run install-multi.sh "${sites[@]}" --yes && called "setup_site trader1 t1.example.com admin@example.com" \
+    && called "setup_site trader2 t2.example.com admin@example.com" && called "start trader1" && called "start trader2"; then
+    ok "install-multi.sh: two sites, one address for Let's Encrypt"
+else
+    bad "install-multi.sh did not set up both sites."
+fi
+fresh
+if ! run install-multi.sh "${sites[@]}" --yes --email nobody && [ -z "$(did)" ] && said '"nobody" is not an email address'; then
+    ok "install-multi.sh: a bad --email changes nothing"
+else
+    bad "install-multi.sh changed the server before it refused a bad --email."
+fi
+
+# ---- update.sh and change-domain.sh restart OpenAlgo, so they refuse market
+# hours, before anything is changed.
 existing() {
     fresh
     printf 'HTTP_PORT=5000\nWS_PORT=8765\n' > "${tmp}/etc/main.conf"
@@ -214,6 +261,42 @@ existing() {
     mkdir "${tmp}/data/main"
     : > "${tmp}/running/main"
 }
+for time in 0029 0800 1015 2355; do
+    for command in "update.sh --version 1.0.15" "change-domain.sh main --domain new.example.com --yes"; do
+        existing
+        # shellcheck disable=SC2086 # the script and its options
+        if run_at="$time" CASE='date() { echo "$run_at"; }' run $command || [ -n "$(did)" ] \
+            || ! said "It is ${time:0:2}:${time:2} IST"; then
+            bad "${command%% *} ran at ${time} IST."
+        fi
+    done
+done
+existing
+if run_at=0030 CASE='date() { echo "$run_at"; }' run change-domain.sh main --domain new.example.com --yes \
+    && [ "$(cat "${tmp}/etc/main.domain")" = new.example.com ] && called "start main"; then
+    ok "update.sh and change-domain.sh keep to 00:30 to 08:00 IST"
+else
+    bad "change-domain.sh did not move the instance at 00:30 IST."
+fi
+
+# ---- openalgo-ctl with a name it does not know, or none where there are two,
+# stops there.
+existing
+cp "${tmp}/etc/main.conf" "${tmp}/etc/other.conf"
+for command in status logs restart backup setup reset setup-link "two-factor on"; do
+    # shellcheck disable=SC2086 # the command and its argument
+    if run openalgo-ctl $command mian || [ -n "$(did)" ] || [ "$(cat "${tmp}/said")" != "Error: There is no instance called mian. See: openalgo-ctl list" ]; then
+        bad "openalgo-ctl ${command} went on with an instance that is not there."
+    fi
+done
+if ! run openalgo-ctl backup && [ -z "$(did)" ] && said "Name the instance: main other"; then
+    ok "openalgo-ctl stops at a name it does not know"
+else
+    bad "openalgo-ctl backup without a name went on with two instances."
+fi
+
+# ---- An instance stopped for a backup, an account command or a domain
+# change is started again however the run ends.
 half_copy='cp() { mkdir -p "$3"; : > "${3}/half"; echo "cp: No space left on device" >&2; return 1; }'
 no_copies() { [ -z "$(find "${tmp}/backups" -mindepth 2)" ]; }
 existing
@@ -262,7 +345,7 @@ else
     bad "openalgo-ctl backup started an instance that was stopped."
 fi
 existing
-if ! SERVER_FAILS="config set" run change-domain.sh main --domain new.example.com --yes --no-tls \
+if ! SERVER_FAILS="config set" run change-domain.sh main --domain new.example.com --yes --no-tls --force \
     && called "stop main" && [ "$(tail -n 1 "${tmp}/calls")" = "start main" ]; then
     ok "change-domain.sh that fails after the stop starts the instance again"
 else

@@ -183,8 +183,7 @@ subnet_free() {
 create_docker_instance() {
     local dir="${OPENALGO_DOCKER_ROOT}/${INSTANCE}" offset image
     if [ -f "${dir}/docker-compose.yaml" ]; then
-        [ "$(instance_domain "$INSTANCE")" = "$DOMAIN" ] \
-            || die "${dir} already serves $(instance_domain "$INSTANCE")."
+        keep_domain docker "$INSTANCE" "$DOMAIN"
         ensure_proxy_secret "$INSTANCE" docker
         upgrade_compose "$INSTANCE" || die "The compose file of ${INSTANCE} could not take the proxy secret."
         scripted_account_before_start docker "$INSTANCE"
@@ -203,9 +202,8 @@ create_docker_instance() {
     install -d -m 0750 "$OPENALGO_DOCKER_ROOT" "$dir"
     ensure_proxy_secret "$INSTANCE" docker
     write_compose "$offset" "$image" "${dir}/docker-compose.yaml"
-    printf '%s\n' "$DOMAIN" > "${dir}/domain"
     compose "$INSTANCE" config -q || die "docker compose refused ${dir}/docker-compose.yaml."
-    configure_public_address docker "$INSTANCE" "$DOMAIN"
+    set_domain docker "$INSTANCE" "$DOMAIN"
     scripted_account docker "$INSTANCE"
     issue_setup_link_early docker "$INSTANCE" "$DOMAIN"
     CHANGED=1

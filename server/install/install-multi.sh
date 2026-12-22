@@ -97,10 +97,15 @@ if [ ${#SITES[@]} -eq 0 ]; then
     [ -t 0 ] || die "Give each instance with --site <name>=<domain>."
     ask_sites
 fi
-for site in "${SITES[@]}"; do
+for n in "${!SITES[@]}"; do
+    site="${SITES[$n]}"
     valid_instance_name "${site%%=*}" || die "\"${site%%=*}\" is not a usable instance name: lowercase letters, digits and dashes."
-    validate_domain "${site#*=}" || die "\"${site#*=}\" is not a domain name."
+    DOMAIN="${site#*=}"
+    validate_domain "$DOMAIN" || die "\"${DOMAIN}\" is not a domain name."
+    SITES[n]="${site%%=*}=${DOMAIN,,}"
 done
+# One address for them all: a server has one Let's Encrypt account.
+read_email "$EMAIL_ARG" "${SITES[0]#*=}" "$NO_TLS"
 ask_host_questions
 
 setup_timezone
@@ -114,7 +119,6 @@ for site in "${SITES[@]}"; do
     DOMAIN="${site#*=}"
     log_message "\n=== ${INSTANCE}: ${DOMAIN} ===" "$BLUE"
     create_native_instance "$INSTANCE" "$DOMAIN"
-    read_email "$EMAIL_ARG" "$DOMAIN" "$NO_TLS"
     setup_site "$EMAIL" "$NO_TLS"
 done
 harden_host

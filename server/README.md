@@ -465,7 +465,7 @@ sudo ./update.sh
    anything: it only moves forward (see
    [Going back to an earlier version](#going-back-to-an-earlier-version)).
 4. It gives every instance its proxy secret, the key nginx proves itself to
-   OpenAlgo with (an install from before 1.0.14 gets one), and stops each
+   OpenAlgo with (one is made if it is missing), and stops each
    instance and copies its data folder to
    `/var/backups/openalgo/<instance>/<date>_<time>_update`.
 5. It installs the new package, which it uses only if cosign verifies the
@@ -546,7 +546,8 @@ chmod +x change-domain.sh
 sudo ./change-domain.sh main --domain new.example.com
 ```
 
-It gets a certificate for the new domain first; if that fails, nothing has
+It runs only between 00:30 and 08:00 IST, as `update.sh` does, because it
+restarts OpenAlgo; `--force` runs it at any time. It gets a certificate for the new domain first; if that fails, nothing has
 changed. Then it keeps a copy of the old nginx site
 (`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`), writes
 the site for the new domain, sets the instance's addresses to the new domain
@@ -562,13 +563,15 @@ and restarts it. Sign in again, then change:
 A Docker instance keeps its name (taken from its first domain) and its
 folder. The old certificate stays on the server; once nothing uses the old
 domain, `sudo certbot delete --cert-name old.example.com` removes it.
-Options: `--email`, `--yes`.
+Options: `--email`, `--yes`, `--force`.
 
 ## Backups
 
 `sudo openalgo-ctl backup [instance]` stops the instance, copies its whole
 data folder to `/var/backups/openalgo/<instance>/<date>_<time>` and starts it
-again (sign in afterwards). `update.sh` makes the same copy before every
+again (sign in afterwards). If the copy cannot be made, on a full disk for
+example, the incomplete copy is removed and the instance is started again.
+`update.sh` makes the same copy before every
 update and deletes it once the update has succeeded (or rolled back), so
 run `openalgo-ctl backup` first if you want one to keep.
 

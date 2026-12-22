@@ -1235,7 +1235,8 @@ site and certificate; runs `setup` for each.
 gets a certificate for the new domain (restoring everything if certbot
 fails), rewrites the site, sets `host_server` and `websocket_url`, restarts,
 and reminds the trader to change the broker's redirect URL. It finds the
-site by the instance name it was written with.
+site by the instance name it was written with. Like `update.sh` it runs only
+between 00:30 and 08:00 IST without `--force`.
 
 **`openalgo-ctl`**: `list`, `status [instance]`, `logs [instance]`,
 `restart [instance]`, `backup [instance]`, `setup [instance]`,

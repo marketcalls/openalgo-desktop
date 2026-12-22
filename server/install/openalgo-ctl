@@ -46,7 +46,8 @@ all_instances() {
     docker_instances
 }
 
-# The instance named, or the only one.
+# The instance named, or the only one. Take it with i=$(pick_instance ...),
+# never as an argument, where a name it refuses would not end the script.
 pick_instance() {
     local name="${1:-}" all
     all=$(all_instances)
@@ -165,20 +166,22 @@ main() {
             if [ $# -eq 0 ] && [ "$(all_instances | wc -l)" -gt 1 ]; then
                 for i in $(all_instances); do cmd_status "$i"; echo; done
             else
-                cmd_status "$(pick_instance "${1:-}")"
+                i=$(pick_instance "${1:-}")
+                cmd_status "$i"
             fi
             ;;
-        logs) cmd_logs "$(pick_instance "${1:-}")" ;;
-        restart) cmd_restart "$(pick_instance "${1:-}")" ;;
-        backup) cmd_backup "$(pick_instance "${1:-}")" ;;
-        setup | reset) cmd_account "$command" "$(pick_instance "${1:-}")" ;;
-        setup-link) cmd_setup_link "$(pick_instance "${1:-}")" ;;
+        logs) i=$(pick_instance "${1:-}"); cmd_logs "$i" ;;
+        restart) i=$(pick_instance "${1:-}"); cmd_restart "$i" ;;
+        backup) i=$(pick_instance "${1:-}"); cmd_backup "$i" ;;
+        setup | reset) i=$(pick_instance "${1:-}"); cmd_account "$command" "$i" ;;
+        setup-link) i=$(pick_instance "${1:-}"); cmd_setup_link "$i" ;;
         two-factor)
             case "${1:-}" in
                 on | off) ;;
                 *) echo "Use: openalgo-ctl two-factor on|off [instance]" >&2; exit 2 ;;
             esac
-            cmd_account two-factor "$(pick_instance "${2:-}")" "$1"
+            i=$(pick_instance "${2:-}")
+            cmd_account two-factor "$i" "$1"
             ;;
         *) echo "Unknown command \"${command}\"." >&2; usage >&2; exit 2 ;;
     esac
