@@ -228,7 +228,10 @@ printf '%s' "$PW" | sudo ./install.sh --domain algo.example.com --email you@exam
 ```
 
 Run again on a server whose account exists, the installer leaves the
-account as it is and says so.
+account as it is and says so. If the account cannot be created (or, with
+`--setup-link`, the link cannot be made), the installer stops and leaves
+OpenAlgo stopped rather than serve the open setup form; fix the cause it
+names and run it again with the same options.
 
 ## Several traders on one server
 

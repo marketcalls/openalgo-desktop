@@ -70,6 +70,8 @@ jobs:
         run: server/ci/test-os-release.sh
       - name: The SSH ports the firewall opens, and Cloudflare's addresses
         run: server/ci/test-host-rules.sh
+      - name: The account steps never leave the open setup form against the operator's choice
+        run: server/ci/test-account-step.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
       - name: The reference compose file parses

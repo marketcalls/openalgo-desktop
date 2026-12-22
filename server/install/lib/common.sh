@@ -617,7 +617,9 @@ read_admin_account() {
 # Creates the scripted account on a stopped instance with
 # `openalgo-server setup --password-stdin`: the password reaches it through
 # a pipe from printf (a shell builtin, so it is in no process list). An
-# account already there is left as it is.
+# account already there is left as it is. An account that could not be
+# created stops the install with the instance stopped: a scripted install
+# never falls back to the site's open setup form.
 scripted_account() {
     local kind="$1" instance="$2" said
     [ -n "$ADMIN_USER" ] || return 0
@@ -625,10 +627,11 @@ scripted_account() {
         --user "$ADMIN_USER" --email "$ADMIN_EMAIL" --password-stdin 2>&1); then
         log_message "$said" "$GREEN"
         case "$said" in *"was created"*) ACCOUNT_CREATED=1 ;; esac
-    else
-        log_message "$said" "$YELLOW"
-        log_message "The account was not created. Create it on the site's setup page instead (below)." "$YELLOW"
+        return 0
     fi
+    log_message "$said" "$YELLOW"
+    scrub_password
+    die "The OpenAlgo account of ${instance} was not created, so ${instance} was left stopped (its site would have shown the open setup form). Fix the cause above and run the installer again with the same options."
 }
 
 # What <instance> (running) says in /auth/check-setup.
@@ -647,22 +650,31 @@ asks_for_setup_link() {
     check_setup "$1" | grep -q '"needs_setup_link": *true'
 }
 
-# With --setup-link, a new <instance> of <kind> for <domain> gets its setup
-# link before its first start, so its site never shows the open setup form;
-# the link is printed at the end. An account already there needs none. A
-# link that cannot be made stops the install before the instance starts.
+# With --setup-link, <instance> of <kind> for <domain> gets its setup link
+# before it is (re)started, so its site never shows the open setup form:
+# a new instance before its first start, and one a run set up before (an
+# install interrupted after writing its files) before this run starts it.
+# The link is printed at the end. An account already there needs none. A
+# link that cannot be made stops the install with the instance stopped.
 issue_setup_link_early() {
     local kind="$1" instance="$2" domain="$3" said
     [ "$SETUP_LINK" -eq 1 ] || return 0
     if said=$(run_server_command "$kind" "$instance" setup-link --site "https://${domain}" 2>&1); then
         SETUP_LINK_SAID[$instance]="$said"
-        printf 'A setup link for %s was made before its first start (printed at the end, not kept in this log).\n' \
+        printf 'A setup link for %s was made before the instance was started (printed at the end, not kept in this log).\n' \
             "$instance" >> "$LOG_FILE"
         return 0
     fi
     case "$said" in *"already exists"*) return 0 ;; esac
     log_message "$said" "$YELLOW"
-    die "No setup link could be made for ${instance}, so it was not started (its site would have shown the open setup form). Fix the cause above and run this again."
+    no_open_form "$instance"
+}
+
+# Stops <instance> and the install when it would otherwise serve the open
+# setup form against --setup-link.
+no_open_form() {
+    stop_instance "$1" >> "$LOG_FILE" 2>&1 || true
+    die "No setup link could be made for ${1}, so it was left stopped (its site would have shown the open setup form). Fix the cause above and run this again."
 }
 
 # A setup link of <instance> (the text setup-link printed), shown for the
@@ -708,9 +720,12 @@ print_account_step() {
         log_message "\nCreate your OpenAlgo account in the browser with this one-time link (two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet):" "$BLUE"
         if [ -n "$made" ]; then
             show_setup_link "$instance" "$made"
-        else
-            print_setup_link "$instance" "$domain" \
-                || log_message "No setup link was made. Run: sudo openalgo-ctl setup-link ${instance}" "$YELLOW"
+        elif ! print_setup_link "$instance" "$domain"; then
+            # Never leave a site serving the open form against --setup-link.
+            if [ "$SETUP_LINK" -eq 1 ] && ! asks_for_setup_link "$instance"; then
+                no_open_form "$instance"
+            fi
+            log_message "No setup link was made. Run: sudo openalgo-ctl setup-link ${instance}" "$YELLOW"
         fi
         log_message "Lost the link, or it expired (7 days)? Run: sudo openalgo-ctl setup-link ${instance}" "$NC"
     elif [ "$ACCOUNT_CREATED" -eq 1 ]; then
@@ -1957,6 +1972,7 @@ create_native_instance() {
         [ "$(instance_domain "$instance")" = "$domain" ] \
             || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
         ensure_proxy_secret "$instance" native
+        issue_setup_link_early native "$instance" "$domain"
         log_message "Instance ${instance} for ${domain}: already set up." "$GREEN"
         return 0
     fi

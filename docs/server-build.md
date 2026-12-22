@@ -830,8 +830,13 @@ an opt-in per instance.
   `--setup-link` makes it before the instance's first start (for Docker,
   from a one-off container on the instance's volume), so the site never
   shows the open form, and prints it at the end, on the terminal only (the
-  install log records that a link was made and printed, not the link); a
-  link that cannot be made stops the install before the instance starts.
+  install log records that a link was made and printed, not the link). A
+  run whose instance was already set up (an install interrupted after
+  writing its files) makes the link the same way before it starts the
+  instance. A link that cannot be made, then or at the end, stops the
+  install with the instance stopped, so `--setup-link` never leaves the
+  open form serving (`server/ci/test-account-step.sh`, with the server
+  commands stubbed).
   An installer run again on an instance that asks for its link and has no
   account prints a new one. `sudo openalgo-ctl setup-link [instance]`
   prints a new one, replacing the last, and works while the server runs
@@ -884,7 +889,9 @@ an opt-in per instance.
   and checked against the password rules before anything is installed. The
   account is created with `setup --password-stdin` (the password piped
   from the shell's `printf` builtin, so it is in no process list) before
-  the instance's first start, so the site never shows the setup form. The password never goes
+  the instance's first start, so the site never shows the setup form. An
+  account that cannot be created stops the install with the instance
+  stopped: a scripted install never falls back to the open form. The password never goes
   to the install log, which is scrubbed of it at the end as a precaution.
 - `openalgo-server reset --data <dir>` does what Start fresh does
   (`commands::start_fresh`): new keys; account, settings and history kept;

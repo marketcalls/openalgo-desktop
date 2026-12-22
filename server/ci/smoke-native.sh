@@ -104,7 +104,7 @@ if [ -n "$scripted" ]; then
 elif [ -n "$setup_link" ]; then
     "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" --setup-link 2>&1 | tee /tmp/first.txt
     grep -Eq "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt || bad "The install did not print the setup link."
-    grep -q "was made before its first start" /var/log/openalgo-install/install_*.log \
+    grep -q "was made before the instance was started" /var/log/openalgo-install/install_*.log \
         || bad "The setup link was not made before the instance's first start."
 else
     "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
