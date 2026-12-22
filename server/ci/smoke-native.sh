@@ -36,6 +36,13 @@ domain=openalgo.ci.test
 summary="${GITHUB_STEP_SUMMARY:-/dev/null}"
 fail=0
 bad() { echo "::error::$1"; fail=1; }
+# Whether the journal holds the text on standard input. Through a file:
+# grep -q stops at the first match, and under pipefail a journalctl still
+# writing then fails the pipeline, so a match would read as none.
+in_journal() {
+    journalctl --no-pager -o cat > /tmp/journal.txt
+    grep -qF -f - /tmp/journal.txt
+}
 step() { echo; echo "=== $1"; }
 # The app answers its locked 503 on loopback (up to 60 s after a start).
 wait_locked() {
@@ -102,7 +109,7 @@ if [ -n "$scripted" ]; then
     for where in /tmp/first.txt /tmp/ps.txt /var/log/openalgo-install; do
         grep -rqF -f <(printf '%s\n' "$password") "$where" && bad "The password is in ${where}."
     done
-    journalctl --no-pager -o cat | grep -qF -f <(printf '%s\n' "$password") && bad "The password is in the journal."
+    printf '%s\n' "$password" | in_journal && bad "The password is in the journal."
 elif [ -n "$setup_link" ]; then
     "${install_dir}/install.sh" --yes --no-tls --skip-verify --deb "$deb" --domain "$domain" --setup-link 2>&1 | tee /tmp/first.txt
     grep -Eq "https://${domain}/setup#[A-Za-z0-9_-]{43}" /tmp/first.txt || bad "The install did not print the setup link."
@@ -210,7 +217,7 @@ if [ -n "$setup_link" ]; then
     for where in /var/log/openalgo-install /var/log/nginx; do
         grep -rqF -- "${link#*#}" "$where" && bad "The setup link's token is in ${where}."
     done
-    journalctl --no-pager -o cat | grep -qF -- "${link#*#}" && bad "The setup link's token is in the journal."
+    printf '%s\n' "${link#*#}" | in_journal && bad "The setup link's token is in the journal."
 fi
 "${here}/account-checks.sh" "$domain" "$password" "$link" || fail=1
 rc=0
