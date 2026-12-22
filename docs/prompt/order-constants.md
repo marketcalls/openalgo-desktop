@@ -23,7 +23,7 @@ Values are case-sensitive. Only `action` also accepts lower case.
 | `BSE_INDEX` | BSE indices (quotes and data only) |
 | `MCX_INDEX` | MCX commodity sectoral indices, such as MCXBULLDEX (quotes and data only) |
 | `GLOBAL_INDEX` | Global indices such as US30, JAPAN225, HANGSENG, GIFTNIFTY (quotes and data only) |
-| `CRYPTO` | Crypto contracts, Delta Exchange only |
+| `CRYPTO` | Crypto spot and derivatives, Delta Exchange and CoinDCX only |
 
 Every value is accepted by the request check, but your broker only trades the
 exchanges its master contract carries. `NCO`, `MCX_INDEX`, `GLOBAL_INDEX` and

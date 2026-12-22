@@ -1,6 +1,6 @@
 # Web sync checkpoints
 
-Next sync starts after d7bde7b91995feae5d9b13a8702dc6a6ed3c5c0d (OpenAlgo web main, 2026-12-22 10:28 IST)
+Next sync starts after e82472bb4bdf8893e86eb0d7b6096585d0b73622 (OpenAlgo web main, 2026-12-22 13:26 IST)
 The web's v3 look (`701f3032f` and the 3 page commits on it) is NOT carried yet: it is listed under "Deferred to 1.0.15" in [sync-2026-12-20.md](sync-2026-12-20.md). The AI Agent work is NOT carried yet: the 4 Agent commits of `f3615814f..d7bde7b91` are listed under "Deferred to 1.0.15" in [sync-2026-12-22.md](sync-2026-12-22.md), the 5 Agent commits of `5a2b53c22..166c16afe` are listed under "Deferred to 1.0.15" in [sync-2026-12-19.md](sync-2026-12-19.md) (its 4 eval-suite commits go to the evals lane of 1.0.14), the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The 1.0.15 Agent port starts from the five lists as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
@@ -14,7 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
-| 2026-12-22 | `f3615814f..d7bde7b91` | 1.0.14 (TypeScript 7.1.2; the Fyers chain and Kotak token fixes were already here; its Agent work deferred to 1.0.15) | [sync-2026-12-22.md](sync-2026-12-22.md) |
+| 2026-12-22 | `f3615814f..e82472bb4` | 1.0.14 (TypeScript 7.1.2; the Fyers chain and Kotak token fixes were already here; its Agent work deferred to 1.0.15) | [sync-2026-12-22.md](sync-2026-12-22.md) |
 | 2026-12-21 | `123499819..f3615814f` | 1.0.14 (a box per part of a joined broker key, the Node.js floor and semver; release notes skipped) | [sync-2026-12-21.md](sync-2026-12-21.md) |
 | 2026-12-20 | `166c16afe..123499819` | 1.0.14 (the broker pages ask for JSON; the v3 look deferred to 1.0.15) | [sync-2026-12-20.md](sync-2026-12-20.md) |
 | 2026-12-19 | `5a2b53c22..166c16afe` | 1.0.14 (RMoney key login; its Agent work deferred to 1.0.15, its eval suites to the evals lane) | [sync-2026-12-19.md](sync-2026-12-19.md) |
