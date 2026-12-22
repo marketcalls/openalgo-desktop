@@ -1,8 +1,9 @@
 # Data-folder upgrades: backup, restore, downgrade refusal (REL-02)
 
-Desktop only: the web upgrades its database in place with its own
-migration scripts. The code is `src-tauri/src/db/upgrade.rs`, called from
-the app start through `AppState::open_upgrading`.
+Not in the web, which upgrades its database in place with its own migration
+scripts. The code is `src-tauri/src/db/upgrade.rs`, called through
+`AppState::open_upgrading` from the desktop app's start and from
+every `openalgo-server` command that opens the data.
 
 ## What happens at start
 

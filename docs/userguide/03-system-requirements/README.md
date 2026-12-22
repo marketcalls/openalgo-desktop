@@ -22,9 +22,10 @@ when OpenAlgo web is the better choice.
 | Ubuntu 22.04+, Debian 12+, 64-bit ARM (ARM64), for example an ARM laptop or virtual machine | Supported | As for x64 Linux |
 | Other 64-bit Linux distributions (x64 or ARM64) | Not tested | The AppImage may run where WebKitGTK 4.1, GTK 3 and glibc 2.35 or newer are installed |
 | Raspberry Pi (any model) | Not supported | Use [OpenAlgo web](https://github.com/marketcalls/openalgo), which supports the Pi |
-| Windows Server Core, Nano Server, headless Linux, Docker | Not supported | The app opens a window and needs a desktop. Use OpenAlgo web for a server |
+| Headless Linux (servers, SSH only), Docker | Not supported by the desktop app | The app opens a window and needs a desktop. Use the server build: [Running OpenAlgo on your own server](../../user/own-server.md) |
+| Windows Server Core, Nano Server | Not supported | No desktop to show the app in |
 | 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them |
-| Running as a background service (Windows service, systemd unit, launchd daemon) | Not supported | The app runs as the signed-in user, and its keys stay locked until that user signs in to OpenAlgo |
+| Running as a background service (Windows service, systemd unit, launchd daemon) | Not supported by the desktop app | The app runs as the signed-in user, and its keys stay locked until that user signs in to OpenAlgo. The server build runs as a service on Linux |
 
 "Supported" means an installer is built for that system and a problem on it is
 a bug to report. The README's [Supported systems](../../../README.md#supported-systems)
@@ -70,7 +71,8 @@ OpenAlgo Desktop trades only while it is open and the computer is awake:
   Check your positions after a long sleep.
 
 If automation must run all day, keep the computer awake (turn off sleep in
-your power settings for trading hours), or run OpenAlgo web on a server.
+your power settings for trading hours), or run OpenAlgo [on your own
+server](../../user/own-server.md).
 
 ## Network
 

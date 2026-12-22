@@ -1,12 +1,13 @@
 # OpenAlgo Desktop on your own Linux server: scope of the server build
 
-A plan, not a feature that ships today. It describes how this repository
-can produce, besides the desktop installers, a headless build that a trader
+The design of the server build that ships from 1.0.14, kept as it was planned
+and decided. What it promises today is in
+[prd/server-build.md](prd/server-build.md). It describes how this repository
+produces, besides the desktop installers, a headless build that a trader
 installs on their own Linux server (Ubuntu or Debian), natively or in Docker,
 and opens in a browser on their own domain (`https://algo.example.com`).
 Written 17 December 2026 against 1.0.13 and revised 18 December 2026 with the
-maintainer's decisions of that day. Nothing here changes the desktop app or
-its release.
+maintainer's decisions of that day.
 
 **Decided (maintainer, 17 December 2026):** the server build is 1.0.14, and
 the Agent work planned for 1.0.14 moves to 1.0.15 (`docs/roadmap.md`). The

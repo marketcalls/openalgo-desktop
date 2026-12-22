@@ -127,8 +127,9 @@ with your new phone.
 Then add your broker keys on **Broker Configuration** and log in to your
 broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.md)).
 
-**Forgot your password?** There is no **Forgot password** in the browser on
-a server. Run `sudo openalgo-ctl reset` over SSH: your account, settings and
+**Forgot your password?** It cannot be reset in the browser on a server; the
+**Forgot password?** page there names the command to run instead. Run `sudo
+openalgo-ctl reset` over SSH: your account, settings and
 history stay; you enter your broker keys again (and your Telegram,
 WhatsApp and AI model keys, if you used them) and copy the new API key into
 your tools. The reset asks whether to turn on two-factor sign-in with a new

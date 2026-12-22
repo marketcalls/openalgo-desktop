@@ -239,6 +239,7 @@ The engine work needs a design note the maintainer approves before it is built.
   - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
   - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
   - `update.sh` on a Docker host leaves `openalgo-ctl`, `common.sh` and the nginx files at the version of the last `install-docker.sh` run, and old images are never removed, so they fill the disk over time.
+  - `change-domain.sh` moves nginx to the new domain before it sets the app's own addresses: if that last step fails, neither domain works until the script is run again, and the second run overwrites the saved copy of the old site.
   - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
   - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
   - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
