@@ -85,6 +85,12 @@ pub trait RunnerServices: Send + Sync {
     /// The master contract's lot size, exactly: a fraction on a crypto spot
     /// market.
     fn lot_size(&self, symbol: &str, exchange: &str) -> Option<f64>;
+    /// The symbols a Live position book may list this contract's holding
+    /// under. A spot coin is one balance whichever market it was bought in,
+    /// and the book names it once: a BTCUSDT run's coins are the BTCINR row.
+    fn coin_markets(&self, symbol: &str, _exchange: &str) -> Vec<String> {
+        vec![symbol.to_string()]
+    }
     /// Whether the exchange trades on this date (the market calendar).
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool;
     /// The instrument record the engine reads (`/openscript/instrument`).
@@ -292,6 +298,14 @@ impl RunnerServices for AppServices {
         let master = ctx.symbols.snapshot();
         let row = master.by_symbol(exchange, symbol)?;
         Some(master.exact_lot(row)).filter(|l| *l > 0.0)
+    }
+
+    fn coin_markets(&self, symbol: &str, exchange: &str) -> Vec<String> {
+        let Some(ctx) = self.ctx.upgrade() else {
+            return vec![symbol.to_string()];
+        };
+        let master = ctx.symbols.snapshot();
+        crate::trading::instrument::coin_markets(&master, symbol, exchange)
     }
 
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool {

@@ -14,6 +14,7 @@
 
 use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
+use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -207,15 +208,6 @@ pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBo
     payload
 }
 
-/// A row's quantity in whole units, or `None` when it is not a number.
-fn signed_units(v: &Value) -> Option<i64> {
-    // Toward zero: a size read here only ever caps an exit, so reading less
-    // than is there errs on the side of closing less.
-    crate::risk::value_to_f64(v)
-        .filter(|q| q.is_finite())
-        .map(|q| q.trunc() as i64)
-}
-
 fn same_equity(a: &str, b: &str) -> bool {
     a == b || (matches!(a, "NSE" | "BSE") && matches!(b, "NSE" | "BSE"))
 }
@@ -243,61 +235,141 @@ fn add_rows(
     data: &Value,
     key: &str,
     matches: impl Fn(&Value) -> bool,
-    net: &mut i64,
+    net: &mut f64,
 ) -> Option<bool> {
     let mut seen = false;
     for r in row_list(data, key)?.iter().filter(|r| matches(r)) {
-        *net = net.saturating_add(signed_units(&r["quantity"])?);
+        *net += crate::risk::value_to_f64(&r["quantity"]).filter(|q| q.is_finite())?;
         seen = true;
     }
     Some(seen)
 }
 
+/// How a destination's position book names a contract the run holds.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listed {
+    /// The symbols its row may carry.
+    pub symbols: Vec<String>,
+    pub exchange: String,
+    /// `None` where the book cannot tell which product an order named.
+    pub product: Option<String>,
+}
+
+impl Listed {
+    /// A crypto broker keeps no product: its adapter reports every
+    /// derivative as NRML and every coin as CNC, whatever the order said
+    /// (MIS, where a deployment saved none), so a Live crypto position is
+    /// told by its contract alone. Sandbox keeps the product it was sent.
+    pub fn of(services: &dyn RunnerServices, mode: RunMode, held: &Holding) -> Self {
+        let exchange = held.exchange.clone();
+        if mode == RunMode::Live && exchange == CRYPTO {
+            return Self {
+                symbols: services.coin_markets(&held.symbol, &exchange),
+                exchange,
+                product: None,
+            };
+        }
+        Self {
+            symbols: vec![held.symbol.clone()],
+            exchange,
+            product: Some(held.product.clone()),
+        }
+    }
+}
+
 /// What the destination itself holds in one contract, signed: its position
-/// rows for the symbol, exchange and product, plus, for delivery (`CNC`),
-/// the shares already settled into its holdings (T+1 moves a delivery
-/// position there, and selling from holdings is how it is closed). A Stop
-/// caps its exit with this, so it never sells what the account does not hold.
+/// rows for the contract, plus, for delivery (`CNC`), the shares already
+/// settled into its holdings (T+1 moves a delivery position there, and
+/// selling from holdings is how it is closed). A Stop caps its exit with
+/// this, so it never sells what the account does not hold.
 ///
 /// **Unknown is not flat.** `None` when the books do not say: no row for the
 /// contract at all (a book that has not caught up with a fill yet, or one cut
-/// short), a payload with no list of rows, or a quantity that is not a
-/// number. Only a row the destination answered for this contract, quantity
-/// zero included, says it is flat.
+/// short), a payload with no list of rows, a quantity that is not a number,
+/// or less than one whole unit (part of a coin), which is neither flat nor
+/// something a run can close. Only a row the destination answered for this
+/// contract, quantity zero included, says it is flat.
 pub fn destination_net(
     positions: &Value,
     holdings: Option<&Value>,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
+    contract: &Listed,
 ) -> Option<i64> {
-    let mut net: i64 = 0;
+    let exchange = contract.exchange.as_str();
+    let listed = |r: &Value| contract.symbols.contains(&text(&r["symbol"]));
+    let mut net = 0.0;
     let mut seen = add_rows(
         &positions["data"],
         "positions",
         |r| {
-            text(&r["symbol"]) == symbol
+            listed(r)
                 && text(&r["exchange"]) == exchange
-                && text(&r["product"]).eq_ignore_ascii_case(product)
+                && contract
+                    .product
+                    .as_ref()
+                    .is_none_or(|p| text(&r["product"]).eq_ignore_ascii_case(p))
         },
         &mut net,
     )?;
-    if product.eq_ignore_ascii_case("CNC") {
+    if contract
+        .product
+        .as_ref()
+        .is_some_and(|p| p.eq_ignore_ascii_case("CNC"))
+    {
         if let Some(h) = holdings {
             seen |= add_rows(
                 &h["data"],
                 "holdings",
-                |r| text(&r["symbol"]) == symbol && same_equity(&text(&r["exchange"]), exchange),
+                |r| listed(r) && same_equity(&text(&r["exchange"]), exchange),
                 &mut net,
             )?;
         }
     }
-    seen.then_some(net)
+    // Toward zero: this only ever caps an exit, so reading less than is
+    // there errs on the side of closing less.
+    let whole = net.trunc() as i64;
+    (seen && (net == 0.0 || whole != 0)).then_some(whole)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn told(symbol: &str, exchange: &str, product: &str) -> Listed {
+        Listed {
+            symbols: vec![symbol.into()],
+            exchange: exchange.into(),
+            product: Some(product.into()),
+        }
+    }
+
+    /// A crypto broker's row says NRML or CNC whatever the order said, and a
+    /// coin bought for USDT is the row of its INR market.
+    #[test]
+    fn a_crypto_position_is_told_by_its_contract() {
+        let positions = json!({"status": "success", "data": [
+            {"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "product": "NRML", "quantity": -3},
+            {"symbol": "DOGEINR", "exchange": "CRYPTO", "product": "CNC", "quantity": 99.9},
+            {"symbol": "ETHINR", "exchange": "CRYPTO", "product": "CNC", "quantity": 0.998}
+        ]});
+        let net = |symbols: &[&str]| {
+            let contract = Listed {
+                symbols: symbols.iter().map(|s| s.to_string()).collect(),
+                exchange: "CRYPTO".into(),
+                product: None,
+            };
+            destination_net(&positions, None, &contract)
+        };
+        assert_eq!(net(&["BTCUSDFUT"]), Some(-3));
+        assert_eq!(net(&["DOGEUSDT", "DOGEINR"]), Some(99));
+        // Part of a coin is not flat, and the run cannot close it.
+        assert_eq!(net(&["ETHINR"]), None);
+        assert_eq!(net(&["SOLUSDFUT"]), None, "not listed is unknown");
+        // Sandbox keeps the product each order named.
+        assert_eq!(
+            destination_net(&positions, None, &told("BTCUSDFUT", "CRYPTO", "MIS")),
+            None
+        );
+    }
 
     #[test]
     fn the_destination_net_is_read_per_contract() {
@@ -313,26 +385,26 @@ mod tests {
             {"symbol": "INFY", "exchange": "NSE", "product": "CNC", "quantity": 4}
         ], "statistics": {}}});
         assert_eq!(
-            destination_net(&positions, Some(&holdings), "SBIN", "NSE", "MIS"),
+            destination_net(&positions, Some(&holdings), &told("SBIN", "NSE", "MIS")),
             Some(7)
         );
         // Delivery adds settled shares, on either equity exchange.
         assert_eq!(
-            destination_net(&positions, Some(&holdings), "SBIN", "NSE", "CNC"),
+            destination_net(&positions, Some(&holdings), &told("SBIN", "NSE", "CNC")),
             Some(8)
         );
         assert_eq!(
-            destination_net(&positions, None, "SBIN", "NSE", "CNC"),
+            destination_net(&positions, None, &told("SBIN", "NSE", "CNC")),
             Some(-2)
         );
         // A row answered with zero is flat.
         assert_eq!(
-            destination_net(&positions, None, "TCS", "NSE", "MIS"),
+            destination_net(&positions, None, &told("TCS", "NSE", "MIS")),
             Some(0)
         );
         // A delivery position already settled: holdings alone say what is held.
         assert_eq!(
-            destination_net(&positions, Some(&holdings), "INFY", "BSE", "CNC"),
+            destination_net(&positions, Some(&holdings), &told("INFY", "BSE", "CNC")),
             Some(4)
         );
     }
@@ -345,24 +417,34 @@ mod tests {
             {"symbol": "SBIN", "exchange": "NSE", "product": "MIS", "quantity": "n/a"}
         ]});
         assert_eq!(
-            destination_net(&positions, None, "SBIN", "NSE", "MIS"),
+            destination_net(&positions, None, &told("SBIN", "NSE", "MIS")),
             None
         );
         assert_eq!(
-            destination_net(&positions, None, "WIPRO", "NSE", "MIS"),
+            destination_net(&positions, None, &told("WIPRO", "NSE", "MIS")),
             None
         );
         let empty = json!({"status": "success", "data": []});
-        assert_eq!(destination_net(&empty, None, "SBIN", "NSE", "MIS"), None);
         assert_eq!(
-            destination_net(&json!({}), None, "SBIN", "NSE", "MIS"),
+            destination_net(&empty, None, &told("SBIN", "NSE", "MIS")),
+            None
+        );
+        assert_eq!(
+            destination_net(&json!({}), None, &told("SBIN", "NSE", "MIS")),
             None
         );
         let no_list = json!({"status": "success", "data": {"note": "busy"}});
-        assert_eq!(destination_net(&no_list, None, "SBIN", "NSE", "MIS"), None);
+        assert_eq!(
+            destination_net(&no_list, None, &told("SBIN", "NSE", "MIS")),
+            None
+        );
         // Holdings that cannot be read leave a delivery position unknown.
         assert_eq!(
-            destination_net(&empty, Some(&json!({"data": null})), "SBIN", "NSE", "CNC"),
+            destination_net(
+                &empty,
+                Some(&json!({"data": null})),
+                &told("SBIN", "NSE", "CNC")
+            ),
             None
         );
     }

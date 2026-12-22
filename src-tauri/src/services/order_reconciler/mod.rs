@@ -187,8 +187,9 @@ impl Corroboration {
         })
     }
 
-    /// The net position on this instrument (product when given), or `None`
-    /// when a matching row's quantity cannot be read.
+    /// The net position on this instrument (product when given, and when the
+    /// venue's books tell it), or `None` when a matching row's quantity
+    /// cannot be read.
     pub fn net(&self, symbol: &str, exchange: &str, product: Option<&str>) -> Option<i64> {
         let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
         let mut net = 0i64;
@@ -196,7 +197,10 @@ impl Corroboration {
             if !(same(&text_of(p, "symbol"), symbol) && same(&text_of(p, "exchange"), exchange)) {
                 continue;
             }
-            if let Some(want) = product.filter(|w| !w.trim().is_empty()) {
+            let told = product
+                .filter(|w| !w.trim().is_empty())
+                .filter(|_| matching::product_told(exchange));
+            if let Some(want) = told {
                 let have = text_of(p, "product");
                 if !have.is_empty() && !same(&have, want) {
                     continue;
@@ -1034,6 +1038,27 @@ mod tests {
             find_placed(&book, &u(Some("oamissing")), &|_| false, true),
             Found::Absent
         );
+    }
+
+    /// A crypto broker's rows say NRML whatever the order was sent as: its
+    /// order is found, and its position counted, by the contract alone.
+    #[test]
+    fn a_crypto_order_is_found_whatever_product_the_book_names() {
+        let mut sent = u(None);
+        (sent.symbol, sent.exchange, sent.product) = ("BTCUSDFUT", "CRYPTO", Some("MIS"));
+        let mut shown = row("1", "BTCUSDFUT", "BUY", 75, None, "2026-10-07 10:00:02");
+        shown.exchange = "CRYPTO".into();
+        let book = vec![shown];
+        assert_eq!(
+            find_placed(&book, &sent, &|_| false, false),
+            Found::Order(&book[0])
+        );
+        let c = Corroboration::from_books(
+            &Value::Null,
+            &json!({"data": [{"symbol": "BTCUSDFUT", "exchange": "CRYPTO", "product": "NRML",
+                              "quantity": 75}]}),
+        );
+        assert_eq!(c.net("BTCUSDFUT", "CRYPTO", Some("MIS")), Some(75));
     }
 
     /// P1-4: whether tags decide is the broker's capability, never the

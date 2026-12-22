@@ -124,6 +124,22 @@ impl Today {
     }
 }
 
+/// Every spot market of the coin `symbol` trades (`BTCUSDT`, `BTCINR`), or
+/// just `symbol` for any other contract.
+pub(crate) fn coin_markets(master: &SymbolGeneration, symbol: &str, exchange: &str) -> Vec<String> {
+    let spot = |r: &&SymToken| r.instrument_type == "SPOT";
+    let Some(row) = master.by_symbol(exchange, symbol).filter(spot) else {
+        return vec![symbol.to_string()];
+    };
+    master
+        .search_prefix(&row.name, Some(exchange), usize::MAX)
+        .into_iter()
+        .filter(spot)
+        .filter(|r| r.name == row.name)
+        .map(|r| r.symbol.clone())
+        .collect()
+}
+
 /// The record, from what the platform holds: the contract's master row and
 /// its exact lot. Pure, so the shape is tested without a database.
 pub fn facts(
@@ -369,6 +385,36 @@ mod tests {
         let coin = row("SPOT", 0.1, 1);
         let v = facts("BTCINR", "CRYPTO", Some((&coin, 0.00001)), None, None);
         assert_eq!(v["instrument"]["lotSize"], 0.00001);
+    }
+
+    #[test]
+    fn a_coin_is_one_balance_across_its_markets() {
+        let spot = |symbol: &str, name: &str| SymToken {
+            symbol: symbol.into(),
+            brsymbol: symbol.into(),
+            exchange: "CRYPTO".into(),
+            token: symbol.into(),
+            name: name.into(),
+            ..row("SPOT", 0.1, 1)
+        };
+        let mut future = spot("BTCUSDTFUT", "BTC");
+        future.instrument_type = "PERPFUT".into();
+        let master = SymbolGeneration::build(
+            vec![
+                spot("BTCINR", "BTC"),
+                spot("BTCUSDT", "BTC"),
+                spot("BTCDOMUSDT", "BTCDOM"),
+                future,
+            ],
+            1,
+        );
+        assert_eq!(
+            coin_markets(&master, "BTCUSDT", "CRYPTO"),
+            ["BTCINR", "BTCUSDT"]
+        );
+        for only in ["BTCUSDTFUT", "NOSUCH"] {
+            assert_eq!(coin_markets(&master, only, "CRYPTO"), [only]);
+        }
     }
 
     /// KEY-01: an answer read from a master that a logout cleared is not
