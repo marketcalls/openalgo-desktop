@@ -1467,17 +1467,35 @@ sshd_settings() {
     sshd -T 2>/dev/null || true
 }
 
-# The ports in sshd settings on standard input, each a whole number from 1
-# to 65535. Only sshd's own settings open a port: never the name a
-# listening process gives itself, which any local program can choose.
-valid_ssh_ports() {
-    awk '$1 == "port" && $2 ~ /^[0-9]+$/ && $2 + 0 >= 1 && $2 + 0 <= 65535 {print $2 + 0}' | sort -un
+# The addresses systemd listens on for SSH while ssh.socket is on (Ubuntu
+# 22.10 and newer), as sshd's own `listenaddress` lines: the port can be set
+# there and nowhere in sshd's settings.
+ssh_socket_settings() {
+    systemctl is-active --quiet ssh.socket 2>/dev/null || return 0
+    systemctl show ssh.socket -p Listen --value 2>/dev/null \
+        | awk '$2 == "(Stream)" {print "listenaddress", $1}' || true
 }
 
-# The ports sshd listens on, so a server moved off port 22 keeps its way in
+# The ports in sshd settings on standard input, each a whole number from 1
+# to 65535: `port`, and the port of a `listenaddress` (0.0.0.0:2222,
+# [::]:2222) other than loopback. Only SSH's own settings open a port: never
+# the name a listening process gives itself, which any local program can
+# choose.
+valid_ssh_ports() {
+    awk '
+        $1 == "port" { print $2 }
+        $1 == "listenaddress" && $2 !~ /^(127\.|localhost:)/ && index($2, "[::1]") != 1 {
+            n = split($2, part, ":")
+            # An IPv6 address has a port only after its closing bracket.
+            if (n == 2 || (n > 2 && part[n - 1] ~ /\]$/)) print part[n]
+        }
+    ' | awk '/^[0-9]+$/ && $1 + 0 >= 1 && $1 + 0 <= 65535 {print $1 + 0}' | sort -un
+}
+
+# The ports SSH listens on, so a server moved off port 22 keeps its way in
 # when the firewall closes (22 is always let in as well).
 ssh_ports() {
-    sshd_settings | valid_ssh_ports
+    { sshd_settings; ssh_socket_settings; } | valid_ssh_ports
 }
 
 # Before any certificate is asked for: Let's Encrypt reaches this server on

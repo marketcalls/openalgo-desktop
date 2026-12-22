@@ -688,7 +688,7 @@ it up so that only you can use it:
 | Default | Why |
 | --- | --- |
 | OpenAlgo listens on `127.0.0.1` only; in Docker its ports are published on `127.0.0.1` only | nginx is the only way in. Ports 5000 and 8765 are never open to the internet, and Docker's own firewall rules cannot open them |
-| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`), so a server moved off port 22 keeps its way in | Nothing else on the server is exposed by accident |
+| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`, and `ssh.socket` where systemd listens for it), so a server moved off port 22 keeps its way in. Rules already in the firewall stay | Nothing else on the server is exposed by accident |
 | nginx answers only your domain; a request for the server's IP address or another name is closed without an answer | Scanners that sweep IP addresses find nothing |
 | HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only; HTTP/2; no TLS session tickets; nginx does not say its version | Your password, API key and broker session never cross the internet unencrypted |
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |

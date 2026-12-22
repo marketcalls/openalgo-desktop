@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # CI (server.yml, server-shellcheck): the host rules in
 # server/install/lib/common.sh that decide from text the server gives them:
-# which SSH ports the firewall lets in (valid_ssh_ports, from `sshd -T`
-# only), which addresses are Cloudflare's proxy (address_in_ranges with
+# which SSH ports the firewall lets in (valid_ssh_ports and ssh_ports, from
+# `sshd -T` and ssh.socket only), which addresses are Cloudflare's proxy (address_in_ranges with
 # OPENALGO_CLOUDFLARE_RANGES), and when fail2ban may watch an OpenAlgo
 # site's sign-in and which proxies it must never ban (proxy_sources,
 # networks_cover, site_signin_sources, and real_ip_files with
@@ -33,7 +33,32 @@ same "no port at all" "$(ports 'permitrootlogin yes\n')" ""
 same "0, too large, not a number" "$(ports 'port 0\nport 65536\nport 99999\nport 22x\nport -1\nport 2a\n')" ""
 same "the edges" "$(ports 'port 1\nport 65535\n')" "1 65535 "
 same "a leading zero is the number" "$(ports 'port 022\n')" "22 "
-same "another setting named like port" "$(ports 'ports 80\nlistenaddress 0.0.0.0:443\n')" ""
+same "another setting named like port" "$(ports 'ports 80\nlistenaddresses 0.0.0.0:443\n')" ""
+same "ports of the listen addresses" \
+    "$(ports 'port 22\nlistenaddress 0.0.0.0:2222\nlistenaddress [::]:2222\nlistenaddress [fe80::1%%eth0]:2200 rdomain vrf1\n')" "22 2200 2222 "
+same "a listen address on loopback" "$(ports 'listenaddress 127.0.0.1:2222\nlistenaddress [::1]:2222\n')" ""
+same "a listen address without a usable port" \
+    "$(ports 'listenaddress ::1\nlistenaddress 0.0.0.0\nlistenaddress 0.0.0.0:0\nlistenaddress [::]:70000\nlistenaddress [::]\n')" ""
+# systemd listening for SSH: the ports of ssh.socket, only while it is on.
+sshd_settings() { echo "port 22"; }
+SOCKET=on
+systemctl() {
+    case "$*" in
+        "is-active --quiet ssh.socket") [ "$SOCKET" = on ] ;;
+        "show ssh.socket -p Listen --value") printf '0.0.0.0:2222 (Stream)\n[::]:2200 (Stream)\n/run/ssh.sock (Stream)\n[::]:9 (Datagram)\n' ;;
+        *) return 1 ;;
+    esac
+}
+same "the ports of ssh.socket" "$(ssh_ports | tr '\n' ' ')" "22 2200 2222 "
+SOCKET=off
+same "ssh.socket off" "$(ssh_ports | tr '\n' ' ')" "22 "
+# ufw is only ever added to: every SSH port let in before it is turned on.
+SOCKET=on
+ufw() { echo "ufw $*" >&3; }
+rules=$( { setup_firewall 3>&1 > /dev/null 2>&1; } | tr '\n' ';')
+same "the firewall's rules" "$rules" \
+    "ufw default deny incoming;ufw default allow outgoing;ufw allow OpenSSH;ufw allow 2200/tcp;ufw allow 2222/tcp;ufw allow Nginx Full;ufw --force enable;"
+unset -f ufw systemctl sshd_settings
 
 cloudflare() {
     # shellcheck disable=SC2086 # one argument per range

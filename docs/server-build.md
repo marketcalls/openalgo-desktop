@@ -1155,8 +1155,10 @@ Docker).
    Docker site's rule after web 9aaa5bf0e). `nginx -t` before every
    reload; a failed test restores the old file.
 7. `ufw default deny incoming`, allow ssh, every port in sshd's own
-   settings (`sshd -T`, each a number from 1 to 65535; never a listening
-   process's name, which any program can choose), and `Nginx Full`,
+   settings (`sshd -T`: `port` and the ports of `listenaddress`) and of
+   `ssh.socket` while systemd listens for it (each a number from 1 to
+   65535; never a listening process's name, which any program can
+   choose), and `Nginx Full`,
    enable. This runs before step 6's certificate (a VPS image with ufw on
    and only SSH allowed made the HTTP-01 challenge time out); SSH is
    allowed before ufw is enabled. `change-domain.sh` lets HTTP, HTTPS and
