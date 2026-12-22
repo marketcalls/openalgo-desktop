@@ -1,0 +1,467 @@
+Feature: The scalping terminal
+  A trader sends quick market orders with one key. Every position can carry a
+  stop, a target and a trail that OpenAlgo watches until the position is
+  really closed, and no exit is ever sent twice.
+
+  Background:
+    Given the trader is signed in and a broker is connected
+    And the scalping terminal shows NIFTY options with product NRML
+
+  # Entries
+
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "One-Click is off. Turn it on to trade."
+  @FR-SCL-01
+  Scenario: Nothing is sent while One-Click is off
+    Given One-Click is off
+    When the trader presses Buy Call
+    Then the page says "One-Click is off. Turn it on to trade."
+    And no order is sent
+
+  # Source: src/pages/Scalping.tsx
+  # Test: none
+  @FR-SCL-02 @FR-SCL-03 @no-automated-test
+  Scenario Outline: The arrow keys trade the selected strikes
+    Given One-Click is on and a call and a put strike are selected
+    When the trader presses and holds <key>
+    Then one market order goes out to <order>
+    And holding the key sends nothing more
+
+    Examples:
+      | key   | order         |
+      | Up    | buy the call  |
+      | Down  | sell the call |
+      | Right | buy the put   |
+      | Left  | sell the put  |
+
+  # Source: src/pages/Scalping.tsx
+  # Test: none
+  @FR-SCL-04 @no-automated-test
+  Scenario: Closing and cancelling work with One-Click off
+    Given One-Click is off and the trader is typing in the lots field
+    When the trader presses F6 and then F7
+    Then the scalping positions are closed
+    And the open orders are cancelled
+
+  # Source: src/components/scalping/ScalpChart.tsx
+  # Test: src/components/scalping/ScalpChart.test.tsx "keeps the arrow keys for order entry and shows the candle countdown"
+  @FR-SCL-02
+  Scenario: The charts leave the arrow keys to the orders
+    Given the charts are shown on the scalping page
+    When the trader looks at a chart
+    Then the chart has no keyboard shortcuts of its own
+    And it counts down to the end of the candle
+
+  # Source: src-tauri/src/scalping/service/orders.rs
+  # Test: src-tauri/tests/it/scalping.rs "order_validation_matches_the_web"
+  @FR-SCL-05
+  Scenario Outline: An entry the terminal cannot stand behind is refused
+    When an entry for a NIFTY option with lot size 65 is sent with <fault>
+    Then it is refused with "<message>"
+    And nothing reaches the broker
+
+    Examples:
+      | fault                 | message                                             |
+      | product CNC           | Invalid product for NFO: CNC                        |
+      | quantity 100          | quantity must be a whole number of lots (lot size 65) |
+      | 21 lots               | quantity exceeds the 20-lot cap                     |
+      | quantity 0            | quantity must be positive                           |
+      | quantity 200000       | quantity exceeds the safety limit                   |
+
+  # Source: src/pages/Scalping.tsx
+  # Source: src-tauri/src/scalping/service/mod.rs
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "asks for 50 strikes either side of ATM"
+  # Test: src-tauri/tests/it/scalping.rs "the_strike_ladder_is_structure_only_unless_quotes_are_asked_for"
+  @FR-SCL-06
+  Scenario: The strike lists are long and cheap
+    When the trader opens the Call list
+    Then it reaches 50 strikes either side of ATM
+    And one quote was read, for the underlying
+
+  # Source: src-tauri/src/scalping/service/orders.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_entry_is_placed_and_tracked_in_its_mode"
+  @FR-SCL-07 @FR-SCL-09
+  Scenario: An entry reaches the broker and joins the scalping list
+    Given analyzer mode is off
+    When the trader buys 2 lots of a call
+    Then the broker receives a buy of 130
+    And the call is in the Live scalping list
+    And it is not in the sandbox list
+
+  # Source: src-tauri/src/scalping/service/orders.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_entry_is_tracked_on_the_side_it_was_sent_to"
+  @FR-SCL-08
+  Scenario: Switching the mode while an entry is on its way
+    Given a Live entry has reached the broker and its answer is awaited
+    When the trader switches to analyzer mode before the answer comes
+    Then the position is in the Live scalping list
+    And Close All in Live mode still finds it
+
+  # Positions and closing
+
+  # Source: src-tauri/src/scalping/store.rs
+  # Source: src-tauri/src/services/batch_order_service.rs
+  # Test: src-tauri/tests/it/scalping.rs "close_all_flattens_only_the_scalping_list_freeze_safe"
+  # Test: src-tauri/tests/it/scalping.rs "exit_chunks_are_whole_lots"
+  @FR-SCL-09 @FR-SCL-10
+  Scenario: Close All closes the scalping positions and nothing else
+    Given the trader holds 60 lots of a NIFTY call opened from the terminal
+    And 10 shares of SBIN bought elsewhere
+    When the trader presses Close All Positions
+    Then sells of 1755, 1755 and 390 go out, each a whole number of lots
+    And SBIN is untouched
+
+  # Source: src-tauri/src/scalping/service/orders.rs
+  # Test: src-tauri/tests/it/scalping.rs "close_leg_validates_and_refuses_part_lots"
+  @FR-SCL-11
+  Scenario: Part of a lot cannot be closed
+    Given the trader holds NIFTY options with lot size 65
+    When a close of 50 is asked for
+    Then it is refused because the quantity is not a whole number of lots
+    And a close of 65 goes out as one sell order
+
+  # Source: src/lib/scalpingRows.ts
+  # Test: src/lib/scalpingRows.test.ts "takes net qty from the positionbook (authoritative), not trade imbalance"
+  # Test: src/lib/scalpingRows.test.ts "scopes rows to trackedKeys"
+  @FR-SCL-09 @FR-SCL-12
+  Scenario: A closed position reads flat
+    Given the day's trades of a call sold 65 more than they bought
+    And the broker's position book no longer shows the call
+    When the trader looks at the position table
+    Then the call has quantity 0
+
+  # Source: src/lib/scalpingTick.ts
+  # Test: src/lib/scalpingTick.test.ts "uses FRESH WebSocket values when present"
+  # Test: src/lib/scalpingTick.test.ts "falls back to MultiQuotes for ltp/OHLC when WS is stale"
+  @FR-SCL-13
+  Scenario Outline: An old live price gives way to a quote
+    Given the last live price of a strike came <age> ago
+    When the page draws the strike
+    Then it shows <source>
+
+    Examples:
+      | age       | source           |
+      | 1 second  | the live price   |
+      | 9 seconds | the polled quote |
+
+  # Setting stops
+
+  # Source: src/lib/scalpingPredefinedStop.ts
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "uses a live tick that is fresh, without reading a quote"
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "measures from a quote, not from a tick older than the freshness window"
+  @FR-SCL-14
+  Scenario Outline: A predefined stop is measured from a fresh price
+    Given a predefined stop of 10 points is on
+    And the live price is 150, received <age> ago
+    And a quote read now says 200
+    When the trader buys the call
+    Then the stop is saved at <stop>
+
+    Examples:
+      | age         | stop |
+      | a moment    | 140  |
+      | one minute  | 190  |
+
+  # Source: src/lib/scalpingPredefinedStop.ts
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "says the position has no stop when no price can be had"
+  @FR-SCL-15
+  Scenario: The trader is told when no stop could be set
+    Given a predefined stop is on
+    And there is neither a live price nor a quote for the call
+    When the trader buys the call
+    Then the order is placed
+    And a message stays on screen saying the stop could not be set
+
+  # Source: src/lib/scalpingPredefinedStop.ts
+  # Test: src/pages/Scalping.predefinedStop.test.tsx "does not send an entry while the enabled stop-loss has no usable value"
+  @FR-SCL-16
+  Scenario: No entry goes out with an empty predefined stop
+    Given the predefined stop is ticked and its value is empty
+    When the trader presses Buy Call
+    Then the page says "Order not sent. Enter a stop-loss above 0, or untick SL."
+    And no order is sent
+
+  # Source: src/hooks/useTrailingSL.ts
+  # Source: src/components/scalping/SetSLDialog.tsx
+  # Test: src/hooks/useTrailingSL.ack.test.ts "a save the request never completed shows no stop and says the position is unprotected"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when the save failed"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when removing the stop failed"
+  @FR-SCL-17
+  Scenario: A stop that was not saved is not shown
+    Given the trader enters a stop for a position
+    When saving it fails
+    Then the position shows no stop
+    And the page says the position is not protected
+    And the dialog stays open
+
+  # Source: src-tauri/src/scalping/service/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "stop_loss_states_round_trip_with_validation"
+  @FR-SCL-18
+  Scenario: Stops belong to derivatives, and to one mode
+    When a stop is sent for a contract on NSE
+    Then it is refused
+    When a stop is saved for a Live NFO position
+    Then the Live list shows it and the sandbox list does not
+
+  # Watching
+
+  # Source: src-tauri/src/risk/position.rs
+  # Test: src-tauri/src/risk/tests.rs "scalping_stop_boundaries"
+  # Test: src-tauri/src/risk/tests.rs "scalping_target_boundaries_and_stop_priority"
+  @FR-SCL-19
+  Scenario Outline: A stop and a target act when the price touches them
+    Given a long position with stop 95 and target 120
+    When the price is <price>
+    Then the position <result>
+
+    Examples:
+      | price | result                |
+      | 95.1  | stays open            |
+      | 95    | exits on the stop     |
+      | 119.9 | stays open            |
+      | 120   | exits on the target   |
+
+  # Source: src-tauri/src/scalping/monitor/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "target_exits_a_short_leg_with_a_buy"
+  @FR-SCL-19
+  Scenario: A short position buys back at its target
+    Given a short position of 130 with stop 110 and target 90
+    When the price falls to 90
+    Then one buy of 130 goes out
+
+  # Source: src-tauri/src/risk/position.rs
+  # Test: src-tauri/tests/it/scalping.rs "trailing_stop_ratchets_persists_pushes_then_exits"
+  # Test: src-tauri/src/risk/tests.rs "scalping_trails"
+  @FR-SCL-20
+  Scenario: A trailing stop follows the price up and never down
+    Given a long position from 100 with a trailing step of 5
+    When the price rises to 110 and then to 112
+    Then the stop moves to 105 and then to 107
+    When the price falls to 108
+    Then the stop stays at 107
+    When the price reaches 107
+    Then the position exits
+
+  # Source: src-tauri/src/scalping/monitor/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "the_monitor_follows_the_broker_session"
+  @FR-SCL-21
+  Scenario: Protection ends with the broker session and the stop is kept
+    Given a Live position has a stop
+    When the trader signs out of the broker
+    Then OpenAlgo stops watching prices for it
+    And the saved stop is still there for the next connection
+
+  # Source: src-tauri/src/scalping/monitor/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "concurrent_ticks_send_exactly_one_exit"
+  @FR-SCL-22
+  Scenario: Many prices at once send one exit
+    Given a Live position has a stop at 95
+    When 64 prices below 95 arrive at the same moment
+    Then one exit order goes to the broker
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "analyzer_toggle_mid_session_does_not_send_a_live_exit_to_the_sandbox"
+  @FR-SCL-23
+  Scenario: Analyzer mode does not divert a Live exit
+    Given a Live position has a stop
+    And the trader has switched to analyzer mode
+    When the price reaches the stop
+    Then the exit goes to the broker
+    And the sandbox receives no order
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_live_stop_is_not_exited_through_another_accounts_session"
+  @FR-SCL-24
+  Scenario: A stop does not act in another account
+    Given a stop was set while one account was connected
+    And another account of the trader is connected now
+    When the price reaches the stop
+    Then no order goes out and that account's position book is not read
+    And the stop stays
+    When the first account is connected again and the price is still beyond the stop
+    Then the exit goes out
+
+  # Until flat
+
+  # Source: src-tauri/src/scalping/monitor/reconcile.rs
+  # Test: src-tauri/tests/it/scalping.rs "stop_loss_exit_keeps_protection_until_it_fills_and_the_leg_is_flat"
+  @FR-SCL-25
+  Scenario: The stop stays until the exit has filled
+    Given a Live position of 65 has reached its stop
+    When the broker accepts the exit order
+    Then the stop is still kept
+    When the order book shows the exit filled and the position book shows zero
+    Then the stop is cleared
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_exit_rejected_after_acceptance_keeps_the_leg_and_exits_again"
+  # Test: src-tauri/tests/it/scalping.rs "a_refused_exit_keeps_the_leg_managed_and_retries_after_cooldown"
+  @FR-SCL-26
+  Scenario: A rejected exit is sent again
+    Given an exit was accepted and then rejected by the exchange
+    When more than 3 seconds have passed and the price is still beyond the stop
+    Then a new exit for the whole position goes out
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_partly_refused_split_exit_retries_only_what_is_not_working"
+  @FR-SCL-26
+  Scenario: Only the missing part of a split exit is sent again
+    Given an exit went out in two orders
+    And the first is working and the second, of 195, was refused
+    When the price is still beyond the stop 4 seconds later
+    Then one order of 195 goes out
+    And the exits together never exceed the position
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_empty_position_book_right_after_entry_keeps_protection"
+  @FR-SCL-27 @FR-SCL-36
+  Scenario: A position the book does not show yet keeps its stop
+    Given the trader has just entered and the position book is still empty
+    When the price reaches the stop
+    Then no order goes out and the stop stays
+    And the trader is told once
+    When the book shows the position and the price is still beyond the stop
+    Then the exit goes out
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_stale_zero_row_right_after_entry_keeps_protection"
+  # Test: src-tauri/tests/it/scalping.rs "an_already_flat_leg_is_cleared_without_an_order"
+  @FR-SCL-27
+  Scenario: A zero in the book must last before it counts
+    Given the position book shows zero and no exit was sent
+    When the price reaches the stop
+    Then the stop stays
+    When the book still shows zero more than 30 seconds later
+    Then the stop is cleared without an order
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_exit_that_cannot_be_saved_is_not_sent"
+  # Test: src-tauri/tests/it/scalping.rs "a_split_exit_stops_at_the_first_order_it_cannot_save"
+  @FR-SCL-28
+  Scenario: An exit that cannot be saved is not sent
+    Given OpenAlgo cannot write to its data folder
+    When the price reaches a stop
+    Then no exit goes out
+    And the stop stays and the trader is told
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_restart_while_an_exit_is_pending_sends_no_second_exit"
+  # Test: src-tauri/tests/it/scalping.rs "quitting_while_an_exit_is_in_flight_never_sends_it_again"
+  @FR-SCL-29
+  Scenario: A restart does not send the exit twice
+    Given an exit order is at the broker
+    When OpenAlgo is closed and opened again
+    And the price is still beyond the stop
+    Then no second exit goes out
+    When the order book shows the exit filled and the position is flat
+    Then the stop is cleared
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_unreadable_stored_exit_attempt_fails_closed"
+  @FR-SCL-29 @FR-SCL-36
+  Scenario: Saved exit orders that cannot be read stop further exits
+    Given the exit orders saved for a stop cannot be read back
+    When the price reaches the stop
+    Then no exit goes out
+    And the trader is told once that they could not be read back
+
+  # Source: src-tauri/src/scalping/monitor/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "exit_orders_from_an_earlier_session_are_ended_on_start"
+  @FR-SCL-30
+  Scenario: Yesterday's exit order does not block today's stop
+    Given an exit went out yesterday and OpenAlgo was closed overnight
+    When OpenAlgo opens today and the price is beyond the stop
+    Then the old exit is treated as ended
+    And a new exit goes out
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_edit_during_an_exit_keeps_the_new_stop"
+  # Test: src-tauri/tests/it/scalping.rs "delete_and_re_add_during_an_exit_sends_exactly_one_exit"
+  @FR-SCL-31
+  Scenario: A stop moved at the last moment is obeyed
+    Given the price has reached a stop at 95 and the exit is being prepared
+    When the trader moves the stop to 90
+    Then no exit goes out for the old stop
+    And the stop at 90 is kept
+
+  # Source: src-tauri/src/scalping/monitor/exits.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_exit_needing_more_than_100_orders_is_refused_and_the_stop_stays"
+  @FR-SCL-32 @FR-SCL-36
+  Scenario: An absurdly large exit is refused
+    Given the position book shows a quantity that would need 101 exit orders
+    When the price reaches the stop
+    Then no order goes out and the stop stays
+    And the trader is told once why
+
+  # Unclear answers
+
+  # Source: src-tauri/src/scalping/unconfirmed.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_unconfirmed_entry_is_not_sent_again_until_the_book_settles_it"
+  # Test: src-tauri/tests/it/scalping.rs "an_unconfirmed_scalping_order_survives_a_restart"
+  @FR-SCL-33
+  Scenario: An entry without an answer is not sent twice
+    Given an entry reached the broker and its answer was lost
+    When the trader clicks again for the same contract
+    Then the order is refused because the last one was not confirmed
+    When the order book shows the first entry
+    Then it joins the scalping list
+    And the contract can be traded again
+
+  # Source: src-tauri/src/scalping/monitor/reconcile.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_uncertain_scalping_exit_is_not_sent_again_until_the_book_settles_it"
+  @FR-SCL-33
+  Scenario: An exit without an answer is settled from the order book
+    Given an exit was sent and its answer was lost
+    When the price goes on falling
+    Then no second exit goes out
+    When the order book shows an exit filled for that contract and the position is flat
+    Then the stop is cleared
+
+  # Source: src-tauri/src/scalping/unconfirmed.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
+  # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"
+  @FR-SCL-34
+  Scenario: Only the trader releases an order the broker never shows
+    Given a Live order was not confirmed and the order book never shows it
+    When a long time has passed
+    Then the order is listed on the Health page and the contract is still refused
+    When the trader checks the broker and marks it not placed
+    Then the contract can be traded again
+
+  # Source: src-tauri/src/scalping/service/mod.rs
+  # Source: src/components/scalping/StopsUnavailable.tsx
+  # Test: src-tauri/tests/it/scalping.rs "an_unreadable_stop_list_is_unavailable_not_empty"
+  # Test: src/components/scalping/StopsUnavailable.test.tsx "says the stops shown may be out of date when the list could not be read"
+  @FR-SCL-35
+  Scenario: Stops that cannot be read are not shown as none
+    Given a position has a stop that OpenAlgo is watching
+    When the saved stops cannot be read
+    Then the page says the stops shown may be out of date
+    And OpenAlgo goes on enforcing the stop
+
+  # Source: src-tauri/src/scalping/monitor/consumer.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_sync_that_cannot_read_the_stops_tries_again_and_tells_the_trader"
+  @FR-SCL-35 @FR-SCL-36
+  Scenario: Reading the stops is tried again until it works
+    Given the saved stops cannot be read when a broker connects
+    When three reads in a row have failed
+    Then the trader is told once that recent stops may not be watched
+    When the stops can be read again
+    Then they are watched without being saved again
+
+  # Source: src-tauri/src/services/broker_switch.rs
+  # Test: src-tauri/src/server/tests/broker_config.rs "switch_row1_running_live_automation_refuses_the_switch_and_names_it"
+  @FR-SCL-37
+  Scenario: The broker cannot be switched away from protected positions
+    Given 1 Live position is under scalping protection
+    When the trader switches to another broker
+    Then the switch is refused and the message names the protected position
+    And the connected broker stays connected
+
+  # Source: src-tauri/src/services/update/warning.rs
+  # Test: src-tauri/src/services/update/warning.rs "a_live_warning_names_every_item_in_a_traders_words"
+  @FR-SCL-38
+  Scenario: Closing OpenAlgo warns about protected positions
+    Given 1 Live position is under scalping protection
+    When the trader is about to close OpenAlgo
+    Then a warning says stops and targets are not checked until it opens again

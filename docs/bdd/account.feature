@@ -1,0 +1,269 @@
+Feature: Books, funds, margin and P&L
+  The trader and the API clients see what the broker, or sandbox mode, says is
+  there. What could not be read is said to be unread, never shown as nothing.
+
+  Background:
+    Given a trader signed in to OpenAlgo with a broker connected
+
+  # -------------------------------------------------- which account is read
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/tests/it/webui2.rs "dashboard_funds"
+  @FR-ACC-01 @FR-ACC-07
+  Scenario: The mode decides whose money is shown
+    Given the broker reports 125,000.50 of available cash
+    When the Dashboard is opened in Live mode
+    Then it shows 125,000.50
+    When the trader switches to analyzer mode
+    Then it shows the sandbox balance of 1,00,00,000
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/tests/it/api_v1_events.rs "an_unreadable_analyzer_mode_refuses_orders_and_sends_nothing_live"
+  @FR-ACC-01
+  Scenario: The mode cannot be read
+    Given the saved analyzer mode cannot be read
+    When a client asks for its positions
+    Then the request is refused
+    And the broker's positions are not shown in place of the sandbox's
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/src/brokers/groww/tests.rs "unreadable_cash_order_book_is_an_error"
+  # Test: src-tauri/src/brokers/groww/tests.rs "trade_book_reports_unread_fills_instead_of_inventing_them"
+  # Test: src-tauri/tests/it/webui2.rs "dashboard_funds"
+  @FR-ACC-02
+  Scenario: A book that did not arrive is not an empty book
+    Given the broker answers a request for the order book with a failure
+    When a client asks for the order book
+    Then the answer is an error with the broker's reason
+    And it is not a success with no orders
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/tests/it/broker_unread_routes.rs "motilal_unknown_positions_are_never_flat_through_the_routes"
+  # Test: src-tauri/tests/it/broker_coindcx.rs "an_unreadable_size_is_an_error_not_flat"
+  @FR-ACC-02
+  Scenario: A position whose size cannot be read is not closed
+    Given the broker sends a position without a readable size
+    When an order is sized from the position
+    Then the request is refused
+    And the position is not taken as closed
+
+  # ---------------------------------------------------------------- books
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/src/services/account_service.rs "live_order_rows_match_the_web_transform"
+  @FR-ACC-03
+  Scenario: The order book counts its orders
+    Given an open BUY, a completed SELL and a rejected SELL
+    When a client asks for the order book
+    Then it lists three orders
+    And the counts are 1 buy, 2 sell, 1 completed, 1 open and 1 rejected
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/src/services/account_service.rs "a_traded_price_averages_the_rows_only_when_they_are_the_fills"
+  @FR-ACC-04
+  Scenario: An order filled in two parts
+    Given an order for 10 filled 4 at 100 and 6 at 101
+    When a client asks for the order's status
+    Then the average price is 100.60
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/tests/it/broker_contract.rs "default_open_position_matches_symbol_exchange_product"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_books_report_exact_crypto_sizes_like_the_web"
+  @FR-ACC-05
+  Scenario Outline: How much is open
+    Given 5 SBIN are held in MIS and 2 TCS are sold short in MIS on NSE
+    When a client asks for the open position in <symbol> under <product>
+    Then the quantity is <quantity>
+
+    Examples:
+      | symbol | product | quantity |
+      | SBIN   | MIS     | 5        |
+      | SBIN   | CNC     | 0        |
+      | TCS    | MIS     | -2       |
+
+  # Source: src-tauri/src/brokers/types.rs
+  # Test: src-tauri/tests/it/api_v1_events.rs "holdings_statistics_use_the_brokers_own_totals"
+  @FR-ACC-06
+  Scenario: The broker's totals of the holdings are kept
+    Given a broker that reports its own totals, such as Angel One
+    When a client asks for the holdings
+    Then the totals are the broker's
+    But for a broker that reports none they are worked out from the rows
+
+  # Source: src-tauri/src/services/account_service.rs
+  # Test: src-tauri/src/services/account_service.rs "live_funds_are_two_decimal_strings"
+  @FR-ACC-07
+  Scenario: The five figures of the funds
+    When a client asks for the funds
+    Then the answer has the available cash, collateral, realized P&L, unrealized P&L and margin in use
+
+  # ---------------------------------------------------- margin and charges
+
+  # Source: src-tauri/src/services/market_data_service.rs
+  # Test: src-tauri/src/services/market_data_service.rs "margin_refuses_an_unknown_leg_by_name"
+  @FR-ACC-08
+  Scenario: The margin always covers every order asked about
+    Given two orders, the second with a symbol that does not exist
+    When a client asks for their margin
+    Then the request is refused and names the second order's symbol
+    And no margin of the first order alone is given
+
+  # Source: src-tauri/src/services/market_data_service.rs
+  # Test: src-tauri/src/services/market_data_service.rs "margin_without_a_web_module_is_not_supported"
+  @FR-ACC-08
+  Scenario Outline: A broker without a margin calculation
+    Given the trader is logged in to <broker>
+    When a client asks for a margin
+    Then the answer is 404, saying it is not supported for that broker
+
+    Examples:
+      | broker          |
+      | HDFC Securities |
+      | Nuvama          |
+      | Rupeezy         |
+
+  # Source: src-tauri/src/services/charges_service.rs
+  # Test: src-tauri/tests/it/webui2.rs "api_v1_charges_answers_as_the_web"
+  # Test: src-tauri/tests/it/webui2.rs "api_v1_charges_needs_no_broker_session"
+  @FR-ACC-09
+  Scenario: The charges of a delivery buy
+    Given the brokerage plan as it comes
+    When a client asks for the charges of buying 50 SBIN at 2,500 in CNC on NSE
+    Then the total is 172.28
+    And brokerage is 20.00, STT 125.00, stamp duty 19.00 and GST 4.31
+    And the answer is the same in Live and in analyzer mode, with or without a broker
+
+  # ---------------------------------------------------------------- pages
+
+  # Source: src/hooks/useOrderEventRefresh.ts
+  # Test: src/hooks/useOrderEventRefresh.test.tsx "refreshes when the broker reports a resting order filled (order_update)"
+  # Test: src/hooks/useOrderEventRefresh.test.tsx "collapses a burst of events into one refresh"
+  # Test: src/hooks/useOrderEventRefresh.test.tsx "refreshes once the connection comes back, and not when told not to"
+  @FR-ACC-10
+  Scenario: The books keep up without a click
+    Given the Order Book page is open
+    When a resting order fills at the broker
+    Then the page reads the book again
+    And five updates in one moment make one refresh
+    And after a lost connection the page reads the book once more
+
+  # Source: src/hooks/useLivePrice.ts
+  # Test: src/hooks/useLivePrice.test.tsx "takes live prices for an open position"
+  # Test: src/hooks/useLivePrice.test.tsx "keeps the REST values for a position that has been closed"
+  @FR-ACC-11
+  Scenario: Prices move only where a position is open
+    Given an open position and one squared off today, in the same symbol
+    When a new price arrives
+    Then the open position shows the new price
+    And the squared-off one keeps its figures
+
+  # Source: src/pages/OrderBook.tsx
+  # Test: src/pages/OrderBook.actions.test.tsx "offers Cancel and Modify on working orders only"
+  # Test: src/pages/OrderBook.test.tsx "offers Cancel and Modify on an SL-M order waiting for its trigger"
+  @FR-ACC-12
+  Scenario: Buttons only where they can work
+    Given an open LIMIT order, a stop order waiting for its trigger and a completed order
+    Then the first two have Cancel and Modify
+    And the completed order has neither
+
+  # Source: src/pages/Positions.tsx
+  # Test: src/pages/Positions.test.tsx "THE DEFECT: offers no Close on a position already squared off"
+  # Test: src/pages/Positions.test.tsx "keeps the closed row and its realised P&L visible"
+  # Test: src/pages/Positions.test.tsx "disables Close All when every position is squared off"
+  @FR-ACC-13
+  Scenario: A squared-off position
+    Given every position of the day is squared off
+    When the trader opens Positions
+    Then the rows are still listed with their P&L
+    And there is no Close on them and Close All cannot be pressed
+
+  # Source: src/pages/OrderBook.tsx
+  # Test: src/pages/OrderBook.actions.test.tsx "asks before cancelling all orders, and Keep Orders sends nothing"
+  @FR-ACC-14
+  Scenario: Cancel All is confirmed first
+    Given two working orders
+    When the trader presses Cancel All and then Keep Orders
+    Then nothing is cancelled
+
+  # Source: src/pages/OrderBook.tsx
+  # Source: src/pages/TradeBook.tsx
+  # Test: src/pages/OrderBook.actions.test.tsx "says so when the order book cannot be loaded"
+  # Test: src/pages/TradeBook.test.tsx "says so when the trade book cannot be loaded"
+  @FR-ACC-15
+  Scenario Outline: A page whose book cannot be read
+    Given the <book> cannot be read
+    When the trader opens its page
+    Then it says "<message>" where the table would be
+    And it does not say that there are none
+
+    Examples:
+      | book       | message                |
+      | order book | Failed to fetch orders |
+      | trade book | Failed to fetch trades |
+
+  # Source: src/pages/Positions.tsx
+  # Source: src/pages/Holdings.tsx
+  # Test: none
+  @FR-ACC-15 @no-automated-test
+  Scenario Outline: Positions and holdings that cannot be read
+    Given the <book> cannot be read
+    When the trader opens the page
+    Then it says "<message>" where the table would be
+
+    Examples:
+      | book      | message                   |
+      | positions | Failed to fetch positions |
+      | holdings  | Failed to fetch holdings  |
+
+  # ---------------------------------------------------------- P&L Tracker
+
+  # Source: src-tauri/src/services/pnl_tracker_service.rs
+  # Test: src-tauri/src/services/pnl_tracker_service.rs "round_trip_mtm_then_realized"
+  # Test: src-tauri/tests/it/webui2.rs "pnl_tracker_shapes"
+  @FR-ACC-16
+  Scenario: A trade opened and closed in the morning
+    Given 10 SBIN bought at 100 at 09:17 IST and sold at 103 at 09:20 IST
+    When the trader opens PnL Tracker at 09:25 IST
+    Then the line is at 0 from 09:15 IST until the first trade
+    And it follows the price while the position was open
+    And it stays at 30 after the sale
+
+  # Source: src-tauri/src/services/pnl_tracker_service.rs
+  # Test: src-tauri/src/services/pnl_tracker_service.rs "a_carried_position_and_an_intraday_trip_are_two_positions"
+  # Test: src-tauri/src/services/pnl_tracker_service.rs "a_converted_position_is_drawn_once"
+  @FR-ACC-17
+  Scenario: Nothing is counted twice or left out
+    Given a carried NRML position worth 55 today
+    And an MIS trade in the same contract that made 30
+    When the trader opens PnL Tracker
+    Then the day's P&L is 85
+    And a position converted from MIS to CNC is counted once
+
+  # Source: src-tauri/src/services/pnl_capital.rs
+  # Test: src-tauri/tests/it/webui2.rs "pnl_tracker_sends_the_capital_its_percentage_is_read_against"
+  @FR-ACC-18
+  Scenario: What the percentage is read against
+    Given the account has 1,25,000.50 available and 2,500.25 in use
+    When the trader opens PnL Tracker in Live mode
+    Then the percentage is of 1,27,500.75
+    And in analyzer mode it is of the sandbox capital
+    But when the funds cannot be read, the chart is shown without a percentage
+
+  # -------------------------------------------------------------- exports
+
+  # Source: src/lib/utils.ts
+  # Source: src/pages/OrderBook.tsx
+  # Test: none
+  @FR-ACC-19 @no-automated-test
+  Scenario Outline: A book is saved as a CSV file
+    Given the <page> page has rows
+    When the trader presses Export
+    Then a file named <file> with the UTC date is saved
+    And a cell that starts with =, +, - or @ gets a quote mark in front
+
+    Examples:
+      | page       | file      |
+      | Order Book | orderbook |
+      | Trade Book | tradebook |
+      | Positions  | positions |
+      | Holdings   | holdings  |

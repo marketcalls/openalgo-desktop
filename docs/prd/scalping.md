@@ -1,0 +1,122 @@
+# Scalping terminal
+
+The page at `/scalping` for fast manual trading in index options, stocks,
+futures, commodities and currency. One key or one click sends a market order.
+Every position can carry a stop, a target and a trailing stop that OpenAlgo
+itself watches, so protection goes on when the page is closed. It is for the
+trader who takes many short trades and needs exits that never go out twice.
+
+## Scope
+
+In scope, in the desktop app and the server build alike:
+
+- choosing an instrument, sending entries, closing and cancelling
+- predefined and per-position stops, targets and trailing stops
+- the monitor that watches those stops and sends the exits
+- what happens to protection across restarts, broker sign-out, unclear
+  answers from a broker and a switch between Live and analyzer mode
+
+Out of scope: orders from other pages ([orders.md](orders.md)), the wider
+unconfirmed-order rules for the REST API ([orders.md](orders.md)), stops of
+strategies ([strategy-module-rms.md](strategy-module-rms.md)), and the feed
+that brings the prices ([market-data.md](market-data.md)).
+
+## Requirements
+
+### Keys, buttons and entries
+
+- **FR-SCL-01** One-Click is off until the trader turns it on, and the page remembers the choice; while it is off, no arrow key or order button sends an entry. (`src/pages/Scalping.tsx`)
+- **FR-SCL-02** In the Options segment, Up buys the call, Down sells the call, Right buys the put and Left sells the put; in Equity and Futures, Up and Right buy, Down and Left sell. (`src/pages/Scalping.tsx`)
+- **FR-SCL-03** A held key sends one order, arrow keys typed into a field send none, and entries less than 120 ms apart count as one. (`src/pages/Scalping.tsx`)
+- **FR-SCL-04** F6 closes the scalping positions and F7 cancels open orders whether One-Click is on or off, also while the trader types in a field. (`src/pages/Scalping.tsx`)
+- **FR-SCL-05** Every entry is a MARKET order of whole lots, at most 20 lots a click on NFO, BFO, MCX and CDS, with product MIS or NRML there and MIS or CNC on NSE and BSE. (`src-tauri/src/scalping/service/orders.rs`)
+- **FR-SCL-06** The Call and Put lists reach 50 strikes either side of ATM, and building them costs one quote for the underlying, not one per strike. (`src-tauri/src/scalping/service/mod.rs`)
+- **FR-SCL-07** An entry from the terminal is the trader's own action: it goes straight to the broker or the sandbox and never waits in Action Center. (`src-tauri/src/scalping/service/orders.rs`)
+- **FR-SCL-08** An entry is listed under the side it was sent to, Live or sandbox, also when analyzer mode is switched while the order is on its way. (`src-tauri/src/scalping/service/orders.rs`)
+
+### Positions, closing and prices on the page
+
+- **FR-SCL-09** The page lists, and Close All closes, only positions opened from the terminal; every other position in the account stays as it is. (`src-tauri/src/scalping/store.rs`)
+- **FR-SCL-10** A close larger than the freeze limit goes out as several orders, each a whole number of lots within the limit. (`src-tauri/src/services/batch_order_service.rs`)
+- **FR-SCL-11** Closing part of a position is refused unless the quantity is a whole number of lots. (`src-tauri/src/scalping/service/orders.rs`)
+- **FR-SCL-12** The quantity shown is the broker's position book's, so a leg that was closed reads flat even when the day's trades do not balance. (`src/lib/scalpingRows.ts`)
+- **FR-SCL-13** The page shows a live price while it is less than 5 seconds old, and a polled quote after that. (`src/lib/scalpingTick.ts`)
+
+### Setting a stop, a target and a trail
+
+- **FR-SCL-14** A predefined stop and target, in points or percent, are placed on every accepted entry, measured from a live price less than 5 seconds old or else from a quote read at that moment. (`src/lib/scalpingPredefinedStop.ts`)
+- **FR-SCL-15** When neither price can be had, the entry stands and a message that stays on screen says the position has no stop. (`src/lib/scalpingPredefinedStop.ts`)
+- **FR-SCL-16** An entry is not sent while a predefined stop or target is switched on without a usable value. (`src/lib/scalpingPredefinedStop.ts`)
+- **FR-SCL-17** A stop is shown only after OpenAlgo has saved it, and a save or a removal that fails says so and leaves the dialog open. (`src/hooks/useTrailingSL.ts`)
+- **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
+
+### Watching the stop
+
+- **FR-SCL-19** A stop or target acts on the first price that touches or crosses it, and the stop wins when a price would meet both. (`src-tauri/src/risk/position.rs`)
+- **FR-SCL-20** A trailing stop starts at 1 point of profit, follows the best price at the chosen step and never moves against the trader. (`src-tauri/src/risk/position.rs`)
+- **FR-SCL-21** Stops are watched by OpenAlgo, not by the page, for Live and sandbox positions at the same time, for as long as a broker is connected; the saved stops are taken up again at the next connection. (`src-tauri/src/scalping/monitor/mod.rs`)
+- **FR-SCL-22** One breach sends one exit, however many prices arrive at once. (`src-tauri/src/scalping/monitor/mod.rs`)
+- **FR-SCL-23** An exit goes to the side its position was opened in: a Live position exits at the broker also in analyzer mode, and a sandbox position exits in the sandbox. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-24** A Live stop exits only through the broker account it was set on; in another account nothing is read or sent and the stop stays. (`src-tauri/src/scalping/monitor/exits.rs`)
+
+### Protection until the position is flat
+
+- **FR-SCL-25** A stop is cleared only when every exit order has ended and the position book shows the position flat, never because the broker accepted an exit. (`src-tauri/src/scalping/monitor/reconcile.rs`)
+- **FR-SCL-26** An exit that is refused, rejected or partly filled is tried again after 3 seconds, for only the part that is neither filled nor still working. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-27** A position missing from the position book is not taken as flat, and one that reads zero with no exit filled keeps its stop for 30 seconds before it is cleared. (`src-tauri/src/scalping/monitor/attempt.rs`)
+- **FR-SCL-28** An exit order is saved before it is sent, and one that cannot be saved is not sent. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-29** After a restart, an exit that was on its way is looked up in the order book and never sent a second time. (`src-tauri/src/scalping/monitor/attempt.rs`)
+- **FR-SCL-30** Exit orders from before the last 03:00 IST are treated as ended when OpenAlgo starts, and the stop protects the position again. (`src-tauri/src/scalping/monitor/mod.rs`)
+- **FR-SCL-31** A stop that is changed or removed while its exit is being prepared is obeyed as it stands now: the old decision sends nothing. (`src-tauri/src/scalping/monitor/exits.rs`)
+- **FR-SCL-32** An exit that would need more than 100 orders is refused with an alert, and the stop stays. (`src-tauri/src/scalping/monitor/exits.rs`)
+
+### When something is unclear
+
+- **FR-SCL-33** An entry or exit whose answer was lost is not sent again: orders for that contract are refused until the order book settles it, also after a restart. (`src-tauri/src/scalping/unconfirmed.rs`)
+- **FR-SCL-34** A Live order the broker's book never shows is held on the Health page until the trader marks it not placed; time alone never releases it. (`src-tauri/src/scalping/unconfirmed.rs`)
+- **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
+- **FR-SCL-36** Each protection problem is told to the trader once, not on every price. (`src-tauri/src/scalping/monitor/mod.rs`)
+- **FR-SCL-37** Switching to another broker is refused while Live positions are under scalping protection, and the message names them. (`src-tauri/src/services/broker_switch.rs`)
+- **FR-SCL-38** Closing OpenAlgo with protected Live positions warns first that stops and targets are not checked until it opens again. (`src-tauri/src/services/update/warning.rs`)
+
+## Limits and defaults
+
+| Item | Value | Read from |
+| --- | --- | --- |
+| Strikes offered either side of ATM | 50 | `src/pages/Scalping.tsx` |
+| Most lots in one click | 20 | `src-tauri/src/scalping/monitor/mod.rs` |
+| Most quantity in one order | 1,00,000 | `src-tauri/src/scalping/service/mod.rs` |
+| Two entries counted as one | under 120 ms apart | `src/pages/Scalping.tsx` |
+| Live price counted as fresh | under 5 seconds old | `src/pages/Scalping.tsx` |
+| Chart timeframes | 1m, 5m, 15m; charts are off by default | `src/pages/Scalping.tsx` |
+| Default segment, quantity and product | Options, 1 lot, NRML | `src/pages/Scalping.tsx` |
+| Trailing starts at | 1 point of profit | `src-tauri/src/risk/models.rs` |
+| A trailing stop is saved | at most every 1.5 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
+| A trailing stop is shown on the page | at most every second | `src-tauri/src/scalping/monitor/mod.rs` |
+| Wait before a refused exit is tried again | 3 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
+| Position book read again when the leg is missing | 2 more times, 300 ms apart | `src-tauri/src/scalping/monitor/attempt.rs` |
+| Unexplained zero before a stop is cleared | 30 seconds | `src-tauri/src/scalping/monitor/mod.rs` |
+| Most orders in one exit | 100 | `src-tauri/src/services/batch_order_service.rs` |
+| Saved stops that cannot be read | tried again after 0.5 s, at most 30 s apart; told after 3 failures | `src-tauri/src/scalping/monitor/consumer.rs` |
+
+## Different from OpenAlgo web
+
+- A stop is cleared when the position is flat. The web clears it when the
+  broker accepts the exit, so a rejected exit left no protection.
+- A position book that cannot be read refuses the exit and keeps the stop. The
+  web takes the stored quantity, which can sell what is no longer held.
+- Stops of Live and sandbox positions are watched together. The web watches
+  the mode that is on, so switching to analyzer mode leaves Live stops unseen.
+- The exit order is saved first, so a restart cannot send it twice.
+- Predefined stops are measured from a fresh price, and a missing price is
+  said aloud. The web uses whatever tick it holds, or skips the stop silently.
+- A stop shows after it is saved. The web shows it first and drops the error.
+- Saved stops that cannot be read show as out of date. The web shows an empty
+  list, which reads as "nothing is protected".
+
+## Related
+
+- Feature file: [scalping.feature](../bdd/scalping.feature)
+- Reference: [scalping.md](../scalping.md)
+- Related requirements: [orders.md](orders.md), [sandbox.md](sandbox.md),
+  [market-data.md](market-data.md), [brokers.md](brokers.md)

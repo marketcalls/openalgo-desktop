@@ -1,0 +1,85 @@
+# Books, funds, margin and P&L
+
+What the trader has and owes: today's orders and trades, open positions,
+holdings, funds, the margin and charges of a trade, and how the day's P&L ran.
+The Dashboard, Order Book, Trade Book, Positions, Holdings and PnL Tracker pages
+show it; API clients read the same books, and exits are sized from them.
+
+## Scope
+
+In: reading the books and funds in Live and in analyzer mode, the figures
+computed from them, the pages, CSV exports, and what is shown when a read fails.
+Both builds behave the same.
+
+Out: placing, changing and cancelling orders ([Orders](orders.md)), how sandbox
+mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
+([Strategies](strategy-module-rms.md)), and the feed the live prices come from
+([Market data](market-data.md)).
+
+## Requirements
+
+### Which account is read
+
+- **FR-ACC-01** In Live mode the books and funds come from the broker that is logged in, in analyzer mode from sandbox mode; when the mode cannot be read, the request is refused. (`src-tauri/src/services/account_service.rs`)
+- **FR-ACC-02** A book the broker did not deliver is an error with the reason, never an empty book, and a position whose size cannot be read is never shown as closed. (`src-tauri/src/services/account_service.rs`)
+
+### The books
+
+- **FR-ACC-03** The order book lists every order of the day with its status, and counts the buy, sell, completed, open and rejected ones. (`src-tauri/src/services/account_service.rs`)
+- **FR-ACC-04** An order's status names the average price it traded at once it is complete: the average over its fills where the trade book lists each fill. (`src-tauri/src/services/account_service.rs`)
+- **FR-ACC-05** Open position answers the size held in one symbol, exchange and product, negative when short and 0 when there is none. (`src-tauri/src/services/account_service.rs`)
+- **FR-ACC-06** Holdings carry the broker's own totals where it reports them, else totals worked out from the rows. (`src-tauri/src/brokers/types.rs`)
+- **FR-ACC-07** Funds show the available cash, the collateral, the realized and unrealized P&L and the margin in use. (`src-tauri/src/services/account_service.rs`)
+
+### Margin and charges
+
+- **FR-ACC-08** The margin of a set of orders is the broker's own figure for all of them together; an order whose symbol is unknown refuses the whole request by name. (`src-tauri/src/services/market_data_service.rs`)
+- **FR-ACC-09** The charges of a trade can be asked for before it is placed, line by line, in either mode and without a broker, under the brokerage plan the trader saved. (`src-tauri/src/services/charges_service.rs`)
+
+### The pages
+
+- **FR-ACC-10** Orders, trades and positions refresh by themselves when an order is placed, changes status at the broker, or the connection to the app comes back; a burst of such events makes one refresh. (`src/hooks/useOrderEventRefresh.ts`)
+- **FR-ACC-11** The price and P&L of an open position move with the feed; a closed position keeps its final figures. (`src/hooks/useLivePrice.ts`)
+- **FR-ACC-12** Cancel and Modify are offered on orders that are still working, a stop waiting for its trigger included, and on no others. (`src/pages/OrderBook.tsx`)
+- **FR-ACC-13** A squared-off position stays listed with its P&L and cannot be closed again. (`src/pages/Positions.tsx`)
+- **FR-ACC-14** Cancel All asks before it sends anything. (`src/pages/OrderBook.tsx`)
+- **FR-ACC-15** When a book cannot be read, its page says so in place of the table, never that there are no orders, trades or positions. (`src/pages/OrderBook.tsx`)
+
+### P&L Tracker
+
+- **FR-ACC-16** The PnL Tracker draws the day's P&L minute by minute from today's trades, the open and carried positions and 1-minute candles, with its highest and lowest point and the drawdown. (`src-tauri/src/services/pnl_tracker_service.rs`)
+- **FR-ACC-17** Each position is counted once: a carried one, a converted one and an intraday trade in the same contract are neither merged nor doubled. (`src-tauri/src/services/pnl_tracker_service.rs`)
+- **FR-ACC-18** The day's percentage is read against the account's margin in Live mode and the sandbox capital in analyzer mode; when neither is known, no percentage is shown. (`src-tauri/src/services/pnl_capital.rs`)
+
+### Exports
+
+- **FR-ACC-19** Order Book, Trade Book, Positions and Holdings export the rows on the page as a CSV file named with the UTC date, and no cell can run as a formula in a spreadsheet. (`src/lib/utils.ts`)
+
+## Limits and defaults
+
+| What | Value |
+| --- | --- |
+| Refresh after an order event | 500 milliseconds after the first, one for a burst |
+| A live price counts as fresh for | 5 seconds |
+| Quotes when the feed gives no price | Every 30 seconds |
+| Pages pause live prices | 5 seconds after the tab is hidden |
+| Start of the P&L chart | 09:15 IST |
+| Margin not offered by the app | HDFC Securities, Nuvama and Rupeezy (404) |
+
+## Different from OpenAlgo web
+
+- A margin request with an unknown symbol is refused; the web leaves that order
+  out and gives the total of the rest.
+- An order filled in parts answers the average over its fills; the web can
+  answer one fill's price.
+- The P&L Tracker reads its percentage against the account's real capital; the
+  web always divides by 1,00,000.
+- The P&L Tracker keeps two products in one contract apart; the web merges them.
+
+## Related
+
+- Scenarios: [account.feature](../bdd/account.feature)
+- For traders:
+  [Positions and holdings](../userguide/14-positions-holdings/README.md),
+  [PnL Tracker](../userguide/24-pnl-tracker/README.md)
+- API clients: [Account services](../api/README.md)
