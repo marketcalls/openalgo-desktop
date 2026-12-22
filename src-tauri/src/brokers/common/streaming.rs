@@ -54,10 +54,11 @@
 //!   `NumberForm::Double` (Jainam's 1105 text event), for this packet;
 //!   `t.time_text = Some(TimeText::TimeOfDay)` for the text form of its trade
 //!   time (Definedge passes `HH:MM:SS` or epoch seconds through).
-//! * **Fractions of a coin:** `t.sizes.volume = Some(0.4)` beside the whole
-//!   `t.volume` (0), and `d.sizes = BookSizes::of(..)` beside a book's whole
-//!   levels and totals (`common::sizes`): the frames send the exact sizes, as
-//!   doubles. Left empty by every broker of whole units.
+//! * **Fractions of a coin:** `t.sizes = Sizes { volume: Some(0.4), .. }
+//!   .boxed()` beside the whole `t.volume` (0), and `d.sizes =
+//!   BookSizes::of(..)` beside a book's whole levels and totals
+//!   (`common::sizes`): the frames send the exact sizes, as doubles. Left
+//!   empty by every broker of whole units.
 //! * **Broker-only fields** ([`BrokerField`]): `t.broker_fields.set(
 //!   BrokerField::IndicativeEquilibriumPrice, BrokerValue::Float(v))`. The
 //!   set of keys is fixed in `fields.rs`, so a broker field can never
@@ -226,12 +227,18 @@ pub struct NormalizedTick {
     #[serde(skip_serializing_if = "AbsentFields::is_empty")]
     pub cleared: AbsentFields,
     /// The exact sizes behind this packet's whole ones, where they can be
-    /// fractions of a coin (`common::sizes`).
-    #[serde(skip_serializing_if = "Sizes::is_empty")]
-    pub sizes: Sizes,
+    /// fractions of a coin (`common::sizes`); read with `exact_sizes`. Boxed,
+    /// so the ticks of brokers of whole units stay as small as they were.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sizes: Option<Box<Sizes>>,
 }
 
 impl NormalizedTick {
+    /// The packet's exact sizes, each `None` where it has only a whole one.
+    pub fn exact_sizes(&self) -> Sizes {
+        self.sizes.as_deref().copied().unwrap_or_default()
+    }
+
     /// Fill `change` / `change_percent` from `ltp` and `close`.
     pub fn derive_change(&mut self) {
         if self.close > 0.0 && self.ltp > 0.0 {

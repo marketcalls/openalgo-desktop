@@ -450,13 +450,13 @@ impl CoinDcxFeed {
             change_percent: f.change_percent.unwrap_or(0.0),
             timestamp_ms: now,
             absent: NEVER_SENT,
-            sizes: Sizes {
-                volume: f.volume,
-                oi: f.oi,
-                bid_quantity: f.bid_qty,
-                ask_quantity: f.ask_qty,
-                ..Default::default()
-            },
+            ..Default::default()
+        };
+        let mut exact = Sizes {
+            volume: f.volume,
+            oi: f.oi,
+            bid_quantity: f.bid_qty,
+            ask_quantity: f.ask_qty,
             ..Default::default()
         };
         t.extras.bid_price = f.bid_price;
@@ -489,13 +489,14 @@ impl CoinDcxFeed {
                 let (_, _, sizes) = b.shown();
                 t.total_buy_quantity = whole(sizes.total_buy);
                 t.total_sell_quantity = whole(sizes.total_sell);
-                (t.sizes.total_buy, t.sizes.total_sell) = (sizes.total_buy, sizes.total_sell);
+                (exact.total_buy, exact.total_sell) = (sizes.total_buy, sizes.total_sell);
             }
             None => {
                 t.mark_absent(QuoteField::TotalBuyQuantity);
                 t.mark_absent(QuoteField::TotalSellQuantity);
             }
         }
+        t.sizes = exact.boxed();
         t
     }
 

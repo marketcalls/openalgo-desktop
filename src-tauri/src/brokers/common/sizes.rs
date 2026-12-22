@@ -34,6 +34,11 @@ impl Sizes {
         *self == Self::default()
     }
 
+    /// As a tick holds them (`NormalizedTick::sizes`): nothing when empty.
+    pub fn boxed(self) -> Option<Box<Self>> {
+        (!self.is_empty()).then(|| Box::new(self))
+    }
+
     /// The exact size behind a tick's value, whichever key shows it.
     pub fn of(&self, number: Number) -> Option<f64> {
         match number {

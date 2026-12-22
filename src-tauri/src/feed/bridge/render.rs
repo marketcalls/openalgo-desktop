@@ -37,7 +37,7 @@ fn quote_fields(key: &InstrumentKey, t: &NormalizedTick, known: AbsentFields) ->
         broker_fields: t.broker_fields.clone(),
         numbers: t.numbers,
         time_text: t.time_text,
-        sizes: t.sizes,
+        sizes: t.exact_sizes(),
     }
 }
 

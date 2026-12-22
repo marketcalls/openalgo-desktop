@@ -315,41 +315,43 @@ fn take_values(s: &mut NormalizedTick, known: &mut AbsentFields, t: &NormalizedT
         sell,
     );
     take(incoming, known, F::OpenInterest, &mut s.oi, t.oi);
-    take_sizes(&mut s.sizes, incoming, t);
+    s.sizes = merged_sizes(s.exact_sizes(), incoming, t).boxed();
 }
 
 /// The exact sizes behind the whole ones the packet carries, over the
 /// snapshot's: never one packet's fraction beside another's whole number.
-fn take_sizes(s: &mut Sizes, incoming: AbsentFields, t: &NormalizedTick) {
+fn merged_sizes(mut s: Sizes, incoming: AbsentFields, t: &NormalizedTick) -> Sizes {
     use QuoteField as F;
+    let new = t.exact_sizes();
     for (taken, size, sent) in [
-        (incoming.contains(F::Volume), &mut s.volume, t.sizes.volume),
-        (incoming.contains(F::OpenInterest), &mut s.oi, t.sizes.oi),
+        (incoming.contains(F::Volume), &mut s.volume, new.volume),
+        (incoming.contains(F::OpenInterest), &mut s.oi, new.oi),
         (
             incoming.contains(F::TotalBuyQuantity),
             &mut s.total_buy,
-            t.sizes.total_buy,
+            new.total_buy,
         ),
         (
             incoming.contains(F::TotalSellQuantity),
             &mut s.total_sell,
-            t.sizes.total_sell,
+            new.total_sell,
         ),
         (
             t.extras.bid_quantity.is_some(),
             &mut s.bid_quantity,
-            t.sizes.bid_quantity,
+            new.bid_quantity,
         ),
         (
             t.extras.ask_quantity.is_some(),
             &mut s.ask_quantity,
-            t.sizes.ask_quantity,
+            new.ask_quantity,
         ),
     ] {
         if taken {
             *size = sent;
         }
     }
+    s
 }
 
 /// What a packet without a price brings (an OI-only packet, HDFC before the
@@ -360,23 +362,24 @@ fn take_sizes(s: &mut Sizes, incoming: AbsentFields, t: &NormalizedTick) {
 fn sent_without_price(t: &NormalizedTick) -> AbsentFields {
     use QuoteField as F;
     let sized = |units: i64, exact: Option<f64>| exact.map_or(units != 0, |x| x != 0.0);
+    let exact = t.exact_sizes();
     let valued = [
         (F::Open, t.open != 0.0),
         (F::High, t.high != 0.0),
         (F::Low, t.low != 0.0),
         (F::Close, t.close != 0.0),
-        (F::Volume, sized(t.volume, t.sizes.volume)),
+        (F::Volume, sized(t.volume, exact.volume)),
         (F::AveragePrice, t.average_price != 0.0),
         (F::LastQuantity, t.last_quantity != 0),
         (
             F::TotalBuyQuantity,
-            sized(t.total_buy_quantity, t.sizes.total_buy),
+            sized(t.total_buy_quantity, exact.total_buy),
         ),
         (
             F::TotalSellQuantity,
-            sized(t.total_sell_quantity, t.sizes.total_sell),
+            sized(t.total_sell_quantity, exact.total_sell),
         ),
-        (F::OpenInterest, sized(t.oi, t.sizes.oi)),
+        (F::OpenInterest, sized(t.oi, exact.oi)),
     ];
     let sent = valued
         .into_iter()
