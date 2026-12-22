@@ -1798,6 +1798,12 @@ differences with their reasons):
   that kind goes through `claim_signed_in` (or `session_checks::claim`),
   never through the account exemption alone: a stolen cookie replayed from
   many addresses must not get a guess per address.
+- A pool strangers can enter before they authenticate makes place when it
+  is full (the oldest entry of whoever holds the most leaves); it never
+  refuses the next caller, or a few sockets held open keep every client out
+  (the feed's `waiting` room, 2026-12-22 review, M1). nginx's own limits
+  for a path stay above the app's (`server/nginx/openalgo-http.conf`): a
+  webhook burst nginx refuses is lost orders (H3).
 - An authenticated market data feed client (8765) is closed, with the
   web's `AUTHENTICATION_ERROR` frame and then 4401, whenever the API-key
   cache is cleared (`ApiKeyCache::clear`: a regenerated key, a password

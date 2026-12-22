@@ -113,6 +113,9 @@ the security review of this release; both builds have them.
   an hour, from wherever it is used, before it is signed out, so a stolen
   session cannot be used to guess them; the answer that signs it out says
   so.
+- **The market data feed keeps its places for clients that sent their API
+  key**: connections from the network or a tunnel that never do wait apart,
+  in a small room that makes place for the next caller.
 - **On the server, the stored authenticator secret is never sent to a
   browser**: Profile shows a new one only after your password, once, never
   cached, and turns it on only after a code from the app. The Chartink and

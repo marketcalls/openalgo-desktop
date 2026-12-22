@@ -174,7 +174,14 @@ per-address request limits on `/api/v1` (100 a second) still apply to
 this computer, as on the web. The market data feed keeps a pool of 64
 connections for this computer's programs, apart from `max_connections`
 for every other caller, so devices on the network and tunnel callers can
-never fill it. Before the handshake, loopback connections (this computer
+never fill it. Those other callers take a place in `max_connections` only
+once they authenticate; until then they wait in a room of 64, 16 per
+address, which makes place when it is full (the oldest connection of the
+address holding the most leaves, closed with 1013) rather than refusing the
+next caller, so strangers who never authenticate keep no client out
+(pre-release review 2026-12-22, M1; `feed::server::waiting`); on the
+server nginx also caps one address at 40 connections. Before the
+handshake, loopback connections (this computer
 and the tunnel, not yet told apart) share a pending pool; a flood of slow
 handshakes through the public tunnel could fill it and delay a local
 client, but each holds its place for at most the 3-second loopback

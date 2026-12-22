@@ -37,6 +37,7 @@ mod budget;
 mod conn;
 mod device;
 mod session;
+mod waiting;
 
 pub use budget::FrameBudget;
 
@@ -64,6 +65,9 @@ pub struct FeedConfig {
     /// caller (devices on the network, the tunnel), so they can never fill
     /// it (availability guarantee G1).
     pub local_connections: usize,
+    /// Connections of those other callers that have not authenticated: the
+    /// room beside `max_connections` they wait in ([`waiting`]).
+    pub waiting_connections: usize,
     pub max_message_bytes: usize,
     /// Control frames (acks, errors, order updates) a client may leave
     /// unread before it is disconnected.
@@ -337,6 +341,7 @@ impl Default for FeedConfig {
             loopback_handshake_timeout: Duration::from_secs(3),
             max_connections: 256,
             local_connections: 64,
+            waiting_connections: 64,
             max_message_bytes: 1024 * 1024,
             control_queue_cap: 1024,
             max_subscriptions_per_client: 3000,
@@ -385,10 +390,12 @@ struct Shared {
     active: AtomicUsize,
     /// Open connections per non-loopback address.
     per_address: parking_lot::Mutex<HashMap<std::net::IpAddr, usize>>,
-    /// Connections of callers other than this computer: devices on the
-    /// network (from accept) and tunnel callers (once the handshake shows
-    /// them); capped by `max_connections`.
+    /// Authenticated connections of callers other than this computer
+    /// (devices on the network, visitors through the proxy, the tunnel);
+    /// capped by `max_connections`.
     network: AtomicUsize,
+    /// Their connections that have not authenticated.
+    waiting: waiting::WaitingRoom,
     /// This computer's connections; capped by `local_connections`.
     local: AtomicUsize,
     /// Loopback connections still in the handshake (this computer or the
@@ -483,6 +490,7 @@ port in Server Settings.",
         next_id: AtomicU64::new(1),
         active: AtomicUsize::new(0),
         network: AtomicUsize::new(0),
+        waiting: waiting::WaitingRoom::new(cfg.waiting_connections),
         local: AtomicUsize::new(0),
         pending_loopback: AtomicUsize::new(0),
         per_address: parking_lot::Mutex::new(HashMap::new()),
@@ -567,8 +575,6 @@ async fn accept_loop(listener: TcpListener, shared: Arc<Shared>, token: Cancella
                 }
                 if loopback {
                     shared.pending_loopback.fetch_add(1, Ordering::Relaxed);
-                } else {
-                    shared.network.fetch_add(1, Ordering::Relaxed);
                 }
                 shared.active.fetch_add(1, Ordering::Relaxed);
                 conns.spawn(serve_conn(
