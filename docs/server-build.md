@@ -475,7 +475,9 @@ openalgo-server mcp    ...              # the existing stdio MCP server, unchang
   `docker logs` stores them. No ANSI colours when not a terminal.
 - `config` writes the server settings that the installers need into
   `openalgo.db` while the server is stopped (the data-folder lock enforces
-  it). It takes no secret: no broker key, password or API key is ever a
+  it; a lock file that cannot be opened refuses too, and `config` and
+  `status` run only as the data folder's owner, as `setup` does, so root
+  leaves no file the service cannot open). It takes no secret: no broker key, password or API key is ever a
   command-line argument.
 - No `.env` file, as on desktop. The installers write flags into the
   systemd unit's per-instance file or the compose `command:`, and settings

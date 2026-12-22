@@ -49,6 +49,39 @@ fn refuses_while_a_server_has_the_folder_open() {
     assert!(apply(dir.path(), ConfigChange::Show).is_ok());
 }
 
+/// L3 (pre-release review 2026-12-22): a folder another user owns is
+/// refused before a lock file is written in it, as `setup` and `reset`
+/// refuse it. Run as root, `config` left root's files in the service's
+/// folder.
+#[cfg(unix)]
+#[test]
+fn refuses_a_folder_of_another_user() {
+    use std::os::unix::fs::MetadataExt;
+    let system = Path::new("/usr");
+    // SAFETY: geteuid takes nothing and cannot fail.
+    if std::fs::metadata(system).unwrap().uid() == unsafe { libc::geteuid() } {
+        return; // The tests run as root: no such folder.
+    }
+    let e = apply(system, ConfigChange::Show).unwrap_err();
+    assert!(e.contains("belongs to another user"), "{}", e);
+    assert!(e.contains("openalgo-server config --data /usr"), "{}", e);
+}
+
+/// L3's other half: with a lock file it cannot open, a command cannot tell
+/// whether a server has the folder open, and opens nothing.
+#[cfg(unix)]
+#[test]
+fn refuses_a_folder_whose_lock_it_cannot_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let data = dir.path().join("main");
+    // Not a file: nobody can open it to write, root neither.
+    std::fs::create_dir_all(data.join(crate::db::upgrade::LOCK_FILE)).unwrap();
+    let e = apply(&data, ConfigChange::Show).unwrap_err();
+    assert!(e.contains("keeps two servers from using"), "{}", e);
+    assert!(!crate::db::upgrade::holds_stores(&data), "nothing opened");
+    assert!(DataFolderLock::acquire(&data).unwrap().is_none());
+}
+
 #[test]
 fn refuses_an_address_before_opening_anything() {
     let dir = tempfile::tempdir().unwrap();

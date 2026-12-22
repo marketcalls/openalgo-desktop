@@ -74,7 +74,7 @@ async fn open_and_serve(
     stop_request: &mut tokio::task::JoinHandle<&'static str>,
 ) -> ExitCode {
     // Held until the process ends: no second copy opens this folder.
-    let _lock = match DataFolderLock::acquire(&args.data) {
+    let _lock = match DataFolderLock::acquire_or_refuse(&args.data) {
         Ok(lock) => lock,
         Err(Refusal::InUse) => {
             refuse(&format!(

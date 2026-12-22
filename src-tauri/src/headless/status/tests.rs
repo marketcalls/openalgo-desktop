@@ -37,3 +37,20 @@ fn the_healthcheck_fails_when_nobody_answers() {
         .unwrap();
     assert_eq!(health(free), ExitCode::FAILURE);
 }
+
+/// L3 (pre-release review 2026-12-22): asking for the lock writes its file,
+/// so the status of a folder another user owns is not asked for.
+#[cfg(unix)]
+#[test]
+fn refuses_a_folder_of_another_user() {
+    use std::os::unix::fs::MetadataExt;
+    let system = Path::new("/usr");
+    // SAFETY: geteuid takes nothing and cannot fail.
+    if std::fs::metadata(system).unwrap().uid() == unsafe { libc::geteuid() } {
+        return; // The tests run as root: no such folder.
+    }
+    assert_eq!(
+        run(system, "127.0.0.1:9".parse().unwrap()),
+        ExitCode::FAILURE
+    );
+}
