@@ -12,7 +12,7 @@ use crate::feed::outbox::{Outbox, Outgoing};
 use crate::feed::protocol::code;
 use crate::feed::registry::ClientId;
 use futures_util::{SinkExt, StreamExt};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::TcpStream;
@@ -30,6 +30,9 @@ enum Pool {
     /// A loopback connection in its handshake.
     Pending,
     Local,
+    /// Another caller that has not authenticated ([`super::waiting`]).
+    Waiting,
+    /// Another caller that has.
     Network,
     /// None (refused after the handshake).
     Released,
@@ -41,22 +44,65 @@ struct ClientGuard {
     shared: Arc<Shared>,
     id: ClientId,
     pool: Pool,
+    /// Cancelled when it must leave the waiting room for another caller.
+    leave: CancellationToken,
     remote: Option<std::net::IpAddr>,
+}
+
+impl ClientGuard {
+    /// Leave the pool this connection is in, for `pool`.
+    fn move_to(&mut self, pool: Pool) {
+        match self.pool {
+            Pool::Pending => drop_one(&self.shared.pending_loopback),
+            Pool::Local => drop_one(&self.shared.local),
+            Pool::Waiting => self.shared.waiting.leave(self.id),
+            Pool::Network => drop_one(&self.shared.network),
+            Pool::Released => {}
+        }
+        self.pool = pool;
+    }
+
+    /// Wait among the callers that have not authenticated.
+    fn wait_for_authentication(&mut self, holder: Option<std::net::IpAddr>) {
+        self.move_to(Pool::Released);
+        self.leave = self.shared.waiting.enter(self.id, holder);
+        self.pool = Pool::Waiting;
+    }
+
+    /// The connection authenticated: a caller other than this computer
+    /// takes its place in the main pool. False when that pool is full.
+    fn authenticated(&mut self) -> bool {
+        if self.pool != Pool::Waiting {
+            return true;
+        }
+        let placed = take_one(&self.shared.network, self.shared.cfg.max_connections);
+        self.move_to(if placed {
+            Pool::Network
+        } else {
+            Pool::Released
+        });
+        placed
+    }
+}
+
+/// Count one more in a pool of `cap`; false when it is full.
+fn take_one(counter: &AtomicUsize, cap: usize) -> bool {
+    counter
+        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
+            (n < cap).then_some(n + 1)
+        })
+        .is_ok()
+}
+
+fn drop_one(counter: &AtomicUsize) {
+    counter.fetch_sub(1, Ordering::Relaxed);
 }
 
 impl Drop for ClientGuard {
     fn drop(&mut self) {
         self.shared.registry.remove_client(self.id);
         self.shared.active.fetch_sub(1, Ordering::Relaxed);
-        let pool = match self.pool {
-            Pool::Pending => Some(&self.shared.pending_loopback),
-            Pool::Local => Some(&self.shared.local),
-            Pool::Network => Some(&self.shared.network),
-            Pool::Released => None,
-        };
-        if let Some(counter) = pool {
-            counter.fetch_sub(1, Ordering::Relaxed);
-        }
+        self.move_to(Pool::Released);
         if let Some(ip) = self.remote {
             release_connection(&mut self.shared.per_address.lock(), ip);
         }
@@ -167,27 +213,27 @@ async fn handshake(
     }
 }
 
-/// A loopback connection takes its place in this computer's pool or,
-/// through the tunnel, in the one every other caller shares, now that the
-/// handshake told them apart. A full pool closes it at once (false).
+/// A loopback connection takes its place in this computer's pool, or among
+/// the callers that have yet to authenticate when it came through the
+/// tunnel or the trusted proxy, now that the handshake told them apart. A
+/// full pool closes it at once (false).
 async fn take_pool_place(
     shared: &Shared,
     guard: &mut ClientGuard,
     ws: &mut WebSocketStream<TcpStream>,
     source: crate::server::source::Source,
 ) -> bool {
-    shared.pending_loopback.fetch_sub(1, Ordering::Relaxed);
-    guard.pool = Pool::Released;
-    let (counter, cap, pool) = if source == crate::server::source::Source::Local {
-        (&shared.local, shared.cfg.local_connections, Pool::Local)
+    let placed = if source == crate::server::source::Source::Local {
+        let placed = take_one(&shared.local, shared.cfg.local_connections);
+        guard.move_to(if placed { Pool::Local } else { Pool::Released });
+        placed
     } else {
-        (&shared.network, shared.cfg.max_connections, Pool::Network)
+        let room = shared.network.load(Ordering::Relaxed) < shared.cfg.max_connections;
+        if room {
+            guard.wait_for_authentication(guard.remote);
+        }
+        room
     };
-    let placed = counter
-        .try_update(Ordering::AcqRel, Ordering::Acquire, |n| {
-            (n < cap).then_some(n + 1)
-        })
-        .is_ok();
     if !placed {
         let _ = timeout(
             Duration::from_secs(2),
@@ -197,10 +243,8 @@ async fn take_pool_place(
             })),
         )
         .await;
-        return false;
     }
-    guard.pool = pool;
-    true
+    placed
 }
 
 /// A visitor through the trusted proxy, now that the handshake named it:
@@ -246,6 +290,7 @@ async fn admit_visitor(
 /// closing.
 async fn on_frame(
     session: &mut Session,
+    guard: &mut ClientGuard,
     msg: Message,
     credentials: &mut Option<tokio::sync::watch::Receiver<u64>>,
     outbox: &Outbox,
@@ -280,6 +325,10 @@ async fn on_frame(
         _ => {}
     }
     if !was_authenticated && session.user_id.is_some() {
+        if !guard.authenticated() {
+            outbox.close(1013, "Too many connections");
+            return true;
+        }
         if let Some(c) = credentials.as_mut() {
             if Some(*c.borrow_and_update()) != before {
                 if session.device.is_some() {
@@ -336,7 +385,7 @@ async fn wind_down(
 /// A new client: its id and outbox, registered, and the guard that
 /// releases both and its place in a connection pool however the
 /// connection ends. A loopback connection's pool is decided after the
-/// handshake.
+/// handshake; a device on the network waits to authenticate from here on.
 fn register(shared: &Arc<Shared>, arrival: &Arrival) -> (ClientId, Arc<Outbox>, ClientGuard) {
     let id = shared.next_id.fetch_add(1, Ordering::Relaxed);
     let outbox = Arc::new(
@@ -347,16 +396,20 @@ fn register(shared: &Arc<Shared>, arrival: &Arrival) -> (ClientId, Arc<Outbox>, 
         .with_totals(shared.losses.clone()),
     );
     shared.registry.add_client(id, outbox.clone());
-    let guard = ClientGuard {
+    let mut guard = ClientGuard {
         shared: shared.clone(),
         id,
         pool: if arrival.pending {
             Pool::Pending
         } else {
-            Pool::Network
+            Pool::Released
         },
+        leave: CancellationToken::new(),
         remote: arrival.remote,
     };
+    if !arrival.pending {
+        guard.wait_for_authentication(arrival.remote);
+    }
     (id, outbox, guard)
 }
 
@@ -403,15 +456,19 @@ pub(super) async fn serve_conn(
     token: CancellationToken,
 ) {
     let (id, outbox, mut guard) = register(&shared, &arrival);
-    let Some((mut ws, source)) =
-        handshake(stream, arrival.peer, &shared, guard.pool == Pool::Pending).await
-    else {
+    let leave = guard.leave.clone();
+    let shaken = tokio::select! {
+        shaken = handshake(stream, arrival.peer, &shared, arrival.pending) => shaken,
+        _ = leave.cancelled() => None,
+    };
+    let Some((mut ws, source)) = shaken else {
         return;
     };
-    if guard.pool == Pool::Pending && !take_pool_place(&shared, &mut guard, &mut ws, source).await {
+    // Before its place: a visitor refused here makes nobody leave.
+    if !admit_visitor(&shared, &mut guard, &mut ws, source).await {
         return;
     }
-    if !admit_visitor(&shared, &mut guard, &mut ws, source).await {
+    if arrival.pending && !take_pool_place(&shared, &mut guard, &mut ws, source).await {
         return;
     }
     let (sink, mut stream) = ws.split();
@@ -419,7 +476,7 @@ pub(super) async fn serve_conn(
     // The session outlives the wind-down: its late releases are aborted
     // with it, after the writer has finished.
     let mut session = new_session(id, source, &shared, &outbox);
-    let end = run_session(&mut session, &mut stream, &mut writer, &token).await;
+    let end = run_session(&mut session, &mut guard, &mut stream, &mut writer, &token).await;
     wind_down(writer, end.writer_done, end.closing, &mut stream).await;
 }
 
@@ -505,6 +562,7 @@ fn on_ping_tick(last_seen: Instant, shared: &Shared, session: &Session, outbox: 
 async fn on_read(
     msg: Option<Result<Message, WsError>>,
     session: &mut Session,
+    guard: &mut ClientGuard,
     credentials: &mut Option<tokio::sync::watch::Receiver<u64>>,
     outbox: &Outbox,
     last_seen: &mut Instant,
@@ -519,7 +577,7 @@ async fn on_read(
         }
     };
     let max = session.shared.cfg.max_message_bytes;
-    if on_frame(session, msg, credentials, outbox, max).await {
+    if on_frame(session, guard, msg, credentials, outbox, max).await {
         return Turn::End { closing: true };
     }
     // Heard from it now: a slow subscribe was not its silence.
@@ -531,6 +589,7 @@ async fn on_read(
 /// shutdown and the credentials changing, until one of them ends it.
 async fn run_session(
     session: &mut Session,
+    guard: &mut ClientGuard,
     stream: &mut WsStream,
     writer: &mut AbortOnDrop,
     token: &CancellationToken,
@@ -550,6 +609,9 @@ async fn run_session(
     let mut credentials = shared.auth.credentials_changed();
     // Moves when a device may have lost access: a device socket re-checks.
     let mut devices = shared.auth.device_changes();
+    // Asked for while it has not authenticated and another caller needs
+    // its place.
+    let leave = guard.leave.clone();
 
     loop {
         let expiry = device_deadline(session);
@@ -571,6 +633,11 @@ async fn run_session(
                 tracing::warn!("Feed client {} stopped reading; disconnecting it", id);
                 close_now(&outbox, 1008, "client too slow")
             }
+            _ = leave.cancelled(), if session.user_id.is_none() => {
+                // Without waiting for its answer: its place is taken.
+                outbox.close(1013, "Too many connections");
+                Turn::End { closing: false }
+            }
             _ = &mut auth_deadline, if session.user_id.is_none() => {
                 tracing::info!("Feed client {} did not authenticate in time; closing", id);
                 close_now(&outbox, AUTH_TIMEOUT_CODE, "auth timeout")
@@ -581,7 +648,7 @@ async fn run_session(
                 Turn::End { closing: false }
             }
             msg = stream.next() => {
-                on_read(msg, session, &mut credentials, &outbox, &mut last_seen).await
+                on_read(msg, session, guard, &mut credentials, &outbox, &mut last_seen).await
             }
         };
         if let Turn::End { closing } = turn {
