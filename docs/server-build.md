@@ -1155,8 +1155,10 @@ Docker).
    Docker site's rule after web 9aaa5bf0e). `nginx -t` before every
    reload; a failed test restores the old file.
 7. `ufw default deny incoming`, allow ssh, every port in sshd's own
-   settings (`sshd -T`, each a number from 1 to 65535; never a listening
-   process's name, which any program can choose), and `Nginx Full`,
+   settings (`sshd -T`: `port` and the ports of `listenaddress`) and of
+   `ssh.socket` while systemd listens for it (each a number from 1 to
+   65535; never a listening process's name, which any program can
+   choose), and `Nginx Full`,
    enable. This runs before step 6's certificate (a VPS image with ufw on
    and only SSH allowed made the HTTP-01 challenge time out); SSH is
    allowed before ufw is enabled. `change-domain.sh` lets HTTP, HTTPS and
@@ -1233,7 +1235,8 @@ site and certificate; runs `setup` for each.
 gets a certificate for the new domain (restoring everything if certbot
 fails), rewrites the site, sets `host_server` and `websocket_url`, restarts,
 and reminds the trader to change the broker's redirect URL. It finds the
-site by the instance name it was written with.
+site by the instance name it was written with. Like `update.sh` it runs only
+between 00:30 and 08:00 IST without `--force`.
 
 **`openalgo-ctl`**: `list`, `status [instance]`, `logs [instance]`,
 `restart [instance]`, `backup [instance]`, `setup [instance]`,

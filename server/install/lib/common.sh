@@ -29,6 +29,9 @@
 
 set -euo pipefail
 
+# A cron job's PATH has no sbin folder, where nginx, ufw, sshd and runuser are.
+export PATH="${PATH}:/usr/local/sbin:/usr/sbin:/sbin"
+
 OPENALGO_REPO="marketcalls/openalgo-desktop"
 OPENALGO_IMAGE="ghcr.io/marketcalls/openalgo-server"
 OPENALGO_CONF_DIR=/etc/openalgo
@@ -44,6 +47,11 @@ OPENALGO_BACKUP_ROOT=/var/backups/openalgo
 # oldest beyond this. update.sh's own copy lives only for its update.
 OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
+# The files and openalgo-ctl install-docker.sh puts on a host without the
+# package (install_tools).
+OPENALGO_TOOLS=/usr/local/share/openalgo-server
+# shellcheck disable=SC2034 # used by install-docker.sh
+OPENALGO_TOOLS_CTL=/usr/local/bin/openalgo-ctl
 OPENALGO_LOG_DIR=/var/log/openalgo-install
 OPENALGO_BIN=/usr/bin/openalgo-server
 OPENALGO_USER=openalgo
@@ -104,7 +112,7 @@ declare -A SETUP_LINK_SAID=()
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=4
+OPENALGO_COMMON_API=5
 
 # ---------------------------------------------------------------- messages
 
@@ -533,6 +541,32 @@ configure_public_address() {
         || check_status "Could not set the feed's address."
 }
 
+# Sets the instance's public address, then writes its domain file: a file
+# that is there says the address was set. The instance must be stopped.
+set_domain() {
+    local kind="$1" instance="$2" domain="$3"
+    configure_public_address "$kind" "$instance" "$domain"
+    case "$kind" in
+        native) printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain" ;;
+        docker) printf '%s\n' "$domain" > "${OPENALGO_DOCKER_ROOT}/${instance}/domain" ;;
+    esac
+}
+
+# Refuses to set up <instance>, whose files are there, for a domain other
+# than its own. One without a domain was cut short before its address was
+# set, and would refuse every request for it: set now.
+keep_domain() {
+    local kind="$1" instance="$2" domain="$3" have
+    have=$(instance_domain "$instance")
+    if [ -z "$have" ]; then
+        check_domain_free "$domain" "$instance"
+        set_domain "$kind" "$instance" "$domain"
+        CHANGED=1
+    elif [ "$have" != "$domain" ]; then
+        die "Instance ${instance} already serves ${have}. To move it to ${domain}, use change-domain.sh."
+    fi
+}
+
 # `openalgo-server <command> --data <folder> <rest>`, native or Docker, as
 # the service's user (the data folder's owner; the commands refuse a folder
 # another user owns). setup, reset and two-factor ask on the terminal, so in
@@ -598,13 +632,15 @@ read_admin_account() {
         read -r owner mode < <(stat -c '%u %a' "$ADMIN_PASSWORD_FILE")
         [ "$owner" = 0 ] && [ $((8#${mode} & 8#077)) -eq 0 ] \
             || die "${ADMIN_PASSWORD_FILE} must belong to root and be readable by root only (sudo chown root: ${ADMIN_PASSWORD_FILE}; sudo chmod 600 ${ADMIN_PASSWORD_FILE}). Nothing was installed."
-        IFS= read -r ADMIN_PASSWORD < "$ADMIN_PASSWORD_FILE" || [ -n "$ADMIN_PASSWORD" ]
+        # read fails on a last line without its newline, and on an empty
+        # file: the rules below then say what is missing.
+        IFS= read -r ADMIN_PASSWORD < "$ADMIN_PASSWORD_FILE" || true
     elif [ "$ADMIN_PASSWORD_STDIN" -eq 1 ]; then
         if [ -t 0 ]; then
             IFS= read -r -s -p "Password for ${ADMIN_USER} (not shown): " ADMIN_PASSWORD || true
             echo >&2
         else
-            IFS= read -r ADMIN_PASSWORD || [ -n "$ADMIN_PASSWORD" ]
+            IFS= read -r ADMIN_PASSWORD || true
         fi
     else
         die "A scripted account needs its password: --admin-password-file <file> or --admin-password-stdin."
@@ -906,6 +942,41 @@ instance_running() {
     esac
 }
 
+# Instances this run stopped for a while. An entry script sets
+# `trap start_stopped EXIT`, so a step that dies (die exits the script, even
+# inside `|| rc=1`: the package manager's lock held past its timeout, a full
+# disk), Ctrl+C or a lost SSH session does not leave traders offline: each
+# one that is not running is started again (security review 2026-12-20),
+# unless it is kept offline (start_instance). Nothing here may stop the
+# loop, a message to a terminal that is gone included.
+STOPPED=()
+stop_for_now() {
+    STOPPED+=("$1")
+    stop_instance "$1"
+}
+
+start_stopped() {
+    local i
+    for i in "${STOPPED[@]}"; do
+        instance_running "$i" && continue
+        log_message "Starting ${i} again (sign in afterwards)." "$YELLOW" || true
+        start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED" || true
+    done
+}
+
+# Refuses (exits) unless it is between 00:30 and 08:00 IST or <force> is 1:
+# after MCX's evening session, which runs to 23:55, and before the 09:00
+# pre-open, with time to sign in again. Crypto trades around the clock, so a
+# crypto run is interrupted whenever OpenAlgo restarts. <what> is what
+# restarts it, for the message.
+refuse_market_hours() {
+    local force="$1" what="$2" now
+    now=$(TZ=Asia/Kolkata date +%H%M)
+    if [ "$force" -eq 0 ] && { [ "$((10#$now))" -lt 30 ] || [ "$((10#$now))" -ge 800 ]; }; then
+        die "It is ${now:0:2}:${now:2} IST. ${what} restarts OpenAlgo, which then waits for you to sign in, so it runs only between 00:30 and 08:00 IST, after MCX closes and before the market opens. To do it now anyway: --force."
+    fi
+}
+
 # ---------------------------------------------------------------- Docker instances
 
 # docker compose in the instance's folder, so a docker-compose.override.yaml
@@ -1184,13 +1255,14 @@ package_path() {
 # docker-compose.yaml, install/...): beside this script in a checkout,
 # installed by the package or by install-docker.sh, or taken from the
 # release's signed package (release_files), never from the repository's
-# moving branch.
+# moving branch. With "fresh", never the copy install-docker.sh installed:
+# what replaces that copy comes from the checkout or this run's release.
 shared_file() {
-    local rel="$1" here candidate packaged
+    local rel="$1" here candidate packaged installed="${OPENALGO_TOOLS}/${1#install/}"
+    [ "${2:-}" != fresh ] || installed=""
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     packaged=$(package_path "$rel")
-    for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" \
-        "/${packaged}" "/usr/local/share/openalgo-server/${rel#install/}"; do
+    for candidate in "${here}/../../${rel}" "${here}/../../../${rel}" "/${packaged}" "$installed"; do
         if [ -f "$candidate" ]; then
             echo "$candidate"
             return 0
@@ -1272,7 +1344,9 @@ install_nginx_file() {
 }
 
 # Port 80 or 443 held by anything but nginx (another web server, a panel)
-# would leave nginx unable to listen: say which, before changing anything.
+# would leave nginx unable to listen: say which. The installers ask first
+# thing, before they change anything, and again before nginx is set up, for
+# a program that took the port meanwhile.
 check_web_ports() {
     local port holders
     for port in 80 443; do
@@ -1436,17 +1510,35 @@ sshd_settings() {
     sshd -T 2>/dev/null || true
 }
 
-# The ports in sshd settings on standard input, each a whole number from 1
-# to 65535. Only sshd's own settings open a port: never the name a
-# listening process gives itself, which any local program can choose.
-valid_ssh_ports() {
-    awk '$1 == "port" && $2 ~ /^[0-9]+$/ && $2 + 0 >= 1 && $2 + 0 <= 65535 {print $2 + 0}' | sort -un
+# The addresses systemd listens on for SSH while ssh.socket is on (Ubuntu
+# 22.10 and newer), as sshd's own `listenaddress` lines: the port can be set
+# there and nowhere in sshd's settings.
+ssh_socket_settings() {
+    systemctl is-active --quiet ssh.socket 2>/dev/null || return 0
+    systemctl show ssh.socket -p Listen --value 2>/dev/null \
+        | awk '$2 == "(Stream)" {print "listenaddress", $1}' || true
 }
 
-# The ports sshd listens on, so a server moved off port 22 keeps its way in
+# The ports in sshd settings on standard input, each a whole number from 1
+# to 65535: `port`, and the port of a `listenaddress` (0.0.0.0:2222,
+# [::]:2222) other than loopback. Only SSH's own settings open a port: never
+# the name a listening process gives itself, which any local program can
+# choose.
+valid_ssh_ports() {
+    awk '
+        $1 == "port" { print $2 }
+        $1 == "listenaddress" && $2 !~ /^(127\.|localhost:)/ && index($2, "[::1]") != 1 {
+            n = split($2, part, ":")
+            # An IPv6 address has a port only after its closing bracket.
+            if (n == 2 || (n > 2 && part[n - 1] ~ /\]$/)) print part[n]
+        }
+    ' | awk '/^[0-9]+$/ && $1 + 0 >= 1 && $1 + 0 <= 65535 {print $1 + 0}' | sort -un
+}
+
+# The ports SSH listens on, so a server moved off port 22 keeps its way in
 # when the firewall closes (22 is always let in as well).
 ssh_ports() {
-    sshd_settings | valid_ssh_ports
+    { sshd_settings; ssh_socket_settings; } | valid_ssh_ports
 }
 
 # Before any certificate is asked for: Let's Encrypt reaches this server on
@@ -1484,13 +1576,15 @@ open_web_ports() {
 }
 
 # The address of the SSH session running this installer, or nothing (the
-# web's fail2ban_ssh_client_ip). sudo drops SSH_CLIENT, so the terminal's
-# login record is read too; a multiplexer or a local console leaves text
-# that is not an address there ("tmux(12345).%0", ":0"), which is not used.
+# web's fail2ban_ssh_client_ip). sudo drops SSH_CLIENT and SSH_CONNECTION,
+# so the terminal's login record is read too (`who` fails without a
+# terminal); a multiplexer or a local console leaves text that is not an
+# address there ("tmux(12345).%0", ":0"), which is not used.
 ssh_client_address() {
-    local ip="${SSH_CLIENT%% *}"
-    [ -n "$ip" ] || ip="${SSH_CONNECTION%% *}"
-    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1)
+    local ip="${SSH_CLIENT:-}"
+    ip="${ip:-${SSH_CONNECTION:-}}"
+    ip="${ip%% *}"
+    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1) || true
     # The [2001:db8::1] and fe80::1%eth0 forms.
     ip="${ip#\[}"
     ip="${ip%\]}"
@@ -1664,11 +1758,13 @@ signin_jail_wanted() {
 # in 10 minutes, a 1 hour ban from HTTP and HTTPS only, so SSH is never
 # closed by it; the app's own limits slow a guesser long before that).
 # <ignore> is never banned by either; <signin_ignore> adds what only the
-# sign-in jail must never ban (the sites' proxies).
+# sign-in jail must never ban (the sites' proxies). A ban closes every port
+# SSH listens on: fail2ban's own default is port 22 alone.
 fail2ban_jails() {
     local ignore="$1" signin="$2" signin_ignore="${3:-}"
     printf '# Written by the OpenAlgo installer (server/install/lib/common.sh); running it\n# again rewrites this file.\n'
-    printf '[sshd]\nenabled = true\nmaxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
+    printf '[sshd]\nenabled = true\nport = ssh%s\n' "$(ssh_ports | awk '$1 != 22 {printf ",%s", $1}')"
+    printf 'maxretry = 5\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "$ignore"
     # Without rsyslog (Debian 12 and 13) SSH logins are only in the journal.
     [ -f /var/log/auth.log ] || printf 'backend = systemd\n'
     [ "$signin" -eq 1 ] || return 0
@@ -1994,15 +2090,22 @@ print_host_summary() {
 # are kept (prune_backups); with "in-flight" (update.sh) nothing else is
 # touched and the caller removes the copy once it is no longer needed
 # (drop_backup), as the app's own upgrade backups live only for the start
-# that made them (REL-02).
+# that made them (REL-02). A copy gets its name only once it is whole: one
+# that failed is removed, and one that was interrupted (.partial) with the
+# next backup or a reset.
 backup_instance() {
-    local instance="$1" kind="${2:-kept}" src dest
+    local instance="$1" kind="${2:-kept}" src dest partial="${OPENALGO_BACKUP_ROOT}/${1}/.partial"
     src=$(instance_data_path "$instance")
     [ -d "$src" ] || die "The data folder of ${instance} (${src}) is missing."
     dest="${OPENALGO_BACKUP_ROOT}/${instance}/$(date +%Y%m%d_%H%M%S)"
     [ "$kind" = kept ] || dest="${dest}_update"
     install -d -m 0700 "${OPENALGO_BACKUP_ROOT}" "${OPENALGO_BACKUP_ROOT}/${instance}"
-    cp -a "$src" "$dest" || check_status "Could not back up ${instance}."
+    rm -rf -- "$partial"
+    if ! cp -a "$src" "$partial"; then
+        rm -rf -- "$partial"
+        die "Could not back up ${instance}, so the incomplete copy was removed. Is the disk full? (df -h ${OPENALGO_BACKUP_ROOT})"
+    fi
+    mv "$partial" "$dest" || check_status "Could not back up ${instance}."
     [ "$kind" != kept ] || prune_backups "$instance" "$OPENALGO_BACKUPS_KEPT"
     echo "$dest"
 }
@@ -2027,6 +2130,7 @@ prune_backups() {
     local instance="$1" keep="$2" dir old
     dir="${OPENALGO_BACKUP_ROOT}/${instance}"
     [ -d "$dir" ] || return 0
+    rm -rf -- "${dir:?}/.partial"
     while IFS= read -r old; do
         [ -n "$old" ] || continue
         rm -rf -- "${dir:?}/${old}"
@@ -2102,8 +2206,7 @@ check_domain_free() {
 create_native_instance() {
     local instance="$1" domain="$2" offset
     if [ -f "${OPENALGO_CONF_DIR}/${instance}.conf" ]; then
-        [ "$(instance_domain "$instance")" = "$domain" ] \
-            || die "Instance ${instance} already serves $(instance_domain "$instance"). To move it to ${domain}, use change-domain.sh."
+        keep_domain native "$instance" "$domain"
         ensure_proxy_secret "$instance" native
         scripted_account_before_start native "$instance"
         issue_setup_link_early native "$instance" "$domain"
@@ -2114,12 +2217,11 @@ create_native_instance() {
     offset=$(next_free_offset)
     install -d -m 0755 "$OPENALGO_CONF_DIR"
     ensure_proxy_secret "$instance" native
+    install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
     printf '# OpenAlgo server instance %s: its ports. No secrets belong here.\nHTTP_PORT=%s\nWS_PORT=%s\n' \
         "$instance" $((OPENALGO_FIRST_HTTP_PORT + offset)) $((OPENALGO_FIRST_WS_PORT + offset)) \
         > "${OPENALGO_CONF_DIR}/${instance}.conf"
-    printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain"
-    install -d -o "$OPENALGO_USER" -g "$OPENALGO_USER" -m 0700 "${OPENALGO_DATA_ROOT}/${instance}"
-    configure_public_address native "$instance" "$domain"
+    set_domain native "$instance" "$domain"
     scripted_account native "$instance"
     issue_setup_link_early native "$instance" "$domain"
     CHANGED=1

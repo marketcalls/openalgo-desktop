@@ -37,9 +37,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=4) lacks what it calls.
+        # OPENALGO_COMMON_API=5) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=5' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -77,6 +77,7 @@ init_log install-multi
 note_skip_verify
 detect_os native
 detect_arch
+check_web_ports
 read_admin_account
 
 # Asked when no --site was given.
@@ -96,10 +97,15 @@ if [ ${#SITES[@]} -eq 0 ]; then
     [ -t 0 ] || die "Give each instance with --site <name>=<domain>."
     ask_sites
 fi
-for site in "${SITES[@]}"; do
+for n in "${!SITES[@]}"; do
+    site="${SITES[$n]}"
     valid_instance_name "${site%%=*}" || die "\"${site%%=*}\" is not a usable instance name: lowercase letters, digits and dashes."
-    validate_domain "${site#*=}" || die "\"${site#*=}\" is not a domain name."
+    DOMAIN="${site#*=}"
+    validate_domain "$DOMAIN" || die "\"${DOMAIN}\" is not a domain name."
+    SITES[n]="${site%%=*}=${DOMAIN,,}"
 done
+# One address for them all: a server has one Let's Encrypt account.
+read_email "$EMAIL_ARG" "${SITES[0]#*=}" "$NO_TLS"
 ask_host_questions
 
 setup_timezone
@@ -113,7 +119,6 @@ for site in "${SITES[@]}"; do
     DOMAIN="${site#*=}"
     log_message "\n=== ${INSTANCE}: ${DOMAIN} ===" "$BLUE"
     create_native_instance "$INSTANCE" "$DOMAIN"
-    read_email "$EMAIL_ARG" "$DOMAIN" "$NO_TLS"
     setup_site "$EMAIL" "$NO_TLS"
 done
 harden_host

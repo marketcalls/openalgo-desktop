@@ -85,6 +85,9 @@ says what that run did with each. Times are estimates from the runs of
 | Download the bundles of the CI run the gate approved, check each against the sha256 GitHub recorded, pick the release files, sign the 8 update bundles, attach everything and compare each attached file with its source | `ci-bundles` | 4 to 7 min |
 | Download the draft's assets, verify every update signature against the app's key, attach `latest.json`, `SHA256SUMS.txt` and the code-signing notes | `checksums` | 2 to 4 min |
 
+The `server` job runs beside `ci-bundles`, about as long, and `checksums`
+waits for both ([The server's packages and image](#the-servers-packages-and-image)).
+
 From the tag to a draft ready for review: about 10 to 15 minutes. The
 rebuild took about 45 to 50 minutes for its build step alone, Windows being
 the slowest, plus the same gate and `checksums`.
@@ -105,6 +108,26 @@ update bundle and `.deb`. What the CI run did with each, on fresh runners
 | macOS Apple Silicon `.dmg` | Its app copied out, started with its window, account created, signed in |
 | macOS Intel `.dmg` | Never started (no Intel runner); only the oldest macOS its app declares is read |
 | macOS `.app.tar.gz`, both chips (update bundle) | Never unpacked or started, though every macOS in-app update installs it |
+
+### The server's packages and image
+
+The same tag releases `openalgo-server`. The `server` job attaches, from the
+CI run the gate approved, with nothing rebuilt:
+
+| What | Where | Who reads it |
+| --- | --- | --- |
+| `openalgo-server_<version>_amd64.deb` and `_arm64.deb` | The draft, and in `SHA256SUMS.txt` | `install.sh`, `install-multi.sh`, `update.sh` |
+| `openalgo-server_<version>_<arch>.deb.sigstore.json`, a keyless cosign signature by `release.yml` | The draft | The same scripts, which refuse a package without it |
+| The image that run's `server.yml` pushed and signed on master, tagged `<version>` and `<major>.<minor>` | `ghcr.io/marketcalls/openalgo-server`, at once: a package registry has no drafts | `install-docker.sh`, `update.sh` |
+
+`latest` on GHCR moves only when the release is published
+(`server-image-latest.yml`), not for a pre-release. After publishing, check
+that this workflow finished green; it can be run by hand with the tag.
+
+The installers take the newest published release, so a release without these
+files breaks every new server install and `update.sh`. The first step of
+`checksums` therefore fails when the `server` job did not succeed. Do not
+publish that draft.
 
 ### What each guarantee rests on
 
@@ -163,6 +186,14 @@ before (the `build` job), then `checksums`. Use it when:
   the app at build time, and the gate refuses to ship CI's unsigned
   installers while those secrets exist.
 
+A rebuild makes the desktop installers only, no server packages or image,
+so the gate refuses it unless **without_server** is ticked as well. Servers
+then cannot install or update from that release: say so in its notes. When
+only CI's bundles have expired, a new CI run on master and
+`build: ci-bundles` keep the server packages. Once Apple or Windows code
+signing is configured, every release is a rebuild: make the `server` job run
+on that path first.
+
 The rebuilt installers are not the files the install smoke tested, as was
 the case for every release before this path existed. The rebuild runs
 master's copy of `release.yml`, so its list of platforms is master's while
@@ -186,6 +217,8 @@ already published is never changed: the run stops at `create-release`.
 | `run <id> is at attempt <n>, not the gated attempt` | The CI run was re-run after the gate passed: run the release again (`build: ci-bundles`). |
 | `no bundles-<platform> of <run> was made by tauri-build (<platform>) of attempt <n>` | Something other than that build made the artifact: a later job of the run uploading the same name, or another attempt. Stop the job that overwrites it in `ci.yml`, then release from a new green CI run. |
 | `Apple or Windows code signing is configured` | Rebuild. |
+| `A rebuild makes no server packages or image` | Release CI's bundles, from a new CI run if they expired, or tick `without_server` to leave the server out of this release. |
+| `The server packages job ended as ...` | The draft has no server files. See the `server` job's log, then run `build: ci-bundles`. |
 | `<tag> predates the <platform> build` (rebuild) | The tagged commit does not ship that platform, which master's rebuild builds. Release a newer commit. |
 | `Release <id> of <tag> is published` | That version has shipped; the workflow changes only a draft. Release a new version. |
 | `Release <id> is no longer a draft` | The release was published while this run, or a re-run of its failed jobs, was still writing to it; nothing more was changed. Release a new version. |

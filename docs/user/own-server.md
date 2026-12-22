@@ -31,8 +31,10 @@ nslookup algo.example.com
 ```
 
 It must answer with the server's address. Let's Encrypt checks it when the
-installer asks for the certificate, and the installer stops (changing
-nothing else) if the domain does not point at the server yet.
+installer asks for the certificate. If the domain does not point at the
+server yet, the installer stops there, with OpenAlgo not started; what it did
+before that stays in place, and the same command carries on once the DNS is
+right.
 
 **If your domain is on Cloudflare**, each record has a proxy switch:
 

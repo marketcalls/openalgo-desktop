@@ -35,7 +35,8 @@ name: Release
 # when CI's bundles have expired (CI keeps them 7 days) or once Apple or
 # Windows code signing is configured, since that signature goes inside the
 # app at build time and the rebuilt installers are then not the files the
-# install smoke tested.
+# install smoke tested. A rebuild makes no server packages or image, so it is
+# refused unless its without_server input is ticked too.
 #
 # Release gate (the `verify` job, which every other job waits for): the tag
 # must point at a commit on master, its dependencies must pass a fresh
@@ -131,6 +132,14 @@ on:
         default: none
         type: choice
         options: [none, ci-bundles, rebuild]
+      without_server:
+        description: >-
+          rebuild only: release without the server .debs and image, which a
+          rebuild does not make. The server installers and update.sh then
+          find no package in this release.
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -175,6 +184,7 @@ jobs:
         env:
           EVENT: ${{ github.event_name }}
           BUILD: ${{ inputs.build }}
+          WITHOUT_SERVER: ${{ inputs.without_server }}
         run: |
           set -euo pipefail
           if ! printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
@@ -196,6 +206,11 @@ jobs:
           # not a branch's.
           if [ "$mode" != "none" ] && [ "$EVENT" != "push" ] && [ "$GITHUB_REF" != "refs/heads/master" ]; then
             echo "::error title=Release gate::Run the release from master (Use workflow from: master), not ${GITHUB_REF}."
+            exit 1
+          fi
+          # Told now, not after an hour of builds: checksums refuses it too.
+          if [ "$mode" = "rebuild" ] && [ "$WITHOUT_SERVER" != "true" ]; then
+            echo "::error title=Release gate::A rebuild makes no server packages or image, so the server installers and update.sh would find none in this release. Release CI's bundles (build: ci-bundles), or tick without_server to release without them."
             exit 1
           fi
           echo "${TAG}: ${mode}"
@@ -695,7 +710,7 @@ jobs:
             echo "<!-- server:start -->"
             echo "## Server"
             echo
-            echo "OpenAlgo on your own Linux server: openalgo-server_${version}_amd64.deb and _arm64.deb for Ubuntu 22.04 and 24.04 and Debian 12 and 13 (SHA256SUMS.txt has their checksums, and each .deb.sigstore.json its keyless signature), installed by server/install/install.sh; or the image ${IMAGE}:${version}, installed by server/install/install-docker.sh."
+            echo "OpenAlgo on your own Linux server: openalgo-server_${version}_amd64.deb and _arm64.deb for Ubuntu 22.04 or newer and Debian 12 or newer (SHA256SUMS.txt has their checksums, and each .deb.sigstore.json its keyless signature), installed by server/install/install.sh; or the image ${IMAGE}:${version}, installed by server/install/install-docker.sh."
             echo
             echo "Image digests:"
             while read -r what digest; do echo "- ${what}: \`${IMAGE}@${digest}\`"; done < "${RUNNER_TEMP}/digests.txt"
@@ -1094,7 +1109,8 @@ jobs:
     needs: [verify, create-release, ci-bundles, build, server]
     # After whichever of ci-bundles and build ran, once it succeeded, and
     # after the server's packages are attached (ci-bundles only), so
-    # SHA256SUMS.txt covers them.
+    # SHA256SUMS.txt covers them. A skipped server job starts this job, so
+    # that its first step fails and says why.
     if: >-
       !cancelled() && needs.create-release.result == 'success' &&
       (needs.ci-bundles.result == 'success' || needs.build.result == 'success') &&
@@ -1104,6 +1120,16 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: The server's packages are on the release, or were left out on purpose
+        env:
+          SERVER: ${{ needs.server.result }}
+          WITHOUT_SERVER: ${{ inputs.without_server }}
+        run: |
+          set -euo pipefail
+          if [ "$SERVER" != "success" ] && [ "$WITHOUT_SERVER" != "true" ]; then
+            echo "::error title=Release::The server packages job ended as '${SERVER}', so this release has no server .debs or image. Nothing more was attached; do not publish this draft."
+            exit 1
+          fi
       # The app's public key, CHANGELOG.md and the manifest script, of the
       # tagged commit.
       - uses: actions/checkout@v7

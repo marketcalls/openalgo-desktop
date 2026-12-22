@@ -305,24 +305,56 @@ class ReleaseShipsWhatCiTested(unittest.TestCase):
     def setUp(self):
         self.text = read(RELEASE)
 
-    def mode(self, event, build="", ref="refs/heads/master", tag="v1.2.3"):
+    def mode(self, event, build="", ref="refs/heads/master", tag="v1.2.3", without_server=""):
         """Run the gate's first step as the workflow would."""
         step = step_named(job_steps(self.text, "verify"), "The tag name is a release tag, and what this run does")
         with tempfile.NamedTemporaryFile("r", suffix=".out") as out:
-            env = dict(os.environ, TAG=tag, EVENT=event, BUILD=build, GITHUB_REF=ref, GITHUB_OUTPUT=out.name)
+            env = dict(
+                os.environ,
+                TAG=tag,
+                EVENT=event,
+                BUILD=build,
+                WITHOUT_SERVER=without_server,
+                GITHUB_REF=ref,
+                GITHUB_OUTPUT=out.name,
+            )
             r = subprocess.run(["bash", "-c", script(step)], env=env, capture_output=True, text=True)
             return r.returncode, dict(line.split("=", 1) for line in out.read().split())
 
     def test_a_tag_push_ships_ci_bundles_and_a_run_by_hand_does_what_it_says(self):
         self.assertEqual(self.mode("push", ref="refs/tags/v1.2.3"), (0, {"tag": "v1.2.3", "mode": "ci-bundles"}))
         self.assertEqual(self.mode("workflow_dispatch", "none")[1]["mode"], "none")
-        self.assertEqual(self.mode("workflow_dispatch", "rebuild")[1]["mode"], "rebuild")
+        self.assertEqual(self.mode("workflow_dispatch", "rebuild", without_server="true")[1]["mode"], "rebuild")
         self.assertEqual(self.mode("workflow_dispatch", "ci-bundles")[1]["mode"], "ci-bundles")
         # A gate-only run may come from any branch; a release only from master.
         self.assertEqual(self.mode("workflow_dispatch", "none", ref="refs/heads/x")[0], 0)
-        self.assertEqual(self.mode("workflow_dispatch", "rebuild", ref="refs/heads/x")[0], 1)
+        for build in ("ci-bundles", "rebuild"):
+            code = self.mode("workflow_dispatch", build, ref="refs/heads/x", without_server="true")[0]
+            self.assertEqual(code, 1, build)
         self.assertEqual(self.mode("workflow_dispatch", "nonsense")[0], 1)
         self.assertEqual(self.mode("push", tag="1.2.3")[0], 1)
+
+    def test_a_release_without_the_server_packages_is_refused_unless_asked_for(self):
+        # The gate refuses the rebuild, which makes none, before it builds.
+        for without_server in ("", "false"):
+            self.assertEqual(self.mode("workflow_dispatch", "rebuild", without_server=without_server), (1, {}))
+        checksums = job_text(self.text, "checksums")
+        self.assertIn("(needs.server.result == 'success' || needs.server.result == 'skipped')", checksums)
+        step = job_steps(self.text, "checksums")[0]
+        self.assertIn("SERVER: ${{ needs.server.result }}", step)
+        gate = step_named(job_steps(self.text, "verify"), "The tag name is a release tag, and what this run does")
+        for reads in (gate, step):
+            self.assertIn("WITHOUT_SERVER: ${{ inputs.without_server }}", reads)
+        for server, without_server, code in (
+            ("success", "", 0),
+            ("success", "false", 0),
+            ("skipped", "", 1),
+            ("skipped", "false", 1),
+            ("skipped", "true", 0),
+        ):
+            env = dict(os.environ, SERVER=server, WITHOUT_SERVER=without_server)
+            r = subprocess.run(["bash", "-c", script(step)], env=env, capture_output=True, text=True)
+            self.assertEqual(r.returncode, code, (server, without_server, r.stdout + r.stderr))
 
     def test_each_path_runs_only_in_its_mode(self):
         self.assertEqual(job_if(self.text, "create-release"), "needs.verify.outputs.mode != 'none'")

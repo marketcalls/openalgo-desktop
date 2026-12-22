@@ -46,9 +46,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=4) lacks what it calls.
+        # OPENALGO_COMMON_API=5) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=5' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -73,18 +73,6 @@ while [ $# -gt 0 ]; do
         *) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
     esac
 done
-
-# The update window, 00:30 to 08:00 IST: after MCX's evening session, which
-# runs to 23:55, and before the 09:00 pre-open, with time to sign in again.
-# Crypto trades around the clock, so a crypto run is interrupted whenever it
-# runs.
-refuse_market_hours() {
-    local now
-    now=$(TZ=Asia/Kolkata date +%H%M)
-    if [ "$FORCE" -eq 0 ] && { [ "$((10#$now))" -lt 30 ] || [ "$((10#$now))" -ge 800 ]; }; then
-        die "It is $(TZ=Asia/Kolkata date +%H:%M) IST. An update restarts OpenAlgo, which then waits for you to sign in, so it runs only between 00:30 and 08:00 IST, after MCX closes and before the market opens. To update now anyway: --force."
-    fi
-}
 
 # update.sh only moves forward: the data folder records the version that
 # last opened it, and an older version refuses it. Compares release
@@ -118,20 +106,6 @@ running_image_version() {
     fi
 }
 
-# Instances this run stopped. A step that dies (die exits the script, even
-# inside `|| rc=1`: the package manager's lock held past its timeout, a full
-# disk) must not leave traders offline, so on any exit each one that is not
-# running is started again (security review 2026-12-20).
-STOPPED=()
-# shellcheck disable=SC2329 # run by the EXIT trap below
-start_stopped() {
-    local i
-    for i in "${STOPPED[@]+"${STOPPED[@]}"}"; do
-        instance_running "$i" && continue
-        log_message "Starting ${i} again (sign in afterwards)." "$YELLOW"
-        start_instance "$i" || log_message "${i} did not start (see: sudo openalgo-ctl logs ${i})." "$RED"
-    done
-}
 trap start_stopped EXIT
 
 # Native instances share one package: all are stopped and backed up, the
@@ -172,12 +146,14 @@ update_native() {
         || { log_message "The installed version ${old} cannot be fetched again to roll back to, so nothing was updated." "$RED"; return 1; }
     log_message "\nUpdating openalgo-server ${old} to ${new} (${instances[*]})..." "$BLUE"
     for i in "${instances[@]}"; do
-        STOPPED+=("$i")
-        stop_instance "$i"
+        stop_for_now "$i"
         if ! backups[$i]=$(backup_instance "$i" in-flight); then
             log_message "The backup of ${i} failed, so nothing was updated." "$RED"
             local j
-            for j in "${instances[@]}"; do start_instance "$j" || true; done
+            for j in "${instances[@]}"; do
+                start_instance "$j" || true
+                drop_backup "$j" "${backups[$j]:-}"
+            done
             return 1
         fi
         log_message "Backup of ${i}: ${backups[$i]}" "$GREEN"
@@ -238,8 +214,7 @@ update_docker() {
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
-    STOPPED+=("$i")
-    stop_instance "$i"
+    stop_for_now "$i"
     if ! backup=$(backup_instance "$i" in-flight); then
         log_message "The backup of ${i} failed, so it was not updated." "$RED"
         start_instance "$i" || true
@@ -294,7 +269,7 @@ prepare_instances() {
 require_root
 init_log update
 note_skip_verify
-refuse_market_hours
+refuse_market_hours "$FORCE" "An update"
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
 [ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."

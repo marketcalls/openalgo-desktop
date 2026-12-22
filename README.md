@@ -239,13 +239,14 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
-The installer ends with a one-time link that creates your account in the
-browser. The server stays locked after every restart until you sign in, as
-the desktop app does. Two-factor sign-in is optional and off by default, and
-recommended for a server on the internet (Profile, TOTP tab).
-The install guide
-(updates and rollback, several traders, Docker, backups, `openalgo-ctl`,
-checking the image's signature, the security defaults) is
+When the installer ends, open your site at once and create your account on
+its setup form: until you do, anyone who opens the site can create it.
+`--setup-link` locks the form behind a one-time link instead. The server
+stays locked after every restart until you sign in, as the desktop app does.
+Two-factor sign-in is optional and off by default, and recommended for a
+server on the internet (Profile, TOTP tab). The install guide (updates and
+rollback, several traders, Docker, backups, `openalgo-ctl`, checking the
+image's signature, the security defaults) is
 [server/README.md](server/README.md); using it is in
 [Running OpenAlgo on your own server](docs/user/own-server.md).
 

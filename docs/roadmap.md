@@ -134,7 +134,7 @@ The architecture is one headless instance per trader: the same Rust crate built 
 - The account created on the site's setup form by the first visitor, as on OpenAlgo web (maintainer, 2026-12-22), with a one-time setup link as an opt-in per instance (`--setup-link`, `openalgo-ctl setup-link`) so nobody on the internet can claim a fresh server, or over SSH; start fresh from the command line; two-factor sign-in optional and off by default, turned on from Profile after the password (maintainer, 2026-12-21).
 - Server wording on the pages: Server Settings shows the bind host, ports and domain read-only; no LAN toggle or ngrok tunnel.
 - Times on a UTC server: the four places that still read the computer's own time zone (alert times, the Telegram chart's dates, Groww's order reference date, system information) move to IST.
-- An alert on the trader's channels when the server has restarted and waits for a sign-in.
+- A line in the server's log when it has restarted and waits for a sign-in (the keys to the trader's Telegram, Slack and Discord are locked until then).
 
 ### Phase 3: ship it
 
@@ -236,10 +236,11 @@ The engine work needs a design note the maintainer approves before it is built.
   - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
 - Left from 1.0.14 (the server build's reviews, 2026-12-20):
   - The web's v3 look (OpenAlgo web 701f3032f and its follow-ups aa42fcee4, eeb62c7a5, 93e2b1fb2): about 600 files of pages and docs, carried with the Agent's pages.
-  - Signed `.deb` checksums (cosign over `SHA256SUMS` in the release), the installers' helper downloads pinned to the release tag, and `get-docker.sh` verified before it runs.
+  - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
+  - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
+  - `update.sh` on a Docker host leaves `openalgo-ctl`, `common.sh` and the nginx files at the version of the last `install-docker.sh` run, and old images are never removed, so they fill the disk over time.
   - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
   - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
-  - A process on the server itself can choose its `X-Real-IP` when it calls the app's loopback port directly; a unix socket or a secret header between nginx and the app would close that.
   - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
   - CoinDCX (from the 1.0.14 review): price snapshots asked for while more than 32 are in flight are dropped instead of queued, and a late first snapshot can briefly replace a newer live price; INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; the feed corpus is worked by hand until its pin passes the web's CoinDCX adapter, with no case for the options stream.
   - Live basket legs and splits refuse fractional crypto sizes, which the web takes.

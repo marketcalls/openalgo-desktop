@@ -72,8 +72,10 @@ jobs:
         run: server/ci/test-host-rules.sh
       - name: The account steps never leave the open setup form against the operator's choice
         run: server/ci/test-account-step.sh
+      - name: The installers and openalgo-ctl from first line to last, the host stubbed
+        run: server/ci/test-installers.sh
       - name: The CI scripts compile
-        run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py
+        run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py server/ci/on-terminal.py
       - name: The reference compose file parses
         # With an empty stand-in for the proxy's secret the installer writes.
         run: |
@@ -163,7 +165,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # The account from the site's setup form, as on OpenAlgo web.
+          # On a terminal, with yes to fail2ban; the account from the site's
+          # setup form, as on OpenAlgo web.
           - { name: ubuntu-22.04, os: ubuntu-22.04, arch: amd64, kind: native, extra: "" }
           # ufw on with only SSH first, as many VPS images come; the
           # account only with the one-time setup link (--setup-link).
@@ -365,6 +368,29 @@ jobs:
           # Still no account, and the instance asks for its link: a new
           # one, from the container, without --setup-link.
           grep -Eq "https://openalgo.ci.test/setup#[A-Za-z0-9_-]{43}" "${RUNNER_TEMP}/second.txt"
+      - name: A run of the downloaded script alone, for a second domain
+        # As a trader has it: install-docker.sh without its repository, on a
+        # server the first run set up. The release's unpacked package is
+        # stood in for, since this commit has no release yet. The second
+        # instance is removed again: the next steps look at the first.
+        run: |
+          files=/var/cache/openalgo-server/files-0.0.0
+          share="${files}/usr/share/openalgo-server"
+          sudo install -d "${share}/lib" "${files}/usr/bin"
+          sudo cp server/install/lib/common.sh "${share}/lib/"
+          sudo cp -R server/nginx docker-compose.yaml "$share/"
+          sudo cp server/install/openalgo-ctl "${files}/usr/bin/"
+          sudo touch "${files}/.complete"
+          alone=$(mktemp -d)
+          cp server/install/install-docker.sh "$alone/"
+          sudo "${alone}/install-docker.sh" --yes --no-tls --skip-verify --version 0.0.0 --domain second.ci.test --image "${IMAGE}:ci" \
+            2>&1 | tee "${RUNNER_TEMP}/alone.txt"
+          grep -q "Open https://second.ci.test/ now" "${RUNNER_TEMP}/alone.txt"
+          sudo openalgo-ctl list | tee "${RUNNER_TEMP}/list.txt"
+          grep -Eq "^second-ci-test +docker +second.ci.test +5001/8766 +running" "${RUNNER_TEMP}/list.txt"
+          sudo sh -ec 'cd /opt/openalgo-server/second-ci-test && docker compose down -v && cd / \
+            && rm -r /opt/openalgo-server/second-ci-test /etc/nginx/sites-*/openalgo-second-ci-test \
+            && nginx -t && systemctl reload nginx'
       - name: The signature check fails closed
         # Without --skip-verify an image the release workflow did not sign
         # is refused before anything is created, by the pinned cosign the

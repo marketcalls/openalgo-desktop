@@ -6,11 +6,13 @@
 # Gets a certificate for the new domain first (nothing changes if that
 # fails), keeps a copy of the old nginx site, writes the site for the new
 # domain, sets the instance's server and feed addresses, and restarts it.
+# Like update.sh it runs only between 00:30 and 08:00 IST unless --force:
+# after the restart OpenAlgo waits for you to sign in.
 # Afterwards change the redirect URL in your broker's developer console to
 # https://<new domain>/<broker>/callback, and the base URL in your SDK
 # scripts, TradingView alerts and other clients.
 #
-# Options: --domain <name>, --email <address>, --yes; --no-tls for tests.
+# Options: --domain <name>, --email <address>, --yes, --force; --no-tls for tests.
 
 set -euo pipefail
 
@@ -23,9 +25,9 @@ common_sh() {
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=4) lacks what it calls.
+        # OPENALGO_COMMON_API=5) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=4' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=5' "$f" && { echo "$f"; return 0; }
     done
     # Fetched from the same branch as this script, so the two match; the
     # files it then needs come from the release's signed package.
@@ -38,13 +40,14 @@ common_sh() {
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
 . "$(common_sh)"
 
-INSTANCE="" DOMAIN_ARG="" EMAIL="" NO_TLS=0
+INSTANCE="" DOMAIN_ARG="" EMAIL="" NO_TLS=0 FORCE=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --domain) DOMAIN_ARG="${2:?--domain needs a value}"; shift 2 ;;
         --email) EMAIL="${2:?--email needs a value}"; shift 2 ;;
         --yes) ASSUME_YES=1; shift ;;
         --no-tls) NO_TLS=1; shift ;;
+        --force) FORCE=1; shift ;;
         -h | --help) sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "Unknown option $1 (see --help)." >&2; exit 2 ;;
         *) INSTANCE="$1"; shift ;;
@@ -56,6 +59,7 @@ init_log change-domain
 [ -n "$INSTANCE" ] || die "Name the instance: sudo ./change-domain.sh <instance> --domain <new domain> (see: sudo openalgo-ctl list)."
 instance_name_ok "$INSTANCE" || die "\"${INSTANCE}\" is not an instance name (see: sudo openalgo-ctl list)."
 KIND=$(instance_kind "$INSTANCE") || die "There is no instance called ${INSTANCE} (see: sudo openalgo-ctl list)."
+refuse_market_hours "$FORCE" "A domain change"
 OLD_DOMAIN=$(instance_domain "$INSTANCE")
 read_domain "$DOMAIN_ARG"
 [ "$DOMAIN" != "$OLD_DOMAIN" ] || die "${INSTANCE} already serves ${DOMAIN}."
@@ -70,13 +74,9 @@ if [ -f "$site" ]; then
 fi
 open_web_ports
 setup_site "$EMAIL" "$NO_TLS"
-stop_instance "$INSTANCE"
-configure_public_address "$KIND" "$INSTANCE" "$DOMAIN"
-if [ "$KIND" = native ]; then
-    printf '%s\n' "$DOMAIN" > "${OPENALGO_CONF_DIR}/${INSTANCE}.domain"
-else
-    printf '%s\n' "$DOMAIN" > "${OPENALGO_DOCKER_ROOT}/${INSTANCE}/domain"
-fi
+trap start_stopped EXIT
+if instance_running "$INSTANCE"; then stop_for_now "$INSTANCE"; fi
+set_domain "$KIND" "$INSTANCE" "$DOMAIN"
 start_and_wait "$INSTANCE"
 print_summary "$INSTANCE" "$DOMAIN"
 log_message "Change the redirect URL in your broker's developer console to https://${DOMAIN}/<broker>/callback, and the address in your SDK scripts and alerts." "$YELLOW"

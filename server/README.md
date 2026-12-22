@@ -302,8 +302,8 @@ same `--admin-*` options. In place of the package it:
    (5000 and 8765 for the first instance, published on `127.0.0.1` only) and
    its own Docker network (`172.30.0.0/24` for the first, `172.30.1.0/24` for
    the second, and so on).
-5. Writes the instance's proxy secret (below) and asks for your login, with
-   the container stopped (`docker compose run`).
+5. Writes the instance's proxy secret (below) and sets its public addresses,
+   with the container stopped (`docker compose run`).
 6. Starts the container and waits until Docker reports it healthy.
 
 For a second trader on the same server, run `install-docker.sh` again with
@@ -465,7 +465,7 @@ sudo ./update.sh
    anything: it only moves forward (see
    [Going back to an earlier version](#going-back-to-an-earlier-version)).
 4. It gives every instance its proxy secret, the key nginx proves itself to
-   OpenAlgo with (an install from before 1.0.14 gets one), and stops each
+   OpenAlgo with (one is made if it is missing), and stops each
    instance and copies its data folder to
    `/var/backups/openalgo/<instance>/<date>_<time>_update`.
 5. It installs the new package, which it uses only if cosign verifies the
@@ -505,7 +505,9 @@ To go back, put back a backup made with `openalgo-ctl backup` before the
 update (`update.sh` deletes its own copy once the update succeeds),
 together with the older version. Everything that happened since that backup
 (orders recorded, settings changed) is lost, so take a backup of the current
-state first.
+state first. Only the newest five backups are kept, so if you already have
+five, copy the one you want somewhere else before you take another: a new
+backup removes the oldest.
 
 **Native**, for the instance `main` (repeat the data steps for each instance):
 
@@ -546,7 +548,8 @@ chmod +x change-domain.sh
 sudo ./change-domain.sh main --domain new.example.com
 ```
 
-It gets a certificate for the new domain first; if that fails, nothing has
+It runs only between 00:30 and 08:00 IST, as `update.sh` does, because it
+restarts OpenAlgo; `--force` runs it at any time. It gets a certificate for the new domain first; if that fails, nothing has
 changed. Then it keeps a copy of the old nginx site
 (`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`), writes
 the site for the new domain, sets the instance's addresses to the new domain
@@ -562,13 +565,15 @@ and restarts it. Sign in again, then change:
 A Docker instance keeps its name (taken from its first domain) and its
 folder. The old certificate stays on the server; once nothing uses the old
 domain, `sudo certbot delete --cert-name old.example.com` removes it.
-Options: `--email`, `--yes`.
+Options: `--email`, `--yes`, `--force`.
 
 ## Backups
 
 `sudo openalgo-ctl backup [instance]` stops the instance, copies its whole
 data folder to `/var/backups/openalgo/<instance>/<date>_<time>` and starts it
-again (sign in afterwards). `update.sh` makes the same copy before every
+again (sign in afterwards). If the copy cannot be made, on a full disk for
+example, the incomplete copy is removed and the instance is started again.
+`update.sh` makes the same copy before every
 update and deletes it once the update has succeeded (or rolled back), so
 run `openalgo-ctl backup` first if you want one to keep.
 
@@ -688,7 +693,7 @@ it up so that only you can use it:
 | Default | Why |
 | --- | --- |
 | OpenAlgo listens on `127.0.0.1` only; in Docker its ports are published on `127.0.0.1` only | nginx is the only way in. Ports 5000 and 8765 are never open to the internet, and Docker's own firewall rules cannot open them |
-| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`), so a server moved off port 22 keeps its way in | Nothing else on the server is exposed by accident |
+| The firewall lets in only SSH, HTTP and HTTPS. SSH's port is read from SSH's own settings (`sshd -T`, and `ssh.socket` where systemd listens for it), so a server moved off port 22 keeps its way in. Rules already in the firewall stay | Nothing else on the server is exposed by accident |
 | nginx answers only your domain; a request for the server's IP address or another name is closed without an answer | Scanners that sweep IP addresses find nothing |
 | HTTPS with a Let's Encrypt certificate, renewed by certbot's timer; HTTP goes to HTTPS; HSTS; TLS 1.2 and 1.3 only; HTTP/2; no TLS session tickets; nginx does not say its version | Your password, API key and broker session never cross the internet unencrypted |
 | Security headers on every answer (`X-Frame-Options`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`) | Another site cannot frame your pages or use your camera or location |

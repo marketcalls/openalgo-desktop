@@ -46,7 +46,8 @@ all_instances() {
     docker_instances
 }
 
-# The instance named, or the only one.
+# The instance named, or the only one. Take it with i=$(pick_instance ...),
+# never as an argument, where a name it refuses would not end the script.
 pick_instance() {
     local name="${1:-}" all
     all=$(all_instances)
@@ -108,7 +109,7 @@ cmd_restart() {
     local i="$1"
     kept_offline "$i" && exit 1
     confirm_stop "$i"
-    stop_instance "$i"
+    stop_for_now "$i"
     start_instance "$i"
     wait_for_app "$(instance_http_port "$i")" || die "${i} is not answering (see: openalgo-ctl logs ${i})."
     log_message "${i} restarted. Sign in at https://$(instance_domain "$i")" "$GREEN"
@@ -118,7 +119,7 @@ cmd_backup() {
     local i="$1" was_running=0 dest
     confirm_stop "$i"
     instance_running "$i" && was_running=1
-    [ "$was_running" -eq 1 ] && stop_instance "$i"
+    [ "$was_running" -eq 1 ] && stop_for_now "$i"
     dest=$(backup_instance "$i")
     [ "$was_running" -eq 1 ] && start_instance "$i"
     log_message "Backup of ${i}: ${dest}" "$GREEN"
@@ -133,7 +134,7 @@ cmd_account() {
     shift 2
     confirm_stop "$i"
     instance_running "$i" && was_running=1
-    [ "$was_running" -eq 1 ] && stop_instance "$i"
+    [ "$was_running" -eq 1 ] && stop_for_now "$i"
     if run_server_command "$(instance_kind "$i")" "$i" "$command" "$@"; then
         [ "$command" = reset ] && prune_backups "$i" 0
     else
@@ -158,26 +159,29 @@ main() {
         "" | -h | --help | help) usage; return 0 ;;
     esac
     require_root
+    trap start_stopped EXIT
     case "$command" in
         list) cmd_list ;;
         status)
             if [ $# -eq 0 ] && [ "$(all_instances | wc -l)" -gt 1 ]; then
                 for i in $(all_instances); do cmd_status "$i"; echo; done
             else
-                cmd_status "$(pick_instance "${1:-}")"
+                i=$(pick_instance "${1:-}")
+                cmd_status "$i"
             fi
             ;;
-        logs) cmd_logs "$(pick_instance "${1:-}")" ;;
-        restart) cmd_restart "$(pick_instance "${1:-}")" ;;
-        backup) cmd_backup "$(pick_instance "${1:-}")" ;;
-        setup | reset) cmd_account "$command" "$(pick_instance "${1:-}")" ;;
-        setup-link) cmd_setup_link "$(pick_instance "${1:-}")" ;;
+        logs) i=$(pick_instance "${1:-}"); cmd_logs "$i" ;;
+        restart) i=$(pick_instance "${1:-}"); cmd_restart "$i" ;;
+        backup) i=$(pick_instance "${1:-}"); cmd_backup "$i" ;;
+        setup | reset) i=$(pick_instance "${1:-}"); cmd_account "$command" "$i" ;;
+        setup-link) i=$(pick_instance "${1:-}"); cmd_setup_link "$i" ;;
         two-factor)
             case "${1:-}" in
                 on | off) ;;
                 *) echo "Use: openalgo-ctl two-factor on|off [instance]" >&2; exit 2 ;;
             esac
-            cmd_account two-factor "$(pick_instance "${2:-}")" "$1"
+            i=$(pick_instance "${2:-}")
+            cmd_account two-factor "$i" "$1"
             ;;
         *) echo "Unknown command \"${command}\"." >&2; usage >&2; exit 2 ;;
     esac
