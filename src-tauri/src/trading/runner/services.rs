@@ -82,8 +82,9 @@ pub trait RunnerServices: Send + Sync {
     /// (`data.holdings`). A Stop reads it for a delivery position, which
     /// settles into holdings the next day.
     async fn holdings(&self, mode: RunMode) -> Result<Value, Value>;
-    /// The master contract's lot size, when it is a positive whole number.
-    fn lot_size(&self, symbol: &str, exchange: &str) -> Option<i64>;
+    /// The master contract's lot size, exactly: a fraction on a crypto spot
+    /// market.
+    fn lot_size(&self, symbol: &str, exchange: &str) -> Option<f64>;
     /// Whether the exchange trades on this date (the market calendar).
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool;
     /// The instrument record the engine reads (`/openscript/instrument`).
@@ -286,12 +287,11 @@ impl RunnerServices for AppServices {
         }
     }
 
-    fn lot_size(&self, symbol: &str, exchange: &str) -> Option<i64> {
+    fn lot_size(&self, symbol: &str, exchange: &str) -> Option<f64> {
         let ctx = self.ctx.upgrade()?;
-        ctx.symbols
-            .by_symbol(exchange, symbol)
-            .map(|r| i64::from(r.lot_size))
-            .filter(|l| *l > 0)
+        let master = ctx.symbols.snapshot();
+        let row = master.by_symbol(exchange, symbol)?;
+        Some(master.exact_lot(row)).filter(|l| *l > 0.0)
     }
 
     fn is_trading_day(&self, exchange: &str, date: NaiveDate) -> bool {

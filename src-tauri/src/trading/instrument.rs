@@ -14,7 +14,7 @@
 //! session on a holiday, an index contract's expiry day) travels beside it
 //! under `today`.
 
-use crate::brokers::common::symbols::SymToken;
+use crate::brokers::common::symbols::{SymToken, SymbolGeneration};
 use crate::db::sqlite::market_calendar::{self as cal, SessionWindow};
 use crate::services::contract_session::{terms_session_window, ContractTerms};
 use crate::services::market_calendar_service::read_session_window;
@@ -91,7 +91,7 @@ fn has_open_interest(exchange: &str, code: Option<&str>, kind: Option<&str>) -> 
 }
 
 /// A tick or lot size, or `None`: zero is not a size.
-fn positive(value: f64) -> Option<Value> {
+pub(crate) fn positive(value: f64) -> Option<Value> {
     if !value.is_finite() || value <= 0.0 {
         return None;
     }
@@ -124,25 +124,25 @@ impl Today {
     }
 }
 
-/// The record, from what the platform holds. Pure, so the shape is tested
-/// without a database.
+/// The record, from what the platform holds: the contract's master row and
+/// its exact lot. Pure, so the shape is tested without a database.
 pub fn facts(
     symbol: &str,
     exchange: &str,
-    row: Option<&SymToken>,
+    contract: Option<(&SymToken, f64)>,
     regular: Option<(i64, i64)>,
     today: Option<&Today>,
 ) -> Value {
-    let code = row.map(|r| r.instrument_type.as_str());
+    let code = contract.map(|(r, _)| r.instrument_type.as_str());
     let kind = instrument_type(exchange, code);
     let mut instrument = Map::new();
     instrument.insert("exchange".into(), json!(exchange));
     instrument.insert("timezone".into(), json!("Asia/Kolkata"));
-    if let Some(r) = row {
+    if let Some((r, lot)) = contract {
         if let Some(t) = positive(r.tick_size) {
             instrument.insert("tickSize".into(), t);
         }
-        if let Some(l) = positive(f64::from(r.lot_size)) {
+        if let Some(l) = positive(lot) {
             instrument.insert("lotSize".into(), l);
         }
     }
@@ -192,7 +192,7 @@ pub fn facts(
     };
     json!({
         "symbol": symbol,
-        "contractFound": row.is_some(),
+        "contractFound": contract.is_some(),
         "instrument": Value::Object(instrument),
         "today": today_json,
     })
@@ -253,13 +253,16 @@ impl FactsCache {
 /// Read the record from the symbol master and the calendar. The second half
 /// says whether every read ran (an answer from a failed read is not cached).
 fn read(ctx: &AppState, symbol: &str, exchange: &str, date: NaiveDate) -> (Value, bool) {
-    let row = ctx.symbols.by_symbol(exchange, symbol);
+    let master = ctx.symbols.snapshot();
+    let contract = master
+        .by_symbol(exchange, symbol)
+        .map(|r| (r, master.exact_lot(r)));
     let cal_ex = calendar_exchange(exchange).to_string();
     let conn = match ctx.sqlite.conn() {
         Ok(c) => c,
         Err(e) => {
             tracing::error!("Could not read the market calendar: {}", e);
-            return (facts(symbol, exchange, row.as_ref(), None, None), false);
+            return (facts(symbol, exchange, contract, None, None), false);
         }
     };
     let regular = cal::all_timings(&conn).ok().and_then(|list| {
@@ -275,13 +278,13 @@ fn read(ctx: &AppState, symbol: &str, exchange: &str, date: NaiveDate) -> (Value
             (None, false)
         }
     };
-    let terms = row.as_ref().map(ContractTerms::from_row);
+    let terms = contract.map(|(r, _)| ContractTerms::from_row(r));
     let today = Today::of(
         date,
         terms_session_window(calendar, &cal_ex, terms.as_ref(), date),
     );
     (
-        facts(symbol, exchange, row.as_ref(), regular, Some(&today)),
+        facts(symbol, exchange, contract, regular, Some(&today)),
         trusted,
     )
 }
@@ -338,7 +341,7 @@ mod tests {
         let v = facts(
             "NIFTYFUT",
             "NFO",
-            Some(&r),
+            Some((&r, 75.0)),
             Some((33_300_000, 55_800_000)),
             Some(&today),
         );
@@ -360,6 +363,12 @@ mod tests {
         assert_eq!(v["instrument"]["hasVolume"], false);
         assert!(v["instrument"].get("session").is_none());
         assert_eq!(v["today"], Value::Null);
+
+        // A coin sold in fractions: the script gets the lot as it is, not
+        // the 1 of the master's whole column.
+        let coin = row("SPOT", 0.1, 1);
+        let v = facts("BTCINR", "CRYPTO", Some((&coin, 0.00001)), None, None);
+        assert_eq!(v["instrument"]["lotSize"], 0.00001);
     }
 
     /// KEY-01: an answer read from a master that a logout cleared is not

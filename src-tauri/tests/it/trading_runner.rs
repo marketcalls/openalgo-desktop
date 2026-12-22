@@ -360,8 +360,8 @@ impl RunnerServices for Fake {
     async fn holdings(&self, _mode: RunMode) -> Result<Value, Value> {
         Ok(json!({"status": "success", "data": {"holdings": [], "statistics": {}}}))
     }
-    fn lot_size(&self, _s: &str, _e: &str) -> Option<i64> {
-        Some(1)
+    fn lot_size(&self, _s: &str, _e: &str) -> Option<f64> {
+        Some(1.0)
     }
     fn is_trading_day(&self, _e: &str, _d: NaiveDate) -> bool {
         !self.closed_market.load(Ordering::SeqCst)

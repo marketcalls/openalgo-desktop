@@ -87,14 +87,23 @@ fn num(v: &Value, k: &str) -> Option<f64> {
 }
 
 /// The whole units an intent's quantity comes to, or why it cannot be sent.
-pub fn units(qty: Option<f64>, qty_type: &str, lot: Option<i64>) -> Result<i64, String> {
+/// An instrument whose lot is a fraction (crypto spot) has no whole number
+/// of units in a lot, so an order counted in lots is refused there, as on
+/// the web.
+pub fn units(qty: Option<f64>, qty_type: &str, lot: Option<f64>) -> Result<i64, String> {
     let Some(qty) = qty else {
         return Err("the order had no quantity to send".into());
     };
     let units = match qty_type {
         "units" | "" => qty,
         "lots" => match lot {
-            Some(l) if l > 0 => qty * l as f64,
+            Some(l) if l > 0.0 && l.fract() != 0.0 => {
+                return Err(format!(
+                    "it is sized in lots, and one lot of this instrument is {}, so a count of lots does not come to a whole number to send. Size it in units instead",
+                    l
+                ))
+            }
+            Some(l) if l > 0.0 => qty * l,
             _ => {
                 return Err(
                     "it is sized in lots and the lot size of this instrument is not known. Download the master contract again"
@@ -122,7 +131,7 @@ pub fn units(qty: Option<f64>, qty_type: &str, lot: Option<i64>) -> Result<i64, 
 }
 
 /// Plan one intent from the engine.
-pub fn plan(intent: &Value, lot: Option<i64>) -> Planned {
+pub fn plan(intent: &Value, lot: Option<f64>) -> Planned {
     let intent_id = intent.get("intentId").and_then(Value::as_i64).unwrap_or(-1);
     let tag = intent
         .get("tag")
@@ -456,7 +465,7 @@ mod tests {
 
     #[test]
     fn intents_become_orders_in_whole_units() {
-        match plan(&intent("place", "market", 2.0, "lots"), Some(75)) {
+        match plan(&intent("place", "market", 2.0, "lots"), Some(75.0)) {
             Planned::Place(p) => {
                 assert_eq!(p.quantity, 150);
                 assert_eq!(p.pricetype, "MARKET");
@@ -486,6 +495,15 @@ mod tests {
             plan(&intent("place", "market", 1.0, "lots"), None),
             Planned::Refuse { reason, .. } if reason.contains("lot size")
         ));
+        // Two lots of 0.00001 BTC are never 2 BTC, nor 100,000 lots one.
+        for lots in [2.0, 100_000.0] {
+            assert!(matches!(
+                plan(&intent("place", "market", lots, "lots"), Some(0.00001)),
+                Planned::Refuse { reason, .. }
+                    if reason.contains("one lot of this instrument is 0.00001")
+                        && reason.contains("in units")
+            ));
+        }
         assert!(matches!(
             plan(&intent("cancel", "market", 1.0, "units"), None),
             Planned::Cancel { tag, .. } if tag == "long"

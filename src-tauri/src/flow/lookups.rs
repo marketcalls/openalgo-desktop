@@ -86,8 +86,9 @@ fn refusal(status: u16, message: &str) -> Reply {
 }
 
 /// `POST /flow/api/symbol-lotsizes`: the lot size of each exact
-/// `(symbol, exchange)` pair, null where the master has none, every pair
-/// echoed. `body` is the request's JSON, or `None` when it was not JSON.
+/// `(symbol, exchange)` pair, null where the master has none or it is a
+/// fraction (Delta spot's 0.0001; R-62, decision 24), every pair echoed.
+/// `body` is the request's JSON, or `None` when it was not JSON.
 pub fn symbol_lot_sizes(app: &AppState, body: Option<&Value>) -> Reply {
     let symbols = body.and_then(|b| b.get("symbols"));
     let list = match symbols {
@@ -126,25 +127,11 @@ pub fn symbol_lot_sizes(app: &AppState, body: Option<&Value>) -> Reply {
         .map(|(symbol, exchange)| {
             let lot = snap
                 .by_symbol(exchange, symbol)
-                .and_then(|r| whole_lot(&snap, r));
+                .and_then(|r| snap.whole_lot(r).ok());
             (format!("{}:{}", exchange, symbol), json!(lot))
         })
         .collect();
     Reply::new(200, json!({"status": "success", "lotSizes": sizes}))
-}
-
-/// A row's lot size as a whole number of units, or `None`: a size counts
-/// only when `int(lotsize) >= 1` and equals the size itself, so a fractional
-/// size (Delta spot's 0.0001, kept exact beside the row's whole lot of 1)
-/// is not a lot (R-62, decision 24).
-fn whole_lot(
-    snap: &crate::brokers::common::symbols::SymbolGeneration,
-    r: &crate::brokers::common::symbols::SymToken,
-) -> Option<i64> {
-    match snap.exact_lot_size(&r.exchange, &r.token) {
-        Some(exact) => (exact >= 1.0 && exact.fract() == 0.0).then_some(exact as i64),
-        None => (r.lot_size >= 1).then_some(i64::from(r.lot_size)),
-    }
 }
 
 /// Where the leg builder's expiries and chain come from (the in-process

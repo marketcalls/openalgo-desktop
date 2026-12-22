@@ -215,6 +215,35 @@ impl SymbolGeneration {
         self.lot_sizes.get(&key(exchange, token)).copied()
     }
 
+    /// One lot of `row`, exactly. The row's own `lot_size` is whole and says
+    /// 1 where the lot is a fraction of a coin (crypto spot and perpetuals,
+    /// 0.00001 BTC); taking that 1 for the lot is an order many thousand
+    /// times the size asked for.
+    pub(crate) fn exact_lot(&self, row: &SymToken) -> f64 {
+        self.exact_lot_size(&row.exchange, &row.token)
+            .unwrap_or_else(|| f64::from(row.lot_size))
+    }
+
+    /// The whole units a count of lots of `row` is multiplied by, or, for
+    /// the trader, why there is no such number.
+    pub(crate) fn whole_lot(&self, row: &SymToken) -> std::result::Result<i64, String> {
+        let lot = self.exact_lot(row);
+        if lot > 0.0 && lot.fract() == 0.0 {
+            return Ok(lot as i64);
+        }
+        Err(if lot > 0.0 {
+            format!(
+                "One lot of {} on {} is {}, so a count of lots does not come to a whole number to send. Set the quantity in units instead.",
+                row.symbol, row.exchange, lot
+            )
+        } else {
+            format!(
+                "The master contract gives {} on {} a lot size of {}, so no quantity can be derived from it. Re-download the master contract.",
+                row.symbol, row.exchange, lot
+            )
+        })
+    }
+
     /// The `lotsize` the web serves for a row: the exact size when it is
     /// fractional (`0.0001`), else the whole lot (`65`, never `65.0`).
     pub fn lotsize_json(&self, row: &SymToken) -> serde_json::Value {
