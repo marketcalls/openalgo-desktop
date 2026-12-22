@@ -61,12 +61,13 @@ async fn signed_in_at(ctx: &Arc<AppState>, ip: &str) -> (String, String) {
     )
 }
 
-/// Strangers at `n` addresses of their own (from `first` on) each try one
-/// wrong password, over the hour that ends now, as time goes on. Every
-/// check the sign-in page makes before it looks at the password is made
-/// here; the password itself only counts as wrong.
+/// Two hours pass, and in the last 50 minutes of them (so that the
+/// account's hour is theirs) strangers at `n` addresses of their own (from
+/// `first` on) each try one wrong password. Every check the sign-in page
+/// makes before it looks at the password is made here; the password itself
+/// only counts as wrong.
 fn strangers_try(ctx: &AppState, first: u32, n: u32) {
-    let end = ctx.limiter.now() + std::time::Duration::from_secs(60 * 60);
+    let end = ctx.limiter.now() + std::time::Duration::from_secs(2 * 60 * 60);
     for i in 1..=n {
         let left = std::time::Duration::from_secs(50 * 60) / n * (n - i);
         ctx.limiter.freeze(Some(end - left));
@@ -140,7 +141,10 @@ async fn a_known_browser_has_its_own_minute_behind_a_tunnel() {
     let ctx = set_up_server(dir.path());
     let (_, known) = signed_in_at(&ctx, HOME).await;
     let forwarded = |known: Option<&str>| {
-        let mut r = multipart("/auth/login", &[("username", USER), ("password", "x")]);
+        let mut r = in_app(multipart(
+            "/auth/login",
+            &[("username", USER), ("password", "x")],
+        ));
         r.headers_mut()
             .insert("x-forwarded-for", "203.0.113.7".parse().unwrap());
         if let Some(known) = known {
@@ -153,10 +157,10 @@ async fn a_known_browser_has_its_own_minute_behind_a_tunnel() {
     for known in [None, Some(known.as_str())] {
         for _ in 0..6 {
             let (s, _, _) = send_to(&ctx, forwarded(known)).await;
-            answers.push(s == StatusCode::TOO_MANY_REQUESTS);
+            answers.push(s.as_u16());
         }
     }
-    let five_then_none = [false, false, false, false, false, true];
+    let five_then_none = [401, 401, 401, 401, 401, 429];
     assert_eq!(answers, [five_then_none, five_then_none].concat());
     close(ctx).await;
 }
