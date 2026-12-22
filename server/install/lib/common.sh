@@ -623,6 +623,7 @@ read_admin_account() {
 scripted_account() {
     local kind="$1" instance="$2" said
     [ -n "$ADMIN_USER" ] || return 0
+    mark_offline "$instance"
     if said=$(printf '%s\n' "$ADMIN_PASSWORD" | run_server_command "$kind" "$instance" setup \
         --user "$ADMIN_USER" --email "$ADMIN_EMAIL" --password-stdin 2>&1); then
         log_message "$said" "$GREEN"
@@ -680,16 +681,22 @@ asks_for_setup_link() {
 # The link is printed at the end. An account already there needs none. A
 # link that cannot be made stops the install with the instance stopped.
 issue_setup_link_early() {
-    local kind="$1" instance="$2" domain="$3" said
+    local kind="$1" instance="$2" domain="$3" said rc=0
     [ "$SETUP_LINK" -eq 1 ] || return 0
-    if said=$(run_server_command "$kind" "$instance" setup-link --site "https://${domain}" 2>&1); then
-        SETUP_LINK_SAID[$instance]="$said"
-        printf 'A setup link for %s was made before the instance was started (printed at the end, not kept in this log).\n' \
-            "$instance" >> "$LOG_FILE"
-        back_online "$instance"
-        return 0
-    fi
-    case "$said" in *"already exists"*) back_online "$instance"; return 0 ;; esac
+    mark_offline "$instance"
+    said=$(run_server_command "$kind" "$instance" setup-link --site "https://${domain}" 2>&1) || rc=$?
+    case "$rc" in
+        0)
+            SETUP_LINK_SAID[$instance]="$said"
+            printf 'A setup link for %s was made before the instance was started (printed at the end, not kept in this log).\n' \
+                "$instance" >> "$LOG_FILE"
+            back_online "$instance"
+            return 0
+            ;;
+        # The account exists (openalgo-server's own exit code; never the
+        # text, which a container runtime's messages share).
+        3) back_online "$instance"; return 0 ;;
+    esac
     log_message "$said" "$YELLOW"
     no_open_form "$instance"
 }
@@ -710,14 +717,20 @@ no_open_form() {
 # succeeds clears the marker (back_online). If it is still running, says
 # so loudly: its site is open to whoever finds it.
 take_offline() {
-    local instance="$1"
-    local marker
-    marker=$(offline_marker "$instance")
-    { mkdir -p "${marker%/*}" && chmod 700 "${marker%/*}" && : > "$marker"; } || true
-    case "$(instance_kind "$instance")" in
+    local instance="$1" kind
+    kind=$(instance_kind "$instance")
+    case "$kind" in
         native) systemctl disable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true ;;
         docker) compose "$instance" down >> "$LOG_FILE" 2>&1 || true ;;
     esac
+    if ! write_offline_marker "$instance"; then
+        # The second block: a masked unit starts for nothing until
+        # start_and_wait unmasks it.
+        log_message "WARNING: $(offline_marker "$instance") could not be written, so nothing but systemd keeps ${instance} from starting again with the open setup form." "$RED" || true
+        if [ "$kind" = native ]; then
+            systemctl mask "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true
+        fi
+    fi
     if instance_running "$instance"; then
         log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
     fi
@@ -732,7 +745,24 @@ offline_marker() {
 # Whether <instance> was taken offline; says how to bring it back.
 kept_offline() {
     [ -e "$(offline_marker "$1")" ] || return 1
-    log_message "${1} was taken offline because its account or setup link could not be made, so it is not started (its site would show the open setup form). Run the installer again with the same options; to serve the open form anyway, delete $(offline_marker "$1")." "$RED"
+    log_message "${1} was taken offline because its account or setup link could not be made, so it is not started (its site would show the open setup form). Run the installer again with the same options; to serve the open form anyway, delete $(offline_marker "$1")." "$RED" || true
+    return 0
+}
+
+write_offline_marker() {
+    local marker
+    marker=$(offline_marker "$1")
+    mkdir -p "${marker%/*}" && chmod 700 "${marker%/*}" && : > "$marker"
+}
+
+# Marks <instance> offline before its account or setup link is attempted,
+# so a run that dies half-way leaves it offline; only success clears the
+# mark (back_online). A mark that cannot be written stops the install
+# before anything can start the instance.
+mark_offline() {
+    write_offline_marker "$1" && return 0
+    take_offline "$1"
+    die "$(offline_marker "$1") could not be written, so ${1} was not set up. Check the disk and /etc/openalgo, then run the installer again."
 }
 
 back_online() {
@@ -2087,6 +2117,8 @@ start_and_wait() {
         kept_offline "$instance" && exit 1
         log_message "\nStarting ${instance}..." "$BLUE"
         if [ "$(instance_kind "$instance")" = native ]; then
+            # take_offline masks the unit when it cannot write its marker.
+            systemctl unmask "openalgo@${instance}" >> "$LOG_FILE" 2>&1 || true
             systemctl enable --now "openalgo@${instance}" >> "$LOG_FILE" 2>&1 \
                 || check_status "openalgo@${instance} did not start (see: sudo journalctl -u openalgo@${instance})."
         else

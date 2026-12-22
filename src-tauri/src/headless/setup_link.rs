@@ -10,48 +10,76 @@
 //! opens no app, only reads whether an account exists and writes the
 //! link's hash, which the server reads at every check. The link itself is
 //! printed once, on standard output, and kept nowhere.
+//!
+//! An account that already exists exits with [`ACCOUNT_EXISTS`], which the
+//! installers read instead of the text: a container runtime's own messages
+//! share standard error, so no text decides whether an instance may start.
 
 use super::account::{check_owner, finish};
 use crate::services::setup_link;
 use std::path::Path;
 use std::process::ExitCode;
 
-pub(super) fn run(data: &Path, site: Option<&str>) -> ExitCode {
-    finish(issue(data, site))
+/// Exit code of `setup-link` when the account already exists.
+const ACCOUNT_EXISTS: u8 = 3;
+
+/// Why no link was made.
+#[derive(Debug)]
+enum Refusal {
+    AccountExists,
+    Other(String),
 }
 
-fn issue(data: &Path, site: Option<&str>) -> Result<String, String> {
+impl From<String> for Refusal {
+    fn from(text: String) -> Self {
+        Refusal::Other(text)
+    }
+}
+
+pub(super) fn run(data: &Path, site: Option<&str>) -> ExitCode {
+    match issue(data, site) {
+        Ok(text) => finish(Ok(text)),
+        Err(Refusal::Other(text)) => finish(Err(text)),
+        Err(Refusal::AccountExists) => {
+            super::refuse(
+                "The account already exists, so no setup link was made: sign in instead. For a \
+                 forgotten password, run sudo openalgo-ctl reset.",
+            );
+            ExitCode::from(ACCOUNT_EXISTS)
+        }
+    }
+}
+
+fn issue(data: &Path, site: Option<&str>) -> Result<String, Refusal> {
     if !data.is_dir() {
-        return Err(format!(
+        return Err(Refusal::Other(format!(
             "There is no data folder {}. Check the folder (the installers make it).",
             data.display()
-        ));
+        )));
     }
     check_owner(data, "setup-link")?;
     match setup_link::account_exists(data) {
         Ok(false) => {}
         Ok(true) => {
             setup_link::forget(data);
-            return Err(
-                "The account already exists, so no setup link was made: sign in instead. For a \
-                 forgotten password, run sudo openalgo-ctl reset."
-                    .into(),
-            );
+            return Err(Refusal::AccountExists);
         }
         Err(e) => {
             tracing::error!("setup-link could not read the account: {}", e);
-            return Err(
+            return Err(Refusal::Other(
                 "OpenAlgo could not read whether the account exists. Check that this user may \
                  read the data folder, then run it again."
                     .into(),
-            );
+            ));
         }
     }
     let token = setup_link::issue(data, chrono::Utc::now()).map_err(|e| {
         tracing::error!("setup-link could not be written: {}", e);
-        "The setup link could not be saved. Check that the disk has free space and that this \
-         user may write to the data folder, then run it again."
-            .to_string()
+        Refusal::Other(
+            "The setup link could not be saved. Check that the disk has free space and that \
+             this user may write to the data folder, then run it again."
+                .to_string(),
+        )
     })?;
     let site = site.unwrap_or("https://<your domain>");
     Ok(format!(

@@ -509,7 +509,8 @@ fn the_setup_link_creates_the_account_and_the_password_signs_in() {
     assert_eq!(status, 400, "the link a second time: {}", v);
     assert_eq!(v["redirect"], "/login", "{}", v);
     let (status, said) = run_with_input(&["setup-link", "--data", data_arg], "");
-    assert!(!status.success(), "a link with an account: {}", said);
+    // The installers read this code, never the text.
+    assert_eq!(status.code(), Some(3), "a link with an account: {}", said);
 
     let (status, _, v) = call(
         http,

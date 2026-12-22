@@ -206,7 +206,10 @@ if [ -n "$setup_link" ]; then
     journalctl --no-pager -o cat | grep -qF -- "${link#*#}" && bad "The setup link's token is in the journal."
 fi
 "${here}/account-checks.sh" "$domain" "$password" "$link" || fail=1
-openalgo-ctl setup-link main > /tmp/link.txt 2>&1 && bad "openalgo-ctl setup-link made a link for an account that exists."
+rc=0
+openalgo-ctl setup-link main > /tmp/link.txt 2>&1 || rc=$?
+# 3 is "the account exists", the code the installers read (never the text).
+[ "$rc" = 3 ] || bad "openalgo-ctl setup-link for an account that exists exited ${rc}, not 3."
 grep -q "already exists" /tmp/link.txt || bad "openalgo-ctl setup-link did not say the account exists: $(cat /tmp/link.txt)"
 
 step "systemctl stop within 60 s"

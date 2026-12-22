@@ -40,17 +40,20 @@ fn a_link_for_a_folder_without_an_account() {
 }
 
 /// With an account there is nothing to set up: no link, and an old one is
-/// deleted. A missing folder is refused.
+/// deleted; the refusal is its own kind (exit code 3), not a text. A
+/// missing folder is refused otherwise.
 #[test]
 fn no_link_once_the_account_exists() {
     let dir = tempfile::tempdir().unwrap();
     let old = token_of(&issue(dir.path(), None).unwrap());
     set_up_plain(dir.path());
     let e = issue(dir.path(), None).unwrap_err();
-    assert!(e.starts_with("The account already exists"), "{}", e);
+    assert!(matches!(e, Refusal::AccountExists), "{:?}", e);
     assert_eq!(check(dir.path(), &old, chrono::Utc::now()), Check::Invalid);
     assert!(!dir.path().join(FILE).exists());
-    let e = issue(&dir.path().join("missing"), None).unwrap_err();
-    assert!(e.starts_with("There is no data folder"), "{}", e);
+    match issue(&dir.path().join("missing"), None).unwrap_err() {
+        Refusal::Other(e) => assert!(e.starts_with("There is no data folder"), "{}", e),
+        other => panic!("{:?}", other),
+    }
     let _ = PASSWORD;
 }

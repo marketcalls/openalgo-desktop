@@ -35,7 +35,9 @@ OPENALGO_CONF_DIR="${tmp}/etc"
 OPENALGO_DOCKER_ROOT="${tmp}/opt"
 mkdir -p "$OPENALGO_CONF_DIR" "$OPENALGO_DOCKER_ROOT"
 calls="${tmp}/calls"
-# What the stubbed server commands answer: ok or fail (setup: or exists).
+# What the stubbed server commands answer: ok, fail, or exists (setup-link:
+# exit code 3; setup: success, as openalgo-server answers), or for
+# setup-link "noise": a failure whose text says "already exists".
 LINK=ok SETUP=ok
 # What /auth/check-setup says: whether the instance still waits for its
 # account and asks for its link, or no answer at all (CHECK=none).
@@ -53,7 +55,11 @@ run_server_command() {
     echo "server $3" >> "$calls"
     case "$3" in
         setup-link)
-            [ "$LINK" = ok ] || { echo "The setup link could not be saved."; return 1; }
+            case "$LINK" in
+                exists) echo "The account already exists, so no setup link was made."; return 3 ;;
+                noise) echo "Error response from daemon: volume already exists"; return 1 ;;
+                fail) echo "The setup link could not be saved."; return 1 ;;
+            esac
             echo "Open this link in your browser to create your OpenAlgo account: https://${OPENALGO_TEST_DOMAIN}/setup#$(printf 'A%.0s' {1..43})"
             ;;
         setup)
@@ -86,7 +92,9 @@ printf '%s\n' "$OPENALGO_TEST_DOMAIN" > "${OPENALGO_CONF_DIR}/main.domain"
 fail=0
 bad() { echo "::error::$1"; fail=1; }
 ok() { echo "ok: $1"; }
-did() { tr '\n' ' ' < "$calls"; }
+# What was done, without start_and_wait's unmask (checked on its own).
+did() { grep -v '^systemctl unmask' "$calls" | tr '\n' ' ' || true; }
+first2() { grep -v '^systemctl unmask' "$calls" | head -n 2 | tr '\n' ' ' || true; }
 # Runs case <name> in a new bash under set -euo pipefail, as the
 # installers run (a subshell would not do: bash ignores set -e in anything
 # called from an `if`, as run is), with these functions and settings: its
@@ -122,7 +130,7 @@ rerun_with_link() {
     ASKS=1
     print_account_step main "$OPENALGO_TEST_DOMAIN"
 }
-if run rerun_with_link && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "server setup-link ${START} " ] \
+if run rerun_with_link && [ "$(first2)" = "server setup-link ${START} " ] \
     && grep -q "/setup#" "${tmp}/said" && ! grep -q "anyone who opens the site" "${tmp}/said"; then
     ok "a rerun with --setup-link makes the link before the instance starts, and prints it"
 else
@@ -137,7 +145,32 @@ else
     bad "A link that could not be made before the start did: $(did)"
 fi
 
+# Only openalgo-server's exit code says the account exists, never a text.
+link_exists() { SETUP_LINK=1 LINK=exists; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if run link_exists && grep -qx "$START" "$calls" && [ ! -e "$MARKER" ]; then
+    ok "an account that exists (exit code 3) needs no link, and the instance starts"
+else
+    bad "An account that exists did: $(did); said: $(cat "${tmp}/said")"
+fi
+link_noise() { SETUP_LINK=1 LINK=noise; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if ! run link_noise && grep -qx "$OFFLINE" "$calls" && ! grep -qx "$START" "$calls" && [ -e "$MARKER" ]; then
+    ok "a failure whose text says \"already exists\" is a failure"
+else
+    bad "A failure saying \"already exists\" did: $(did)"
+fi
+
+# A mark that cannot be written: nothing is attempted, the unit is masked.
+unwritable() { : > "${OPENALGO_CONF_DIR}/offline"; SETUP_LINK=1; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
+if ! run unwritable && ! grep -q "server setup-link" "$calls" && grep -qx "systemctl mask openalgo@main" "$calls" \
+    && ! grep -qx "$START" "$calls" && grep -q "WARNING: .* could not be written" "${tmp}/said"; then
+    ok "a marker that cannot be written stops the install and masks the unit"
+else
+    bad "A marker that could not be written did: $(did); said: $(cat "${tmp}/said")"
+fi
+rm -f "${OPENALGO_CONF_DIR}/offline"
+
 # The marker keeps every start refusing until a run makes the link.
+mkdir -p "${MARKER%/*}" && : > "$MARKER"
 start_while_offline() { start_instance main; }
 if ! KEEP_MARKER=1 run start_while_offline && ! grep -q "enable\|start" "$calls" \
     && grep -q "was taken offline" "${tmp}/said"; then
@@ -187,19 +220,20 @@ fi
 # instance; a running one is stopped first unless it says it has its
 # account.
 rerun_scripted() { SETUP_LINK=0; create_native_instance main "$OPENALGO_TEST_DOMAIN"; start_and_wait main; }
-if run rerun_scripted && [ "$(did)" = "server setup ${START} " ]; then
-    ok "a rerun with --admin-user creates the account before the instance starts"
+if run rerun_scripted && [ "$(did)" = "server setup ${START} " ] \
+    && [ "$(grep '^systemctl' "$calls" | tr '\n' ' ')" = "systemctl unmask openalgo@main ${START} " ]; then
+    ok "a rerun with --admin-user creates the account before the instance starts (unmasked first)"
 else
     bad "A rerun with --admin-user did: $(did)"
 fi
 rerun_scripted_running() { RUNNING=1; rerun_scripted; }
-if run rerun_scripted_running && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "${STOP} server setup " ]; then
+if run rerun_scripted_running && [ "$(first2)" = "${STOP} server setup " ]; then
     ok "a running instance still waiting for its account is stopped before the account is created"
 else
     bad "A rerun with --admin-user on a running instance did: $(did)"
 fi
 rerun_scripted_silent() { RUNNING=1 CHECK=none; rerun_scripted; }
-if run rerun_scripted_silent && [ "$(head -n 2 "$calls" | tr '\n' ' ')" = "${STOP} server setup " ]; then
+if run rerun_scripted_silent && [ "$(first2)" = "${STOP} server setup " ]; then
     ok "a running instance that does not answer the setup check is treated as waiting for its account"
 else
     bad "A rerun with --admin-user on an instance that did not answer did: $(did)"
