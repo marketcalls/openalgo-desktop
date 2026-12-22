@@ -609,6 +609,11 @@ impl Broker for DeltaBroker {
         orders::close_all_positions(self, auth).await
     }
 
+    fn position_key(&self, symbol: &str, exchange: Exchange, _product: Product) -> String {
+        // One position per contract, whatever product the order names.
+        format!("{}:{}", exchange, symbol)
+    }
+
     async fn get_open_position(
         &self,
         auth: &AuthToken,

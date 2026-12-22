@@ -18,11 +18,12 @@
 //!   placed (unconfirmed), a change may have been made.
 
 use super::client::Reply;
-use super::mapping::{plain, plain_f64, to_number, EXCHANGE, MARGIN_CURRENCY};
+use super::mapping::{plain, plain_f64, text, to_decimal, to_number, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
 use crate::brokers::common::mapping::{Exchange, PriceType, Validity};
 use crate::brokers::common::outcome;
+use crate::brokers::common::position_read::unread;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
@@ -180,7 +181,7 @@ pub fn created_id(r: &Reply) -> Option<String> {
         _ => return None,
     };
     let id = rows.first()?.get("id")?;
-    let id = super::mapping::text(Some(id));
+    let id = text(Some(id));
     (r.ok() && !id.is_empty()).then_some(id)
 }
 
@@ -194,11 +195,11 @@ fn says_failed(data: Option<&Value>) -> bool {
         return false;
     };
     let failure_code = |k: &str| to_number(o.get(k)).is_some_and(|n| n >= 400.0);
-    let status = super::mapping::text(o.get("status")).to_ascii_lowercase();
+    let status = text(o.get("status")).to_ascii_lowercase();
     matches!(status.as_str(), "error" | "failed" | "failure")
         || failure_code("status")
         || failure_code("code")
-        || !super::mapping::text(o.get("error")).is_empty()
+        || !text(o.get("error")).is_empty()
 }
 
 /// A placement (or a position exit) that was not acknowledged: a refusal
@@ -356,7 +357,7 @@ impl CoinDcxBroker {
             let current = cur
                 .data
                 .as_ref()
-                .and_then(|d| super::mapping::to_decimal(d.get("total_quantity")));
+                .and_then(|d| to_decimal(d.get("total_quantity")));
             if current.is_some_and(|c| (c - q.as_decimal()).abs() > Decimal::new(1, 12)) {
                 return Err(outcome::refusal(
                     "CoinDCX spot orders can change price only, not quantity",
@@ -395,8 +396,8 @@ impl CoinDcxBroker {
             .collect();
         let mut out = CloseAllResult::default();
         for p in &positions {
-            let pair = super::mapping::text(p.get("pair"));
-            let id = super::mapping::text(p.get("id"));
+            let pair = text(p.get("pair"));
+            let id = text(p.get("id"));
             let symbol = self.resolver().oa_symbol_or_raw(&pair, EXCHANGE);
             let label = format!(
                 "{} ({})",
@@ -428,6 +429,12 @@ impl CoinDcxBroker {
 
     /// Net size of a symbol: positive long, negative short, 0 flat (web
     /// `get_open_position`). A read that fails is an error, never flat.
+    ///
+    /// A spot holding is a coin, not a market: `BTCINR` and `BTCUSDT` trade
+    /// the same balance, so either is judged on all of it, what resting
+    /// sells hold included. The position book shows a coin under one market
+    /// only (and INR and USDT under none); judging by that row (the web)
+    /// read a held coin as flat on its other market and bought it again.
     pub(crate) async fn open_position(
         &self,
         auth: &AuthToken,
@@ -443,16 +450,32 @@ impl CoinDcxBroker {
                     symbol, EXCHANGE
                 ))
             })?;
-        let kind = tradable(symbol, exchange, &row)?;
-        let positions = self.raw_positions(auth).await?;
-        let want = match kind {
-            Tradable::Spot => super::mapping::Kind::Spot,
-            Tradable::Perpetual => super::mapping::Kind::Futures,
-        };
-        Ok(positions
-            .iter()
-            .find(|p| p.kind == want && p.name == row.brsymbol)
-            .map(|p| p.size)
-            .unwrap_or_default())
+        match tradable(symbol, exchange, &row)? {
+            Tradable::Spot => coin_balance(&self.spot_balances(auth).await?, &row.name),
+            Tradable::Perpetual => pair_size(&self.futures_positions(auth).await?, &row.brsymbol),
+        }
     }
+}
+
+/// All of a coin, free and held by resting orders; 0 when the account has
+/// none. A size that cannot be read is an error.
+fn coin_balance(balances: &[Value], coin: &str) -> Result<Decimal> {
+    let mut total = Decimal::ZERO;
+    for b in balances {
+        if !text(b.get("currency")).eq_ignore_ascii_case(coin) {
+            continue;
+        }
+        let free = to_decimal(b.get("balance")).ok_or_else(|| unread("CoinDCX"))?;
+        total += free + to_decimal(b.get("locked_balance")).unwrap_or_default();
+    }
+    Ok(total.normalize())
+}
+
+/// The net size of a futures pair; 0 without a position in it.
+fn pair_size(positions: &[Value], pair: &str) -> Result<Decimal> {
+    let mut total = Decimal::ZERO;
+    for p in positions.iter().filter(|p| text(p.get("pair")) == pair) {
+        total += to_decimal(p.get("active_pos")).ok_or_else(|| unread("CoinDCX"))?;
+    }
+    Ok(total.normalize())
 }

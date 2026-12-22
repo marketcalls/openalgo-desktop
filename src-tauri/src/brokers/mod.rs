@@ -312,6 +312,13 @@ pub trait Broker: Send + Sync {
         Ok(result)
     }
 
+    /// The position `get_open_position` answers for, as a lock key: a smart
+    /// order or a close holds it from reading the position until its order
+    /// is placed, so two that name one position differently must share it.
+    fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
+        format!("{}:{}:{}", exchange, symbol, product)
+    }
+
     /// Net quantity of one OpenAlgo symbol/exchange/product (web
     /// `get_open_position`), 0 when flat. Default: scan the position book.
     async fn get_open_position(

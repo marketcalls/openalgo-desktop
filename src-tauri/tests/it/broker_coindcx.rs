@@ -191,6 +191,7 @@ fn master() -> SymbolResolver {
     r.load_master(mc::assemble([
         mc::spot_rows(&[
             spot_market("BTCINR", "I-BTC_INR", "BTC"),
+            spot_market("BTCUSDT", "B-BTC_USDT", "BTC"),
             spot_market("USDTINR", "I-USDT_INR", "USDT"),
         ]),
         mc::futures_rows(&[
@@ -899,6 +900,57 @@ async fn a_position_read_failure_is_an_error_not_flat() {
         .get_open_position_exact(&auth(), "BTCUSDFUT", Exchange::Crypto, Product::Nrml)
         .await
         .is_err());
+}
+
+/// A coin is one holding whichever market an order names, what resting
+/// sells hold included; the currencies left out of the position book
+/// (USDT) have a size too.
+#[tokio::test]
+async fn a_spot_target_is_judged_on_the_whole_coin() {
+    let m = Mock::default();
+    m.json(
+        "POST",
+        BALANCES,
+        200,
+        json!([
+            {"currency": "BTC", "balance": "0.3", "locked_balance": "0.2"},
+            {"currency": "USDT", "balance": "25.5", "locked_balance": "0"},
+        ]),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    let auth = auth();
+    let size = |symbol: &'static str| {
+        b.get_open_position_exact(&auth, symbol, Exchange::Crypto, Product::Cnc)
+    };
+    assert_eq!(size("BTCINR").await.unwrap().to_string(), "0.5");
+    assert_eq!(size("BTCUSDT").await.unwrap().to_string(), "0.5");
+    assert_eq!(size("USDTINR").await.unwrap().to_string(), "25.5");
+    // One coin, one lock: two targets on it are decided one after the other.
+    let key = |symbol: &str, p: Product| b.position_key(symbol, Exchange::Crypto, p);
+    assert_eq!(key("BTCINR", Product::Cnc), key("BTCUSDT", Product::Nrml));
+    assert_ne!(key("BTCINR", Product::Cnc), key("BTCUSDFUT", Product::Nrml));
+}
+
+/// A size CoinDCX sent in a form that cannot be read is not flat.
+#[tokio::test]
+async fn an_unreadable_size_is_an_error_not_flat() {
+    let m = Mock::default();
+    m.json("POST", BALANCES, 200, json!([{"currency": "BTC", "balance": null}]));
+    m.json(
+        "POST",
+        "/exchange/v1/derivatives/futures/positions",
+        200,
+        json!([{"id": "p1", "pair": "B-BTC_USDT", "active_pos": "-"}]),
+    );
+    let s = serve(&m).await;
+    let b = broker(&s);
+    for symbol in ["BTCINR", "BTCUSDFUT"] {
+        let size = b
+            .get_open_position_exact(&auth(), symbol, Exchange::Crypto, Product::Nrml)
+            .await;
+        assert!(size.is_err(), "{symbol}: {size:?}");
+    }
 }
 
 // ---------------------------------------------------------------------------

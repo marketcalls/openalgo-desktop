@@ -251,6 +251,14 @@ impl Broker for CoinDcxBroker {
         self.close_all(auth).await
     }
 
+    fn position_key(&self, symbol: &str, exchange: Exchange, _product: Product) -> String {
+        // Every spot market of a coin trades one balance (`open_position`).
+        match self.resolver().by_symbol(exchange.as_str(), symbol) {
+            Some(r) if r.instrument_type == "SPOT" => format!("{}:coin:{}", exchange, r.name),
+            _ => format!("{}:{}", exchange, symbol),
+        }
+    }
+
     async fn get_open_position(
         &self,
         auth: &AuthToken,
