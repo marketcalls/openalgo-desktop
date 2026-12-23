@@ -19,7 +19,7 @@ export function DepthUnavailableNote({ symbol, exchange }: { symbol?: string; ex
   const unavailable = useDepthUnavailable(symbol, exchange)
   if (!unavailable) return null
   return (
-    <p role="status" className="text-xs text-muted-foreground">
+    <p role="status" className="text-xs leading-4 text-text-2">
       Your broker does not stream market depth, so the order book stays empty. Prices and quotes
       still update.
     </p>
