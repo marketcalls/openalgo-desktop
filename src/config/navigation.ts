@@ -145,7 +145,7 @@ export const navGroups: NavGroup[] = [
     label: 'Automate',
     items: [
       entry('/strategy'),
-      entry('/python'),
+      // Desktop: the Python Strategies entry is removed (not in this version).
       entry('/flow'),
       entry('/platforms'),
       entry('/alerts'),
@@ -163,6 +163,8 @@ export const navGroups: NavGroup[] = [
       entry('/apikey'),
       entry('/devices'),
       entry('/leverage'),
+      // Desktop: desktop-only entries (Server Settings) sit just before Admin.
+      ...desktopProfileMenuItems,
       entry('/admin'),
       entry('/profile'),
       { ...externalLinks.docs, external: true },

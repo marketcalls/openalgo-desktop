@@ -1,9 +1,15 @@
 import { render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { MemoryRouter, Route, Routes } from 'react-router'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '@/stores/authStore'
 import { FullWidthLayout } from './FullWidthLayout'
 import { Layout } from './Layout'
+
+// The chrome around the page is not what these tests are about.
+vi.mock('./AppChrome', () => ({
+  AppChrome: ({ children }: { children: ReactNode }) => <>{children}</>,
+}))
 
 // Desktop: a signed-in trader with no broker logged in lands on Select
 // Broker directly; one who is not signed in lands on the sign-in page.

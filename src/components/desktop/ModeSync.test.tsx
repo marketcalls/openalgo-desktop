@@ -33,9 +33,9 @@ vi.mock('@/stores/authStore', () => ({
     user: { username: 'trader', broker: 'zerodha' },
   }),
 }))
-vi.mock('@/components/layout/Navbar', () => ({ Navbar: () => null }))
-vi.mock('@/components/layout/Footer', () => ({ Footer: () => null }))
-vi.mock('@/components/layout/MobileBottomNav', () => ({ MobileBottomNav: () => null }))
+vi.mock('@/components/layout/AppChrome', () => ({
+  AppChrome: ({ children }: { children: ReactNode }) => children,
+}))
 vi.mock('@/components/desktop/UpdateNotice', () => ({ UpdateNotice: () => null }))
 
 function serverMode(analyze: boolean) {

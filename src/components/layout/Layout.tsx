@@ -4,9 +4,7 @@ import { UpdateNotice } from '@/components/desktop/UpdateNotice'
 import { SocketProvider } from '@/components/socket/SocketProvider'
 import { layoutRedirect } from '@/lib/desktop'
 import { useAuthStore } from '@/stores/authStore'
-import { Footer } from './Footer'
-import { MobileBottomNav } from './MobileBottomNav'
-import { Navbar } from './Navbar'
+import { AppChrome } from './AppChrome'
 
 export function Layout() {
   const { isAuthenticated, user } = useAuthStore()
@@ -24,18 +22,13 @@ export function Layout() {
 
   return (
     <SocketProvider>
-      <div className="min-h-screen bg-background flex flex-col">
-        <Navbar />
-        <main className="container mx-auto px-4 py-6 pb-24 md:pb-6 flex-1">
-          <Outlet />
-        </main>
-        <Footer className="hidden md:block" />
-        <MobileBottomNav />
-        {/* Desktop: the in-app update banner and dialog. */}
-        <UpdateNotice />
-        {/* Desktop: the Live/Analyze mode follows the server's (UI-01). */}
-        <ModeSync />
-      </div>
+      <AppChrome>
+        <Outlet />
+      </AppChrome>
+      {/* Desktop: the in-app update dialog; the frame's bar carries its badge. */}
+      <UpdateNotice />
+      {/* Desktop: the Live/Analyze mode follows the server's (UI-01). */}
+      <ModeSync />
     </SocketProvider>
   )
 }

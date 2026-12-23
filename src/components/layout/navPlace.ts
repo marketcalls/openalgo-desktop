@@ -20,7 +20,6 @@ const PAGE_PARENTS: Record<string, readonly string[]> = {
   '/master-contract': ['Data'],
   '/historify': ['Data'],
   '/historify/charts': ['Data', 'Historify'],
-  '/portfolio-backtester/results': ['Portfolio Backtester'],
   '/tradingview': ['Platforms'],
   '/gocharting': ['Platforms'],
   '/chartink': ['Platforms'],
@@ -62,7 +61,6 @@ const BAR_TITLES: Record<string, string> = {
   '/platforms': 'Trading Platforms',
   '/tradingview': 'TradingView Configuration',
   '/gocharting': 'GoCharting Configuration',
-  '/portfolio-backtester/results': 'Backtest Report',
   '/sandbox': 'Sandbox Configuration',
   '/sandbox/mypnl': 'My P&L History',
   '/sandbox/commissions': 'Sandbox Charges',
@@ -71,7 +69,6 @@ const BAR_TITLES: Record<string, string> = {
   '/ivchart': 'Option Greeks',
   '/websocket/test': 'WebSocket Console',
   '/chart/test': 'Chart Test',
-  '/python/new': 'Add Python Strategy',
   '/strategy/new': 'New strategy',
   '/chartink/new': 'Create Chartink Strategy',
   '/flow': 'Flow Editor',
@@ -99,7 +96,6 @@ const BAR_TITLES: Record<string, string> = {
 }
 
 const DYNAMIC_BAR_TITLES: Array<{ pattern: RegExp; title: string }> = [
-  { pattern: /^\/python\/[^/]+\/schedule$/, title: 'Edit Schedule' },
   { pattern: /^\/chartink\/[^/]+\/configure$/, title: 'Configure Symbols' },
   { pattern: /^\/websocket\/test\/\d+$/, title: 'WebSocket Console' },
   // /agent/config/:section? and the connector page inside it.

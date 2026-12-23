@@ -420,9 +420,7 @@ export default function WebSocketTest({ depthLevel = 5 }: WebSocketTestProps) {
     // Build subscription message
     const subscribeMessage: Record<string, unknown> = {
       action: 'subscribe',
-      symbols: [
-        { symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol, exchange },
-      ],
+      symbols: [{ symbol: mode === 'Depth' ? depthSymbol(symbol, depthLevel) : symbol, exchange }],
       mode,
     }
 

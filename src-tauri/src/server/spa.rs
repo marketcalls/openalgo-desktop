@@ -133,6 +133,7 @@ pub const SPA_ROUTES: &[&str] = &[
     "/websocket/order",
     "/websocket/test",
     "/websocket/test/20",
+    "/websocket/test/200",
     "/websocket/test/30",
     "/websocket/test/50",
     "/whatsapp",

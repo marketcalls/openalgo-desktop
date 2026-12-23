@@ -4,7 +4,6 @@ import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { UPDATE_STATUS_KEY } from '@/api/updateCheck'
 import { externalLinks, navItems, profileMenuItems } from '@/config/navigation'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -13,7 +12,7 @@ import { useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import { AppChrome } from './AppChrome'
 
-// The badge asks the server for releases; nothing here is about it.
+// The badge has its own tests (components/desktop/UpdateNotice.test.tsx).
 vi.mock('./UpdateBadge', () => ({ UpdateBadge: () => null }))
 
 vi.mock('@/utils/toast', () => ({
@@ -302,22 +301,6 @@ describe('AppChrome status strip', () => {
     expect(await within(strip).findByText('v2.0.4.2')).toBeInTheDocument()
     expect(within(strip).getByText('Copyright 2026')).toBeInTheDocument()
     expect(appInfoRequests(fetchMock)).toHaveLength(1)
-  })
-
-  it("takes the version from /auth/app-info, never from the update badge's reply", async () => {
-    const fetchMock = stubServer('2.0.4.2')
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
-    client.setQueryData(UPDATE_STATUS_KEY, {
-      enabled: true,
-      current_version: '9.9.9.9',
-      update: null,
-    })
-    renderChrome('/dashboard', {}, client)
-
-    const strip = screen.getByRole('contentinfo')
-    expect(await within(strip).findByText('v2.0.4.2')).toBeInTheDocument()
-    expect(within(strip).queryByText('v9.9.9.9')).not.toBeInTheDocument()
-    expect(appInfoRequests(fetchMock)).toEqual([['/auth/app-info']])
   })
 
   it('sends no app-info request and shows no version in a full-screen page frame', async () => {

@@ -37,8 +37,6 @@ describe('pageHeading', () => {
     ['/admin/device-sign-in', 'Device sign-in', 'Admin'],
     ['/sandbox/mypnl', 'My P&L History', 'Sandbox'],
     ['/sandbox/commissions', 'Sandbox Charges', 'Sandbox'],
-    ['/python/new', 'Add Python Strategy', 'Python Strategies'],
-    ['/python/7/schedule', 'Edit Schedule', 'Python Strategies'],
     ['/strategy/new', 'New strategy', 'Strategies'],
     ['/flow/shortcuts', 'Keyboard Shortcuts', 'Flow Editor'],
     ['/agent/config', 'Agent settings', 'Agent'],
@@ -68,7 +66,6 @@ describe('pageHeading', () => {
     ['/historify', 'Historify', ['Data']],
     ['/historify/charts', 'Historify Charts', ['Data', 'Historify']],
     ['/historify/charts/RELIANCE', 'Historify Charts', ['Data', 'Historify']],
-    ['/portfolio-backtester/results', 'Backtest Report', ['Portfolio Backtester']],
     ['/tradingview', 'TradingView Configuration', ['Platforms']],
     ['/gocharting', 'GoCharting Configuration', ['Platforms']],
     ['/chartink', 'Chartink Strategies', ['Platforms']],
@@ -112,14 +109,6 @@ describe('pageHeading', () => {
       parents: ['Strategies'],
     })
     expect(pageHeading('/chartink/12')).toEqual({ title: 'View Chartink Strategy', parents: [] })
-    expect(pageHeading('/python/7/edit')).toEqual({
-      title: 'Edit Strategy',
-      parents: ['Python Strategies'],
-    })
-    expect(pageHeading('/sip-backtester/results')).toEqual({
-      title: 'SIP Backtester',
-      parents: ['Tools'],
-    })
     expect(pageHeading('/sandbox/calculator')).toEqual({ title: 'Sandbox', parents: [] })
   })
 
@@ -149,12 +138,6 @@ describe('pageHeading', () => {
     ['/apikey', 'API Key'],
     ['/platforms', 'Trading Platforms'],
     ['/tradingview', 'TradingView Configuration'],
-    ['/portfolio-backtester', 'Portfolio Backtester'],
-    ['/portfolio-backtester/results', 'Backtest Report'],
-    ['/portfolio', 'OpenAlgo'],
-    ['/sip-backtester', 'SIP Backtester'],
-    ['/sip-backtester/results', 'SIP Backtester'],
-    ['/portfolio-analyzer', 'Portfolio Analyzer'],
     ['/sector-rotation', 'Sector Rotation'],
     ['/gocharting', 'GoCharting Configuration'],
     ['/pnl-tracker', 'P&L Tracker'],
@@ -190,12 +173,6 @@ describe('pageHeading', () => {
     ['/websocket/test/30', 'WebSocket Console'],
     ['/websocket/test/50', 'WebSocket Console'],
     ['/websocket/test/200', 'WebSocket Console'],
-    ['/python', 'Python Strategies'],
-    ['/python/new', 'Add Python Strategy'],
-    ['/python/7/edit', 'Edit Strategy'],
-    ['/python/7/logs', 'Strategy Logs'],
-    ['/python/7/schedule', 'Edit Schedule'],
-    ['/python/guide', 'Python Strategy Guide'],
     ['/strategy', 'Strategies'],
     ['/strategy/new', 'New strategy'],
     ['/strategy/12', 'Strategy'],
@@ -230,6 +207,7 @@ describe('pageHeading', () => {
     ['/logs/latency', 'Latency Monitor'],
     ['/health', 'System Health Monitor'],
     ['/profile', 'Profile Settings'],
+    ['/settings/server', 'Server Settings'],
     ['/master-contract', 'Master Contract'],
     ['/action-center', 'Action Center'],
     ['/devices', 'Connected devices'],
@@ -259,8 +237,6 @@ describe('getPageTitle', () => {
     expect(pageHeading('/logs/latency').title).toBe('Latency Monitor')
     expect(getPageTitle('/dashboard')).toBe('Dashboard')
     expect(pageHeading('/dashboard').title).toBe('Trading Dashboard')
-    expect(getPageTitle('/python/7/schedule')).toBe('Schedule Strategy')
-    expect(pageHeading('/python/7/schedule').title).toBe('Edit Schedule')
   })
 
   it('leaves the tab of a page only the bar names as plain OpenAlgo', () => {

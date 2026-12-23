@@ -12,26 +12,17 @@ import {
   DialogTitle,
 } from '@/components/ui/dialog'
 import { isDesktopShell, openExternal } from '@/lib/desktop'
-import { type PendingWarning, useUpdateStore } from '@/stores/updateStore'
+import { downloadPercent, type PendingWarning, useUpdateStore } from '@/stores/updateStore'
 
 /** Socket.IO event the local server sends whenever the update state changes. */
 export const UPDATE_STATUS_EVENT = 'update_status'
 
-/** States in which the banner offers the update. */
-const OFFERED = new Set(['available', 'downloading', 'ready', 'failed'])
-
-function percentOf(status: UpdateStatus): number | null {
-  const p = status.progress
-  if (!p?.total) return null
-  return Math.min(100, Math.floor((p.received * 100) / p.total))
-}
-
 /**
  * Desktop-only: the update notice. Reads the update state once, follows
- * the update_status push, and shows a small banner when a newer version is
- * available plus the update dialog (also opened by Check for Updates in the
- * profile menu). Nothing downloads until the trader chooses Update.
- * Mounted by the layouts, inside SocketProvider.
+ * the update_status push, and holds the update dialog, which the badge in the
+ * header (layout/UpdateBadge) and Check for Updates in the profile menu open.
+ * Nothing downloads until the trader chooses Update. Mounted by the layouts,
+ * inside SocketProvider.
  */
 export function UpdateNotice() {
   const { socket } = useSocketContext()
@@ -49,49 +40,7 @@ export function UpdateNotice() {
     }
   }, [socket])
 
-  return (
-    <>
-      <UpdateBanner />
-      <UpdateDialog />
-    </>
-  )
-}
-
-function UpdateBanner() {
-  const status = useUpdateStore((s) => s.status)
-  const dialogOpen = useUpdateStore((s) => s.dialogOpen)
-  const dismissedVersion = useUpdateStore((s) => s.dismissedVersion)
-  const openDialog = useUpdateStore((s) => s.openDialog)
-  const dismiss = useUpdateStore((s) => s.dismiss)
-  const offer = status?.offer
-  if (!status || !offer || dialogOpen || !OFFERED.has(status.state)) return null
-  if (dismissedVersion === offer.version) return null
-  const percent = percentOf(status)
-  const headline =
-    status.state === 'downloading'
-      ? `Downloading OpenAlgo Desktop ${offer.version}${percent === null ? '' : `: ${percent}%`}`
-      : status.state === 'ready'
-        ? `OpenAlgo Desktop ${offer.version} is ready to install.`
-        : `OpenAlgo Desktop ${offer.version} is available.`
-  return (
-    <section
-      aria-label="Update available"
-      className="fixed right-4 bottom-20 z-50 w-80 rounded-lg border bg-background p-4 shadow-lg md:bottom-4"
-    >
-      <p className="font-medium text-sm">{headline}</p>
-      <p className="mt-1 text-muted-foreground text-xs">
-        You have version {status.current_version}.
-      </p>
-      <div className="mt-3 flex justify-end gap-2">
-        <Button size="sm" variant="ghost" onClick={dismiss}>
-          Later
-        </Button>
-        <Button size="sm" onClick={openDialog}>
-          See what is new
-        </Button>
-      </div>
-    </section>
-  )
+  return <UpdateDialog />
 }
 
 function WarningView({ pending }: { pending: PendingWarning }) {
@@ -119,7 +68,7 @@ function ReleaseNotes({ notes }: { notes: string | null }) {
   return (
     <section
       aria-label="Release notes"
-      className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border bg-muted/30 p-3 text-sm"
+      className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-sm"
     >
       {notes}
     </section>
@@ -204,7 +153,7 @@ function UpdateDialog() {
       </>
     )
   } else if (status.state === 'downloading') {
-    const percent = percentOf(status)
+    const percent = downloadPercent(status)
     title = `Updating to ${offer.version}`
     description = 'Downloading the update and checking its signature.'
     body = (

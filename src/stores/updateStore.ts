@@ -2,7 +2,7 @@
  * Desktop-only: the in-app update flow as the window sees it. The state
  * itself comes from the local server (GET /api/update/status and the
  * update_status push); this store adds what belongs to the window: the
- * dialog, a banner dismissed for this version, the warning on screen and
+ * dialog, a badge dismissed for this version, the warning on screen and
  * what the trader confirmed.
  */
 
@@ -25,7 +25,7 @@ export interface PendingWarning {
 interface UpdateStore {
   status: UpdateStatus | null
   dialogOpen: boolean
-  /** The version whose banner the trader closed with Later (until restart). */
+  /** The version whose badge the trader hid with Later (until restart). */
   dismissedVersion: string | null
   pending: PendingWarning | null
   /** What the trader confirmed in the last warning. */
@@ -43,6 +43,13 @@ interface UpdateStore {
   startUpdate: (confirmed?: UpdateActivity) => Promise<void>
   restart: (confirmed?: UpdateActivity | null) => Promise<void>
   later: () => Promise<void>
+}
+
+/** How much of the update is downloaded, 0 to 100, or null while its size is unknown. */
+export function downloadPercent(status: UpdateStatus): number | null {
+  const p = status.progress
+  if (!p?.total) return null
+  return Math.min(100, Math.floor((p.received * 100) / p.total))
 }
 
 const COULD_NOT_REACH = 'Could not reach OpenAlgo. Try again.'
@@ -74,7 +81,7 @@ export const useUpdateStore = create<UpdateStore>((set, get) => ({
     try {
       get().setStatus(await updatesApi.status())
     } catch {
-      // The banner simply does not show; the dialog reads it again.
+      // The badge simply does not show; the dialog reads it again.
     }
   },
 

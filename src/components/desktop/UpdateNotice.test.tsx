@@ -2,6 +2,7 @@ import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { UpdateActivity, UpdateStatus } from '@/api/updates'
+import { UpdateBadge } from '@/components/layout/UpdateBadge'
 import { useUpdateStore } from '@/stores/updateStore'
 import { UPDATE_STATUS_EVENT, UpdateNotice } from './UpdateNotice'
 
@@ -76,6 +77,18 @@ const LIVE: UpdateActivity = {
 
 const initial = useUpdateStore.getState()
 
+/** The header's badge beside the dialog the layouts mount, as a page has them. */
+function renderUpdates() {
+  return render(
+    <>
+      <UpdateBadge />
+      <UpdateNotice />
+    </>
+  )
+}
+
+const AVAILABLE = { name: 'OpenAlgo Desktop 1.1.0 is available' }
+
 beforeEach(() => {
   vi.clearAllMocks()
   socket.handlers.clear()
@@ -84,17 +97,18 @@ beforeEach(() => {
 })
 
 describe('UpdateNotice', () => {
-  it('offers a newer version in a banner and shows its release notes', async () => {
+  it('offers a newer version in the header badge and shows its release notes', async () => {
     api.status.mockResolvedValue(status())
     const user = userEvent.setup()
-    render(<UpdateNotice />)
+    renderUpdates()
 
-    const banner = await screen.findByRole('region', { name: 'Update available' })
-    expect(banner).toHaveTextContent('OpenAlgo Desktop 1.1.0 is available.')
-    expect(banner).toHaveTextContent('You have version 1.0.0.')
+    const badge = await screen.findByRole('button', AVAILABLE)
+    expect(badge).toHaveTextContent('v1.1.0 available')
 
-    await user.click(within(banner).getByRole('button', { name: 'See what is new' }))
+    await user.click(badge)
     const dialog = await screen.findByRole('dialog')
+    expect(dialog).toHaveTextContent('OpenAlgo Desktop 1.1.0 is available')
+    expect(dialog).toHaveTextContent('You have version 1.0.0.')
     expect(within(dialog).getByRole('region', { name: 'Release notes' })).toHaveTextContent(
       'Faster option chain.'
     )
@@ -119,8 +133,8 @@ describe('UpdateNotice', () => {
       })
       .mockResolvedValueOnce({ status: 'success', data: status({ state: 'downloading' }) })
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
     await user.click(screen.getByRole('button', { name: 'Update' }))
 
     const dialog = await screen.findByRole('dialog')
@@ -145,8 +159,8 @@ describe('UpdateNotice', () => {
       warning: null,
     })
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
     await user.click(screen.getByRole('button', { name: 'Update' }))
     await waitFor(() => expect(socket.handlers.has(UPDATE_STATUS_EVENT)).toBe(true))
 
@@ -185,8 +199,10 @@ describe('UpdateNotice', () => {
       })
       .mockResolvedValueOnce({ status: 'restarting', message: null, activity: null, warning: null })
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(
+      await screen.findByRole('button', { name: 'OpenAlgo Desktop 1.1.0 is ready to install' })
+    )
     await user.click(screen.getByRole('button', { name: 'Restart now' }))
     expect(await screen.findByText('2 open orders at Zerodha.')).toBeInTheDocument()
 
@@ -208,8 +224,8 @@ describe('UpdateNotice', () => {
       },
     })
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
     await user.click(screen.getByRole('button', { name: 'Update' }))
     expect(await screen.findByText('Sandbox activity is running')).toBeInTheDocument()
     expect(screen.getByRole('button', { name: 'Update and restart' })).toBeInTheDocument()
@@ -226,8 +242,8 @@ describe('UpdateNotice', () => {
       })
     )
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('installed from a .deb package')
     expect(within(dialog).queryByRole('button', { name: 'Update' })).toBeNull()
@@ -238,34 +254,50 @@ describe('UpdateNotice', () => {
     )
   })
 
-  it('Later hides the banner for that version', async () => {
+  it('Later hides the badge for that version', async () => {
     api.status.mockResolvedValue(status())
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    const banner = await screen.findByRole('region', { name: 'Update available' })
-    await user.click(within(banner).getByRole('button', { name: 'Later' }))
-    expect(screen.queryByRole('region', { name: 'Update available' })).toBeNull()
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
+    await user.click(screen.getByRole('button', { name: 'Later' }))
+    expect(screen.queryByRole('dialog')).toBeNull()
+    expect(screen.queryByRole('button', AVAILABLE)).toBeNull()
     expect(useUpdateStore.getState().dismissedVersion).toBe('1.1.0')
+  })
+
+  it('the badge says when the download runs and when it is ready', async () => {
+    api.status.mockResolvedValue(
+      status({ state: 'downloading', progress: { received: 50, total: 200 } })
+    )
+    renderUpdates()
+    expect(
+      await screen.findByRole('button', { name: 'Downloading OpenAlgo Desktop 1.1.0' })
+    ).toHaveTextContent('Downloading 25%')
+
+    act(() => useUpdateStore.getState().setStatus(status({ state: 'ready' })))
+    expect(
+      screen.getByRole('button', { name: 'OpenAlgo Desktop 1.1.0 is ready to install' })
+    ).toHaveTextContent('v1.1.0 ready')
   })
 
   it('Check for Updates says when this is the newest version', async () => {
     api.status.mockResolvedValue(status({ state: 'not_checked', offer: null }))
     api.check.mockResolvedValue(status({ state: 'up_to_date', offer: null }))
-    render(<UpdateNotice />)
+    renderUpdates()
     await act(async () => {
       await useUpdateStore.getState().checkNow()
     })
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('You are on the latest version, 1.0.0.')
-    expect(screen.queryByRole('region', { name: 'Update available' })).toBeNull()
+    expect(screen.queryByRole('button', AVAILABLE)).toBeNull()
   })
 
   it('a browser tab is pointed at the desktop window instead of an Update button', async () => {
     shell.desktop = false
     api.status.mockResolvedValue(status())
     const user = userEvent.setup()
-    render(<UpdateNotice />)
-    await user.click(await screen.findByRole('button', { name: 'See what is new' }))
+    renderUpdates()
+    await user.click(await screen.findByRole('button', AVAILABLE))
     const dialog = await screen.findByRole('dialog')
     expect(dialog).toHaveTextContent('Open OpenAlgo Desktop on this computer to install it.')
     expect(within(dialog).queryByRole('button', { name: 'Update' })).toBeNull()
