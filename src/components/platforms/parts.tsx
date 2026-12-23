@@ -147,18 +147,21 @@ export function PanelHeader({ title, meta, action, className }: PanelHeaderProps
   )
 }
 
-/** Shown when the server's HOST_SERVER points at this machine, which no outside platform can reach. */
+/**
+ * Shown when the server's address points at this machine, which no outside platform can reach.
+ * Desktop: no .env; the external URL is the Host Server URL in Profile.
+ */
 export function LocalhostWarning({ platform }: { platform: string }) {
   return (
     <div className={cn('border-b border-line p-3 xl:p-4', RULE)}>
-      <Alert variant="destructive" className="[&_code]:font-mono [&_code]:text-xs">
+      <Alert variant="destructive">
         <AlertTriangle />
         <AlertTitle>Webhook URL not accessible!</AlertTitle>
         <AlertDescription>
-          {platform} cannot send alerts to localhost. Use <strong>ngrok</strong>,{' '}
-          <strong>Cloudflare Tunnel</strong>, <strong>VS Code Dev Tunnel</strong>, or a{' '}
-          <strong>custom domain</strong> to expose your OpenAlgo instance to the internet. Update{' '}
-          <code>HOST_SERVER</code> in your <code>.env</code> file with your external URL.
+          {platform} cannot send alerts to localhost. Turn on the{' '}
+          <strong>built-in ngrok tunnel</strong> on the Broker tab of your Profile, or use{' '}
+          <strong>Cloudflare Tunnel</strong>, <strong>VS Code Dev Tunnel</strong> or a{' '}
+          <strong>custom domain</strong> and enter that address as the Host Server URL there.
         </AlertDescription>
       </Alert>
     </div>
