@@ -210,7 +210,7 @@ export default function ServerSettings() {
       <Card className="border-0 border-b">
         <CardHeader>
           <CardTitle>
-            <h2>Where OpenAlgo listens</h2>
+            <h2>Addresses and ports</h2>
           </CardTitle>
         </CardHeader>
         <CardContent className="p-0">
