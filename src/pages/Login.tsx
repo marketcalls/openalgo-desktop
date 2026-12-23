@@ -1,17 +1,37 @@
-import { ArrowLeft, Eye, EyeOff, KeyRound, Loader2, LogIn, ShieldCheck } from 'lucide-react'
+import {
+  ArrowLeft,
+  CircleAlert,
+  Eye,
+  EyeOff,
+  Github,
+  Info,
+  LogIn,
+  MessageCircle,
+  ShieldCheck,
+} from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 // Desktop: the one-time move of an earlier build's keys (KEY-01).
-import { StartFreshCard } from '@/components/auth/StartFreshCard'
-// Server: two-factor sign-in is set up at the first sign-in (W6).
+import { KeyRecoveryStep } from '@/components/auth/KeyRecoveryStep'
+import { CentredSignInFrame, PlateTitle } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  LEAD,
+  PANEL_TITLE,
+  RULE,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import { appWindowHeaders, type KeyRecovery, keyRecoveryOf } from '@/lib/desktop'
 import { takeDeviceReturn } from '@/lib/deviceReturn'
 import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -22,10 +42,9 @@ export default function Login() {
   const [password, setPassword] = useState('')
   const [totpCode, setTotpCode] = useState('')
   // Desktop: 'keys' when the keys of an earlier build could not be read
-  // (the server offers retrying the keychain and starting fresh), 'fresh'
-  // for the start-fresh form. The server sets up two-factor sign-in on its
-  // own terminal (openalgo-server setup), never here.
-  const [step, setStep] = useState<'password' | 'totp' | 'keys' | 'fresh'>('password')
+  // (KeyRecoveryStep). The server sets up two-factor sign-in on its own
+  // terminal (openalgo-server setup), never here.
+  const [step, setStep] = useState<'password' | 'totp' | 'keys'>('password')
   const [recovery, setRecovery] = useState<KeyRecovery[]>([])
   const [keysMessage, setKeysMessage] = useState('')
   const [notice, setNotice] = useState<string | null>(null)
@@ -33,9 +52,6 @@ export default function Login() {
   const [isLoading, setIsLoading] = useState(false)
   const [isCheckingSetup, setIsCheckingSetup] = useState(true)
   const [error, setError] = useState<string | null>(null)
-  // Desktop: "First time? Set up your account" shows only when no account
-  // exists yet (OpenBull's sign-in card).
-  const [needsSetup, setNeedsSetup] = useState(false)
 
   // Check if setup is required or already logged in on page load
   // react-doctor-disable-next-line react-doctor/no-fetch-in-effect -- a re-run cancels the earlier check (cancelled below), so a stale reply can neither navigate nor set state
@@ -52,7 +68,9 @@ export default function Login() {
         const setupData = await readJsonReply(setupResponse)
         if (cancelled) return
         if (setupData.needs_setup) {
-          setNeedsSetup(true)
+          // Desktop: a server's setup link carries its one-time token after a
+          // #, so an address that brought one here keeps it.
+          navigate({ pathname: '/setup', hash: window.location.hash }, { replace: true })
           return
         }
 
@@ -242,7 +260,7 @@ export default function Login() {
   }
 
   // Desktop: after a fresh start the trader signs in with the new password.
-  const handleFreshStartDone = (message: string) => {
+  const handleFreshStart = (message: string) => {
     showToast.success(message, 'system')
     setPassword('')
     setStep('password')
@@ -252,91 +270,42 @@ export default function Login() {
   // Show loading while checking setup
   if (isCheckingSetup) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-primary"></div>
-      </div>
+      <CentredSignInFrame>
+        <Spinner size={32} className="text-text-2" />
+      </CentredSignInFrame>
     )
   }
 
-  // Desktop: one clean sign-in card. After sign-in the server says where to
-  // go: the dashboard when the saved broker session was resumed, otherwise
-  // Select Broker.
   return (
-    <div className="min-h-screen flex items-center justify-center bg-background py-8 px-4">
-      <div className="w-full max-w-md">
-        <Card className="w-full shadow-xl">
-          <CardHeader className="text-center">
-            <div className="flex justify-center mb-4">
-              <img src="/logo.png" alt="OpenAlgo" className="h-16 w-16" />
+    <CentredSignInFrame>
+      {/* The form comes first in the page, so it leads on a phone and takes the
+          first Tab; from 1024 it sits at the right of the welcome. */}
+      <div className="flex w-full max-w-6xl flex-col items-center gap-8 lg:flex-row-reverse lg:justify-between lg:gap-16">
+        <section
+          aria-label="Sign in"
+          className={cn(
+            'w-full max-w-md border border-line bg-surface px-4 py-6 md:px-8 md:py-8',
+            RULE
+          )}
+        >
+          <div className={FORM_STACK}>
+            <div className="flex flex-col items-center gap-1 text-center">
+              <img src="/logo.png" alt="OpenAlgo" className="mb-3 size-16" />
+              <div className={cn(PANEL_TITLE, 'text-foreground')}>Welcome Back</div>
+              <div className="text-sm leading-5 text-text-2">Sign in to your OpenAlgo account</div>
             </div>
-            <CardTitle className="text-2xl">
-              <h1>OpenAlgo</h1>
-            </CardTitle>
-            <CardDescription>Sign in to your account</CardDescription>
-          </CardHeader>
-          <CardContent>
             {step === 'keys' ? (
-              <div className="space-y-4">
-                <Alert variant="destructive">
-                  <KeyRound className="h-4 w-4" />
-                  <AlertTitle>Your keys could not be opened</AlertTitle>
-                  <AlertDescription>{keysMessage}</AlertDescription>
-                </Alert>
-                {recovery.includes('retry_keychain') && (
-                  <Button
-                    type="button"
-                    className="w-full"
-                    onClick={() => submitPassword()}
-                    disabled={isLoading}
-                  >
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                        Waiting for the keychain...
-                      </>
-                    ) : (
-                      'Allow the keychain once and retry'
-                    )}
-                  </Button>
-                )}
-                {recovery.includes('start_fresh') && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    className="w-full"
-                    onClick={() => setStep('fresh')}
-                    disabled={isLoading}
-                  >
-                    Start fresh
-                  </Button>
-                )}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="w-full"
-                  onClick={handleBackToPassword}
-                  disabled={isLoading}
-                >
-                  <ArrowLeft className="mr-1 h-4 w-4" />
-                  Back
-                </Button>
-              </div>
-            ) : step === 'fresh' ? (
-              <div className="space-y-4">
-                <StartFreshCard reason="keychain" onDone={handleFreshStartDone} />
-                <Button
-                  type="button"
-                  variant="ghost"
-                  className="w-full"
-                  onClick={() => setStep('keys')}
-                >
-                  <ArrowLeft className="mr-1 h-4 w-4" />
-                  Back
-                </Button>
-              </div>
+              <KeyRecoveryStep
+                message={keysMessage}
+                recovery={recovery}
+                isLoading={isLoading}
+                onRetry={submitPassword}
+                onBack={handleBackToPassword}
+                onFreshStart={handleFreshStart}
+              />
             ) : step === 'password' ? (
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className="space-y-2">
+              <form onSubmit={handleSubmit} className={FORM_STACK}>
+                <div className={FIELD_STACK}>
                   <Label htmlFor="username">Username</Label>
                   <Input
                     id="username"
@@ -347,10 +316,11 @@ export default function Login() {
                     required
                     disabled={isLoading}
                     autoComplete="username"
+                    className={FIELD}
                   />
                 </div>
 
-                <div className="space-y-2">
+                <div className={FIELD_STACK}>
                   <Label htmlFor="password">Password</Label>
                   <div className="relative">
                     <Input
@@ -362,27 +332,23 @@ export default function Login() {
                       required
                       disabled={isLoading}
                       autoComplete="current-password"
-                      className="pr-10"
+                      className={cn(FIELD, 'pr-11 lg:pr-9')}
                     />
                     <Button
                       type="button"
                       variant="ghost"
                       size="icon"
-                      className="absolute right-0 top-0 h-full px-3 hover:bg-transparent"
+                      className="absolute top-0 right-0 size-11 text-text-2 hover:bg-transparent lg:size-9"
                       onClick={() => setShowPassword(!showPassword)}
                       aria-label={showPassword ? 'Hide password' : 'Show password'}
                     >
-                      {showPassword ? (
-                        <EyeOff className="h-4 w-4 text-muted-foreground" />
-                      ) : (
-                        <Eye className="h-4 w-4 text-muted-foreground" />
-                      )}
+                      {showPassword ? <EyeOff /> : <Eye />}
                     </Button>
                   </div>
                   <div className="text-right">
                     <Link
                       to="/reset-password"
-                      className="text-sm text-muted-foreground hover:text-primary"
+                      className="inline-flex h-11 items-center rounded-sm text-sm leading-5 text-text-2 lg:h-auto hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                     >
                       Forgot password?
                     </Link>
@@ -397,47 +363,36 @@ export default function Login() {
 
                 {error && (
                   <Alert variant="destructive">
+                    <CircleAlert aria-hidden="true" />
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
 
-                <Button type="submit" className="w-full" disabled={isLoading}>
+                <Button type="submit" className={cn(ACTION, 'w-full')} disabled={isLoading}>
                   {isLoading ? (
                     <>
-                      <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                      <Spinner />
                       Signing in...
                     </>
                   ) : (
                     <>
-                      <LogIn className="mr-2 h-4 w-4" />
+                      <LogIn />
                       Sign in
                     </>
                   )}
                 </Button>
-
-                {needsSetup && (
-                  <p className="text-center text-sm text-muted-foreground">
-                    First time?{' '}
-                    <Link
-                      to="/setup"
-                      className="font-medium text-primary underline underline-offset-4"
-                    >
-                      Set up your account
-                    </Link>
-                  </p>
-                )}
               </form>
             ) : (
-              <form onSubmit={handleTotpSubmit} className="space-y-4">
+              <form onSubmit={handleTotpSubmit} className={FORM_STACK}>
                 <Alert>
-                  <ShieldCheck className="h-4 w-4" />
+                  <ShieldCheck />
                   <AlertTitle>Two-factor authentication</AlertTitle>
-                  <AlertDescription>
+                  <AlertDescription className="text-text-2">
                     Enter the 6-digit code from your authenticator app to complete sign-in.
                   </AlertDescription>
                 </Alert>
 
-                <div className="space-y-2">
+                <div className={FIELD_STACK}>
                   <Label htmlFor="totp_code">Authentication code</Label>
                   <Input
                     id="totp_code"
@@ -451,12 +406,13 @@ export default function Login() {
                     disabled={isLoading}
                     autoFocus
                     required
-                    className="font-mono text-center text-lg tracking-widest"
+                    className="h-11 text-center font-mono text-lg tracking-[0.3em] md:text-lg"
                   />
                 </div>
 
                 {error && (
                   <Alert variant="destructive">
+                    <CircleAlert aria-hidden="true" />
                     <AlertDescription>{error}</AlertDescription>
                   </Alert>
                 )}
@@ -465,20 +421,21 @@ export default function Login() {
                   <Button
                     type="button"
                     variant="outline"
+                    className={ACTION}
                     onClick={handleBackToPassword}
                     disabled={isLoading}
                   >
-                    <ArrowLeft className="mr-1 h-4 w-4" />
+                    <ArrowLeft />
                     Back
                   </Button>
                   <Button
                     type="submit"
-                    className="flex-1"
+                    className={cn(ACTION, 'flex-1')}
                     disabled={isLoading || totpCode.length !== 6}
                   >
                     {isLoading ? (
                       <>
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        <Spinner />
                         Verifying...
                       </>
                     ) : (
@@ -488,15 +445,53 @@ export default function Login() {
                 </div>
               </form>
             )}
-          </CardContent>
-        </Card>
-        {/* Desktop: the keys are locked until sign-in (KEY-01). */}
-        <p className="mt-4 text-center text-xs text-muted-foreground">
-          OpenAlgo keeps your saved keys locked with your password. Until you sign in, the API,
-          market data, webhooks, AI clients and your broker connection stay off, and they go off
-          again when you log out.
-        </p>
+          </div>
+        </section>
+
+        <div className="flex max-w-xl flex-1 flex-col items-center gap-6 text-center lg:items-start lg:text-left">
+          <div className="flex flex-col gap-3 lg:gap-4">
+            <PlateTitle className="text-text-2">
+              Welcome to <span className="text-foreground">OpenAlgo</span>
+            </PlateTitle>
+            <p className={LEAD}>
+              Your complete trading ecosystem. Chart, analyze, trade and automate, all in one place.
+            </p>
+          </div>
+          <div className="flex w-full flex-col items-center gap-6 lg:items-start">
+            <Alert className="text-left">
+              <Info />
+              {/* Desktop: the web's note asks a first-time user to contact an
+                  administrator. Here there is one user, sent to Setup while no
+                  account exists, and the keys are locked until sign-in (KEY-01). */}
+              <AlertTitle>Locked until you sign in</AlertTitle>
+              <AlertDescription className="text-text-2">
+                OpenAlgo keeps your saved keys locked with your password. Until you sign in, the
+                API, market data, webhooks, AI clients and your broker connection stay off, and they
+                go off again when you log out.
+              </AlertDescription>
+            </Alert>
+
+            <div className="grid w-full grid-cols-2 gap-2 md:flex md:w-auto">
+              <Button variant="outline" className={ACTION} asChild>
+                <a
+                  href="https://github.com/marketcalls/openalgo"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                >
+                  <Github />
+                  GitHub
+                </a>
+              </Button>
+              <Button variant="outline" className={ACTION} asChild>
+                <a href="https://openalgo.in/discord" target="_blank" rel="noopener noreferrer">
+                  <MessageCircle />
+                  Discord
+                </a>
+              </Button>
+            </div>
+          </div>
+        </div>
       </div>
-    </div>
+    </CentredSignInFrame>
   )
 }

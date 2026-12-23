@@ -1,8 +1,10 @@
 import { useState } from 'react'
 import { useNavigate } from 'react-router'
+import { ACTION, RULE } from '@/components/sign-in/signInStyles'
 import { Button } from '@/components/ui/button'
 import { isDesktopShell, resetAccountFromDesktop } from '@/lib/desktop'
 import { useEdition } from '@/lib/edition'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 /**
@@ -41,12 +43,12 @@ export function ResetAccountCard() {
   return (
     <section
       aria-labelledby="reset-account-heading"
-      className="rounded-lg border border-destructive/40 p-4 space-y-2 text-sm"
+      className={cn('space-y-3 border border-destructive/40 p-4 text-sm leading-5', RULE)}
     >
-      <h2 id="reset-account-heading" className="font-medium">
+      <h2 id="reset-account-heading" className="font-semibold">
         Start over with a new account instead?
       </h2>
-      <p className="text-muted-foreground">
+      <p className="text-text-2">
         Reset account removes your OpenAlgo login, API key and saved broker keys, ends your broker
         session, stops AI client tokens, unlinks Telegram and WhatsApp, deactivates your Flow
         workflows, and gives your strategy, Chartink and Flow webhooks new addresses. Your trade and
@@ -56,7 +58,7 @@ export function ResetAccountCard() {
         <Button
           type="button"
           variant="destructive"
-          className="w-full"
+          className={cn(ACTION, 'w-full')}
           onClick={onReset}
           disabled={busy}
         >
@@ -69,7 +71,7 @@ export function ResetAccountCard() {
         </p>
       )}
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-loss">
           {error}
         </p>
       )}

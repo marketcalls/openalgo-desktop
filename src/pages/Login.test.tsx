@@ -110,19 +110,26 @@ describe('Sign-in routing', () => {
 })
 
 describe('Sign-in card', () => {
-  it('offers account setup only when no account exists yet', async () => {
+  it('sends the first visitor to Setup while no account exists, as the web does', async () => {
     serve({ needsSetup: true, login: { status: 'success' } })
-    const { unmount } = render(<Login />)
-    expect(await screen.findByRole('link', { name: 'Set up your account' })).toHaveAttribute(
-      'href',
-      '/setup'
-    )
-    unmount()
-    vi.unstubAllGlobals()
+    render(<Login />)
+    await waitFor(() => expect(window.location.pathname).toBe('/setup'))
+  })
+
+  it("keeps a server setup link's one-time token on the way to Setup", async () => {
+    const token = 'a'.repeat(43)
+    window.history.pushState({}, '', `/login#${token}`)
+    serve({ needsSetup: true, login: { status: 'success' } })
+    render(<Login />)
+    await waitFor(() => expect(window.location.pathname).toBe('/setup'))
+    expect(window.location.hash).toBe(`#${token}`)
+  })
+
+  it('shows the form, with the way to a forgotten password, once an account exists', async () => {
     serve({ needsSetup: false, login: { status: 'success' } })
     render(<Login />)
     await screen.findByLabelText('Username')
-    expect(screen.queryByRole('link', { name: 'Set up your account' })).toBeNull()
+    expect(window.location.pathname).toBe('/login')
     // The recovery path (password reset, then the reset-account card).
     expect(screen.getByRole('link', { name: 'Forgot password?' })).toHaveAttribute(
       'href',

@@ -1,10 +1,12 @@
 import { Check } from 'lucide-react'
 import { useState } from 'react'
+import { ACTION, FIELD, FIELD_STACK, RULE } from '@/components/sign-in/signInStyles'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { isDesktopShell, type StartFreshReason, startFreshFromDesktop } from '@/lib/desktop'
 import { useEdition } from '@/lib/edition'
+import { cn } from '@/lib/utils'
 
 /** The web's password rules (validate_password_strength), checked as typed. */
 export function passwordRules(password: string) {
@@ -65,17 +67,17 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
   return (
     <section
       aria-labelledby="start-fresh-heading"
-      className="rounded-lg border p-4 space-y-3 text-sm"
+      className={cn('space-y-3 border border-line p-4 text-sm leading-5', RULE)}
     >
-      <h2 id="start-fresh-heading" className="font-medium">
+      <h2 id="start-fresh-heading" className="font-semibold">
         {reason === 'forgot' ? 'Set a new password' : 'Start fresh'}
       </h2>
-      <p className="text-muted-foreground">
+      <p className="text-text-2">
         OpenAlgo locks your saved broker keys, your API key and your two-factor login with your
         password, so they cannot be opened without the old one. A new password keeps your account,
         settings, strategies, watchlists and trade history. After it you:
       </p>
-      <ul className="list-disc pl-5 text-muted-foreground space-y-1">
+      <ul className="list-disc space-y-1 pl-5 text-text-2 marker:text-text-3">
         <li>enter your broker keys again on Broker Configuration and sign in to your broker;</li>
         <li>
           copy your new API key into every program that uses it (TradingView, Amibroker, Python
@@ -86,7 +88,7 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
       </ul>
       {inShell ? (
         <form onSubmit={onSubmit} className="space-y-3">
-          <div className="space-y-1">
+          <div className={FIELD_STACK}>
             <Label htmlFor="fresh-password">New password</Label>
             <Input
               id="fresh-password"
@@ -96,9 +98,10 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
               onChange={(e) => setPassword(e.target.value)}
               disabled={busy}
               required
+              className={FIELD}
             />
           </div>
-          <div className="space-y-1">
+          <div className={FIELD_STACK}>
             <Label htmlFor="fresh-confirm">Confirm new password</Label>
             <Input
               id="fresh-confirm"
@@ -108,23 +111,27 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
               onChange={(e) => setConfirm(e.target.value)}
               disabled={busy}
               required
+              className={FIELD}
             />
           </div>
           <ul className="space-y-1" aria-label="Password requirements">
             {rules.map((r) => (
               <li
                 key={r.label}
-                className={`flex items-center gap-2 ${r.met ? 'text-green-600' : 'text-muted-foreground'}`}
+                className={cn('flex items-center gap-2', r.met ? 'text-foreground' : 'text-text-2')}
               >
-                <Check className={`h-4 w-4 ${r.met ? 'opacity-100' : 'opacity-0'}`} />
+                <Check
+                  aria-hidden="true"
+                  className={cn('size-4 text-profit', r.met ? 'opacity-100' : 'opacity-0')}
+                />
                 {r.label}
               </li>
             ))}
           </ul>
           {confirm !== '' && password !== confirm && (
-            <p className="text-destructive">The passwords do not match.</p>
+            <p className="text-loss">The passwords do not match.</p>
           )}
-          <Button type="submit" className="w-full" disabled={busy || !ready}>
+          <Button type="submit" className={cn(ACTION, 'w-full')} disabled={busy || !ready}>
             {busy ? 'Waiting for your confirmation...' : action}
           </Button>
         </form>
@@ -142,7 +149,7 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
         </p>
       )}
       {error && (
-        <p role="alert" className="text-destructive">
+        <p role="alert" className="text-loss">
           {error}
         </p>
       )}

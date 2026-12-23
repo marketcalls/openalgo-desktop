@@ -11,10 +11,13 @@ import { Link } from 'react-router'
  */
 export function ProfileDesktopNote() {
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="text-sm leading-5 text-text-2">
       OpenAlgo Desktop sends no email: a forgotten password is replaced from the sign-in page.
       Details about this computer and the app are on the{' '}
-      <Link to="/admin/diagnostics" className="text-primary underline underline-offset-4">
+      <Link
+        to="/admin/diagnostics"
+        className="font-medium text-foreground underline underline-offset-4"
+      >
         Diagnostics
       </Link>{' '}
       page.

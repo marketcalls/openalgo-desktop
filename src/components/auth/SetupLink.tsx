@@ -1,8 +1,10 @@
-import { Loader2 } from 'lucide-react'
 import { useEffect, useState } from 'react'
-import { Card, CardContent } from '@/components/ui/card'
+import { CentredSignInFrame } from '@/components/sign-in/SignInFrame'
+import { LEAD, PANEL_TITLE, RULE } from '@/components/sign-in/signInStyles'
+import { Spinner } from '@/components/ui/page-loader'
 import { useEdition } from '@/lib/edition'
 import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 
 /**
  * Desktop-only, for the OpenAlgo server (docs/server-build.md W6). As on the
@@ -82,9 +84,10 @@ export function useSetupLink(): SetupLink {
 export function SetupLinkBlocked({ state }: { state: 'checking' | 'missing' }) {
   if (state === 'checking') {
     return (
-      <div className="min-h-screen bg-background flex items-center justify-center">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" aria-label="Loading" />
-      </div>
+      <CentredSignInFrame>
+        <Spinner size={32} className="text-text-2" />
+        <output className="sr-only">Loading</output>
+      </CentredSignInFrame>
     )
   }
   return <SetupLinkMissing />
@@ -93,25 +96,30 @@ export function SetupLinkBlocked({ state }: { state: 'checking' | 'missing' }) {
 /** What a server page that asks for its setup link shows when opened without it. */
 function SetupLinkMissing() {
   return (
-    <div className="min-h-screen bg-background flex items-center justify-center py-12 px-4">
-      <Card className="w-full max-w-lg">
-        <CardContent className="p-6 space-y-4">
-          <h1 className="text-2xl font-bold">Open your setup link</h1>
-          <p className="text-muted-foreground">
-            This OpenAlgo server creates its account only with its one-time setup link, which the
-            installer or openalgo-ctl printed. Open that link in this browser to create your
-            account.
-          </p>
-          <p className="text-muted-foreground">
-            If you no longer have it, connect to the server over SSH and run this for a new one (add
-            the instance's name if the server runs more than one):
-          </p>
-          <pre className="rounded bg-muted p-3 font-mono text-sm overflow-x-auto">
-            sudo openalgo-ctl setup-link
-          </pre>
-        </CardContent>
-      </Card>
-    </div>
+    <CentredSignInFrame>
+      <section
+        aria-labelledby="setup-link-heading"
+        className={cn(
+          'flex w-full max-w-lg flex-col gap-4 border border-line bg-surface px-4 py-6 md:px-8 md:py-8',
+          RULE
+        )}
+      >
+        <h1 id="setup-link-heading" className={PANEL_TITLE}>
+          Open your setup link
+        </h1>
+        <p className={LEAD}>
+          This OpenAlgo server creates its account only with its one-time setup link, which the
+          installer or openalgo-ctl printed. Open that link in this browser to create your account.
+        </p>
+        <p className="text-sm leading-5 text-text-2">
+          If you no longer have it, connect to the server over SSH and run this for a new one (add
+          the instance's name if the server runs more than one):
+        </p>
+        <pre className="overflow-x-auto rounded-md border border-line bg-raised p-3 font-mono text-sm leading-5">
+          sudo openalgo-ctl setup-link
+        </pre>
+      </section>
+    </CentredSignInFrame>
   )
 }
 

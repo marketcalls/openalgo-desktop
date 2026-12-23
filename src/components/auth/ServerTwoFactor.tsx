@@ -1,11 +1,12 @@
-import { Loader2, ShieldCheck } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { webClient } from '@/api/client'
+import { FIELD_STACK } from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import { showToast } from '@/utils/toast'
 
 /**
@@ -33,12 +34,9 @@ function reason(err: unknown, fallback: string): string {
  */
 function StatusNotRead({ message, onRetry }: { message: string; onRetry: () => void }) {
   return (
-    <Card>
+    <Card className="border-0 border-b">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5" />
-          Two-factor sign-in
-        </CardTitle>
+        <CardTitle>Two-factor sign-in</CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <Alert variant="destructive">
@@ -134,18 +132,16 @@ export default function ServerTwoFactor() {
     if (error) return <StatusNotRead message={error} onRetry={load} />
     return (
       <div className="flex items-center justify-center py-6">
-        <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+        <Spinner size={24} className="text-text-2" />
+        <output className="sr-only">Loading</output>
       </div>
     )
   }
 
   return (
-    <Card>
+    <Card className="border-0 border-b">
       <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldCheck className="h-5 w-5" />
-          Two-factor sign-in
-        </CardTitle>
+        <CardTitle>Two-factor sign-in</CardTitle>
         <CardDescription>
           {on
             ? 'On: every sign-in asks for your password and a code from your authenticator app.'
@@ -160,15 +156,17 @@ export default function ServerTwoFactor() {
         )}
 
         {!on && !enrollment && (
-          <form onSubmit={start} className="space-y-3">
-            <Label htmlFor="tf-start-password">Your current password</Label>
-            <Input
-              id="tf-start-password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
+          <form onSubmit={start} className="space-y-4">
+            <div className={FIELD_STACK}>
+              <Label htmlFor="tf-start-password">Your current password</Label>
+              <Input
+                id="tf-start-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
             <Button type="submit" disabled={busy || password === ''}>
               Turn on two-factor sign-in
             </Button>
@@ -177,35 +175,39 @@ export default function ServerTwoFactor() {
 
         {!on && enrollment && (
           <form onSubmit={confirm} className="space-y-4">
-            <p className="text-sm">
+            <p className="text-sm leading-5">
               Scan this QR code with an authenticator app (Google Authenticator, Microsoft
               Authenticator, Authy, 1Password and others), then enter the code it shows. This key is
               shown once: if you leave the page, start again for a new one.
             </p>
             {enrollment.qr_code && (
               <div className="flex justify-center">
-                <div className="p-4 bg-white rounded-lg shadow">
+                <div className="rounded-md border border-line bg-white p-4">
                   <img
                     src={`data:image/png;base64,${enrollment.qr_code}`}
                     alt="Authenticator QR code"
-                    className="w-48 h-48"
+                    className="size-48"
                   />
                 </div>
               </div>
             )}
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm leading-5 text-text-2">
               Or add it by hand with this key:{' '}
-              <code className="bg-muted p-1 rounded break-all">{enrollment.totp_secret}</code>
+              <code className="rounded-sm bg-raised px-1 py-px font-mono text-xs break-all text-foreground">
+                {enrollment.totp_secret}
+              </code>
             </p>
-            <Label htmlFor="tf-confirm-code">Code from the app</Label>
-            <Input
-              id="tf-confirm-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            />
+            <div className={FIELD_STACK}>
+              <Label htmlFor="tf-confirm-code">Code from the app</Label>
+              <Input
+                id="tf-confirm-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              />
+            </div>
             <Button type="submit" disabled={busy || code.length !== 6}>
               Confirm and turn on
             </Button>
@@ -213,24 +215,28 @@ export default function ServerTwoFactor() {
         )}
 
         {on && (
-          <form onSubmit={turnOff} className="space-y-3">
-            <Label htmlFor="tf-off-password">Your current password</Label>
-            <Input
-              id="tf-off-password"
-              type="password"
-              autoComplete="current-password"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
-            />
-            <Label htmlFor="tf-off-code">Code from the app</Label>
-            <Input
-              id="tf-off-code"
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
-            />
+          <form onSubmit={turnOff} className="space-y-4">
+            <div className={FIELD_STACK}>
+              <Label htmlFor="tf-off-password">Your current password</Label>
+              <Input
+                id="tf-off-password"
+                type="password"
+                autoComplete="current-password"
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+              />
+            </div>
+            <div className={FIELD_STACK}>
+              <Label htmlFor="tf-off-code">Code from the app</Label>
+              <Input
+                id="tf-off-code"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                value={code}
+                onChange={(e) => setCode(e.target.value.replace(/\D/g, ''))}
+              />
+            </div>
             <Button
               type="submit"
               variant="outline"
@@ -238,7 +244,7 @@ export default function ServerTwoFactor() {
             >
               Turn off two-factor sign-in
             </Button>
-            <p className="text-sm text-muted-foreground">
+            <p className="text-sm leading-5 text-text-2">
               Lost the phone with the app? Connect to the server over SSH and run{' '}
               <code className="font-mono">sudo openalgo-ctl two-factor off</code>, which asks for
               your password.
