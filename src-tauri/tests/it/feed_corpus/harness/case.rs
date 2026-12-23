@@ -9,6 +9,7 @@ use super::http::HttpRequestExpect;
 use super::invariants::{self, Invariant};
 use super::json_text;
 use openalgo_desktop_lib::brokers::common::symbols::SymToken;
+use openalgo_desktop_lib::feed::bridge::DEEP_SOCKETS;
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -70,6 +71,9 @@ pub(crate) enum Socket {
     Pool(u8),
     /// A broker's separate deep-book socket (Dhan 20, Fyers 50).
     Depth,
+    /// A broker's second, deeper one (Dhan 200); every connection of it is
+    /// a connection of this one fake.
+    Depth200,
     /// A dedicated order-update socket.
     Orders,
 }
@@ -81,13 +85,21 @@ const POOL_NAMES: [&str; 8] = [
 
 impl Socket {
     /// The sockets every case has.
-    pub(crate) const ALL: [Socket; 3] = [Socket::Main, Socket::Depth, Socket::Orders];
+    pub(crate) const ALL: [Socket; 4] = [
+        Socket::Main,
+        Socket::Depth,
+        Socket::Depth200,
+        Socket::Orders,
+    ];
+    /// The deep-book sockets, shallowest first (`bridge::DEEP_SOCKETS`).
+    pub(crate) const DEEP: [Socket; DEEP_SOCKETS] = [Socket::Depth, Socket::Depth200];
 
     pub(crate) fn name(self) -> &'static str {
         match self {
             Socket::Main => "main",
             Socket::Pool(n) => POOL_NAMES[usize::from(n) - 2],
             Socket::Depth => "depth",
+            Socket::Depth200 => "depth200",
             Socket::Orders => "orders",
         }
     }
@@ -107,7 +119,7 @@ impl Socket {
         match self {
             Socket::Main => Some(1),
             Socket::Pool(n) => Some(n),
-            Socket::Depth | Socket::Orders => None,
+            Socket::Depth | Socket::Depth200 | Socket::Orders => None,
         }
     }
 }
@@ -471,13 +483,13 @@ pub(crate) struct Case {
     /// the status and how many times.
     pub(crate) refused_at_start: BTreeMap<Socket, (u16, usize)>,
     /// `case.json` `deep_book_timeout_ms`: the broker's deep-book silence
-    /// timeout (Dhan's 30 s, `broker_runtime::deep_book_timeout`) shortened
+    /// timeout (Dhan's 30 s, `broker_runtime::deep_book_silence`) shortened
     /// so a case can pass it; only for a broker that has one.
     pub(crate) deep_book_timeout: Option<std::time::Duration>,
     /// `case.json` `deep_feed_not_made`: the broker's deeper-book feed
     /// could not be made this session (`Broker::create_depth_feed` failed),
     /// so Depth subscribes at its levels are served at the market feed's
-    /// levels (`BrokerBridge::set_deep_unavailable`).
+    /// levels (`bridge::DeepFeed::started`).
     pub(crate) deep_feed_not_made: bool,
     /// `case.json` `pool_per_connection`: the market data pool's instruments
     /// per connection, in place of the broker's (`broker_runtime::
@@ -1071,7 +1083,8 @@ fn step(at: &str, dir: &Path, o: &Map<String, Value>, inputs: &mut Vec<u8>) -> A
         Some(v) => v.as_str().and_then(Socket::named).unwrap_or_else(|| {
             bad(
                 at,
-                "socket is \"main\", a pooled \"main#2\" to \"main#9\", \"depth\" or \"orders\"",
+                "socket is \"main\", a pooled \"main#2\" to \"main#9\", \"depth\", \"depth200\" \
+                 or \"orders\"",
             )
         }),
     };

@@ -22,6 +22,7 @@
 //! it reaches Depth holders with that book (lead decision 2026-11-09, the
 //! Samco ruling: once a book exists a Depth holder hears every tick).
 
+use super::deep::DEEP_SOCKETS;
 use crate::brokers::common::sizes::Sizes;
 use crate::brokers::common::streaming::{AbsentFields, NormalizedTick, QuoteField};
 use crate::feed::source::{DepthBook, InstrumentKey, MarketUpdate};
@@ -32,6 +33,12 @@ use std::sync::Arc;
 /// An instrument's broker token and trading symbol (`None`: not in the
 /// symbol master).
 pub(in crate::feed) type BrokerIds = (Option<Arc<str>>, Option<Arc<str>>);
+
+/// Which of the bridge's managers a packet came from: the main feed
+/// (`None`), or one of the broker's deeper sockets, shallowest first.
+pub(in crate::feed) type Socket = Option<usize>;
+
+type DeepBooks = [Option<Arc<LastBook>>; DEEP_SOCKETS];
 
 /// An instrument's last book as its frame sent it, with the book's totals.
 #[derive(Debug, Clone, PartialEq)]
@@ -74,9 +81,9 @@ pub(in crate::feed) struct Snapshot {
     token: Option<Arc<str>>,
     broker_symbol: Option<Arc<str>>,
     /// The instrument's last book in this connection (shared: every tick
-    /// makes a new snapshot), and the deeper socket's apart.
+    /// makes a new snapshot), and each deeper socket's apart.
     book: Option<Arc<LastBook>>,
-    deep_book: Option<Arc<LastBook>>,
+    deep_books: DeepBooks,
 }
 
 impl Snapshot {
@@ -107,8 +114,9 @@ impl Snapshot {
         self.book.as_deref()
     }
 
-    pub(in crate::feed) fn deep_book(&self) -> Option<&LastBook> {
-        self.deep_book.as_deref()
+    /// The last book from deeper socket `socket`.
+    pub(in crate::feed) fn deep_book(&self, socket: usize) -> Option<&LastBook> {
+        self.deep_books.get(socket)?.as_deref()
     }
 
     /// Nothing of the quote known any more (its session was replaced); the
@@ -130,23 +138,22 @@ fn no_quote(symbol: &str, exchange: &str) -> NormalizedTick {
     }
 }
 
-/// `from` opened on its connection (`deep`: of the deeper socket): forget
-/// what an earlier session of that connection said, the quote and books it
-/// built on the main feed or the books on the deeper socket. What the
-/// manager's other connections said stays: a pool's new connection
-/// replaces nothing.
+/// `from` opened on its connection of `socket`: forget what an earlier
+/// session of that connection said, the quote and books it built on the
+/// main feed or the books on a deeper socket. What the manager's other
+/// connections said stays: a pool's new connection replaces nothing.
 pub(in crate::feed) fn forget_session(
     snapshots: &mut HashMap<InstrumentKey, Snapshot>,
-    deep: bool,
+    socket: Socket,
     from: SessionId,
 ) {
     let replaced = |by: Option<SessionId>| {
         by.is_some_and(|s| s.conn == from.conn && s.session != from.session)
     };
     for s in snapshots.values_mut() {
-        if deep {
-            if replaced(s.deep_book.as_ref().map(|b| b.from)) {
-                s.deep_book = None;
+        if let Some(socket) = socket {
+            if replaced(s.deep_book(socket).map(|b| b.from)) {
+                s.deep_books[socket] = None;
             }
             continue;
         }
@@ -159,59 +166,57 @@ pub(in crate::feed) fn forget_session(
     }
 }
 
-/// The deeper socket's session `from` ended: until its next one opens no
-/// book of it is current, however long the socket stays down.
+/// Deeper socket `socket`'s session `from` ended: until its next one opens
+/// no book of it is current, however long the socket stays down. The
+/// instruments whose book went.
 pub(in crate::feed) fn forget_deep_session(
     snapshots: &mut HashMap<InstrumentKey, Snapshot>,
+    socket: usize,
     from: SessionId,
-) {
-    for s in snapshots.values_mut() {
-        if s.deep_book.as_ref().is_some_and(|b| b.from == from) {
-            s.deep_book = None;
+) -> Vec<InstrumentKey> {
+    let mut gone = Vec::new();
+    for (key, s) in snapshots.iter_mut() {
+        if s.deep_book(socket).is_some_and(|b| b.from == from) {
+            s.deep_books[socket] = None;
+            gone.push(key.clone());
         }
     }
+    gone
 }
 
-/// Nothing holds `key` at the deeper socket's levels any more.
+/// Nothing holds `key` on deeper socket `socket` any more.
 pub(in crate::feed) fn forget_deep_book(
     snapshots: &mut HashMap<InstrumentKey, Snapshot>,
     key: &InstrumentKey,
+    socket: usize,
 ) {
     if let Some(s) = snapshots.get_mut(key) {
-        s.deep_book = None;
+        s.deep_books[socket] = None;
     }
 }
 
-/// Keep `book` as `key`'s last book (`deep`: from the deeper socket): on its
+/// Keep `book`, which came from `socket`, as `key`'s last there: on its
 /// snapshot, or on a snapshot with no quote yet when the book came first.
 pub(in crate::feed) fn keep_book(
     snapshots: &mut HashMap<InstrumentKey, Snapshot>,
     key: &InstrumentKey,
     book: LastBook,
-    deep: bool,
+    socket: Socket,
 ) {
+    let s = snapshots.entry(key.clone()).or_insert_with(|| Snapshot {
+        tick: no_quote(&key.symbol, &key.exchange),
+        from: None,
+        book_lacks: AbsentFields::default(),
+        token: None,
+        broker_symbol: None,
+        book: None,
+        deep_books: DeepBooks::default(),
+    });
     let book = Some(Arc::new(book));
-    if let Some(s) = snapshots.get_mut(key) {
-        if deep {
-            s.deep_book = book;
-        } else {
-            s.book = book;
-        }
-        return;
+    match socket {
+        Some(socket) => s.deep_books[socket] = book,
+        None => s.book = book,
     }
-    let (book, deep_book) = if deep { (None, book) } else { (book, None) };
-    snapshots.insert(
-        key.clone(),
-        Snapshot {
-            tick: no_quote(&key.symbol, &key.exchange),
-            from: None,
-            book_lacks: AbsentFields::default(),
-            token: None,
-            broker_symbol: None,
-            book,
-            deep_book,
-        },
-    );
 }
 
 const BOOK_TOTALS: AbsentFields =
@@ -229,7 +234,7 @@ pub(in crate::feed) fn merge(
     let token = prev.and_then(Snapshot::token);
     let broker_symbol = prev.and_then(Snapshot::broker_symbol);
     let book = prev.and_then(|p| p.book.clone());
-    let deep_book = prev.and_then(|p| p.deep_book.clone());
+    let deep_books = prev.map(|p| p.deep_books.clone()).unwrap_or_default();
     let (mut s, mut known) = match prev {
         Some(p) => (p.tick.clone(), p.tick.known()),
         None => (
@@ -267,7 +272,7 @@ pub(in crate::feed) fn merge(
         token,
         broker_symbol,
         book,
-        deep_book,
+        deep_books,
     }
 }
 

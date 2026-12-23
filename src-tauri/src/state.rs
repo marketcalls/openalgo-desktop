@@ -416,7 +416,7 @@ impl AppState {
         let freeze = crate::services::freeze_qty_service::FreezeLimits::loaded(&stores.sqlite);
         let websocket = Arc::new(WebSocketManager::new());
         let runtime = crate::services::broker_runtime::BrokerRuntime::new();
-        let bridge = crate::feed::bridge::BrokerBridge::with_depth_manager(
+        let bridge = crate::feed::bridge::BrokerBridge::with_deep_managers(
             websocket.clone(),
             runtime.depth_ws.clone(),
             symbols.clone(),

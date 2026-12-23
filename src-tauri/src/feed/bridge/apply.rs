@@ -1,7 +1,7 @@
 //! How the bridge brings the managers in line with what feed clients want:
-//! a desired key becomes a manager reference on the main feed, or on the
-//! broker's depth socket for the deep book plus a quote on the main feed,
-//! and a reference nobody wants any more is released.
+//! a desired key becomes a manager reference on the main feed, or on one of
+//! the broker's deeper sockets for the deep book plus a quote on the main
+//! feed, and a reference nobody wants any more is released.
 //!
 //! Feed clients wait on the outcome (audit C01, C02): a subscribe hears
 //! whether the managers took its key, an unsubscribe whether the broker let
@@ -14,9 +14,12 @@
 //! broker does (XTS over REST), so it is waited for beside the pass, and a
 //! slow or refused admission holds up only its own keys (review X4).
 
-use super::{deep, mode_of, BrokerBridge, DesiredKey, State};
-use crate::brokers::common::streaming::{FeedMode, FeedSubscription};
-use crate::feed::source::{Mode, SourceOutcome, DEFAULT_DEPTH};
+use super::deep::on_main_levels;
+use super::desired::split_depth;
+use super::snapshot::Socket;
+use super::{mode_of, BrokerBridge, DesiredKey, State};
+use crate::brokers::common::streaming::FeedSubscription;
+use crate::feed::source::{Mode, SourceOutcome};
 use crate::websocket::WebSocketManager;
 use std::collections::{HashMap, HashSet};
 use std::future::Future;
@@ -34,25 +37,53 @@ const RETRY_MAX: Duration = Duration::from_secs(60);
 #[derive(Debug, Clone)]
 pub(super) enum Applied {
     Main(FeedSubscription),
-    /// Depth socket book plus the main feed's quote for the same instrument.
+    /// A book from deeper socket `socket`, plus the main feed's quote for the
+    /// same instrument.
     Deep {
+        socket: usize,
         depth: FeedSubscription,
         quote: FeedSubscription,
     },
 }
 
 impl Applied {
-    pub(super) fn main_subs(&self) -> Vec<FeedSubscription> {
-        vec![self.main_sub()]
-    }
-
     /// Its reference on the main manager.
-    fn main_sub(&self) -> FeedSubscription {
+    pub(super) fn main_sub(&self) -> FeedSubscription {
         match self {
             Applied::Main(s) => s.clone(),
             Applied::Deep { quote, .. } => quote.clone(),
         }
     }
+
+    /// Where its book comes from.
+    pub(super) fn socket(&self) -> Socket {
+        match self {
+            Applied::Main(_) => None,
+            Applied::Deep { socket, .. } => Some(*socket),
+        }
+    }
+
+    /// Its book on deeper socket `at`, if it is there.
+    pub(super) fn book_on(&self, at: usize) -> Option<FeedSubscription> {
+        match self {
+            Applied::Deep { socket, depth, .. } if *socket == at => Some(depth.clone()),
+            _ => None,
+        }
+    }
+
+    /// The levels its book is streamed at.
+    pub(super) fn book_levels(&self) -> u8 {
+        match self {
+            Applied::Main(s) | Applied::Deep { depth: s, .. } => s.depth,
+        }
+    }
+}
+
+/// A key being taken: where, and what the managers have said so far.
+pub(super) struct Taking {
+    key: DesiredKey,
+    pub(super) applied: Applied,
+    pub(super) outcome: SourceOutcome,
 }
 
 type Waiters = Vec<oneshot::Sender<SourceOutcome>>;
@@ -192,7 +223,7 @@ impl State {
             let held: Vec<DesiredKey> = self
                 .applied
                 .keys()
-                .filter(|k| k.0.symbol == s.symbol && k.0.exchange == s.exchange)
+                .filter(|k| split_depth(&k.0.symbol).0 == s.symbol && k.0.exchange == s.exchange)
                 .cloned()
                 .collect();
             for k in held {
@@ -228,6 +259,27 @@ impl State {
     }
 }
 
+/// The subscription `of` names for each of `items`, by its place there.
+fn indexed<T>(
+    items: &[T],
+    of: impl Fn(usize) -> Option<FeedSubscription>,
+) -> Vec<(usize, FeedSubscription)> {
+    (0..items.len()).filter_map(|i| Some((i, of(i)?))).collect()
+}
+
+/// What `manager` says to releasing `subs`, one answer each.
+async fn answers_of(
+    manager: &WebSocketManager,
+    session: Option<u64>,
+    subs: &[(usize, FeedSubscription)],
+) -> Vec<SourceOutcome> {
+    if subs.is_empty() {
+        return Vec::new();
+    }
+    let subs = subs.iter().map(|(_, s)| s.clone()).collect();
+    manager.release_for(session, subs).await
+}
+
 /// What a key's release came to.
 struct Released {
     key: DesiredKey,
@@ -239,76 +291,55 @@ impl BrokerBridge {
     /// Drop manager references held for `applied` entries, waiting for
     /// nothing (the bridge is stopping).
     pub(super) async fn release(&self, applied: Vec<Applied>) {
-        let mut main = Vec::new();
-        let mut deep = Vec::new();
-        for a in applied {
-            match a {
-                Applied::Main(s) => main.push(s),
-                Applied::Deep { depth, quote } => {
-                    deep.push(depth);
-                    main.push(quote);
-                }
-            }
-        }
-        if !main.is_empty() {
-            if let Err(e) = self.manager.unsubscribe(main).await {
+        let quotes: Vec<FeedSubscription> = applied.iter().map(Applied::main_sub).collect();
+        if !quotes.is_empty() {
+            if let Err(e) = self.manager.unsubscribe(quotes).await {
                 tracing::warn!("Could not release market data subscriptions: {}", e);
             }
         }
-        if !deep.is_empty() {
-            if let Err(e) = self.depth_manager.unsubscribe(deep).await {
+        for (socket, deep) in self.deep.iter().enumerate() {
+            let books: Vec<FeedSubscription> =
+                applied.iter().filter_map(|a| a.book_on(socket)).collect();
+            if books.is_empty() {
+                continue;
+            }
+            if let Err(e) = deep.manager.unsubscribe(books).await {
                 tracing::warn!("Could not release market depth subscriptions: {}", e);
             }
         }
     }
 
-    /// How a desired key is applied, or why it cannot be: at the depth
-    /// socket's levels, on that socket with a quote on the main feed while
-    /// it can stream them, else on the main feed's levels (`deep`).
+    /// How a desired key is applied, or why it cannot be: a book at the
+    /// levels of one of the deeper sockets on the deepest one that takes it,
+    /// with a quote on the main feed, else on the main feed (`deep`).
     pub(super) fn applied_for(&self, key: &DesiredKey) -> Result<Applied, String> {
         self.route(key).map(|(applied, _)| applied)
     }
 
-    /// `applied_for`, and the broker's words for a deep book it has no room
-    /// for, on the depth socket (its plan) or on the main feed (Upstox's 50
-    /// books of 30 levels a connection): served the main feed's levels
-    /// instead.
-    fn route(&self, key: &DesiredKey) -> Result<(Applied, Option<String>), String> {
+    /// `applied_for`, and the broker's words for each place that had no room
+    /// for the book: a deeper socket (its plan, its connections) or the main
+    /// feed at more than its usual levels (Upstox's 50 books of 30 levels a
+    /// connection).
+    fn route(&self, key: &DesiredKey) -> Result<(Applied, Vec<String>), String> {
         let sub = self
             .subscription(key)
             .ok_or_else(|| format!("Token not found for {} on {}", key.0.symbol, key.0.exchange))?;
-        let deep = *self.deep.lock();
-        let down = *self.deep_down.lock();
-        if key.1 != Mode::Depth || (deep != Some(key.2) && down != Some(key.2)) {
-            return Ok(match self.no_room_on_main(&sub) {
-                Some(why) => (Applied::Main(deep::on_main_levels(sub)), Some(why)),
-                None => (Applied::Main(sub), None),
-            });
+        if key.1 == Mode::Depth {
+            if let Some(routed) = self.route_deep(key, &sub) {
+                return Ok(routed);
+            }
         }
-        let refused = self.depth_manager.status().refusal().is_some();
-        let fell_back = self.state.lock().deep_books.fell_back.contains(key);
-        if deep != Some(key.2) || refused || fell_back {
-            return Ok((Applied::Main(deep::on_main_levels(sub)), None));
-        }
-        if let Err(why) = self.depth_manager.room_for(&sub) {
-            return Ok((Applied::Main(deep::on_main_levels(sub)), Some(why)));
-        }
-        let applied = Applied::Deep {
-            quote: FeedSubscription {
-                mode: FeedMode::Quote,
-                depth: DEFAULT_DEPTH,
-                ..sub.clone()
-            },
-            depth: sub,
-        };
-        Ok((applied, None))
+        Ok(match self.no_room_on_main(&sub) {
+            Some(why) => (Applied::Main(on_main_levels(sub)), vec![why]),
+            None => (Applied::Main(sub), Vec::new()),
+        })
     }
 
     fn subscription(&self, key: &DesiredKey) -> Option<FeedSubscription> {
         let (k, mode, depth) = key;
-        let row = self.symbols.by_symbol(&k.exchange, &k.symbol)?;
+        let row = self.master_row(k)?;
         Some(FeedSubscription {
-            symbol: k.symbol.clone(),
+            symbol: split_depth(&k.symbol).0.to_string(),
             exchange: k.exchange.clone(),
             token: row.token.clone(),
             brsymbol: row.br_symbol().to_string(),
@@ -322,7 +353,7 @@ impl BrokerBridge {
     /// wanted, release what is not, and answer whoever waits. Both wait
     /// beside this pass, for as long as the broker takes to answer.
     pub(super) async fn reconcile(self: &Arc<Self>) {
-        self.fall_back_silent().await;
+        self.step_down().await;
         let session = self.session();
         let (generation, add, remove) = self.plan();
         if !add.is_empty() {
@@ -401,7 +432,7 @@ impl BrokerBridge {
     /// Ask a manager to take these references in broker session `session`:
     /// one answer each, so the members of a batch that fit start and the
     /// rest are told why (C02).
-    async fn take(
+    pub(super) async fn take(
         &self,
         manager: &WebSocketManager,
         session: Option<u64>,
@@ -414,77 +445,36 @@ impl BrokerBridge {
     }
 
     /// Take `keys` on the managers in broker session `session`: the quote
-    /// on the main feed first, then the deep book of a deep key (its quote
-    /// goes again when the book is refused). A book the broker has no room
-    /// for on the depth socket, or on the main feed at its own levels, is
-    /// served the main feed's levels instead (`deep`), taken in the same
-    /// session.
+    /// on the main feed first, then the deep book of a deep key, a step down
+    /// where a place has no room for it (`take_books`).
     async fn admit(&self, generation: u64, session: Option<u64>, keys: Vec<DesiredKey>) {
         let mut answers: Vec<(DesiredKey, SourceOutcome, Option<Applied>)> = Vec::new();
-        let mut routed = Vec::new();
-        for k in keys {
-            match self.route(&k) {
-                Ok((a, plan)) => {
-                    if let Some(why) = plan {
+        let mut taking = Vec::new();
+        for key in keys {
+            match self.route(&key) {
+                Ok((applied, full)) => {
+                    for why in full {
                         tracing::warn!("{}", why);
                     }
-                    routed.push((k, a));
+                    taking.push(Taking {
+                        key,
+                        applied,
+                        outcome: Ok(()),
+                    });
                 }
-                Err(why) => answers.push((k, Err(why), None)),
+                Err(why) => answers.push((key, Err(why), None)),
             }
         }
-        let main = routed.iter().map(|(_, a)| a.main_sub()).collect();
-        let mut outcomes = self.take(&self.manager, session, main).await;
-        let deep: Vec<(usize, FeedSubscription)> = routed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (_, a))| match a {
-                Applied::Deep { depth, .. } if outcomes[i].is_ok() => Some((i, depth.clone())),
-                _ => None,
-            })
-            .collect();
-        let books = deep.iter().map(|(_, s)| s.clone()).collect();
-        let deep_outcomes = self.take(&self.depth_manager, session, books).await;
-        let mut quotes_back = Vec::new();
-        // Refused because another subscribe, or an earlier member of this
-        // one, took the last book meanwhile: served the main feed's levels,
-        // as routed then.
-        let mut by_plan: Vec<(usize, FeedSubscription, String)> = routed
-            .iter()
-            .enumerate()
-            .filter_map(|(i, (_, a))| match a {
-                Applied::Main(s) if outcomes[i].is_err() => {
-                    Some((i, s.clone(), self.no_room_on_main(s)?))
-                }
-                _ => None,
-            })
-            .collect();
-        for ((i, book), outcome) in deep.iter().zip(deep_outcomes) {
-            let Err(why) = outcome else {
-                continue;
-            };
-            quotes_back.push(routed[*i].1.main_sub());
-            match self.depth_manager.room_for(book) {
-                Err(plan) => by_plan.push((*i, book.clone(), plan)),
-                Ok(()) => outcomes[*i] = Err(why),
-            }
+        let main = taking.iter().map(|t| t.applied.main_sub()).collect();
+        let outcomes = self.take(&self.manager, session, main).await;
+        for (t, outcome) in taking.iter_mut().zip(outcomes) {
+            t.outcome = outcome;
         }
-        for (i, served) in self.books_on_main_levels(session, by_plan).await {
-            outcomes[i] = match served {
-                Ok(main) => {
-                    routed[i].1 = Applied::Main(main);
-                    Ok(())
-                }
-                Err(why) => Err(why),
-            };
-        }
-        if !quotes_back.is_empty() {
-            let _ = self.manager.unsubscribe_for(session, quotes_back).await;
-        }
-        for ((k, a), outcome) in routed.into_iter().zip(outcomes) {
-            let taken = outcome.is_ok().then_some(a);
-            answers.push((k, outcome, taken));
-        }
+        self.take_books(session, &mut taking).await;
+        answers.extend(taking.into_iter().map(|t| {
+            let taken = t.outcome.is_ok().then_some(t.applied);
+            (t.key, t.outcome, taken)
+        }));
         self.settle_admissions(generation, session, answers);
     }
 
@@ -518,8 +508,10 @@ impl BrokerBridge {
             match (&outcome, taken) {
                 (Ok(()), Some(a)) if current => {
                     again |= !st.desired.contains(&k);
-                    if matches!(a, Applied::Deep { .. }) {
-                        st.deep_books.watch(&k);
+                    if let Applied::Deep { socket, depth, .. } = &a {
+                        // The broker may have ended the connection already.
+                        let ended = self.deep[*socket].manager.refusal_for(depth).is_some();
+                        st.deep_books.watch(&k, *socket, ended);
                         // The pass that planned it has already looked for
                         // what it next has to wake for.
                         again = true;
@@ -560,46 +552,29 @@ impl BrokerBridge {
         session: Option<u64>,
         remove: Vec<(DesiredKey, Applied)>,
     ) {
-        let books: Vec<FeedSubscription> = remove
-            .iter()
-            .filter_map(|(_, a)| match a {
-                Applied::Deep { depth, .. } => Some(depth.clone()),
-                Applied::Main(_) => None,
-            })
-            .collect();
-        let mut book_outcomes = self
-            .depth_manager
-            .release_for(session, books)
-            .await
-            .into_iter();
-        let mut outcomes: Vec<SourceOutcome> = remove
-            .iter()
-            .map(|(_, a)| match a {
-                Applied::Deep { .. } => book_outcomes.next().unwrap_or(Ok(())),
-                Applied::Main(_) => Ok(()),
-            })
-            .collect();
-        let main: Vec<(usize, FeedSubscription)> = remove
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| outcomes[*i].is_ok())
-            .map(|(i, (_, a))| (i, a.main_sub()))
-            .collect();
-        let main_outcomes = self
-            .manager
-            .release_for(session, main.iter().map(|(_, s)| s.clone()).collect())
-            .await;
-        let mut books_back = Vec::new();
-        for ((i, _), outcome) in main.iter().zip(main_outcomes) {
-            if outcome.is_err() {
-                if let Applied::Deep { depth, .. } = &remove[*i].1 {
-                    books_back.push(depth.clone());
-                }
-                outcomes[*i] = outcome;
+        let mut outcomes: Vec<SourceOutcome> = vec![Ok(()); remove.len()];
+        for (socket, deep) in self.deep.iter().enumerate() {
+            let books = indexed(&remove, |i| remove[i].1.book_on(socket));
+            let answers = answers_of(&deep.manager, session, &books).await;
+            for ((i, _), answer) in books.into_iter().zip(answers) {
+                outcomes[i] = answer;
             }
         }
-        if !books_back.is_empty() {
-            let _ = self.depth_manager.subscribe_for(session, books_back).await;
+        let main = indexed(&remove, |i| {
+            outcomes[i].is_ok().then(|| remove[i].1.main_sub())
+        });
+        let answers = answers_of(&self.manager, session, &main).await;
+        for ((i, _), answer) in main.into_iter().zip(answers) {
+            if answer.is_err() {
+                if let Applied::Deep { socket, depth, .. } = &remove[i].1 {
+                    let book = vec![depth.clone()];
+                    let _ = self.deep[*socket]
+                        .manager
+                        .subscribe_for(session, book)
+                        .await;
+                }
+                outcomes[i] = answer;
+            }
         }
         let released = remove
             .into_iter()

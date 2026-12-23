@@ -360,6 +360,10 @@ pub enum FeedEvent {
     AuthOk,
     /// Broker refused the session; the manager stops reconnecting.
     AuthFailed(String),
+    /// Broker said in a message that it ends this feed for good (Dhan's
+    /// disconnect packet): the manager closes the socket and stops, as for
+    /// `Reconnect::Stop`.
+    Stop(StopKind, String),
     Heartbeat,
     /// A frame to write back to the broker (protocol replies: NATS
     /// `CONNECT` after `INFO`, `PONG` after `PING`). Never published.
@@ -642,6 +646,14 @@ pub trait BrokerFeed: Send + Sync {
     /// disconnects after its last unsubscribe. Default: no.
     fn releases_linger(&self) -> bool {
         false
+    }
+
+    /// How long the socket stays open with nothing on it, for a broker that
+    /// allows a login only a few connections (Dhan: five, the oldest dropped
+    /// past them): the first subscription opens it, and it closes this long
+    /// after the last one goes. Default: open for the whole session.
+    fn idle_close(&self) -> Option<Duration> {
+        None
     }
 
     /// The frames that subscribe a new session's whole set `subs`, and, for

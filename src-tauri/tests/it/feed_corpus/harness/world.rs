@@ -21,7 +21,7 @@ use openalgo_desktop_lib::brokers::Broker;
 use openalgo_desktop_lib::error::AppError;
 use openalgo_desktop_lib::events::EventBus;
 use openalgo_desktop_lib::feed::auth::StaticAuth;
-use openalgo_desktop_lib::feed::bridge::BrokerBridge;
+use openalgo_desktop_lib::feed::bridge::{BrokerBridge, DeepFeed, Silence, DEEP_SOCKETS};
 use openalgo_desktop_lib::feed::orders::OrderRelay;
 use openalgo_desktop_lib::feed::{start, FeedConfig, FeedDeps, FeedHandle};
 use openalgo_desktop_lib::services::broker_runtime::{
@@ -51,8 +51,8 @@ pub(crate) struct Env {
 }
 
 impl Env {
-    /// The `ws://` address of the fake socket `name` ("main", "depth" or
-    /// "orders"), for the feed's `with_url` constructor.
+    /// The `ws://` address of the fake socket `name` ("main", "depth",
+    /// "depth200" or "orders"), for the feed's `with_url` constructor.
     pub(crate) fn url(&self, name: &str) -> String {
         Socket::named(name)
             .and_then(|s| self.urls.get(&s).cloned())
@@ -92,7 +92,9 @@ impl Env {
 /// and the order updates where the broker has them.
 pub(crate) struct Feeds {
     market: Box<dyn BrokerFeed>,
-    depth: Option<(u8, Box<dyn BrokerFeed>)>,
+    /// The deep-book sockets' levels and feeds, shallowest first
+    /// (`Socket::DEEP`).
+    depth: Vec<(u8, DepthFeed)>,
     orders: Option<OrderFeed>,
     /// What must live as long as the case (a broker whose poller stops
     /// when it is dropped).
@@ -107,6 +109,9 @@ pub(crate) struct Feeds {
 /// socket's address.
 type PoolFeed = Arc<dyn Fn(&str) -> Box<dyn BrokerFeed> + Send + Sync>;
 
+/// Makes a deep-book socket's feed, one for each connection it opens.
+type DepthFeed = Arc<dyn Fn() -> Box<dyn BrokerFeed> + Send + Sync>;
+
 /// The session's broker and its auth, as `broker_runtime` holds them for
 /// the feeds' hooks.
 type Session = Option<(Arc<dyn Broker>, AuthToken)>;
@@ -120,7 +125,7 @@ impl Feeds {
     pub(crate) fn boxed(feed: Box<dyn BrokerFeed>) -> Feeds {
         Feeds {
             market: feed,
-            depth: None,
+            depth: Vec::new(),
             orders: None,
             keep: Vec::new(),
             broker: None,
@@ -153,17 +158,23 @@ impl Feeds {
         self.keeping(broker)
     }
 
-    /// The broker's separate socket for books of `levels` levels (Dhan 20,
-    /// Fyers 50), as `Broker::create_depth_feed` gives it: a Depth
-    /// subscription at those levels goes there, with a Quote subscription
-    /// on the market feed for its price (`BrokerBridge::set_deep_levels`).
-    /// With `with_broker`, the socket starts as a session starts it
-    /// (`broker_runtime::connect_deep_feed`: the pool and room refusal, the
-    /// broker's silence timeout, Dhan's 30 s), or, for a case whose
-    /// `case.json` says `"deep_feed_not_made": true`, as a session does when
+    /// The broker's separate socket for books of `levels` levels (Dhan 20
+    /// and then 200, Fyers 50), `make` giving the feed of each connection as
+    /// `Broker::create_depth_feed` does: a Depth subscription at those
+    /// levels goes there, with a Quote subscription on the market feed for
+    /// its price. The first is the fake socket `depth`, the next `depth200`.
+    /// It starts as a session starts it (`broker_runtime::
+    /// connect_deep_feed`: the pool and room refusal, the broker's silence
+    /// timeout, Dhan's 30 s), or, for a case whose `case.json` says
+    /// `"deep_feed_not_made": true`, as a session does when
     /// `Broker::create_depth_feed` failed.
-    pub(crate) fn with_depth(mut self, levels: u8, feed: impl BrokerFeed + 'static) -> Feeds {
-        self.depth = Some((levels, Box::new(feed)));
+    pub(crate) fn with_depth<F: BrokerFeed + 'static>(
+        mut self,
+        levels: u8,
+        make: impl Fn() -> F + Send + Sync + 'static,
+    ) -> Feeds {
+        let make: DepthFeed = Arc::new(move || Box::new(make()));
+        self.depth.push((levels, make));
         self
     }
 
@@ -234,6 +245,63 @@ fn market_pool(
     (more, limits)
 }
 
+/// Start the deep-book sockets the case names (`Socket::DEEP`), wired as
+/// `broker_runtime::start_deep_feeds` wires them, and answer the ones that
+/// connect at once (Dhan's open with their first book:
+/// `BrokerFeed::idle_close`). A case that never names one, or the order
+/// socket, leaves it closed, so its frames need not be expected and its
+/// books do not move off the market feed.
+async fn start_deep_feeds(
+    case: &Case,
+    depth: &[(u8, DepthFeed)],
+    session: &Session,
+    (managers, bridge): (&[Arc<WebSocketManager>; DEEP_SOCKETS], &BrokerBridge),
+) -> Vec<Socket> {
+    let Some((broker, _)) = session.as_ref().filter(|_| !depth.is_empty()) else {
+        if case.deep_feed_not_made || case.deep_book_timeout.is_some() {
+            panic!(
+                "feed corpus {}: its deep book needs a broker's with_depth and with_broker",
+                case.id
+            );
+        }
+        return Vec::new();
+    };
+    let mut connected = Vec::new();
+    for (n, (levels, make)) in depth.iter().enumerate() {
+        let (levels, socket) = (*levels, Socket::DEEP[n]);
+        let started = !case.deep_feed_not_made;
+        if started && !case.sockets.contains(&socket) {
+            continue;
+        }
+        if started && make().idle_close().is_none() {
+            connected.push(socket);
+        }
+        let make = make.clone();
+        let feed = move || match started {
+            true => Ok(make()),
+            false => Err(AppError::Unsupported("depth_feed")),
+        };
+        broker_runtime::connect_deep_feed(&managers[n], bridge, broker, (n, levels), feed).await;
+        let Some(after) = case.deep_book_timeout else {
+            continue;
+        };
+        let Some(silence) = broker_runtime::deep_book_silence(broker.id(), levels) else {
+            panic!(
+                "feed corpus {}: deep_book_timeout_ms shortens a broker's deep-book timeout, \
+                 and this session's broker has none",
+                case.id
+            );
+        };
+        let shorter = DeepFeed {
+            levels,
+            started,
+            silence: Some(Silence { after, ..silence }),
+        };
+        bridge.set_deep_feed(n, shorter);
+    }
+    connected
+}
+
 /// Every broker module builds its session's broker (`Feeds::with_broker`),
 /// as a session does, except those still on the ratchet list
 /// (`feed_corpus::WITHOUT_BROKER`), which may not pass one.
@@ -272,7 +340,8 @@ pub(crate) struct World {
     /// The feed server's `ws://` address.
     pub(crate) feed_url: String,
     market: Arc<WebSocketManager>,
-    deep: Arc<WebSocketManager>,
+    /// The deep-book sockets' (`Socket::DEEP`).
+    deep: [Arc<WebSocketManager>; DEEP_SOCKETS],
     orders: Arc<WebSocketManager>,
     bridge: Arc<BrokerBridge>,
     bus: Arc<EventBus>,
@@ -316,9 +385,10 @@ impl World {
         session_required(case, &feeds);
 
         let market = Arc::new(WebSocketManager::with_config(manager_config()));
-        let deep = Arc::new(WebSocketManager::with_config(manager_config()));
+        let deep: [_; DEEP_SOCKETS] =
+            std::array::from_fn(|_| Arc::new(WebSocketManager::with_config(manager_config())));
         let orders = Arc::new(WebSocketManager::with_config(manager_config()));
-        let bridge = BrokerBridge::with_depth_manager(market.clone(), deep.clone(), symbols);
+        let bridge = BrokerBridge::with_deep_managers(market.clone(), deep.clone(), symbols);
         match &feeds.broker {
             // `broker_runtime::start_session`'s wiring.
             Some((b, auth)) => {
@@ -336,6 +406,7 @@ impl World {
                 bridge.set_exchange_refusal(Arc::new(move |exchange: &str| {
                     refusal.feed_refusal(exchange)
                 }));
+                bridge.set_symbol_depths(b.symbol_depths());
                 broker_runtime::install_market_hooks(&market, b, auth);
             }
             None => {
@@ -370,47 +441,8 @@ impl World {
             .connect_pool(feeds.market, more, limits)
             .await
             .expect("the market data feed starts");
-        // A case that never names the deep-book or order socket leaves it
-        // closed, so its frames need not be expected and its books do not
-        // move off the market feed.
-        let depth_used = case.sockets.contains(&Socket::Depth);
-        if case.deep_feed_not_made && (feeds.depth.is_none() || feeds.broker.is_none()) {
-            panic!(
-                "feed corpus {}: deep_feed_not_made needs a broker's with_depth and with_broker",
-                case.id
-            );
-        }
-        match (feeds.depth, &feeds.broker) {
-            // `broker_runtime::start_deep_feed`'s wiring, from the feed on.
-            (Some((levels, _)), Some((b, _))) if case.deep_feed_not_made => {
-                let feed = Err(AppError::Unsupported("depth_feed"));
-                broker_runtime::connect_deep_feed(&deep, &bridge, b, levels, feed).await;
-            }
-            (Some((levels, feed)), Some((b, _))) if depth_used => {
-                broker_runtime::connect_deep_feed(&deep, &bridge, b, levels, Ok(feed)).await;
-                connected.push(Socket::Depth);
-            }
-            (Some((levels, feed)), None) if depth_used => {
-                bridge.set_deep_levels(Some(levels));
-                deep.connect(feed).await.expect("the depth feed starts");
-                connected.push(Socket::Depth);
-            }
-            _ => {}
-        }
-        if let Some(t) = case.deep_book_timeout {
-            let prod = feeds
-                .broker
-                .as_ref()
-                .and_then(|(b, _)| broker_runtime::deep_book_timeout(b.id()));
-            if prod.is_none() {
-                panic!(
-                    "feed corpus {}: deep_book_timeout_ms shortens a broker's deep-book timeout, \
-                     and this session's broker has none (or the case has no with_broker)",
-                    case.id
-                );
-            }
-            bridge.set_deep_book_timeout(Some(t));
-        }
+        connected
+            .extend(start_deep_feeds(case, &feeds.depth, &feeds.broker, (&deep, &bridge)).await);
         match feeds.orders {
             Some(OrderFeed::Socket(feed)) if case.sockets.contains(&Socket::Orders) => {
                 orders.connect(feed).await.expect("the order feed starts");
@@ -481,7 +513,8 @@ impl World {
     fn manager(&self, s: Socket) -> &WebSocketManager {
         match s {
             Socket::Main | Socket::Pool(_) => &self.market,
-            Socket::Depth => &self.deep,
+            Socket::Depth => &self.deep[0],
+            Socket::Depth200 => &self.deep[1],
             Socket::Orders => &self.orders,
         }
     }
@@ -559,10 +592,11 @@ impl World {
         // reach the broker, so only the others are checked.
         let closed = self.disconnected.lock().clone();
         let main_open = !closed.contains(&Socket::Main);
-        let deep_open = !closed.contains(&Socket::Depth);
+        let deep_open = !Socket::DEEP.iter().any(|s| closed.contains(s));
         let released = eventually(DEADLINE, || {
             let main = self.bridge.applied().is_empty() && self.market.instrument_count() == 0;
-            let deep = self.bridge.applied_deep().is_empty() && self.deep.instrument_count() == 0;
+            let deep = self.bridge.applied_deep().is_empty()
+                && self.deep.iter().all(|m| m.instrument_count() == 0);
             (main || !main_open) && (deep || !deep_open)
         })
         .await;
@@ -571,7 +605,8 @@ impl World {
         // By field: `self.server` has gone, so `self.manager` cannot be used.
         let managers = [
             (Socket::Main, &self.market),
-            (Socket::Depth, &self.deep),
+            (Socket::Depth, &self.deep[0]),
+            (Socket::Depth200, &self.deep[1]),
             (Socket::Orders, &self.orders),
         ];
         for (_, m) in managers.into_iter().filter(|(s, _)| !closed.contains(s)) {

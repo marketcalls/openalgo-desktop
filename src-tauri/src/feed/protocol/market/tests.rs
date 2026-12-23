@@ -8,7 +8,7 @@ use crate::brokers::common::streaming::{
     BrokerField, BrokerValue, Number, NumberForm, QuoteExtras,
 };
 use crate::feed::dialect::names::BROKERS;
-use crate::feed::source::{DepthBook, DepthLevel, QuoteFields};
+use crate::feed::source::{DeepHolder, DepthBook, DepthLevel, QuoteFields};
 use crate::feed::{InstrumentKey, MarketUpdate, Mode};
 use serde_json::Value;
 
@@ -49,8 +49,7 @@ fn update(key: InstrumentKey) -> MarketUpdate {
         exact_mode: false,
         token: None,
         broker_symbol: None,
-        deep_live: None,
-        deep_book: None,
+        deep: Vec::new(),
     }
 }
 
@@ -1001,8 +1000,10 @@ fn each_depth_holder_gets_only_books_at_its_own_depth() {
     let mut main = update(equity());
     main.exact_mode = true;
     main.depth = Some(book(5, 5));
-    main.deep_live = Some(20);
-    main.deep_book = Some(book(20, 20));
+    main.deep = vec![DeepHolder {
+        depth: 20,
+        book: Some(book(20, 20)),
+    }];
     let five = frame(&main, 5).expect("a 5 holder hears the main book");
     assert_eq!(
         (side(&five), five["depth_level"].as_u64()),
@@ -1025,7 +1026,7 @@ fn each_depth_holder_gets_only_books_at_its_own_depth() {
     assert_eq!(frame(&tick, 20).as_ref().and_then(side), Some(20));
 
     let mut fell_back = main.clone();
-    fell_back.deep_live = None;
+    fell_back.deep.clear();
     let twenty = frame(&fell_back, 20).expect("after the fallback, the main book");
     assert_eq!(
         (side(&twenty), twenty["depth_level"].as_u64()),

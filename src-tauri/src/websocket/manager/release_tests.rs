@@ -106,6 +106,7 @@ async fn session(
         ready: watch::channel(0).0,
         config: FeedConfig::default(),
         stats: Arc::default(),
+        wake: Arc::default(),
         conn: 0,
         synced: 0,
         sets: watch::channel(None).0,
@@ -167,6 +168,7 @@ async fn session(
         Ok(SessionEnd::Halted(..)) => "halted",
         Ok(SessionEnd::WriteFailed) => "write_failed",
         Ok(SessionEnd::Released) => "released",
+        Ok(SessionEnd::Idle) => "idle",
         Err(_) => "still running",
     };
     let sent = sent

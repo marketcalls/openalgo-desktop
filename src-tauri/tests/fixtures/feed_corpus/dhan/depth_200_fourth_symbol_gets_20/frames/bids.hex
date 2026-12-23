@@ -1,0 +1,26 @@
+# Dhan 20-level depth: the bids (code 41), 20 rows.
+4c01                    # message length 332, header included
+29                      # response code 41 (bids)
+01                      # exchange segment 1 (NSE_EQ)
+e50b0000                # security id 3045
+01000000                # sequence
+00000000000089406400000001000000# level 1: price 800.0, qty 100, orders 1
+9a99999999ff88406e00000002000000# level 2: price 799.95, qty 110, orders 2
+3333333333ff88407800000003000000# level 3: price 799.9, qty 120, orders 3
+cdccccccccfe88408200000004000000# level 4: price 799.85, qty 130, orders 4
+6666666666fe88408c00000005000000# level 5: price 799.8, qty 140, orders 5
+0000000000fe88409600000006000000# level 6: price 799.75, qty 150, orders 6
+9a99999999fd8840a000000007000000# level 7: price 799.7, qty 160, orders 7
+3333333333fd8840aa00000008000000# level 8: price 799.65, qty 170, orders 8
+cdccccccccfc8840b400000009000000# level 9: price 799.6, qty 180, orders 9
+6666666666fc8840be00000001000000# level 10: price 799.55, qty 190, orders 1
+0000000000fc8840c800000002000000# level 11: price 799.5, qty 200, orders 2
+9a99999999fb8840d200000003000000# level 12: price 799.45, qty 210, orders 3
+3333333333fb8840dc00000004000000# level 13: price 799.4, qty 220, orders 4
+cdccccccccfa8840e600000005000000# level 14: price 799.35, qty 230, orders 5
+6666666666fa8840f000000006000000# level 15: price 799.3, qty 240, orders 6
+0000000000fa8840fa00000007000000# level 16: price 799.25, qty 250, orders 7
+9a99999999f988400401000008000000# level 17: price 799.2, qty 260, orders 8
+3333333333f988400e01000009000000# level 18: price 799.15, qty 270, orders 9
+cdccccccccf888401801000001000000# level 19: price 799.1, qty 280, orders 1
+6666666666f888402201000002000000# level 20: price 799.05, qty 290, orders 2

@@ -21,6 +21,7 @@
 
 pub mod auth;
 mod data;
+pub mod depth200;
 mod funds;
 mod gtt;
 pub mod mapping;
@@ -446,7 +447,7 @@ impl Broker for DhanBroker {
                 gtt: true,
                 streaming: true,
                 order_feed: true,
-                depth_levels: &[5, 20],
+                depth_levels: &[5, 20, 200],
             },
             // The sandbox streams simulated prices (`dhan_sandbox::feed`).
             Variant::Sandbox => Capabilities {
@@ -613,10 +614,11 @@ impl Broker for DhanBroker {
     }
 
     fn create_depth_feed(&self, auth: &AuthToken, levels: u8) -> Result<Box<dyn BrokerFeed>> {
-        if levels != 20 {
-            return Err(AppError::Unsupported("depth_feed"));
+        match levels {
+            20 => self.create_depth20_feed(auth),
+            200 => self.create_depth200_feed(auth),
+            _ => Err(AppError::Unsupported("depth_feed")),
         }
-        self.create_depth20_feed(auth)
     }
 
     /// web `dhan_adapter.py:328-334`: an exchange Dhan's feed has no segment
@@ -628,12 +630,22 @@ impl Broker for DhanBroker {
             .then(|| format!("Exchange {} not supported", exchange))
     }
 
-    /// 20-level books stream for NSE and NFO only (web Dhan 20-depth).
+    /// 20-level and 200-level books stream for NSE and NFO only (web
+    /// `DhanCapabilityRegistry.depth_support`).
     fn feed_depth_levels(&self, exchange: &str) -> Vec<u8> {
         if !self.is_sandbox() && matches!(exchange, "NSE" | "NFO") {
-            vec![5, 20]
+            vec![5, 20, 200]
         } else {
             vec![5]
+        }
+    }
+
+    /// Web `DEPTH_SUFFIXES`; the sandbox's simulated feed reads none.
+    fn symbol_depths(&self) -> &'static [u8] {
+        if self.is_sandbox() {
+            &[]
+        } else {
+            &[20, 200]
         }
     }
 
@@ -658,6 +670,21 @@ impl DhanBroker {
             &s.access_token,
             &cid,
             self.symbols.clone(),
+        )))
+    }
+
+    /// A 200-level depth socket (NSE and NFO, one instrument a connection,
+    /// Data APIs Pro plan), served through `Broker::create_depth_feed(_,
+    /// 200)`.
+    pub fn create_depth200_feed(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {
+        if self.is_sandbox() {
+            return Err(AppError::Unsupported("streaming"));
+        }
+        let s = DhanSession::parse(auth)?;
+        let cid = s.require_client_id()?.to_string();
+        Ok(Box::new(depth200::Dhan200DepthFeed::new(
+            &s.access_token,
+            &cid,
         )))
     }
 

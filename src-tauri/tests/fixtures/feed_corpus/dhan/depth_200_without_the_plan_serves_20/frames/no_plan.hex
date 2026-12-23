@@ -1,0 +1,7 @@
+# Dhan 200-level depth: the disconnect packet (code 50).
+0e00                    # message length 14, header included
+32                      # response code 50 (disconnected)
+01                      # exchange segment 1 (NSE_EQ)
+450b0000                # security id 2885
+00000000                # no rows
+2603                    # reason 806: the login has no Data APIs Pro plan

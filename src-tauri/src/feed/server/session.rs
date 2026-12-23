@@ -8,7 +8,7 @@ use super::device::AuthKind;
 use super::{Shared, AUTH_TIMEOUT_CODE};
 use crate::device_auth::socket::{DeviceSocket, OTHER_WAY};
 use crate::feed::auth::{AuthOutcome, FEED_LOCKED};
-use crate::feed::dialect::{main_levels_ack, subscribe_depth};
+use crate::feed::dialect::{fewer_levels_ack, subscribe_depth};
 use crate::feed::outbox::Outbox;
 use crate::feed::protocol::{self as p, code, py_str, py_truthy, py_type_name, request_id};
 use crate::feed::registry::{Admission, Answer, ClientId, Release};
@@ -334,7 +334,9 @@ impl Session {
     /// and the source's answer to wait on, or why not. A feed known not to
     /// stream refuses first; then what the broker's web adapter refuses, in
     /// its order and words: a depth or mode, an exchange (WS-01,
-    /// openalgo#2341) and an unknown symbol (audit C02, bk-b RB-13).
+    /// openalgo#2341) and an unknown symbol (audit C02, bk-b RB-13). A depth
+    /// in the symbol ("TCS:200" on Dhan) wins over the one asked beside it,
+    /// as in the web's adapters.
     fn subscribe_key(
         &self,
         source: &Arc<dyn MarketDataSource>,
@@ -347,6 +349,7 @@ impl Session {
             return Err(reason);
         }
         let broker = self.broker.as_deref().unwrap_or_default();
+        let requested_depth = source.symbol_depth(key).map_or(requested_depth, i64::from);
         if let Some(reason) = refusals::refusal(broker, key, mode, requested_depth) {
             return Err(reason);
         }
@@ -487,14 +490,16 @@ impl Session {
     ) -> Vec<p::SubscribeItem> {
         let limit = self.shared.cfg.op_timeout;
         let source = self.shared.registry.source();
-        // A deeper book served at the main feed's levels is named as the
+        // A book served with fewer levels than it asked for is named as the
         // broker's web adapter names it (Fyers and Upstox: 5), read once the
         // source answered: the last book free goes to one item of a batch,
         // and the items after it are served those levels.
         let served = |key: &InstrumentKey, streamed: u8, named: Option<i64>| {
-            main_levels_ack(broker)
-                .filter(|_| mode == Mode::Depth && source.serves_main_levels(key, streamed))
-                .map_or(named, Some)
+            if mode != Mode::Depth {
+                return named;
+            }
+            let levels = source.served_levels(key, streamed);
+            fewer_levels_ack(broker, streamed, levels).or(named)
         };
         let answers = futures_util::future::join_all(pending.into_iter().map(|item| async move {
             match item {

@@ -92,7 +92,9 @@ pub async fn woke(ctx: &AppState, slept: Duration) {
     );
     ctx.websocket.reconnect();
     ctx.runtime.order_ws.reconnect();
-    ctx.runtime.depth_ws.reconnect();
+    for depth_ws in &ctx.runtime.depth_ws {
+        depth_ws.reconnect();
+    }
     ctx.reconciler.request_pass();
     // A device socket's expiry timer runs on the monotonic clock, which a
     // sleep held back: each one checks its token against the wall clock.

@@ -1,0 +1,47 @@
+{
+  "broker": "dhan",
+  "summary": "A Depth 200 subscription on NSE: the instrument gets a 200-level connection of its own, opened for it with a flat request, and the quote on the market feed; a frame goes out once both sides are known, also when Dhan stacks both in one message, and unsubscribing closes the connection.",
+  "scenarios": [
+    "depth-update",
+    "absent-field",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE",
+      "brexchange": "NSE_EQ"
+    }
+  ],
+  "provenance": {
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "method": "web-script",
+    "sources": [
+      "broker/dhan/streaming/dhan_adapter.py::DhanWebSocketAdapter._subscribe_200depth",
+      "broker/dhan/streaming/dhan_adapter.py::DhanWebSocketAdapter._on_data_200depth",
+      "broker/dhan/streaming/dhan_depth200.py::DhanDepth200WebSocket._parse_binary_message",
+      "broker/dhan/streaming/dhan_depth200.py::DhanDepth200WebSocket._resubscribe_all",
+      "test/test_dhan_depth200.py"
+    ],
+    "notes": [
+      "dhan_depth200.py: a 12-byte header whose last field counts the rows, then 16 bytes a row; one instrument a connection, unsubscribed by closing it."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "ltp",
+      "kind": "desktop-decision",
+      "reason": "A depth frame keeps ltp, which the SDK's Depth callback reads: 0 before the instrument's first quote; the web's 200-level and 20-level frames have no ltp.",
+      "ref": "CLAUDE.md, the absent-field rule; feed::bridge::depth_update",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          "<absent>",
+          0.0
+        ]
+      ]
+    }
+  ]
+}

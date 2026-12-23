@@ -118,14 +118,17 @@ impl WebSocketManager {
         // A connection that is not up (connecting, reconnecting, refused)
         // carries no subscription: its next session is sent the registry
         // without these, so there is nothing to wait for (a wait would last
-        // a whole reconnect).
-        let tx = self
-            .connections
-            .lock()
-            .get(conn)
-            .and_then(Option::as_ref)
-            .filter(|r| matches!(*r.status.borrow(), FeedStatus::Connected { .. }))
-            .map(|r| r.cmd.clone())?;
+        // a whole reconnect). One closed for carrying nothing has no next
+        // session until it is told of this one.
+        let tx = {
+            let connections = self.connections.lock();
+            let running = connections.get(conn)?.as_ref()?;
+            if !matches!(*running.status.borrow(), FeedStatus::Connected { .. }) {
+                running.wake.notify_one();
+                return None;
+            }
+            running.cmd.clone()
+        };
         let (reply, written) = oneshot::channel();
         tx.send(Command::Apply(Apply {
             deltas,

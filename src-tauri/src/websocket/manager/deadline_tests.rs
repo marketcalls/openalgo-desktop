@@ -155,6 +155,7 @@ pub(super) fn supervisor(feed: Box<dyn BrokerFeed>) -> (Supervisor, mpsc::Sender
             conn: 0,
         },
     );
+    registry.per_conn = vec![1];
     let config = FeedConfig {
         stall_timeout: Duration::from_secs(60),
         write_timeout: Duration::from_secs(2),
@@ -171,6 +172,7 @@ pub(super) fn supervisor(feed: Box<dyn BrokerFeed>) -> (Supervisor, mpsc::Sender
         ready: watch::channel(0).0,
         config,
         stats: Arc::default(),
+        wake: Arc::default(),
         conn: 0,
         synced: 0,
         sets: watch::channel(None).0,
@@ -251,6 +253,7 @@ async fn run_on(
         SessionEnd::Halted(..) => "halted",
         SessionEnd::WriteFailed => "write_failed",
         SessionEnd::Released => "released",
+        SessionEnd::Idle => "idle",
     });
     let sent = sent.lock().clone();
     Run {

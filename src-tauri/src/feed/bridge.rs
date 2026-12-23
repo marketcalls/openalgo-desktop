@@ -18,10 +18,13 @@
 //!   its own reaches Depth holders only. A connection's new session forgets
 //!   what its earlier session said, and only that (`snapshot`).
 //!
-//! * Deep books: when the broker runs a separate depth socket (Fyers 50
-//!   levels, Dhan 20; `set_deep_levels`), a Depth subscription asking for
-//!   exactly those levels goes to the depth manager, with a Quote
+//! * Deep books: when the broker runs separate sockets for them (Fyers 50
+//!   levels, Dhan 20 and 200; `set_deep_feed`), a Depth subscription asking
+//!   for exactly those levels goes to that socket's manager, with a Quote
 //!   subscription on the main manager for its price and quote fields.
+//! * A broker may read the depth from the symbol ("TCS:200" on Dhan;
+//!   `set_symbol_depths`): such a name is a subscription of its own to the
+//!   plain symbol's instrument, and its updates carry that name (`desired`).
 //!
 //! Broker `OrderUpdate` events are not relayed here: order updates reach
 //! feed clients through the `order.update` bus topic (`feed::orders`).
@@ -35,7 +38,7 @@ use super::source::{
     DEFAULT_DEPTH,
 };
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription, QuoteField};
-use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::events::EventBus;
 use crate::websocket::{MarketPacket, Packet, PacketKind, Reader, SessionId, WebSocketManager};
 use parking_lot::Mutex;
@@ -47,16 +50,19 @@ use tokio::task::JoinSet;
 
 mod apply;
 mod deep;
+mod desired;
 pub(super) mod pairing;
 mod render;
 pub(super) mod snapshot;
 use apply::{Applied, Ops};
 pub use apply::{Operations, Refused};
-use deep::DeepBooks;
+use deep::{DeepBooks, DeepLevels, DeepSocket};
+pub use deep::{DeepFeed, Silence, DEEP_SOCKETS};
+use desired::{instrument_of, split_depth, Desired};
 use pairing::Step;
 pub(in crate::feed) use render::snapshot_update;
 pub(crate) use render::{depth_update, tick_update};
-use snapshot::{LastBook, Snapshot};
+use snapshot::{LastBook, Snapshot, Socket};
 
 /// Capacity of the update channel between the bridge and feed servers.
 pub const BRIDGE_UPDATE_CAP: usize = 8192;
@@ -85,74 +91,12 @@ pub type DepthCapability = Arc<dyn Fn(&str) -> Vec<u8> + Send + Sync>;
 /// does not (`Broker::feed_refusal`).
 pub type ExchangeRefusal = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// The references feed clients want, in the order they were first wanted,
-/// and how many of them name each instrument: every tick asks whether its
-/// instrument is held, under the state lock, and a scan of every reference
-/// made that cost grow with the number held (3,000 instruments in several
-/// modes at a busy open).
-#[derive(Default)]
-struct Desired {
-    /// Each key with when it was wanted: a request past the feed's room is
-    /// taken in its own order, first come first served, as the web's
-    /// proxy subscribes its items one by one (audit C02).
-    keys: HashMap<DesiredKey, u64>,
-    next: u64,
-    per_instrument: HashMap<InstrumentKey, usize>,
-}
-
-impl Desired {
-    fn insert(&mut self, key: DesiredKey) -> bool {
-        if self.keys.contains_key(&key) {
-            return false;
-        }
-        *self.per_instrument.entry(key.0.clone()).or_insert(0) += 1;
-        self.keys.insert(key, self.next);
-        self.next += 1;
-        true
-    }
-
-    /// `keys` in the order they were wanted.
-    fn in_order(&self, keys: &mut [DesiredKey]) {
-        keys.sort_by_key(|k| self.keys.get(k).copied().unwrap_or(u64::MAX));
-    }
-
-    fn remove(&mut self, key: &DesiredKey) -> bool {
-        let removed = self.keys.remove(key).is_some();
-        if removed {
-            if let Some(n) = self.per_instrument.get_mut(&key.0) {
-                *n -= 1;
-                if *n == 0 {
-                    self.per_instrument.remove(&key.0);
-                }
-            }
-        }
-        removed
-    }
-
-    fn clear(&mut self) {
-        self.keys.clear();
-        self.per_instrument.clear();
-    }
-
-    fn contains(&self, key: &DesiredKey) -> bool {
-        self.keys.contains_key(key)
-    }
-
-    fn iter(&self) -> impl Iterator<Item = &DesiredKey> {
-        self.keys.keys()
-    }
-
-    /// Whether any reference names this instrument.
-    fn holds(&self, instrument: &InstrumentKey) -> bool {
-        self.per_instrument.contains_key(instrument)
-    }
-}
-
 #[derive(Default)]
 struct State {
     desired: Desired,
     applied: HashMap<DesiredKey, Applied>,
-    /// The merged quote per held instrument (`snapshot`): what a tick's
+    /// The merged quote per held instrument, whatever name it is held under
+    /// (`snapshot`): what a tick's
     /// frame and a separate depth snapshot's quote fields are built on.
     last_tick: HashMap<InstrumentKey, Snapshot>,
     /// Who waits on what the managers do, and what is retried.
@@ -162,40 +106,50 @@ struct State {
     generation: u64,
     /// Deep books watched for silence, and those that fell back (`deep`).
     deep_books: DeepBooks,
-    /// The latest session seen per connection of each manager (the deeper
-    /// socket's apart: `true`), so a new one forgets what the one it
-    /// replaced said (`relay_packet`).
-    sessions: HashMap<(bool, usize), u64>,
+    /// The latest session seen per connection of each manager, so a new one
+    /// forgets what the one it replaced said (`relay_packet`).
+    sessions: HashMap<(Socket, usize), u64>,
 }
 
 impl State {
-    /// `levels` while `key`'s Depth subscription at them streams from the
-    /// deeper socket (not fallen back to the main feed's levels).
-    fn deep_live(&self, key: &InstrumentKey, levels: Option<u8>) -> Option<u8> {
-        levels.filter(|l| {
-            matches!(
-                self.applied.get(&(key.clone(), Mode::Depth, *l)),
-                Some(Applied::Deep { .. })
-            )
-        })
+    fn holds(&self, instrument: &InstrumentKey) -> bool {
+        self.desired.holds(instrument)
     }
-}
 
-impl State {
-    fn holds(&self, key: &InstrumentKey) -> bool {
-        self.desired.holds(key)
+    /// `update`, which came from `socket`, once for each name its instrument
+    /// is held under.
+    fn named(
+        &self,
+        update: MarketUpdate,
+        socket: Socket,
+        levels: &DeepLevels,
+    ) -> Vec<MarketUpdate> {
+        let instrument = update.key.clone();
+        let mut names: Vec<&InstrumentKey> = self.desired.names(&instrument).collect();
+        let Some(last) = names.pop() else {
+            return Vec::new();
+        };
+        let of = |update: MarketUpdate, name: &InstrumentKey| MarketUpdate {
+            key: name.clone(),
+            deep: self.deep_holders(name, &instrument, socket, levels),
+            ..update
+        };
+        let mut out: Vec<MarketUpdate> = names
+            .into_iter()
+            .map(|name| of(update.clone(), name))
+            .collect();
+        out.push(of(update, last));
+        out
     }
 }
 
 pub struct BrokerBridge {
     manager: Arc<WebSocketManager>,
-    /// The broker's separate depth socket (idle unless `deep` is set).
-    depth_manager: Arc<WebSocketManager>,
-    /// Depth levels served by `depth_manager`, when it runs.
-    deep: Mutex<Option<u8>>,
-    /// Depth levels whose socket did not start for this session: a Depth
-    /// subscribe at them is served the main feed's levels (`deep`).
-    deep_down: Mutex<Option<u8>>,
+    /// The broker's separate sockets for deeper books, shallowest first
+    /// (idle unless `set_deep_feed` gave them a part).
+    deep: [DeepSocket; DEEP_SOCKETS],
+    /// The depths the connected broker reads from the symbol.
+    symbol_depths: Mutex<&'static [u8]>,
     symbols: SymbolResolver,
     tx: broadcast::Sender<Arc<MarketUpdate>>,
     state: Arc<Mutex<State>>,
@@ -229,21 +183,22 @@ fn mode_of(m: Mode) -> FeedMode {
 
 impl BrokerBridge {
     pub fn new(manager: Arc<WebSocketManager>, symbols: SymbolResolver) -> Arc<Self> {
-        Self::with_depth_manager(manager, Arc::new(WebSocketManager::new()), symbols)
+        let deep = std::array::from_fn(|_| Arc::new(WebSocketManager::new()));
+        Self::with_deep_managers(manager, deep, symbols)
     }
 
-    /// A bridge that can route deep books to a second manager.
-    pub fn with_depth_manager(
+    /// A bridge that can route deep books to other managers, one per deeper
+    /// socket, shallowest first.
+    pub fn with_deep_managers(
         manager: Arc<WebSocketManager>,
-        depth_manager: Arc<WebSocketManager>,
+        deep: [Arc<WebSocketManager>; DEEP_SOCKETS],
         symbols: SymbolResolver,
     ) -> Arc<Self> {
         let (tx, _) = broadcast::channel(BRIDGE_UPDATE_CAP);
         Arc::new(Self {
             manager,
-            depth_manager,
-            deep: Mutex::new(None),
-            deep_down: Mutex::new(None),
+            deep: deep.map(DeepSocket::new),
+            symbol_depths: Mutex::new(&[]),
             symbols,
             tx,
             state: Arc::new(Mutex::new(State::default())),
@@ -291,24 +246,10 @@ impl BrokerBridge {
         *self.unavailable.lock() = Some(reason);
     }
 
-    /// Route Depth subscriptions for `levels` to the depth manager (`None`:
-    /// everything on the main manager). Set before `resync`.
-    pub fn set_deep_levels(&self, levels: Option<u8>) {
-        *self.deep.lock() = levels;
-    }
-
-    /// How long a deep book may stay silent before its instrument falls
-    /// back to the main feed's levels (`None`: never; Dhan 30 s, audit
-    /// P-10). Set with `set_deep_levels`.
-    pub fn set_deep_book_timeout(&self, timeout: Option<std::time::Duration>) {
-        self.state.lock().deep_books.reset(timeout);
-    }
-
-    /// The broker's socket for `levels`-level books did not start this
-    /// session: Depth subscribes at those levels are served the main feed's
-    /// levels (until `reset`), as the web's adapters fall back.
-    pub fn set_deep_unavailable(&self, levels: u8) {
-        *self.deep_down.lock() = Some(levels);
+    /// Install the depths the connected broker reads from the symbol itself
+    /// (`Broker::symbol_depths`; none by default and after `reset`).
+    pub fn set_symbol_depths(&self, depths: &'static [u8]) {
+        *self.symbol_depths.lock() = depths;
     }
 
     /// References the bridge currently holds on the main manager.
@@ -317,7 +258,7 @@ impl BrokerBridge {
             .lock()
             .applied
             .values()
-            .flat_map(Applied::main_subs)
+            .map(Applied::main_sub)
             .collect()
     }
 
@@ -326,7 +267,7 @@ impl BrokerBridge {
         self.state.lock().operations()
     }
 
-    /// References the bridge currently holds on the depth manager.
+    /// References the bridge currently holds on the deeper sockets.
     pub fn applied_deep(&self) -> Vec<FeedSubscription> {
         self.state
             .lock()
@@ -350,10 +291,12 @@ impl BrokerBridge {
             st.last_tick.clear();
             st.generation += 1;
             st.ops.forget_retries();
-            st.deep_books.reset(None);
+            st.deep_books = DeepBooks::default();
         }
-        *self.deep.lock() = None;
-        *self.deep_down.lock() = None;
+        for socket in &self.deep {
+            *socket.feed.lock() = None;
+        }
+        self.set_symbol_depths(&[]);
         *self.unavailable.lock() = None;
         *self.refusal.lock() = None;
         self.set_depth_capability(Arc::new(|_| vec![DEFAULT_DEPTH]));
@@ -392,10 +335,13 @@ impl BrokerBridge {
                 }
             }
         });
-        for feed in [self.manager.clone(), self.depth_manager.clone()] {
+        let deep = self.deep.iter().enumerate();
+        let feeds = std::iter::once((None, self.manager.clone()))
+            .chain(deep.map(|(i, s)| (Some(i), s.manager.clone())));
+        for (socket, feed) in feeds {
             let me = self.clone();
             let rx = feed.subscribe_packets();
-            set.spawn(async move { me.relay(rx, &feed).await });
+            set.spawn(async move { me.relay(rx, &feed, socket).await });
         }
         *tasks = Some(set);
     }
@@ -412,15 +358,20 @@ impl BrokerBridge {
             st.desired.clear();
             st.last_tick.clear();
             st.ops.clear();
-            st.deep_books.reset(None);
+            st.deep_books = DeepBooks::default();
             st.applied.drain().map(|(_, s)| s).collect()
         };
         self.release(held).await;
     }
 
-    async fn relay(&self, mut rx: broadcast::Receiver<MarketPacket>, from: &WebSocketManager) {
-        // The deep-book socket's books keep its instruments watched (P-10).
-        let deep = std::ptr::eq(from, self.depth_manager.as_ref());
+    /// Relay the packets `rx` reads from `from`, the main manager or a
+    /// deeper `socket`'s.
+    async fn relay(
+        &self,
+        mut rx: broadcast::Receiver<MarketPacket>,
+        from: &WebSocketManager,
+        socket: Socket,
+    ) {
         // What was read and skipped, in the manager's events as every other
         // reader counts them (`Lagged` says how many packets went by, and
         // one packet can hold hundreds of instruments).
@@ -439,7 +390,7 @@ impl BrokerBridge {
                         );
                     }
                     read_through = read_through.max(packet.events_through());
-                    self.relay_packet(&packet, deep);
+                    self.relay_packet(&packet, socket);
                 }
                 Err(RecvError::Lagged(_)) => fell_behind = true,
                 Err(RecvError::Closed) => return,
@@ -447,77 +398,80 @@ impl BrokerBridge {
         }
     }
 
-    /// One packet of a manager (`deep`: the deeper socket's): a session's
-    /// opening forgets what its connection's earlier session said, the end
-    /// of a deeper-socket session forgets its books (nothing keeps them
-    /// current while it is down), and a broker message's events go out in
-    /// order, a full tick and its book right behind it in the packet as one
-    /// update (`pairing`).
-    fn relay_packet(&self, packet: &Packet, deep: bool) {
+    /// One packet of a manager, the main one or a deeper `socket`'s: a
+    /// session's opening forgets what its connection's earlier session said,
+    /// the end of a deeper-socket session forgets its books (nothing keeps
+    /// them current while it is down), and a broker message's events go out
+    /// in order, a full tick and its book right behind it in the packet as
+    /// one update (`pairing`).
+    fn relay_packet(&self, packet: &Packet, socket: Socket) {
         let _turn = self.relay_turn.lock();
-        if !self.note_session(packet.from, deep) {
+        if !self.note_session(packet.from, socket) {
             return;
         }
-        let events = match &packet.kind {
-            PacketKind::Events(events) => events,
-            PacketKind::Closed if deep => {
-                snapshot::forget_deep_session(&mut self.state.lock().last_tick, packet.from);
-                return;
+        let events = match (&packet.kind, socket) {
+            (PacketKind::Events(events), _) => events,
+            (PacketKind::Closed, Some(socket)) => {
+                return self.note_closed(socket, packet.from);
             }
-            PacketKind::Refused(refused) => {
+            (PacketKind::Ended, Some(socket)) => return self.note_ended(socket),
+            (PacketKind::Refused(refused), _) => {
                 self.state.lock().replay_refused(refused);
                 return;
             }
-            PacketKind::Opened | PacketKind::Closed => return,
+            (PacketKind::Opened | PacketKind::Closed | PacketKind::Ended, _) => return,
         };
         let events: Vec<&FeedEvent> = events.iter().map(|e| e.as_ref()).collect();
         for step in pairing::steps(&events) {
             match step {
                 Step::One(ev) => {
-                    if deep {
-                        self.note_deep_book(ev);
-                    }
-                    self.publish(self.convert_from(ev, deep, packet.from));
+                    self.note_deep_book(ev, socket);
+                    self.publish(self.convert_from(ev, socket, packet.from));
                 }
                 Step::Pair(tick, book) => {
-                    if deep {
-                        self.note_deep_book(book);
+                    self.note_deep_book(book, socket);
+                    self.convert_from(tick, socket, packet.from);
+                    let mut both = self.convert_from(book, socket, packet.from);
+                    for u in &mut both {
+                        u.exact_mode = false;
                     }
-                    self.convert_from(tick, deep, packet.from);
-                    let both = self
-                        .convert_from(book, deep, packet.from)
-                        .map(|u| MarketUpdate {
-                            exact_mode: false,
-                            ..u
-                        });
                     self.publish(both);
                 }
             }
         }
     }
 
-    /// Whether a packet of session `from` (`deep`: of the deeper socket) is
-    /// current. A newer session of its connection forgets what the earlier
-    /// one said (audit R107-04: only that connection's state, the deep
-    /// socket's apart from the main feed's); a packet of a session already
-    /// replaced is dropped.
-    fn note_session(&self, from: SessionId, deep: bool) -> bool {
+    /// Whether a packet of session `from` of `socket` is current. A newer
+    /// session of its connection forgets what the earlier one said (audit
+    /// R107-04: only that connection's state, a deeper socket's apart from
+    /// the main feed's); a packet of a session already replaced is dropped.
+    fn note_session(&self, from: SessionId, socket: Socket) -> bool {
         let st = &mut *self.state.lock();
-        let seen = st.sessions.get(&(deep, from.conn)).copied();
+        let seen = st.sessions.get(&(socket, from.conn)).copied();
         if seen.is_some_and(|s| from.session < s) {
             return false;
         }
         if seen != Some(from.session) {
-            st.sessions.insert((deep, from.conn), from.session);
-            snapshot::forget_session(&mut st.last_tick, deep, from);
+            st.sessions.insert((socket, from.conn), from.session);
+            snapshot::forget_session(&mut st.last_tick, socket, from);
         }
         true
     }
 
-    fn publish(&self, update: Option<MarketUpdate>) {
-        if let Some(u) = update {
+    fn publish(&self, updates: Vec<MarketUpdate>) {
+        for u in updates {
             let _ = self.tx.send(Arc::new(u));
         }
+    }
+
+    /// The symbol master's row for the instrument `key` names: its symbol,
+    /// less a depth the connected broker reads there.
+    fn master_row(&self, key: &InstrumentKey) -> Option<SymToken> {
+        let symbol = match self.symbol_depth(key) {
+            Some(_) => split_depth(&key.symbol).0,
+            None => &key.symbol,
+        };
+        self.symbols.by_symbol(&key.exchange, symbol)
     }
 
     /// The instrument's broker token and trading symbol from the symbol
@@ -535,19 +489,21 @@ impl BrokerBridge {
     /// `ev` from the main feed's first session (the bridge's tests).
     #[cfg(test)]
     fn convert(&self, ev: &FeedEvent) -> Option<MarketUpdate> {
-        self.convert_from(ev, false, SessionId::default())
+        self.convert_from(ev, None, SessionId::default())
+            .into_iter()
+            .next()
     }
 
-    /// `ev` as an update; `deep`: it came from the deeper-book socket, in a
-    /// packet of session `from`.
-    fn convert_from(&self, ev: &FeedEvent, deep: bool, from: SessionId) -> Option<MarketUpdate> {
+    /// `ev`, from a packet of session `from` of `socket`, as an update for
+    /// each name its instrument is held under.
+    fn convert_from(&self, ev: &FeedEvent, socket: Socket, from: SessionId) -> Vec<MarketUpdate> {
+        let deep_levels = self.deep_levels();
         match ev {
             FeedEvent::Tick(t) => {
                 let key = InstrumentKey::new(t.symbol.clone(), t.exchange.clone());
-                let deep_levels = *self.deep.lock();
                 let mut st = self.state.lock();
                 if !st.holds(&key) {
-                    return None;
+                    return Vec::new();
                 }
                 let mut merged = snapshot::merge(st.last_tick.get(&key), t, from);
                 if merged.token().is_none() {
@@ -555,7 +511,6 @@ impl BrokerBridge {
                 }
                 // A packet without a trade (OI, circuits) only updates the
                 // snapshot; the next priced packet carries what it brought.
-                let deep_live = st.deep_live(&key, deep_levels);
                 let update = t
                     .knows(QuoteField::Ltp)
                     .then(|| snapshot_update(key.clone(), &merged))
@@ -563,35 +518,30 @@ impl BrokerBridge {
                     .map(|u| MarketUpdate {
                         token: merged.token(),
                         broker_symbol: merged.broker_symbol(),
-                        deep_live,
                         ..u
                     });
                 st.last_tick.insert(key, merged);
-                update
+                update.map_or(Vec::new(), |u| st.named(u, None, &deep_levels))
             }
             FeedEvent::Depth(d) => {
                 let key = InstrumentKey::new(d.symbol.clone(), d.exchange.clone());
-                // A broker with a deeper socket: its books are at its levels,
-                // the main feed's at the main levels (a fallen-back holder's,
-                // also when the deeper socket did not start this session).
-                let deep_levels = *self.deep.lock();
-                let levels = deep_levels.or(*self.deep_down.lock()).map(|l| {
-                    if deep {
-                        l
-                    } else {
-                        DEFAULT_DEPTH
-                    }
-                });
+                // A broker with deeper sockets: their books are at their
+                // levels, the main feed's at the main levels (those of a
+                // holder whose book stepped down, also when a deeper socket
+                // did not start this session).
+                let levels = match socket {
+                    Some(socket) => deep_levels[socket],
+                    None => deep_levels[0].map(|_| DEFAULT_DEPTH),
+                };
                 let mut st = self.state.lock();
                 if !st.holds(&key) {
-                    return None;
+                    return Vec::new();
                 }
                 // A late book of a deep subscription already let go: kept,
                 // the next holder at those levels would be shown it as its
                 // own.
-                let wanted = |l| st.desired.contains(&(key.clone(), Mode::Depth, l));
-                if deep && !deep_levels.is_some_and(wanted) {
-                    return None;
+                if socket.is_some_and(|s| !st.on_socket(&key, s, &deep_levels)) {
+                    return Vec::new();
                 }
                 let last = st.last_tick.get(&key);
                 let lacks = last.map(Snapshot::book_lacks).unwrap_or_default();
@@ -604,22 +554,16 @@ impl BrokerBridge {
                     book.levels = levels;
                 }
                 if let Some(book) = LastBook::of(&update, from) {
-                    snapshot::keep_book(&mut st.last_tick, &key, book, deep);
+                    snapshot::keep_book(&mut st.last_tick, &key, book, socket);
                 }
-                if deep {
-                    update.deep_book = update.depth.take();
-                } else {
-                    let cached = st.last_tick.get(&key).and_then(Snapshot::deep_book);
-                    update.deep_book = cached.map(|b| b.book.clone());
+                if socket.is_some() {
+                    update.depth = None;
                 }
-                Some(MarketUpdate {
-                    token,
-                    broker_symbol,
-                    deep_live: st.deep_live(&key, deep_levels),
-                    ..update
-                })
+                update.token = token;
+                update.broker_symbol = broker_symbol;
+                st.named(update, socket, &deep_levels)
             }
-            _ => None,
+            _ => Vec::new(),
         }
     }
 }
@@ -651,19 +595,20 @@ impl MarketDataSource for BrokerBridge {
     /// because the bridge stopped is a release: it let go of everything.
     fn unsubscribe(&self, key: &InstrumentKey, mode: Mode, depth: u8) -> SourceOp {
         let k = (key.clone(), mode, depth);
-        let deep_levels = *self.deep.lock();
+        let instrument = instrument_of(key);
+        let deep_levels = self.deep_levels();
         let released = {
             let mut st = self.state.lock();
             st.desired.remove(&k);
             // Once nothing names the instrument, its quote goes at once, so
             // a book subscribed again merges only a quote of its own (web
-            // openalgo#2376, `forget_quote`). Once nothing holds it at the
-            // deeper socket's levels, that socket's book goes: nothing keeps
-            // it current, and it must not come back as a later holder's.
-            if !st.desired.holds(key) {
-                st.last_tick.remove(key);
-            } else if mode == Mode::Depth && deep_levels == Some(depth) {
-                snapshot::forget_deep_book(&mut st.last_tick, key);
+            // openalgo#2376, `forget_quote`). Once nothing holds it on a
+            // deeper socket, that socket's book goes: nothing keeps it
+            // current, and it must not come back as a later holder's.
+            if !st.desired.holds(&instrument) {
+                st.last_tick.remove(&instrument);
+            } else if mode == Mode::Depth {
+                st.forget_unheld_books(&instrument, &deep_levels);
             }
             st.ops.unwanted(&k, FEED_STOPPED);
             if !st.applied.contains_key(&k) && !st.ops.releasing(&k) {
@@ -688,7 +633,7 @@ impl MarketDataSource for BrokerBridge {
     }
 
     fn resolve(&self, key: &InstrumentKey) -> bool {
-        self.symbols.by_symbol(&key.exchange, &key.symbol).is_some()
+        self.master_row(key).is_some()
     }
 
     fn supported_depths(&self, exchange: &str) -> Vec<u8> {
@@ -696,8 +641,13 @@ impl MarketDataSource for BrokerBridge {
         f(exchange)
     }
 
-    fn serves_main_levels(&self, key: &InstrumentKey, depth: u8) -> bool {
-        self.on_main_levels_at(key, depth)
+    fn served_levels(&self, key: &InstrumentKey, depth: u8) -> u8 {
+        self.served_levels_of(key, depth)
+    }
+
+    fn symbol_depth(&self, key: &InstrumentKey) -> Option<u8> {
+        let asked = split_depth(&key.symbol).1?;
+        self.symbol_depths.lock().contains(&asked).then_some(asked)
     }
 
     fn refusal(&self, exchange: &str) -> Option<String> {
@@ -721,7 +671,9 @@ impl MarketDataSource for BrokerBridge {
 
     fn resume(&self) {
         self.manager.resume();
-        self.depth_manager.resume();
+        for socket in &self.deep {
+            socket.manager.resume();
+        }
     }
 }
 
@@ -755,7 +707,7 @@ mod tests {
         }
         let relay = {
             let manager = manager.clone();
-            tokio::spawn(async move { bridge.relay(rx, &manager).await })
+            tokio::spawn(async move { bridge.relay(rx, &manager, None).await })
         };
         let skipped = || {
             let s = manager.stats().since_connect();
@@ -824,7 +776,13 @@ mod tests {
                 .and_then(|d| d.levels)
         };
         assert_eq!(levels(&bridge), None, "no deeper socket");
-        bridge.set_deep_unavailable(20);
+        bridge.set_deep_feed(
+            0,
+            DeepFeed {
+                started: false,
+                ..DeepFeed::streams(20)
+            },
+        );
         assert_eq!(
             levels(&bridge),
             Some(DEFAULT_DEPTH),
@@ -974,7 +932,7 @@ mod tests {
             conn: 0,
             session: 1,
         };
-        assert!(bridge.note_session(next, false));
+        assert!(bridge.note_session(next, None));
         assert_eq!(open(&bridge), None, "the old connection's quote");
         let mut partial = full_tick("SBIN", "NSE");
         partial.mark_absent(QuoteField::Open);

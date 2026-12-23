@@ -12,7 +12,7 @@
 {"step": "receive", "client": "b", "frame": "expected/twenty.json", "note": "Its own book."}
 {"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 3}, "note": "A 5-level holder gets no 20-level book."}
 {"step": "send", "client": "b", "message": {"action": "unsubscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "RELIANCE", "exchange": "NSE", "mode": "Depth", "status": "success", "broker": "dhan"}], "failed": [], "broker": "dhan"}}
-{"step": "upstream_receives", "frames": [{"json": {"RequestCode": 24, "InstrumentCount": 1, "InstrumentList": [{"ExchangeSegment": "NSE_EQ", "SecurityId": "2885"}]}}], "socket": "depth"}
+{"step": "upstream_receives", "frames": [{"json": {"RequestCode": 25, "InstrumentCount": 1, "InstrumentList": [{"ExchangeSegment": "NSE_EQ", "SecurityId": "2885"}]}}], "socket": "depth"}
 {"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3, "depth": 20}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Depth", "depth": 20, "broker": "dhan"}], "message": "Subscription processing complete", "broker": "dhan"}}
 {"step": "upstream_receives", "frames": [{"json": {"RequestCode": 23, "InstrumentCount": 1, "InstrumentList": [{"ExchangeSegment": "NSE_EQ", "SecurityId": "2885"}]}}], "socket": "depth"}
 {"step": "push", "frame": "frames/full.hex"}

@@ -6,28 +6,19 @@
 //! feed carries its deeper books and only so many (Upstox, openalgo#2898).
 
 use super::super::BrokerBridge;
+use super::tests::{bridge_on, row, settle};
+use super::DeepFeed;
 use crate::brokers::common::streaming::{
     DeepRoom, FeedMode, FeedRoom, FeedSubscription, Occupancy,
 };
-use crate::brokers::common::symbols::{SymToken, SymbolResolver};
+use crate::brokers::common::symbols::SymbolResolver;
 use crate::feed::source::{InstrumentKey, MarketDataSource, Mode};
 use crate::websocket::WebSocketManager;
 use std::sync::Arc;
 
-fn row(symbol: &str, token: &str) -> SymToken {
-    SymToken {
-        symbol: symbol.into(),
-        brsymbol: symbol.into(),
-        name: symbol.into(),
-        exchange: "NSE".into(),
-        brexchange: "NSE".into(),
-        token: token.into(),
-        expiry: String::new(),
-        strike: 0.0,
-        lot_size: 1,
-        instrument_type: "EQ".into(),
-        tick_size: 0.05,
-    }
+/// Whether a book of `key` at `depth` is served fewer levels than that.
+fn fewer(bridge: &BrokerBridge, key: &InstrumentKey, depth: u8) -> bool {
+    bridge.served_levels(key, depth) < depth
 }
 
 /// One book on the socket, as Fyers Standard allows.
@@ -37,35 +28,28 @@ fn one_book() -> FeedRoom {
     })
 }
 
-async fn settle() {
-    for _ in 0..50 {
-        tokio::task::yield_now().await;
-    }
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_book_past_the_plan_is_served_the_main_feeds_levels() {
     let depth = Arc::new(WebSocketManager::new());
     depth.set_room(Some(one_book()));
     let symbols = SymbolResolver::new();
     symbols.load(vec![row("SBIN", "3045"), row("INFY", "1594")]);
-    let bridge =
-        BrokerBridge::with_depth_manager(Arc::new(WebSocketManager::new()), depth.clone(), symbols);
-    bridge.set_deep_levels(Some(50));
+    let bridge = bridge_on([depth.clone(), Arc::default()], symbols);
+    bridge.set_deep_feed(0, DeepFeed::streams(50));
     bridge.start();
     let sbin = InstrumentKey::new("SBIN", "NSE");
     let infy = InstrumentKey::new("INFY", "NSE");
 
-    assert!(!bridge.serves_main_levels(&sbin, 50));
+    assert!(!fewer(&bridge, &sbin, 50));
     assert_eq!(bridge.subscribe(&sbin, Mode::Depth, 50).await, Ok(()));
     settle().await;
     assert!(bridge.applied_deep().iter().any(|s| s.symbol == "SBIN"));
 
     // The plan's one book is SBIN's: INFY's is served 5 levels, and SBIN's
     // own, held already, still goes on the socket.
-    assert!(bridge.serves_main_levels(&infy, 50));
-    assert!(!bridge.serves_main_levels(&sbin, 50));
-    assert!(!bridge.serves_main_levels(&infy, 5));
+    assert!(fewer(&bridge, &infy, 50));
+    assert!(!fewer(&bridge, &sbin, 50));
+    assert!(!fewer(&bridge, &infy, 5));
     assert_eq!(bridge.subscribe(&infy, Mode::Depth, 50).await, Ok(()));
     settle().await;
     assert!(!bridge.applied_deep().iter().any(|s| s.symbol == "INFY"));
@@ -85,9 +69,8 @@ async fn a_book_served_five_levels_stays_acked_so_after_the_plans_book_is_freed(
     depth.set_room(Some(one_book()));
     let symbols = SymbolResolver::new();
     symbols.load(vec![row("SBIN", "3045"), row("INFY", "1594")]);
-    let bridge =
-        BrokerBridge::with_depth_manager(Arc::new(WebSocketManager::new()), depth.clone(), symbols);
-    bridge.set_deep_levels(Some(50));
+    let bridge = bridge_on([depth.clone(), Arc::default()], symbols);
+    bridge.set_deep_feed(0, DeepFeed::streams(50));
     bridge.start();
     let sbin = InstrumentKey::new("SBIN", "NSE");
     let infy = InstrumentKey::new("INFY", "NSE");
@@ -96,7 +79,7 @@ async fn a_book_served_five_levels_stays_acked_so_after_the_plans_book_is_freed(
     settle().await;
     assert_eq!(bridge.subscribe(&infy, Mode::Depth, 50).await, Ok(()));
     settle().await;
-    assert!(bridge.serves_main_levels(&infy, 50));
+    assert!(fewer(&bridge, &infy, 50));
 
     // SBIN lets go of the plan's one book. INFY's book is held at 5 levels
     // on the main feed and nothing moves it to the socket, so a second
@@ -104,7 +87,7 @@ async fn a_book_served_five_levels_stays_acked_so_after_the_plans_book_is_freed(
     assert_eq!(bridge.unsubscribe(&sbin, Mode::Depth, 50).await, Ok(()));
     settle().await;
     assert_eq!(depth.instrument_count(), 0);
-    assert!(bridge.serves_main_levels(&infy, 50));
+    assert!(fewer(&bridge, &infy, 50));
     assert!(!bridge.applied_deep().iter().any(|s| s.symbol == "INFY"));
     bridge.stop().await;
 }
@@ -141,14 +124,14 @@ async fn a_book_the_main_feed_has_no_room_for_is_served_five_levels() {
     ];
     assert_eq!(futures_util::future::join_all(both).await, [Ok(()), Ok(())]);
     assert_eq!((levels("SBIN"), levels("INFY")), (Some(30), Some(5)));
-    assert!(!bridge.serves_main_levels(&key("SBIN"), 30));
-    assert!(bridge.serves_main_levels(&key("INFY"), 30));
-    assert!(bridge.serves_main_levels(&key("TCS"), 30), "no room now");
+    assert!(!fewer(&bridge, &key("SBIN"), 30));
+    assert!(fewer(&bridge, &key("INFY"), 30));
+    assert!(fewer(&bridge, &key("TCS"), 30), "no room now");
 
     let released = bridge.unsubscribe(&key("SBIN"), Mode::Depth, 30).await;
     assert_eq!(released, Ok(()));
     settle().await;
-    assert!(!bridge.serves_main_levels(&key("TCS"), 30));
+    assert!(!fewer(&bridge, &key("TCS"), 30));
     let taken = bridge.subscribe(&key("TCS"), Mode::Depth, 30).await;
     assert_eq!(taken, Ok(()));
     assert_eq!((levels("INFY"), levels("TCS")), (Some(5), Some(30)));

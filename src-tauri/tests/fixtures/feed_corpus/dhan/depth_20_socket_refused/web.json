@@ -2,7 +2,7 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "dhan",
-  "inputs_sha256": "6e7e1c985eeed37645a0332b67a1f59a3fedd737c5bbf76392495b7e730248aa",
+  "inputs_sha256": "5035bb491ab1b60806515d73922045a87c6e141ce368537a76c929d4d35935fb",
   "instruments": [
     {
       "symbol": "RELIANCE",
@@ -44,12 +44,12 @@
   ],
   "pushes": [
     {
-      "line": 4,
+      "line": 5,
       "published": [],
       "deliveries": []
     },
     {
-      "line": 6,
+      "line": 7,
       "published": [],
       "deliveries": []
     }

@@ -68,7 +68,12 @@ pub const UNSUBSCRIBE_QUOTE: u8 = 18;
 pub const SUBSCRIBE_FULL: u8 = 21;
 pub const UNSUBSCRIBE_FULL: u8 = 22;
 pub const SUBSCRIBE_20_DEPTH: u8 = 23;
-pub const UNSUBSCRIBE_20_DEPTH: u8 = 24;
+/// 25, not 24 (web openalgo#2899): a 20-level book asked to stop with 24 kept
+/// streaming.
+pub const UNSUBSCRIBE_20_DEPTH: u8 = 25;
+/// How long the 20-level socket stays open with nothing on it (web
+/// `IDLE_CONNECTION_TIMEOUT`).
+const DEPTH20_IDLE_CLOSE: Duration = Duration::from_secs(30);
 
 /// OpenAlgo exchange -> Dhan numeric segment in binary headers (web
 /// `SEGMENT_TO_EXCHANGE`; both index exchanges are 0, NCO's 6 is inferred).
@@ -87,11 +92,11 @@ pub fn segment_code(exchange: &str) -> Option<u8> {
     })
 }
 
-fn le_u16(b: &[u8], o: usize) -> u16 {
+pub(super) fn le_u16(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])
 }
 
-fn le_u32(b: &[u8], o: usize) -> u32 {
+pub(super) fn le_u32(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 
@@ -102,13 +107,13 @@ fn le_f32(b: &[u8], o: usize) -> f64 {
     format!("{}", v).parse().unwrap_or(f64::from(v))
 }
 
-fn le_f64(b: &[u8], o: usize) -> f64 {
+pub(super) fn le_f64(b: &[u8], o: usize) -> f64 {
     let mut a = [0u8; 8];
     a.copy_from_slice(&b[o..o + 8]);
     f64::from_le_bytes(a)
 }
 
-fn url_with(base: &str, token: &str, client_id: &str, version: bool) -> String {
+pub(super) fn url_with(base: &str, token: &str, client_id: &str, version: bool) -> String {
     let enc = |s: &str| urlencoding::encode(s).into_owned();
     if version {
         format!(
@@ -127,7 +132,7 @@ fn url_with(base: &str, token: &str, client_id: &str, version: bool) -> String {
     }
 }
 
-fn request(url: &str) -> Result<WsRequest> {
+pub(super) fn request(url: &str) -> Result<WsRequest> {
     url.into_client_request()
         .map_err(|_| AppError::Internal("Dhan feed address is invalid".into()))
 }
@@ -537,10 +542,10 @@ impl BrokerFeed for DhanFeed {
 }
 
 /// What the web's `DhanWebSocket.disconnect` sends on a socket still
-/// connected before it closes it, on the market and the 20-level sockets
+/// connected before it closes it, on the market and the deeper sockets
 /// alike (dhan_websocket.py:247-262, `REQUEST_CODES["DISCONNECT"]`, written
 /// by `json.dumps`).
-fn farewell() -> Message {
+pub(super) fn farewell() -> Message {
     Message::Text(r#"{"RequestCode": 12}"#.to_string())
 }
 
@@ -722,6 +727,13 @@ impl BrokerFeed for Dhan20DepthFeed {
 
     fn supported_depth_levels(&self) -> &'static [u8] {
         &[20]
+    }
+
+    /// Dhan allows a login five connections and drops the oldest past them,
+    /// so this one is open only while a book needs it (web
+    /// `_ensure_connected`, `_close_idle_connections`; openalgo#2899).
+    fn idle_close(&self) -> Option<Duration> {
+        Some(DEPTH20_IDLE_CLOSE)
     }
 
     fn farewell_frames(&self) -> Vec<Message> {

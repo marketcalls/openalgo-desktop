@@ -1,0 +1,2021 @@
+{
+  "broker": "dhan",
+  "data": {
+    "depth": {
+      "buy": [
+        {
+          "orders": 1,
+          "price": 1300.0,
+          "quantity": 100
+        },
+        {
+          "orders": 2,
+          "price": 1299.95,
+          "quantity": 110
+        },
+        {
+          "orders": 3,
+          "price": 1299.9,
+          "quantity": 120
+        },
+        {
+          "orders": 4,
+          "price": 1299.85,
+          "quantity": 130
+        },
+        {
+          "orders": 5,
+          "price": 1299.8,
+          "quantity": 140
+        },
+        {
+          "orders": 6,
+          "price": 1299.75,
+          "quantity": 150
+        },
+        {
+          "orders": 7,
+          "price": 1299.7,
+          "quantity": 160
+        },
+        {
+          "orders": 8,
+          "price": 1299.65,
+          "quantity": 170
+        },
+        {
+          "orders": 9,
+          "price": 1299.6,
+          "quantity": 180
+        },
+        {
+          "orders": 1,
+          "price": 1299.55,
+          "quantity": 190
+        },
+        {
+          "orders": 2,
+          "price": 1299.5,
+          "quantity": 200
+        },
+        {
+          "orders": 3,
+          "price": 1299.45,
+          "quantity": 210
+        },
+        {
+          "orders": 4,
+          "price": 1299.4,
+          "quantity": 220
+        },
+        {
+          "orders": 5,
+          "price": 1299.35,
+          "quantity": 230
+        },
+        {
+          "orders": 6,
+          "price": 1299.3,
+          "quantity": 240
+        },
+        {
+          "orders": 7,
+          "price": 1299.25,
+          "quantity": 250
+        },
+        {
+          "orders": 8,
+          "price": 1299.2,
+          "quantity": 260
+        },
+        {
+          "orders": 9,
+          "price": 1299.15,
+          "quantity": 270
+        },
+        {
+          "orders": 1,
+          "price": 1299.1,
+          "quantity": 280
+        },
+        {
+          "orders": 2,
+          "price": 1299.05,
+          "quantity": 290
+        },
+        {
+          "orders": 3,
+          "price": 1299.0,
+          "quantity": 300
+        },
+        {
+          "orders": 4,
+          "price": 1298.95,
+          "quantity": 310
+        },
+        {
+          "orders": 5,
+          "price": 1298.9,
+          "quantity": 320
+        },
+        {
+          "orders": 6,
+          "price": 1298.85,
+          "quantity": 330
+        },
+        {
+          "orders": 7,
+          "price": 1298.8,
+          "quantity": 340
+        },
+        {
+          "orders": 8,
+          "price": 1298.75,
+          "quantity": 350
+        },
+        {
+          "orders": 9,
+          "price": 1298.7,
+          "quantity": 360
+        },
+        {
+          "orders": 1,
+          "price": 1298.65,
+          "quantity": 370
+        },
+        {
+          "orders": 2,
+          "price": 1298.6,
+          "quantity": 380
+        },
+        {
+          "orders": 3,
+          "price": 1298.55,
+          "quantity": 390
+        },
+        {
+          "orders": 4,
+          "price": 1298.5,
+          "quantity": 400
+        },
+        {
+          "orders": 5,
+          "price": 1298.45,
+          "quantity": 410
+        },
+        {
+          "orders": 6,
+          "price": 1298.4,
+          "quantity": 420
+        },
+        {
+          "orders": 7,
+          "price": 1298.35,
+          "quantity": 430
+        },
+        {
+          "orders": 8,
+          "price": 1298.3,
+          "quantity": 440
+        },
+        {
+          "orders": 9,
+          "price": 1298.25,
+          "quantity": 450
+        },
+        {
+          "orders": 1,
+          "price": 1298.2,
+          "quantity": 460
+        },
+        {
+          "orders": 2,
+          "price": 1298.15,
+          "quantity": 470
+        },
+        {
+          "orders": 3,
+          "price": 1298.1,
+          "quantity": 480
+        },
+        {
+          "orders": 4,
+          "price": 1298.05,
+          "quantity": 490
+        },
+        {
+          "orders": 5,
+          "price": 1298.0,
+          "quantity": 500
+        },
+        {
+          "orders": 6,
+          "price": 1297.95,
+          "quantity": 510
+        },
+        {
+          "orders": 7,
+          "price": 1297.9,
+          "quantity": 520
+        },
+        {
+          "orders": 8,
+          "price": 1297.85,
+          "quantity": 530
+        },
+        {
+          "orders": 9,
+          "price": 1297.8,
+          "quantity": 540
+        },
+        {
+          "orders": 1,
+          "price": 1297.75,
+          "quantity": 550
+        },
+        {
+          "orders": 2,
+          "price": 1297.7,
+          "quantity": 560
+        },
+        {
+          "orders": 3,
+          "price": 1297.65,
+          "quantity": 570
+        },
+        {
+          "orders": 4,
+          "price": 1297.6,
+          "quantity": 580
+        },
+        {
+          "orders": 5,
+          "price": 1297.55,
+          "quantity": 590
+        },
+        {
+          "orders": 6,
+          "price": 1297.5,
+          "quantity": 600
+        },
+        {
+          "orders": 7,
+          "price": 1297.45,
+          "quantity": 610
+        },
+        {
+          "orders": 8,
+          "price": 1297.4,
+          "quantity": 620
+        },
+        {
+          "orders": 9,
+          "price": 1297.35,
+          "quantity": 630
+        },
+        {
+          "orders": 1,
+          "price": 1297.3,
+          "quantity": 640
+        },
+        {
+          "orders": 2,
+          "price": 1297.25,
+          "quantity": 650
+        },
+        {
+          "orders": 3,
+          "price": 1297.2,
+          "quantity": 660
+        },
+        {
+          "orders": 4,
+          "price": 1297.15,
+          "quantity": 670
+        },
+        {
+          "orders": 5,
+          "price": 1297.1,
+          "quantity": 680
+        },
+        {
+          "orders": 6,
+          "price": 1297.05,
+          "quantity": 690
+        },
+        {
+          "orders": 7,
+          "price": 1297.0,
+          "quantity": 700
+        },
+        {
+          "orders": 8,
+          "price": 1296.95,
+          "quantity": 710
+        },
+        {
+          "orders": 9,
+          "price": 1296.9,
+          "quantity": 720
+        },
+        {
+          "orders": 1,
+          "price": 1296.85,
+          "quantity": 730
+        },
+        {
+          "orders": 2,
+          "price": 1296.8,
+          "quantity": 740
+        },
+        {
+          "orders": 3,
+          "price": 1296.75,
+          "quantity": 750
+        },
+        {
+          "orders": 4,
+          "price": 1296.7,
+          "quantity": 760
+        },
+        {
+          "orders": 5,
+          "price": 1296.65,
+          "quantity": 770
+        },
+        {
+          "orders": 6,
+          "price": 1296.6,
+          "quantity": 780
+        },
+        {
+          "orders": 7,
+          "price": 1296.55,
+          "quantity": 790
+        },
+        {
+          "orders": 8,
+          "price": 1296.5,
+          "quantity": 800
+        },
+        {
+          "orders": 9,
+          "price": 1296.45,
+          "quantity": 810
+        },
+        {
+          "orders": 1,
+          "price": 1296.4,
+          "quantity": 820
+        },
+        {
+          "orders": 2,
+          "price": 1296.35,
+          "quantity": 830
+        },
+        {
+          "orders": 3,
+          "price": 1296.3,
+          "quantity": 840
+        },
+        {
+          "orders": 4,
+          "price": 1296.25,
+          "quantity": 850
+        },
+        {
+          "orders": 5,
+          "price": 1296.2,
+          "quantity": 860
+        },
+        {
+          "orders": 6,
+          "price": 1296.15,
+          "quantity": 870
+        },
+        {
+          "orders": 7,
+          "price": 1296.1,
+          "quantity": 880
+        },
+        {
+          "orders": 8,
+          "price": 1296.05,
+          "quantity": 890
+        },
+        {
+          "orders": 9,
+          "price": 1296.0,
+          "quantity": 900
+        },
+        {
+          "orders": 1,
+          "price": 1295.95,
+          "quantity": 910
+        },
+        {
+          "orders": 2,
+          "price": 1295.9,
+          "quantity": 920
+        },
+        {
+          "orders": 3,
+          "price": 1295.85,
+          "quantity": 930
+        },
+        {
+          "orders": 4,
+          "price": 1295.8,
+          "quantity": 940
+        },
+        {
+          "orders": 5,
+          "price": 1295.75,
+          "quantity": 950
+        },
+        {
+          "orders": 6,
+          "price": 1295.7,
+          "quantity": 960
+        },
+        {
+          "orders": 7,
+          "price": 1295.65,
+          "quantity": 970
+        },
+        {
+          "orders": 8,
+          "price": 1295.6,
+          "quantity": 980
+        },
+        {
+          "orders": 9,
+          "price": 1295.55,
+          "quantity": 990
+        },
+        {
+          "orders": 1,
+          "price": 1295.5,
+          "quantity": 1000
+        },
+        {
+          "orders": 2,
+          "price": 1295.45,
+          "quantity": 1010
+        },
+        {
+          "orders": 3,
+          "price": 1295.4,
+          "quantity": 1020
+        },
+        {
+          "orders": 4,
+          "price": 1295.35,
+          "quantity": 1030
+        },
+        {
+          "orders": 5,
+          "price": 1295.3,
+          "quantity": 1040
+        },
+        {
+          "orders": 6,
+          "price": 1295.25,
+          "quantity": 1050
+        },
+        {
+          "orders": 7,
+          "price": 1295.2,
+          "quantity": 1060
+        },
+        {
+          "orders": 8,
+          "price": 1295.15,
+          "quantity": 1070
+        },
+        {
+          "orders": 9,
+          "price": 1295.1,
+          "quantity": 1080
+        },
+        {
+          "orders": 1,
+          "price": 1295.05,
+          "quantity": 1090
+        },
+        {
+          "orders": 2,
+          "price": 1295.0,
+          "quantity": 1100
+        },
+        {
+          "orders": 3,
+          "price": 1294.95,
+          "quantity": 1110
+        },
+        {
+          "orders": 4,
+          "price": 1294.9,
+          "quantity": 1120
+        },
+        {
+          "orders": 5,
+          "price": 1294.85,
+          "quantity": 1130
+        },
+        {
+          "orders": 6,
+          "price": 1294.8,
+          "quantity": 1140
+        },
+        {
+          "orders": 7,
+          "price": 1294.75,
+          "quantity": 1150
+        },
+        {
+          "orders": 8,
+          "price": 1294.7,
+          "quantity": 1160
+        },
+        {
+          "orders": 9,
+          "price": 1294.65,
+          "quantity": 1170
+        },
+        {
+          "orders": 1,
+          "price": 1294.6,
+          "quantity": 1180
+        },
+        {
+          "orders": 2,
+          "price": 1294.55,
+          "quantity": 1190
+        },
+        {
+          "orders": 3,
+          "price": 1294.5,
+          "quantity": 1200
+        },
+        {
+          "orders": 4,
+          "price": 1294.45,
+          "quantity": 1210
+        },
+        {
+          "orders": 5,
+          "price": 1294.4,
+          "quantity": 1220
+        },
+        {
+          "orders": 6,
+          "price": 1294.35,
+          "quantity": 1230
+        },
+        {
+          "orders": 7,
+          "price": 1294.3,
+          "quantity": 1240
+        },
+        {
+          "orders": 8,
+          "price": 1294.25,
+          "quantity": 1250
+        },
+        {
+          "orders": 9,
+          "price": 1294.2,
+          "quantity": 1260
+        },
+        {
+          "orders": 1,
+          "price": 1294.15,
+          "quantity": 1270
+        },
+        {
+          "orders": 2,
+          "price": 1294.1,
+          "quantity": 1280
+        },
+        {
+          "orders": 3,
+          "price": 1294.05,
+          "quantity": 1290
+        },
+        {
+          "orders": 4,
+          "price": 1294.0,
+          "quantity": 1300
+        },
+        {
+          "orders": 5,
+          "price": 1293.95,
+          "quantity": 1310
+        },
+        {
+          "orders": 6,
+          "price": 1293.9,
+          "quantity": 1320
+        },
+        {
+          "orders": 7,
+          "price": 1293.85,
+          "quantity": 1330
+        },
+        {
+          "orders": 8,
+          "price": 1293.8,
+          "quantity": 1340
+        },
+        {
+          "orders": 9,
+          "price": 1293.75,
+          "quantity": 1350
+        },
+        {
+          "orders": 1,
+          "price": 1293.7,
+          "quantity": 1360
+        },
+        {
+          "orders": 2,
+          "price": 1293.65,
+          "quantity": 1370
+        },
+        {
+          "orders": 3,
+          "price": 1293.6,
+          "quantity": 1380
+        },
+        {
+          "orders": 4,
+          "price": 1293.55,
+          "quantity": 1390
+        },
+        {
+          "orders": 5,
+          "price": 1293.5,
+          "quantity": 1400
+        },
+        {
+          "orders": 6,
+          "price": 1293.45,
+          "quantity": 1410
+        },
+        {
+          "orders": 7,
+          "price": 1293.4,
+          "quantity": 1420
+        },
+        {
+          "orders": 8,
+          "price": 1293.35,
+          "quantity": 1430
+        },
+        {
+          "orders": 9,
+          "price": 1293.3,
+          "quantity": 1440
+        },
+        {
+          "orders": 1,
+          "price": 1293.25,
+          "quantity": 1450
+        },
+        {
+          "orders": 2,
+          "price": 1293.2,
+          "quantity": 1460
+        },
+        {
+          "orders": 3,
+          "price": 1293.15,
+          "quantity": 1470
+        },
+        {
+          "orders": 4,
+          "price": 1293.1,
+          "quantity": 1480
+        },
+        {
+          "orders": 5,
+          "price": 1293.05,
+          "quantity": 1490
+        },
+        {
+          "orders": 6,
+          "price": 1293.0,
+          "quantity": 1500
+        },
+        {
+          "orders": 7,
+          "price": 1292.95,
+          "quantity": 1510
+        },
+        {
+          "orders": 8,
+          "price": 1292.9,
+          "quantity": 1520
+        },
+        {
+          "orders": 9,
+          "price": 1292.85,
+          "quantity": 1530
+        },
+        {
+          "orders": 1,
+          "price": 1292.8,
+          "quantity": 1540
+        },
+        {
+          "orders": 2,
+          "price": 1292.75,
+          "quantity": 1550
+        },
+        {
+          "orders": 3,
+          "price": 1292.7,
+          "quantity": 1560
+        },
+        {
+          "orders": 4,
+          "price": 1292.65,
+          "quantity": 1570
+        },
+        {
+          "orders": 5,
+          "price": 1292.6,
+          "quantity": 1580
+        },
+        {
+          "orders": 6,
+          "price": 1292.55,
+          "quantity": 1590
+        },
+        {
+          "orders": 7,
+          "price": 1292.5,
+          "quantity": 1600
+        },
+        {
+          "orders": 8,
+          "price": 1292.45,
+          "quantity": 1610
+        },
+        {
+          "orders": 9,
+          "price": 1292.4,
+          "quantity": 1620
+        },
+        {
+          "orders": 1,
+          "price": 1292.35,
+          "quantity": 1630
+        },
+        {
+          "orders": 2,
+          "price": 1292.3,
+          "quantity": 1640
+        },
+        {
+          "orders": 3,
+          "price": 1292.25,
+          "quantity": 1650
+        },
+        {
+          "orders": 4,
+          "price": 1292.2,
+          "quantity": 1660
+        },
+        {
+          "orders": 5,
+          "price": 1292.15,
+          "quantity": 1670
+        },
+        {
+          "orders": 6,
+          "price": 1292.1,
+          "quantity": 1680
+        },
+        {
+          "orders": 7,
+          "price": 1292.05,
+          "quantity": 1690
+        },
+        {
+          "orders": 8,
+          "price": 1292.0,
+          "quantity": 1700
+        },
+        {
+          "orders": 9,
+          "price": 1291.95,
+          "quantity": 1710
+        },
+        {
+          "orders": 1,
+          "price": 1291.9,
+          "quantity": 1720
+        },
+        {
+          "orders": 2,
+          "price": 1291.85,
+          "quantity": 1730
+        },
+        {
+          "orders": 3,
+          "price": 1291.8,
+          "quantity": 1740
+        },
+        {
+          "orders": 4,
+          "price": 1291.75,
+          "quantity": 1750
+        },
+        {
+          "orders": 5,
+          "price": 1291.7,
+          "quantity": 1760
+        },
+        {
+          "orders": 6,
+          "price": 1291.65,
+          "quantity": 1770
+        },
+        {
+          "orders": 7,
+          "price": 1291.6,
+          "quantity": 1780
+        },
+        {
+          "orders": 8,
+          "price": 1291.55,
+          "quantity": 1790
+        },
+        {
+          "orders": 9,
+          "price": 1291.5,
+          "quantity": 1800
+        },
+        {
+          "orders": 1,
+          "price": 1291.45,
+          "quantity": 1810
+        },
+        {
+          "orders": 2,
+          "price": 1291.4,
+          "quantity": 1820
+        },
+        {
+          "orders": 3,
+          "price": 1291.35,
+          "quantity": 1830
+        },
+        {
+          "orders": 4,
+          "price": 1291.3,
+          "quantity": 1840
+        },
+        {
+          "orders": 5,
+          "price": 1291.25,
+          "quantity": 1850
+        },
+        {
+          "orders": 6,
+          "price": 1291.2,
+          "quantity": 1860
+        },
+        {
+          "orders": 7,
+          "price": 1291.15,
+          "quantity": 1870
+        },
+        {
+          "orders": 8,
+          "price": 1291.1,
+          "quantity": 1880
+        },
+        {
+          "orders": 9,
+          "price": 1291.05,
+          "quantity": 1890
+        },
+        {
+          "orders": 1,
+          "price": 1291.0,
+          "quantity": 1900
+        },
+        {
+          "orders": 2,
+          "price": 1290.95,
+          "quantity": 1910
+        },
+        {
+          "orders": 3,
+          "price": 1290.9,
+          "quantity": 1920
+        },
+        {
+          "orders": 4,
+          "price": 1290.85,
+          "quantity": 1930
+        },
+        {
+          "orders": 5,
+          "price": 1290.8,
+          "quantity": 1940
+        },
+        {
+          "orders": 6,
+          "price": 1290.75,
+          "quantity": 1950
+        },
+        {
+          "orders": 7,
+          "price": 1290.7,
+          "quantity": 1960
+        },
+        {
+          "orders": 8,
+          "price": 1290.65,
+          "quantity": 1970
+        },
+        {
+          "orders": 9,
+          "price": 1290.6,
+          "quantity": 1980
+        },
+        {
+          "orders": 1,
+          "price": 1290.55,
+          "quantity": 1990
+        },
+        {
+          "orders": 2,
+          "price": 1290.5,
+          "quantity": 2000
+        },
+        {
+          "orders": 3,
+          "price": 1290.45,
+          "quantity": 2010
+        },
+        {
+          "orders": 4,
+          "price": 1290.4,
+          "quantity": 2020
+        },
+        {
+          "orders": 5,
+          "price": 1290.35,
+          "quantity": 2030
+        },
+        {
+          "orders": 6,
+          "price": 1290.3,
+          "quantity": 2040
+        },
+        {
+          "orders": 7,
+          "price": 1290.25,
+          "quantity": 2050
+        },
+        {
+          "orders": 8,
+          "price": 1290.2,
+          "quantity": 2060
+        },
+        {
+          "orders": 9,
+          "price": 1290.15,
+          "quantity": 2070
+        },
+        {
+          "orders": 1,
+          "price": 1290.1,
+          "quantity": 2080
+        },
+        {
+          "orders": 2,
+          "price": 1290.05,
+          "quantity": 2090
+        }
+      ],
+      "sell": [
+        {
+          "orders": 1,
+          "price": 1300.1,
+          "quantity": 150
+        },
+        {
+          "orders": 2,
+          "price": 1300.15,
+          "quantity": 160
+        },
+        {
+          "orders": 3,
+          "price": 1300.2,
+          "quantity": 170
+        },
+        {
+          "orders": 4,
+          "price": 1300.25,
+          "quantity": 180
+        },
+        {
+          "orders": 5,
+          "price": 1300.3,
+          "quantity": 190
+        },
+        {
+          "orders": 6,
+          "price": 1300.35,
+          "quantity": 200
+        },
+        {
+          "orders": 7,
+          "price": 1300.4,
+          "quantity": 210
+        },
+        {
+          "orders": 8,
+          "price": 1300.45,
+          "quantity": 220
+        },
+        {
+          "orders": 9,
+          "price": 1300.5,
+          "quantity": 230
+        },
+        {
+          "orders": 1,
+          "price": 1300.55,
+          "quantity": 240
+        },
+        {
+          "orders": 2,
+          "price": 1300.6,
+          "quantity": 250
+        },
+        {
+          "orders": 3,
+          "price": 1300.65,
+          "quantity": 260
+        },
+        {
+          "orders": 4,
+          "price": 1300.7,
+          "quantity": 270
+        },
+        {
+          "orders": 5,
+          "price": 1300.75,
+          "quantity": 280
+        },
+        {
+          "orders": 6,
+          "price": 1300.8,
+          "quantity": 290
+        },
+        {
+          "orders": 7,
+          "price": 1300.85,
+          "quantity": 300
+        },
+        {
+          "orders": 8,
+          "price": 1300.9,
+          "quantity": 310
+        },
+        {
+          "orders": 9,
+          "price": 1300.95,
+          "quantity": 320
+        },
+        {
+          "orders": 1,
+          "price": 1301.0,
+          "quantity": 330
+        },
+        {
+          "orders": 2,
+          "price": 1301.05,
+          "quantity": 340
+        },
+        {
+          "orders": 3,
+          "price": 1301.1,
+          "quantity": 350
+        },
+        {
+          "orders": 4,
+          "price": 1301.15,
+          "quantity": 360
+        },
+        {
+          "orders": 5,
+          "price": 1301.2,
+          "quantity": 370
+        },
+        {
+          "orders": 6,
+          "price": 1301.25,
+          "quantity": 380
+        },
+        {
+          "orders": 7,
+          "price": 1301.3,
+          "quantity": 390
+        },
+        {
+          "orders": 8,
+          "price": 1301.35,
+          "quantity": 400
+        },
+        {
+          "orders": 9,
+          "price": 1301.4,
+          "quantity": 410
+        },
+        {
+          "orders": 1,
+          "price": 1301.45,
+          "quantity": 420
+        },
+        {
+          "orders": 2,
+          "price": 1301.5,
+          "quantity": 430
+        },
+        {
+          "orders": 3,
+          "price": 1301.55,
+          "quantity": 440
+        },
+        {
+          "orders": 4,
+          "price": 1301.6,
+          "quantity": 450
+        },
+        {
+          "orders": 5,
+          "price": 1301.65,
+          "quantity": 460
+        },
+        {
+          "orders": 6,
+          "price": 1301.7,
+          "quantity": 470
+        },
+        {
+          "orders": 7,
+          "price": 1301.75,
+          "quantity": 480
+        },
+        {
+          "orders": 8,
+          "price": 1301.8,
+          "quantity": 490
+        },
+        {
+          "orders": 9,
+          "price": 1301.85,
+          "quantity": 500
+        },
+        {
+          "orders": 1,
+          "price": 1301.9,
+          "quantity": 510
+        },
+        {
+          "orders": 2,
+          "price": 1301.95,
+          "quantity": 520
+        },
+        {
+          "orders": 3,
+          "price": 1302.0,
+          "quantity": 530
+        },
+        {
+          "orders": 4,
+          "price": 1302.05,
+          "quantity": 540
+        },
+        {
+          "orders": 5,
+          "price": 1302.1,
+          "quantity": 550
+        },
+        {
+          "orders": 6,
+          "price": 1302.15,
+          "quantity": 560
+        },
+        {
+          "orders": 7,
+          "price": 1302.2,
+          "quantity": 570
+        },
+        {
+          "orders": 8,
+          "price": 1302.25,
+          "quantity": 580
+        },
+        {
+          "orders": 9,
+          "price": 1302.3,
+          "quantity": 590
+        },
+        {
+          "orders": 1,
+          "price": 1302.35,
+          "quantity": 600
+        },
+        {
+          "orders": 2,
+          "price": 1302.4,
+          "quantity": 610
+        },
+        {
+          "orders": 3,
+          "price": 1302.45,
+          "quantity": 620
+        },
+        {
+          "orders": 4,
+          "price": 1302.5,
+          "quantity": 630
+        },
+        {
+          "orders": 5,
+          "price": 1302.55,
+          "quantity": 640
+        },
+        {
+          "orders": 6,
+          "price": 1302.6,
+          "quantity": 650
+        },
+        {
+          "orders": 7,
+          "price": 1302.65,
+          "quantity": 660
+        },
+        {
+          "orders": 8,
+          "price": 1302.7,
+          "quantity": 670
+        },
+        {
+          "orders": 9,
+          "price": 1302.75,
+          "quantity": 680
+        },
+        {
+          "orders": 1,
+          "price": 1302.8,
+          "quantity": 690
+        },
+        {
+          "orders": 2,
+          "price": 1302.85,
+          "quantity": 700
+        },
+        {
+          "orders": 3,
+          "price": 1302.9,
+          "quantity": 710
+        },
+        {
+          "orders": 4,
+          "price": 1302.95,
+          "quantity": 720
+        },
+        {
+          "orders": 5,
+          "price": 1303.0,
+          "quantity": 730
+        },
+        {
+          "orders": 6,
+          "price": 1303.05,
+          "quantity": 740
+        },
+        {
+          "orders": 7,
+          "price": 1303.1,
+          "quantity": 750
+        },
+        {
+          "orders": 8,
+          "price": 1303.15,
+          "quantity": 760
+        },
+        {
+          "orders": 9,
+          "price": 1303.2,
+          "quantity": 770
+        },
+        {
+          "orders": 1,
+          "price": 1303.25,
+          "quantity": 780
+        },
+        {
+          "orders": 2,
+          "price": 1303.3,
+          "quantity": 790
+        },
+        {
+          "orders": 3,
+          "price": 1303.35,
+          "quantity": 800
+        },
+        {
+          "orders": 4,
+          "price": 1303.4,
+          "quantity": 810
+        },
+        {
+          "orders": 5,
+          "price": 1303.45,
+          "quantity": 820
+        },
+        {
+          "orders": 6,
+          "price": 1303.5,
+          "quantity": 830
+        },
+        {
+          "orders": 7,
+          "price": 1303.55,
+          "quantity": 840
+        },
+        {
+          "orders": 8,
+          "price": 1303.6,
+          "quantity": 850
+        },
+        {
+          "orders": 9,
+          "price": 1303.65,
+          "quantity": 860
+        },
+        {
+          "orders": 1,
+          "price": 1303.7,
+          "quantity": 870
+        },
+        {
+          "orders": 2,
+          "price": 1303.75,
+          "quantity": 880
+        },
+        {
+          "orders": 3,
+          "price": 1303.8,
+          "quantity": 890
+        },
+        {
+          "orders": 4,
+          "price": 1303.85,
+          "quantity": 900
+        },
+        {
+          "orders": 5,
+          "price": 1303.9,
+          "quantity": 910
+        },
+        {
+          "orders": 6,
+          "price": 1303.95,
+          "quantity": 920
+        },
+        {
+          "orders": 7,
+          "price": 1304.0,
+          "quantity": 930
+        },
+        {
+          "orders": 8,
+          "price": 1304.05,
+          "quantity": 940
+        },
+        {
+          "orders": 9,
+          "price": 1304.1,
+          "quantity": 950
+        },
+        {
+          "orders": 1,
+          "price": 1304.15,
+          "quantity": 960
+        },
+        {
+          "orders": 2,
+          "price": 1304.2,
+          "quantity": 970
+        },
+        {
+          "orders": 3,
+          "price": 1304.25,
+          "quantity": 980
+        },
+        {
+          "orders": 4,
+          "price": 1304.3,
+          "quantity": 990
+        },
+        {
+          "orders": 5,
+          "price": 1304.35,
+          "quantity": 1000
+        },
+        {
+          "orders": 6,
+          "price": 1304.4,
+          "quantity": 1010
+        },
+        {
+          "orders": 7,
+          "price": 1304.45,
+          "quantity": 1020
+        },
+        {
+          "orders": 8,
+          "price": 1304.5,
+          "quantity": 1030
+        },
+        {
+          "orders": 9,
+          "price": 1304.55,
+          "quantity": 1040
+        },
+        {
+          "orders": 1,
+          "price": 1304.6,
+          "quantity": 1050
+        },
+        {
+          "orders": 2,
+          "price": 1304.65,
+          "quantity": 1060
+        },
+        {
+          "orders": 3,
+          "price": 1304.7,
+          "quantity": 1070
+        },
+        {
+          "orders": 4,
+          "price": 1304.75,
+          "quantity": 1080
+        },
+        {
+          "orders": 5,
+          "price": 1304.8,
+          "quantity": 1090
+        },
+        {
+          "orders": 6,
+          "price": 1304.85,
+          "quantity": 1100
+        },
+        {
+          "orders": 7,
+          "price": 1304.9,
+          "quantity": 1110
+        },
+        {
+          "orders": 8,
+          "price": 1304.95,
+          "quantity": 1120
+        },
+        {
+          "orders": 9,
+          "price": 1305.0,
+          "quantity": 1130
+        },
+        {
+          "orders": 1,
+          "price": 1305.05,
+          "quantity": 1140
+        },
+        {
+          "orders": 2,
+          "price": 1305.1,
+          "quantity": 1150
+        },
+        {
+          "orders": 3,
+          "price": 1305.15,
+          "quantity": 1160
+        },
+        {
+          "orders": 4,
+          "price": 1305.2,
+          "quantity": 1170
+        },
+        {
+          "orders": 5,
+          "price": 1305.25,
+          "quantity": 1180
+        },
+        {
+          "orders": 6,
+          "price": 1305.3,
+          "quantity": 1190
+        },
+        {
+          "orders": 7,
+          "price": 1305.35,
+          "quantity": 1200
+        },
+        {
+          "orders": 8,
+          "price": 1305.4,
+          "quantity": 1210
+        },
+        {
+          "orders": 9,
+          "price": 1305.45,
+          "quantity": 1220
+        },
+        {
+          "orders": 1,
+          "price": 1305.5,
+          "quantity": 1230
+        },
+        {
+          "orders": 2,
+          "price": 1305.55,
+          "quantity": 1240
+        },
+        {
+          "orders": 3,
+          "price": 1305.6,
+          "quantity": 1250
+        },
+        {
+          "orders": 4,
+          "price": 1305.65,
+          "quantity": 1260
+        },
+        {
+          "orders": 5,
+          "price": 1305.7,
+          "quantity": 1270
+        },
+        {
+          "orders": 6,
+          "price": 1305.75,
+          "quantity": 1280
+        },
+        {
+          "orders": 7,
+          "price": 1305.8,
+          "quantity": 1290
+        },
+        {
+          "orders": 8,
+          "price": 1305.85,
+          "quantity": 1300
+        },
+        {
+          "orders": 9,
+          "price": 1305.9,
+          "quantity": 1310
+        },
+        {
+          "orders": 1,
+          "price": 1305.95,
+          "quantity": 1320
+        },
+        {
+          "orders": 2,
+          "price": 1306.0,
+          "quantity": 1330
+        },
+        {
+          "orders": 3,
+          "price": 1306.05,
+          "quantity": 1340
+        },
+        {
+          "orders": 4,
+          "price": 1306.1,
+          "quantity": 1350
+        },
+        {
+          "orders": 5,
+          "price": 1306.15,
+          "quantity": 1360
+        },
+        {
+          "orders": 6,
+          "price": 1306.2,
+          "quantity": 1370
+        },
+        {
+          "orders": 7,
+          "price": 1306.25,
+          "quantity": 1380
+        },
+        {
+          "orders": 8,
+          "price": 1306.3,
+          "quantity": 1390
+        },
+        {
+          "orders": 9,
+          "price": 1306.35,
+          "quantity": 1400
+        },
+        {
+          "orders": 1,
+          "price": 1306.4,
+          "quantity": 1410
+        },
+        {
+          "orders": 2,
+          "price": 1306.45,
+          "quantity": 1420
+        },
+        {
+          "orders": 3,
+          "price": 1306.5,
+          "quantity": 1430
+        },
+        {
+          "orders": 4,
+          "price": 1306.55,
+          "quantity": 1440
+        },
+        {
+          "orders": 5,
+          "price": 1306.6,
+          "quantity": 1450
+        },
+        {
+          "orders": 6,
+          "price": 1306.65,
+          "quantity": 1460
+        },
+        {
+          "orders": 7,
+          "price": 1306.7,
+          "quantity": 1470
+        },
+        {
+          "orders": 8,
+          "price": 1306.75,
+          "quantity": 1480
+        },
+        {
+          "orders": 9,
+          "price": 1306.8,
+          "quantity": 1490
+        },
+        {
+          "orders": 1,
+          "price": 1306.85,
+          "quantity": 1500
+        },
+        {
+          "orders": 2,
+          "price": 1306.9,
+          "quantity": 1510
+        },
+        {
+          "orders": 3,
+          "price": 1306.95,
+          "quantity": 1520
+        },
+        {
+          "orders": 4,
+          "price": 1307.0,
+          "quantity": 1530
+        },
+        {
+          "orders": 5,
+          "price": 1307.05,
+          "quantity": 1540
+        },
+        {
+          "orders": 6,
+          "price": 1307.1,
+          "quantity": 1550
+        },
+        {
+          "orders": 7,
+          "price": 1307.15,
+          "quantity": 1560
+        },
+        {
+          "orders": 8,
+          "price": 1307.2,
+          "quantity": 1570
+        },
+        {
+          "orders": 9,
+          "price": 1307.25,
+          "quantity": 1580
+        },
+        {
+          "orders": 1,
+          "price": 1307.3,
+          "quantity": 1590
+        },
+        {
+          "orders": 2,
+          "price": 1307.35,
+          "quantity": 1600
+        },
+        {
+          "orders": 3,
+          "price": 1307.4,
+          "quantity": 1610
+        },
+        {
+          "orders": 4,
+          "price": 1307.45,
+          "quantity": 1620
+        },
+        {
+          "orders": 5,
+          "price": 1307.5,
+          "quantity": 1630
+        },
+        {
+          "orders": 6,
+          "price": 1307.55,
+          "quantity": 1640
+        },
+        {
+          "orders": 7,
+          "price": 1307.6,
+          "quantity": 1650
+        },
+        {
+          "orders": 8,
+          "price": 1307.65,
+          "quantity": 1660
+        },
+        {
+          "orders": 9,
+          "price": 1307.7,
+          "quantity": 1670
+        },
+        {
+          "orders": 1,
+          "price": 1307.75,
+          "quantity": 1680
+        },
+        {
+          "orders": 2,
+          "price": 1307.8,
+          "quantity": 1690
+        },
+        {
+          "orders": 3,
+          "price": 1307.85,
+          "quantity": 1700
+        },
+        {
+          "orders": 4,
+          "price": 1307.9,
+          "quantity": 1710
+        },
+        {
+          "orders": 5,
+          "price": 1307.95,
+          "quantity": 1720
+        },
+        {
+          "orders": 6,
+          "price": 1308.0,
+          "quantity": 1730
+        },
+        {
+          "orders": 7,
+          "price": 1308.05,
+          "quantity": 1740
+        },
+        {
+          "orders": 8,
+          "price": 1308.1,
+          "quantity": 1750
+        },
+        {
+          "orders": 9,
+          "price": 1308.15,
+          "quantity": 1760
+        },
+        {
+          "orders": 1,
+          "price": 1308.2,
+          "quantity": 1770
+        },
+        {
+          "orders": 2,
+          "price": 1308.25,
+          "quantity": 1780
+        },
+        {
+          "orders": 3,
+          "price": 1308.3,
+          "quantity": 1790
+        },
+        {
+          "orders": 4,
+          "price": 1308.35,
+          "quantity": 1800
+        },
+        {
+          "orders": 5,
+          "price": 1308.4,
+          "quantity": 1810
+        },
+        {
+          "orders": 6,
+          "price": 1308.45,
+          "quantity": 1820
+        },
+        {
+          "orders": 7,
+          "price": 1308.5,
+          "quantity": 1830
+        },
+        {
+          "orders": 8,
+          "price": 1308.55,
+          "quantity": 1840
+        },
+        {
+          "orders": 9,
+          "price": 1308.6,
+          "quantity": 1850
+        },
+        {
+          "orders": 1,
+          "price": 1308.65,
+          "quantity": 1860
+        },
+        {
+          "orders": 2,
+          "price": 1308.7,
+          "quantity": 1870
+        },
+        {
+          "orders": 3,
+          "price": 1308.75,
+          "quantity": 1880
+        },
+        {
+          "orders": 4,
+          "price": 1308.8,
+          "quantity": 1890
+        },
+        {
+          "orders": 5,
+          "price": 1308.85,
+          "quantity": 1900
+        },
+        {
+          "orders": 6,
+          "price": 1308.9,
+          "quantity": 1910
+        },
+        {
+          "orders": 7,
+          "price": 1308.95,
+          "quantity": 1920
+        },
+        {
+          "orders": 8,
+          "price": 1309.0,
+          "quantity": 1930
+        },
+        {
+          "orders": 9,
+          "price": 1309.05,
+          "quantity": 1940
+        },
+        {
+          "orders": 1,
+          "price": 1309.1,
+          "quantity": 1950
+        },
+        {
+          "orders": 2,
+          "price": 1309.15,
+          "quantity": 1960
+        },
+        {
+          "orders": 3,
+          "price": 1309.2,
+          "quantity": 1970
+        },
+        {
+          "orders": 4,
+          "price": 1309.25,
+          "quantity": 1980
+        },
+        {
+          "orders": 5,
+          "price": 1309.3,
+          "quantity": 1990
+        },
+        {
+          "orders": 6,
+          "price": 1309.35,
+          "quantity": 2000
+        },
+        {
+          "orders": 7,
+          "price": 1309.4,
+          "quantity": 2010
+        },
+        {
+          "orders": 8,
+          "price": 1309.45,
+          "quantity": 2020
+        },
+        {
+          "orders": 9,
+          "price": 1309.5,
+          "quantity": 2030
+        },
+        {
+          "orders": 1,
+          "price": 1309.55,
+          "quantity": 2040
+        },
+        {
+          "orders": 2,
+          "price": 1309.6,
+          "quantity": 2050
+        },
+        {
+          "orders": 3,
+          "price": 1309.65,
+          "quantity": 2060
+        },
+        {
+          "orders": 4,
+          "price": 1309.7,
+          "quantity": 2070
+        },
+        {
+          "orders": 5,
+          "price": 1309.75,
+          "quantity": 2080
+        },
+        {
+          "orders": 6,
+          "price": 1309.8,
+          "quantity": 2090
+        },
+        {
+          "orders": 7,
+          "price": 1309.85,
+          "quantity": 2100
+        },
+        {
+          "orders": 8,
+          "price": 1309.9,
+          "quantity": 2110
+        },
+        {
+          "orders": 9,
+          "price": 1309.95,
+          "quantity": 2120
+        },
+        {
+          "orders": 1,
+          "price": 1310.0,
+          "quantity": 2130
+        },
+        {
+          "orders": 2,
+          "price": 1310.05,
+          "quantity": 2140
+        }
+      ]
+    },
+    "depth_level": 200,
+    "exchange": "NSE",
+    "ltp": 0.0,
+    "mode": 3,
+    "symbol": "RELIANCE",
+    "timestamp": "<receipt_ms>"
+  },
+  "exchange": "NSE",
+  "mode": 3,
+  "symbol": "RELIANCE",
+  "type": "market_data"
+}

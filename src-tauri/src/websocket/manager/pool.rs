@@ -8,9 +8,9 @@
 //! so a broker that sends them on every socket (Kite) is heard once.
 
 use super::{Command, FeedStatus, Running, Supervisor, WebSocketManager};
-use crate::brokers::common::streaming::BrokerFeed;
+use crate::brokers::common::streaming::{BrokerFeed, FeedSubscription};
 use std::sync::Arc;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, watch, Notify};
 
 /// How many instruments one broker connection carries and how many
 /// connections the feed may open for them (web `ConnectionPool`:
@@ -63,6 +63,7 @@ impl WebSocketManager {
         };
         let answers = feed.answers_admissions();
         let (sets, set_seen) = watch::channel(None);
+        let wake = Arc::new(Notify::new());
         let task = tokio::spawn(
             Supervisor {
                 feed,
@@ -75,6 +76,7 @@ impl WebSocketManager {
                 ready,
                 config: self.config.clone(),
                 stats: self.stats.clone(),
+                wake: wake.clone(),
                 conn,
                 synced: 0,
                 sets,
@@ -88,6 +90,7 @@ impl WebSocketManager {
             cmd: tx,
             task,
             status: seen,
+            wake,
             sets: answers.then_some(set_seen),
         }
     }
@@ -116,19 +119,21 @@ impl WebSocketManager {
 
     /// Close the extra connections that carry nothing any more.
     pub(super) async fn close_idle(&self) {
-        let idle: Vec<Running> = {
+        let idle: Vec<(usize, Running)> = {
             let reg = self.registry.lock();
             let mut connections = self.connections.lock();
             connections
                 .iter_mut()
                 .enumerate()
                 .skip(1)
-                .filter(|(c, r)| r.is_some() && reg.per_conn.get(*c).copied().unwrap_or(0) == 0)
-                .filter_map(|(_, r)| r.take())
+                .filter(|(c, _)| !reg.holds_on(*c))
+                .filter_map(|(c, r)| Some((c, r.take()?)))
                 .collect()
         };
-        for r in idle {
+        for (conn, r) in idle {
             stop(r).await;
+            // Also one that closed before its socket was open.
+            self.registry.lock().socket_replaced(conn);
         }
     }
 
@@ -145,6 +150,25 @@ impl WebSocketManager {
                     .is_some_and(|r| r.status.borrow().refusal().is_some())
             })
             .collect()
+    }
+
+    /// Why no connection takes `s` as another instrument now, in the words
+    /// `admit` would refuse it with; `None` when one does.
+    pub(crate) fn full_for(&self, s: &FeedSubscription) -> Option<String> {
+        let usable = self.usable();
+        let open = |c: usize| usable.get(c).copied().unwrap_or(true);
+        let reg = self.registry.lock();
+        reg.place(s, &open).is_none().then(|| self.no_room(&reg))
+    }
+
+    /// The broker's words when it ended, for good, the connection that
+    /// carries `s`: nothing streams `s` until it is placed elsewhere.
+    pub(crate) fn refusal_for(&self, s: &FeedSubscription) -> Option<String> {
+        let conn = self.registry.lock().conn_of(s)?;
+        let connections = self.connections.lock();
+        let running = connections.get(conn)?.as_ref()?;
+        let status = running.status.borrow();
+        status.refusal().map(String::from)
     }
 
     /// Each connection's instruments and state, first one first.

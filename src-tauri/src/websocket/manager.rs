@@ -34,7 +34,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
 use tokio::task::JoinHandle;
 
 mod admission;
@@ -182,6 +182,9 @@ struct Running {
     cmd: mpsc::Sender<Command>,
     task: JoinHandle<()>,
     status: watch::Receiver<FeedStatus>,
+    /// Tells a socket that is closed because it carries nothing
+    /// (`BrokerFeed::idle_close`) that something was placed on it.
+    wake: Arc<Notify>,
     /// The whole sets its sessions send, for a broker that answers them
     /// itself (`admission`).
     sets: Option<admission::Sets>,
@@ -319,6 +322,14 @@ impl WebSocketManager {
             conn,
             session: self.packets.latest(),
         }
+    }
+
+    /// Test hook: a manager with a pool's room, no feed connected.
+    #[cfg(test)]
+    pub(crate) fn with_room(limits: PoolLimits) -> Self {
+        let m = Self::new();
+        m.registry.lock().set_limits(limits);
+        m
     }
 
     /// Test hook: how many listen for ticks now.
@@ -573,10 +584,7 @@ impl WebSocketManager {
             }
             let free: usize = (0..reg.limits.connections)
                 .filter(|c| open(*c))
-                .map(|c| {
-                    let held = reg.per_conn.get(c).copied().unwrap_or(0);
-                    reg.limits.per_connection.saturating_sub(held)
-                })
+                .map(|c| reg.room_on(c))
                 .sum();
             if reg.new_instruments(&subs) > free {
                 return Err(AppError::Validation(self.no_room(&reg)));
@@ -774,6 +782,8 @@ mod admission_tests;
 mod broker_session_tests;
 #[cfg(test)]
 mod deadline_tests;
+#[cfg(test)]
+mod on_demand_tests;
 #[cfg(test)]
 mod packet_tests;
 #[cfg(test)]

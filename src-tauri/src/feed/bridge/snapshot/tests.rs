@@ -201,7 +201,7 @@ fn a_new_session_of_the_connection_starts_afresh() {
     let key = InstrumentKey::new("NIFTY28NOV26FUT", "NFO");
     let quoted = || HashMap::from([(key.clone(), merge(None, &quote_packet(), session(1)))]);
     let mut map = quoted();
-    forget_session(&mut map, false, session(2));
+    forget_session(&mut map, None, session(2));
     let s = merge(map.get(&key), &ltpc_packet(220.0), session(2));
     let t = s.tick();
     assert!(!t.knows(QuoteField::Open) && !t.knows(QuoteField::Close));
@@ -213,12 +213,12 @@ fn a_new_session_of_the_connection_starts_afresh() {
         conn: 1,
         session: 3,
     };
-    forget_session(&mut map, false, other);
+    forget_session(&mut map, None, other);
     assert!(
         map[&key].tick().knows(QuoteField::Open),
         "a pool's new connection"
     );
-    forget_session(&mut map, true, session(4));
+    forget_session(&mut map, Some(0), session(4));
     assert!(
         map[&key].tick().knows(QuoteField::Open),
         "the deeper socket's"

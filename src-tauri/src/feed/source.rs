@@ -204,14 +204,22 @@ pub struct MarketUpdate {
     /// The broker's trading symbol, from the symbol master (web Fyers names
     /// a TBT book by it, `NSE:SBIN-EQ`).
     pub broker_symbol: Option<Arc<str>>,
-    /// The deeper socket's levels while the instrument's subscription at
-    /// them streams from that socket (Dhan 20, Fyers 50): once `deep_book`
-    /// has come a holder at that depth gets only it, never the main feed's
-    /// shallower book in between (`protocol::book_for`).
-    pub deep_live: Option<u8>,
-    /// The instrument's latest book from the deeper socket on its current
-    /// connection, for holders at its levels (none before the first).
-    pub deep_book: Option<DepthBook>,
+    /// The instrument's Depth subscriptions that stream from one of the
+    /// broker's deeper sockets (Dhan 20 and 200, Fyers 50).
+    pub deep: Vec<DeepHolder>,
+}
+
+/// A Depth subscription streamed from a deeper socket: once that socket's
+/// book has come its holder gets only it, never the main feed's shallower
+/// book in between (`protocol::book_for`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeepHolder {
+    /// The levels the subscription asked for; the socket's own, or more once
+    /// the book stepped down to a shallower socket (Dhan 200 to 20).
+    pub depth: u8,
+    /// The instrument's latest book on the socket's current connection (none
+    /// before the first).
+    pub book: Option<DepthBook>,
 }
 
 impl MarketUpdate {
@@ -228,8 +236,7 @@ impl MarketUpdate {
             exact_mode: false,
             token: None,
             broker_symbol: None,
-            deep_live: None,
-            deep_book: None,
+            deep: Vec::new(),
         }
     }
 }
@@ -273,14 +280,22 @@ pub trait MarketDataSource: Send + Sync + 'static {
         vec![DEFAULT_DEPTH]
     }
 
-    /// Whether a Depth subscription of `key` at `depth` levels is served, or
-    /// would be, at the main feed's levels rather than its own: the
-    /// broker's deeper-book socket did not start or was refused, or the
-    /// broker has no room for the book (Fyers' 50-level symbols, Upstox's
-    /// 30-level ones). Its acknowledgment then names what the broker's web
-    /// adapter names (`dialect::main_levels_ack`). Default: never.
-    fn serves_main_levels(&self, _key: &InstrumentKey, _depth: u8) -> bool {
-        false
+    /// The levels a Depth subscription of `key` at `depth` is served now, or
+    /// would be: fewer than `depth` when the broker's deeper-book socket did
+    /// not start or was refused, or the broker has no room for the book
+    /// (Fyers' 50-level symbols, Upstox's 30-level ones, Dhan's 200-level
+    /// ones). Its acknowledgment then names what the broker's web adapter
+    /// names (`dialect::fewer_levels_ack`). Default: `depth`.
+    fn served_levels(&self, _key: &InstrumentKey, depth: u8) -> u8 {
+        depth
+    }
+
+    /// The depth `key`'s symbol itself asks for ("TCS:200"), at a broker
+    /// whose web adapter reads one there (Dhan 20 and 200, Fyers 50): it
+    /// wins over the request's own. Such a symbol is a subscription of its
+    /// own, beside the plain one's.
+    fn symbol_depth(&self, _key: &InstrumentKey) -> Option<u8> {
+        None
     }
 
     /// Why nothing subscribed now would stream, when that is known (WS-01):

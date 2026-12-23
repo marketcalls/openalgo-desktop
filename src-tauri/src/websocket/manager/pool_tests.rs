@@ -10,7 +10,7 @@ use crate::brokers::mock::MockFeed;
 use futures_util::{SinkExt, StreamExt};
 use tokio::net::TcpListener;
 
-fn sub(symbol: &str) -> FeedSubscription {
+pub(super) fn sub(symbol: &str) -> FeedSubscription {
     FeedSubscription {
         symbol: symbol.into(),
         exchange: "NSE".into(),
@@ -22,11 +22,11 @@ fn sub(symbol: &str) -> FeedSubscription {
     }
 }
 
-type Seen = Arc<Mutex<Vec<(usize, String)>>>;
+pub(super) type Seen = Arc<Mutex<Vec<(usize, String)>>>;
 
 /// A broker that records each connection's text frames by the order it
 /// was accepted in, and sends each connection `push` once it is open.
-async fn broker(push: Vec<String>) -> (String, Seen, JoinHandle<()>) {
+pub(super) async fn broker(push: Vec<String>) -> (String, Seen, JoinHandle<()>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("a port");
     let url = format!("ws://{}", listener.local_addr().expect("bound"));
     let seen: Seen = Arc::default();
@@ -56,7 +56,7 @@ async fn broker(push: Vec<String>) -> (String, Seen, JoinHandle<()>) {
     (url, seen, task)
 }
 
-async fn until(what: &str, mut f: impl FnMut() -> bool) {
+pub(super) async fn until(what: &str, mut f: impl FnMut() -> bool) {
     for _ in 0..500 {
         if f() {
             return;
@@ -66,7 +66,7 @@ async fn until(what: &str, mut f: impl FnMut() -> bool) {
     panic!("{what} did not happen");
 }
 
-fn on(seen: &Seen, conn: usize, symbol: &str) -> bool {
+pub(super) fn on(seen: &Seen, conn: usize, symbol: &str) -> bool {
     let wanted = format!("NSE:{symbol}:1");
     seen.lock()
         .iter()

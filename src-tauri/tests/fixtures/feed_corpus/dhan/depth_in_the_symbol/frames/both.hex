@@ -1,0 +1,16 @@
+# Dhan 200-level depth: three bids and two asks stacked in one message.
+3c00                    # message length 60, header included
+29                      # response code 41 (bids)
+01                      # exchange segment 1 (NSE_EQ)
+450b0000                # security id 2885
+03000000                # 3 rows follow
+0000000000549440c800000001000000# level 1: price 1301.0, qty 200, orders 1
+cdcccccccc539440d200000002000000# level 2: price 1300.95, qty 210, orders 2
+9a99999999539440dc00000003000000# level 3: price 1300.9, qty 220, orders 3
+2c00                    # message length 44, header included
+33                      # response code 51 (asks)
+01                      # exchange segment 1 (NSE_EQ)
+450b0000                # security id 2885
+02000000                # 2 rows follow
+6666666666549440fa00000001000000# level 1: price 1301.1, qty 250, orders 1
+9a999999995494400401000002000000# level 2: price 1301.15, qty 260, orders 2

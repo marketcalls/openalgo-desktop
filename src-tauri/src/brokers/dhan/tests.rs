@@ -1183,7 +1183,7 @@ fn identity_and_capabilities() {
     let b = DhanBroker::new(SymbolResolver::new());
     assert_eq!(b.id(), "dhan");
     assert_eq!(b.login_kind(), LoginKind::Redirect { param: "tokenId" });
-    assert_eq!(b.capabilities().depth_levels, &[5, 20]);
+    assert_eq!(b.capabilities().depth_levels, &[5, 20, 200]);
     assert!(b.capabilities().gtt);
     assert_eq!(b.timeframe_map().len(), 6);
     assert!(b.supported_exchanges().contains(&Exchange::Nco));
@@ -1238,12 +1238,18 @@ fn auxiliary_sockets_through_the_trait() {
         OrderFeed::Socket(_)
     ));
     assert!(b.create_depth_feed(&auth, 20).is_ok());
+    assert!(b.create_depth_feed(&auth, 200).is_ok());
     assert!(b.create_depth_feed(&auth, 50).is_err());
-    assert_eq!(b.feed_depth_levels("NSE"), vec![5, 20]);
-    assert_eq!(b.feed_depth_levels("NFO"), vec![5, 20]);
-    assert_eq!(b.feed_depth_levels("MCX"), vec![5]);
+    assert_eq!(b.feed_depth_levels("NSE"), vec![5, 20, 200]);
+    assert_eq!(b.feed_depth_levels("NFO"), vec![5, 20, 200]);
+    // Web test_other_exchanges_stay_at_5.
+    for exchange in ["BSE", "BFO", "MCX", "CDS"] {
+        assert_eq!(b.feed_depth_levels(exchange), vec![5], "{exchange}");
+    }
+    assert_eq!(b.symbol_depths(), [20, 200]);
     let sandbox = crate::brokers::dhan_sandbox::broker(master());
     assert_eq!(sandbox.feed_depth_levels("NSE"), vec![5]);
+    assert!(sandbox.symbol_depths().is_empty());
     assert!(sandbox.create_order_feed(&auth).is_err());
 }
 

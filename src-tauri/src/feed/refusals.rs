@@ -100,6 +100,13 @@ pub(crate) fn not_found(broker: &str, key: &InstrumentKey, mode: Mode) -> String
         "arrow" | "hdfcsecurities" | "hdfcsky" | "rupeezy" | "nuvama" => {
             format!("No token for {e}:{s}")
         }
+        // dhan_adapter.py `_subscribe`: the symbol without the depth in its
+        // name (`TCS:200`, openalgo#2899).
+        "dhan" => {
+            let plain = s.strip_suffix(":200").or_else(|| s.strip_suffix(":20"));
+            let plain = plain.unwrap_or(s);
+            format!("Symbol {plain} not found for exchange {e}")
+        }
         // delta_adapter.py:203, coindcx_adapter.py `subscribe`.
         "deltaexchange" | "coindcx" => format!("{s} not found for exchange {e}"),
         // pocketful_adapter.py `subscribe` (a1d539764): SYMBOL_NOT_FOUND.
@@ -116,7 +123,7 @@ pub(crate) fn not_found(broker: &str, key: &InstrumentKey, mode: Mode) -> String
         // sahi_adapter.py:212, zerodha_adapter.py:284.
         "aliceblue" | "nubra" | "sahi" | "zerodha" => format!("Token not found for {s} on {e}"),
         // The SymbolMapper adapters' SYMBOL_NOT_FOUND (angel_adapter.py:369
-        // and the XTS, Definedge, Dhan, Firstock, 5paisa, Groww, IndMoney,
+        // and the XTS, Definedge, Firstock, 5paisa, Groww, IndMoney,
         // Motilal, mstock, Paytm, Samco, Tradejini and Upstox
         // adapters). Fyers and the Dhan sandbox look nothing up in their
         // `subscribe` and acknowledge an unknown symbol on the web, which
@@ -221,6 +228,14 @@ mod tests {
         ];
         for (broker, words) in cases {
             assert_eq!(not_found(broker, &mcx, Mode::Depth), words, "{broker}");
+        }
+        // Dhan reads a depth from the symbol (`TCS:200`) and names the
+        // symbol without it, a depth it does not read staying in the name.
+        for (asked, named) in [("GOLDX:200", "GOLDX"), ("GOLDX:50", "GOLDX:50")] {
+            assert_eq!(
+                not_found("dhan", &InstrumentKey::new(asked, "MCX"), Mode::Depth),
+                format!("Symbol {named} not found for exchange MCX")
+            );
         }
         // Nubra's LTP and Quote ride its index channel, which words it
         // apart (web openalgo#2798, #2810), an index included.

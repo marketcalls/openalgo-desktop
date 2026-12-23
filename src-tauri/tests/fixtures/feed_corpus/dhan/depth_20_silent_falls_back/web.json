@@ -2,7 +2,7 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "dhan",
-  "inputs_sha256": "f9783c0aee9179192a0da9c4bd74f1b28eed00e53c05d7d8e1ff73d53ce53f48",
+  "inputs_sha256": "2566075dacc1cd4fe3a7b88a65cb0437ba829c0119afa50a9b34a0b36cbea2e7",
   "instruments": [
     {
       "symbol": "RELIANCE",

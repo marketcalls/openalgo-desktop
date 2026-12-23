@@ -1,6 +1,6 @@
 {
   "broker": "dhan",
-  "summary": "Dhan refuses the 20-level socket from the start: a 20-level Depth subscribe is taken on the market feed's full packet and served its five levels.",
+  "summary": "Dhan refuses the 20-level socket, which opens with its first book: that book moves to the market feed's full packet at once and is served its five levels.",
   "scenarios": [
     "depth-update"
   ],
@@ -22,7 +22,7 @@
       "broker/dhan/streaming/dhan_adapter.py::DhanWebSocketAdapter._normalize_5depth_data"
     ],
     "notes": [
-      "The refused session is read from the depth manager's status; nothing is sent on the 20-level socket."
+      "The socket opens with the subscribe, as on the web since openalgo#2899, so the refusal comes after its acknowledgement; nothing is sent on the 20-level socket."
     ]
   },
   "deviations": [

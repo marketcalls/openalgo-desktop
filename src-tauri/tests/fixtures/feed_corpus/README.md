@@ -85,7 +85,7 @@ web, with the cases that show the desktop refusing it too; a broker with
 - `upstream_ignore` (optional): text frames the fake broker does not record
   (a feed's text heartbeat). WebSocket pings are never recorded.
 - `deep_book_timeout_ms` (optional): the broker's deep-book silence timeout
-  (Dhan's 30 s, `broker_runtime::deep_book_timeout`, audit P-10) shortened
+  (Dhan's 30 s, `broker_runtime::deep_book_silence`, audit P-10) shortened
   to this, so a case can pass it; only with `with_broker` and for a broker
   that has one.
 - `deep_feed_not_made` (optional, true or false): the broker's deep-book
@@ -185,9 +185,12 @@ took, fails the case. Then every client leaves, and every subscription must
 be released at the broker.
 
 Sockets: `main` (the market data feed), `orders` (a dedicated order-update
-socket) and `depth` (a separate deep-book socket). A broker's order or
-deep-book feed is connected only in a case whose script names its socket,
-so market data cases need not expect its login frames.
+socket), `depth` (a separate deep-book socket) and `depth200` (a second,
+deeper one: Dhan's 200 levels, whose connections, one a symbol, all come to
+it). A broker's order or deep-book feed is connected only in a case whose
+script names its socket, so market data cases need not expect its login
+frames. A deep-book socket that is open only while it carries a book (Dhan's)
+connects with the first one.
 
 ### Protobuf frames
 
@@ -542,7 +545,9 @@ Use the feed's `with_url` (or the broker's `with_urls`) constructor;
 credentials are fake values (never real ones, never anything gitleaks
 matches). A feed made by `Broker::create_feed` goes in with
 `Feeds::boxed(..)`, an order feed from `Broker::create_order_feed` with
-`.with_order_feed(..)`, a deep-book socket with `.with_depth(levels, ..)`.
+`.with_order_feed(..)`, a deep-book socket with `.with_depth(levels, make)`, `make`
+giving the feed of each connection it opens; a second call is the deeper
+socket, the fake `depth200`.
 Every broker module builds the broker itself and passes it with the
 session's auth, `.with_broker(broker.clone(), &auth)`, as the app does (a
 module that does not fails every case, unless it is still on the
@@ -565,8 +570,7 @@ it (`broker_runtime::connect_deep_feed`: the pool, the room refusal, the
 broker's silence timeout), while a case whose `case.json` says
 `"deep_feed_not_made": true` runs as a session whose broker could not make
 that feed (`Broker::create_depth_feed` failed), so Depth subscribes at those
-levels are served at the market feed's levels
-(`BrokerBridge::set_deep_unavailable`).
+levels are served at the market feed's levels (`bridge::DeepFeed::started`).
 A deep socket refused from the start (`refuse_upgrades` first in the
 script) is the manager's refused session, which the bridge reads from the
 depth manager's status. The broker lives until the case ends. A

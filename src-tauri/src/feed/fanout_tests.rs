@@ -364,7 +364,7 @@ async fn a_one_dict_broker_sends_lower_holders_the_whole_packet() {
 /// every Depth publish of a symbol to every Depth client).
 #[tokio::test]
 async fn a_5_and_a_20_holder_each_get_books_at_their_own_depth() {
-    use super::source::{DepthBook, DepthLevel, MarketUpdate};
+    use super::source::{DeepHolder, DepthBook, DepthLevel, MarketUpdate};
     let mut feed = Feed::new("dhan");
     let key = InstrumentKey::new("RELIANCE", "NSE");
     feed.client_at(1, &key, &[Mode::Depth], 5);
@@ -394,8 +394,10 @@ async fn a_5_and_a_20_holder_each_get_books_at_their_own_depth() {
         quote: Some(Default::default()),
         depth: Some(book(5, 5)),
         exact_mode: true,
-        deep_live: Some(20),
-        deep_book: Some(book(20, 20)),
+        deep: vec![DeepHolder {
+            depth: 20,
+            book: Some(book(20, 20)),
+        }],
         ..MarketUpdate::ltp(key.clone(), 1167.7, 1_791_000_000_000)
     };
     let deep = MarketUpdate {

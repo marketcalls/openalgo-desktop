@@ -14,7 +14,7 @@ use openalgo_desktop_lib::brokers::fyers::FyersBroker;
 use openalgo_desktop_lib::brokers::mock::MockFeed;
 use openalgo_desktop_lib::brokers::Broker;
 use openalgo_desktop_lib::feed::auth::StaticAuth;
-use openalgo_desktop_lib::feed::bridge::BrokerBridge;
+use openalgo_desktop_lib::feed::bridge::{BrokerBridge, DeepFeed};
 use openalgo_desktop_lib::feed::{start, FeedConfig as ServerConfig, FeedDeps, FeedHandle};
 use openalgo_desktop_lib::websocket::{FeedConfig, FeedStatus, WebSocketManager};
 use serde_json::{json, Value};
@@ -203,13 +203,20 @@ fn main_depth(bridge: &BrokerBridge, symbol: &str) -> Option<u8> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_deep_book_whose_socket_is_down_streams_the_main_feeds_depth() {
     let depth = Arc::new(WebSocketManager::new());
-    let bridge = BrokerBridge::with_depth_manager(
+    let bridge = BrokerBridge::with_deep_managers(
         Arc::new(WebSocketManager::new()),
-        depth.clone(),
+        [depth.clone(), Arc::new(WebSocketManager::new())],
         symbols(),
     );
     bridge.set_depth_capability(Arc::new(|_| vec![5, 20]));
-    bridge.set_deep_unavailable(20);
+    let twenty = DeepFeed::streams(20);
+    bridge.set_deep_feed(
+        0,
+        DeepFeed {
+            started: false,
+            ..twenty
+        },
+    );
     let h = serve(&bridge).await;
     let mut c = client(&h).await;
 
@@ -226,7 +233,7 @@ async fn a_deep_book_whose_socket_is_down_streams_the_main_feeds_depth() {
     // A depth socket the broker refused, the main feed untouched.
     bridge.reset();
     bridge.set_depth_capability(Arc::new(|_| vec![5, 20]));
-    bridge.set_deep_levels(Some(20));
+    bridge.set_deep_feed(0, twenty);
     let (url, broker) = refusing_broker().await;
     depth
         .connect(Box::new(MockFeed::new(url)))

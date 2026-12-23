@@ -44,6 +44,9 @@ pub enum PacketKind {
     /// The session `from` ended (dropped, refused or stopped): nothing it
     /// said is kept current any more, and the connection may stay down.
     Closed,
+    /// The broker ended the connection for good, in or before the session
+    /// `from`: it is not opened again until a sign-in or a resume.
+    Ended,
     /// The market events of one broker message, in order.
     Events(Vec<MarketEvent>),
     /// The session `from` was refused these instruments of its whole set,
@@ -67,7 +70,10 @@ impl Packet {
     pub fn events_through(&self) -> u64 {
         match &self.kind {
             PacketKind::Events(events) => self.events_before + events.len() as u64,
-            PacketKind::Opened | PacketKind::Closed | PacketKind::Refused(_) => self.events_before,
+            PacketKind::Opened
+            | PacketKind::Closed
+            | PacketKind::Ended
+            | PacketKind::Refused(_) => self.events_before,
         }
     }
 }
@@ -129,6 +135,13 @@ impl PacketOut {
     pub(super) fn close(&self, from: SessionId) {
         let before = self.events.load(Ordering::Relaxed);
         self.publish(from, PacketKind::Closed, before);
+    }
+
+    /// The connection of `from` ended for good: say so, once its status
+    /// does.
+    pub(super) fn ended(&self, from: SessionId) {
+        let before = self.events.load(Ordering::Relaxed);
+        self.publish(from, PacketKind::Ended, before);
     }
 
     /// The session `from` was refused these instruments: say so.
