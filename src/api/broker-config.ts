@@ -133,9 +133,9 @@ async function csrfToken(): Promise<string> {
 }
 
 async function request<T>(url: string, init?: RequestInit): Promise<T> {
-  // Asking for JSON makes a signed-out request answer 401, which the pages
-  // answer by going to sign in, never a page that arrives here as a 200
-  // (web 123499819).
+  // Asking for JSON makes the server refuse a signed-out request with 401,
+  // which the pages answer by going to sign in. Without it the server sends
+  // the request to its login page, and that arrives here as a 200.
   const headers = new Headers(init?.headers)
   headers.set('Accept', 'application/json')
   let res: Response

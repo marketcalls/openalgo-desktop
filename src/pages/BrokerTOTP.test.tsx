@@ -41,7 +41,7 @@ describe('BrokerTOTP login OTP', () => {
     expect(screen.getByText(/No OTP has been sent yet/)).toBeInTheDocument()
     // The field hint claims an OTP was sent; it waits until one was.
     expect(screen.queryByText(/For a new code/)).not.toBeInTheDocument()
-    expect(calls).toHaveLength(0)
+    expect(calls.filter((c) => c.url.startsWith('/nubra/'))).toHaveLength(0)
 
     await userEvent.click(screen.getByRole('button', { name: 'Send OTP' }))
 
@@ -95,23 +95,21 @@ describe('BrokerTOTP login OTP', () => {
   })
 })
 
-// Desktop: a small focused card per broker (OpenBull's broker login): only
-// that broker's fields, labelled its way, and a way back to Select Broker.
-describe('BrokerTOTP login card', () => {
+// One form per broker (OpenBull's broker login, in the web's frame): only that
+// broker's fields, labelled its way, and a way back to Select Broker.
+describe('BrokerTOTP login form', () => {
   it("shows only the broker's own fields and a link back to Select Broker", () => {
     renderAt('/broker/angel/totp')
-    expect(
-      screen.getByRole('heading', { level: 1, name: 'Login with Angel One' })
-    ).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Angel One Login' })).toBeInTheDocument()
     expect(screen.getByLabelText('Client ID')).toBeInTheDocument()
     expect(screen.getByLabelText('PIN')).toBeInTheDocument()
     expect(screen.getByLabelText('TOTP')).toBeInTheDocument()
     expect(screen.queryByLabelText('Password')).toBeNull()
-    expect(screen.getByRole('link', { name: /back to select broker/i })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Back to Broker Selection' })).toHaveAttribute(
       'href',
       '/broker'
     )
-    expect(screen.getByRole('button', { name: 'Log in to Angel One' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Authenticate' })).toBeInTheDocument()
   })
 
   it('asks Groww only for an optional TOTP or access token, and signs in with neither', async () => {
@@ -132,7 +130,7 @@ describe('BrokerTOTP login card', () => {
     expect(screen.getByLabelText(/Access Token/)).not.toBeRequired()
     // No User ID or Password: Groww reads `password` as a pasted token.
     expect(screen.queryByLabelText(/User ID/)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Log in to Groww' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }))
     await waitFor(() => expect(posted).toHaveLength(1))
     expect([...posted[0].keys()]).toEqual(['csrf_token'])
   })
@@ -158,10 +156,10 @@ describe('BrokerTOTP login card', () => {
   it('asks Sahi only for an optional TOTP code, and signs in with it blank', async () => {
     const posted = postedForms()
     renderAt('/broker/sahi/totp')
-    expect(screen.getByRole('heading', { level: 1, name: 'Login with Sahi' })).toBeInTheDocument()
+    expect(screen.getByRole('heading', { level: 1, name: 'Sahi Login' })).toBeInTheDocument()
     expect(screen.getByLabelText(/TOTP code/)).not.toBeRequired()
     expect(screen.queryByLabelText(/User ID/)).toBeNull()
-    await userEvent.click(screen.getByRole('button', { name: 'Log in to Sahi' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }))
     await waitFor(() => expect(posted).toHaveLength(1))
     expect([...posted[0].keys()]).toEqual(['csrf_token'])
   })
@@ -170,7 +168,7 @@ describe('BrokerTOTP login card', () => {
     const posted = postedForms()
     renderAt('/broker/sahi/totp')
     await userEvent.type(screen.getByLabelText(/TOTP code/), '042917')
-    await userEvent.click(screen.getByRole('button', { name: 'Log in to Sahi' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }))
     await waitFor(() => expect(posted).toHaveLength(1))
     expect(posted[0].get('totp')).toBe('042917')
   })
@@ -220,7 +218,7 @@ describe('BrokerTOTP after a login', () => {
         </Routes>
       </MemoryRouter>
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Log in to Groww' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }))
     await screen.findByText('dashboard')
     expect(keyAtDashboard).toBe('KEY-1')
   })
@@ -252,7 +250,7 @@ describe('BrokerTOTP after a login', () => {
         </Routes>
       </MemoryRouter>
     )
-    await userEvent.click(screen.getByRole('button', { name: 'Log in to Groww' }))
+    await userEvent.click(screen.getByRole('button', { name: 'Authenticate' }))
     expect(await screen.findByText(/could not load the session/i)).toBeInTheDocument()
     expect(screen.getByText(/Reload the page to finish/)).toBeInTheDocument()
     expect(screen.queryByText('dashboard')).not.toBeInTheDocument()

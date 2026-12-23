@@ -1,15 +1,25 @@
-import { AlertTriangle, ArrowLeft, ExternalLink, Loader2 } from 'lucide-react'
+import { ArrowLeft, CircleAlert, ExternalLink, Shield, TriangleAlert } from 'lucide-react'
 import { useState } from 'react'
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { fetchCSRFToken } from '@/api/client'
 import { syncBrokerSession } from '@/components/auth/AuthSync'
 import { BrokerAuthSignOut } from '@/components/auth/BrokerAuthSignOut'
+import { MarkTile, PlateTitle, SignInFrame, SignInSplit } from '@/components/sign-in/SignInFrame'
+import {
+  ACTION,
+  CAPTION,
+  FIELD,
+  FIELD_STACK,
+  FORM_STACK,
+  LEAD,
+} from '@/components/sign-in/signInStyles'
 import { Alert, AlertDescription } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
 import { readJsonReply } from '@/lib/jsonReply'
+import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { showToast } from '@/utils/toast'
 
@@ -384,9 +394,13 @@ const brokerNames: Record<string, string> = {
 // page with `?otp=send` and the trader asks for the OTP here.
 const SENDS_LOGIN_OTP = new Set(['definedge', 'nubra'])
 
+/** A link in the footer line: 44 tall on touch widths. */
+const FOOTER_LINK =
+  'inline-flex h-11 items-center gap-1 rounded-sm text-text-2 hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:h-auto'
+
 export default function BrokerTOTP() {
-  const { broker } = useParams<{ broker: string }>()
   const [searchParams] = useSearchParams()
+  const { broker } = useParams<{ broker: string }>()
   const navigate = useNavigate()
   const { login } = useAuthStore()
   const [isLoading, setIsLoading] = useState(false)
@@ -534,72 +548,74 @@ export default function BrokerTOTP() {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center py-8 px-4">
-      <div className="container max-w-md">
-        {/* Desktop: a small focused card per broker (OpenBull's broker
-            login pattern): only this broker's fields, a back link. */}
-        <Link
-          to="/broker"
-          className="mb-4 inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground"
-        >
-          <ArrowLeft className="h-4 w-4" />
-          Back to Select Broker
-        </Link>
-        <Card className="shadow-xl">
-          <CardHeader>
-            <CardTitle className="text-2xl">
-              <h1>Login with {brokerName}</h1>
-            </CardTitle>
-            <CardDescription>
-              Enter your {brokerName} login details. They are used for this sign-in only and are not
-              saved.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
+    <SignInFrame>
+      <SignInSplit
+        head={
+          <div className="flex flex-col gap-4 lg:gap-6">
+            <Button
+              variant="ghost"
+              className="-ml-2.5 h-11 w-fit text-text-2 lg:h-8"
+              onClick={() => navigate('/broker')}
+            >
+              <ArrowLeft />
+              Back
+            </Button>
+            <div className="flex flex-col gap-3 lg:gap-4">
+              {/* The tile sits before the title on a phone and above it from 1024. */}
+              <div className="flex items-center gap-3 lg:flex-col lg:items-start lg:gap-6">
+                <MarkTile icon={Shield} />
+                {/* Desktop: the page's first heading; the web's is not one. */}
+                <PlateTitle>{brokerName} Login</PlateTitle>
+              </div>
+              <p className={LEAD}>Enter your credentials to authenticate with {brokerName}</p>
+            </div>
+          </div>
+        }
+        panel={
+          <div className="flex flex-col gap-6">
             {/* Warning Alert if present */}
             {config.warning && (
-              <Alert variant="warning" className="mb-4">
-                <AlertTriangle className="h-4 w-4" />
+              <Alert variant="warning">
+                <TriangleAlert />
                 <AlertDescription>{config.warning}</AlertDescription>
               </Alert>
             )}
 
             {otpNotSent && (
-              <Alert className="mb-4">
+              <Alert>
                 <AlertDescription>
                   <p>No OTP has been sent yet. Press Send OTP to receive it.</p>
                   <Button
                     type="button"
                     variant="outline"
-                    size="sm"
-                    className="mt-2"
+                    className={cn(ACTION, 'mt-2')}
                     onClick={handleSendOtp}
                     disabled={isSending}
                   >
-                    {isSending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
+                    {isSending && <Spinner />}
                     Send OTP
                   </Button>
                 </AlertDescription>
               </Alert>
             )}
             {otpNotice && (
-              <Alert className="mb-4">
+              <Alert>
                 <AlertDescription>{otpNotice}</AlertDescription>
               </Alert>
             )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} className={FORM_STACK}>
               {config.fields.map((field) => (
-                <div key={field.name} className="space-y-2">
+                <div key={field.name} className={FIELD_STACK}>
                   <Label htmlFor={field.name}>
                     {field.label}
                     {field.optional && (
-                      <span className="text-muted-foreground ml-1">(optional)</span>
+                      <span className="ml-1 font-normal text-text-3">(optional)</span>
                     )}
                   </Label>
                   <div className="relative">
                     {field.prefix && (
-                      <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground text-sm">
+                      <span className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 font-mono text-sm text-text-2">
                         {field.prefix}
                       </span>
                     )}
@@ -621,49 +637,67 @@ export default function BrokerTOTP() {
                             ? 'one-time-code'
                             : 'off'
                       }
-                      className={field.prefix ? 'pl-12' : ''}
+                      className={cn(
+                        FIELD,
+                        field.prefix && 'pl-12',
+                        // Codes and phone numbers are figures: mono, so each digit sits in its column.
+                        (field.inputMode === 'numeric' || field.inputMode === 'tel') &&
+                          'font-mono placeholder:font-sans'
+                      )}
                     />
                   </div>
                   {/* Desktop: the hint says an OTP was sent; not until it was. */}
-                  {field.hint && !otpNotSent && (
-                    <p className="text-xs text-muted-foreground">{field.hint}</p>
-                  )}
+                  {field.hint && !otpNotSent && <p className={CAPTION}>{field.hint}</p>}
                 </div>
               ))}
 
               {error && (
                 <Alert variant="destructive">
+                  <CircleAlert />
                   <AlertDescription>{error}</AlertDescription>
                 </Alert>
               )}
 
-              <Button type="submit" className="w-full" disabled={isLoading}>
+              <Button type="submit" className={cn(ACTION, 'w-full')} disabled={isLoading}>
                 {isLoading ? (
                   <>
-                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                    Logging in...
+                    <Spinner />
+                    Authenticating...
                   </>
                 ) : (
-                  `Log in to ${brokerName}`
+                  <>
+                    <Shield />
+                    Authenticate
+                  </>
                 )}
               </Button>
             </form>
 
-            <div className="mt-6 flex items-center justify-center gap-4 text-sm">
-              <a
-                href="https://docs.openalgo.in"
-                target="_blank"
-                rel="noopener noreferrer"
-                className="text-primary hover:underline inline-flex items-center gap-1"
-              >
-                Documentation
-                <ExternalLink className="h-3 w-3" />
-              </a>
-              <BrokerAuthSignOut />
+            <div className="flex flex-col gap-3 text-sm leading-5">
+              <p className="text-xs leading-4 text-text-3">
+                {/* Desktop: the web's line speaks of an encrypted connection. */}
+                These details are used for this sign-in only and are not saved.
+              </p>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-0">
+                <Link to="/broker" className={FOOTER_LINK}>
+                  <ArrowLeft aria-hidden="true" className="size-3.5" />
+                  Back to Broker Selection
+                </Link>
+                <a
+                  href="https://docs.openalgo.in"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className={FOOTER_LINK}
+                >
+                  Documentation
+                  <ExternalLink aria-hidden="true" className="size-3.5" />
+                </a>
+                <BrokerAuthSignOut className="h-11 md:h-auto" />
+              </div>
             </div>
-          </CardContent>
-        </Card>
-      </div>
-    </div>
+          </div>
+        }
+      />
+    </SignInFrame>
   )
 }
