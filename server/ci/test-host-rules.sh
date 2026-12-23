@@ -131,7 +131,7 @@ site() {
     printf '}\n' >> "${site_dir}/${name}"
     echo "${site_dir}/${name}"
 }
-watch() { local out; if out=$(site_signin_sources "$1" "$2" 2>/dev/null); then echo "yes:${out}"; else echo no; fi; }
+watch() { local out; if out=$(site_signin_sources "$@" 2>/dev/null); then echo "yes:${out}"; else echo no; fi; }
 cf_lines=()
 for r in $OPENALGO_CLOUDFLARE_RANGES; do cf_lines+=("set_real_ip_from ${r};"); done
 same "no proxy, no real_ip" "$(watch direct.example "$(site direct)")" "yes:"
@@ -142,6 +142,10 @@ same "Cloudflare with its header and every range" \
     "yes:$(proxy_sources $OPENALGO_CLOUDFLARE_RANGES)"
 same "Cloudflare with every range but another header" \
     "$(watch cf.example "$(site cf-xff 'real_ip_header X-Forwarded-For;' "${cf_lines[@]}")")" no
+printf '%s\n' 'real_ip_header CF-Connecting-IP;' "${cf_lines[@]}" > "${site_dir}/main.cloudflare"
+same "Cloudflare turned on with openalgo-ctl" \
+    "$(watch cf.example "$(site cf-plain)" "${site_dir}/main.cloudflare")" "$(watch cf.example "${site_dir}/cf-full")"
+same "Cloudflare not turned on with openalgo-ctl" "$(watch cf.example "$(site cf-plain)" "${site_dir}/none.cloudflare")" no
 same "Cloudflare with its header and a range missing" \
     "$(watch cf.example "$(site cf-part 'real_ip_header CF-Connecting-IP;' "${cf_lines[@]:1}")")" no
 same "Cloudflare with its header and every address trusted" \

@@ -44,28 +44,36 @@ right.
 | **Proxied** (orange cloud) | Visitors reach Cloudflare, which forwards to your server. Cloudflare passes WebSockets, so the feed works. |
 
 Use **DNS only** unless you want Cloudflare in front. Behind the orange
-cloud every request reaches your server from one of Cloudflare's addresses,
-and the installers' nginx site does not read the visitor's own address from
-Cloudflare's headers. Until you add the file below, the request limits,
-sign-in attempts and bans count Cloudflare's addresses instead of your
-visitors': one bad client behind the same Cloudflare address can use up the
-attempts you need.
+cloud every request reaches your server from one of Cloudflare's addresses.
+Until you run the command below, the request limits, sign-in attempts and
+bans count Cloudflare's addresses instead of your visitors': one bad client
+behind the same Cloudflare address can use up the attempts you need.
 
 If you turn the proxy on:
 
-- Tell nginx to take the visitor's address from Cloudflare, and only from
-  Cloudflare's own addresses, which Cloudflare publishes. On the server:
+- Tell OpenAlgo's nginx site to take the visitor's address from Cloudflare,
+  best just before you turn the proxy on. On the server:
 
   ```bash
-  sudo sh -c '{ for r in $(curl -fsS https://www.cloudflare.com/ips-v4) $(curl -fsS https://www.cloudflare.com/ips-v6); do echo "set_real_ip_from $r;"; done; echo "real_ip_header CF-Connecting-IP;"; } > /etc/nginx/conf.d/cloudflare-real-ip.conf'
-  sudo nginx -t && sudo systemctl reload nginx
+  sudo openalgo-ctl cloudflare on
   ```
 
-  Check that the file lists about twenty `set_real_ip_from` lines before
-  you reload. nginx then hands OpenAlgo the visitor's address, as without
-  Cloudflare; a request that does not come from Cloudflare cannot choose
-  its address that way. Run the commands again when Cloudflare announces
-  new addresses, and delete the file if you turn the proxy off.
+  (With several traders on the server, add the instance's name: `sudo
+  openalgo-ctl list`.) It reads the list of its own addresses that
+  Cloudflare publishes, and believes only a request from one of them about
+  who the visitor is; nobody else can choose their address that way.
+  `update.sh` brings the list up to date, and so does running the command
+  again. If you turn the proxy off, set the record to **DNS only** first,
+  then run `sudo openalgo-ctl cloudflare off`.
+
+  If you made `/etc/nginx/conf.d/cloudflare-real-ip.conf` from an earlier
+  version of this guide, it keeps working. To change over, run the command
+  above for each OpenAlgo domain behind Cloudflare, then delete the file:
+
+  ```bash
+  sudo rm /etc/nginx/conf.d/cloudflare-real-ip.conf
+  sudo nginx -t && sudo systemctl reload nginx
+  ```
 
 - Set **SSL/TLS** to **Full (strict)**. **Flexible** sends Cloudflare's
   requests to your server over plain HTTP, which nginx sends back to HTTPS,

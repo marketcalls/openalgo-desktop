@@ -690,8 +690,9 @@ installers always set.
   the nginx site **sets** to `$remote_addr` (and nginx overwrites
   `X-Forwarded-For` with `$remote_addr` too, rather than appending to what
   the client sent), so there is one value and nothing the client wrote
-  survives. Behind Cloudflare, nginx's `real_ip` module sets `$remote_addr`
-  from `CF-Connecting-IP` for Cloudflare's published ranges only. Any other
+  survives. Behind Cloudflare, when the trader turned it on, nginx's
+  `real_ip` module sets `$remote_addr` from `CF-Connecting-IP` for
+  Cloudflare's published ranges only (W9, `openalgo-ctl cloudflare`). Any other
   peer: headers ignored, as today. Never on in the desktop build.
 - **The proxy proves itself (2026-12-21 audit, M2).** The address alone
   proves nothing on a server: any process on the host can connect from
@@ -1203,7 +1204,8 @@ the website and in the guides keep working. The other files (nginx, compose,
    level, so a setting elsewhere is refused, naming the file) and every
    site names visitors (`site_signin_sources`): a domain whose DNS answers with one of
    Cloudflare's published ranges needs `real_ip_header CF-Connecting-IP`
-   and `set_real_ip_from` covering every one of those ranges in its site;
+   and `set_real_ip_from` covering every one of those ranges in its site
+   or the file `openalgo-ctl cloudflare on` writes for it;
    a `set_real_ip_from` wider than /8 (IPv4) or /16 (IPv6), `/0` included,
    keeps the jail off; `unix:` and names are dropped. The question tells
    the trader to say no behind any other proxy or CDN. The sites' proxies
@@ -1258,6 +1260,23 @@ site and certificate; runs `setup` for each.
    one each instance ran before (`<instance>/.previous-image`), and any
    image with a tag of its own. When it cannot tell what is in use, it
    removes none.
+
+**`openalgo-ctl cloudflare on|off`** (1.0.15): whether nginx takes the
+visitor's address from Cloudflare for one instance. Off by default. Each
+site includes `/etc/openalgo/proxy/<instance>.cloudflare` as a pattern
+(`<instance>.cloudflar[e]`), which nginx accepts when there is no such file,
+so `on` and `off` write and remove one file and a new domain keeps it.
+`upgrade_site` gives older sites the line at the next `update.sh`. The file
+trusts `CF-Connecting-IP` from the networks in Cloudflare's own answer
+(`api.cloudflare.com/client/v4/ips`, over HTTPS) and from nothing else. An
+answer is refused as a whole unless it has IPv4 and IPv6 networks, at most
+100, none wider than /12 or /28, none private or this host's, and at least
+half of those OpenAlgo knows (`cloudflare_networks`); then the file in place
+stays, or the first time OpenAlgo's own copy of the list is used. nginx
+refusing the file puts the old one back. `on` again and every `update.sh`
+read the list again. There is no timer: a range Cloudflare adds in between
+is not trusted, so its visitors share an address in limits until then, which
+is the safe way to be out of date.
 
 **`change-domain.sh`**: gets a certificate for the new domain (nothing else is
 touched if certbot fails), copies the nginx site, stops the instance, sets
@@ -1598,9 +1617,9 @@ of W5 and W6:
   asked, when root has a key (the maintainer signs in with passwords from
   several computers). CI checks every setting on the runners
   (`server/ci/check-host.sh`). Optional Cloudflare proxy in front
-  (WebSockets are supported); then nginx takes the client address from
-  `CF-Connecting-IP` only for Cloudflare's published ranges, and the app
-  still trusts nginx alone.
+  (WebSockets are supported); then, with `openalgo-ctl cloudflare on`, nginx
+  takes the client address from `CF-Connecting-IP` only for Cloudflare's
+  published ranges, and the app still trusts nginx alone.
 
 ### The final Docker and web audit (2026-12-21)
 

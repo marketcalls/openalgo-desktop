@@ -1633,8 +1633,9 @@ ensure_proxy_secret() {
 
 # A site written before the proxy secret: the line that sends it after each
 # include of the proxy snippet, and the error answers' own CSP and COOP
-# (nginx's 413, 429, 502 and 504) after its Permissions-Policy. Returns 1
-# when the site already has both (or there is no site).
+# (nginx's 413, 429, 502 and 504) after its Permissions-Policy; before
+# 1.0.15, the place for Cloudflare's addresses (cloudflare_file). Returns 1
+# when the site already has them all (or there is no site).
 upgrade_site() {
     local instance="$1" site="${NGINX_AVAILABLE}/openalgo-${1}" out rc=0
     [ -f "$site" ] || return 1
@@ -1646,6 +1647,9 @@ upgrade_site() {
     if ! grep -qF 'openalgo_csp_fallback' "$out"; then
         # shellcheck disable=SC2016 # nginx's variables, not the shell's
         sed -i 's|^\([[:space:]]*\)add_header Permissions-Policy .*always;$|&\n\1add_header Content-Security-Policy $openalgo_csp_fallback always;\n\1add_header Cross-Origin-Opener-Policy $openalgo_coop_fallback always;|' "$out"
+    fi
+    if ! grep -qF "include $(cloudflare_include "$instance");" "$out"; then
+        sed -i "s|^\([[:space:]]*\)limit_conn_status 429;\$|&\n\1include $(cloudflare_include "$instance");|" "$out"
     fi
     install_nginx_file "$out" "$site" || rc=$?
     rm -f "$out"
@@ -1851,6 +1855,110 @@ EOF
 # nginx is set to read the visitor from Cloudflare's header (real_ip).
 OPENALGO_CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
 
+# Where <instance>'s site reads the visitor's address from when it is
+# behind Cloudflare's proxy: a file only cloudflare_on writes, included by
+# that site alone, as a pattern (nginx starts without the file).
+cloudflare_file() {
+    echo "${OPENALGO_PROXY_DIR}/${1}.cloudflare"
+}
+
+cloudflare_include() {
+    echo "${OPENALGO_PROXY_DIR}/${1}.cloudflar[e]"
+}
+
+# The networks in Cloudflare's list (its API's answer, on standard input),
+# on one line. Fails on anything that is not such a list: no IPv4 or no
+# IPv6 network, a network that is not one, is private or is far wider than
+# any of Cloudflare's, or a list with less than half of the networks known
+# to be Cloudflare's. Whoever is on this list can name any visitor.
+cloudflare_networks() {
+    # shellcheck disable=SC2086 # one argument per range
+    python3 -c 'import ipaddress, json, sys
+known = {ipaddress.ip_network(n) for n in sys.argv[1:]}
+own = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3", "::/8", "fc00::/6", "ff00::/8")]
+try:
+    said = json.load(sys.stdin)["result"]
+    v4 = [ipaddress.IPv4Network(str(n)) for n in said["ipv4_cidrs"]]
+    v6 = [ipaddress.IPv6Network(str(n)) for n in said["ipv6_cidrs"]]
+except (KeyError, TypeError, ValueError):
+    sys.exit(1)
+nets = v4 + v6
+if not v4 or not v6 or len(nets) > 100 or 2 * len(known.intersection(nets)) < len(known):
+    sys.exit(1)
+for n in nets:
+    if n.prefixlen < (12 if n.version == 4 else 28) or any(n.version == o.version and n.overlaps(o) for o in own):
+        sys.exit(1)
+print(*nets)' $OPENALGO_CLOUDFLARE_RANGES 2>> "$LOG_FILE"
+}
+
+# Has <instance>'s nginx site take the visitor's address from Cloudflare
+# (CF-Connecting-IP) on a request from one of Cloudflare's addresses, which
+# it publishes; from any other address the header is ignored. Run again it
+# brings those addresses up to date. A list that cannot be read, or is not
+# one (cloudflare_networks), changes nothing where one is in place; the
+# first time, OpenAlgo's own copy of the list is used.
+cloudflare_on() {
+    local instance="$1" file networks="" out rc=0 n
+    file=$(cloudflare_file "$instance")
+    networks=$(curl -fsS -m 20 --retry 2 --proto '=https' https://api.cloudflare.com/client/v4/ips 2>> "$LOG_FILE" | cloudflare_networks) || networks=""
+    if [ -z "$networks" ]; then
+        if [ -f "$file" ]; then
+            log_message "${instance}: Cloudflare's list of its addresses could not be read, so the one in place stays." "$YELLOW"
+            return 0
+        fi
+        log_message "Cloudflare's list of its addresses could not be read, so OpenAlgo's copy of it is used; update.sh brings it up to date." "$YELLOW"
+        networks="$OPENALGO_CLOUDFLARE_RANGES"
+    fi
+    upgrade_site "$instance" || true
+    grep -qF "include $(cloudflare_include "$instance");" "${NGINX_AVAILABLE}/openalgo-${instance}" \
+        || die "${instance}'s nginx site was changed by hand, so nothing was. Add this line to its server block for port 443 (${NGINX_AVAILABLE}/openalgo-${instance}) and run this again: include $(cloudflare_include "$instance");"
+    out=$(mktemp)
+    {
+        printf '# Written by openalgo-ctl; edit nothing here. Up to date again: sudo openalgo-ctl cloudflare on %s\n' "$instance"
+        printf "# On a request from one of Cloudflare's addresses, the visitor is whom Cloudflare names.\n"
+        for n in $networks; do printf 'set_real_ip_from %s;\n' "$n"; done
+        printf 'real_ip_header CF-Connecting-IP;\nreal_ip_recursive off;\n'
+    } > "$out" || die "Could not write a temporary file (is the disk full?), so nothing was changed."
+    # Returns 1 when it was already so; a list nginx refuses is taken back.
+    install_nginx_file "$out" "$file" || rc=$?
+    rm -f "$out" "$file".bak.*
+    [ "$rc" -ne 0 ] || CHANGED=1
+    log_message "${instance}: the visitor's address comes from Cloudflare, on requests from its $(wc -w <<< "$networks") networks only." "$GREEN"
+}
+
+# <instance> no longer behind Cloudflare's proxy: nginx counts whoever
+# connects, as from the start.
+cloudflare_off() {
+    local instance="$1" file
+    file=$(cloudflare_file "$instance")
+    if [ ! -f "$file" ]; then
+        log_message "${instance}: Cloudflare is not on." "$NC"
+        return 0
+    fi
+    mv "$file" "${file}.off" || die "Could not remove ${file}, so nothing was changed."
+    if ! nginx -t >> "$LOG_FILE" 2>&1; then
+        mv "${file}.off" "$file"
+        die "nginx refuses its settings (see: sudo nginx -t). Fix that first; nothing was changed."
+    fi
+    systemctl reload nginx || systemctl restart nginx || check_status "nginx did not reload."
+    rm -f "${file}.off"
+    log_message "${instance}: Cloudflare is off; nginx counts the address each request comes from." "$GREEN"
+}
+
+# What nginx reads the visitor from, set against what <domain>'s DNS says:
+# a line for the trader when the two do not fit.
+cloudflare_note() {
+    local instance="$1" domain="$2"
+    if [ -f "$(cloudflare_file "$instance")" ]; then
+        domain_behind_cloudflare "$domain" \
+            || log_message "${domain} does not go through Cloudflare's proxy, and nginx is set for it: harmless, and right if you are about to turn the proxy on. Else: sudo openalgo-ctl cloudflare off ${instance}" "$YELLOW"
+    elif domain_behind_cloudflare "$domain" \
+        && ! grep -rEiqs '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${NGINX_ETC}/nginx.conf" "${NGINX_ETC}/conf.d" "${NGINX_AVAILABLE}/openalgo-${instance}"; then
+        log_message "${domain} goes through Cloudflare's proxy, so request limits, sign-in attempts and bans count Cloudflare's addresses, not your visitors'. To count your visitors: sudo openalgo-ctl cloudflare on ${instance}" "$YELLOW"
+    fi
+}
+
 # Whether <address> is in one of the networks that follow it.
 address_in_ranges() {
     python3 -c 'import ipaddress, sys
@@ -1904,19 +2012,22 @@ sys.exit(0 if all(any(n.version == h.version and n.subnet_of(h) for h in have) f
 # or with real_ip set in that site the visitor's from its proxies. Prints
 # those proxies for the jail's ignoreip; fails, saying why, when a ban
 # could fall on a proxy and so on every visitor. Only the site's own file
-# is read: settings elsewhere on the host do not decide what this log holds.
+# and its <cloudflare file> (cloudflare_file, if there is one) are read:
+# settings elsewhere on the host do not decide what this log holds.
 site_signin_sources() {
-    local domain="$1" site="$2" raw=() sources
+    local domain="$1" site="$2" files=("$2") raw=() sources
     [ -f "$site" ] || return 1
-    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "$site" | tr '\n' ' ')"
+    [ ! -f "${3:-}" ] || files+=("$3")
+    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "${files[@]}" | tr '\n' ' ')"
     if ! sources=$(proxy_sources ${raw[@]+"${raw[@]}"}); then
         log_message "fail2ban does not watch OpenAlgo's sign-in: ${site} trusts too wide a network as its proxy (set_real_ip_from), so a ban could fall on anyone." "$YELLOW"
         return 1
     fi
     if domain_behind_cloudflare "$domain"; then
         # shellcheck disable=SC2086 # one argument per network
-        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "$site"             || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
-            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (real_ip_header CF-Connecting-IP, and set_real_ip_from for every Cloudflare range), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${files[@]}" \
+            || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (sudo openalgo-ctl cloudflare on), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
             return 1
         fi
     fi
@@ -1962,25 +2073,26 @@ real_ip_elsewhere() {
 # Returns 1 for no.
 SIGNIN_JAIL_QUESTION="Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor."
 signin_jail_wanted() {
-    local instance domain sources all="" config elsewhere i sites=() domains=()
+    local instance domain sources all="" config elsewhere i sites=() domains=() proxied=()
     compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
     for instance in $(native_instances) $(docker_instances); do
         domain=$(instance_domain "$instance")
         [ -n "$domain" ] || continue
         domains+=("$domain")
         sites+=("${NGINX_AVAILABLE}/openalgo-${instance}")
+        proxied+=("$(cloudflare_file "$instance")")
     done
     if ! config=$(nginx -T 2>/dev/null); then
         log_message "fail2ban does not watch OpenAlgo's sign-in: nginx's settings could not be read (sudo nginx -T), so it is not known whose address its log holds." "$YELLOW"
         return 1
     fi
-    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}"})
+    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}" "${proxied[@]}"})
     if [ -n "$elsewhere" ]; then
         log_message "fail2ban does not watch OpenAlgo's sign-in: ${elsewhere} sets real_ip for nginx, which can change whose address the OpenAlgo sites log, so a ban could fall on a proxy and block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
         return 1
     fi
     for i in ${domains[@]+"${!domains[@]}"}; do
-        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}") || return 1
+        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}" "${proxied[$i]}") || return 1
         all="${all} ${sources}"
     done
     answered_or_ask "$ANSWER_SIGNIN_JAIL" "$SIGNIN_JAIL_QUESTION" n || return 1
@@ -2513,6 +2625,7 @@ print_summary() {
     log_message "  SDK and API base URL:  https://${domain}   feed: wss://${domain}/ws" "$NC"
     log_message "  Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset ${instance}" "$NC"
     log_message "After every restart of the server, sign in again: until then the API, webhooks and bots wait." "$YELLOW"
+    cloudflare_note "$instance" "$domain"
 }
 
 # A run that changed nothing says so (a second install.sh run).

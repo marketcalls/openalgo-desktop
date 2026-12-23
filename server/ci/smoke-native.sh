@@ -317,6 +317,9 @@ done
 locked_at "https://${moved}" && bad "The domain the instance moved away from still answers."
 [ -f "/etc/nginx/sites-available/openalgo-main.${domain}.bak" ] || bad "The first site was not kept."
 
+step "openalgo-ctl cloudflare: the visitor from Cloudflare's addresses, and from no other"
+"${here}/check-cloudflare.sh" main "$domain" || fail=1
+
 if [ "$rollback" = --rollback ]; then
     step "update.sh to a build that does not start: rolled back"
     have=$(dpkg-query -W -f='${Version}' openalgo-server)

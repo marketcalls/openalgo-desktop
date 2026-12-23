@@ -543,10 +543,9 @@ address and nothing answered on HTTPS.
   to **Full (strict)**.
 
 Behind Cloudflare's proxy every visitor arrives from a Cloudflare address,
-so request limits and sign-in attempts would count Cloudflare's addresses,
-until you add the small nginx file in
-[DNS and Cloudflare](own-server.md#dns-and-cloudflare) that takes the
-visitor's address from Cloudflare's own addresses only. Without it, use
+so request limits and sign-in attempts count Cloudflare's addresses until
+you run `sudo openalgo-ctl cloudflare on`
+([DNS and Cloudflare](own-server.md#dns-and-cloudflare)). Without it, use
 **DNS only**.
 
 ### The installer refused this server's release

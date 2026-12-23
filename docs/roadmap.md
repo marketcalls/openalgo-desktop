@@ -191,7 +191,6 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
   - Four open CodeQL alerts, none a weakness: three sit in the test module of `security/mod.rs` (move it to `security/tests.rs`, which the scan leaves out), one is the empty default of `text` in `device_auth/service/pages.rs`. `serde`'s yanked patch versions move with the next `cargo update`.
   - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
   - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
-  - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
   - CoinDCX (from the 1.0.14 review): price snapshots asked for while more than 32 are in flight are dropped instead of queued, and a late first snapshot can briefly replace a newer live price; INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; the feed corpus is worked by hand until its pin passes the web's CoinDCX adapter, with no case for the options stream.
   - Live basket legs and splits refuse fractional crypto sizes, which the web takes.
   - The Straddle PnL Simulator and its `/straddlepnl/api/lotsize` count whole lot sizes only, as the web's do, so a crypto straddle with a lot of 0.01 is simulated with 1; the Agent's lot figures read whole lots too.

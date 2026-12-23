@@ -72,6 +72,8 @@ install() {
     command install "${args[@]}"
 }
 port_listening() { return 1; }
+# The domain whose DNS answers with Cloudflare's proxy: PROXIED.
+domain_behind_cloudflare() { [ "$1" = "${PROXIED:-}" ]; }
 wait_for_app() { return 0; }
 check_setup() { echo '{"needs_setup": true}'; }
 pull_image() { echo "ghcr.io/marketcalls/openalgo-server:$1@sha256:0"; }

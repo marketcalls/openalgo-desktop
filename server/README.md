@@ -108,8 +108,7 @@ open `https://<your domain>/setup` and fill in the form (see
    open to it). The default is no, and the question is not asked when your
    domain goes through Cloudflare's proxy (the orange cloud) and its
    OpenAlgo site does not read the visitor's address from Cloudflare
-   (`real_ip_header CF-Connecting-IP` and `set_real_ip_from` for every one
-   of [Cloudflare's ranges](https://www.cloudflare.com/ips/)): nginx then
+   (`sudo openalgo-ctl cloudflare on`): nginx then
    sees Cloudflare's addresses, and blocking one would block every
    visitor. Answer no if any other proxy or CDN sits in front of the
    server. The proxies a site reads the visitor from are never blocked;
@@ -394,13 +393,16 @@ your own must:
   `Secure` and sends HSTS only on https.
 
 **Cloudflare.** With the domain's record **Proxied** (orange cloud), every
-request reaches nginx from a Cloudflare address, and the installers' site
-does not take the visitor's address from Cloudflare's headers (nginx's
-`real_ip` module), so limits, sign-in attempts and bans count Cloudflare's
-addresses. Use **DNS only** (grey cloud), or add the
-`/etc/nginx/conf.d/cloudflare-real-ip.conf` file the user guide gives
-(`set_real_ip_from` for each of Cloudflare's published ranges and
-`real_ip_header CF-Connecting-IP`)
+request reaches nginx from a Cloudflare address, so limits, sign-in attempts
+and bans count Cloudflare's addresses. Use **DNS only** (grey cloud), or
+`sudo openalgo-ctl cloudflare on <instance>` (off by default): that
+instance's site then takes the visitor's address from `CF-Connecting-IP`, on
+requests from [Cloudflare's published
+ranges](https://www.cloudflare.com/ips/) and from no other address. The list
+comes from Cloudflare, is refused when it is not plausibly Cloudflare's, and
+is read again by every `update.sh` and by running the command again; a list
+that cannot be read leaves the one in place. The domain's other Cloudflare
+settings are in the user guide
 ([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
 ## The first sign-in
@@ -441,6 +443,7 @@ has only one.
 | `sudo openalgo-ctl setup-link [instance]` | Lock the setup form behind a one-time link and print the link (a new one replaces the last). Only while there is no account |
 | `sudo openalgo-ctl setup [instance]` | Create the OpenAlgo account here, over SSH, instead of on the site; on an account without two-factor sign-in, offers to turn it on |
 | `sudo openalgo-ctl two-factor off [instance]` | Turn two-factor sign-in off after the account's password, for a lost phone. `two-factor on` turns it on with a QR code in the terminal |
+| `sudo openalgo-ctl cloudflare on [instance]` | For a domain behind Cloudflare's proxy: limits and bans count your visitors, not Cloudflare. `cloudflare off` turns it off ([Cloudflare](#your-own-reverse-proxy)) |
 | `sudo openalgo-ctl reset [instance]` | Start fresh after a forgotten password (see [below](#your-login-setup-two-factor-sign-in-and-a-forgotten-password)) |
 
 `restart`, `backup`, `setup`, `two-factor` and `reset` stop a running
@@ -772,7 +775,7 @@ To undo a host setting, delete its file and apply the change:
 | `/var/lib/openalgo/<instance>` | A native instance's data folder (owner `openalgo`, readable by that user only) |
 | `/etc/openalgo/<instance>.conf` | Its ports (`HTTP_PORT`, `WS_PORT`; no secrets) |
 | `/etc/openalgo/<instance>.domain` | Its domain |
-| `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only) |
+| `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only); `<instance>.cloudflare`, Cloudflare's addresses, if you turned that on |
 | `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), `.previous-image` (the image it ran before its last update), and your `docker-compose.override.yaml` |
 | Docker volume `openalgo-<instance>_openalgo_data` | A Docker instance's data folder |
 | `/var/backups/openalgo/<instance>/` | Backups (root only) |

@@ -509,6 +509,42 @@ Feature: OpenAlgo on the trader's own server
     Then each instance's image and the one it ran before are kept
     And the other releases' images are gone, unless a container uses them
 
+  # Source: server/nginx/openalgo.conf.template
+  # Test: server/ci/check-cloudflare.sh "on, from Cloudflare's address"
+  # Test: server/ci/check-cloudflare.sh "on, from any other address"
+  @FR-SRV-46 @server
+  Scenario Outline: Whose address counts behind Cloudflare's proxy
+    Given an instance with Cloudflare <state>
+    When a request from <address> names another address as the visitor
+    Then OpenAlgo counts <counted>
+
+    Examples:
+      | state | address                   | counted                   |
+      | off   | one of Cloudflare's       | Cloudflare's address      |
+      | on    | one of Cloudflare's       | the visitor it names      |
+      | on    | any other address         | the address it comes from |
+
+  # Source: server/install/lib/common.sh
+  # Test: server/ci/test-cloudflare.sh "a web page: not taken as Cloudflare's list"
+  # Test: server/ci/test-cloudflare.sh "every address: not taken as Cloudflare's list"
+  # Test: server/ci/test-cloudflare.sh "update.sh brings Cloudflare's networks up to date"
+  @FR-SRV-46 @server
+  Scenario: Cloudflare's list of addresses is read again
+    Given an instance with Cloudflare on
+    When update.sh reads the list and the answer is Cloudflare's
+    Then nginx believes the addresses in it and no others
+    And an answer that is not such a list, or none, leaves the one in place
+
+  # Source: server/install/openalgo-ctl
+  # Test: server/ci/test-cloudflare.sh "off again leaves nothing behind"
+  # Test: server/ci/test-cloudflare.sh "off is refused without an answer while the domain goes through Cloudflare"
+  @FR-SRV-46 @server
+  Scenario: Cloudflare is turned off
+    Given an instance with Cloudflare on
+    When the operator turns it off
+    Then nginx counts the address each request comes from
+    But while the domain still goes through Cloudflare it asks first
+
   # Source: server/install/install.sh
   # Test: server/ci/test-release-files.sh "install.sh alone uses the latest release's shared file"
   # Test: server/ci/test-release-files.sh "a release this script does not work with runs its own copy"

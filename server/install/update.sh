@@ -308,6 +308,9 @@ prepare_instances() {
     install_nginx_shared
     for i in "$@"; do
         upgrade_site "$i" || true
+        # Cloudflare's addresses as they are now, where they are in use. What
+        # goes wrong leaves the ones in place, and stops no update.
+        [ ! -f "$(cloudflare_file "$i")" ] || (cloudflare_on "$i") || true
     done
     nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t), so nothing was updated. See ${LOG_FILE}."
     systemctl reload nginx || check_status "nginx did not reload."

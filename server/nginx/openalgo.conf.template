@@ -42,6 +42,11 @@ server {
     server_tokens off;
     limit_req_status 429;
     limit_conn_status 429;
+    # Behind Cloudflare's proxy: whom Cloudflare names as the visitor, on a
+    # request from one of Cloudflare's own addresses only. Off unless
+    # `sudo openalgo-ctl cloudflare on @INSTANCE@` wrote the file; written
+    # as a pattern, since nginx takes a pattern that matches nothing.
+    include /etc/openalgo/proxy/@INSTANCE@.cloudflar[e];
     # The app's largest request is a Historify upload (100 MiB of data plus
     # 1 MiB of form); the app refuses anything over a route's own limit.
     client_max_body_size 101m;
