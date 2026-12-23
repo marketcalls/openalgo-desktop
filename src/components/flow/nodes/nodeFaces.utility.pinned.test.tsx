@@ -123,10 +123,10 @@ describe('F-683 the utility nodes', () => {
   })
 
   it.each([
-    ['info', 'INFO', 'text-blue-400'],
-    ['warn', 'WARN', 'text-yellow-400'],
-    ['error', 'ERROR', 'text-red-400'],
-    ['debug', 'INFO', 'text-muted-foreground'],
+    ['info', 'INFO', 'text-text-2'],
+    ['warn', 'WARN', 'text-warning'],
+    ['error', 'ERROR', 'text-loss'],
+    ['debug', 'INFO', 'text-text-2'],
   ])('Log tags a %s entry %s in %s', (level, tag, colour) => {
     const el = face('log', { level, message: 'Entry placed' })
     expect(leaf(el, tag, 'div').classList.contains(colour)).toBe(true)
@@ -166,7 +166,7 @@ describe('F-683 the utility nodes', () => {
     expect(has(el, 'Use: {{entry}}')).toBe(true)
   })
 
-  it('Variable truncates the value at 20 characters and falls back to Set, var and -', () => {
+  it('Variable truncates the value at 20 characters and falls back to Set, var and --', () => {
     const el = face('variable', { operation: 'set', value: 'abcdefghijklmnopqrstuvwxyz' })
     expect(row(el, '=')).toBe('abcdefghijklmnopqrst')
     const json = face('variable', { operation: 'set', value: { symbol: 'SBIN', qty: 10 } })
@@ -174,7 +174,7 @@ describe('F-683 the utility nodes', () => {
     const blank = face('variable', { operation: 'other' })
     expect(subtitle(blank, 'Variable')).toBe('Set')
     expect(row(blank, 'Name')).toBe('var')
-    expect(row(blank, '=')).toBe('-')
+    expect(row(blank, '=')).toBe('--')
     expect(has(blank, 'Use: {{var}}')).toBe(true)
   })
 
@@ -198,25 +198,22 @@ describe('F-683 the utility nodes', () => {
     expect(has(el, 'result = ...')).toBe(false)
   })
 
-  it.each([
-    ['GET', 'text-green-500'],
-    ['POST', 'text-blue-500'],
-    ['PUT', 'text-orange-500'],
-    ['DELETE', 'text-red-500'],
-    ['PATCH', 'text-purple-500'],
-    ['HEAD', 'text-muted-foreground'],
-  ])('HTTP Request colours %s with %s', (method, colour) => {
-    const el = face('httpRequest', { method })
-    expect(subtitle(el, 'HTTP Request')).toBe('API Call')
-    expect(leaf(el, method, 'span').classList.contains(colour)).toBe(true)
-  })
+  // One tone for every method in v3: green and red are kept for profit and loss.
+  it.each(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD'])(
+    'HTTP Request names the method %s in the text colour',
+    (method) => {
+      const el = face('httpRequest', { method })
+      expect(subtitle(el, 'HTTP Request')).toBe('API Call')
+      expect(leaf(el, method, 'span').classList.contains('text-foreground')).toBe(true)
+    }
+  )
 
   it('HTTP Request is a GET by default, cuts the URL at 20 characters and shows {{output}}', () => {
     const el = face('httpRequest', {
       url: 'https://example.com/hooks/entry',
       outputVariable: 'resp',
     })
-    expect(leaf(el, 'GET', 'span').classList.contains('text-green-500')).toBe(true)
+    expect(leaf(el, 'GET', 'span').classList.contains('text-foreground')).toBe(true)
     expect(has(el, 'https://example.com/...')).toBe(true)
     expect(has(el, '{{resp}}')).toBe(true)
     expect(has(face('httpRequest', { url: 'https://a.in/x' }), 'https://a.in/x')).toBe(true)
@@ -265,7 +262,7 @@ describe('F-685 the group container', () => {
   it('is a dashed box at least 200 by 150 with a target and a source handle', () => {
     const el = face('group')
     expect(box(el).className).toContain(
-      'min-h-[150px] min-w-[200px] rounded-lg border-2 border-dashed'
+      'min-h-[150px] min-w-[200px] rounded-md border-2 border-dashed'
     )
     expect(handles(el)).toEqual([
       { id: null, kind: 'target', position: 'top' },
@@ -274,14 +271,14 @@ describe('F-685 the group container', () => {
   })
 
   it.each([
-    ['blue', 'border-blue-500/30 bg-blue-500/5'],
-    ['green', 'border-buy/30 bg-buy/5'],
-    ['red', 'border-sell/30 bg-sell/5'],
-    ['purple', 'border-purple-500/30 bg-purple-500/5'],
-    ['orange', 'border-orange-500/30 bg-orange-500/5'],
-    ['default', 'border-border/50 bg-muted/20'],
-    [undefined, 'border-border/50 bg-muted/20'],
-    ['teal', 'border-border/50 bg-muted/20'],
+    ['blue', 'border-series-cyan/50 bg-series-cyan/5'],
+    ['green', 'border-series-lime/50 bg-series-lime/5'],
+    ['red', 'border-series-pink/50 bg-series-pink/5'],
+    ['purple', 'border-series-violet/50 bg-series-violet/5'],
+    ['orange', 'border-series-amber/50 bg-series-amber/5'],
+    ['default', 'border-line-strong bg-raised/40'],
+    [undefined, 'border-line-strong bg-raised/40'],
+    ['teal', 'border-line-strong bg-raised/40'],
   ])('a %s group is drawn with %s', (color, classes) => {
     expect(box(face('group', color === undefined ? {} : { color })).className).toContain(classes)
   })
@@ -296,12 +293,12 @@ describe('F-685 the group container', () => {
   it('offers resize handles only while selected, never below 200 by 150', () => {
     const idle = face('group')
     expect(idle.querySelectorAll('.react-flow__resize-control')).toHaveLength(0)
-    expect(box(idle).className).not.toContain('ring-2')
+    expect(box(idle).className).not.toContain('outline-2')
 
     const chosen = face('group', {}, true)
     expect(chosen.querySelectorAll('.react-flow__resize-control.handle')).toHaveLength(4)
     expect(chosen.querySelectorAll('.react-flow__resize-control.line')).toHaveLength(4)
-    expect(box(chosen).className).toContain('ring-2 ring-primary')
+    expect(box(chosen).className).toContain('outline-brand outline-2')
 
     expect(resizer.props.at(-1)).toMatchObject({ minWidth: 200, minHeight: 150, isVisible: true })
     expect(resizer.props.some((p) => p.isVisible === false)).toBe(true)

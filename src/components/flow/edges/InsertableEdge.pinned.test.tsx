@@ -229,32 +229,32 @@ describe('F-690 how the wire is drawn', () => {
     expect(path.getAttribute('fill')).toBe('none')
   })
 
-  it('strokes a plain wire 2px #888888, solid and still', async () => {
+  it('strokes a plain wire 2px in the quiet text tone, solid and still', async () => {
     const { container } = renderCanvas()
     const path = await drawnPath(container)
-    expect(path.getAttribute('stroke-width')).toBe('2')
-    expect(path.getAttribute('stroke')).toBe('#888888')
+    expect(path.style.strokeWidth).toBe('2')
+    expect(path.style.stroke).toBe('var(--text-3)')
     expect(path.getAttribute('stroke-dasharray')).toBeNull()
     expect(path.style.animation).toBe('')
   })
 
-  it('strokes a selected wire 3px #3b82f6', async () => {
+  it('strokes a selected wire 3px in the accent', async () => {
     const { container } = renderCanvas({ selected: true })
     const path = await drawnPath(container)
-    expect(path.getAttribute('stroke-width')).toBe('3')
-    expect(path.getAttribute('stroke')).toBe('#3b82f6')
+    expect(path.style.strokeWidth).toBe('3')
+    expect(path.style.stroke).toBe('var(--brand)')
   })
 
-  it('strokes a hovered wire 3px #3b82f6 and drops back on leaving', async () => {
+  it('strokes a hovered wire 3px in the accent and drops back on leaving', async () => {
     const { container } = renderCanvas()
     const path = await drawnPath(container)
     const hotspot = (await plus()).parentElement as HTMLElement
     fireEvent.mouseEnter(hotspot)
-    await waitFor(() => expect(path.getAttribute('stroke')).toBe('#3b82f6'))
-    expect(path.getAttribute('stroke-width')).toBe('3')
+    await waitFor(() => expect(path.style.stroke).toBe('var(--brand)'))
+    expect(path.style.strokeWidth).toBe('3')
     fireEvent.mouseLeave(hotspot)
-    await waitFor(() => expect(path.getAttribute('stroke')).toBe('#888888'))
-    expect(path.getAttribute('stroke-width')).toBe('2')
+    await waitFor(() => expect(path.style.stroke).toBe('var(--text-3)'))
+    expect(path.style.strokeWidth).toBe('2')
   })
 
   it('dashes an animated wire 5 5 and runs dashdraw 0.5s linear infinite', async () => {
@@ -269,7 +269,7 @@ describe('F-690 how the wire is drawn', () => {
     expect(css).toMatch(/@keyframes dashdraw\s*\{\s*from\s*\{\s*stroke-dashoffset:\s*10;/)
   })
 
-  it('centres a 20px round + at the label point, outside drag and pan', async () => {
+  it('centres a 24px round + at the label point, outside drag and pan', async () => {
     renderCanvas()
     const button = await plus()
     const hotspot = button.parentElement as HTMLElement
@@ -280,7 +280,7 @@ describe('F-690 how the wire is drawn', () => {
     expect(tokens(hotspot)).toEqual(
       expect.arrayContaining(['nodrag', 'nopan', 'pointer-events-auto', 'absolute'])
     )
-    expect(tokens(button)).toEqual(expect.arrayContaining(['h-5', 'w-5', 'rounded-full']))
+    expect(tokens(button)).toEqual(expect.arrayContaining(['size-6', 'rounded-full']))
     expect(button.querySelector('svg')?.classList.contains('lucide-plus')).toBe(true)
   })
 
