@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { readTime } from './sampleFreshness'
+import { readTime } from '@/lib/readTime'
 
 describe('readTime', () => {
   const now = Date.parse('2026-10-23T09:30:00Z') // 3:00 pm IST, 23 Oct

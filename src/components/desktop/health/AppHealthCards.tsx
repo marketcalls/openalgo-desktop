@@ -28,9 +28,9 @@ import { Notice } from '@/components/ui/alert'
 import { CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MISSING, RULE_LINE } from '@/lib/classes'
+import { readTime } from '@/lib/readTime'
 import { cn } from '@/lib/utils'
 import { Panel, STATUS_DOT } from './HealthParts'
-import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 const STORE_NAMES: Record<string, string> = {

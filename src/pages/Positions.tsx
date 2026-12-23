@@ -29,6 +29,7 @@ import {
 } from '@/components/books-a/PositionSettingsDialog'
 import { ActiveFiltersBar, CloseAllPositionsButton } from '@/components/books-a/PositionsBandParts'
 import { BookError } from '@/components/books-b/BookParts'
+import { BookStaleNote } from '@/components/desktop/BookStaleNote'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -43,12 +44,14 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useBookRead } from '@/hooks/useBookRead'
 import { useLivePrice } from '@/hooks/useLivePrice'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { csvFileName } from '@/lib/csvFileName'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -147,7 +150,7 @@ export default function Positions() {
   const [positions, setPositions] = useState<Position[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { error, stale, read } = useBookRead('positions')
   const [showStaleWarning, setShowStaleWarning] = useState(false)
 
   // Page visibility tracking for resource optimization
@@ -217,23 +220,29 @@ export default function Positions() {
       }
 
       if (showRefresh) setIsRefreshing(true)
+      const token = read.begin()
 
       try {
         const response = await tradingApi.getPositions(apiKey)
+        if (!read.isCurrent(token)) return
         if (response.status === 'success' && response.data) {
           setPositions(response.data)
-          setError(null)
+          read.succeeded()
         } else {
-          setError(response.message || 'Failed to fetch positions')
+          read.failed(response.message)
         }
       } catch {
-        setError('Failed to fetch positions')
+        if (read.isCurrent(token)) read.failed()
       } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
+        if (read.isCurrent(token)) {
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, and read.forget() is followed by a new read, so it never sticks
+          setIsLoading(false)
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- as the line above
+          setIsRefreshing(false)
+        }
       }
     },
-    [apiKey]
+    [apiKey, read]
   )
 
   // Initial fetch and visibility-aware polling
@@ -275,10 +284,14 @@ export default function Positions() {
   // Listen for mode changes (live/analyze) and refresh data
   useEffect(() => {
     const unsubscribe = onModeChange(() => {
+      // Desktop: the other mode's rows are never shown, counted or acted on as this one's.
+      read.forget()
+      setPositions([])
+      setIsLoading(true)
       fetchPositions()
     })
     return () => unsubscribe()
-  }, [fetchPositions])
+  }, [fetchPositions, read])
 
   // Get group key for a position
   const getGroupKey = useCallback(
@@ -509,7 +522,7 @@ export default function Positions() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      const filename = `positions_${new Date().toISOString().split('T')[0]}.csv`
+      const filename = csvFileName('positions')
       a.download = filename
       a.click()
       // Revoke the object URL to free memory
@@ -949,6 +962,8 @@ export default function Positions() {
 
       {/* Stale Data Warning */}
       {showStaleWarning && <StaleNotice />}
+
+      <BookStaleNote stale={stale} />
 
       {/* Active Filters Bar */}
       {hasActiveFilters && (

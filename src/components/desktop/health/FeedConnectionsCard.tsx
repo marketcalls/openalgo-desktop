@@ -9,8 +9,8 @@
 
 import { Fragment } from 'react'
 import type { BrokerFeedLosses, CurrentMetrics, FeedConnection, HealthLevel } from '@/api/health'
+import { readTime } from '@/lib/readTime'
 import { AppCard, FEED_NAMES, Row } from './AppHealthCards'
-import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 /** What ended the connection, as `DropCause::name` reports it. */

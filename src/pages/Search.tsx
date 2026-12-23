@@ -38,7 +38,8 @@ import {
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { MICRO, RULE } from '@/lib/classes'
-import { cn } from '@/lib/utils'
+import { csvFileName } from '@/lib/csvFileName'
+import { cn, sanitizeCSV } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 type CopyFormat = 'exchange_symbol' | 'symbol_exchange' | 'symbol' | 'token' | 'broker_symbol'
@@ -53,15 +54,6 @@ const COPY_FORMAT_OPTIONS: { value: CopyFormat; label: string; example: string }
 
 function rowKey(r: { symbol: string; exchange: string; token: string }): string {
   return `${r.exchange}:${r.symbol}:${r.token}`
-}
-
-function escapeCsvField(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return ''
-  const str = String(value)
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
 }
 
 interface SearchResult {
@@ -407,7 +399,7 @@ export default function Search() {
           r.contract_value,
           r.freeze_qty,
         ]
-          .map(escapeCsvField)
+          .map((value) => sanitizeCSV(value))
           .join(',')
       )
     }
@@ -415,10 +407,9 @@ export default function Search() {
     // BOM so Excel detects UTF-8 correctly when the user opens the file
     const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
-    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
     const a = document.createElement('a')
     a.href = url
-    a.download = `openalgo-search-${ts}.csv`
+    a.download = csvFileName('openalgo-search')
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)

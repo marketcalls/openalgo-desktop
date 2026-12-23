@@ -58,7 +58,6 @@ import { NoHealthSamples } from '@/components/desktop/health/NoHealthSamples'
 import { NotRefreshed, NotRefreshedCard } from '@/components/desktop/health/NotRefreshed'
 import {
   formatAge,
-  readTime,
   type SampleFreshness,
   sampleFreshness,
 } from '@/components/desktop/health/sampleFreshness'
@@ -86,6 +85,7 @@ import {
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { BELOW_LG_QUERY } from '@/lib/breakpoints'
 import { MISSING, RULE } from '@/lib/classes'
+import { readTime } from '@/lib/readTime'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { cn } from '@/lib/utils'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'

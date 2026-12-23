@@ -20,6 +20,7 @@ import {
   signTone,
 } from '@/components/books-a/bookStyles'
 import { BookError } from '@/components/books-b/BookParts'
+import { BookStaleNote } from '@/components/desktop/BookStaleNote'
 import { PlaceOrderDialog } from '@/components/trading'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -34,11 +35,13 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useBookRead } from '@/hooks/useBookRead'
 import { calculateLiveStats, useLivePrice } from '@/hooks/useLivePrice'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { csvFileName } from '@/lib/csvFileName'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -70,7 +73,7 @@ export default function Holdings() {
   const [stats, setStats] = useState<HoldingsStats | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { error, stale, read } = useBookRead('holdings')
   const [showStaleWarning, setShowStaleWarning] = useState(false)
   const [orderIntent, setOrderIntent] = useState<HoldingOrderIntent | null>(null)
   // Below 768 the table becomes the phone list.
@@ -118,24 +121,30 @@ export default function Holdings() {
       }
 
       if (showRefresh) setIsRefreshing(true)
+      const token = read.begin()
 
       try {
         const response = await tradingApi.getHoldings(apiKey)
+        if (!read.isCurrent(token)) return
         if (response.status === 'success' && response.data) {
           setHoldings(response.data.holdings || [])
           setStats(response.data.statistics)
-          setError(null)
+          read.succeeded()
         } else {
-          setError(response.message || 'Failed to fetch holdings')
+          read.failed(response.message)
         }
       } catch {
-        setError('Failed to fetch holdings')
+        if (read.isCurrent(token)) read.failed()
       } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
+        if (read.isCurrent(token)) {
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, and read.forget() is followed by a new read, so it never sticks
+          setIsLoading(false)
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- as the line above
+          setIsRefreshing(false)
+        }
       }
     },
-    [apiKey]
+    [apiKey, read]
   )
 
   // Initial fetch and visibility-aware polling
@@ -177,10 +186,15 @@ export default function Holdings() {
   // Listen for mode changes (live/analyze) and refresh data
   useEffect(() => {
     const unsubscribe = onModeChange(() => {
+      // Desktop: the other mode's rows are never shown, counted or acted on as this one's.
+      read.forget()
+      setHoldings([])
+      setStats(null)
+      setIsLoading(true)
       fetchHoldings()
     })
     return () => unsubscribe()
-  }, [fetchHoldings])
+  }, [fetchHoldings, read])
 
   const exportToCSV = () => {
     if (enhancedHoldings.length === 0) {
@@ -215,7 +229,7 @@ export default function Holdings() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      const filename = `holdings_${new Date().toISOString().split('T')[0]}.csv`
+      const filename = csvFileName('holdings')
       a.download = filename
       a.click()
       // Revoke the object URL to free memory
@@ -493,6 +507,8 @@ export default function Holdings() {
 
       {/* Stale Data Warning */}
       {showStaleWarning && <StaleNotice />}
+
+      <BookStaleNote stale={stale} />
 
       {/* Summary: what the holdings are worth leads, in ink. Two by two on a
           phone; on a portrait tablet the value takes the whole first row so

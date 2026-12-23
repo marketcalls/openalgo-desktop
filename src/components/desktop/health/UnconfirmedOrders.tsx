@@ -2,9 +2,9 @@ import { useState } from 'react'
 import { type HeldOrder, markHeldOrderNotPlaced } from '@/api/health'
 import { Button } from '@/components/ui/button'
 import { CardContent } from '@/components/ui/card'
+import { readTime } from '@/lib/readTime'
 import { showToast } from '@/utils/toast'
 import { Panel } from './HealthParts'
-import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 /** 44 high on a phone, where it is tapped. */
