@@ -1,0 +1,50 @@
+{
+  "broker": "upstox",
+  "summary": "An account without Upstox Plus: the connection closes before any 30-level tick, so the replay asks for full only, the book carries 5 levels, and the next Depth 30 ask is answered as 5.",
+  "scenarios": [
+    "reconnect",
+    "first-full-packet",
+    "depth-update",
+    "derivative-oi"
+  ],
+  "instruments": [
+    {
+      "symbol": "NIFTY25NOV26FUT",
+      "exchange": "NFO",
+      "token": "NSE_FO|52175",
+      "brsymbol": "NIFTY FUT 25 NOV 26",
+      "brexchange": "NSE_FO",
+      "expiry": "25-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    },
+    {
+      "symbol": "BANKNIFTY25NOV26FUT",
+      "exchange": "NFO",
+      "token": "NSE_FO|52176",
+      "brsymbol": "BANKNIFTY FUT 25 NOV 26",
+      "brexchange": "NSE_FO",
+      "expiry": "25-NOV-26",
+      "lotsize": 30,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "provenance": {
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "method": "web-script",
+    "sources": [
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter.subscribe",
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter._grant_depth_level",
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter._needed_upstox_mode",
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter._merge_feed",
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter._build_payload",
+      "broker/upstox/streaming/upstox_adapter.py::UpstoxWebSocketAdapter._on_close",
+      "broker/upstox/streaming/upstox_client.py::UpstoxWebSocketClient.subscribe",
+      "test/test_upstox_quote_feed.py"
+    ],
+    "notes": [
+      "Upstox sends 30 levels to Plus accounts on NSE and NFO only, for 50 keys a connection, and ignores a full_d30 request it will not serve: full goes first (web openalgo#2898)."
+    ]
+  },
+  "deviations": []
+}

@@ -463,6 +463,19 @@ pub struct Occupancy {
 /// plan: it must be quick and must not call back into the manager.
 pub type FeedRoom = Arc<dyn Fn(&FeedSubscription, Occupancy) -> Option<String> + Send + Sync>;
 
+/// How many books deeper than its usual ones the broker streams on one
+/// connection of its market feed (`Broker::feed_deep_room`: Upstox, 50
+/// books of 30 levels, openalgo#2898). A book past it is served the usual
+/// levels instead (`feed::bridge`).
+#[derive(Clone)]
+pub struct DeepRoom {
+    /// A Depth subscription asking for more levels than this counts.
+    pub above: u8,
+    pub per_connection: usize,
+    /// What the log says of a book past the room.
+    pub full: Arc<dyn Fn(&FeedSubscription) -> String + Send + Sync>,
+}
+
 /// Whether the session may still open its feed's connection, asked before
 /// every connect and reconnect: `None` connects, `Some` says why not, for
 /// the trader (the session's daily boundary has passed, web

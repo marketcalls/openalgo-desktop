@@ -19,7 +19,7 @@
 
 use super::PoolLimits;
 use crate::brokers::common::streaming::{FeedMode, FeedSubscription, Occupancy};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Change to apply on the live socket.
 #[derive(Debug, Clone)]
@@ -218,7 +218,7 @@ impl Registry {
         subs.iter()
             .filter(|s| !self.entries.contains_key(&s.instrument_key()))
             .map(|s| s.instrument_key())
-            .collect::<std::collections::HashSet<_>>()
+            .collect::<HashSet<_>>()
             .len()
     }
 
@@ -276,6 +276,17 @@ impl Registry {
             }
         }
         change(before, after).map(|d| (conn, d))
+    }
+
+    /// The instruments connection `conn` streams a book of more than
+    /// `above` levels for.
+    pub(super) fn deeper_on(&self, conn: usize, above: u8) -> HashSet<(String, String)> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.conn == conn)
+            .filter(|(_, e)| e.depths.keys().next_back().is_some_and(|d| *d > above))
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Forget `s`'s instrument and every reference to it: the broker will

@@ -724,6 +724,14 @@ pub trait Broker: Send + Sync {
         None
     }
 
+    /// How many books deeper than its usual ones the market feed itself
+    /// carries per connection (`common::streaming::DeepRoom`): Upstox
+    /// streams 30 levels for 50 instruments a connection beside its 5-level
+    /// books. Default: every level it advertises, without a limit.
+    fn feed_deep_room(&self) -> Option<common::streaming::DeepRoom> {
+        None
+    }
+
     /// What the broker's plan lets its deeper-book socket carry: Fyers'
     /// 50-level socket takes 1 symbol on Standard and 5 on Prime, and a
     /// 50-level book past that is served the market feed's 5 levels

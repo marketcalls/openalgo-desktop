@@ -1,0 +1,577 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "adapter": "upstox",
+  "inputs_sha256": "405ce1ae31d65465893cb0055074d283c5b2e0c40181b9d6264baad25585b3c8",
+  "instruments": [
+    {
+      "symbol": "NIFTY25NOV26FUT",
+      "exchange": "NFO",
+      "token": "NSE_FO|52175",
+      "brsymbol": "NIFTY FUT 25 NOV 26",
+      "brexchange": "NSE_FO",
+      "expiry": "25-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    },
+    {
+      "symbol": "RELIANCE",
+      "exchange": "BSE",
+      "token": "BSE_EQ|INE002A01018",
+      "brsymbol": "RELIANCE",
+      "brexchange": "BSE_EQ"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY25NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 30,
+              "broker": "upstox"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 3,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY25NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "upstox"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 8,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "RELIANCE",
+              "exchange": "BSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 5,
+              "broker": "upstox"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 12,
+      "frames": [
+        {
+          "type": "unsubscribe",
+          "status": "success",
+          "message": "Unsubscription processing complete",
+          "successful": [
+            {
+              "symbol": "NIFTY25NOV26FUT",
+              "exchange": "NFO",
+              "mode": "Depth",
+              "status": "success",
+              "broker": "upstox"
+            }
+          ],
+          "failed": [],
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 5,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY25NOV26FUT_DEPTH",
+          "exchange": "NFO",
+          "symbol": "NIFTY25NOV26FUT",
+          "mode": 3,
+          "data": {
+            "symbol": "NIFTY25NOV26FUT",
+            "exchange": "NFO",
+            "token": "NSE_FO|52175",
+            "ltp": 25200.25,
+            "close": 25150.0,
+            "last_trade_quantity": 75,
+            "last_quantity": 75,
+            "volume": 1234575,
+            "average_price": 25210.5,
+            "total_buy_quantity": 5000,
+            "total_sell_quantity": 6000,
+            "oi": 98765.0,
+            "ltt": 1792990800100,
+            "last_trade_time": 1792990800100,
+            "timestamp": 1792990800200,
+            "depth": {
+              "buy": [
+                {
+                  "price": 25200.0,
+                  "quantity": 50
+                },
+                {
+                  "price": 25199.95,
+                  "quantity": 100
+                },
+                {
+                  "price": 25199.9,
+                  "quantity": 150
+                },
+                {
+                  "price": 25199.85,
+                  "quantity": 200
+                },
+                {
+                  "price": 25199.8,
+                  "quantity": 250
+                },
+                {
+                  "price": 25199.75,
+                  "quantity": 300
+                },
+                {
+                  "price": 25199.7,
+                  "quantity": 350
+                },
+                {
+                  "price": 25199.65,
+                  "quantity": 400
+                },
+                {
+                  "price": 25199.6,
+                  "quantity": 450
+                },
+                {
+                  "price": 25199.55,
+                  "quantity": 500
+                },
+                {
+                  "price": 25199.5,
+                  "quantity": 550
+                },
+                {
+                  "price": 25199.45,
+                  "quantity": 600
+                },
+                {
+                  "price": 25199.4,
+                  "quantity": 650
+                },
+                {
+                  "price": 25199.35,
+                  "quantity": 700
+                },
+                {
+                  "price": 25199.3,
+                  "quantity": 750
+                },
+                {
+                  "price": 25199.25,
+                  "quantity": 800
+                },
+                {
+                  "price": 25199.2,
+                  "quantity": 850
+                },
+                {
+                  "price": 25199.15,
+                  "quantity": 900
+                },
+                {
+                  "price": 25199.1,
+                  "quantity": 950
+                },
+                {
+                  "price": 25199.05,
+                  "quantity": 1000
+                },
+                {
+                  "price": 25199.0,
+                  "quantity": 1050
+                },
+                {
+                  "price": 25198.95,
+                  "quantity": 1100
+                },
+                {
+                  "price": 25198.9,
+                  "quantity": 1150
+                },
+                {
+                  "price": 25198.85,
+                  "quantity": 1200
+                },
+                {
+                  "price": 25198.8,
+                  "quantity": 1250
+                },
+                {
+                  "price": 25198.75,
+                  "quantity": 1300
+                },
+                {
+                  "price": 25198.7,
+                  "quantity": 1350
+                },
+                {
+                  "price": 25198.65,
+                  "quantity": 1400
+                },
+                {
+                  "price": 25198.6,
+                  "quantity": 1450
+                },
+                {
+                  "price": 25198.55,
+                  "quantity": 1500
+                }
+              ],
+              "sell": [
+                {
+                  "price": 25200.5,
+                  "quantity": 40
+                },
+                {
+                  "price": 25200.55,
+                  "quantity": 80
+                },
+                {
+                  "price": 25200.6,
+                  "quantity": 120
+                },
+                {
+                  "price": 25200.65,
+                  "quantity": 160
+                },
+                {
+                  "price": 25200.7,
+                  "quantity": 200
+                },
+                {
+                  "price": 25200.75,
+                  "quantity": 240
+                },
+                {
+                  "price": 25200.8,
+                  "quantity": 280
+                },
+                {
+                  "price": 25200.85,
+                  "quantity": 320
+                },
+                {
+                  "price": 25200.9,
+                  "quantity": 360
+                },
+                {
+                  "price": 25200.95,
+                  "quantity": 400
+                },
+                {
+                  "price": 25201.0,
+                  "quantity": 440
+                },
+                {
+                  "price": 25201.05,
+                  "quantity": 480
+                },
+                {
+                  "price": 25201.1,
+                  "quantity": 520
+                },
+                {
+                  "price": 25201.15,
+                  "quantity": 560
+                },
+                {
+                  "price": 25201.2,
+                  "quantity": 600
+                },
+                {
+                  "price": 25201.25,
+                  "quantity": 640
+                },
+                {
+                  "price": 25201.3,
+                  "quantity": 680
+                },
+                {
+                  "price": 25201.35,
+                  "quantity": 720
+                },
+                {
+                  "price": 25201.4,
+                  "quantity": 760
+                },
+                {
+                  "price": 25201.45,
+                  "quantity": 800
+                },
+                {
+                  "price": 25201.5,
+                  "quantity": 840
+                },
+                {
+                  "price": 25201.55,
+                  "quantity": 880
+                },
+                {
+                  "price": 25201.6,
+                  "quantity": 920
+                },
+                {
+                  "price": 25201.65,
+                  "quantity": 960
+                },
+                {
+                  "price": 25201.7,
+                  "quantity": 1000
+                },
+                {
+                  "price": 25201.75,
+                  "quantity": 1040
+                },
+                {
+                  "price": 25201.8,
+                  "quantity": 1080
+                },
+                {
+                  "price": 25201.85,
+                  "quantity": 1120
+                },
+                {
+                  "price": 25201.9,
+                  "quantity": 1160
+                },
+                {
+                  "price": 25201.95,
+                  "quantity": 1200
+                }
+              ],
+              "timestamp": 1792990800200
+            }
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY25NOV26FUT_QUOTE",
+          "exchange": "NFO",
+          "symbol": "NIFTY25NOV26FUT",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY25NOV26FUT",
+            "exchange": "NFO",
+            "token": "NSE_FO|52175",
+            "ltp": 25200.25,
+            "close": 25150.0,
+            "last_trade_quantity": 75,
+            "last_quantity": 75,
+            "volume": 1234575,
+            "average_price": 25210.5,
+            "total_buy_quantity": 5000,
+            "total_sell_quantity": 6000,
+            "oi": 98765.0,
+            "ltt": 1792990800100,
+            "last_trade_time": 1792990800100,
+            "timestamp": 1792990800200
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "upstox",
+          "serves": [
+            3
+          ]
+        },
+        {
+          "client": "b",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 3,
+          "broker": "upstox",
+          "serves": []
+        },
+        {
+          "client": "b",
+          "publication": 1,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "upstox",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "line": 10,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "BSE_RELIANCE_DEPTH",
+          "exchange": "BSE",
+          "symbol": "RELIANCE",
+          "mode": 3,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "BSE",
+            "token": "BSE_EQ|INE002A01018",
+            "ltp": 1300.05,
+            "close": 1290.0,
+            "last_trade_quantity": 75,
+            "last_quantity": 75,
+            "volume": 1234575,
+            "average_price": 25210.5,
+            "total_buy_quantity": 5000,
+            "total_sell_quantity": 6000,
+            "oi": 98765.0,
+            "ltt": 1792990800300,
+            "last_trade_time": 1792990800300,
+            "timestamp": 1792990800400,
+            "depth": {
+              "buy": [
+                {
+                  "price": 1300.0,
+                  "quantity": 50
+                },
+                {
+                  "price": 1299.95,
+                  "quantity": 100
+                },
+                {
+                  "price": 1299.9,
+                  "quantity": 150
+                },
+                {
+                  "price": 1299.85,
+                  "quantity": 200
+                },
+                {
+                  "price": 1299.8,
+                  "quantity": 250
+                }
+              ],
+              "sell": [
+                {
+                  "price": 1300.1,
+                  "quantity": 40
+                },
+                {
+                  "price": 1300.15,
+                  "quantity": 80
+                },
+                {
+                  "price": 1300.2,
+                  "quantity": 120
+                },
+                {
+                  "price": 1300.25,
+                  "quantity": 160
+                },
+                {
+                  "price": 1300.3,
+                  "quantity": 200
+                }
+              ],
+              "timestamp": 1792990800400
+            }
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "c",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "upstox",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "line": 14,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY25NOV26FUT_QUOTE",
+          "exchange": "NFO",
+          "symbol": "NIFTY25NOV26FUT",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY25NOV26FUT",
+            "exchange": "NFO",
+            "token": "NSE_FO|52175",
+            "ltp": 25210.25,
+            "close": 25150.0,
+            "last_trade_quantity": 75,
+            "last_quantity": 75,
+            "volume": 1234575,
+            "average_price": 25210.5,
+            "total_buy_quantity": 5000,
+            "total_sell_quantity": 6000,
+            "oi": 98765.0,
+            "ltt": 1792990801100,
+            "last_trade_time": 1792990801100,
+            "timestamp": 1792990801200
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "b",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "upstox",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

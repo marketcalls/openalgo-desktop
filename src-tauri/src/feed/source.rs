@@ -273,12 +273,12 @@ pub trait MarketDataSource: Send + Sync + 'static {
         vec![DEFAULT_DEPTH]
     }
 
-    /// Whether a Depth subscription of `key` at `depth` levels would be
-    /// served at the main feed's levels rather than on the broker's
-    /// deeper-book socket: the socket did not start or was refused, or the
-    /// broker's plan has no room on it (Fyers' 50-level symbols). Its
-    /// acknowledgment then names what the broker's web adapter names
-    /// (`dialect::main_levels_ack`). Default: never.
+    /// Whether a Depth subscription of `key` at `depth` levels is served, or
+    /// would be, at the main feed's levels rather than its own: the
+    /// broker's deeper-book socket did not start or was refused, or the
+    /// broker has no room for the book (Fyers' 50-level symbols, Upstox's
+    /// 30-level ones). Its acknowledgment then names what the broker's web
+    /// adapter names (`dialect::main_levels_ack`). Default: never.
     fn serves_main_levels(&self, _key: &InstrumentKey, _depth: u8) -> bool {
         false
     }

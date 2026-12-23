@@ -269,9 +269,10 @@ impl BrokerBridge {
         self.route(key).map(|(applied, _)| applied)
     }
 
-    /// `applied_for`, and the plan's words for a deep book the broker's
-    /// plan has no room for on the depth socket (served the main feed's
-    /// levels instead).
+    /// `applied_for`, and the broker's words for a deep book it has no room
+    /// for, on the depth socket (its plan) or on the main feed (Upstox's 50
+    /// books of 30 levels a connection): served the main feed's levels
+    /// instead.
     fn route(&self, key: &DesiredKey) -> Result<(Applied, Option<String>), String> {
         let sub = self
             .subscription(key)
@@ -279,7 +280,10 @@ impl BrokerBridge {
         let deep = *self.deep.lock();
         let down = *self.deep_down.lock();
         if key.1 != Mode::Depth || (deep != Some(key.2) && down != Some(key.2)) {
-            return Ok((Applied::Main(sub), None));
+            return Ok(match self.no_room_on_main(&sub) {
+                Some(why) => (Applied::Main(deep::on_main_levels(sub)), Some(why)),
+                None => (Applied::Main(sub), None),
+            });
         }
         let refused = self.depth_manager.status().refusal().is_some();
         let fell_back = self.state.lock().deep_books.fell_back.contains(key);
@@ -411,9 +415,10 @@ impl BrokerBridge {
 
     /// Take `keys` on the managers in broker session `session`: the quote
     /// on the main feed first, then the deep book of a deep key (its quote
-    /// goes again when the book is refused). A book the broker's plan has no
-    /// room for on the depth socket is served the main feed's levels instead
-    /// (`deep`), taken in the same session.
+    /// goes again when the book is refused). A book the broker has no room
+    /// for on the depth socket, or on the main feed at its own levels, is
+    /// served the main feed's levels instead (`deep`), taken in the same
+    /// session.
     async fn admit(&self, generation: u64, session: Option<u64>, keys: Vec<DesiredKey>) {
         let mut answers: Vec<(DesiredKey, SourceOutcome, Option<Applied>)> = Vec::new();
         let mut routed = Vec::new();
@@ -441,9 +446,19 @@ impl BrokerBridge {
         let books = deep.iter().map(|(_, s)| s.clone()).collect();
         let deep_outcomes = self.take(&self.depth_manager, session, books).await;
         let mut quotes_back = Vec::new();
-        // Refused because another subscribe took the plan's last book
-        // meanwhile: served the main feed's levels, as routed then.
-        let mut by_plan = Vec::new();
+        // Refused because another subscribe, or an earlier member of this
+        // one, took the last book meanwhile: served the main feed's levels,
+        // as routed then.
+        let mut by_plan: Vec<(usize, FeedSubscription, String)> = routed
+            .iter()
+            .enumerate()
+            .filter_map(|(i, (_, a))| match a {
+                Applied::Main(s) if outcomes[i].is_err() => {
+                    Some((i, s.clone(), self.no_room_on_main(s)?))
+                }
+                _ => None,
+            })
+            .collect();
         for ((i, book), outcome) in deep.iter().zip(deep_outcomes) {
             let Err(why) = outcome else {
                 continue;
@@ -455,10 +470,13 @@ impl BrokerBridge {
             }
         }
         for (i, served) in self.books_on_main_levels(session, by_plan).await {
-            match served {
-                Ok(main) => routed[i].1 = Applied::Main(main),
-                Err(why) => outcomes[i] = Err(why),
-            }
+            outcomes[i] = match served {
+                Ok(main) => {
+                    routed[i].1 = Applied::Main(main);
+                    Ok(())
+                }
+                Err(why) => Err(why),
+            };
         }
         if !quotes_back.is_empty() {
             let _ = self.manager.unsubscribe_for(session, quotes_back).await;

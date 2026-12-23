@@ -467,9 +467,10 @@ pub fn order_event(u: &OrderUpdate, broker: &str, generation: u64) -> Event {
 
 /// The session broker's hooks on its market data manager, before the pool
 /// connects: what its feed refuses (`feed_refusal`), its step before a
-/// new instrument (`Broker::feed_presubscribe`) and its plan's room
-/// (`Broker::feed_room`). Public so the feed corpus
-/// wires a session's market feed as a session does.
+/// new instrument (`Broker::feed_presubscribe`), its plan's room
+/// (`Broker::feed_room`) and how many deeper books a connection carries
+/// (`Broker::feed_deep_room`). Public so the feed corpus wires a session's
+/// market feed as a session does.
 pub fn install_market_hooks(
     websocket: &WebSocketManager,
     broker: &Arc<dyn Broker>,
@@ -480,6 +481,7 @@ pub fn install_market_hooks(
     websocket.set_let_go(broker.feed_let_go());
     websocket.set_held(broker.feed_held());
     websocket.set_room(broker.feed_room());
+    websocket.set_deep_room(broker.feed_deep_room());
 }
 
 /// What the session's broker refuses on its feed, for every consumer of it

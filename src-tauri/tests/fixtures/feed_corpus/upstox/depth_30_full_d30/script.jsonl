@@ -1,0 +1,15 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO"}], "mode": 3, "depth": 30}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO", "status": "success", "mode": "Depth", "depth": 30, "broker": "upstox"}], "message": "Subscription processing complete", "broker": "upstox"}}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full"}}}, {"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full_d30"}}}]}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO", "status": "success", "mode": "Quote", "depth": 5, "broker": "upstox"}], "message": "Subscription processing complete", "broker": "upstox"}}
+{"step": "note", "text": "The Quote holder adds nothing at Upstox: the key is already in full_d30."}
+{"step": "push", "frame": "frames/thirty.hex"}
+{"step": "receive", "client": "a", "frame": "expected/depth_30.json"}
+{"step": "receive", "client": "b", "frame": "expected/quote_30.json"}
+{"step": "send", "client": "c", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "BSE"}], "mode": 3, "depth": 30}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "BSE", "status": "success", "mode": "Depth", "depth": 5, "broker": "upstox"}], "message": "Subscription processing complete", "broker": "upstox"}}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["BSE_EQ|INE002A01018"], "mode": "full"}}}]}
+{"step": "push", "frame": "frames/bse.hex"}
+{"step": "receive", "client": "c", "frame": "expected/depth_bse.json"}
+{"step": "send", "client": "a", "message": {"action": "unsubscribe", "symbols": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO", "mode": "Depth", "status": "success", "broker": "upstox"}], "failed": [], "broker": "upstox"}}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full"}}}], "note": "The one sub that changes the key's mode; no unsubscribe."}
+{"step": "push", "frame": "frames/five.hex"}
+{"step": "receive", "client": "b", "frame": "expected/quote_5.json"}

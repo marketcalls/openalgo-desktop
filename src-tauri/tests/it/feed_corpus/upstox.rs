@@ -51,5 +51,7 @@ corpus_cases!(
         order_lifecycle,
         book_clear,
         auction_fields_expire,
+        depth_30_full_d30,
+        depth_30_refused_serves_five,
     ]
 );

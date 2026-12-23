@@ -1,0 +1,71 @@
+{
+  "broker": "upstox",
+  "data": {
+    "average_price": 25210.5,
+    "close": 1290.0,
+    "depth": {
+      "buy": [
+        {
+          "price": 1300.0,
+          "quantity": 50
+        },
+        {
+          "price": 1299.95,
+          "quantity": 100
+        },
+        {
+          "price": 1299.9,
+          "quantity": 150
+        },
+        {
+          "price": 1299.85,
+          "quantity": 200
+        },
+        {
+          "price": 1299.8,
+          "quantity": 250
+        }
+      ],
+      "sell": [
+        {
+          "price": 1300.1,
+          "quantity": 40
+        },
+        {
+          "price": 1300.15,
+          "quantity": 80
+        },
+        {
+          "price": 1300.2,
+          "quantity": 120
+        },
+        {
+          "price": 1300.25,
+          "quantity": 160
+        },
+        {
+          "price": 1300.3,
+          "quantity": 200
+        }
+      ],
+      "timestamp": 1792990800400
+    },
+    "exchange": "BSE",
+    "last_quantity": 75,
+    "last_trade_quantity": 75,
+    "last_trade_time": 1792990800300,
+    "ltp": 1300.05,
+    "ltt": 1792990800300,
+    "oi": 98765.0,
+    "symbol": "RELIANCE",
+    "timestamp": 1792990800400,
+    "token": "BSE_EQ|INE002A01018",
+    "total_buy_quantity": 5000,
+    "total_sell_quantity": 6000,
+    "volume": 1234575
+  },
+  "exchange": "BSE",
+  "mode": 3,
+  "symbol": "RELIANCE",
+  "type": "market_data"
+}

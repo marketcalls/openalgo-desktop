@@ -19,13 +19,18 @@
 //!   `_tbt_cap_reached`, openalgo#2735): the book is served the main feed's
 //!   levels for as long as it is held, as the web's adapter falls back.
 //!
+//! A broker may stream its deeper books on the main feed itself and only
+//! so many of them (Upstox: 50 books of 30 levels a connection,
+//! openalgo#2898): a book past that is served the main feed's levels in the
+//! same way.
+//!
 //! The acknowledgement names the depth the broker's web adapter names
 //! (`dialect::subscribe_depth`, and `dialect::main_levels_ack` for a book
 //! served the main feed's levels); the frames carry the levels streamed.
 
 use super::apply::Applied;
 use super::{BrokerBridge, DesiredKey, State};
-use crate::brokers::common::streaming::{FeedEvent, FeedSubscription};
+use crate::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
 use crate::feed::source::{InstrumentKey, Mode, DEFAULT_DEPTH};
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -108,6 +113,16 @@ pub(super) fn on_main_levels(sub: FeedSubscription) -> FeedSubscription {
 }
 
 impl BrokerBridge {
+    /// The broker's words when the main feed has no room for `sub` as a book
+    /// deeper than its usual levels; `None` when it has, or for any other
+    /// subscription.
+    pub(super) fn no_room_on_main(&self, sub: &FeedSubscription) -> Option<String> {
+        if sub.mode != FeedMode::Depth || sub.depth <= DEFAULT_DEPTH {
+            return None;
+        }
+        self.manager.room_for(sub).err()
+    }
+
     /// Whether a Depth subscription of `key` at `depth` levels is served at
     /// the main feed's levels now: where it is held, if it is (a book the
     /// plan sent to the main feed stays there after the plan's book is
@@ -122,8 +137,8 @@ impl BrokerBridge {
         matches!(applied, Ok(Applied::Main(s)) if s.depth != depth)
     }
 
-    /// The deep books the plan had no room for, routed or refused on the
-    /// depth socket, served the main feed's levels instead: each is taken
+    /// The deep books the broker had no room for, on the depth socket or the
+    /// main feed, served the main feed's levels instead: each is taken
     /// at Depth on the main feed in broker session `session`, or answers why
     /// not. The trader is told in the log, in the web's words.
     pub(super) async fn books_on_main_levels(

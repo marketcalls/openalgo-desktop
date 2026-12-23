@@ -1,0 +1,9 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO"}], "mode": 3, "depth": 30}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY25NOV26FUT", "exchange": "NFO", "status": "success", "mode": "Depth", "depth": 30, "broker": "upstox"}], "message": "Subscription processing complete", "broker": "upstox"}}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full"}}}, {"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full_d30"}}}]}
+{"step": "drop_upstream", "note": "Upstox reports no plan and gives no reason: a close with no 30-level tick is the refusal."}
+{"step": "upstream_connected", "connection": 2}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52175"], "mode": "full"}}}], "connection": 2}
+{"step": "push", "frame": "frames/five.hex"}
+{"step": "receive", "client": "a", "frame": "expected/depth_5.json"}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "BANKNIFTY25NOV26FUT", "exchange": "NFO"}], "mode": 3, "depth": 30}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "BANKNIFTY25NOV26FUT", "exchange": "NFO", "status": "success", "mode": "Depth", "depth": 5, "broker": "upstox"}], "message": "Subscription processing complete", "broker": "upstox"}}
+{"step": "upstream_receives", "frames": [{"binary_json": {"guid": "<any>", "method": "sub", "data": {"instrumentKeys": ["NSE_FO|52176"], "mode": "full"}}}], "connection": 2}

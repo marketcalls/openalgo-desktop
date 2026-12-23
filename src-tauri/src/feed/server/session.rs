@@ -366,17 +366,11 @@ impl Session {
         }
         let supported = source.supported_depths(&key.exchange);
         match subscribe_depth(broker, mode, requested_depth, &supported) {
-            Some((streamed, named)) => {
-                // A deeper book served at the main feed's levels is named as
-                // the broker's web adapter names it (Fyers: 5).
-                let named = main_levels_ack(broker)
-                    .filter(|_| mode == Mode::Depth && source.serves_main_levels(key, streamed))
-                    .map_or(named, Some);
-                self.shared
-                    .registry
-                    .subscribe(self.id, key, mode, streamed)
-                    .map(|admission| (streamed, named, admission))
-            }
+            Some((streamed, named)) => self
+                .shared
+                .registry
+                .subscribe(self.id, key, mode, streamed)
+                .map(|admission| (streamed, named, admission)),
             None => Err(format!(
                 "Depth level {} is not supported by this broker",
                 requested_depth
@@ -492,6 +486,16 @@ impl Session {
         broker: &str,
     ) -> Vec<p::SubscribeItem> {
         let limit = self.shared.cfg.op_timeout;
+        let source = self.shared.registry.source();
+        // A deeper book served at the main feed's levels is named as the
+        // broker's web adapter names it (Fyers and Upstox: 5), read once the
+        // source answered: the last book free goes to one item of a batch,
+        // and the items after it are served those levels.
+        let served = |key: &InstrumentKey, streamed: u8, named: Option<i64>| {
+            main_levels_ack(broker)
+                .filter(|_| mode == Mode::Depth && source.serves_main_levels(key, streamed))
+                .map_or(named, Some)
+        };
         let answers = futures_util::future::join_all(pending.into_iter().map(|item| async move {
             match item {
                 Subscribing::Answered(r) => (None, r),
@@ -505,6 +509,7 @@ impl Session {
                 } => {
                     let replacing = admission.replacing();
                     let outcome = within(limit, admission.answer(), NOT_TAKEN_IN_TIME).await;
+                    let named = served(&key, streamed, named);
                     let settle = (key, streamed, replacing, outcome.clone());
                     let r = match outcome {
                         Ok(()) => p::SubscribeItem::Ok {

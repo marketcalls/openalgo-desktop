@@ -5,7 +5,9 @@
 
 use super::super::tests::{fast, server, sub, wait_for};
 use super::super::*;
-use crate::brokers::common::streaming::{FeedEvent, FeedMode, Message, Occupancy, WsRequest};
+use crate::brokers::common::streaming::{
+    DeepRoom, FeedEvent, FeedMode, FeedRoom, Message, Occupancy, WsRequest,
+};
 use crate::brokers::mock::MockFeed;
 use std::sync::atomic::Ordering;
 
@@ -199,4 +201,40 @@ async fn a_broker_that_lets_go_frees_the_plan_at_once() {
     assert_eq!(m.stats().connects.load(Ordering::Relaxed), 1);
     m.disconnect().await.unwrap();
     srv.abort();
+}
+
+/// A 30-level book of `symbol`, as Upstox's `full_d30`.
+fn thirty(symbol: &str) -> FeedSubscription {
+    FeedSubscription {
+        depth: 30,
+        ..sub(symbol, FeedMode::Depth)
+    }
+}
+
+/// Web test_symbol_past_the_50th_gets_5_levels_until_one_is_freed
+/// (openalgo#2898): each connection carries so many deeper books, counted
+/// across every consumer in the step that places them, whether the
+/// instrument is new or held in another mode; the usual levels, and another
+/// reference to a book already streamed, are never counted.
+#[tokio::test]
+async fn a_connection_takes_so_many_deeper_books() {
+    let m = WebSocketManager::with_config(large());
+    m.set_deep_room(Some(DeepRoom {
+        above: 5,
+        per_connection: 2,
+        full: Arc::new(|s| format!("{} gets 5 levels", s.symbol)),
+    }));
+    m.admit(vec![ltp("C"), sub("D", FeedMode::Depth)]).await;
+    let answers = m
+        .admit(vec![thirty("A"), thirty("B"), thirty("C"), thirty("A")])
+        .await;
+    let full = Err("C gets 5 levels".to_string());
+    assert_eq!(answers, [Ok(()), Ok(()), full.clone(), Ok(())]);
+    assert_eq!(m.room_for(&thirty("C")), full);
+    assert_eq!(m.room_for(&thirty("B")), Ok(()));
+    assert_eq!(m.room_for(&sub("E", FeedMode::Depth)), Ok(()));
+    assert!(m.subscribe(vec![thirty("E")]).await.is_err());
+
+    m.unsubscribe(vec![thirty("B")]).await.unwrap();
+    assert_eq!(m.admit(vec![thirty("C")]).await, [Ok(())]);
 }

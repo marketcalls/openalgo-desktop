@@ -8,9 +8,13 @@
 //!   signed query is never logged.
 //! * Subscribe: a BINARY frame holding JSON
 //!   `{"guid","method":"sub"|"unsub","data":{"instrumentKeys":[..],"mode"}}`;
-//!   OpenAlgo mode 1 is `ltpc`, modes 2 and 3 are `full` (5-level depth;
-//!   `full_d30` is Plus-only and never sent). Per-mode key caps are
+//!   OpenAlgo mode 1 is `ltpc`, modes 2 and 3 are `full` (5-level depth),
+//!   and a book of 30 levels is `full_d30` (Plus accounts, NSE and NFO, 50
+//!   keys a connection: `super::thirty_levels`). Per-mode key caps are
 //!   enforced client side.
+//! * A `full_d30` key is sent in `full` first (web openalgo#2898): Upstox
+//!   ignores a `full_d30` it will not serve and leaves the key in the mode
+//!   it was in, so it then streams 5 levels rather than nothing.
 //! * Frames: protobuf `FeedResponse` (`super::proto`); prices are rupees.
 //!   The feeds map is keyed by instrument key, matched to subscriptions
 //!   exactly or by the part after `|`. Ticks are incremental, so each is
@@ -23,10 +27,11 @@
 
 use super::feed_snapshot::Snapshot;
 use super::mapping::{oa_symbol, order_update_status};
-use super::proto::FeedResponse;
+use super::proto::{FeedResponse, RequestMode};
+use super::thirty_levels::ThirtyLevels;
 use crate::brokers::common::streaming::{
-    now_ms, ping, BrokerFeed, FeedEvent, FeedMode, FeedSubscription, Message, OrderUpdate,
-    PrepareError, WsRequest, WEB_ORDER_PING_INTERVAL, WEB_PING_TIMEOUT,
+    now_ms, ping, BrokerFeed, Ended, FeedEvent, FeedMode, FeedSubscription, Message, OrderUpdate,
+    PrepareError, Reconnect, WsRequest, WEB_ORDER_PING_INTERVAL, WEB_PING_TIMEOUT,
 };
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::error::{AppError, Result};
@@ -35,6 +40,7 @@ use async_trait::async_trait;
 use prost::Message as _;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
@@ -59,14 +65,6 @@ pub fn mode_combined_limit(mode: &str) -> usize {
     match mode {
         "ltpc" | "option_greeks" => 2000,
         _ => 1500,
-    }
-}
-
-/// OpenAlgo mode -> Upstox wire mode.
-pub fn wire_mode(mode: FeedMode) -> &'static str {
-    match mode {
-        FeedMode::Ltp => "ltpc",
-        FeedMode::Quote | FeedMode::Depth => "full",
     }
 }
 
@@ -205,16 +203,32 @@ pub struct UpstoxFeed {
     /// The merged quote per instrument key (removed with the subscription,
     /// cleared on a new connection).
     snapshots: HashMap<String, Snapshot>,
+    /// Whether the account is served 30-level books, for the session.
+    thirty_levels: Arc<ThirtyLevels>,
+    /// `full_d30` was asked for on this connection, so its close can be
+    /// read as a refusal.
+    asked_thirty: bool,
 }
 
 impl UpstoxFeed {
-    pub fn new(authorizer: Authorizer, _symbols: SymbolResolver) -> Self {
+    pub fn new(authorizer: Authorizer, thirty_levels: Arc<ThirtyLevels>) -> Self {
         Self {
             authorizer,
             socket_url: None,
             subs: HashMap::new(),
             live: HashMap::new(),
             snapshots: HashMap::new(),
+            thirty_levels,
+            asked_thirty: false,
+        }
+    }
+
+    /// The Upstox mode `s` streams in.
+    fn wire_mode(&self, s: &FeedSubscription) -> &'static str {
+        match s.mode {
+            FeedMode::Ltp => "ltpc",
+            FeedMode::Depth if self.thirty_levels.carries(s) => "full_d30",
+            FeedMode::Quote | FeedMode::Depth => "full",
         }
     }
 
@@ -287,8 +301,15 @@ impl UpstoxFeed {
 
     fn sub_frames_for(&mut self, mode: &'static str, keys: Vec<String>) -> Vec<Message> {
         let keys = self.admit(mode, keys);
+        let sent: &[&str] = match mode {
+            "full_d30" if !keys.is_empty() => {
+                self.asked_thirty = true;
+                &["full", "full_d30"]
+            }
+            _ => &[mode],
+        };
         keys.chunks(mode_key_limit(mode))
-            .map(|c| sub_frame("sub", c, Some(mode)))
+            .flat_map(|c| sent.iter().map(|m| sub_frame("sub", c, Some(m))))
             .collect()
     }
 
@@ -329,6 +350,9 @@ impl UpstoxFeed {
         };
         let mut out = Vec::new();
         for (key, feed) in resp.feeds {
+            if feed.request_mode == RequestMode::FullD30 as i32 {
+                self.thirty_levels.confirm();
+            }
             let Some((ik, sub)) = self.find_sub(&key).map(|(k, s)| (k.clone(), s.clone())) else {
                 tracing::debug!("No Upstox subscription for feed key {}", key);
                 continue;
@@ -377,7 +401,18 @@ impl BrokerFeed for UpstoxFeed {
         // ticks after a reconnect show only what they carry.
         self.live.clear();
         self.snapshots.clear();
+        self.asked_thirty = false;
         Vec::new()
+    }
+
+    /// A close with `full_d30` asked for and no 30-level tick yet: the next
+    /// connection asks for `full` (`thirty_levels`). A connection the app
+    /// ends itself never comes here.
+    fn on_ended(&mut self, ended: Ended<'_>) -> Reconnect {
+        if matches!(ended, Ended::Closed { .. }) && self.asked_thirty {
+            self.thirty_levels.closed_unanswered();
+        }
+        Reconnect::Backoff
     }
 
     fn heartbeat(&self) -> Option<(Duration, Message)> {
@@ -387,13 +422,6 @@ impl BrokerFeed for UpstoxFeed {
     fn subscribe_frames(&mut self, subs: &[FeedSubscription]) -> Vec<Message> {
         let mut by_mode: Vec<(&'static str, Vec<String>)> = Vec::new();
         for s in subs {
-            if s.depth > 5 {
-                tracing::warn!(
-                    "Upstox streams 5 depth levels; {} level(s) requested for {} are served as 5",
-                    s.depth,
-                    s.symbol
-                );
-            }
             let ik = instrument_key(&s.brexchange, &s.token);
             self.subs.insert(
                 ik.clone(),
@@ -404,7 +432,7 @@ impl BrokerFeed for UpstoxFeed {
                     mode: s.mode,
                 },
             );
-            let m = wire_mode(s.mode);
+            let m = self.wire_mode(s);
             match by_mode.iter_mut().find(|(x, _)| *x == m) {
                 Some((_, v)) => v.push(ik),
                 None => by_mode.push((m, vec![ik])),
@@ -436,21 +464,17 @@ impl BrokerFeed for UpstoxFeed {
 
     fn mode_change_frames(
         &mut self,
-        old: &FeedSubscription,
+        _old: &FeedSubscription,
         new: &FeedSubscription,
     ) -> Vec<Message> {
         let ik = instrument_key(&new.brexchange, &new.token);
         if let Some(s) = self.subs.get_mut(&ik) {
             s.mode = new.mode;
         }
-        if wire_mode(old.mode) == wire_mode(new.mode) {
-            // Quote <-> depth share the `full` stream: only the
-            // normalisation changes.
-            return Vec::new();
-        }
         // One `sub` in the new mode moves the key (web openalgo#2377): no
-        // unsubscribe, so its merged quote stays.
-        self.sub_frames_for(wire_mode(new.mode), vec![ik])
+        // unsubscribe, so its merged quote stays. A key live in that mode
+        // already (Quote and 5-level depth share `full`) sends nothing.
+        self.sub_frames_for(self.wire_mode(new), vec![ik])
     }
 
     fn parse(&mut self, msg: &Message) -> Vec<FeedEvent> {

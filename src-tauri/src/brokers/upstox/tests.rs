@@ -714,7 +714,7 @@ fn feed() -> UpstoxFeed {
             "http://127.0.0.1:9",
             "token-not-used-here",
         ),
-        master(),
+        std::sync::Arc::default(),
     )
 }
 
@@ -892,6 +892,8 @@ fn market_ff() -> proto::MarketFullFeed {
 
 /// Web test/test_upstox_quote_feed.py (openalgo#2377).
 mod quote_feed;
+/// The same file's 30-level depth (openalgo#2898).
+mod thirty_levels;
 
 fn response(feeds: Vec<(&str, proto::Feed)>) -> Vec<u8> {
     proto::FeedResponse {

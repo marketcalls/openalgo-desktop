@@ -23,10 +23,11 @@ pub mod proto;
 pub mod streaming;
 #[cfg(test)]
 mod tests;
+mod thirty_levels;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
+use crate::brokers::common::streaming::{BrokerFeed, DeepRoom, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
@@ -35,6 +36,8 @@ use async_trait::async_trait;
 use pacing::WindowLimiter;
 use reqwest::{Method, StatusCode};
 use serde_json::Value;
+use std::sync::Arc;
+use thirty_levels::ThirtyLevels;
 
 pub const API_URL: &str = "https://api.upstox.com";
 pub const HFT_URL: &str = "https://api-hft.upstox.com";
@@ -123,6 +126,8 @@ pub struct UpstoxBroker {
     symbols: SymbolResolver,
     order_limiter: WindowLimiter,
     standard_limiter: WindowLimiter,
+    /// Whether this session's account is served 30-level books.
+    thirty_levels: Arc<ThirtyLevels>,
 }
 
 impl UpstoxBroker {
@@ -138,6 +143,7 @@ impl UpstoxBroker {
             symbols,
             order_limiter: WindowLimiter::order(),
             standard_limiter: WindowLimiter::standard(),
+            thirty_levels: Arc::default(),
         }
     }
 
@@ -492,8 +498,22 @@ impl Broker for UpstoxBroker {
         Self::bearer(auth)?;
         Ok(Box::new(streaming::UpstoxFeed::new(
             streaming::Authorizer::market(self.http.clone(), &self.urls.api, auth.raw()),
-            self.symbols.clone(),
+            self.thirty_levels.clone(),
         )))
+    }
+
+    /// 30 levels on NSE and NFO while the account is served them (web
+    /// openalgo#2898), on the market feed's own connections.
+    fn feed_depth_levels(&self, exchange: &str) -> Vec<u8> {
+        self.thirty_levels.levels_on(exchange)
+    }
+
+    fn feed_deep_room(&self) -> Option<DeepRoom> {
+        Some(ThirtyLevels::room())
+    }
+
+    async fn on_logout(&self) {
+        self.thirty_levels.reset();
     }
 
     fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {
