@@ -1,0 +1,24 @@
+{
+  "broker": "upstox",
+  "data": {
+    "average_price": 25210.5,
+    "close": 25150.0,
+    "exchange": "NFO",
+    "last_quantity": 75,
+    "last_trade_quantity": 75,
+    "last_trade_time": 1792990800100,
+    "ltp": 25200.25,
+    "ltt": 1792990800100,
+    "oi": 98765.0,
+    "symbol": "NIFTY25NOV26FUT",
+    "timestamp": 1792990800200,
+    "token": "NSE_FO|52175",
+    "total_buy_quantity": 5000,
+    "total_sell_quantity": 6000,
+    "volume": 1234575
+  },
+  "exchange": "NFO",
+  "mode": 2,
+  "symbol": "NIFTY25NOV26FUT",
+  "type": "market_data"
+}

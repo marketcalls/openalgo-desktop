@@ -25,8 +25,8 @@
 //! is a bounded broadcast whose slow receivers see `Lagged` and skip ahead.
 
 use crate::brokers::common::streaming::{
-    BrokerFeed, ConnectGate, FeedHeld, FeedLetGo, FeedRefusal, FeedRoom, FeedSubscription,
-    MarketEvent, Presubscribe, StopKind,
+    BrokerFeed, ConnectGate, FeedHeld, FeedLetGo, FeedRefusal, FeedSubscription, MarketEvent,
+    Presubscribe, StopKind,
 };
 use crate::error::{AppError, Result};
 use parking_lot::Mutex;
@@ -34,7 +34,7 @@ use serde::Serialize;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
 use tokio::task::JoinHandle;
 
 mod admission;
@@ -182,6 +182,9 @@ struct Running {
     cmd: mpsc::Sender<Command>,
     task: JoinHandle<()>,
     status: watch::Receiver<FeedStatus>,
+    /// Tells a socket that is closed because it carries nothing
+    /// (`BrokerFeed::idle_close`) that something was placed on it.
+    wake: Arc<Notify>,
     /// The whole sets its sessions send, for a broker that answers them
     /// itself (`admission`).
     sets: Option<admission::Sets>,
@@ -220,8 +223,8 @@ pub struct WebSocketManager {
     /// The broker's own words for a subscribe past the room, where its web
     /// adapter refuses before the pool does (`set_room_refusal`).
     room_refusal: Mutex<Option<&'static str>>,
-    /// The broker's plan, asked before the pool's room (`room`).
-    room: Mutex<Option<FeedRoom>>,
+    /// The broker's own limits, asked before the pool's room (`room`).
+    rooms: Mutex<room::Rooms>,
     /// Asked before each connection's every connect (`set_connect_gate`);
     /// shared with the socket tasks.
     gate: Arc<Mutex<Option<ConnectGate>>>,
@@ -268,7 +271,7 @@ impl WebSocketManager {
             let_go: Mutex::new(None),
             held: Mutex::new(None),
             room_refusal: Mutex::new(None),
-            room: Mutex::new(None),
+            rooms: Mutex::default(),
             gate: Arc::default(),
             #[cfg(test)]
             after_forget: Mutex::new(None),
@@ -319,6 +322,14 @@ impl WebSocketManager {
             conn,
             session: self.packets.latest(),
         }
+    }
+
+    /// Test hook: a manager with a pool's room, no feed connected.
+    #[cfg(test)]
+    pub(crate) fn with_room(limits: PoolLimits) -> Self {
+        let m = Self::new();
+        m.registry.lock().set_limits(limits);
+        m
     }
 
     /// Test hook: how many listen for ticks now.
@@ -492,7 +503,7 @@ impl WebSocketManager {
         *self.let_go.lock() = None;
         *self.held.lock() = None;
         *self.room_refusal.lock() = None;
-        *self.room.lock() = None;
+        *self.rooms.lock() = room::Rooms::default();
         *self.gate.lock() = None;
         self.status.send_replace(FeedStatus::Disconnected);
         Ok(())
@@ -567,16 +578,13 @@ impl WebSocketManager {
             if reg.ended(session) {
                 return Ok(());
             }
-            if let Some(why) = room::refused_by_plan_all(rule.as_ref(), &reg, &subs) {
+            let open = |c: usize| usable.get(c).copied().unwrap_or(true);
+            if let Some(why) = room::refused_by_plan_all(&rule, &reg, &subs, &open) {
                 return Err(AppError::Validation(why));
             }
-            let open = |c: usize| usable.get(c).copied().unwrap_or(true);
             let free: usize = (0..reg.limits.connections)
                 .filter(|c| open(*c))
-                .map(|c| {
-                    let held = reg.per_conn.get(c).copied().unwrap_or(0);
-                    reg.limits.per_connection.saturating_sub(held)
-                })
+                .map(|c| reg.room_on(c))
                 .sum();
             if reg.new_instruments(&subs) > free {
                 return Err(AppError::Validation(self.no_room(&reg)));
@@ -648,7 +656,7 @@ impl WebSocketManager {
                         continue;
                     }
                 };
-                if let Some(why) = room::refused_by_plan(rule.as_ref(), &reg, &s) {
+                if let Some(why) = room::refused_by_plan(&rule, &reg, &s, &open) {
                     by_plan.note(&s, &why);
                     answers.push(Err(why));
                     placed.push(None);
@@ -774,6 +782,8 @@ mod admission_tests;
 mod broker_session_tests;
 #[cfg(test)]
 mod deadline_tests;
+#[cfg(test)]
+mod on_demand_tests;
 #[cfg(test)]
 mod packet_tests;
 #[cfg(test)]

@@ -417,7 +417,7 @@ fn history_resolution_chunks_and_candles() {
     assert_eq!(fyers_resolution("D").unwrap(), "1D");
     assert!(fyers_resolution("W").is_err());
     assert!(fyers_resolution("1d").is_err());
-    assert_eq!(chunk_days("1D"), 300);
+    assert_eq!(chunk_days("1D"), 366);
     assert_eq!(chunk_days("15S"), 25);
     assert_eq!(chunk_days("5"), 60);
     assert!(wants_oi("NFO") && wants_oi("CDS") && !wants_oi("NSE") && !wants_oi("BCD"));
@@ -444,6 +444,31 @@ fn history_resolution_chunks_and_candles() {
     let c = parse_candles(&rows, true);
     assert_eq!(c[1].oi, 13_031_500);
     assert_eq!(parse_candles(&rows, false)[1].oi, 0);
+
+    // Web test_candles_with_and_without_open_interest_share_a_chunk: a
+    // future's older candles stop at volume in the same reply.
+    for (rows, oi) in [
+        (
+            json!([[1, 1, 2, 0.5, 1.5, 100], [2, 1, 2, 0.5, 1.5, 100, 900]]),
+            [0, 900],
+        ),
+        (
+            json!([[1, 1, 2, 0.5, 1.5, 100, 900], [2, 1, 2, 0.5, 1.5, 100]]),
+            [900, 0],
+        ),
+        (
+            json!([
+                [1, 1, 2, 0.5, 1.5, 100, null],
+                [2, 1, 2, 0.5, 1.5, 100, 900]
+            ]),
+            [0, 900],
+        ),
+    ] {
+        let rows: Vec<Vec<Value>> = serde_json::from_value(rows).unwrap();
+        let c = parse_candles(&rows, true);
+        assert_eq!([c[0].oi, c[1].oi], oi);
+        assert_eq!([c[0].volume, c[1].volume], [100, 100]);
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -565,6 +590,7 @@ fn fyers_errors_are_trader_facing() {
     assert!(is_throttle_body(
         &json!({"s": "error", "code": 429, "message": "request limit reached"})
     ));
+    assert!(is_throttle_body(&json!({"s": "error", "code": -429})));
     assert!(!is_throttle_body(&json!({"s": "ok", "code": 200})));
 }
 

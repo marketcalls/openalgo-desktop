@@ -115,7 +115,7 @@ class AdapterShim:
         # The depth the adapter last subscribed each key at: the web
         # adapter's own record, which its unsubscribe (no depth) uses.
         self.depth: dict[tuple, int] = {}
-        self.shadow = ShadowAdapter(glue.web_root, glue.broker, glue.master)
+        self.shadow = ShadowAdapter(glue.web_root, glue.broker, glue.master, glue.reply_state)
         # Per adapter call of a send: whether its answer is the web adapter's.
         self.answers: list[bool] = []
 
@@ -131,7 +131,7 @@ class AdapterShim:
         return {"status": "success"}
 
     def _row(self, symbol, exchange):
-        return self.glue.master.by_symbol(symbol, exchange)
+        return self.glue.row(symbol, exchange)
 
     def subscribe(self, symbol, exchange, mode, depth_level):
         row = self._row(symbol, exchange)

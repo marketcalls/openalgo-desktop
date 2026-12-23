@@ -19,7 +19,7 @@
 
 use super::PoolLimits;
 use crate::brokers::common::streaming::{FeedMode, FeedSubscription, Occupancy};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Change to apply on the live socket.
 #[derive(Debug, Clone)]
@@ -198,27 +198,44 @@ impl Registry {
             .collect()
     }
 
-    /// Where `s` goes: its instrument's connection, else the first one
-    /// `usable` says may take it that has room; `None` when none has.
+    /// Whether connection `conn` carries anything.
+    pub(super) fn holds_on(&self, conn: usize) -> bool {
+        self.per_conn.get(conn).is_some_and(|n| *n > 0)
+    }
+
+    /// What connection `conn` has room for more of, counting what it let go
+    /// of that the broker still counts (a Dhan 200-level socket carries the
+    /// one instrument it was opened for until it closes).
+    pub(super) fn room_on(&self, conn: usize) -> usize {
+        let lingering = self.lingering.values().filter(|c| **c == conn).count();
+        let held = self.per_conn.get(conn).copied().unwrap_or(0);
+        self.limits.per_connection.saturating_sub(held + lingering)
+    }
+
+    /// Where `s` goes: its instrument's connection, also one that still
+    /// carries it after a release, else the first one `usable` says may take
+    /// it that has room; `None` when none has.
     pub(super) fn place(
         &self,
         s: &FeedSubscription,
         usable: &dyn Fn(usize) -> bool,
     ) -> Option<usize> {
-        if let Some(e) = self.entries.get(&s.instrument_key()) {
+        let key = s.instrument_key();
+        if let Some(e) = self.entries.get(&key) {
             return Some(e.conn);
         }
-        (0..self.limits.connections).find(|c| {
-            usable(*c) && self.per_conn.get(*c).copied().unwrap_or(0) < self.limits.per_connection
-        })
+        if let Some(conn) = self.lingering.get(&key).filter(|c| usable(**c)) {
+            return Some(*conn);
+        }
+        (0..self.limits.connections).find(|c| usable(*c) && self.room_on(*c) > 0)
     }
 
-    /// Instruments among `subs` that no reference names yet.
+    /// Instruments among `subs` that no connection carries yet.
     pub(super) fn new_instruments(&self, subs: &[FeedSubscription]) -> usize {
         subs.iter()
-            .filter(|s| !self.entries.contains_key(&s.instrument_key()))
             .map(|s| s.instrument_key())
-            .collect::<std::collections::HashSet<_>>()
+            .filter(|key| self.is_new(key))
+            .collect::<HashSet<_>>()
             .len()
     }
 
@@ -276,6 +293,17 @@ impl Registry {
             }
         }
         change(before, after).map(|d| (conn, d))
+    }
+
+    /// The instruments connection `conn` streams a book of more than
+    /// `above` levels for.
+    pub(super) fn deeper_on(&self, conn: usize, above: u8) -> HashSet<(String, String)> {
+        self.entries
+            .iter()
+            .filter(|(_, e)| e.conn == conn)
+            .filter(|(_, e)| e.depths.keys().next_back().is_some_and(|d| *d > above))
+            .map(|(key, _)| key.clone())
+            .collect()
     }
 
     /// Forget `s`'s instrument and every reference to it: the broker will

@@ -454,7 +454,7 @@ fn a_full_tick_after_a_book_carries_that_book() {
         &mut map,
         &key,
         LastBook::of(&book, session(1)).expect("a book"),
-        false,
+        None,
     );
 
     let mut next = full_tick("SBIN", "NSE");
@@ -474,7 +474,7 @@ fn a_full_tick_after_a_book_carries_that_book() {
     let q = snapshot_update(key.clone(), &merge(Some(&s), &quote, session(1))).expect("a price");
     assert!(q.depth.is_none(), "a Quote packet reaches no Depth holder");
     let mut replaced = HashMap::from([(key.clone(), s.clone())]);
-    forget_session(&mut replaced, false, session(2));
+    forget_session(&mut replaced, None, session(2));
     let fresh = merge(replaced.get(&key), &next, session(2));
     assert!(
         snapshot_update(key.clone(), &fresh)
@@ -490,7 +490,7 @@ fn a_full_tick_after_a_book_carries_that_book() {
     let s_none = merge(Some(&s), &bookless, session(1));
     let none = snapshot_update(key.clone(), &s_none).expect("a price");
     assert!(
-        none.depth.is_none() && none.deep_book.is_none(),
+        none.depth.is_none() && none.deep.is_empty(),
         "never the old book"
     );
     let again =
@@ -506,7 +506,7 @@ fn a_full_tick_after_a_book_carries_that_book() {
         &mut early,
         &key,
         LastBook::of(&book, session(1)).expect("a book"),
-        false,
+        None,
     );
     let s = merge(early.get(&key), &next, session(1));
     assert!(

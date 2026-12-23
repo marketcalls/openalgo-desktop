@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "zerodha",
   "inputs_sha256": "0fb1aa083bbf3b70d8a611d1a02baba506959c5888ecd80da0cf24ae0b01ea55",
   "instruments": [

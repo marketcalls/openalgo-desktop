@@ -34,6 +34,9 @@ SEGMENTS = {"1010": "nse_cm", "1011": "nse_fo", "1120": "mcx_fo", "1210": "bse_c
 
 class Fyers(Glue):
     broker = "fyers"
+    # No plan budget (`_admit` then lets every symbol in): the plan is a
+    # setting, and no case reaches its symbol total.
+    reply_state = {"_budget": None}
     sources = [
         Source(
             "broker/fyers/streaming/fyers_hsm_websocket.py",

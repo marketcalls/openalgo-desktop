@@ -44,7 +44,7 @@ CATALOG = ROOT / "src-tauri/src/brokers/catalog.rs"
 OUT = ROOT / "docs/port/feed-parity-matrix.md"
 
 COLUMNS = [("ltp", "LTP"), ("quote", "Quote"), (5, "Depth 5"), (20, "Depth 20"), (30, "Depth 30"),
-           (50, "Depth 50"), ("orders", "Order updates")]
+           (50, "Depth 50"), (200, "Depth 200"), ("orders", "Order updates")]
 MODES = {"ltp": 1, "quote": 2, "depth": 3}
 HARNESS_CASE = ROOT / "src-tauri/tests/it/feed_corpus/harness/case.rs"
 APPROVALS = CORPUS / "approvals.json"

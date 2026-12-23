@@ -292,7 +292,7 @@ fn place_and_modify_payloads_are_typed() {
     let o = resolved(&m, "NIFTY25APR2422500CE", "NFO", "SL");
     assert_eq!(o.validity, Validity::Day);
     assert_eq!(
-        place_payload(&o, as_set(&o)).unwrap(),
+        place_payload(&o, as_set(&o), "oa0123456789abcdef").unwrap(),
         json!({
             "exchangeSegment": "NSEFO",
             "exchangeInstrumentID": 43210,
@@ -304,12 +304,12 @@ fn place_and_modify_payloads_are_typed() {
             "orderQuantity": 50,
             "limitPrice": 101.5,
             "stopPrice": 100.0,
-            "orderUniqueIdentifier": "openalgo",
+            "orderUniqueIdentifier": "oa0123456789abcdef",
         })
     );
     let mut idx = o.clone();
     idx.exchange = Exchange::NseIndex;
-    assert!(place_payload(&idx, as_set(&idx)).is_none());
+    assert!(place_payload(&idx, as_set(&idx), "oa").is_none());
     let md = ResolvedModify::resolve(
         "1200001",
         &ModifyOrderRequest {
@@ -337,7 +337,7 @@ fn place_and_modify_payloads_are_typed() {
         order_type: "MARKET",
         limit: 0.0,
     };
-    let x = exit_payload("NSECM", &json!("2885"), "MIS", -7, market);
+    let x = exit_payload("NSECM", &json!("2885"), "MIS", -7, market, "oa1");
     assert_eq!(x["orderSide"], "BUY");
     assert_eq!(x["orderQuantity"], 7);
     assert_eq!(x["orderType"], "MARKET");

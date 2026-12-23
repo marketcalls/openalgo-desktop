@@ -20,6 +20,7 @@ mod data;
 mod funds;
 pub mod mapping;
 pub mod master_contract;
+mod option_chains;
 mod orders;
 pub mod proto;
 #[cfg(test)]
@@ -424,6 +425,26 @@ impl Broker for NubraBroker {
 
     async fn get_quote(&self, auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
         data::get_quote(self, auth, key).await.map_err(redact)
+    }
+
+    async fn get_multiquotes(
+        &self,
+        auth: &AuthToken,
+        keys: &[QuoteKey],
+    ) -> Result<Vec<QuoteResult>> {
+        data::get_multiquotes(self, auth, keys)
+            .await
+            .map_err(redact)
+    }
+
+    async fn get_chain_quotes(
+        &self,
+        auth: &AuthToken,
+        req: &ChainQuoteRequest,
+    ) -> Result<ChainQuotes> {
+        data::get_chain_quotes(self, auth, &req.keys)
+            .await
+            .map_err(redact)
     }
 
     async fn get_market_depth(&self, auth: &AuthToken, key: &QuoteKey) -> Result<MarketDepth> {

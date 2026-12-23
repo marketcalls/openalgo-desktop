@@ -49,7 +49,7 @@ mod catch_up;
 mod limits;
 use catch_up::SessionDay;
 pub use catch_up::{catch_up_orders, CatchUpSession, OrderCatchUp};
-pub use limits::{deep_book_timeout, pool_limits};
+pub use limits::{deep_book_silence, pool_limits};
 #[cfg(test)]
 mod relay_tests;
 
@@ -74,8 +74,9 @@ pub enum OrderSource {
 pub struct BrokerRuntime {
     /// The broker's order-update socket.
     pub order_ws: Arc<WebSocketManager>,
-    /// The broker's deeper-book socket (Fyers 50, Dhan 20).
-    pub depth_ws: Arc<WebSocketManager>,
+    /// The broker's deeper-book sockets, shallowest first (Fyers 50; Dhan
+    /// 20 and 200).
+    pub depth_ws: [Arc<WebSocketManager>; bridge::DEEP_SOCKETS],
     /// Master contract download claims (one per broker).
     pub claims: DownloadClaims,
     /// A refresh at the master contract cutoff waiting out a running
@@ -103,7 +104,7 @@ impl BrokerRuntime {
     pub fn new() -> Self {
         Self {
             order_ws: Arc::new(WebSocketManager::new()),
-            depth_ws: Arc::new(WebSocketManager::new()),
+            depth_ws: std::array::from_fn(|_| Arc::new(WebSocketManager::new())),
             claims: DownloadClaims::default(),
             cutoff: Mutex::new(None),
             tasks: Arc::new(Mutex::new(JoinSet::new())),
@@ -285,8 +286,10 @@ impl BrokerRuntime {
         while tasks.join_next().await.is_some() {}
         let _ = ctx.websocket.end_session(ended).await;
         let _ = self.order_ws.disconnect().await;
-        let _ = self.depth_ws.end_session(ended).await;
-        // Only once both managers forgot what the bridge applied: what it
+        for depth_ws in &self.depth_ws {
+            let _ = depth_ws.end_session(ended).await;
+        }
+        // Only once the managers forgot what the bridge applied: what it
         // records from here is checked against the ended session.
         ctx.bridge.reset();
         *self.order_source.lock() = OrderSource::None;
@@ -326,6 +329,7 @@ async fn start_session(
         Arc::new(move |exchange: &str| b.feed_refusal(exchange))
     };
     ctx.bridge.set_exchange_refusal(refusal);
+    ctx.bridge.set_symbol_depths(broker.symbol_depths());
 
     // A feed that cannot stream makes feed subscribes say why (WS-01).
     match broker.create_feed(&auth) {
@@ -351,7 +355,7 @@ async fn start_session(
         }
     }
 
-    start_deep_feed(&ctx, &broker, &auth).await;
+    start_deep_feeds(&ctx, &broker, &auth).await;
     // Feed clients that were already subscribed are applied now that the
     // master and the sockets are in place. Without a master they wait: a
     // later download or cache reload resyncs them.
@@ -385,61 +389,62 @@ async fn start_session(
     tracing::info!("Broker session for {} is streaming", id);
 }
 
-/// The broker's deeper-book socket (Fyers 50, Dhan 20), when it streams
-/// deeper books than its market feed. One that does not start serves those
-/// depths at the market feed's levels, acknowledged as the broker's web
+/// The broker's deeper-book sockets (Fyers 50; Dhan 20 and 200), one for
+/// each level it advertises above its market feed's. One that does not
+/// start serves its depth a step down, acknowledged as the broker's web
 /// adapter does (`feed::bridge::deep`).
-async fn start_deep_feed(ctx: &AppState, broker: &Arc<dyn Broker>, auth: &AuthToken) {
-    let Some(levels) = broker
-        .capabilities()
-        .depth_levels
-        .iter()
-        .copied()
-        .find(|l| *l > 5)
-    else {
-        return;
-    };
-    let feed = broker.create_depth_feed(auth, levels);
-    connect_deep_feed(&ctx.runtime.depth_ws, &ctx.bridge, broker, levels, feed).await;
+async fn start_deep_feeds(ctx: &AppState, broker: &Arc<dyn Broker>, auth: &AuthToken) {
+    let advertised = broker.capabilities().depth_levels.iter().copied();
+    let deep = advertised.filter(|l| *l > crate::feed::source::DEFAULT_DEPTH);
+    for (socket, (levels, depth_ws)) in deep.zip(&ctx.runtime.depth_ws).enumerate() {
+        let make = {
+            let (b, auth) = (broker.clone(), auth.clone());
+            move || b.create_depth_feed(&auth, levels)
+        };
+        connect_deep_feed(depth_ws, &ctx.bridge, broker, (socket, levels), make).await;
+    }
 }
 
-/// Start `broker`'s `levels`-level book socket from `feed` on `depth_ws`
-/// and tell `bridge` how its books are served: on that socket while the
-/// broker's plan has room for them (`Broker::depth_feed_room`), falling
-/// back after the broker's silence timeout (`limits::deep_book_timeout`),
-/// or at the market feed's levels when the feed could not be made. Public
-/// so the feed corpus wires a session's deep books as a session does.
+/// Start `broker`'s `socket`, for books of `levels`, on `depth_ws` with the
+/// feeds `make` gives (one a connection) and tell `bridge` how its books are
+/// served: on that socket while the broker has room for them
+/// (`Broker::depth_feed_room`, `limits::depth_limits`), stepping down after
+/// the broker's silence timeout (`limits::deep_book_silence`), or a step
+/// down when the feed could not be made. Public so the feed corpus wires a
+/// session's deep books as a session does.
 pub async fn connect_deep_feed(
     depth_ws: &WebSocketManager,
     bridge: &bridge::BrokerBridge,
     broker: &Arc<dyn Broker>,
-    levels: u8,
-    feed: Result<Box<dyn BrokerFeed>, AppError>,
+    (socket, levels): (usize, u8),
+    make: impl Fn() -> Result<Box<dyn BrokerFeed>, AppError> + Send + Sync + 'static,
 ) {
     depth_ws.set_room(broker.depth_feed_room());
     let broker = broker.id();
-    depth_ws.set_room_refusal(limits::depth_room_refusal(broker));
-    let started = match feed {
-        Ok(feed) => depth_ws
-            .connect_pool(
-                feed,
-                Arc::new(|| None::<Box<dyn BrokerFeed>>),
-                limits::depth_limits(broker),
-            )
-            .await
-            .map_err(|e| e.to_string()),
+    depth_ws.set_room_refusal(limits::depth_room_refusal(broker, levels));
+    let started = match make() {
+        Ok(feed) => {
+            let more: FeedFactory = Arc::new(move || make().ok());
+            let limits = limits::depth_limits(broker, levels);
+            let started = depth_ws.connect_pool(feed, more, limits).await;
+            started.map_err(|e| e.to_string())
+        }
         Err(e) => Err(e.to_string()),
     };
-    match started {
-        Ok(()) => {
-            bridge.set_deep_levels(Some(levels));
-            bridge.set_deep_book_timeout(limits::deep_book_timeout(broker));
-        }
-        Err(e) => {
-            tracing::warn!("Market depth feed for {} not started: {}", broker, e);
-            bridge.set_deep_unavailable(levels);
-        }
+    if let Err(e) = &started {
+        tracing::warn!(
+            "{}-level depth feed for {} not started: {}",
+            levels,
+            broker,
+            e
+        );
     }
+    let feed = bridge::DeepFeed {
+        levels,
+        started: started.is_ok(),
+        silence: limits::deep_book_silence(broker, levels),
+    };
+    bridge.set_deep_feed(socket, feed);
 }
 
 /// The web's `OrderUpdateEvent` payload, stamped with its session.
@@ -467,9 +472,10 @@ pub fn order_event(u: &OrderUpdate, broker: &str, generation: u64) -> Event {
 
 /// The session broker's hooks on its market data manager, before the pool
 /// connects: what its feed refuses (`feed_refusal`), its step before a
-/// new instrument (`Broker::feed_presubscribe`) and its plan's room
-/// (`Broker::feed_room`). Public so the feed corpus
-/// wires a session's market feed as a session does.
+/// new instrument (`Broker::feed_presubscribe`), its plan's room
+/// (`Broker::feed_room`) and how many deeper books a connection carries
+/// (`Broker::feed_deep_room`). Public so the feed corpus wires a session's
+/// market feed as a session does.
 pub fn install_market_hooks(
     websocket: &WebSocketManager,
     broker: &Arc<dyn Broker>,
@@ -480,6 +486,7 @@ pub fn install_market_hooks(
     websocket.set_let_go(broker.feed_let_go());
     websocket.set_held(broker.feed_held());
     websocket.set_room(broker.feed_room());
+    websocket.set_deep_room(broker.feed_deep_room());
 }
 
 /// What the session's broker refuses on its feed, for every consumer of it

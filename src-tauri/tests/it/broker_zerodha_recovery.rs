@@ -7,6 +7,7 @@
 //! drops the connection without answering.
 
 use crate::broker_support::symbols;
+use crate::lost_answer::serve_or_drop;
 use openalgo_desktop_lib::brokers::common::outcome::{classify, placing, PlaceOutcome};
 use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::zerodha::ZerodhaBroker;
@@ -16,8 +17,6 @@ use serde_json::json;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
-use tokio::net::{TcpListener, TcpStream};
 
 #[derive(Default)]
 struct Kite {
@@ -28,41 +27,6 @@ struct Kite {
     /// The order book shows the order from this read on (1 = the first);
     /// 0 never.
     shows_from: AtomicUsize,
-}
-
-/// One request: the request line and the body.
-async fn read_request(s: &mut TcpStream) -> Option<(String, String)> {
-    let mut got = Vec::new();
-    let mut buf = [0u8; 4096];
-    let head_end = loop {
-        if let Some(i) = got.windows(4).position(|w| w == b"\r\n\r\n") {
-            break i + 4;
-        }
-        let n = s.read(&mut buf).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        got.extend_from_slice(&buf[..n]);
-    };
-    let head = String::from_utf8_lossy(&got[..head_end]).to_string();
-    let len = head
-        .lines()
-        .find_map(|l| {
-            let (k, v) = l.split_once(':')?;
-            k.eq_ignore_ascii_case("content-length")
-                .then(|| v.trim().parse::<usize>().ok())?
-        })
-        .unwrap_or(0);
-    while got.len() < head_end + len {
-        let n = s.read(&mut buf).await.ok()?;
-        if n == 0 {
-            return None;
-        }
-        got.extend_from_slice(&buf[..n]);
-    }
-    let line = head.lines().next().unwrap_or("").to_string();
-    let body = String::from_utf8_lossy(&got[head_end..head_end + len]).to_string();
-    Some((line, body))
 }
 
 fn book(kite: &Kite) -> String {
@@ -82,42 +46,24 @@ fn book(kite: &Kite) -> String {
     json!({"status": "success", "data": rows}).to_string()
 }
 
-async fn serve(kite: Arc<Kite>) -> String {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let base = format!("http://{}", l.local_addr().unwrap());
-    tokio::spawn(async move {
-        while let Ok((mut s, _)) = l.accept().await {
-            let kite = kite.clone();
-            tokio::spawn(async move {
-                while let Some((line, body)) = read_request(&mut s).await {
-                    if line.starts_with("POST /orders/regular") {
-                        kite.posts.fetch_add(1, Ordering::SeqCst);
-                        let tag = body
-                            .split('&')
-                            .find_map(|kv| kv.strip_prefix("tag="))
-                            .map(str::to_string);
-                        *kite.tag.lock() = tag;
-                        // The order is taken; the answer never comes back.
-                        return;
-                    }
-                    let answer = if line.starts_with("GET /orders ") {
-                        book(&kite)
-                    } else {
-                        json!({"status": "error", "message": "unexpected"}).to_string()
-                    };
-                    let reply = format!(
-                        "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\n\r\n{}",
-                        answer.len(),
-                        answer
-                    );
-                    if s.write_all(reply.as_bytes()).await.is_err() {
-                        return;
-                    }
-                }
-            });
-        }
-    });
-    base
+/// Kite's answer to one request, or `None` to drop the connection: the
+/// order is taken and the answer never comes back.
+fn answer(kite: &Kite, line: &str, body: &str) -> Option<(u16, String)> {
+    if line.starts_with("POST /orders/regular") {
+        kite.posts.fetch_add(1, Ordering::SeqCst);
+        let tag = body
+            .split('&')
+            .find_map(|kv| kv.strip_prefix("tag="))
+            .map(str::to_string);
+        *kite.tag.lock() = tag;
+        return None;
+    }
+    let text = if line.starts_with("GET /orders ") {
+        book(kite)
+    } else {
+        json!({"status": "error", "message": "unexpected"}).to_string()
+    };
+    Some((200, text))
 }
 
 fn order() -> ResolvedOrder {
@@ -141,7 +87,8 @@ fn order() -> ResolvedOrder {
 }
 
 async fn place(kite: &Arc<Kite>, window: Duration) -> PlaceOutcome {
-    let base = serve(kite.clone()).await;
+    let fake = kite.clone();
+    let base = serve_or_drop(move |line, body| answer(&fake, line, body)).await;
     let b = ZerodhaBroker::with_base_url(symbols(), base).with_recovery_window(window);
     let auth = AuthToken::new("kitekey:accesstok");
     classify(&placing(b.place_order(&auth, &order())).await)

@@ -27,7 +27,7 @@ const BSE: &str = concat!(
 );
 
 fn checked(seg: &str, body: &str) -> Vec<SymToken> {
-    segment("RMoney", seg, body, parse_segment(seg, body, &CONFIG.hooks)).unwrap()
+    segment(seg, body, parse_segment(seg, body, &CONFIG.hooks))
 }
 
 #[test]
@@ -63,14 +63,6 @@ fn cash_rows_are_eq_and_the_newest_listing_wins() {
             ("TATA", "BSE", "950", "EQ"),
         ]
     );
-}
-
-#[test]
-fn a_segment_without_usable_rows_stops_the_refresh() {
-    let e = segment("RMoney", "NSEFO", "", Vec::new()).unwrap_err();
-    assert!(e
-        .to_string()
-        .contains("RMoney NSE F&O symbol file had no usable rows"));
 }
 
 #[test]

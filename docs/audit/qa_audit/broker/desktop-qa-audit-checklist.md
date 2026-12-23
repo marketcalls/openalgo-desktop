@@ -684,7 +684,7 @@ capability gate returns **501** and that 501 is itself the assertion.
 | WS-07 | **Subscribe LTP, multiple symbols in one message** | Frames for every symbol |
 | WS-08 | **Subscribe Quote, single and multiple** | `mode: 2` frames with `ltp`, `open`, `high`, `low`, `close`, `volume`, `timestamp` |
 | WS-09 | **Subscribe Depth, single and multiple**, `depth: 5` | `mode: 3` frames with 5 buy + 5 sell levels, `totalbuyqty`, `totalsellqty` |
-| WS-10 | Depth levels 20 / 30 / 50 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
+| WS-10 | Depth levels 20 / 30 / 50 / 200 | Only for levels `get_supported_depth_levels()` claims. An over-declared level surfaces as a client-side `UNSUPPORTED_DEPTH_LEVEL`; an under-declared one means a working feature is unreachable. Both are findings |
 | WS-11 | **Every exchange in `supported_exchanges`** | LTP, Quote and Depth each verified per exchange |
 | WS-12 | **Indices — `NSE_INDEX` and `BSE_INDEX`** | Subscribe succeeds and frames arrive. Index streaming frequently uses a separate broker exchange code from index REST quotes |
 | WS-13 | **Quote frame sanity — no zero values** | `bid`, `ask`, `open`, `high`, `low`, `close`, `volume` are non-zero for a liquid instrument. A `close` of `0.02` or similar is the classic binary-offset bug |

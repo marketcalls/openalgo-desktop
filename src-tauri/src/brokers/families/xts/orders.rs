@@ -10,11 +10,13 @@ use super::protection;
 use super::XtsBroker;
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mpp::OrderTerms;
+use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use reqwest::Method;
 use serde_json::Value;
+use std::time::Duration;
 
 fn result(v: &Value) -> &Value {
     v.get("result").unwrap_or(&Value::Null)
@@ -35,8 +37,39 @@ pub(crate) async fn place_order(
         return Err(not_tradable());
     }
     let priced = protection::price(b, auth, &OrderTerms::from(order)).await?;
-    let payload = mapping::place_payload(order, priced).ok_or_else(not_tradable)?;
-    place_raw(b, auth, &payload).await
+    let tag = outcome::new_client_tag();
+    let payload = mapping::place_payload(order, priced, &tag).ok_or_else(not_tradable)?;
+    place_tagged(b, auth, &payload, &tag).await
+}
+
+/// How long an order whose answer was lost on the way back is looked for in
+/// the order book by its tag, without sending it again.
+pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(2);
+
+/// Place `payload`, which carries `tag`. One sent whose answer was lost is
+/// looked for in the order book by the tag, never sent again; not found, it
+/// stays uncertain with its tag for the order reconciler
+/// (marketcalls/openalgo-desktop#250; the web looks for none).
+async fn place_tagged(
+    b: &XtsBroker,
+    auth: &AuthToken,
+    payload: &Value,
+    tag: &str,
+) -> Result<OrderResponse> {
+    let placed = match place_raw(b, auth, payload).await {
+        Err(e) if outcome::unanswered(&e) => {
+            let read_book = || get_order_book_tagged(b, auth);
+            outcome::recover_by_tag(b.cfg.name, tag, b.recovery_window, read_book)
+                .await
+                .map(|order_id| OrderResponse {
+                    order_id,
+                    message: None,
+                })
+                .ok_or(e)
+        }
+        other => other,
+    };
+    outcome::with_client_tag(placed, tag)
 }
 
 async fn place_raw(b: &XtsBroker, auth: &AuthToken, payload: &Value) -> Result<OrderResponse> {
@@ -138,7 +171,8 @@ pub(crate) async fn close_all_positions(b: &XtsBroker, auth: &AuthToken) -> Resu
         };
         let priced =
             protection::square_off(b, auth, &segment, &token, mapping::exit_action(qty)).await;
-        let payload = mapping::exit_payload(&segment, &instrument, &product, qty, priced);
+        let tag = outcome::new_client_tag();
+        let payload = mapping::exit_payload(&segment, &instrument, &product, qty, priced, &tag);
         let label = {
             let ex = mapping::oa_exchange(&segment);
             let sym = b
@@ -150,9 +184,9 @@ pub(crate) async fn close_all_positions(b: &XtsBroker, auth: &AuthToken) -> Resu
         };
         // The pacer's refusal comes inside the placement: never sent, so a
         // definite refusal (BRL-05).
-        let placed = crate::brokers::common::outcome::placing(async {
+        let placed = outcome::placing(async {
             b.order_pacer.acquire().await?;
-            place_raw(b, auth, &payload).await
+            place_tagged(b, auth, &payload, &tag).await
         })
         .await;
         out.record(&label, placed);
@@ -178,6 +212,22 @@ pub(crate) async fn get_order_book(b: &XtsBroker, auth: &AuthToken) -> Result<Ve
         b.resolver(),
         &b.cfg.hooks,
     ))
+}
+
+/// The order book with the tag each order was sent with
+/// (`OrderUniqueIdentifier`): the lost-answer lookup's and the order
+/// reconciler's.
+pub(crate) async fn get_order_book_tagged(
+    b: &XtsBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    let v = b.interactive(Method::GET, "/orders", auth, None).await?;
+    let rows = result_list(b, &v, Book::Orders)?;
+    Ok(mapping::orders(rows, b.resolver(), &b.cfg.hooks)
+        .into_iter()
+        .zip(mapping::order_tags(rows))
+        .map(|(order, client_tag)| TaggedOrder { order, client_tag })
+        .collect())
 }
 
 /// Cancel every order still working, one paced cancel each. Which ones the

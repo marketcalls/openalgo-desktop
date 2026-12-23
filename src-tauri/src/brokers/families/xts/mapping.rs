@@ -296,10 +296,17 @@ fn traded_average_price(p: &Value, net_qty: f64) -> f64 {
         .unwrap_or(0.0)
 }
 
+/// The identifier the web sends with every order (`transform_data.py:29`).
+const SHARED_TAG: &str = "openalgo";
+
 /// Place payload (`transform_data.py:18-30`), with the type and limit the
 /// order goes out with (`protection::price`). Numbers are typed, as in the
 /// rmoney variant and the XTS API docs (audit D-xts C recommendation).
-pub(crate) fn place_payload(o: &ResolvedOrder, priced: Priced) -> Option<Value> {
+/// `orderUniqueIdentifier` is the order's own client tag, where the web
+/// sends one constant: XTS echoes it in the order book ("Echo back to
+/// identify order", at most 20 characters), so an order whose answer was
+/// lost can be found (marketcalls/openalgo-desktop#250).
+pub(crate) fn place_payload(o: &ResolvedOrder, priced: Priced, tag: &str) -> Option<Value> {
     Some(json!({
         "exchangeSegment": segment(o.exchange)?,
         "exchangeInstrumentID": instrument_id(o.token()),
@@ -311,11 +318,13 @@ pub(crate) fn place_payload(o: &ResolvedOrder, priced: Priced) -> Option<Value> 
         "orderQuantity": o.quantity,
         "limitPrice": priced.limit,
         "stopPrice": o.trigger_price,
-        "orderUniqueIdentifier": "openalgo",
+        "orderUniqueIdentifier": tag,
     }))
 }
 
-/// Modify payload (`transform_data.py:36-46`), priced like a new order.
+/// Modify payload (`transform_data.py:36-46`), priced like a new order. It
+/// keeps the web's identifier: an order that is modified has its id, so
+/// nothing looks for it by tag any more.
 pub(crate) fn modify_payload(m: &ResolvedModify, priced: Priced) -> Value {
     json!({
         "appOrderID": instrument_id(&m.order_id),
@@ -326,7 +335,7 @@ pub(crate) fn modify_payload(m: &ResolvedModify, priced: Priced) -> Value {
         "modifiedLimitPrice": priced.limit,
         "modifiedStopPrice": m.trigger_price,
         "modifiedTimeInForce": "DAY",
-        "orderUniqueIdentifier": "openalgo",
+        "orderUniqueIdentifier": SHARED_TAG,
     })
 }
 
@@ -340,13 +349,15 @@ pub(crate) fn exit_action(net_qty: i64) -> Action {
 }
 
 /// Square-off payload built from a position row (`order_api.py:306-325`):
-/// a MARKET order, or the protected LIMIT a member prices it as.
+/// a MARKET order, or the protected LIMIT a member prices it as, under its
+/// own client tag as a placed order.
 pub(crate) fn exit_payload(
     segment: &str,
     instrument: &Value,
     product: &str,
     net_qty: i64,
     priced: Priced,
+    tag: &str,
 ) -> Value {
     json!({
         "exchangeSegment": segment,
@@ -359,7 +370,7 @@ pub(crate) fn exit_payload(
         "orderQuantity": net_qty.abs(),
         "limitPrice": priced.limit,
         "stopPrice": 0,
-        "orderUniqueIdentifier": "openalgo",
+        "orderUniqueIdentifier": tag,
     })
 }
 
@@ -382,6 +393,21 @@ pub(crate) fn oa_symbol(
 
 fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+/// The client tag of each order row, in `orders`' order: none where the
+/// broker holds none, or the constant OpenAlgo web and earlier versions of
+/// this app send with every order, which tells no order from another.
+pub(crate) fn order_tags(result: &Value) -> Vec<Option<String>> {
+    list(result)
+        .iter()
+        .filter(|o| o.is_object())
+        .map(|o| {
+            let tag = s(o, "OrderUniqueIdentifier");
+            let tag = tag.trim();
+            (!tag.is_empty() && tag != SHARED_TAG).then(|| tag.to_string())
+        })
+        .collect()
 }
 
 /// `transform_order_data` over `GET /orders` `result`, with the member's

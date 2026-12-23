@@ -473,10 +473,8 @@ pub(crate) fn reaches(update: &MarketUpdate, mode: Mode, depth: u8, broker: &str
 /// on this connection of that socket, while its subscription streams from
 /// there. A reconnect of the socket forgets it (`snapshot::forget_session`).
 fn own_deep_book(update: &MarketUpdate, depth: u8) -> Option<&DepthBook> {
-    update
-        .deep_book
-        .as_ref()
-        .filter(|_| update.deep_live == Some(depth))
+    let holder = update.deep.iter().find(|h| h.depth == depth)?;
+    holder.book.as_ref()
 }
 
 /// The book a Depth holder at `depth` gets from `update`: its own from the

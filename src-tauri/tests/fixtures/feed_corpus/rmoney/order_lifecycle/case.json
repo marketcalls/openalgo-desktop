@@ -1,0 +1,32 @@
+{
+  "broker": "rmoney",
+  "summary": "RMoney's XTS interactive socket (web openalgo#2849): the join and a trade are not relayed; an order new, partly filled and filled, a stop order rejected with its reason and one cancelled each become an order_update frame with OpenAlgo's symbol (by instrument id), price type and status.",
+  "scenarios": [
+    "order-open",
+    "order-partial-fill",
+    "order-complete",
+    "order-rejected",
+    "order-cancelled"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE-EQ",
+      "brexchange": "NSECM"
+    }
+  ],
+  "provenance": {
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "method": "web-script",
+    "sources": [
+      "broker/rmoney/streaming/rmoney_order_adapter.py::RmoneyOrderUpdateAdapter.normalize",
+      "broker/rmoney/streaming/rmoney_order_adapter.py::RmoneyOrderUpdateAdapter._order_fields"
+    ],
+    "notes": [
+      "The payload of each event is JSON text inside the Socket.IO array, as XTS sends it; the field set is the Interactive API document's order event."
+    ]
+  },
+  "deviations": []
+}

@@ -1,0 +1,68 @@
+{
+  "broker": "dhan",
+  "summary": "Four Depth 200 subscriptions in one message: Dhan allows a login five connections, so three get a 200-level one each and the fourth is answered and served at 20 levels.",
+  "scenarios": [
+    "depth-update",
+    "absent-field",
+    "subscription-lifecycle"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "INFY",
+      "exchange": "NSE",
+      "token": "1594",
+      "brsymbol": "INFY",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "TCS",
+      "exchange": "NSE",
+      "token": "11536",
+      "brsymbol": "TCS",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "token": "3045",
+      "brsymbol": "SBIN",
+      "brexchange": "NSE_EQ"
+    }
+  ],
+  "provenance": {
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "method": "web-script",
+    "sources": [
+      "broker/dhan/streaming/dhan_adapter.py::DhanWebSocketAdapter._subscribe_200depth",
+      "broker/dhan/streaming/dhan_adapter.py::DhanWebSocketAdapter._on_data_200depth",
+      "broker/dhan/streaming/dhan_depth200.py::DhanDepth200WebSocket._parse_binary_message",
+      "broker/dhan/streaming/dhan_depth200.py::DhanDepth200WebSocket._resubscribe_all",
+      "test/test_dhan_depth200.py"
+    ],
+    "notes": [
+      "dhan_mapping.py MAX_SUBSCRIPTIONS_200_DEPTH = 3 (test_dhan_depth200.py, the fourth symbol)."
+    ]
+  },
+  "deviations": [
+    {
+      "key": "ltp",
+      "kind": "desktop-decision",
+      "reason": "A depth frame keeps ltp, which the SDK's Depth callback reads: 0 before the instrument's first quote; the web's 200-level and 20-level frames have no ltp.",
+      "ref": "CLAUDE.md, the absent-field rule; feed::bridge::depth_update",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          "<absent>",
+          0.0
+        ]
+      ]
+    }
+  ]
+}

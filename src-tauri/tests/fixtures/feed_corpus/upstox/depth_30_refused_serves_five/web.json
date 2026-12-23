@@ -1,0 +1,165 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "adapter": "upstox",
+  "inputs_sha256": "2ad542cd378f0bebd61011fc785424fbde6c15d4c76e0571da84fd104d49eea7",
+  "instruments": [
+    {
+      "symbol": "NIFTY25NOV26FUT",
+      "exchange": "NFO",
+      "token": "NSE_FO|52175",
+      "brsymbol": "NIFTY FUT 25 NOV 26",
+      "brexchange": "NSE_FO",
+      "expiry": "25-NOV-26",
+      "lotsize": 75,
+      "instrumenttype": "FUT"
+    },
+    {
+      "symbol": "BANKNIFTY25NOV26FUT",
+      "exchange": "NFO",
+      "token": "NSE_FO|52176",
+      "brsymbol": "BANKNIFTY FUT 25 NOV 26",
+      "brexchange": "NSE_FO",
+      "expiry": "25-NOV-26",
+      "lotsize": 30,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTY25NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 30,
+              "broker": "upstox"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 8,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "BANKNIFTY25NOV26FUT",
+              "exchange": "NFO",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 5,
+              "broker": "upstox"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "upstox"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 6,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NFO_NIFTY25NOV26FUT_DEPTH",
+          "exchange": "NFO",
+          "symbol": "NIFTY25NOV26FUT",
+          "mode": 3,
+          "data": {
+            "symbol": "NIFTY25NOV26FUT",
+            "exchange": "NFO",
+            "token": "NSE_FO|52175",
+            "ltp": 25210.25,
+            "close": 25150.0,
+            "last_trade_quantity": 75,
+            "last_quantity": 75,
+            "volume": 1234575,
+            "average_price": 25210.5,
+            "total_buy_quantity": 5000,
+            "total_sell_quantity": 6000,
+            "oi": 98765.0,
+            "ltt": 1792990801100,
+            "last_trade_time": 1792990801100,
+            "timestamp": 1792990801200,
+            "depth": {
+              "buy": [
+                {
+                  "price": 25210.0,
+                  "quantity": 50
+                },
+                {
+                  "price": 25209.95,
+                  "quantity": 100
+                },
+                {
+                  "price": 25209.9,
+                  "quantity": 150
+                },
+                {
+                  "price": 25209.85,
+                  "quantity": 200
+                },
+                {
+                  "price": 25209.8,
+                  "quantity": 250
+                }
+              ],
+              "sell": [
+                {
+                  "price": 25210.5,
+                  "quantity": 40
+                },
+                {
+                  "price": 25210.55,
+                  "quantity": 80
+                },
+                {
+                  "price": 25210.6,
+                  "quantity": 120
+                },
+                {
+                  "price": 25210.65,
+                  "quantity": 160
+                },
+                {
+                  "price": 25210.7,
+                  "quantity": 200
+                }
+              ],
+              "timestamp": 1792990801200
+            }
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "upstox",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -8,58 +8,109 @@
 //! What the broker still counts after an unsubscribe is counted too
 //! (`Registry::occupancy`). The rule answers before the pool's own room,
 //! so a trader reads the plan's words, not the pool's.
+//!
+//! A broker may also cap the deeper books on each connection of its market
+//! feed (`set_deep_room`, `Broker::feed_deep_room`): Upstox streams 30
+//! levels for 50 instruments a connection and leaves the 51st where it was
+//! without saying so (openalgo#2898). Counted in the same step.
 
 use super::registry::Registry;
 use super::WebSocketManager;
-use crate::brokers::common::streaming::{FeedRoom, FeedSubscription};
+use crate::brokers::common::streaming::{DeepRoom, FeedMode, FeedRoom, FeedSubscription};
 use std::collections::HashSet;
+
+/// The broker session's limits, asked before the pool's room.
+#[derive(Clone, Default)]
+pub(super) struct Rooms {
+    plan: Option<FeedRoom>,
+    deep: Option<DeepRoom>,
+}
 
 impl WebSocketManager {
     /// The broker session's plan, or none (the default; a disconnect
     /// clears it).
     pub fn set_room(&self, room: Option<FeedRoom>) {
-        *self.room.lock() = room;
+        self.rooms.lock().plan = room;
     }
 
-    /// The plan's rule, read once for a run of placements.
-    pub(super) fn room_rule(&self) -> Option<FeedRoom> {
-        self.room.lock().clone()
+    /// How many deeper books each connection carries, or no limit (the
+    /// default; a disconnect clears it).
+    pub fn set_deep_room(&self, room: Option<DeepRoom>) {
+        self.rooms.lock().deep = room;
     }
 
-    /// Whether the plan takes `s` now, counted as the registry stands; a
-    /// broker that will be asked to carry `s` on its deeper-book socket
-    /// asks first, to serve it another way (`feed::bridge`).
+    /// The session's limits, read once for a run of placements.
+    pub(super) fn room_rule(&self) -> Rooms {
+        self.rooms.lock().clone()
+    }
+
+    /// Whether the broker's limits take `s` now, counted as the registry
+    /// stands; whoever would ask for `s` as a deeper book asks first, to
+    /// serve it another way (`feed::bridge`).
     pub fn room_for(&self, s: &FeedSubscription) -> Result<(), String> {
-        let rule = self.room_rule();
+        let usable = self.usable();
+        let open = |c: usize| usable.get(c).copied().unwrap_or(true);
+        let rooms = self.room_rule();
         let reg = self.registry.lock();
-        refused_by_plan(rule.as_ref(), &reg, s).map_or(Ok(()), Err)
+        refused_by_plan(&rooms, &reg, s, &open).map_or(Ok(()), Err)
     }
 }
 
-/// Why the plan has no room for `s` as the registry stands: `None` for an
-/// instrument the broker carries already, held or still counted.
+/// Why the broker's limits have no room for `s` as the registry stands:
+/// `None` for an instrument the broker carries already, held or still
+/// counted, unless `s` asks for a deeper book its connection has no room
+/// for.
 pub(super) fn refused_by_plan(
-    rule: Option<&FeedRoom>,
+    rooms: &Rooms,
     reg: &Registry,
     s: &FeedSubscription,
+    usable: &dyn Fn(usize) -> bool,
 ) -> Option<String> {
-    let rule = rule?;
+    if let Some(deep) = &rooms.deep {
+        let conn = reg.place(s, usable);
+        if conn.is_some_and(|c| !takes_book(deep, reg, s, c)) {
+            return Some((deep.full)(s));
+        }
+    }
+    let plan = rooms.plan.as_ref()?;
     if !reg.is_new(&s.instrument_key()) {
         return None;
     }
-    rule(s, reg.occupancy())
+    plan(s, reg.occupancy())
+}
+
+/// Whether connection `conn` has room for the book `s` asks for: always for
+/// one of the usual levels, or of an instrument that streams a deeper one
+/// already.
+fn takes_book(deep: &DeepRoom, reg: &Registry, s: &FeedSubscription, conn: usize) -> bool {
+    if s.mode != FeedMode::Depth || s.depth <= deep.above {
+        return true;
+    }
+    let books = reg.deeper_on(conn, deep.above);
+    books.len() < deep.per_connection || books.contains(&s.instrument_key())
 }
 
 /// Why the plan has no room for all of `subs` together (an all-or-none
 /// subscribe), counting each new instrument as placed in turn; an
 /// instrument the broker still counts comes back without growing the
-/// count.
+/// count. A deeper book its connection has no room for refuses too, each
+/// judged as the registry stands.
 pub(super) fn refused_by_plan_all(
-    rule: Option<&FeedRoom>,
+    rooms: &Rooms,
     reg: &Registry,
     subs: &[FeedSubscription],
+    usable: &dyn Fn(usize) -> bool,
 ) -> Option<String> {
-    let rule = rule?;
+    if let Some(deep) = &rooms.deep {
+        let full = subs.iter().find(|s| {
+            let conn = reg.place(s, usable);
+            conn.is_some_and(|c| !takes_book(deep, reg, s, c))
+        });
+        if let Some(s) = full {
+            return Some((deep.full)(s));
+        }
+    }
+    let rule = rooms.plan.as_ref()?;
     let mut count = reg.occupancy();
     let mut seen = HashSet::new();
     for s in subs {

@@ -9,7 +9,7 @@ how a connection ends. The data each mode sends is on its own page:
 
 - [LTP](./ltp.md) - mode 1, the last traded price
 - [Quote](./quote.md) - mode 2, prices, OHLC and volume
-- [Depth](./depth.md) - mode 3, the order book, 5 to 50 levels
+- [Depth](./depth.md) - mode 3, the order book, 5 to 200 levels
 - [Order Updates](./order-updates.md) - fills, rejections and cancellations of your orders
 
 ## WebSocket URL
@@ -104,7 +104,7 @@ Authenticating again on the same connection is allowed.
 |-------|-------------|---------|
 | symbols | Array of `{"symbol", "exchange"}`. A single `symbol` and `exchange` at the top level also works. | - |
 | mode | `1`, `2` or `3`, or `"LTP"`, `"Quote"`, `"Depth"` in any case. A digit in quotes (`"2"`) or a decimal (`2.0`) is refused. | `"Quote"` |
-| depth | Order book levels for Depth mode: 5, 20, 30 or 50. The old name `depth_level` is also read. | 5 |
+| depth | Order book levels for Depth mode: 5, 20, 30, 50 or 200, as [your broker and plan allow](./depth.md#depth-levels-5-20-30-50-and-200). The old name `depth_level` is also read. | 5 |
 | request_id | Any value, echoed back | - |
 
 ```json
@@ -142,14 +142,17 @@ will receive, so read the levels from the frames.
 
 | Broker | LTP and Quote | Depth mode |
 |--------|---------------|------------|
-| Zerodha, Fyers, Upstox, Kotak, Groww, AliceBlue, Shoonya, Flattrade, Zebu, TradeSmart, Firstock, 5paisa, INDmoney, mstock, Paytm, Delta Exchange | The depth asked for | The depth asked for |
+| Zerodha, Fyers, Kotak, Groww, AliceBlue, Shoonya, Flattrade, Zebu, TradeSmart, Firstock, 5paisa, INDmoney, mstock, Paytm, Delta Exchange | The depth asked for | The depth asked for |
+| Upstox | The depth asked for | The level streamed: 30 for any depth above 5, else 5 |
 | Arrow, HDFC Sky, HDFC Securities, Rupeezy, Nuvama | `null` | The level streamed |
 | IIFL Capital | 5 | 5 |
 | Every other broker (Angel, Dhan, Definedge, Motilal, Nubra, Pocketful, Samco, Tradejini, the XTS brokers ...) | The depth asked for | The level streamed |
 
 "The level streamed" is the largest level your broker streams that is not more
 than you asked for, else its smallest. Which levels each broker streams is on
-the [Depth](./depth.md) page.
+the [Depth](./depth.md#depth-levels-5-20-30-50-and-200) page. Fyers names 5
+when a 50-level book is served 5 levels instead, Upstox 5 in place of 30 and
+Dhan 20 in place of 200.
 
 ## Unsubscribe
 

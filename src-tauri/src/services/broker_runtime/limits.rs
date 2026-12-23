@@ -10,6 +10,8 @@
 //! brokers past their limits: recorded deviations, each with its source
 //! (web a1b9e3250).
 
+use crate::brokers::dhan::depth200;
+use crate::feed::bridge::Silence;
 use crate::websocket::PoolLimits;
 use std::time::Duration;
 
@@ -88,38 +90,55 @@ pub fn pool_limits(broker: &str) -> PoolLimits {
         // trader's plan refuses first, in its own words
         // (`fyers::streaming::plan_limits`, `Broker::feed_room`).
         "fyers" => PoolLimits::single(crate::brokers::fyers::streaming::plan_limits::POOL_SIZE),
+        // Up to 5,000 instruments a connection, and five connections a
+        // login, the oldest dropped for each one past them (web broker/dhan/
+        // streaming/dhan_mapping.py:98-104, openalgo#2899): one connection
+        // carries the web pool's 3,000, so the three of 200-level books and
+        // the 20-level one never cost the market feed its own.
+        "dhan" => PoolLimits::single(3000),
         _ => PoolLimits::WEB_DEFAULT,
     }
 }
 
-/// The deeper-book socket's room: Dhan's 20 levels stream for at most 50
+/// A deeper-book socket's room: Dhan's 20 levels stream for at most 50
 /// instruments, refused past it with "Maximum 50 subscriptions allowed for
 /// 20-depth" (web broker/dhan/streaming/dhan_mapping.py:99-100,
-/// dhan_adapter.py:389-396).
-pub(crate) fn depth_limits(broker: &str) -> PoolLimits {
-    match broker {
-        "dhan" => PoolLimits::single(50),
+/// dhan_adapter.py:389-396), and its 200 levels for one instrument on each
+/// of three connections (openalgo#2899).
+pub(crate) fn depth_limits(broker: &str, levels: u8) -> PoolLimits {
+    match (broker, levels) {
+        ("dhan", 200) => PoolLimits {
+            per_connection: 1,
+            connections: depth200::MAX_BOOKS,
+        },
+        ("dhan", _) => PoolLimits::single(50),
         _ => PoolLimits::single(3000),
     }
 }
 
-/// How the deeper-book socket's broker words a subscribe past its room,
-/// where its web adapter refuses it before the pool does: Dhan's
-/// SUBSCRIPTION_LIMIT (dhan_adapter.py:395). Others: the pool's words.
-pub(crate) fn depth_room_refusal(broker: &str) -> Option<&'static str> {
-    match broker {
-        "dhan" => Some("Maximum 50 subscriptions allowed for 20-depth"),
+/// How a deeper-book socket's broker words a subscribe past its room, where
+/// its web adapter answers it before the pool does: Dhan's
+/// SUBSCRIPTION_LIMIT (dhan_adapter.py:395) for its 20 levels, and what its
+/// log says of a 200-level book served 20 instead. Others: the pool's words.
+pub(crate) fn depth_room_refusal(broker: &str, levels: u8) -> Option<&'static str> {
+    match (broker, levels) {
+        ("dhan", 200) => Some("All 3 Dhan 200-level connections are in use, using 20-level depth"),
+        ("dhan", _) => Some("Maximum 50 subscriptions allowed for 20-depth"),
         _ => None,
     }
 }
 
-/// How long a deep book may stay silent before the instrument falls back
-/// to the main feed's levels, for a broker whose web adapter does so (audit
-/// P-10): Dhan's 20 levels, 30 s from the subscription and after the last
-/// book (web broker/dhan/streaming/dhan_adapter.py:409-412, 972-1066). Fyers'
-/// 50-level TBT book has no such fallback on the web.
-pub fn deep_book_timeout(broker: &str) -> Option<Duration> {
-    (broker == "dhan").then_some(Duration::from_secs(30))
+/// When a silent deep book steps down, for a broker whose web adapter does
+/// so (audit P-10): Dhan's 20 levels 30 s after the subscription and after
+/// the last book (web broker/dhan/streaming/dhan_adapter.py:409-412,
+/// 972-1066), its 200 levels 30 s after the subscription until the first
+/// book (`_check_200depth_fallbacks`, openalgo#2899). Fyers' 50-level TBT
+/// book has no such fallback on the web.
+pub fn deep_book_silence(broker: &str, levels: u8) -> Option<Silence> {
+    (broker == "dhan").then_some(Silence {
+        after: Duration::from_secs(30),
+        until_first: levels == 200,
+    })
 }
 
 #[cfg(test)]
@@ -147,14 +166,30 @@ mod tests {
         assert_eq!(pool_limits("sahi").per_connection, 1000);
         assert_eq!(pool_limits("sahi").total(), 3000);
         assert_eq!(pool_limits("compositedge"), PoolLimits::single(3000));
-        assert_eq!(depth_limits("dhan"), PoolLimits::single(50));
+        assert_eq!(depth_limits("dhan", 20), PoolLimits::single(50));
         assert_eq!(
-            depth_room_refusal("dhan"),
+            depth_room_refusal("dhan", 20),
             Some("Maximum 50 subscriptions allowed for 20-depth")
         );
-        assert_eq!(depth_room_refusal("fyers"), None);
-        assert_eq!(deep_book_timeout("dhan"), Some(Duration::from_secs(30)));
-        assert_eq!(deep_book_timeout("fyers"), None);
+        assert_eq!(depth_room_refusal("fyers", 50), None);
+        let silence = |levels| deep_book_silence("dhan", levels).map(|s| (s.after, s.until_first));
+        assert_eq!(silence(20), Some((Duration::from_secs(30), false)));
+        assert_eq!(silence(200), Some((Duration::from_secs(30), true)));
+        assert_eq!(deep_book_silence("fyers", 50), None);
+    }
+
+    /// Dhan drops a login's oldest connection for each one past five
+    /// (openalgo#2899): all its market data sockets together stay within
+    /// them, so no 200-level book ever costs another feed its connection.
+    #[test]
+    fn dhans_sockets_together_stay_within_its_five_connections() {
+        let deep: usize = [20, 200]
+            .map(|levels| depth_limits("dhan", levels).connections)
+            .iter()
+            .sum();
+        assert_eq!(depth_limits("dhan", 200).total(), 3);
+        assert_eq!(pool_limits("dhan").connections + deep, 5);
+        assert_eq!(pool_limits("dhan").total(), PoolLimits::WEB_DEFAULT.total());
     }
 
     /// A feed that bounds its own connection (and logs what it leaves out)

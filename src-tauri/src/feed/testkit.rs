@@ -81,7 +81,7 @@ impl Frames {
     /// The update's book as the instrument's last, as the bridge keeps it.
     fn keep(&mut self, key: &InstrumentKey, update: &MarketUpdate) {
         if let Some(book) = LastBook::of(update, SessionId::default()) {
-            snapshot::keep_book(&mut self.last, key, book, false);
+            snapshot::keep_book(&mut self.last, key, book, None);
         }
     }
 

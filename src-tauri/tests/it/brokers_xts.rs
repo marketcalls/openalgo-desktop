@@ -14,8 +14,9 @@ use axum::{Json, Router};
 use chrono::NaiveDate;
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::mapping::{Action, PriceType, Product};
+use openalgo_desktop_lib::brokers::common::outcome::placing;
 use openalgo_desktop_lib::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
-use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
+use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::families::xts::{
     master_contract, XtsBroker, XtsConfig, XtsHooks,
 };
@@ -23,6 +24,7 @@ use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::{
     compositedge, fivepaisaxts, ibulls, iifl, jainamxts, rmoney, Broker, BrokerCredentials,
 };
+use openalgo_desktop_lib::error::AppError;
 use openalgo_desktop_lib::websocket::handshake;
 use openalgo_desktop_lib::websocket::{FeedConfig, WebSocketManager};
 use parking_lot::Mutex;
@@ -59,6 +61,7 @@ fn segment_file(seg: &str) -> &'static str {
         "NSEFO" => include_str!("../fixtures/brokers/fivepaisaxts/NSEFO.txt"),
         "NSECD" => include_str!("../fixtures/brokers/fivepaisaxts/NSECD.txt"),
         "MCXFO" => include_str!("../fixtures/brokers/fivepaisaxts/MCXFO.txt"),
+        "BSEFO" => RMONEY_BSEFO,
         _ => "",
     }
 }
@@ -99,6 +102,8 @@ struct Fake {
     segments: Mutex<HashMap<String, String>>,
     /// The index lists answer something that is not JSON.
     index_fails: AtomicBool,
+    /// Index list answers that replace the fixtures, by segment code.
+    index_answers: Mutex<HashMap<String, Value>>,
 }
 
 type S = State<Arc<Fake>>;
@@ -237,7 +242,9 @@ fn md_routes(prefix: &str) -> Router<Arc<Fake>> {
                     if s.index_fails.load(Ordering::SeqCst) {
                         return (StatusCode::BAD_GATEWAY, "upstream down").into_response();
                     }
-                    Json(market()[format!("indexlist_{}", seg)].clone()).into_response()
+                    let answer = s.index_answers.lock().get(&seg).cloned();
+                    Json(answer.unwrap_or_else(|| market()[format!("indexlist_{}", seg)].clone()))
+                        .into_response()
                 },
             ),
         )
@@ -574,13 +581,15 @@ async fn place_modify_cancel() {
     assert_eq!(body["orderSide"], "SELL");
     assert_eq!(body["orderType"], "MARKET");
     assert_eq!(body["orderQuantity"], 5);
-    assert_eq!(body["orderUniqueIdentifier"], "openalgo");
+    // The order's own tag, not the web's constant (broker_xts_recovery).
+    let tag = body["orderUniqueIdentifier"].as_str().unwrap();
+    assert!(tag.starts_with("oa") && tag.len() == 18, "{tag}");
 
-    let e = b
-        .place_order(&t, &order("SBIN", "NSE", 7, "MARKET"))
+    // XTS's own "no" is a refusal, never an order to look for by its tag.
+    let e = placing(b.place_order(&t, &order("SBIN", "NSE", 7, "MARKET")))
         .await
         .unwrap_err();
-    assert_eq!(e.code(), "BROKER_ERROR");
+    assert!(matches!(e, AppError::Refused(_)), "{e:?}");
     assert_eq!(
         e.client_message(),
         "Order quantity should be multiple of lot size"
@@ -1503,15 +1512,93 @@ const RMONEY_BSEFO: &str = concat!(
     "BSEFO|1002|4|SENSEX|SENSEX24APRMAYFUT|IF|SENSEX-IF|1|1|1|1|0.05|10|1|1|SENSEX|2024-04-26T14:30:00|SENSEX SPD|1|1|SENSEXSPD\n",
 );
 
+/// marketcalls/openalgo-desktop#251: a segment whose file came back empty
+/// was installed as complete, and every order for it was refused for the
+/// day. Only the currency segment may be empty: CompositEdge lists none.
+#[tokio::test]
+async fn an_empty_segment_stops_the_refresh_but_for_currency() {
+    let (b, fake, _) = broker(&compositedge::CONFIG).await;
+    fake.segments.lock().insert("NSECD".into(), String::new());
+    let rows = b.download_master_contract(&token()).await.unwrap();
+    assert!(rows.iter().any(|r| r.exchange == "NFO"));
+    assert!(!rows.iter().any(|r| r.exchange == "CDS"));
+
+    for (segment, name) in [("NSEFO", "NSE F&O"), ("MCXFO", "MCX")] {
+        fake.segments.lock().insert(segment.into(), String::new());
+        let e = b.download_master_contract(&token()).await.unwrap_err();
+        assert!(
+            e.client_message()
+                .contains(&format!("{name} symbol file had no usable rows")),
+            "{segment}: {}",
+            e.client_message()
+        );
+        fake.segments.lock().remove(segment);
+    }
+}
+
+/// marketcalls/openalgo-desktop#251: an index list that answers an error
+/// dropped its index rows, and with them every strike worked out from the
+/// index's price. The stored rows of that list stay; the other list's are
+/// today's.
+#[tokio::test]
+async fn a_refused_index_list_keeps_its_stored_rows() {
+    let (b, fake, _) = broker(&compositedge::CONFIG).await;
+    assert_eq!(b.carries_stored(), Some("INDEX"));
+    let first = b
+        .download_master_carrying(&token(), Vec::new())
+        .await
+        .unwrap();
+    let mut stored: Vec<_> = first
+        .rows
+        .iter()
+        .filter(|r| r.instrument_type == "INDEX")
+        .cloned()
+        .collect();
+    let symbols = |rows: &[SymToken], exchange: &str| {
+        let mut out: Vec<String> = rows
+            .iter()
+            .filter(|r| r.exchange == exchange)
+            .map(|r| r.symbol.clone())
+            .collect();
+        out.sort();
+        out.dedup();
+        out
+    };
+    // An index the exchange dropped since: today's NSE list wins over it.
+    stored.push(SymToken {
+        symbol: "OLDNSEINDEX".into(),
+        token: "999".into(),
+        ..stored
+            .iter()
+            .find(|r| r.exchange == "NSE_INDEX")
+            .unwrap()
+            .clone()
+    });
+    for answer in [
+        json!({"type": "error", "code": "e-apirl-0004", "description": "Rate limit", "result": {}}),
+        json!({"type": "success", "result": {}}),
+    ] {
+        fake.index_answers.lock().insert("11".into(), answer);
+        let again = b
+            .download_master_carrying(&token(), stored.clone())
+            .await
+            .unwrap();
+        for exchange in ["NSE_INDEX", "BSE_INDEX"] {
+            assert!(!symbols(&first.rows, exchange).is_empty());
+            assert_eq!(
+                symbols(&again.rows, exchange),
+                symbols(&first.rows, exchange)
+            );
+        }
+    }
+}
+
 /// Web test/test_rmoney_master_contract.py, through the download: spreads
 /// left out, cash and index rows typed EQ, and the stored index rows
 /// carried when an index list fails.
 #[tokio::test]
 async fn rmoney_master_drops_spreads_and_carries_stored_indices() {
     let (b, fake, _) = broker(&rmoney::CONFIG).await;
-    fake.segments
-        .lock()
-        .insert("BSEFO".into(), RMONEY_BSEFO.into());
     assert_eq!(b.carries_stored(), Some("EQ"));
     let m = b
         .download_master_carrying(&token(), Vec::new())

@@ -5,7 +5,9 @@
 //! for the reconnect). A frame with no `depth` key broke clients reading
 //! `data['depth']` and left a blank book for up to 30 s on a quiet contract.
 
-use super::packet_tests::{book, bridge, closed, drain, opened, packet, sid, tick};
+use super::packet_tests::{
+    book, bridge, closed, drain, opened, packet, sid, streams_deep, subscription, tick,
+};
 use super::render::tests::full_tick;
 use super::*;
 use crate::feed::protocol;
@@ -35,33 +37,6 @@ fn heard(u: &MarketUpdate, depth: u8) -> Option<Heard> {
     })
 }
 
-fn subscription(symbol: &str, depth: u8) -> FeedSubscription {
-    FeedSubscription {
-        symbol: symbol.into(),
-        exchange: "NSE".into(),
-        token: "1".into(),
-        brsymbol: symbol.into(),
-        brexchange: "NSE".into(),
-        mode: FeedMode::Depth,
-        depth,
-    }
-}
-
-/// `symbol` is also held at `levels`, which stream from the deeper socket.
-fn streams_deep(b: &BrokerBridge, symbol: &str, levels: u8) {
-    let key = InstrumentKey::new(symbol, "NSE");
-    drop(b.subscribe(&key, Mode::Depth, levels));
-    b.set_deep_levels(Some(levels));
-    let deep = Applied::Deep {
-        depth: subscription(symbol, levels),
-        quote: subscription(symbol, levels),
-    };
-    b.state
-        .lock()
-        .applied
-        .insert((key, Mode::Depth, levels), deep);
-}
-
 /// A 5 and a 20 holder of one symbol: the 20 holder gets the 5-level book
 /// named 5 until its first 20-level book, then only 20 levels however the
 /// main feed's packets interleave, and a reconnect of the deeper socket
@@ -69,33 +44,33 @@ fn streams_deep(b: &BrokerBridge, symbol: &str, levels: u8) {
 #[test]
 fn a_deeper_holder_gets_the_shallower_book_until_its_own_comes() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    streams_deep(&b, "SBIN", 20);
+    streams_deep(&b, "SBIN", 0, 20);
     let main = sid(0, 1);
     let full = || packet(main, vec![tick("SBIN"), book("SBIN", 5)]);
     let main_book = || packet(main, vec![book("SBIN", 5)]);
     let lone_tick = || packet(main, vec![tick("SBIN")]);
     let deep_book = |from| packet(from, vec![book("SBIN", 20)]);
     let (mut five, mut twenty) = (Vec::new(), Vec::new());
-    let mut relay = |p: Packet, deep: bool| {
-        b.relay_packet(&p, deep);
+    let mut relay = |p: Packet, socket: Socket| {
+        b.relay_packet(&p, socket);
         for u in drain(&mut rx) {
             five.extend(heard(&u, 5));
             twenty.extend(heard(&u, 20));
         }
     };
 
-    relay(full(), false);
-    relay(main_book(), false);
-    relay(lone_tick(), false);
-    relay(deep_book(sid(0, 1)), true);
-    relay(full(), false);
-    relay(main_book(), false);
-    relay(lone_tick(), false);
-    relay(deep_book(sid(0, 1)), true);
-    relay(opened(sid(0, 2)), true);
-    relay(full(), false);
-    relay(deep_book(sid(0, 2)), true);
-    relay(full(), false);
+    relay(full(), None);
+    relay(main_book(), None);
+    relay(lone_tick(), None);
+    relay(deep_book(sid(0, 1)), Some(0));
+    relay(full(), None);
+    relay(main_book(), None);
+    relay(lone_tick(), None);
+    relay(deep_book(sid(0, 1)), Some(0));
+    relay(opened(sid(0, 2)), Some(0));
+    relay(full(), None);
+    relay(deep_book(sid(0, 2)), Some(0));
+    relay(full(), None);
 
     assert_eq!(
         twenty,
@@ -113,13 +88,13 @@ fn a_deeper_holder_gets_the_shallower_book_until_its_own_comes() {
 #[test]
 fn a_lone_deeper_holder_waits_for_its_own_book() {
     let (b, mut rx) = bridge(&[]);
-    streams_deep(&b, "SBIN", 20);
+    streams_deep(&b, "SBIN", 0, 20);
     let mut quote = full_tick("SBIN", "NSE");
     quote.mode = 2;
     let from = sid(0, 1);
-    b.relay_packet(&packet(from, vec![FeedEvent::Tick(quote)]), false);
+    b.relay_packet(&packet(from, vec![FeedEvent::Tick(quote)]), None);
     assert!(drain(&mut rx).iter().all(|u| heard(u, 20).is_none()));
-    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), true);
+    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), Some(0));
     let first: Vec<Heard> = drain(&mut rx).iter().filter_map(|u| heard(u, 20)).collect();
     assert_eq!(first, [TWENTY]);
 }
@@ -129,16 +104,16 @@ fn a_lone_deeper_holder_waits_for_its_own_book() {
 #[test]
 fn after_a_fallback_the_deeper_holder_gets_the_main_book() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    streams_deep(&b, "SBIN", 20);
+    streams_deep(&b, "SBIN", 0, 20);
     let from = sid(0, 1);
-    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), true);
+    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), Some(0));
     drain(&mut rx);
     b.state.lock().applied.insert(
         (InstrumentKey::new("SBIN", "NSE"), Mode::Depth, 20),
         Applied::Main(subscription("SBIN", 20)),
     );
-    b.relay_packet(&packet(from, vec![tick("SBIN"), book("SBIN", 5)]), false);
-    b.relay_packet(&packet(from, vec![book("SBIN", 5)]), false);
+    b.relay_packet(&packet(from, vec![tick("SBIN"), book("SBIN", 5)]), None);
+    b.relay_packet(&packet(from, vec![book("SBIN", 5)]), None);
     let after: Vec<Heard> = drain(&mut rx).iter().filter_map(|u| heard(u, 20)).collect();
     assert_eq!(after, [FIVE, FIVE]);
 }
@@ -149,15 +124,15 @@ fn after_a_fallback_the_deeper_holder_gets_the_main_book() {
 #[test]
 fn a_book_from_before_the_last_deep_holder_left_is_not_a_later_holders() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    streams_deep(&b, "SBIN", 20);
+    streams_deep(&b, "SBIN", 0, 20);
     let key = InstrumentKey::new("SBIN", "NSE");
     let from = sid(0, 1);
-    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), true);
+    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), Some(0));
     drop(b.unsubscribe(&key, Mode::Depth, 20));
-    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), true);
+    b.relay_packet(&packet(from, vec![book("SBIN", 20)]), Some(0));
     drain(&mut rx);
     drop(b.subscribe(&key, Mode::Depth, 20));
-    b.relay_packet(&packet(from, vec![tick("SBIN"), book("SBIN", 5)]), false);
+    b.relay_packet(&packet(from, vec![tick("SBIN"), book("SBIN", 5)]), None);
     let after: Vec<Heard> = drain(&mut rx).iter().filter_map(|u| heard(u, 20)).collect();
     assert_eq!(after, [FIVE]);
 }
@@ -168,21 +143,24 @@ fn a_book_from_before_the_last_deep_holder_left_is_not_a_later_holders() {
 #[test]
 fn a_deeper_sockets_book_goes_when_its_session_ends() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    streams_deep(&b, "SBIN", 20);
+    streams_deep(&b, "SBIN", 0, 20);
     let from = sid(0, 1);
     let full = || packet(from, vec![tick("SBIN"), book("SBIN", 5)]);
-    let mut relay = |p: Packet, deep: bool| {
-        b.relay_packet(&p, deep);
+    let mut relay = |p: Packet, socket: Socket| {
+        b.relay_packet(&p, socket);
         drain(&mut rx)
             .iter()
             .filter_map(|u| heard(u, 20))
             .collect::<Vec<Heard>>()
     };
-    assert_eq!(relay(packet(from, vec![book("SBIN", 20)]), true), [TWENTY]);
-    relay(closed(from), false);
-    assert_eq!(relay(full(), false), [TWENTY], "only the main feed closed");
-    relay(closed(from), true);
-    assert_eq!(relay(full(), false), [FIVE]);
+    assert_eq!(
+        relay(packet(from, vec![book("SBIN", 20)]), Some(0)),
+        [TWENTY]
+    );
+    relay(closed(from), None);
+    assert_eq!(relay(full(), None), [TWENTY], "only the main feed closed");
+    relay(closed(from), Some(0));
+    assert_eq!(relay(full(), None), [FIVE]);
 }
 
 /// Fyers 50 beside 5: before the first TBT book the 50 holder gets the main
@@ -191,14 +169,14 @@ fn a_deeper_sockets_book_goes_when_its_session_ends() {
 #[test]
 fn a_fyers_50_holder_gets_the_5_levels_until_its_first_tbt_book() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    streams_deep(&b, "SBIN", 50);
+    streams_deep(&b, "SBIN", 0, 50);
     let from = sid(0, 1);
-    let mut latest = |p: Packet, deep: bool| {
-        b.relay_packet(&p, deep);
+    let mut latest = |p: Packet, socket: Socket| {
+        b.relay_packet(&p, socket);
         drain(&mut rx).pop().expect("an update")
     };
 
-    let u = latest(packet(from, vec![tick("SBIN"), book("SBIN", 5)]), false);
+    let u = latest(packet(from, vec![tick("SBIN"), book("SBIN", 5)]), None);
     assert!(protocol::reaches(&u, Mode::Depth, 50, "fyers"));
     let before = data(&u, 50, "fyers");
     assert_eq!(levels(&before), Some(5));
@@ -208,7 +186,7 @@ fn a_fyers_50_holder_gets_the_5_levels_until_its_first_tbt_book() {
         before
     );
 
-    let u = latest(packet(from, vec![book("SBIN", 50)]), true);
+    let u = latest(packet(from, vec![book("SBIN", 50)]), Some(0));
     let own = data(&u, 50, "fyers");
     assert_eq!(levels(&own), Some(50));
     assert_eq!(
@@ -217,7 +195,7 @@ fn a_fyers_50_holder_gets_the_5_levels_until_its_first_tbt_book() {
     );
     assert!(!protocol::reaches(&u, Mode::Depth, 5, "fyers"));
 
-    let u = latest(packet(from, vec![tick("SBIN"), book("SBIN", 5)]), false);
+    let u = latest(packet(from, vec![tick("SBIN"), book("SBIN", 5)]), None);
     assert_eq!(levels(&data(&u, 50, "fyers")), Some(50));
     assert_eq!(levels(&data(&u, 5, "fyers")), Some(5));
 }
@@ -230,7 +208,7 @@ fn a_packet_is_built_and_sent_in_one_turn() {
     let turn = b.relay_turn.lock();
     let relay = {
         let b = b.clone();
-        std::thread::spawn(move || b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 5)]), false))
+        std::thread::spawn(move || b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 5)]), None))
     };
     std::thread::sleep(Duration::from_millis(50));
     assert!(drain(&mut rx).is_empty(), "sent outside the turn");

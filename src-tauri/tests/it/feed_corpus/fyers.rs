@@ -15,11 +15,12 @@ const SESSION: &str =
 
 fn feeds(env: &Env) -> Feeds {
     let auth = AuthToken::new(SESSION);
+    let tbt = {
+        let (url, auth, symbols) = (env.url("depth"), auth.clone(), env.symbols());
+        move || TbtFeed::new(&url, &auth, symbols.clone()).expect("the TBT feed")
+    };
     Feeds::market(HsmFeed::new(&env.url("main"), &auth, env.symbols()).expect("the HSM feed"))
-        .with_depth(
-            50,
-            TbtFeed::new(&env.url("depth"), &auth, env.symbols()).expect("the TBT feed"),
-        )
+        .with_depth(50, tbt)
         .with_orders(
             OrderFeed::new(&env.url("orders"), &auth, env.symbols()).expect("the order feed"),
         )

@@ -114,8 +114,6 @@ pub enum BseIndices {
     Manual,
     /// `Instrument == UNDIND` rows of the BSE file (flattrade).
     FromMaster,
-    /// None (zebu).
-    Absent,
 }
 
 /// Where a BFO row's underlying and option type come from.

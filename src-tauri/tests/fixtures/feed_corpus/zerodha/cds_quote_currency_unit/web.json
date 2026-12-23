@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "zerodha",
   "inputs_sha256": "ef6269ddaff2b101b1ad99d7d13929a99c6efb23b0a603fd0cfe24478d11b44a",
   "instruments": [
@@ -55,17 +55,17 @@
             "symbol": "USDINR25NOV26FUT",
             "exchange": "CDS",
             "mode": "quote",
-            "ltp": 8812340.0,
+            "ltp": 88.1234,
             "timestamp": "<receipt_ms>",
             "volume": 152340,
             "last_quantity": 1,
-            "average_price": 8811000.0,
+            "average_price": 88.11,
             "total_buy_quantity": 2100,
             "total_sell_quantity": 1900,
-            "open": 8805000.0,
-            "high": 8820000.0,
-            "low": 8800000.0,
-            "close": 8808000.0
+            "open": 88.05,
+            "high": 88.2,
+            "low": 88.0,
+            "close": 88.08
           }
         }
       ],

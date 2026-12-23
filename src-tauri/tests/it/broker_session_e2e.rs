@@ -417,7 +417,7 @@ async fn login_streams_and_logout_tears_everything_down() {
     assert_eq!(ctx.task_count(), app_tasks_before);
     assert!(!ctx.websocket.is_running());
     assert!(!ctx.runtime.order_ws.is_running());
-    assert!(!ctx.runtime.depth_ws.is_running());
+    assert!(ctx.runtime.depth_ws.iter().all(|w| !w.is_running()));
     assert_eq!(ctx.websocket.instrument_count(), 0);
     assert!(ctx.bridge.applied().is_empty());
     assert!(ctx.bridge.applied_deep().is_empty());

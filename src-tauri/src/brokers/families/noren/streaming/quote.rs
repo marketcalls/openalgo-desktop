@@ -15,7 +15,7 @@
 //! * Circuits and the 52-week range (`uc`, `lc`, `52h`, `52l`) are carried
 //!   as sent.
 
-use super::super::mapping::{f, i, text};
+use super::super::mapping::{f, i, text, trade_time_ms};
 use super::super::{FeedOi, NorenConfig};
 use crate::brokers::common::streaming::{
     round2, AbsentFields, NormalizedDepth, NormalizedTick, QuoteExtras, QuoteField,
@@ -42,10 +42,6 @@ const QUOTE_KEYS: [(&str, QuoteField); 9] = [
     ("tbq", QuoteField::TotalBuyQuantity),
     ("tsq", QuoteField::TotalSellQuantity),
 ];
-
-/// IST is five and a half hours ahead of UTC.
-const IST_OFFSET_SECS: i64 = 19_800;
-const DAY_SECS: i64 = 86_400;
 
 /// The tick for a scrip's merged snapshot `d`, from a depth packet when
 /// `depth_packet`, received at `now_ms`.
@@ -135,30 +131,6 @@ fn change(t: &mut NormalizedTick, d: &Map<String, Value>, v: &Value) {
         t.change = round2(t.ltp - t.close);
     }
     t.mark_carried(QuoteField::Change);
-}
-
-/// Noren's trade time `ltt` (`HH:MM:SS`, IST) on the trading day of the
-/// frame's feed time `ft` (epoch seconds; the receipt time when the frame
-/// has none), in epoch milliseconds; 0 when the frame has no readable one.
-/// A time later than the feed time is the evening before (a frame read
-/// just after midnight).
-fn trade_time_ms(ltt: &str, feed_secs: Option<i64>, now_ms: i64) -> i64 {
-    let mut parts = ltt.trim().split(':').map(|p| p.parse::<i64>().ok());
-    let (Some(Some(h)), Some(Some(m)), Some(Some(s)), None) =
-        (parts.next(), parts.next(), parts.next(), parts.next())
-    else {
-        return 0;
-    };
-    if !(0..24).contains(&h) || !(0..60).contains(&m) || !(0..60).contains(&s) {
-        return 0;
-    }
-    let reference = feed_secs.filter(|s| *s > 0).unwrap_or(now_ms / 1000);
-    let midnight = reference - (reference + IST_OFFSET_SECS).rem_euclid(DAY_SECS);
-    let mut at = midnight + h * 3600 + m * 60 + s;
-    if at > reference + 60 {
-        at -= DAY_SECS;
-    }
-    at * 1000
 }
 
 /// The book of a scrip's merged snapshot `d`, received at `now_ms`: the

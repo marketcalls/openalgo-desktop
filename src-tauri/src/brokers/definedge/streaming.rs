@@ -190,34 +190,16 @@ fn trade_time_ms(snapshot: &Value, received_ms: i64) -> Option<i64> {
     })
 }
 
+/// How far past its receipt a trade's time of day may lie before it is taken
+/// for the evening before: this computer's clock may be slow.
+const CLOCK_AHEAD: chrono::Duration = chrono::Duration::hours(1);
+
 /// The depth feed's own trade time of day (`ltt`), epoch ms on the day it
 /// came: the text the web passes through as `last_trade_time` and
 /// `ltt_time`, which it never sends for the feed time `ft`.
 fn clock_ms(snapshot: &Value, received_ms: i64) -> Option<i64> {
-    let clock = snapshot.get("ltt").and_then(Value::as_str).map(str::trim)?;
-    clock_on_day_of(clock, received_ms)
-}
-
-/// `HH:MM:SS` IST on the IST day of `received_ms`, or the day before when
-/// that would lie more than an hour ahead of it (a trade at 23:59:59 heard
-/// just after midnight).
-pub(crate) fn clock_on_day_of(clock: &str, received_ms: i64) -> Option<i64> {
-    let time = chrono::NaiveTime::parse_from_str(clock, "%H:%M:%S").ok()?;
-    let ist = crate::clock::ist_offset();
-    let day = chrono::DateTime::from_timestamp_millis(received_ms)?
-        .with_timezone(&ist)
-        .date_naive();
-    let at = |d: chrono::NaiveDate| {
-        d.and_time(time)
-            .and_local_timezone(ist)
-            .single()
-            .map(|t| t.timestamp_millis())
-    };
-    let ms = at(day)?;
-    if ms > received_ms + 3_600_000 {
-        return day.pred_opt().and_then(at);
-    }
-    Some(ms)
+    let clock = snapshot.get("ltt").and_then(Value::as_str)?;
+    crate::clock::ist_time_of_day_ms(clock, received_ms, CLOCK_AHEAD)
 }
 
 /// A Definedge feed an OpenAlgo mode subscribes.

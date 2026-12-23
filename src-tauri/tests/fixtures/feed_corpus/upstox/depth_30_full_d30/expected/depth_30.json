@@ -1,0 +1,271 @@
+{
+  "broker": "upstox",
+  "data": {
+    "average_price": 25210.5,
+    "close": 25150.0,
+    "depth": {
+      "buy": [
+        {
+          "price": 25200.0,
+          "quantity": 50
+        },
+        {
+          "price": 25199.95,
+          "quantity": 100
+        },
+        {
+          "price": 25199.9,
+          "quantity": 150
+        },
+        {
+          "price": 25199.85,
+          "quantity": 200
+        },
+        {
+          "price": 25199.8,
+          "quantity": 250
+        },
+        {
+          "price": 25199.75,
+          "quantity": 300
+        },
+        {
+          "price": 25199.7,
+          "quantity": 350
+        },
+        {
+          "price": 25199.65,
+          "quantity": 400
+        },
+        {
+          "price": 25199.6,
+          "quantity": 450
+        },
+        {
+          "price": 25199.55,
+          "quantity": 500
+        },
+        {
+          "price": 25199.5,
+          "quantity": 550
+        },
+        {
+          "price": 25199.45,
+          "quantity": 600
+        },
+        {
+          "price": 25199.4,
+          "quantity": 650
+        },
+        {
+          "price": 25199.35,
+          "quantity": 700
+        },
+        {
+          "price": 25199.3,
+          "quantity": 750
+        },
+        {
+          "price": 25199.25,
+          "quantity": 800
+        },
+        {
+          "price": 25199.2,
+          "quantity": 850
+        },
+        {
+          "price": 25199.15,
+          "quantity": 900
+        },
+        {
+          "price": 25199.1,
+          "quantity": 950
+        },
+        {
+          "price": 25199.05,
+          "quantity": 1000
+        },
+        {
+          "price": 25199.0,
+          "quantity": 1050
+        },
+        {
+          "price": 25198.95,
+          "quantity": 1100
+        },
+        {
+          "price": 25198.9,
+          "quantity": 1150
+        },
+        {
+          "price": 25198.85,
+          "quantity": 1200
+        },
+        {
+          "price": 25198.8,
+          "quantity": 1250
+        },
+        {
+          "price": 25198.75,
+          "quantity": 1300
+        },
+        {
+          "price": 25198.7,
+          "quantity": 1350
+        },
+        {
+          "price": 25198.65,
+          "quantity": 1400
+        },
+        {
+          "price": 25198.6,
+          "quantity": 1450
+        },
+        {
+          "price": 25198.55,
+          "quantity": 1500
+        }
+      ],
+      "sell": [
+        {
+          "price": 25200.5,
+          "quantity": 40
+        },
+        {
+          "price": 25200.55,
+          "quantity": 80
+        },
+        {
+          "price": 25200.6,
+          "quantity": 120
+        },
+        {
+          "price": 25200.65,
+          "quantity": 160
+        },
+        {
+          "price": 25200.7,
+          "quantity": 200
+        },
+        {
+          "price": 25200.75,
+          "quantity": 240
+        },
+        {
+          "price": 25200.8,
+          "quantity": 280
+        },
+        {
+          "price": 25200.85,
+          "quantity": 320
+        },
+        {
+          "price": 25200.9,
+          "quantity": 360
+        },
+        {
+          "price": 25200.95,
+          "quantity": 400
+        },
+        {
+          "price": 25201.0,
+          "quantity": 440
+        },
+        {
+          "price": 25201.05,
+          "quantity": 480
+        },
+        {
+          "price": 25201.1,
+          "quantity": 520
+        },
+        {
+          "price": 25201.15,
+          "quantity": 560
+        },
+        {
+          "price": 25201.2,
+          "quantity": 600
+        },
+        {
+          "price": 25201.25,
+          "quantity": 640
+        },
+        {
+          "price": 25201.3,
+          "quantity": 680
+        },
+        {
+          "price": 25201.35,
+          "quantity": 720
+        },
+        {
+          "price": 25201.4,
+          "quantity": 760
+        },
+        {
+          "price": 25201.45,
+          "quantity": 800
+        },
+        {
+          "price": 25201.5,
+          "quantity": 840
+        },
+        {
+          "price": 25201.55,
+          "quantity": 880
+        },
+        {
+          "price": 25201.6,
+          "quantity": 920
+        },
+        {
+          "price": 25201.65,
+          "quantity": 960
+        },
+        {
+          "price": 25201.7,
+          "quantity": 1000
+        },
+        {
+          "price": 25201.75,
+          "quantity": 1040
+        },
+        {
+          "price": 25201.8,
+          "quantity": 1080
+        },
+        {
+          "price": 25201.85,
+          "quantity": 1120
+        },
+        {
+          "price": 25201.9,
+          "quantity": 1160
+        },
+        {
+          "price": 25201.95,
+          "quantity": 1200
+        }
+      ],
+      "timestamp": 1792990800200
+    },
+    "exchange": "NFO",
+    "last_quantity": 75,
+    "last_trade_quantity": 75,
+    "last_trade_time": 1792990800100,
+    "ltp": 25200.25,
+    "ltt": 1792990800100,
+    "oi": 98765.0,
+    "symbol": "NIFTY25NOV26FUT",
+    "timestamp": 1792990800200,
+    "token": "NSE_FO|52175",
+    "total_buy_quantity": 5000,
+    "total_sell_quantity": 6000,
+    "volume": 1234575
+  },
+  "exchange": "NFO",
+  "mode": 3,
+  "symbol": "NIFTY25NOV26FUT",
+  "type": "market_data"
+}

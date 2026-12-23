@@ -14,7 +14,8 @@
 //! * OHLC comes from the day candle (`1d`) only; an intraday candle (`I1`)
 //!   never stands in for it.
 //! * Volume is `vtt`, the volume traded today, else the day candle's.
-//! * The book is the five best bids and asks Upstox sent, without padding.
+//! * The book is the best bids and asks Upstox sent, five of each in `full`
+//!   and 30 in `full_d30`, without padding.
 
 use super::proto::{feed::FeedUnion, full_feed::FullFeedUnion, Ltpc, MarketFullFeed, MarketOhlc};
 use crate::brokers::common::streaming::{
@@ -23,8 +24,8 @@ use crate::brokers::common::streaming::{
 };
 use crate::brokers::types::DepthLevel;
 
-/// Book levels Upstox's `full` mode streams.
-const LEVELS: usize = 5;
+/// Most book levels Upstox streams (`full_d30`).
+const LEVELS: usize = super::thirty_levels::LEVELS as usize;
 
 #[derive(Debug, Clone, Default)]
 pub(super) struct Snapshot {
@@ -84,7 +85,7 @@ fn tick_ltpc(f: Option<&FeedUnion>) -> Option<&Ltpc> {
     }
 }
 
-/// The five best bids (highest first) and asks (lowest first) of a book.
+/// The best bids (highest first) and asks (lowest first) of a book.
 fn book(quotes: &[super::proto::Quote]) -> (Vec<DepthLevel>, Vec<DepthLevel>) {
     let level = |price: f64, quantity: i64| DepthLevel {
         price,

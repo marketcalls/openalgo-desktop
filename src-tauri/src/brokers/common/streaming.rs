@@ -360,6 +360,10 @@ pub enum FeedEvent {
     AuthOk,
     /// Broker refused the session; the manager stops reconnecting.
     AuthFailed(String),
+    /// Broker said in a message that it ends this feed for good (Dhan's
+    /// disconnect packet): the manager closes the socket and stops, as for
+    /// `Reconnect::Stop`.
+    Stop(StopKind, String),
     Heartbeat,
     /// A frame to write back to the broker (protocol replies: NATS
     /// `CONNECT` after `INFO`, `PONG` after `PING`). Never published.
@@ -462,6 +466,19 @@ pub struct Occupancy {
 /// manager's registry locked, so concurrent subscribes never pass the
 /// plan: it must be quick and must not call back into the manager.
 pub type FeedRoom = Arc<dyn Fn(&FeedSubscription, Occupancy) -> Option<String> + Send + Sync>;
+
+/// How many books deeper than its usual ones the broker streams on one
+/// connection of its market feed (`Broker::feed_deep_room`: Upstox, 50
+/// books of 30 levels, openalgo#2898). A book past it is served the usual
+/// levels instead (`feed::bridge`).
+#[derive(Clone)]
+pub struct DeepRoom {
+    /// A Depth subscription asking for more levels than this counts.
+    pub above: u8,
+    pub per_connection: usize,
+    /// What the log says of a book past the room.
+    pub full: Arc<dyn Fn(&FeedSubscription) -> String + Send + Sync>,
+}
 
 /// Whether the session may still open its feed's connection, asked before
 /// every connect and reconnect: `None` connects, `Some` says why not, for
@@ -629,6 +646,14 @@ pub trait BrokerFeed: Send + Sync {
     /// disconnects after its last unsubscribe. Default: no.
     fn releases_linger(&self) -> bool {
         false
+    }
+
+    /// How long the socket stays open with nothing on it, for a broker that
+    /// allows a login only a few connections (Dhan: five, the oldest dropped
+    /// past them): the first subscription opens it, and it closes this long
+    /// after the last one goes. Default: open for the whole session.
+    fn idle_close(&self) -> Option<Duration> {
+        None
     }
 
     /// The frames that subscribe a new session's whole set `subs`, and, for

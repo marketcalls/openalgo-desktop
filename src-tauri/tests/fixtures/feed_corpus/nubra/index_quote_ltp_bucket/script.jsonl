@@ -10,7 +10,7 @@
 {"step": "receive", "client": "a", "frame": "expected/quote_with_open.json"}
 {"step": "receive", "client": "b", "frame": "expected/ltp_next.json"}
 {"step": "push", "frame": "frames/index_short_name.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote_short_name.json", "web": false}
-{"step": "receive", "client": "b", "frame": "expected/ltp_short_name.json", "web": false}
+{"step": "receive", "client": "a", "frame": "expected/quote_short_name.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp_short_name.json"}
 {"step": "send", "client": "c", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "partial", "message": "Subscription processing complete", "broker": "nubra", "subscriptions": [{"symbol": "NIFTY", "exchange": "NSE_INDEX", "status": "error", "message": "Depth mode not supported for index symbols", "broker": "nubra"}]}}
 {"step": "note", "text": "Refused as the web refuses it (nubra_adapter.py:379-381), before the symbol is looked up; nothing goes to Nubra."}

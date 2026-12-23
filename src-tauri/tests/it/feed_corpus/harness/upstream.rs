@@ -1,7 +1,9 @@
 //! The fake broker socket a feed connects to: a WebSocket server on an
 //! ephemeral loopback port that records every data frame the feed sends
 //! (per connection, in order) and sends the frames a case pushes on the
-//! connection that is open now. Closing that connection makes the
+//! newest connection open now, or on the one a step names. It keeps every
+//! connection open, as a broker does that takes several from one login
+//! (Dhan's 200-level socket, one a symbol). Closing that connection makes the
 //! manager reconnect, as a broker that drops the socket does.
 //!
 //! The accept loop owns every connection task (a `JoinSet`), and dropping
@@ -11,6 +13,7 @@ use super::case::Wire;
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::websocket::handshake;
 use parking_lot::Mutex;
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::net::{TcpListener, TcpStream};
@@ -55,8 +58,8 @@ struct State {
     connections: Vec<Handshake>,
     received: Vec<Received>,
     consumed: usize,
-    /// The connection open now and the way to write to it.
-    live: Option<(usize, mpsc::Sender<Out>)>,
+    /// The connections open now and the way to write to each.
+    open: BTreeMap<usize, mpsc::Sender<Out>>,
     /// Refuse the next upgrades with this HTTP status, this many times.
     refuse: Option<(u16, usize)>,
     /// Upgrades refused so far.
@@ -97,7 +100,7 @@ impl Upstream {
                     let mut st = shared.lock();
                     st.connections.push(hs);
                     let n = st.connections.len();
-                    st.live = Some((n, tx));
+                    st.open.insert(n, tx);
                     n
                 };
                 connections.spawn(serve(ws, n, rx, shared.clone(), ignore.clone()));
@@ -140,12 +143,16 @@ impl Upstream {
         st.received[st.consumed..].to_vec()
     }
 
-    /// Send `wire` on the open connection (connection `on`, if named),
+    /// Send `wire` on the newest open connection (connection `on`, if named),
     /// waiting for the feed to connect.
     pub(crate) async fn push(&self, wire: &Wire, on: Option<usize>) -> Result<(), String> {
-        let tx = until(|| match &self.state.lock().live {
-            Some((n, tx)) if on.is_none_or(|want| want == *n) => Some(tx.clone()),
-            _ => None,
+        let tx = until(|| {
+            let st = self.state.lock();
+            let tx = match on {
+                Some(n) => st.open.get(&n),
+                None => st.open.last_key_value().map(|(_, tx)| tx),
+            };
+            tx.cloned()
         })
         .await
         .ok_or_else(|| match on {
@@ -162,12 +169,12 @@ impl Upstream {
             .map_err(|_| "the connection closed before the frame was sent".to_string())
     }
 
-    /// Close the open connection, as a broker dropping the socket does,
+    /// Close the newest open connection, as a broker dropping the socket does,
     /// with a close frame's code and reason if given (Sahi's 4401, 4403,
     /// 4429).
     pub(crate) async fn drop_live(&self, close: Option<(u16, String)>) -> Result<(), String> {
-        let live = self.state.lock().live.take();
-        let (_, tx) = live.ok_or_else(|| "no connection is open".to_string())?;
+        let newest = self.state.lock().open.pop_last();
+        let (_, tx) = newest.ok_or_else(|| "no connection is open".to_string())?;
         tx.send(Out::Close(close))
             .await
             .map_err(|_| "the connection had already closed".to_string())
@@ -178,13 +185,12 @@ impl Upstream {
     /// for the next frame. With no connection open there is nothing on its
     /// way; a connection that closes meanwhile has delivered what it will.
     pub(crate) async fn read_up_to_now(&self) {
-        let live = self.state.lock().live.as_ref().map(|(_, tx)| tx.clone());
-        let Some(tx) = live else {
-            return;
-        };
-        let (done, answered) = oneshot::channel();
-        if tx.send(Out::Ping(done)).await.is_ok() {
-            let _ = tokio::time::timeout(DEADLINE, answered).await;
+        let open: Vec<_> = self.state.lock().open.values().cloned().collect();
+        for tx in open {
+            let (done, answered) = oneshot::channel();
+            if tx.send(Out::Ping(done)).await.is_ok() {
+                let _ = tokio::time::timeout(DEADLINE, answered).await;
+            }
         }
     }
 
@@ -320,10 +326,7 @@ async fn serve(
             },
         }
     }
-    let mut st = state.lock();
-    if st.live.as_ref().is_some_and(|(live, _)| *live == n) {
-        st.live = None;
-    }
+    state.lock().open.remove(&n);
 }
 
 /// Poll `f` every few milliseconds until it gives a value or

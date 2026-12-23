@@ -4,7 +4,8 @@
 //! 30 s, falls back to the main feed's 5 levels while held; a book that
 //! keeps coming stays on the depth socket.
 
-use super::super::BrokerBridge;
+use super::super::{BrokerBridge, DesiredKey};
+use super::{DeepFeed, Silence, DEEP_SOCKETS};
 use crate::brokers::common::streaming::{
     FeedEvent, FeedMode, FeedSubscription, NormalizedDepth, Presubscribe,
 };
@@ -18,7 +19,7 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::Notify;
 
-fn row(symbol: &str, token: &str) -> SymToken {
+pub(super) fn row(symbol: &str, token: &str) -> SymToken {
     SymToken {
         symbol: symbol.into(),
         brsymbol: symbol.into(),
@@ -34,28 +35,54 @@ fn row(symbol: &str, token: &str) -> SymToken {
     }
 }
 
+/// A bridge whose deeper books come from `deep`, its main feed not
+/// connected.
+pub(super) fn bridge_on(
+    deep: [Arc<WebSocketManager>; DEEP_SOCKETS],
+    symbols: SymbolResolver,
+) -> Arc<BrokerBridge> {
+    BrokerBridge::with_deep_managers(Arc::default(), deep, symbols)
+}
+
+/// Dhan's 20 levels: silent for 30 s, at any time, and the book steps down.
+pub(super) const TWENTY: DeepFeed = DeepFeed {
+    levels: 20,
+    started: true,
+    silence: Some(Silence {
+        after: Duration::from_secs(30),
+        until_first: false,
+    }),
+};
+
+fn stepped_down(bridge: &BrokerBridge, key: &DesiredKey) -> bool {
+    let st = bridge.state.lock();
+    st.deep_books.stepped_down.contains_key(key)
+}
+
 /// A Dhan-like bridge: 20-level books on a socket of their own, 30 s of
 /// silence before one falls back.
 fn dhan_like() -> (Arc<BrokerBridge>, Arc<WebSocketManager>) {
     let depth = Arc::new(WebSocketManager::new());
     let symbols = SymbolResolver::new();
     symbols.load(vec![row("SBIN", "3045"), row("INFY", "1594")]);
-    let bridge =
-        BrokerBridge::with_depth_manager(Arc::new(WebSocketManager::new()), depth.clone(), symbols);
-    bridge.set_deep_levels(Some(20));
-    bridge.set_deep_book_timeout(Some(Duration::from_secs(30)));
+    let bridge = bridge_on([depth.clone(), Arc::default()], symbols);
+    bridge.set_deep_feed(0, TWENTY);
     bridge.start();
     (bridge, depth)
 }
 
-fn book(symbol: &str) -> Arc<FeedEvent> {
+pub(super) fn book_of(symbol: &str, levels: usize) -> Arc<FeedEvent> {
     Arc::new(FeedEvent::Depth(NormalizedDepth {
         symbol: symbol.into(),
         exchange: "NSE".into(),
-        buy: vec![Default::default(); 20],
-        sell: vec![Default::default(); 20],
+        buy: vec![Default::default(); levels],
+        sell: vec![Default::default(); levels],
         ..Default::default()
     }))
+}
+
+fn book(symbol: &str) -> Arc<FeedEvent> {
+    book_of(symbol, 20)
 }
 
 fn on_main_at_depth(bridge: &BrokerBridge, symbol: &str) -> Option<u8> {
@@ -71,7 +98,7 @@ fn on_depth_socket(bridge: &BrokerBridge, symbol: &str) -> bool {
 }
 
 /// Let the bridge's tasks run on the paused clock.
-async fn settle() {
+pub(super) async fn settle() {
     for _ in 0..50 {
         tokio::task::yield_now().await;
     }
@@ -121,7 +148,7 @@ async fn a_silent_deep_book_falls_back_and_a_live_one_stays() {
 #[tokio::test(start_paused = true)]
 async fn without_a_timeout_a_quiet_deep_book_stays() {
     let (bridge, _depth) = dhan_like();
-    bridge.set_deep_book_timeout(None);
+    bridge.set_deep_feed(0, DeepFeed::streams(20));
     let sbin = InstrumentKey::new("SBIN", "NSE");
     assert_eq!(bridge.subscribe(&sbin, Mode::Depth, 20).await, Ok(()));
     tokio::time::advance(Duration::from_secs(120)).await;
@@ -177,7 +204,7 @@ async fn a_fall_back_a_new_broker_session_overtakes_records_nothing() {
     asked.notified().await;
     bridge.reset();
     sessions.begin_session();
-    bridge.set_deep_levels(Some(20));
+    bridge.set_deep_feed(0, TWENTY);
     bridge.resync();
     gate.notify_one();
 
@@ -188,7 +215,7 @@ async fn a_fall_back_a_new_broker_session_overtakes_records_nothing() {
             break;
         }
     }
-    assert!(!bridge.state.lock().deep_books.fell_back.contains(&k));
+    assert!(!stepped_down(&bridge, &k));
     assert!(
         on_depth_socket(&bridge, "SBIN"),
         "taken afresh in the new session: {:?}",

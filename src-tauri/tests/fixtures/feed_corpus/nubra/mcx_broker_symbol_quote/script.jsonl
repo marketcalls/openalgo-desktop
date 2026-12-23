@@ -1,4 +1,4 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "CRUDEOIL18DEC26FUT", "exchange": "MCX", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
 {"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"FUT_CRUDEOIL_20261218\"]} MCX"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"FUT_CRUDEOIL_20261218\"]} 1d MCX"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[488291],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}]}
 {"step": "push", "frame": "frames/index.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote.json", "web": false}
+{"step": "receive", "client": "a", "frame": "expected/quote.json"}

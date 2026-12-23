@@ -123,9 +123,11 @@ Defaults you override only when the broker differs:
 | `on_logout()` | Nothing | The adapter runs something itself (an order poller, cached session state). Called on logout, at the 03:00 IST boundary and at shutdown. Must be idempotent |
 | `create_feed(&auth)` | Unsupported | The broker has a market data socket ([10](#10-streaming)) |
 | `create_order_feed(&auth)` | Unsupported | Order updates come from a socket, or a poller you own (`common::order_poll`). Leave it unsupported when the market feed already carries them (Zerodha) |
-| `create_depth_feed(&auth, levels)` | Unsupported | A separate socket serves books deeper than 5 (Fyers 50, Dhan 20) |
+| `create_depth_feed(&auth, levels)` | Unsupported | A separate socket serves books deeper than 5 (Fyers 50, Dhan 20 and 200) |
+| `feed_deep_room()` | Nothing | The market feed itself serves so many deeper books (Upstox: 50 of 30 levels a connection) |
+| `symbol_depths()` | None | The web adapter reads a depth from the symbol (`TCS:200` on Dhan, `TCS:50` on Fyers) |
 | `feed_depth_levels(exchange)` | `capabilities().depth_levels` | The depth differs by exchange |
-| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha, Angel and Kotak |
+| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha, Angel, Kotak and the XTS brokers |
 | `get_holdings_with_totals` | Holdings; the service computes totals | The broker reports its own portfolio totals (Angel) |
 | `get_multiquotes` | One `get_quote` per symbol | The broker has a batch endpoint; set `multiquotes_batch`. The options tools ask for 180 or more symbols at once |
 | `cancel_all_orders`, `close_all_positions`, `get_open_position` | Built from the books | The broker has a native call |
@@ -305,8 +307,9 @@ before each connect, such as an authorize call or a socket token;
 `ws_request`, `on_connected`, `on_authenticated` and `awaits_auth_ack`,
 `subscribe_frames`, `unsubscribe_frames`, `mode_change_frames`, `parse` (a
 frame to `FeedEvent::{Tick, Depth, OrderUpdate, AuthOk, AuthFailed,
-Heartbeat, Reply}`), `heartbeat`, `supported_depth_levels`,
-`is_auth_failure`.
+Heartbeat, Reply, Stop}`), `heartbeat`, `supported_depth_levels`,
+`is_auth_failure`, and `idle_close` for a socket that is open only while it
+carries something.
 
 You write **no reconnect loop, no thread and no queue**. The feed is driven by
 `websocket::WebSocketManager` (`src-tauri/src/websocket/manager.rs`): one
@@ -328,7 +331,7 @@ feeds at sign-in and tears them all down at logout.
   `percent_change` and so on) or acknowledges a Depth subscribe with a
   different depth, add the broker to `src-tauri/src/feed/dialect.rs`, so a
   script written against the web with this broker finds the same keys.
-- The 8765 contract (modes 1/2/3, depth 5/20/30/50) is checked by
+- The 8765 contract (modes 1/2/3, depth 5/20/30/50/200) is checked by
   `tests/it/feed_conformance.rs`. How ticks flow from here is in
   [WebSocket architecture](websocket-architecture.md).
 

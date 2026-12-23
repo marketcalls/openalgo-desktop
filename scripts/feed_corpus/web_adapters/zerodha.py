@@ -16,7 +16,7 @@ class Zerodha(Glue):
         Source(
             "broker/zerodha/streaming/zerodha_websocket.py",
             "ZerodhaWebSocket",
-            ["_parse_binary_message", "_parse_packet"],
+            ["_parse_binary_message", "_parse_packet", "_price_divisor"],
         ),
         Source(
             "broker/zerodha/streaming/zerodha_adapter.py",
@@ -34,12 +34,11 @@ class Zerodha(Glue):
             ],
         ),
         Source("broker/zerodha/mapping/order_data.py", None, ["ZERODHA_ORDER_STATUS_MAP", "map_order_status"]),
+        Source("utils/mcx_contracts.py", None, ["MCX_CONTRACT_SIZES", "MCX_SIZE_REVISIONS"]),
         Source(
             "broker/zerodha/mapping/mcx_contract_size.py",
             None,
             [
-                "MCX_CONTRACT_SIZES",
-                "MCX_SIZE_REVISIONS",
                 "_ROOTS_LONGEST_FIRST",
                 "units_per_contract",
                 "_resolve_size",

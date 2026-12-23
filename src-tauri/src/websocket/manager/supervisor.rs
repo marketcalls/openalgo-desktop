@@ -21,7 +21,7 @@ use futures_util::{FutureExt, SinkExt, StreamExt};
 use parking_lot::Mutex;
 use std::sync::Arc;
 use std::time::Duration;
-use tokio::sync::{broadcast, mpsc, oneshot, watch};
+use tokio::sync::{broadcast, mpsc, oneshot, watch, Notify};
 use tokio::time::Instant;
 use tokio_tungstenite::tungstenite::Error as WsError;
 
@@ -47,6 +47,10 @@ pub(super) enum SessionEnd {
     /// broker's plan, as the web's Fyers adapter disconnects after its last
     /// unsubscribe (openalgo#2735). Not a drop.
     Released,
+    /// Nothing the connection carries is held any more, and this broker's
+    /// sockets are open only while something is (`BrokerFeed::idle_close`).
+    /// Not a drop: the next subscription opens it again.
+    Idle,
 }
 
 /// The broker's own answers to waited releases: each release's instruments
@@ -111,6 +115,8 @@ pub(super) struct Supervisor {
     pub(super) ready: watch::Sender<u64>,
     pub(super) config: FeedConfig,
     pub(super) stats: Arc<FeedStats>,
+    /// Something was placed on this connection while it was not up.
+    pub(super) wake: Arc<Notify>,
     /// Which of the manager's connections this is: it sends the
     /// registry's instruments placed on it, and only the first relays
     /// the broker's order updates (a broker that sends them on every
@@ -138,6 +144,9 @@ impl Supervisor {
         let broker = self.feed.broker().to_string();
         let mut attempt: u32 = 0;
         loop {
+            if self.feed.idle_close().is_some() && !self.wanted().await {
+                return;
+            }
             self.status.send_replace(FeedStatus::Connecting {
                 broker: broker.clone(),
                 attempt,
@@ -155,6 +164,7 @@ impl Supervisor {
                         broker: broker.clone(),
                         message,
                     });
+                    self.packets.ended(self.session);
                     self.hold(false).await;
                     return;
                 }
@@ -165,6 +175,7 @@ impl Supervisor {
                         kind,
                         message,
                     });
+                    self.packets.ended(self.session);
                     if !self.hold(true).await {
                         return;
                     }
@@ -186,7 +197,7 @@ impl Supervisor {
                     self.stats.dropped(cause);
                     Some(wait)
                 }
-                SessionEnd::Released => {
+                SessionEnd::Released | SessionEnd::Idle => {
                     attempt = 0;
                     continue;
                 }
@@ -223,6 +234,37 @@ impl Supervisor {
                 }
             }
         }
+    }
+
+    /// Waits, the socket closed, until this connection carries something;
+    /// false at a stop.
+    async fn wanted(&mut self) -> bool {
+        loop {
+            {
+                let mut reg = self.registry.lock();
+                reg.socket_replaced(self.conn);
+                if reg.holds_on(self.conn) {
+                    return true;
+                }
+            }
+            self.status.send_replace(FeedStatus::Disconnected);
+            tokio::select! {
+                _ = self.wake.notified() => {}
+                cmd = self.cmd.recv() => if matches!(cmd, None | Some(Command::Stop)) {
+                    return false;
+                },
+            }
+        }
+    }
+
+    /// When this session closes for carrying nothing, given when it would
+    /// have by now (`BrokerFeed::idle_close`).
+    fn idle_at(&self, before: Option<Instant>) -> Option<Instant> {
+        let after = self.feed.idle_close()?;
+        if self.registry.lock().holds_on(self.conn) {
+            return None;
+        }
+        before.or_else(|| Some(Instant::now() + after))
     }
 
     /// The broker will not take this session again: connect no more until
@@ -334,7 +376,7 @@ impl Supervisor {
         self.packets.close(self.session);
         // The broker counts nothing this socket carried once it closes.
         self.registry.lock().socket_replaced(self.conn);
-        if matches!(end, SessionEnd::Stopped) {
+        if matches!(end, SessionEnd::Stopped | SessionEnd::Idle) {
             self.farewell(&mut write).await;
         }
         // Close before reconnecting so the descriptor is released on every
@@ -460,6 +502,7 @@ impl Supervisor {
         for ev in self.feed.parse(msg) {
             match ev {
                 FeedEvent::AuthFailed(m) => return Err(SessionEnd::AuthFailed(m)),
+                FeedEvent::Stop(kind, m) => return Err(SessionEnd::Halted(kind, m)),
                 FeedEvent::AuthOk => {
                     if !*subscribed {
                         self.subscribe_all(broker, write).await?;
@@ -597,7 +640,9 @@ impl Supervisor {
         let ack_deadline =
             tokio::time::sleep(ack.map_or(Duration::from_secs(3600), |(after, _)| after));
         tokio::pin!(ack_deadline);
+        let mut idle = None;
         loop {
+            idle = self.idle_at(idle);
             tokio::select! {
                 msg = read.next() => {
                     let msg = match msg {
@@ -641,6 +686,10 @@ impl Supervisor {
                 refused = set_answered(&mut self.set_answer), if self.set_answer.is_some() => {
                     self.set_answer = None;
                     self.drop_refused(refused.unwrap_or_default());
+                }
+                _ = tokio::time::sleep_until(idle.unwrap_or_else(Instant::now)), if idle.is_some() => {
+                    tracing::info!(broker, "Closing a market data connection that carries nothing");
+                    return SessionEnd::Idle;
                 }
                 _ = watchdog.tick() => {
                     if let Some(cause) = self.stalled(broker, last_rx) {
@@ -736,6 +785,9 @@ impl Supervisor {
     fn released_all(&self) -> Sent {
         if !self.registry.lock().only_lingering_on(self.conn) {
             return Ok(());
+        }
+        if self.feed.idle_close().is_some() {
+            return Err(SessionEnd::Idle);
         }
         tracing::info!(
             broker = self.feed.broker(),

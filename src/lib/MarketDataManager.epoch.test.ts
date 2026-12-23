@@ -179,3 +179,49 @@ describe('MarketDataManager across sessions', () => {
     expect(cached?.data.depth).toBeUndefined()
   })
 })
+
+/**
+ * A depth frame before its instrument's first quote carries the book and
+ * `ltp` 0 (docs/port/market-data-frames.md). The Option Chain showed that 0
+ * as the leg's LTP over the price it had polled (issue #261, seen on Fyers,
+ * whose depth message has no traded price of its own).
+ */
+describe('a depth frame before the first quote', () => {
+  const bookOnly = {
+    type: 'market_data',
+    symbol: SYMBOL,
+    exchange: 'NFO',
+    data: {
+      ltp: 0,
+      depth: { buy: [{ price: 100, quantity: 65 }], sell: [{ price: 101, quantity: 130 }] },
+    },
+  }
+
+  it('gives the chain its book and leaves the polled LTP', () => {
+    const manager = MarketDataManager.getInstance()
+    manager.subscribe(SYMBOL, 'NFO', 'Depth', () => {})
+    send(manager, authenticated)
+    send(manager, bookOnly)
+    expect(manager.getCachedData(SYMBOL, 'NFO')?.data.ltp).toBeUndefined()
+
+    const epoch = manager.getState().connectionEpoch
+    const current = currentWebSocketMarketData(manager.getAllCachedData(), true, epoch)
+    const merged = mergeOptionChainMarketData(chain(), 'NFO', current, 0)
+    expect(merged.chain[0].ce).toMatchObject({
+      ltp: 118.5,
+      bid: 100,
+      ask: 101,
+      bid_qty: 65,
+      ask_qty: 130,
+    })
+  })
+
+  it('keeps the last traded price when a later book carries none', () => {
+    const manager = MarketDataManager.getInstance()
+    manager.subscribe(SYMBOL, 'NFO', 'Depth', () => {})
+    send(manager, authenticated)
+    send(manager, ltpTick)
+    send(manager, bookOnly)
+    expect(manager.getCachedData(SYMBOL, 'NFO')?.data).toMatchObject({ ltp: 120 })
+  })
+})

@@ -28,7 +28,7 @@ from shadow import Imported, exec_module
 
 # Levels the matrix has a column for: a registry's level 1 is a best bid and
 # ask, not one of the web's depth modes.
-DEPTH_COLUMNS = (5, 20, 30, 50)
+DEPTH_COLUMNS = (5, 20, 30, 50, 200)
 EXCHANGES = ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS", "BCD", "NSE_INDEX", "BSE_INDEX", "MCX_INDEX", "CRYPTO")
 ORDER_SERVICE = "services/order_update_service.py"
 

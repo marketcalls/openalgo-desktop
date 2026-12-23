@@ -4,13 +4,19 @@
 //!   `?levels=5` (depth); prices in paise. The web tries its market socket
 //!   first and falls back to these; here the REST path is primary (the live
 //!   socket is the streaming feed). `/orderbooks` carries no open/high/low
-//!   or OI for a quote, exactly as on the web's REST path.
+//!   or OI for a quote, exactly as on the web's REST path. An option's open
+//!   interest comes from Nubra's option chain, one request per expiry
+//!   ([`super::option_chains`], openalgo#2902); a leg the chain did not
+//!   answer is reported as missing (`ChainQuotes::oi_missing`), never as a
+//!   zero.
 //! * Indices have no order book: a one-shot market socket subscription to
 //!   the `index_bucket` channel (1-minute candles, the open) and the
 //!   `index` channel (value and previous close), both under the index's
 //!   short broker symbol, until the previous close arrives or the snapshot
-//!   wait ends, like the web's index path (openalgo#2798, #2810); zeros
-//!   when nothing arrives.
+//!   wait ends, like the web's index path (openalgo#2798, #2810). The feed
+//!   sends nothing after the close; the last value and the previous close
+//!   are then read from the index's price endpoint (openalgo#2902), and
+//!   only an index neither answers is zeros.
 //! * History: `POST /charts/timeseries`, chunked per interval (web
 //!   `chunk_limits`: 1s a day at a time, D ten years), whole UTC days
 //!   clipped to now, 1 request a second, timestamps in nanoseconds, prices
@@ -21,6 +27,7 @@
 //!   (`Broker::history_session_bar_seconds`).
 
 use super::mapping;
+use super::option_chains::{self, OptionChains};
 use super::proto::{self, MarketFrame};
 use super::{refused, NubraBroker, DEVICE_ID};
 use crate::brokers::common::history;
@@ -29,7 +36,7 @@ use crate::error::{AppError, Result};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Method;
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::Message;
 
@@ -129,11 +136,19 @@ fn level(v: &Value) -> DepthLevel {
     }
 }
 
-fn num(v: &Value, k: &str) -> f64 {
+pub(super) fn num(v: &Value, k: &str) -> f64 {
     match v.get(k) {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
         Some(Value::String(s)) => s.trim().parse().unwrap_or(0.0),
         _ => 0.0,
+    }
+}
+
+/// The change from the previous close, once both prices are known.
+pub(super) fn set_change(q: &mut Quote) {
+    if q.close > 0.0 && q.ltp > 0.0 {
+        q.change = ((q.ltp - q.close) * 100.0).round() / 100.0;
+        q.change_percent = ((q.ltp - q.close) / q.close * 10000.0).round() / 100.0;
     }
 }
 
@@ -154,10 +169,7 @@ pub fn quote_from_orderbook(key: &QuoteKey, resp: &Value) -> Option<Quote> {
         ask_qty: ask.map(|l| l.quantity).unwrap_or(0),
         ..Default::default()
     };
-    if q.close > 0.0 && q.ltp > 0.0 {
-        q.change = ((q.ltp - q.close) * 100.0).round() / 100.0;
-        q.change_percent = ((q.ltp - q.close) / q.close * 10000.0).round() / 100.0;
-    }
+    set_change(&mut q);
     Some(q)
 }
 
@@ -244,21 +256,36 @@ async fn orderbook(b: &NubraBroker, auth: &AuthToken, rid: i64, levels: u8) -> R
     Ok(v)
 }
 
-pub async fn get_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
-    if key.exchange.ends_with("_INDEX") {
-        let name = b
-            .resolver()
-            .br_symbol(&key.symbol, &key.exchange)
-            .unwrap_or_else(|| key.symbol.clone());
-        let snap = index_snapshot(b, auth, &key.symbol, &name, ws_exchange(&key.exchange)).await;
-        return Ok(match snap {
-            Some(mut q) => {
-                q.symbol = key.symbol.clone();
-                q.exchange = key.exchange.clone();
-                q
+/// An index's quote from the feed, its value or previous close from the
+/// price endpoint where the feed sent none (web `_get_quotes_via_websocket`,
+/// then `_get_index_quote_via_rest` and `_with_prev_close`).
+async fn index_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
+    let name = b
+        .resolver()
+        .br_symbol(&key.symbol, &key.exchange)
+        .unwrap_or_else(|| key.symbol.clone());
+    let snap = index_snapshot(b, auth, &key.symbol, &name, ws_exchange(&key.exchange)).await;
+    let mut q = match snap {
+        Some(q) if q.close > 0.0 => q,
+        snap => match (snap, option_chains::index_price(b, auth, key, &name).await?) {
+            (Some(mut fed), Some(rest)) => {
+                fed.close = rest.close;
+                set_change(&mut fed);
+                fed
             }
-            None => zero_quote(key),
-        });
+            (fed, rest) => fed.or(rest).unwrap_or_default(),
+        },
+    };
+    q.symbol = key.symbol.clone();
+    q.exchange = key.exchange.clone();
+    Ok(q)
+}
+
+/// A quote without the option chain, which a batch reads once per expiry
+/// (web `_read_quote`).
+async fn read_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
+    if key.exchange.ends_with("_INDEX") {
+        return index_quote(b, auth, key).await;
     }
     let rid = instrument_ref(b, key)?;
     let v = orderbook(b, auth, rid, 1).await?;
@@ -266,6 +293,65 @@ pub async fn get_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Res
         tracing::info!("Nubra returned an empty order book for a quote");
         zero_quote(key)
     }))
+}
+
+/// `key`'s quote with what the option chain adds, and whether its open
+/// interest was read.
+async fn quote_with_oi(
+    b: &NubraBroker,
+    auth: &AuthToken,
+    key: &QuoteKey,
+    chains: &mut OptionChains,
+) -> Result<(Quote, bool)> {
+    let mut q = read_quote(b, auth, key).await?;
+    let leg = chains.leg(b, auth, key).await?;
+    if let Some(leg) = &leg {
+        leg.fill_quote(&mut q);
+    }
+    Ok((q, leg.is_some_and(|l| l.has_oi())))
+}
+
+pub async fn get_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Result<Quote> {
+    let (q, _) = quote_with_oi(b, auth, key, &mut OptionChains::default()).await?;
+    Ok(q)
+}
+
+pub async fn get_multiquotes(
+    b: &NubraBroker,
+    auth: &AuthToken,
+    keys: &[QuoteKey],
+) -> Result<Vec<QuoteResult>> {
+    Ok(get_chain_quotes(b, auth, keys).await?.quotes)
+}
+
+/// One quote per key, in request order, each expiry's option chain read
+/// once, and the symbols whose open interest was not obtained. An expired
+/// session ends the batch: every other key would fail alike.
+pub async fn get_chain_quotes(
+    b: &NubraBroker,
+    auth: &AuthToken,
+    keys: &[QuoteKey],
+) -> Result<ChainQuotes> {
+    let mut chains = OptionChains::default();
+    let mut quotes = Vec::with_capacity(keys.len());
+    let mut oi_missing = HashSet::new();
+    for key in keys {
+        let (data, error, has_oi) = match quote_with_oi(b, auth, key, &mut chains).await {
+            Ok((q, has_oi)) => (Some(q), None, has_oi),
+            Err(e @ AppError::Auth(_)) => return Err(e),
+            Err(e) => (None, Some(e.client_message()), false),
+        };
+        if !has_oi {
+            oi_missing.insert(key.symbol.clone());
+        }
+        quotes.push(QuoteResult {
+            symbol: key.symbol.clone(),
+            exchange: key.exchange.clone(),
+            data,
+            error,
+        });
+    }
+    Ok(ChainQuotes { quotes, oi_missing })
 }
 
 pub async fn get_market_depth(
@@ -278,7 +364,13 @@ pub async fn get_market_depth(
     }
     let rid = instrument_ref(b, key)?;
     let v = orderbook(b, auth, rid, 5).await?;
-    Ok(depth_from_orderbook(key, &v).unwrap_or_else(|| zero_depth(key)))
+    let mut d = depth_from_orderbook(key, &v).unwrap_or_else(|| zero_depth(key));
+    if d.oi == 0 {
+        if let Some(leg) = OptionChains::default().leg(b, auth, key).await? {
+            leg.fill_depth(&mut d);
+        }
+    }
+    Ok(d)
 }
 
 /// One index as the two channels of a quote snapshot have told it (web
@@ -372,10 +464,7 @@ impl IndexSnapshot {
             oi: self.oi,
             ..Default::default()
         };
-        if q.close > 0.0 {
-            q.change = ((q.ltp - q.close) * 100.0).round() / 100.0;
-            q.change_percent = ((q.ltp - q.close) / q.close * 10000.0).round() / 100.0;
-        }
+        set_change(&mut q);
         Some(q)
     }
 }

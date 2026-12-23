@@ -15,7 +15,6 @@
 //! milliseconds: the depth feed's `HH:MM:SS` on the day it arrived.
 
 use super::*;
-use crate::brokers::definedge::streaming::clock_on_day_of;
 use crate::feed::testkit::Frames;
 use crate::feed::Mode;
 
@@ -287,26 +286,6 @@ fn a_level_one_depth_message_publishes_depth() {
     let depth = last(Frames::new("definedge").at(&ev, Mode::Depth));
     assert_eq!(depth["depth"]["buy"][0]["price"], 1395.4);
     assert_eq!(depth["depth"]["sell"][0]["price"], 1395.6);
-}
-
-/// The depth feed's `HH:MM:SS` is a time on the IST day the tick came, or
-/// the day before when it would lie ahead of the tick (a trade at
-/// 23:59:59 heard just after midnight).
-#[test]
-fn a_trade_clock_is_placed_on_the_day_it_was_heard() {
-    // 2026-11-05 14:30:00 IST.
-    let heard = 1_793_869_200_000;
-    assert_eq!(
-        clock_on_day_of("14:25:31", heard),
-        Some(heard - (4 * 60 + 29) * 1000)
-    );
-    // 2026-11-06 00:00:05 IST: 23:59:59 was the evening before.
-    let after_midnight = 1_793_903_405_000;
-    assert_eq!(
-        clock_on_day_of("23:59:59", after_midnight),
-        Some(after_midnight - 6_000)
-    );
-    assert_eq!(clock_on_day_of("2:25 PM", heard), None);
 }
 
 /// Web `_QUOTE_FIELDS` sends `oi` in Quote whenever Definedge sent it: a

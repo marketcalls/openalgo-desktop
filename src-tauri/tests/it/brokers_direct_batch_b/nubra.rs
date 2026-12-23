@@ -240,14 +240,14 @@ async fn serve(fake: Arc<Fake>) -> String {
     format!("http://{}", addr)
 }
 
-fn frame(name: &str) -> Vec<u8> {
+pub(super) fn frame(name: &str) -> Vec<u8> {
     let v: Value = serde_json::from_str(fixture!("feed_frames.json")).unwrap();
     hex::decode(v[name].as_str().unwrap()).unwrap()
 }
 
 /// A WebSocket server that checks the session headers, records every text
 /// frame and answers the n-th with `replies[n]`, if there is one.
-async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
+pub(super) async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", l.local_addr().unwrap());
     tokio::spawn(async move {

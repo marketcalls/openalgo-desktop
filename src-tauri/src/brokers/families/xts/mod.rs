@@ -60,6 +60,7 @@ use async_trait::async_trait;
 use reqwest::Method;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// How the interactive (trading) token is obtained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -170,8 +171,8 @@ pub struct XtsHooks {
     /// The master as RMoney's web reads it since #2849: calendar spreads
     /// (`InstrumentType` 4) are left out, cash and index rows are typed
     /// `EQ`, one row per (symbol, exchange) is kept, the newest listing (the
-    /// highest token), and a failed index list carries the stored index
-    /// rows forward.
+    /// highest token), and a failed index list carries every stored index
+    /// row forward, not only its own exchange's.
     pub checked_master: bool,
     /// History as RMoney's web reads it since #2849: a daily series in one
     /// request, intraday bars labelled by their own start (a finished bar
@@ -333,6 +334,7 @@ pub struct XtsBroker {
     /// RMoney's margin calculator answers 429 inside about a second of the
     /// previous call (web #2849 `MARGIN_MIN_INTERVAL`).
     margin_pacer: Pacer,
+    recovery_window: Duration,
     socket_base: Option<String>,
 }
 
@@ -356,8 +358,15 @@ impl XtsBroker {
             market_session: Arc::default(),
             order_pacer: Pacer::per_second(10.0),
             margin_pacer: Pacer::with_interval(funds::MARGIN_MIN_INTERVAL),
+            recovery_window: orders::RECOVERY_WINDOW,
             socket_base: None,
         }
+    }
+
+    /// Look for an order whose answer was lost for this long (tests).
+    pub fn with_recovery_window(mut self, window: Duration) -> Self {
+        self.recovery_window = window;
+        self
     }
 
     /// Open the market-data socket on another host (tests).
@@ -734,6 +743,16 @@ impl Broker for XtsBroker {
         orders::get_order_book(self, auth).await
     }
 
+    /// Every order goes out with its own tag and the book echoes it back
+    /// (`orders::get_order_book_tagged`).
+    fn reports_order_tags(&self) -> bool {
+        true
+    }
+
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth).await
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await
     }
@@ -798,11 +817,16 @@ impl Broker for XtsBroker {
         master_contract::download(self, Vec::new()).await
     }
 
-    /// A member with a checked master carries its stored index rows (typed
-    /// `EQ`) into a download whose index list fails (web rmoney
-    /// `stored_index_rows`, #2849).
+    /// The stored index rows go into a download whose index list fails (web
+    /// rmoney `stored_index_rows`, #2849; every member here,
+    /// marketcalls/openalgo-desktop#251), typed `EQ` by a checked master and
+    /// `INDEX` by the others.
     fn carries_stored(&self) -> Option<&'static str> {
-        self.cfg.hooks.checked_master.then_some("EQ")
+        Some(if self.cfg.hooks.checked_master {
+            "EQ"
+        } else {
+            "INDEX"
+        })
     }
 
     async fn download_master_carrying(

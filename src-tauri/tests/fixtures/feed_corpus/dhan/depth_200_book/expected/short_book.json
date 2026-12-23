@@ -1,0 +1,46 @@
+{
+  "broker": "dhan",
+  "data": {
+    "depth": {
+      "buy": [
+        {
+          "orders": 1,
+          "price": 1301.0,
+          "quantity": 200
+        },
+        {
+          "orders": 2,
+          "price": 1300.95,
+          "quantity": 210
+        },
+        {
+          "orders": 3,
+          "price": 1300.9,
+          "quantity": 220
+        }
+      ],
+      "sell": [
+        {
+          "orders": 1,
+          "price": 1301.1,
+          "quantity": 250
+        },
+        {
+          "orders": 2,
+          "price": 1301.15,
+          "quantity": 260
+        }
+      ]
+    },
+    "depth_level": 200,
+    "exchange": "NSE",
+    "ltp": 0.0,
+    "mode": 3,
+    "symbol": "RELIANCE",
+    "timestamp": "<receipt_ms>"
+  },
+  "exchange": "NSE",
+  "mode": 3,
+  "symbol": "RELIANCE",
+  "type": "market_data"
+}

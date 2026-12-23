@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "pocketful",
   "inputs_sha256": "d71192d485a9abce80cc1e3584ae4ff9749b503001971ca6ee7af0ca355cf146",
   "instruments": [

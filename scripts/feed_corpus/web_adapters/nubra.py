@@ -3,20 +3,12 @@
 `_on_orderbook_data`), fed the messages `NubraWebSocket._decode_protobuf`
 unpacks (`web_adapters/nubra_proto.py`, since the protobuf package is not
 needed here), with the routing state the adapter's subscribe keeps: LTP
-and Quote ride the index channel under the subscription name
-(`SUBSCRIPTION_MAP` for an index, the symbol for an instrument), Depth the
+and Quote ride the index channel under the instrument's Nubra symbol, the
+master's broker symbol (`get_br_symbol`, web openalgo#2810), and an index is
+known by its own symbol and its INDEX_NAME_MAP names too; Depth rides the
 order-book channel under the numeric token. The web refuses Depth on an
-index, so such a subscribe leaves no state.
-
-This naming is the pinned web's (`web_oracle.json`, before openalgo#2798 and
-#2810), which the replay must reproduce. From 93dd8287fb (#2810) the web
-names every symbol by its broker symbol (`get_br_symbol`), registers an
-index's own symbol too, has no `SUBSCRIPTION_MAP`, and stamps ticks
-through the module function `_epoch_ms`. When the corpus is pinned past
-it: drop `SUBSCRIPTION_MAP` from the sources, name every row by
-`row["brsymbol"]` (and an index by its symbol as well), lift `_epoch_ms`,
-and remove the `frame` deviations of `index_quote_ltp_bucket` and
-`mcx_broker_symbol_quote`, which record the ticks the pinned web drops.
+index, so such a subscribe leaves no state. A tick's nanosecond stamp goes
+through the module function `_epoch_ms`.
 
 Order updates: the order adapter's `normalize` and its field walker. It
 unwraps the frame with protobuf's `Any`, resolves the instrument on the
@@ -33,7 +25,8 @@ from webkit import Glue, Source
 class Nubra(Glue):
     broker = "nubra"
     sources = [
-        Source("broker/nubra/api/nubrawebsocket.py", None, ["INDEX_NAME_MAP", "SUBSCRIPTION_MAP"]),
+        Source("broker/nubra/api/nubrawebsocket.py", None, ["INDEX_NAME_MAP"]),
+        Source("broker/nubra/streaming/nubra_adapter.py", None, ["_epoch_ms"]),
         Source(
             "broker/nubra/streaming/nubra_adapter.py",
             "NubraWebSocketAdapter",
@@ -85,9 +78,9 @@ class Nubra(Glue):
                 return  # "Depth mode not supported for index symbols"
             self.ad.ref_id_to_symbol[int(str(row["token"]).split(":")[0])] = (sym, exch)
         else:
-            name = (self.web["SUBSCRIPTION_MAP"].get(sym) or row["brsymbol"]) if index else sym
-            self.ad.index_name_to_sub[name.upper()] = (sym, exch)
+            self.ad.index_name_to_sub[row["brsymbol"].upper()] = (sym, exch)
             if index:
+                self.ad.index_name_to_sub[sym.upper()] = (sym, exch)
                 for ws_name, oa_sym in self.web["INDEX_NAME_MAP"].items():
                     if oa_sym == sym:
                         self.ad.index_name_to_sub[ws_name] = (sym, exch)

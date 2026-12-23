@@ -396,6 +396,8 @@ class Glue:
 
     broker = ""
     sources: list[Source] = []
+    # Attributes of the reply-only adapter (`shadow.py`) a stand-in would misread.
+    reply_state: dict[str, Any] = {}
 
     def __init__(self, web_root: Path, case: dict):
         self.web_root = web_root
@@ -415,6 +417,11 @@ class Glue:
 
     def start(self) -> None:
         raise NotImplementedError
+
+    def row(self, symbol: str, exchange: str) -> dict | None:
+        """The master row a client's `symbol` names: that symbol's, unless
+        the broker reads more from the name (Dhan's `TCS:200`)."""
+        return self.master.by_symbol(symbol, exchange)
 
     def subscribe(self, row: dict, mode: int, depth: int) -> None:
         raise NotImplementedError

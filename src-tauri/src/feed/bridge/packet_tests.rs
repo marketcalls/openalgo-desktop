@@ -65,6 +65,33 @@ pub(super) fn drain(rx: &mut broadcast::Receiver<Arc<MarketUpdate>>) -> Vec<Arc<
     std::iter::from_fn(|| rx.try_recv().ok()).collect()
 }
 
+pub(super) fn subscription(symbol: &str, depth: u8) -> FeedSubscription {
+    FeedSubscription {
+        symbol: symbol.into(),
+        exchange: "NSE".into(),
+        token: "1".into(),
+        brsymbol: symbol.into(),
+        brexchange: "NSE".into(),
+        mode: FeedMode::Depth,
+        depth,
+    }
+}
+
+/// `name` is also held at `levels`, which stream from deeper socket
+/// `socket`.
+pub(super) fn streams_deep(b: &BrokerBridge, name: &str, socket: usize, levels: u8) {
+    let key = InstrumentKey::new(name, "NSE");
+    drop(b.subscribe(&key, Mode::Depth, levels));
+    b.set_deep_feed(socket, DeepFeed::streams(levels));
+    let deep = Applied::Deep {
+        socket,
+        depth: subscription(name, levels),
+        quote: subscription(name, levels),
+    };
+    let mut st = b.state.lock();
+    st.applied.insert((key, Mode::Depth, levels), deep);
+}
+
 fn open_price(u: &MarketUpdate) -> Option<f64> {
     u.quote.as_ref().and_then(|q| q.open)
 }
@@ -76,10 +103,10 @@ fn open_price(u: &MarketUpdate) -> Option<f64> {
 fn a_new_pooled_connection_keeps_the_other_connections_quotes() {
     let (b, mut rx) = bridge(&["SBIN"]);
     let first = sid(0, 1);
-    b.relay_packet(&opened(first), false);
-    b.relay_packet(&packet(first, vec![tick("SBIN")]), false);
-    b.relay_packet(&opened(sid(1, 2)), false);
-    b.relay_packet(&packet(first, vec![book("SBIN", 5)]), false);
+    b.relay_packet(&opened(first), None);
+    b.relay_packet(&packet(first, vec![tick("SBIN")]), None);
+    b.relay_packet(&opened(sid(1, 2)), None);
+    b.relay_packet(&packet(first, vec![book("SBIN", 5)]), None);
     let book = drain(&mut rx).pop().expect("the book");
     assert_eq!((book.ltp, open_price(&book)), (1167.7, Some(1180.1)));
 }
@@ -89,12 +116,12 @@ fn a_new_pooled_connection_keeps_the_other_connections_quotes() {
 #[test]
 fn a_reconnect_forgets_only_its_own_connections_quotes() {
     let (b, mut rx) = bridge(&["SBIN", "TCS"]);
-    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), false);
-    b.relay_packet(&packet(sid(1, 2), vec![tick("TCS")]), false);
-    b.relay_packet(&opened(sid(1, 3)), false);
+    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), None);
+    b.relay_packet(&packet(sid(1, 2), vec![tick("TCS")]), None);
+    b.relay_packet(&opened(sid(1, 3)), None);
     drain(&mut rx);
-    b.relay_packet(&packet(sid(1, 3), vec![book("TCS", 5)]), false);
-    b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 5)]), false);
+    b.relay_packet(&packet(sid(1, 3), vec![book("TCS", 5)]), None);
+    b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 5)]), None);
     let updates = drain(&mut rx);
     let open = |s: &str| {
         updates
@@ -111,20 +138,20 @@ fn a_reconnect_forgets_only_its_own_connections_quotes() {
 #[test]
 fn a_deep_reconnect_forgets_the_deep_books_only() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    b.set_deep_levels(Some(20));
-    drop(b.subscribe(&InstrumentKey::new("SBIN", "NSE"), Mode::Depth, 20));
-    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), false);
-    b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 20)]), true);
-    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), false);
+    streams_deep(&b, "SBIN", 0, 20);
+    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), None);
+    b.relay_packet(&packet(sid(0, 1), vec![book("SBIN", 20)]), Some(0));
+    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), None);
     let before = drain(&mut rx).pop().expect("a tick");
-    assert_eq!(before.deep_book.as_ref().map(|d| d.buy.len()), Some(20));
-    b.relay_packet(&opened(sid(0, 2)), true);
-    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), false);
+    let deep_book = |u: &MarketUpdate| {
+        let holder = u.deep.iter().find(|h| h.depth == 20)?;
+        holder.book.as_ref().map(|b| b.buy.len())
+    };
+    assert_eq!(deep_book(&before), Some(20));
+    b.relay_packet(&opened(sid(0, 2)), Some(0));
+    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), None);
     let after = drain(&mut rx).pop().expect("a tick");
-    assert!(
-        after.deep_book.is_none(),
-        "the old deep book is not current"
-    );
+    assert_eq!(deep_book(&after), None, "the old deep book is not current");
     assert_eq!(open_price(&after), Some(1180.1), "the main quote stays");
 }
 
@@ -132,8 +159,8 @@ fn a_deep_reconnect_forgets_the_deep_books_only() {
 #[test]
 fn a_replaced_sessions_packet_is_dropped() {
     let (b, mut rx) = bridge(&["SBIN"]);
-    b.relay_packet(&opened(sid(0, 2)), false);
-    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), false);
+    b.relay_packet(&opened(sid(0, 2)), None);
+    b.relay_packet(&packet(sid(0, 1), vec![tick("SBIN")]), None);
     assert!(drain(&mut rx).is_empty());
 }
 
@@ -145,14 +172,14 @@ fn a_replaced_sessions_packet_is_dropped() {
 fn a_packet_pairs_its_own_tick_and_book_only() {
     let (b, mut rx) = bridge(&["SBIN", "TCS"]);
     let (main, other) = (sid(0, 1), sid(1, 2));
-    b.relay_packet(&packet(main, vec![tick("SBIN"), book("SBIN", 5)]), false);
+    b.relay_packet(&packet(main, vec![tick("SBIN"), book("SBIN", 5)]), None);
     let one = drain(&mut rx);
     assert_eq!(one.len(), 1);
     assert!(!one[0].exact_mode && one[0].depth.is_some());
 
-    b.relay_packet(&packet(main, vec![tick("SBIN")]), false);
-    b.relay_packet(&packet(other, vec![tick("TCS"), book("TCS", 5)]), false);
-    b.relay_packet(&packet(main, vec![book("SBIN", 5)]), false);
+    b.relay_packet(&packet(main, vec![tick("SBIN")]), None);
+    b.relay_packet(&packet(other, vec![tick("TCS"), book("TCS", 5)]), None);
+    b.relay_packet(&packet(main, vec![book("SBIN", 5)]), None);
     let shape: Vec<(String, bool)> = drain(&mut rx)
         .iter()
         .map(|u| (u.key.symbol.clone(), u.exact_mode))

@@ -1,8 +1,10 @@
-//! Dhan: the market feed (`DhanFeed`), the 20-level depth socket
-//! (`Dhan20DepthFeed`) and the order-update socket (`DhanOrderFeed`), with
-//! the session's `DhanBroker` for its depth levels and exchange refusals.
+//! Dhan: the market feed (`DhanFeed`), the depth sockets for 20 levels
+//! (`Dhan20DepthFeed`) and 200 (`Dhan200DepthFeed`) and the order-update
+//! socket (`DhanOrderFeed`), with the session's `DhanBroker` for its depth
+//! levels and exchange refusals.
 
 use super::harness::{corpus_cases, Env, Feeds};
+use openalgo_desktop_lib::brokers::dhan::depth200::Dhan200DepthFeed;
 use openalgo_desktop_lib::brokers::dhan::streaming::{Dhan20DepthFeed, DhanFeed, DhanOrderFeed};
 use openalgo_desktop_lib::brokers::dhan::DhanBroker;
 use openalgo_desktop_lib::brokers::types::AuthToken;
@@ -10,8 +12,12 @@ use std::sync::Arc;
 
 fn feeds(env: &Env) -> Feeds {
     let broker = Arc::new(DhanBroker::new(env.symbols()));
+    let (twenty, two_hundred) = (env.url("depth"), env.url("depth200"));
     Feeds::market(DhanFeed::with_url(&env.url("main"), "t", "c"))
-        .with_depth(20, Dhan20DepthFeed::with_url(&env.url("depth"), "t", "c"))
+        .with_depth(20, move || Dhan20DepthFeed::with_url(&twenty, "t", "c"))
+        .with_depth(200, move || {
+            Dhan200DepthFeed::with_url(&two_hundred, "t", "c")
+        })
         .with_orders(DhanOrderFeed::with_url(
             &env.url("orders"),
             "t",
@@ -46,5 +52,9 @@ corpus_cases!(
         depth_20_feed_not_made,
         depth_20_socket_refused,
         depth_20_silent_falls_back,
+        depth_200_book,
+        depth_200_without_the_plan_serves_20,
+        depth_200_fourth_symbol_gets_20,
+        depth_in_the_symbol,
     ]
 );

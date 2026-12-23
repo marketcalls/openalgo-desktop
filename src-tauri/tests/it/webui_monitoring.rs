@@ -1056,9 +1056,7 @@ async fn health_shows_market_depth_its_readers_skipped() {
             .collect()
     };
     assert_eq!(names(&v), ["market_data"], "{}", v);
-    h.ctx
-        .runtime
-        .depth_ws
+    h.ctx.runtime.depth_ws[0]
         .stats()
         .note_skipped(openalgo_desktop_lib::websocket::Reader::FeedClients, 4);
     let (_, v) = h.json(with(get("/health/api/current"), &c, None)).await;

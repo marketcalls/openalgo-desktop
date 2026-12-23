@@ -6,11 +6,13 @@
     "depth": {
       "NSE": [
         5,
-        20
+        20,
+        200
       ],
       "NFO": [
         5,
-        20
+        20,
+        200
       ],
       "BSE": [
         5
@@ -42,6 +44,7 @@
     "services/order_update_service.py:37"
   ],
   "notes": [
-    "Depth 20 streams on Dhan's separate twentydepth socket (NSE and NFO)."
+    "Depth 20 streams on Dhan's separate twentydepth socket and depth 200 on the twohundreddepth one (the Data APIs Pro plan), one instrument a connection and three connections; both NSE and NFO only. A 200-level book that has no place or that Dhan will not stream is served and acknowledged at 20 levels (web openalgo#2899).",
+    "Dhan reads a depth from the symbol too: `TCS:20`, `TCS:200` (dhan_adapter.py DEPTH_SUFFIXES)."
   ]
 }

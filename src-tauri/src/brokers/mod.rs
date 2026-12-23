@@ -673,7 +673,8 @@ pub trait Broker: Send + Sync {
     }
 
     /// A separate socket for books deeper than the market feed's (Fyers 50
-    /// levels, Dhan 20). Subscriptions asking for `levels` go to it.
+    /// levels, Dhan 20 and 200): one for each level above 5 it advertises.
+    /// Subscriptions asking for `levels` go to it.
     fn create_depth_feed(&self, _auth: &AuthToken, _levels: u8) -> Result<Box<dyn BrokerFeed>> {
         Err(AppError::Unsupported("depth_feed"))
     }
@@ -682,6 +683,14 @@ pub trait Broker: Send + Sync {
     /// may ask for). Default: the advertised `depth_levels`.
     fn feed_depth_levels(&self, _exchange: &str) -> Vec<u8> {
         self.capabilities().depth_levels.to_vec()
+    }
+
+    /// The depths a feed client may ask for in the symbol itself
+    /// ("TCS:200"), which is how the Python SDK asks for one: such a name is
+    /// a subscription of its own beside the plain symbol's (web Dhan
+    /// `DEPTH_SUFFIXES`, Fyers `_TBT_SUFFIX`). Default: none.
+    fn symbol_depths(&self) -> &'static [u8] {
+        &[]
     }
 
     /// Why the live feed does not stream `exchange`, when it does not: a
@@ -721,6 +730,14 @@ pub trait Broker: Send + Sync {
     /// per user on Standard and 5,000 on Prime (openalgo#2735). Default:
     /// no plan, only the pool's room.
     fn feed_room(&self) -> Option<common::streaming::FeedRoom> {
+        None
+    }
+
+    /// How many books deeper than its usual ones the market feed itself
+    /// carries per connection (`common::streaming::DeepRoom`): Upstox
+    /// streams 30 levels for 50 instruments a connection beside its 5-level
+    /// books. Default: every level it advertises, without a limit.
+    fn feed_deep_room(&self) -> Option<common::streaming::DeepRoom> {
         None
     }
 

@@ -56,8 +56,8 @@ An uncertain placement is never placed again (and is announced as
 It looks the order up in the broker's order book (`find_placed`, P1-4):
 
 - by client tag only, when the broker reports every order's tag
-  (`Broker::reports_order_tags`, today Zerodha, Angel and Kotak: a capability,
-  never guessed from the rows) and the placement carried one;
+  (`Broker::reports_order_tags`, today Zerodha, Angel, Kotak and the XTS
+  family: a capability, never guessed from the rows) and the placement carried one;
 - otherwise by symbol, exchange, side, quantity, product and shape (price
   type, where a MARKET order may show as LIMIT and an SL-M as SL after
   market price protection; limit and trigger prices) among orders nobody
@@ -150,7 +150,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | tradejini | `s` not ok on a non-5xx | `s: ok` without an id (tested) | none |
 | upstox | error envelope on a non-5xx, 429 | non-JSON on a 2xx, 5xx | constant |
 | noren family | `stat` not Ok on a non-5xx; MPP quote is `before_send` | Ok without `norenordno` | constant |
-| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | constant |
+| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | per order `orderUniqueIdentifier`, read back (`OrderUniqueIdentifier`; the constant the web sends counts as none); a lost reply looked up by it for 2 s (`tests/it/broker_xts_recovery.rs`) |
 
 Next: per-order tags read back for Upstox, Dhan (`correlationId`), Fyers,
 Groww and HDFC Sky.

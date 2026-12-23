@@ -15,6 +15,7 @@
 //! module's own missed prices, and its exits waiting to be placed, are in
 //! `strategy_ticks`.
 
+use crate::feed::bridge::DEEP_SOCKETS;
 use crate::feed::MarketDataSource;
 use crate::state::AppState;
 use crate::websocket::{Reader, SinceConnect, WebSocketManager};
@@ -24,15 +25,17 @@ use std::time::Duration;
 
 /// The broker feeds health reports: the market data feed always; the order
 /// update socket (other brokers relay order updates on the market feed or
-/// have the order book read) and the deeper-book socket (Fyers 50, Dhan
-/// 20; the bridge relays it to apps on the feed like the market feed)
-/// while they run, or once a reader skipped any of their updates, so that
-/// stays listed after the socket stops.
+/// have the order book read) while it runs, and each deeper-book socket
+/// (Fyers 50; Dhan 20 and 200; the bridge relays them to apps on the feed
+/// like the market feed) while it is connected or carries something; or
+/// once a reader skipped any of their updates, so that stays listed after
+/// the socket stops.
 fn feeds(ctx: &AppState) -> Vec<(&'static str, &WebSocketManager)> {
+    let [first, second] = &ctx.runtime.depth_ws;
     listed(
         ctx.websocket.as_ref(),
         ctx.runtime.order_ws.as_ref(),
-        ctx.runtime.depth_ws.as_ref(),
+        [first.as_ref(), second.as_ref()],
     )
 }
 
@@ -41,14 +44,18 @@ fn feeds(ctx: &AppState) -> Vec<(&'static str, &WebSocketManager)> {
 fn listed<'a>(
     market_data: &'a WebSocketManager,
     order_updates: &'a WebSocketManager,
-    market_depth: &'a WebSocketManager,
+    [depth, deepest]: [&'a WebSocketManager; DEEP_SOCKETS],
 ) -> Vec<(&'static str, &'a WebSocketManager)> {
+    // Dhan's sockets for deeper books are closed until one is asked for.
+    let in_use = |feed: &WebSocketManager| feed.is_connected() || feed.instrument_count() > 0;
+    let rest = [
+        ("order_updates", order_updates, order_updates.is_running()),
+        ("market_depth", depth, in_use(depth)),
+        ("market_depth_200", deepest, in_use(deepest)),
+    ];
     let mut out = vec![("market_data", market_data)];
-    for (name, feed) in [
-        ("order_updates", order_updates),
-        ("market_depth", market_depth),
-    ] {
-        if feed.is_running() || total(&feed.stats().skipped_since_start()) > 0 {
+    for (name, feed, listed) in rest {
+        if listed || total(&feed.stats().skipped_since_start()) > 0 {
             out.push((name, feed));
         }
     }
@@ -279,24 +286,27 @@ mod tests {
     /// never reached it.
     #[test]
     fn a_depth_feed_that_skipped_is_listed() {
-        let (market, orders, depth) = (
-            WebSocketManager::new(),
-            WebSocketManager::new(),
-            WebSocketManager::new(),
-        );
+        let feeds: [WebSocketManager; 4] = std::array::from_fn(|_| WebSocketManager::new());
+        let [market, orders, depth, deepest] = &feeds;
+        let listed = || listed(market, orders, [depth, deepest]);
         let names = |l: &[(&'static str, &WebSocketManager)]| -> Vec<&'static str> {
             l.iter().map(|(n, _)| *n).collect()
         };
-        assert_eq!(names(&listed(&market, &orders, &depth)), ["market_data"]);
+        assert_eq!(names(&listed()), ["market_data"]);
 
         depth.stats().note_skipped(Reader::FeedClients, 4);
-        let feeds = listed(&market, &orders, &depth);
+        let feeds = listed();
         assert_eq!(names(&feeds), ["market_data", "market_depth"]);
         let v = block(
             feeds.iter().map(|(n, f)| feed_json(n, f)).collect(),
             AppFrames::default(),
         );
         assert_eq!(v["status"], "warn", "{}", v);
+        deepest.stats().note_skipped(Reader::FeedClients, 1);
+        assert_eq!(
+            names(&listed()),
+            ["market_data", "market_depth", "market_depth_200"]
+        );
         let depth_block = &v["broker_feeds"][1];
         assert_eq!(depth_block["name"], "market_depth", "{}", depth_block);
         assert_eq!(

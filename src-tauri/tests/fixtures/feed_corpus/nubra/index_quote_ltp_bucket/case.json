@@ -18,7 +18,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
     "method": "web-script",
     "sources": [
       "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
@@ -33,31 +33,6 @@
     ]
   },
   "deviations": [
-    {
-      "key": "frame",
-      "kind": "web-defect",
-      "reason": "Nubra sends an index's ticks under its short name (NIFTY, seen 14-12-2026). The pinned web registers only the display name ('Nifty 50') and the INDEX_NAME_MAP names for an index, so it drops every tick under NIFTY and the index never streams (lost data). Web 93dd8287fb (openalgo#2810) registers the symbol itself too; the desktop routes the tick and publishes it, its nanosecond stamp in milliseconds.",
-      "ref": "nubra_adapter.py subscribe (SUBSCRIPTION_MAP name) and _on_index_data; fixed in 93dd8287fb",
-      "approval": "never-copy-web-defect",
-      "allows": [
-        [
-          "<absent>",
-          {
-            "symbol": "NIFTY",
-            "exchange": "NSE_INDEX",
-            "mode": 1
-          }
-        ],
-        [
-          "<absent>",
-          {
-            "symbol": "NIFTY",
-            "exchange": "NSE_INDEX",
-            "mode": 2
-          }
-        ]
-      ]
-    },
     {
       "key": "open",
       "kind": "web-defect",

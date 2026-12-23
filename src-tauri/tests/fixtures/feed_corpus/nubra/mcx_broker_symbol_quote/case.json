@@ -18,7 +18,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
     "method": "web-script",
     "sources": [
       "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
@@ -31,20 +31,26 @@
   },
   "deviations": [
     {
-      "key": "frame",
+      "key": "oi",
       "kind": "web-defect",
-      "reason": "Nubra names an F&O or MCX contract on the index channel by its own symbol (FUT_CRUDEOIL_20261218). The pinned web subscribes and routes an instrument under its OpenAlgo symbol, so this tick matches nothing and the contract never streams on that channel (lost data). Web e1f14d521e (openalgo#2798) and 93dd8287fb (openalgo#2810) use the broker symbol; the desktop does, and publishes the tick with its nanosecond stamp in milliseconds.",
-      "ref": "nubra_adapter.py subscribe (sub_name = symbol) and _on_index_data; fixed in e1f14d521e",
-      "approval": "never-copy-web-defect",
+      "reason": "Nubra's index channel carries the contract's open interest in volume_oi; the web's adapter does not publish it, the desktop does (lost data).",
+      "ref": "nubra_adapter.py _on_index_data; WebSocketMsgIndex.volume_oi",
+      "approval": "lost-data-kept",
       "allows": [
         [
           "<absent>",
-          {
-            "symbol": "CRUDEOIL18DEC26FUT",
-            "exchange": "MCX",
-            "mode": 2
-          }
+          18450
         ]
+      ]
+    },
+    {
+      "key": "open",
+      "kind": "web-defect",
+      "reason": "Before the day bucket the web sends open 0 (ohlcv.get('open', 0)); a field the stream has not sent is left out.",
+      "ref": "nubra_adapter.py:700-715",
+      "approval": "leave-out-unsent",
+      "allows": [
+        "zero-left-out"
       ]
     }
   ]

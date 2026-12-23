@@ -50,6 +50,25 @@ pub fn ist_slots_between(
     out
 }
 
+/// The IST time of day `clock` (`HH:MM:SS`) in epoch milliseconds, on the
+/// IST day of `reference_ms`, or on the day before when it would lie more
+/// than `ahead` past the reference: a trade at 23:59:59 heard just after
+/// midnight. None when `clock` is not a time of day.
+pub fn ist_time_of_day_ms(clock: &str, reference_ms: i64, ahead: Duration) -> Option<i64> {
+    let time = NaiveTime::parse_from_str(clock.trim(), "%H:%M:%S").ok()?;
+    let ist = ist_offset();
+    let reference = DateTime::from_timestamp_millis(reference_ms)?;
+    let day = reference.with_timezone(&ist).date_naive();
+    let on = |d: NaiveDate| ist.from_local_datetime(&d.and_time(time)).single();
+    let at = on(day)?;
+    let at = if at > reference + ahead {
+        on(day.pred_opt()?)?
+    } else {
+        at
+    };
+    Some(at.timestamp_millis())
+}
+
 pub trait Clock: Send + Sync {
     fn now(&self) -> DateTime<Utc>;
 }
@@ -103,6 +122,22 @@ mod tests {
             .single()
             .unwrap()
             .with_timezone(&Utc)
+    }
+
+    #[test]
+    fn a_time_of_day_is_placed_on_the_day_of_its_reference() {
+        let at = |clock: &str, reference: DateTime<Utc>| {
+            ist_time_of_day_ms(clock, reference.timestamp_millis(), Duration::minutes(1))
+        };
+        let ms = |t: DateTime<Utc>| Some(t.timestamp_millis());
+        assert_eq!(at("10:15:00", ist(12, 10, 16)), ms(ist(12, 10, 15)));
+        // A minute ahead of the reference is still today, more is yesterday.
+        assert_eq!(at("10:16:00", ist(12, 10, 15)), ms(ist(12, 10, 16)));
+        assert_eq!(at("10:17:00", ist(12, 10, 15)), ms(ist(11, 10, 17)));
+        assert_eq!(at("23:59:00", ist(12, 0, 0)), ms(ist(11, 23, 59)));
+        for unreadable in ["", "--", "10:15", "2:25 PM", "25:00:00"] {
+            assert_eq!(at(unreadable, ist(12, 10, 15)), None, "{unreadable}");
+        }
     }
 
     #[test]

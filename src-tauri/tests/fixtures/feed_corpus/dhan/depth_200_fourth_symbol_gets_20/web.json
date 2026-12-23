@@ -1,0 +1,329 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "adapter": "dhan",
+  "inputs_sha256": "380fb2aa44334fccb6df361e17496f7279dff6a63c61427f75015d9f77d1be52",
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "INFY",
+      "exchange": "NSE",
+      "token": "1594",
+      "brsymbol": "INFY",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "TCS",
+      "exchange": "NSE",
+      "token": "11536",
+      "brsymbol": "TCS",
+      "brexchange": "NSE_EQ"
+    },
+    {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "token": "3045",
+      "brsymbol": "SBIN",
+      "brexchange": "NSE_EQ"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "RELIANCE",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 200,
+              "broker": "dhan"
+            },
+            {
+              "symbol": "INFY",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 200,
+              "broker": "dhan"
+            },
+            {
+              "symbol": "TCS",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 200,
+              "broker": "dhan"
+            },
+            {
+              "symbol": "SBIN",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Depth",
+              "depth": 20,
+              "broker": "dhan"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "dhan"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 5,
+      "published": [],
+      "deliveries": []
+    },
+    {
+      "line": 6,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_SBIN_DEPTH",
+          "exchange": "NSE",
+          "symbol": "SBIN",
+          "mode": 3,
+          "data": {
+            "symbol": "SBIN",
+            "exchange": "NSE",
+            "mode": 3,
+            "timestamp": "<receipt_ms>",
+            "depth": {
+              "buy": [
+                {
+                  "price": 800.0,
+                  "quantity": 100,
+                  "orders": 1
+                },
+                {
+                  "price": 799.95,
+                  "quantity": 110,
+                  "orders": 2
+                },
+                {
+                  "price": 799.9,
+                  "quantity": 120,
+                  "orders": 3
+                },
+                {
+                  "price": 799.85,
+                  "quantity": 130,
+                  "orders": 4
+                },
+                {
+                  "price": 799.8,
+                  "quantity": 140,
+                  "orders": 5
+                },
+                {
+                  "price": 799.75,
+                  "quantity": 150,
+                  "orders": 6
+                },
+                {
+                  "price": 799.7,
+                  "quantity": 160,
+                  "orders": 7
+                },
+                {
+                  "price": 799.65,
+                  "quantity": 170,
+                  "orders": 8
+                },
+                {
+                  "price": 799.6,
+                  "quantity": 180,
+                  "orders": 9
+                },
+                {
+                  "price": 799.55,
+                  "quantity": 190,
+                  "orders": 1
+                },
+                {
+                  "price": 799.5,
+                  "quantity": 200,
+                  "orders": 2
+                },
+                {
+                  "price": 799.45,
+                  "quantity": 210,
+                  "orders": 3
+                },
+                {
+                  "price": 799.4,
+                  "quantity": 220,
+                  "orders": 4
+                },
+                {
+                  "price": 799.35,
+                  "quantity": 230,
+                  "orders": 5
+                },
+                {
+                  "price": 799.3,
+                  "quantity": 240,
+                  "orders": 6
+                },
+                {
+                  "price": 799.25,
+                  "quantity": 250,
+                  "orders": 7
+                },
+                {
+                  "price": 799.2,
+                  "quantity": 260,
+                  "orders": 8
+                },
+                {
+                  "price": 799.15,
+                  "quantity": 270,
+                  "orders": 9
+                },
+                {
+                  "price": 799.1,
+                  "quantity": 280,
+                  "orders": 1
+                },
+                {
+                  "price": 799.05,
+                  "quantity": 290,
+                  "orders": 2
+                }
+              ],
+              "sell": [
+                {
+                  "price": 800.1,
+                  "quantity": 150,
+                  "orders": 1
+                },
+                {
+                  "price": 800.15,
+                  "quantity": 160,
+                  "orders": 2
+                },
+                {
+                  "price": 800.2,
+                  "quantity": 170,
+                  "orders": 3
+                },
+                {
+                  "price": 800.25,
+                  "quantity": 180,
+                  "orders": 4
+                },
+                {
+                  "price": 800.3,
+                  "quantity": 190,
+                  "orders": 5
+                },
+                {
+                  "price": 800.35,
+                  "quantity": 200,
+                  "orders": 6
+                },
+                {
+                  "price": 800.4,
+                  "quantity": 210,
+                  "orders": 7
+                },
+                {
+                  "price": 800.45,
+                  "quantity": 220,
+                  "orders": 8
+                },
+                {
+                  "price": 800.5,
+                  "quantity": 230,
+                  "orders": 9
+                },
+                {
+                  "price": 800.55,
+                  "quantity": 240,
+                  "orders": 1
+                },
+                {
+                  "price": 800.6,
+                  "quantity": 250,
+                  "orders": 2
+                },
+                {
+                  "price": 800.65,
+                  "quantity": 260,
+                  "orders": 3
+                },
+                {
+                  "price": 800.7,
+                  "quantity": 270,
+                  "orders": 4
+                },
+                {
+                  "price": 800.75,
+                  "quantity": 280,
+                  "orders": 5
+                },
+                {
+                  "price": 800.8,
+                  "quantity": 290,
+                  "orders": 6
+                },
+                {
+                  "price": 800.85,
+                  "quantity": 300,
+                  "orders": 7
+                },
+                {
+                  "price": 800.9,
+                  "quantity": 310,
+                  "orders": 8
+                },
+                {
+                  "price": 800.95,
+                  "quantity": 320,
+                  "orders": 9
+                },
+                {
+                  "price": 801.0,
+                  "quantity": 330,
+                  "orders": 1
+                },
+                {
+                  "price": 801.05,
+                  "quantity": 340,
+                  "orders": 2
+                }
+              ]
+            },
+            "depth_level": 20
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "dhan",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    }
+  ]
+}
