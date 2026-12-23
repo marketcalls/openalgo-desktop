@@ -48,5 +48,5 @@ function FilterBar({ children, actions, className, ...props }: FilterBarProps) {
   )
 }
 
-export { FilterBar }
 export type { FilterBarProps }
+export { FilterBar }

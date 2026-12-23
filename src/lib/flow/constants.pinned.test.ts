@@ -84,8 +84,8 @@ describe('choice lists', () => {
 
   it('ORDER_ACTIONS (F-243)', () => {
     expect(ORDER_ACTIONS).toEqual([
-      { value: 'BUY', label: 'BUY', color: 'badge-buy' },
-      { value: 'SELL', label: 'SELL', color: 'badge-sell' },
+      { value: 'BUY', label: 'BUY' },
+      { value: 'SELL', label: 'SELL' },
     ])
   })
 

@@ -102,5 +102,5 @@ function KeyValueList({
   )
 }
 
-export { KeyValueList }
 export type { KeyValueItem, KeyValueListProps, KeyValueTone }
+export { KeyValueList }
