@@ -1411,8 +1411,12 @@ install_tools() {
     local release have rel src dest mode saved failed="" list files=() i=0 plain='^[0-9]+\.[0-9]+\.[0-9]+$'
     if [ -x "$OPENALGO_PACKAGE_CTL" ]; then
         # The package has its own; copies from before it was installed
-        # would be found first and stay at their version.
-        rm -rf "$OPENALGO_TOOLS" "$OPENALGO_TOOLS_CTL"
+        # would be found first and stay at their version. Not while this
+        # run works from them, the package being older.
+        case "${BASH_SOURCE[0]}" in
+            "$OPENALGO_TOOLS"/*) ;;
+            *) rm -rf "$OPENALGO_TOOLS" "$OPENALGO_TOOLS_CTL" ;;
+        esac
         return 0
     fi
     release=$(tools_release)

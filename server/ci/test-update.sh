@@ -222,6 +222,19 @@ else
     bad "A native update that was rolled back changed nginx's shared settings."
 fi
 
+# Unless this run works from those copies (the package is older than they
+# are): the rest of the run still needs them.
+docker_host
+: > "${tmp}/package-ctl"
+chmod +x "${tmp}/package-ctl"
+cp -R "${package}/." "${tmp}/tools/"
+echo "${tmp}/tools/lib/common.sh" > "${tmp}/library"
+if run install-docker.sh --yes --domain three.example.com && [ -e "${tmp}/running/three-example-com" ] && [ -e "${tmp}/tools/lib/common.sh" ]; then
+    ok "a run that works from the copies keeps them"
+else
+    bad "install-docker.sh removed the files it was working from."
+fi
+
 # ---- Images: what an instance runs or would go back to, what any container
 # uses and what the installers did not pull stay; the rest go.
 docker_host
