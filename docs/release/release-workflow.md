@@ -118,10 +118,10 @@ CI run the gate approved, with nothing rebuilt:
 | --- | --- | --- |
 | `openalgo-server_<version>_amd64.deb` and `_arm64.deb` | The draft, and in `SHA256SUMS.txt` | `install.sh`, `install-multi.sh`, `update.sh` |
 | `openalgo-server_<version>_<arch>.deb.sigstore.json`, a keyless cosign signature by `release.yml` | The draft | The same scripts, which refuse a package without it |
-| The image that run's `server.yml` pushed and signed on master, tagged `<version>` and `<major>.<minor>` | `ghcr.io/marketcalls/openalgo-server`, at once: a package registry has no drafts | `install-docker.sh`, `update.sh` |
+| The image that run's `server.yml` pushed and signed on master, tagged `<version>` | `ghcr.io/marketcalls/openalgo-server`, at once: a package registry has no drafts | `install-docker.sh`, `update.sh` |
 
-`latest` on GHCR moves only when the release is published
-(`server-image-latest.yml`), not for a pre-release. After publishing, check
+`latest` and `<major>.<minor>` on GHCR move only when the release is
+published (`server-image-latest.yml`), not for a pre-release. After publishing, check
 that this workflow finished green; it can be run by hand with the tag.
 
 The installers take the newest published release, so a release without these

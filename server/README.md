@@ -699,8 +699,9 @@ cosign verify \
 
 A good signature prints the verified claims; anything else is an error.
 The release notes list each image's digest. Tags: `1.0.14` (a release),
-`1.0` (the newest 1.0.x), `latest` (the newest release), and `edge` (the
-newest build of the main branch, for testing only).
+`1.0` (the newest 1.0.x) and `latest` (the newest release), which move when
+a release is published, and `edge` (the newest build of the main branch, for
+testing only).
 
 `--skip-verify` is the only way past the check. Use it only for an image you
 built yourself (`docker build -t openalgo-server .` in this repository, then

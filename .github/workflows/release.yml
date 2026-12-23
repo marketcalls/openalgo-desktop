@@ -560,8 +560,9 @@ jobs:
     # W12), from the same CI run as the installers: the two .debs that run
     # built and its install smoke installed, and the image server.yml pushed
     # and signed for the tagged commit on master, tagged with the version.
-    # Nothing is rebuilt. `latest` moves when the release is published
-    # (server-image-latest.yml), not while it is a draft.
+    # Nothing is rebuilt. `latest` and X.Y, which a server may follow, move
+    # when the release is published (server-image-latest.yml), not while it
+    # is a draft.
     name: server packages and image
     needs: [verify, create-release]
     if: needs.verify.outputs.mode == 'ci-bundles'
@@ -656,7 +657,7 @@ jobs:
       - name: Tag the image CI built and signed for this commit
         # The digest server.yml pushed for the tagged commit (sha-<commit>),
         # verified against the workflow's keyless signature before it gets
-        # the version's tags.
+        # the version's tag.
         id: image
         run: |
           set -euo pipefail
@@ -685,9 +686,7 @@ jobs:
                   bad = 1
           sys.exit(bad)
           '
-          tags=(-t "${IMAGE}:${version}")
-          case "$version" in *-*) ;; *) tags+=(-t "${IMAGE}:${version%.*}") ;; esac
-          docker buildx imagetools create "${tags[@]}" "${IMAGE}@${index}"
+          docker buildx imagetools create -t "${IMAGE}:${version}" "${IMAGE}@${index}"
           docker buildx imagetools inspect "${IMAGE}@${index}" --format '{{json .Manifest}}' \
             | python3 -c '
           import json, sys

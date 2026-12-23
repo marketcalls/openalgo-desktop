@@ -1448,8 +1448,10 @@ vulnerability outside the reviewed ignore list.
   repository. One manual step after the first push: GHCR makes a new
   package private, so the maintainer sets it public once, and `docker pull`
   then needs no login. The web publishes to Docker Hub (`marketcalls/openalgo`).
-- Tags: on a release tag `v1.2.3`, the image gets `1.2.3`, `1.2` and
-  `latest`; on `master`, `edge` and the short SHA. The web tags only
+- Tags: on a release tag `v1.2.3`, the image gets `1.2.3`; `1.2` and
+  `latest` move to it when the release is published, not on the draft
+  (`server-image-latest.yml`); on `master`, `edge` and the short SHA. The
+  web tags only
   `latest` and the SHA; a desktop release is a version, and `update.sh` pins
   one, so version tags are needed. A release tags the digest CI built and
   tested for that commit (`docker buildx imagetools create`), never a

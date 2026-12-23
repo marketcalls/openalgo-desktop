@@ -83,7 +83,7 @@ trader's computer is off.
 
 - **FR-SRV-39** The image has no shell, package manager or setuid file, runs as an ordinary user, and carries no secret in its settings or history. (`Dockerfile`)
 - **FR-SRV-40** The container runs with a read-only root and no capabilities, within fixed limits, with its ports on the server itself and only its data and the proxy's secret mounted. (`docker-compose.yaml`)
-- **FR-SRV-41** The published image is the tested build for both processors, signed, with its list of parts and its build record; `latest` moves only to a published release. (`.github/workflows/server.yml`)
+- **FR-SRV-41** The published image is the tested build for both processors, signed, with its list of parts and its build record; `latest` and the `<major>.<minor>` tag move only to a published release. (`.github/workflows/server.yml`)
 
 ### What the server leaves out
 

@@ -676,14 +676,14 @@ Feature: OpenAlgo on the trader's own server
   # Source: .github/workflows/server.yml
   # Test: .github/workflows/server.yml "Sign every digest (cosign, keyless)"
   # Test: .github/workflows/server.yml "The signature verifies, the SBOM and provenance are attached"
-  # Test: .github/workflows/server-image-latest.yml "Verify the version's image and tag it latest"
+  # Test: .github/workflows/server-image-latest.yml "Verify the version's image and tag it latest and X.Y"
   @FR-SRV-41 @server
   Scenario: The published image is signed
     Given an image that passed every check on the main branch
     When it is published
     Then its signature is made and verified for x64 and ARM64
     And its list of parts and its build record are attached
-    And "latest" moves to it only when its release is published
+    And "latest" and "1.0" move to it only when its release is published
 
   # Source: src-tauri/src/server/routes/settings.rs
   # Test: src-tauri/src/server/tests/proxy.rs "the_server_build_refuses_what_only_the_desktop_offers"
