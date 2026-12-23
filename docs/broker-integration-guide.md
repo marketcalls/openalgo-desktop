@@ -125,7 +125,7 @@ Defaults you override only when the broker differs:
 | `create_order_feed(&auth)` | Unsupported | Order updates come from a socket, or a poller you own (`common::order_poll`). Leave it unsupported when the market feed already carries them (Zerodha) |
 | `create_depth_feed(&auth, levels)` | Unsupported | A separate socket serves books deeper than 5 (Fyers 50, Dhan 20) |
 | `feed_depth_levels(exchange)` | `capabilities().depth_levels` | The depth differs by exchange |
-| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha, Angel and Kotak |
+| `reports_order_tags` | `false` | The broker reports every order's client tag in its order book, so an unconfirmed order can be found by tag ([8](#8-orders-and-the-three-outcomes)). Today Zerodha, Angel, Kotak and the XTS brokers |
 | `get_holdings_with_totals` | Holdings; the service computes totals | The broker reports its own portfolio totals (Angel) |
 | `get_multiquotes` | One `get_quote` per symbol | The broker has a batch endpoint; set `multiquotes_batch`. The options tools ask for 180 or more symbols at once |
 | `cancel_all_orders`, `close_all_positions`, `get_open_position` | Built from the books | The broker has a native call |

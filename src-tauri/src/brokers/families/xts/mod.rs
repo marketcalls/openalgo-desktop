@@ -60,6 +60,7 @@ use async_trait::async_trait;
 use reqwest::Method;
 use serde_json::Value;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// How the interactive (trading) token is obtained.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -333,6 +334,7 @@ pub struct XtsBroker {
     /// RMoney's margin calculator answers 429 inside about a second of the
     /// previous call (web #2849 `MARGIN_MIN_INTERVAL`).
     margin_pacer: Pacer,
+    recovery_window: Duration,
     socket_base: Option<String>,
 }
 
@@ -356,8 +358,15 @@ impl XtsBroker {
             market_session: Arc::default(),
             order_pacer: Pacer::per_second(10.0),
             margin_pacer: Pacer::with_interval(funds::MARGIN_MIN_INTERVAL),
+            recovery_window: orders::RECOVERY_WINDOW,
             socket_base: None,
         }
+    }
+
+    /// Look for an order whose answer was lost for this long (tests).
+    pub fn with_recovery_window(mut self, window: Duration) -> Self {
+        self.recovery_window = window;
+        self
     }
 
     /// Open the market-data socket on another host (tests).
@@ -732,6 +741,16 @@ impl Broker for XtsBroker {
 
     async fn get_order_book(&self, auth: &AuthToken) -> Result<Vec<Order>> {
         orders::get_order_book(self, auth).await
+    }
+
+    /// Every order goes out with its own tag and the book echoes it back
+    /// (`orders::get_order_book_tagged`).
+    fn reports_order_tags(&self) -> bool {
+        true
+    }
+
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth).await
     }
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {

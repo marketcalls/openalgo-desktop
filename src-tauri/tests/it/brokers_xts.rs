@@ -14,6 +14,7 @@ use axum::{Json, Router};
 use chrono::NaiveDate;
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::mapping::{Action, PriceType, Product};
+use openalgo_desktop_lib::brokers::common::outcome::placing;
 use openalgo_desktop_lib::brokers::common::streaming::{FeedEvent, FeedMode, FeedSubscription};
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use openalgo_desktop_lib::brokers::families::xts::{
@@ -23,6 +24,7 @@ use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::{
     compositedge, fivepaisaxts, ibulls, iifl, jainamxts, rmoney, Broker, BrokerCredentials,
 };
+use openalgo_desktop_lib::error::AppError;
 use openalgo_desktop_lib::websocket::handshake;
 use openalgo_desktop_lib::websocket::{FeedConfig, WebSocketManager};
 use parking_lot::Mutex;
@@ -579,13 +581,15 @@ async fn place_modify_cancel() {
     assert_eq!(body["orderSide"], "SELL");
     assert_eq!(body["orderType"], "MARKET");
     assert_eq!(body["orderQuantity"], 5);
-    assert_eq!(body["orderUniqueIdentifier"], "openalgo");
+    // The order's own tag, not the web's constant (broker_xts_recovery).
+    let tag = body["orderUniqueIdentifier"].as_str().unwrap();
+    assert!(tag.starts_with("oa") && tag.len() == 18, "{tag}");
 
-    let e = b
-        .place_order(&t, &order("SBIN", "NSE", 7, "MARKET"))
+    // XTS's own "no" is a refusal, never an order to look for by its tag.
+    let e = placing(b.place_order(&t, &order("SBIN", "NSE", 7, "MARKET")))
         .await
         .unwrap_err();
-    assert_eq!(e.code(), "BROKER_ERROR");
+    assert!(matches!(e, AppError::Refused(_)), "{e:?}");
     assert_eq!(
         e.client_message(),
         "Order quantity should be multiple of lot size"
