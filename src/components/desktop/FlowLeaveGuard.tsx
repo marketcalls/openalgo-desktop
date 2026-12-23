@@ -11,6 +11,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { buttonVariants } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { useFlowWorkflowStore } from '@/stores/flowWorkflowStore'
 
 /**
@@ -193,14 +195,14 @@ export function FlowLeaveGuard() {
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Stay</AlertDialogCancel>
+          <AlertDialogCancel className="max-md:h-11">Stay</AlertDialogCancel>
           <AlertDialogAction
             onClick={() => {
               const go = usePendingLeave.getState().leave
               usePendingLeave.getState().clear()
               go?.()
             }}
-            className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            className={cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')}
           >
             Leave without saving
           </AlertDialogAction>

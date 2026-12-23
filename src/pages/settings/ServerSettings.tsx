@@ -4,11 +4,12 @@
  * Where OpenAlgo web takes its listen addresses from .env (FLASK_HOST_IP,
  * FLASK_PORT, WEBSOCKET_HOST, WEBSOCKET_PORT), the desktop app keeps them in
  * its own settings and changes them here. Shaped like the web's settings pages
- * (Leverage, the admin pages): one card, a form, Save and Retry.
+ * (Leverage, the admin pages): one panel edge to edge, a row per setting with
+ * its label on the left and its control on the right, Save and Retry.
  */
 
-import { AlertTriangle, Loader2, RefreshCw, Save, Server } from 'lucide-react'
-import { useCallback, useEffect, useState } from 'react'
+import { AlertTriangle, RefreshCw, Save, Server } from 'lucide-react'
+import { type ReactNode, useCallback, useEffect, useState } from 'react'
 import {
   type MarketDataStatus,
   type ServerSettings as Settings,
@@ -16,10 +17,13 @@ import {
 } from '@/api/server-settings'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { Spinner } from '@/components/ui/page-loader'
+import { Skeleton } from '@/components/ui/skeleton'
 import { Switch } from '@/components/ui/switch'
+import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 const LOOPBACK = '127.0.0.1'
@@ -31,6 +35,33 @@ interface FormState {
   ws_host: string
   ws_port: string
   lan_enabled: boolean
+}
+
+type AddressField = 'http_host' | 'http_port' | 'ws_host' | 'ws_port'
+
+const ADDRESS_FIELDS: Record<AddressField, { id: string; label: string; port: boolean }> = {
+  http_host: { id: 'http-host', label: 'App address', port: false },
+  http_port: { id: 'http-port', label: 'App port', port: true },
+  ws_host: { id: 'ws-host', label: 'Market data address', port: false },
+  ws_port: { id: 'ws-port', label: 'Market data port', port: true },
+}
+
+/** 36 high on desktop and tablet, 44 on a phone. */
+const CONTROL = 'h-11 px-[15px] md:h-9'
+
+/** A setting's row: the label over the control on a phone, beside it from 768. */
+const ROW =
+  'grid gap-x-6 gap-y-1.5 border-b border-grid px-(--card-pad) py-3 md:grid-cols-[280px_minmax(0,1fr)] md:items-center xl:grid-cols-[320px_minmax(0,1fr)]'
+
+const MESSAGE_ROW = 'border-b border-grid px-(--card-pad) py-3'
+
+function SettingRow({ id, label, children }: { id: string; label: string; children: ReactNode }) {
+  return (
+    <div className={ROW}>
+      <Label htmlFor={id}>{label}</Label>
+      {children}
+    </div>
+  )
 }
 
 function toForm(settings: Settings): FormState {
@@ -152,65 +183,83 @@ export default function ServerSettings() {
     }
   }
 
-  if (isLoading) {
-    return (
-      <div className="flex items-center justify-center min-h-[400px]">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
   const isModified =
     form !== null && saved !== null && JSON.stringify(form) !== JSON.stringify(saved)
   const portChanged = form !== null && saved !== null && form.http_port !== saved.http_port
 
+  const field = (name: AddressField) => {
+    const { id, label, port } = ADDRESS_FIELDS[name]
+    return (
+      <SettingRow key={id} id={id} label={label}>
+        <Input
+          id={id}
+          className="h-11 font-mono md:h-9 md:max-w-64"
+          inputMode={port ? 'numeric' : undefined}
+          value={form?.[name] ?? ''}
+          onChange={(e) => update({ [name]: e.target.value })}
+          readOnly={setByInstaller}
+          autoComplete="off"
+        />
+      </SettingRow>
+    )
+  }
+
   return (
-    <div className="container mx-auto py-6 space-y-6 max-w-2xl">
-      <Card>
+    <div data-page-flush aria-busy={isLoading || undefined}>
+      <h1 className="sr-only">Server Settings</h1>
+      <Card className="border-0 border-b">
         <CardHeader>
-          <div className="flex items-center gap-3">
-            <Server className="h-6 w-6 text-primary" />
-            <div>
-              <CardTitle>Server Settings</CardTitle>
-              <CardDescription>
-                {setByInstaller
-                  ? 'Where the OpenAlgo server listens behind nginx. Set by the installer: your trading platforms, the Python SDK and broker redirect URLs use your domain. Change the domain with change-domain.sh on the server.'
-                  : 'Where OpenAlgo Desktop listens for the app, the API, broker logins and the market data feed. Your trading platforms, the Python SDK and broker redirect URLs use these addresses.'}
-              </CardDescription>
-            </div>
-          </div>
+          <CardTitle>
+            <h2>Where OpenAlgo listens</h2>
+          </CardTitle>
         </CardHeader>
-        <CardContent>
+        <CardContent className="p-0">
+          <p className="flex items-start gap-2 border-b border-grid px-(--card-pad) py-3 text-sm leading-5 text-text-2">
+            <Server className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <span className="max-w-[80ch]">
+              {setByInstaller
+                ? 'Where the OpenAlgo server listens behind nginx. Set by the installer: your trading platforms, the Python SDK and broker redirect URLs use your domain. Change the domain with change-domain.sh on the server.'
+                : 'Where OpenAlgo Desktop listens for the app, the API, broker logins and the market data feed. Your trading platforms, the Python SDK and broker redirect URLs use these addresses.'}
+            </span>
+          </p>
           {feedProblem(feedStatus, saved?.ws_port) && (
-            <Alert variant="destructive" className="mb-6">
-              <AlertTriangle className="h-4 w-4" />
-              <AlertTitle>Live market data is not running</AlertTitle>
-              <AlertDescription>{feedStatus?.message}</AlertDescription>
-            </Alert>
+            <div className={MESSAGE_ROW}>
+              <Alert variant="destructive">
+                <AlertTriangle aria-hidden="true" />
+                <AlertTitle aria-level={3}>Live market data is not running</AlertTitle>
+                <AlertDescription>{feedStatus?.message}</AlertDescription>
+              </Alert>
+            </div>
           )}
-          {fetchError || !form ? (
-            <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                The server settings could not be loaded.
-              </p>
-              <Button size="sm" variant="destructive" onClick={fetchCurrent}>
-                <RefreshCw className="h-4 w-4 mr-1" />
+          {isLoading ? (
+            <div aria-hidden="true">
+              {Object.values(ADDRESS_FIELDS).map(({ id }) => (
+                <div key={id} className={ROW}>
+                  <Skeleton className="h-4 w-32" />
+                  <Skeleton className="h-11 w-full md:h-9 md:max-w-64" />
+                </div>
+              ))}
+            </div>
+          ) : fetchError || !form ? (
+            <div className="space-y-3 px-(--card-pad) py-3">
+              <p className="text-sm leading-5">The server settings could not be loaded.</p>
+              <Button variant="danger-outline" className={CONTROL} onClick={fetchCurrent}>
+                <RefreshCw />
                 Retry
               </Button>
             </div>
           ) : (
             <form
-              className="space-y-6"
               onSubmit={(e) => {
                 e.preventDefault()
                 handleSave()
               }}
             >
               {!setByInstaller && (
-                <div className="flex items-start justify-between gap-4 rounded-lg border p-4">
-                  <div className="space-y-1">
+                <div className="flex items-center justify-between gap-4 border-b border-grid px-(--card-pad) py-3">
+                  <div className="min-w-0 space-y-0.5">
                     <Label htmlFor="lan-enabled">Allow access from other devices</Label>
-                    <p className="text-xs text-muted-foreground">
+                    <p className="max-w-[80ch] text-xs leading-4 text-text-2">
                       Off keeps OpenAlgo Desktop reachable only from this computer. Turn it on to
                       reach it from another device on your network.
                     </p>
@@ -220,88 +269,61 @@ export default function ServerSettings() {
               )}
 
               {form.lan_enabled && !setByInstaller && (
-                <Alert variant="warning">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertTitle>Anyone on your network can reach the login page</AlertTitle>
-                  <AlertDescription>
-                    Traffic to other devices is not encrypted: use this only on a network you trust,
-                    or reach OpenAlgo through a tunnel with https. Use a strong password and turn on
-                    two-factor login in your profile. Leave this off on public or shared networks.
-                  </AlertDescription>
-                </Alert>
+                <div className={MESSAGE_ROW}>
+                  <Alert variant="warning">
+                    <AlertTriangle aria-hidden="true" />
+                    <AlertTitle aria-level={3}>
+                      Anyone on your network can reach the login page
+                    </AlertTitle>
+                    <AlertDescription>
+                      Traffic to other devices is not encrypted: use this only on a network you
+                      trust, or reach OpenAlgo through a tunnel with https. Use a strong password
+                      and turn on two-factor login in your profile. Leave this off on public or
+                      shared networks.
+                    </AlertDescription>
+                  </Alert>
+                </div>
               )}
 
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="http-host">App address</Label>
-                  <Input
-                    id="http-host"
-                    value={form.http_host}
-                    onChange={(e) => update({ http_host: e.target.value })}
-                    readOnly={setByInstaller}
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="http-port">App port</Label>
-                  <Input
-                    id="http-port"
-                    inputMode="numeric"
-                    value={form.http_port}
-                    onChange={(e) => update({ http_port: e.target.value })}
-                    readOnly={setByInstaller}
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ws-host">Market data address</Label>
-                  <Input
-                    id="ws-host"
-                    value={form.ws_host}
-                    onChange={(e) => update({ ws_host: e.target.value })}
-                    readOnly={setByInstaller}
-                    autoComplete="off"
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="ws-port">Market data port</Label>
-                  <Input
-                    id="ws-port"
-                    inputMode="numeric"
-                    value={form.ws_port}
-                    onChange={(e) => update({ ws_port: e.target.value })}
-                    readOnly={setByInstaller}
-                    autoComplete="off"
-                  />
-                </div>
-              </div>
+              {field('http_host')}
+              {field('http_port')}
+              {field('ws_host')}
+              {field('ws_port')}
 
               {portChanged && (
-                <Alert variant="warning">
-                  <AlertTriangle className="h-4 w-4" />
-                  <AlertTitle>Update your broker app and trading platforms</AlertTitle>
-                  <AlertDescription>
-                    A new app port changes the redirect URL your broker app must use and the address
-                    your trading platforms and the Python SDK connect to. Update them after saving.
-                  </AlertDescription>
-                </Alert>
+                <div className={MESSAGE_ROW}>
+                  <Alert variant="warning">
+                    <AlertTriangle aria-hidden="true" />
+                    <AlertTitle aria-level={3}>
+                      Update your broker app and trading platforms
+                    </AlertTitle>
+                    <AlertDescription>
+                      A new app port changes the redirect URL your broker app must use and the
+                      address your trading platforms and the Python SDK connect to. Update them
+                      after saving.
+                    </AlertDescription>
+                  </Alert>
+                </div>
               )}
 
               {setByInstaller ? (
-                <p className="text-sm text-muted-foreground">Set by the installer.</p>
+                <p className="px-(--card-pad) py-3 text-sm leading-5 text-text-2">
+                  Set by the installer.
+                </p>
               ) : (
-                <div className="flex items-center gap-2">
-                  <Button type="submit" disabled={isSaving || !isModified}>
-                    {isSaving ? (
-                      <Loader2 className="h-4 w-4 animate-spin mr-1" />
-                    ) : (
-                      <Save className="h-4 w-4 mr-1" />
-                    )}
+                <div className="flex gap-2 px-(--card-pad) py-3">
+                  <Button
+                    type="submit"
+                    className={cn(CONTROL, 'max-md:flex-1')}
+                    disabled={isSaving || !isModified}
+                  >
+                    {isSaving ? <Spinner /> : <Save />}
                     Save
                   </Button>
                   <Button
                     type="button"
                     variant="outline"
+                    className={cn(CONTROL, 'max-md:flex-1')}
                     disabled={isSaving || !isModified}
                     onClick={() => setForm(saved)}
                   >
