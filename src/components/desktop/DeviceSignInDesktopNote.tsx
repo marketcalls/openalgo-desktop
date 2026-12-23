@@ -1,8 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
-import { Info } from 'lucide-react'
 import { Link } from 'react-router'
 import { serverSettingsApi } from '@/api/server-settings'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { NoteBand } from '@/components/desktop/NoteBand'
 import { useEdition } from '@/lib/edition'
 
 /** On the desktop: whether a device can reach this computer, the tunnel, and the lock. */
@@ -20,7 +19,7 @@ function DesktopNote() {
         <p>
           A phone or TV on your network cannot reach OpenAlgo Desktop yet. Turn on{' '}
           <strong>Allow access from other devices</strong> in{' '}
-          <Link to="/settings/server" className="font-medium underline">
+          <Link to="/settings/server" className="font-medium underline underline-offset-4">
             Server Settings
           </Link>
           , then sign the device in with this computer's network address.
@@ -70,9 +69,8 @@ export function DeviceSignInDesktopNote() {
   const edition = useEdition()
   if (edition === null) return null
   return (
-    <Alert data-testid="device-sign-in-desktop-note" className="max-w-3xl">
-      <Info className="h-4 w-4" aria-hidden="true" />
-      <AlertDescription>{edition === 'server' ? <ServerNote /> : <DesktopNote />}</AlertDescription>
-    </Alert>
+    <NoteBand data-testid="device-sign-in-desktop-note">
+      {edition === 'server' ? <ServerNote /> : <DesktopNote />}
+    </NoteBand>
   )
 }

@@ -1,5 +1,4 @@
-import { Info } from 'lucide-react'
-import { Alert, AlertDescription } from '@/components/ui/alert'
+import { NoteBand } from '@/components/desktop/NoteBand'
 
 /**
  * Desktop departure from the web's Freeze Quantities page. The web copies
@@ -11,14 +10,11 @@ import { Alert, AlertDescription } from '@/components/ui/alert'
  */
 export function FreezeQtyDesktopNote() {
   return (
-    <Alert>
-      <Info className="h-4 w-4" />
-      <AlertDescription>
-        NSE's freeze quantities for NFO are built into OpenAlgo Desktop and updated with each
-        release, so this list holds only your own entries. An entry replaces the built-in limit for
-        its symbol at once: scalping order checks and exits, and the freeze quantity shown in symbol
-        and option lookups, use it. Delete the entry to go back to the built-in limit.
-      </AlertDescription>
-    </Alert>
+    <NoteBand>
+      NSE's freeze quantities for NFO are built into OpenAlgo Desktop and updated with each release,
+      so this list holds only your own entries. An entry replaces the built-in limit for its symbol
+      at once: scalping order checks and exits, and the freeze quantity shown in symbol and option
+      lookups, use it. Delete the entry to go back to the built-in limit.
+    </NoteBand>
   )
 }
