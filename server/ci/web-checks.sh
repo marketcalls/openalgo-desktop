@@ -39,12 +39,12 @@ req() {
     curl -sk -m 30 -D "$tmp/h" -o "$tmp/b" -w '%{http_code}' "$@" || true
 }
 header_count() { grep -ci "^${1}:" "$tmp/h" || true; }
-header_value() { grep -i "^${1}:" "$tmp/h" | head -n 1 | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
+header_value() { grep -i "^${1}:" "$tmp/h" | sed -n 1p | cut -d: -f2- | tr -d '\r' | sed 's/^ *//'; }
 
 # Every security header once, on a page, an API answer and an error. nginx
 # sends them; via=app says whether the app's own copy is expected directly.
 check_headers() {
-    local what="$1" via="$2" name
+    local what="$1" via="$2" name csp
     for name in X-Frame-Options X-Content-Type-Options Referrer-Policy Content-Security-Policy; do
         case "$(header_count "$name")" in
             1) ;;
@@ -54,9 +54,10 @@ check_headers() {
     done
     [ "$(header_value X-Frame-Options)" = DENY ] || bad "${what} (${via}): X-Frame-Options is not DENY."
     [ "$(header_value X-Content-Type-Options)" = nosniff ] || bad "${what} (${via}): no nosniff."
-    header_value Content-Security-Policy | grep -q "frame-ancestors 'none'" \
+    csp=$(header_value Content-Security-Policy) || csp=""
+    grep -q "frame-ancestors 'none'" <<< "$csp" \
         || bad "${what} (${via}): the CSP lacks frame-ancestors 'none'."
-    if header_value Content-Security-Policy | grep -Eq '127\.0\.0\.1|localhost'; then
+    if grep -Eq '127\.0\.0\.1|localhost' <<< "$csp"; then
         pending "${what} (${via}): the CSP names loopback, which on a visitor's browser is the visitor's own computer."
     fi
     for name in Strict-Transport-Security Permissions-Policy; do
@@ -90,20 +91,20 @@ echo "== An answer nginx makes itself carries a closed CSP and COOP"
 code=$(req -X POST -H 'Content-Type: application/json' -H 'Content-Length: 209715200' --data-binary '' "${site}/api/v1/ping")
 [ "$code" = 413 ] && ok "nginx refuses an oversized body (413)" || bad "An oversized body answered ${code}, not nginx's 413."
 check_headers "nginx's own 413" nginx
-header_value Content-Security-Policy | grep -q "default-src 'none'" \
+grep -q "default-src 'none'" <<< "$(header_value Content-Security-Policy)" \
     || bad "nginx's own 413 has no closed CSP: $(header_value Content-Security-Policy)"
 [ "$(header_value Cross-Origin-Opener-Policy)" = same-origin ] \
     || bad "nginx's own 413 has no Cross-Origin-Opener-Policy same-origin."
 
 echo "== The session cookie"
 req "${site}/auth/csrf-token" >/dev/null
-cookie=$(grep -i '^set-cookie: *session=' "$tmp/h" | head -n 1 | tr -d '\r' || true)
+cookie=$(grep -i '^set-cookie: *session=' "$tmp/h" | sed -n 1p | tr -d '\r' || true)
 if [ -z "$cookie" ]; then
     ok "no session cookie before a sign-in (account-checks.sh checks its flags after one)"
 else
-    echo "$cookie" | grep -qi 'httponly' || bad "The session cookie is not HttpOnly."
-    echo "$cookie" | grep -qi 'samesite=lax' || bad "The session cookie is not SameSite=Lax."
-    echo "$cookie" | grep -qi '; *secure' || pending "The session cookie is not Secure on https://${domain}."
+    grep -qi 'httponly' <<< "$cookie" || bad "The session cookie is not HttpOnly."
+    grep -qi 'samesite=lax' <<< "$cookie" || bad "The session cookie is not SameSite=Lax."
+    grep -qi '; *secure' <<< "$cookie" || pending "The session cookie is not Secure on https://${domain}."
 fi
 
 echo "== Names and addresses other than the domain get no answer from nginx"

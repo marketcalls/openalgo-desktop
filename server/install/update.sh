@@ -27,6 +27,11 @@
 #    update that made it, as the app's own (REL-02).
 # 7. Rolls back what does not come up: the previous package or image, the
 #    backed-up data, started again, and says so.
+# 8. Once an instance runs the new version, brings the server's own files to
+#    it: the settings nginx's OpenAlgo sites share and, on a Docker host,
+#    openalgo-ctl and the files it uses, from the release's signed package.
+#    They work with the version before it too. On a Docker host, old images
+#    that no instance uses, or would go back to, are removed.
 #
 # Options: --version <x.y.z>, --force; --deb <file> (a package file, with
 # its signature <file>.sigstore.json from the release beside it) and
@@ -38,28 +43,58 @@
 set -euo pipefail
 
 # lib/common.sh beside this script, installed by the package, or downloaded.
+# Prints its path, or that of a copy of this script to run in its place.
+# <script> is this one's name; then its arguments.
 common_sh() {
-    local here f
+    local here f script="$1" version="" raw dir api
     here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
     for f in "${here}/lib/common.sh" /usr/share/openalgo-server/lib/common.sh \
         /usr/local/share/openalgo-server/lib/common.sh; do
         # Not from a folder others can write to (the script run from /tmp):
         # a planted lib/common.sh would run as root.
         # An installed copy older than this script (without
-        # OPENALGO_COMMON_API=5) lacks what it calls.
+        # OPENALGO_COMMON_API=6) lacks what it calls.
         [ -f "$f" ] && [ -z "$(find "$(dirname "$f")" "$(dirname "$(dirname "$f")")" -maxdepth 0 -perm -o+w 2>/dev/null)" ] \
-            && grep -qx 'OPENALGO_COMMON_API=5' "$f" && { echo "$f"; return 0; }
+            && grep -qx 'OPENALGO_COMMON_API=6' "$f" && { echo "$f"; return 0; }
     done
-    # Fetched from the same branch as this script, so the two match; the
-    # files it then needs come from the release's signed package.
-    f=$(mktemp)
-    curl -fsSL -m 60 --retry 3 -o "$f" \
-        https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/lib/common.sh \
-        || { echo "Could not download the installer's shared file (lib/common.sh)." >&2; exit 1; }
-    echo "$f"
+    # Downloaded from the release this run is about, by its tag, never from
+    # master, which holds what is not released yet: the release --version
+    # names, else the one of --deb's package, else the latest.
+    while [ $# -gt 0 ]; do
+        case "$1" in
+            --version) version="${2:-}"; break ;;
+            --deb) version=$(dpkg-deb -f "${2:-}" Version 2>/dev/null) || version="" ;;
+        esac
+        shift
+    done
+    [ -n "$version" ] || version=$(curl -fsSL -m 30 --retry 3 -o /dev/null -w '%{url_effective}' \
+        https://github.com/marketcalls/openalgo-desktop/releases/latest) || version=""
+    version="${version##*/}"
+    version="${version#v}"
+    [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] \
+        || { echo "Could not tell which OpenAlgo release to use, so nothing was changed. Check this server's internet access, or name the release with --version." >&2; exit 1; }
+    raw="https://raw.githubusercontent.com/marketcalls/openalgo-desktop/refs/tags/v${version}/server/install"
+    # As in the source tree, in a folder only root can open: the shared file
+    # looks for the files it needs beside itself first.
+    dir="$(mktemp -d)/server/install"
+    (umask 022 && mkdir -p "${dir}/lib")
+    curl -fsSL -m 60 --retry 3 -o "${dir}/lib/common.sh" "${raw}/lib/common.sh" \
+        || { echo "Could not download the installer's shared file of OpenAlgo ${version}, so nothing was changed. Check this server's internet access, and the version: the server's first release is 1.0.14." >&2; exit 1; }
+    api=$(grep -x 'OPENALGO_COMMON_API=[0-9]*' "${dir}/lib/common.sh") || api=""
+    [ "$api" != OPENALGO_COMMON_API=6 ] || { echo "${dir}/lib/common.sh"; return 0; }
+    # This script is newer or older than that release and does not work with
+    # its shared file: the release's own copy of the script does.
+    if ! curl -fsSL -m 60 --retry 3 -o "${dir}/${script}" "${raw}/${script}" || [ -z "$api" ] || ! grep -qF "'${api}'" "${dir}/${script}"; then
+        echo "Could not download a ${script} that works with OpenAlgo ${version}, so nothing was changed. Check this server's internet access and run it again." >&2
+        exit 1
+    fi
+    echo "Using the ${script} of OpenAlgo ${version}." >&2
+    echo "${dir}/${script}"
 }
+common=$(common_sh update.sh "$@")
+case "$common" in */common.sh) ;; *) exec bash "$common" "$@" ;; esac
 # shellcheck source-path=SCRIPTDIR source=lib/common.sh
-. "$(common_sh)"
+. "$common"
 
 VERSION="" DEB="" IMAGE="" FORCE=0
 while [ $# -gt 0 ]; do
@@ -107,6 +142,9 @@ running_image_version() {
 }
 
 trap start_stopped EXIT
+
+# 1 once a Docker instance runs the version asked for.
+DOCKER_CURRENT=0
 
 # Native instances share one package: all are stopped and backed up, the
 # package moves, and if any instance does not come up, the old package and
@@ -166,6 +204,8 @@ update_native() {
     if [ ${#failed[@]} -eq 0 ]; then
         log_message "openalgo-server ${new}: every native instance is up." "$GREEN"
         for i in "${instances[@]}"; do drop_backup "$i" "${backups[$i]}"; done
+        # From the package that was just installed.
+        (refresh_nginx) || return 1
         return 0
     fi
     log_message "Not answering on ${new}: ${failed[*]}. Rolling back to ${old}..." "$RED"
@@ -211,6 +251,7 @@ update_docker() {
     [ -n "$new" ] || return 1
     if [ "$new" = "$old" ] && [ -z "$IMAGE" ]; then
         log_message "${i}: already ${old}." "$GREEN"
+        DOCKER_CURRENT=1
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
@@ -232,7 +273,11 @@ update_docker() {
     start_instance "$i" || true
     if wait_for_app "$(instance_http_port "$i")" 300; then
         log_message "${i}: up on ${new}." "$GREEN"
+        DOCKER_CURRENT=1
         rm -f "${file}.before-update"
+        # What going back needs, kept by remove_old_images. Unwritten, it
+        # keeps the newest of the old ones instead.
+        [ "$new" = "$old" ] || printf '%s\n' "$old" > "$(previous_image_file "$i")" || rm -f "$(previous_image_file "$i")"
         drop_backup "$i" "$backup"
         return 0
     fi
@@ -257,13 +302,58 @@ update_docker() {
 # reloaded by each site's change (upgrade_site), else here.
 prepare_instances() {
     local i
-    install_nginx_shared
     for i in "$@"; do
         ensure_proxy_secret "$i" "$(instance_kind "$i")"
+    done
+    install_nginx_shared
+    for i in "$@"; do
         upgrade_site "$i" || true
+        # Cloudflare's addresses as they are now, where they are in use. What
+        # goes wrong leaves the ones in place, and stops no update.
+        [ ! -f "$(cloudflare_file "$i")" ] || (cloudflare_on "$i") || true
     done
     nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t), so nothing was updated. See ${LOG_FILE}."
     systemctl reload nginx || check_status "nginx did not reload."
+}
+
+# What every OpenAlgo site shares, from this version's files, once the
+# instances run it.
+refresh_nginx() {
+    install_nginx_shared
+    if [ -f "${NGINX_AVAILABLE}/openalgo-default" ]; then
+        install_nginx_file "$(shared_file nginx/openalgo-default.conf)" "${NGINX_AVAILABLE}/openalgo-default" || true
+    fi
+    systemctl reload nginx || check_status "nginx did not reload."
+}
+
+# The files of the release a Docker host is updated to, fetched and checked
+# before anything stops: without them nothing is updated. An image of your
+# own (--image) may be of no release; then the files stay as they are.
+TOOLS_READY=0
+fetch_tools() {
+    local label
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || return 0
+    if [ -n "$IMAGE" ] && [ -z "$VERSION" ]; then
+        label=$(running_image_version "$IMAGE") || label=""
+        if [[ "$label" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && (VERSION="$label" fresh_tools > /dev/null); then
+            VERSION="$label"
+        else
+            log_message "openalgo-ctl and the nginx files stay as they are: the files of ${IMAGE}'s release (${label:-none}) could not be had. Name the release to take them from with --version." "$YELLOW"
+            return 0
+        fi
+    else
+        fresh_tools > /dev/null || die "The files of OpenAlgo ${VERSION} for this server could not be had, so nothing was updated."
+    fi
+    TOOLS_READY=1
+}
+
+# openalgo-ctl, the shared file and the nginx files of the version the
+# instances now run.
+refresh_tools() {
+    install_tools
+    refresh_nginx
+    prune_release_files "$VERSION"
+    log_message "openalgo-ctl and the nginx files of this server: $(cat "${OPENALGO_TOOLS}/version" 2>/dev/null || echo "$VERSION")." "$GREEN"
 }
 
 require_root
@@ -273,17 +363,31 @@ refuse_market_hours "$FORCE" "An update"
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
 [ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."
+# One version for the whole run, whatever is published meanwhile.
+if [ -z "$VERSION" ] && { [ -z "$DEB" ] || [ ${#NATIVE[@]} -eq 0 ]; } && { [ -z "$IMAGE" ] || [ ${#DOCKER[@]} -eq 0 ]; }; then
+    VERSION=$(latest_version) || die "Could not ask GitHub for the latest release, so nothing was updated. Check this server's internet access, or name the release with --version."
+fi
+if [ ${#DOCKER[@]} -gt 0 ]; then
+    detect_arch
+    install_cosign
+    fetch_tools
+fi
 prepare_instances "${NATIVE[@]}" "${DOCKER[@]}"
 rc=0
 if [ ${#NATIVE[@]} -gt 0 ]; then
     update_native "${NATIVE[@]}" || rc=1
 fi
-if [ ${#DOCKER[@]} -gt 0 ]; then
-    detect_arch
-    install_cosign
-fi
 for i in "${DOCKER[@]}"; do
     update_docker "$i" || rc=1
 done
+if [ "$TOOLS_READY" -eq 1 ] && [ "$DOCKER_CURRENT" -eq 1 ] && ! (refresh_tools); then
+    log_message "The instances above run as they say, but this server's own files (openalgo-ctl, the nginx settings) were not all brought to ${VERSION}. Fix the cause above and run update.sh again." "$RED"
+    rc=1
+fi
+if [ ${#DOCKER[@]} -gt 0 ] && [ "$rc" -eq 0 ]; then
+    # With the package on this host too, openalgo-ctl is the package's.
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || install_tools
+    remove_old_images || true
+fi
 log_message "\nSign in again on each instance: until then the API, webhooks and bots wait." "$YELLOW"
 exit "$rc"

@@ -690,8 +690,9 @@ installers always set.
   the nginx site **sets** to `$remote_addr` (and nginx overwrites
   `X-Forwarded-For` with `$remote_addr` too, rather than appending to what
   the client sent), so there is one value and nothing the client wrote
-  survives. Behind Cloudflare, nginx's `real_ip` module sets `$remote_addr`
-  from `CF-Connecting-IP` for Cloudflare's published ranges only. Any other
+  survives. Behind Cloudflare, when the trader turned it on, nginx's
+  `real_ip` module sets `$remote_addr` from `CF-Connecting-IP` for
+  Cloudflare's published ranges only (W9, `openalgo-ctl cloudflare`). Any other
   peer: headers ignored, as today. Never on in the desktop build.
 - **The proxy proves itself (2026-12-21 audit, M2).** The address alone
   proves nothing on a server: any process on the host can connect from
@@ -888,7 +889,7 @@ an opt-in per instance.
   spends the budget too (someone trying to claim a server that has its
   account); a field the rules refuse does not. The page sends the trader to
   sign in.
-- **The installers' default** ends with "Open https://<domain>/ now and
+- **The installers' default** ends with "Open https://<domain>/setup now and
   create your OpenAlgo account. Until you do, anyone who opens the site
   can create it." and how to require a link instead. The trade-off is in
   `docs/security/known-residuals.md`.
@@ -1097,6 +1098,17 @@ a note; any other distribution, an older release, or Debian testing and
 unstable, which have no version number, stops with a sentence pointing to
 Docker).
 
+A script downloaded on its own (`common_sh`, the same text in each) uses
+the server's installed `common.sh` when it has the `OPENALGO_COMMON_API` the
+script needs; else it downloads the one of the release it is about, by its
+tag (`refs/tags/v<version>`: `--version`'s, that of `--deb`'s package, else
+the latest published). It never takes master's, which may be ahead of the
+release: 1.0.14 did. When that release's `common.sh` has another API, the
+release's own copy of the script is downloaded beside it and run with the
+same arguments. The documented addresses stay on master, so the commands on
+the website and in the guides keep working. The other files (nginx, compose,
+`openalgo-ctl`) come from the release's signed package (`release_files`).
+
 **`install.sh`** (`sudo ./install.sh`, downloaded from
 `raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh`):
 
@@ -1192,7 +1204,8 @@ Docker).
    level, so a setting elsewhere is refused, naming the file) and every
    site names visitors (`site_signin_sources`): a domain whose DNS answers with one of
    Cloudflare's published ranges needs `real_ip_header CF-Connecting-IP`
-   and `set_real_ip_from` covering every one of those ranges in its site;
+   and `set_real_ip_from` covering every one of those ranges in its site
+   or the file `openalgo-ctl cloudflare on` writes for it;
    a `set_real_ip_from` wider than /8 (IPv4) or /16 (IPv6), `/0` included,
    keeps the jail off; `unix:` and names are dropped. The question tells
    the trader to say no behind any other proxy or CDN. The sites' proxies
@@ -1231,13 +1244,53 @@ site and certificate; runs `setup` for each.
 6. **Rolls back** an instance that does not come up: reinstall the previous
    `.deb` or image tag, restore its backup, start it, and say so. The web's
    `update.sh` has no rollback.
+7. Once an instance runs the new version (1.0.15), refreshes what the
+   release brings besides the program: the nginx settings the sites share,
+   from the new package, and on a Docker host, which has no package, the
+   copies in `/usr/local/share/openalgo-server` and
+   `/usr/local/bin/openalgo-ctl` (`install_tools`, from the release's signed
+   package unpacked, fetched and verified before anything stops). They work
+   with the version before too, so an instance that was rolled back or is
+   stopped needs nothing. 1.0.14 left them at the version of the last
+   `install-docker.sh` run; its `update.sh` still does, and the next run of
+   the new one brings them even when the image is already current.
+8. On a Docker host, after an update in which nothing failed, removes the
+   release images nothing uses (`remove_old_images`), never forced: kept are
+   the images of every instance's compose files and of every container, the
+   one each instance ran before (`<instance>/.previous-image`), and any
+   image with a tag of its own. When it cannot tell what is in use, it
+   removes none.
 
-**`change-domain.sh`**: backs up the nginx site and the instance's settings,
-gets a certificate for the new domain (restoring everything if certbot
-fails), rewrites the site, sets `host_server` and `websocket_url`, restarts,
+**`openalgo-ctl cloudflare on|off`** (1.0.15): whether nginx takes the
+visitor's address from Cloudflare for one instance. Off by default. Each
+site includes `/etc/openalgo/proxy/<instance>.cloudflare` as a pattern
+(`<instance>.cloudflar[e]`), which nginx accepts when there is no such file,
+so `on` and `off` write and remove one file and a new domain keeps it.
+`upgrade_site` gives older sites the line at the next `update.sh`. The file
+trusts `CF-Connecting-IP` from the networks in Cloudflare's own answer
+(`api.cloudflare.com/client/v4/ips`, over HTTPS) and from nothing else. An
+answer is refused as a whole unless it has IPv4 and IPv6 networks, at most
+100, none wider than /12 or /28, none private or this host's, and at least
+half of those OpenAlgo knows (`cloudflare_networks`); then the file in place
+stays, or the first time OpenAlgo's own copy of the list is used. nginx
+refusing the file puts the old one back. `on` again and every `update.sh`
+read the list again. There is no timer: a range Cloudflare adds in between
+is not trusted, so its visitors share an address in limits until then, which
+is the safe way to be out of date.
+
+**`change-domain.sh`**: gets a certificate for the new domain (nothing else is
+touched if certbot fails), copies the nginx site, stops the instance, sets
+`host_server` and `websocket_url`, rewrites the site, starts the instance,
 and reminds the trader to change the broker's redirect URL. It finds the
 site by the instance name it was written with. Like `update.sh` it runs only
-between 00:30 and 08:00 IST without `--force`.
+between 00:30 and 08:00 IST without `--force`. From 1.0.15 a failure at any
+step puts back both addresses, the site and the running instance (an EXIT
+trap, so Ctrl+C and a lost session too); `<domain file>.moving` marks a move
+from its first change until it is done or undone, so a run after a power
+failure, or after an undo that could not finish, knows to carry on
+(`server/ci/test-change-domain.sh` stops it at every step). In 1.0.14 nginx
+was moved first and the addresses last, so a failure between them left
+neither domain working.
 
 **`openalgo-ctl`**: `list`, `status [instance]`, `logs [instance]`,
 `restart [instance]`, `backup [instance]`, `setup [instance]`,
@@ -1414,8 +1467,10 @@ vulnerability outside the reviewed ignore list.
   repository. One manual step after the first push: GHCR makes a new
   package private, so the maintainer sets it public once, and `docker pull`
   then needs no login. The web publishes to Docker Hub (`marketcalls/openalgo`).
-- Tags: on a release tag `v1.2.3`, the image gets `1.2.3`, `1.2` and
-  `latest`; on `master`, `edge` and the short SHA. The web tags only
+- Tags: on a release tag `v1.2.3`, the image gets `1.2.3`; `1.2` and
+  `latest` move to it when the release is published, not on the draft
+  (`server-image-latest.yml`); on `master`, `edge` and the short SHA. The
+  web tags only
   `latest` and the SHA; a desktop release is a version, and `update.sh` pins
   one, so version tags are needed. A release tags the digest CI built and
   tested for that commit (`docker buildx imagetools create`), never a
@@ -1450,7 +1505,7 @@ runners), so no Windows or macOS server job:
 | `server-docker` | ubuntu-latest (amd64), ubuntu-24.04-arm (arm64), no QEMU | `hadolint`; Buildx with the GitHub Actions cache per architecture; on a pull request `load: true` and test it with the compose file of W10: healthcheck green, user 1000:1000, read-only root, no capabilities, `NoNewPrivs`, `setup`, sign-in, `/api/v1/ping`, a sandbox order through `/api/v1`, `docker stop` within 45 s; Trivy, failing on a fixable HIGH or CRITICAL finding outside `.trivyignore`; on `master` push by digest to GHCR |
 | `server-web-scan` | ubuntu-latest | the CI image behind a TLS-terminating nginx in the job (a self-signed certificate, the W9 site): a script of `curl` checks (every security header of W5 on a page, an API answer and an error; the cookie's `Secure`, `HttpOnly` and `SameSite=Lax`; a refused foreign `Host` and IP address; the locked 503 on `/api/v1`; an anonymous request to every non-public route refused, read from the reviewed public-route list in `server/tests.rs`; a foreign `Origin` refused on `/ws`); then an OWASP ZAP baseline scan, failing on any high-risk finding |
 | `server-docker-manifest` | ubuntu-latest | after `server-docker` and `ci-ok`'s other jobs on `master`: merge the two digests with `docker buildx imagetools create`, tag `edge` and the SHA, sign with cosign (keyless), attach SBOM and provenance |
-| `server-shellcheck` | ubuntu-latest | `shellcheck` on `server/install/*` |
+| `server-shellcheck` | ubuntu-latest | `shellcheck` on `server/install/*`; the installers against a stubbed host, and the rule that no script pipes into a command that stops reading early (`server/ci/test-*.sh`, which run without a server) |
 
 `.trivyignore` follows CLAUDE.md's rule for advisories: an entry only when
 the vulnerable code provably never runs, with the reason and a review date,
@@ -1562,9 +1617,9 @@ of W5 and W6:
   asked, when root has a key (the maintainer signs in with passwords from
   several computers). CI checks every setting on the runners
   (`server/ci/check-host.sh`). Optional Cloudflare proxy in front
-  (WebSockets are supported); then nginx takes the client address from
-  `CF-Connecting-IP` only for Cloudflare's published ranges, and the app
-  still trusts nginx alone.
+  (WebSockets are supported); then, with `openalgo-ctl cloudflare on`, nginx
+  takes the client address from `CF-Connecting-IP` only for Cloudflare's
+  published ranges, and the app still trusts nginx alone.
 
 ### The final Docker and web audit (2026-12-21)
 

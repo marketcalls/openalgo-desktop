@@ -72,8 +72,11 @@ trader's computer is off.
 - **FR-SRV-32** `update.sh` and `change-domain.sh` run only between 00:30 and 08:00 IST, unless forced, because a restart waits for a sign-in. (`server/install/lib/common.sh`)
 - **FR-SRV-33** `update.sh` copies each running instance's data first and, when the new version does not answer, puts back the old version with that data; the copy is deleted once the instance runs. (`server/install/update.sh`)
 - **FR-SRV-34** `update.sh` only moves forward: an older version is refused before anything stops. (`server/install/update.sh`)
-- **FR-SRV-35** `change-domain.sh` gets the new domain's certificate first, then moves the site and both addresses to it. (`server/install/change-domain.sh`)
+- **FR-SRV-35** `change-domain.sh` gets the new domain's certificate first, then moves the site and both addresses to it; a step that fails puts the old domain back, and a copy of an old site is never written over. (`server/install/change-domain.sh`)
 - **FR-SRV-36** `openalgo-ctl` manages every instance, native or Docker, and starts again what it stopped however the command ends. (`server/install/openalgo-ctl`)
+- **FR-SRV-44** `update.sh` brings the server's own files (`openalgo-ctl`, the shared file and the nginx settings the sites share) to the version its instances run, from the signed package, and removes old images nothing on a Docker host uses or would go back to. (`server/install/update.sh`)
+- **FR-SRV-45** An installer downloaded on its own takes its other files from the release it is about, by its tag, and never from unreleased code; when the release needs its own copy of the script, that one runs. (`server/install/install.sh`)
+- **FR-SRV-46** Behind Cloudflare's proxy an instance can count its visitors, not Cloudflare: off by default, turned on with one command, believing only requests from the addresses Cloudflare publishes, which every update reads again. (`server/install/openalgo-ctl`)
 - **FR-SRV-37** `openalgo-ctl backup` keeps the newest five copies and never half a copy; `openalgo-ctl reset` deletes them all, since the old password still opens them. (`server/install/openalgo-ctl`)
 - **FR-SRV-38** Removing the package stops its instances and keeps every trader's data. (`server/packaging/debian/prerm`)
 
@@ -81,7 +84,7 @@ trader's computer is off.
 
 - **FR-SRV-39** The image has no shell, package manager or setuid file, runs as an ordinary user, and carries no secret in its settings or history. (`Dockerfile`)
 - **FR-SRV-40** The container runs with a read-only root and no capabilities, within fixed limits, with its ports on the server itself and only its data and the proxy's secret mounted. (`docker-compose.yaml`)
-- **FR-SRV-41** The published image is the tested build for both processors, signed, with its list of parts and its build record; `latest` moves only to a published release. (`.github/workflows/server.yml`)
+- **FR-SRV-41** The published image is the tested build for both processors, signed, with its list of parts and its build record; `latest` and the `<major>.<minor>` tag move only to a published release. (`.github/workflows/server.yml`)
 
 ### What the server leaves out
 

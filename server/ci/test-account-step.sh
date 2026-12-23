@@ -115,7 +115,7 @@ bad() { echo "::error::$1"; fail=1; }
 ok() { echo "ok: $1"; }
 # What was done, without the mask checks (kept_offline, back_online).
 did() { grep -v '^systemctl is-enabled' "$calls" | tr '\n' ' ' || true; }
-first2() { grep -v '^systemctl is-enabled' "$calls" | head -n 2 | tr '\n' ' ' || true; }
+first2() { grep -v '^systemctl is-enabled' "$calls" | sed -n 1,2p | tr '\n' ' ' || true; }
 # Runs case <name> in a new bash under set -euo pipefail, as the
 # installers run (a subshell would not do: bash ignores set -e in anything
 # called from an `if`, as run is), with these functions and settings: its
@@ -136,7 +136,7 @@ run() {
 
 # The default: no link, the closing instruction.
 default_end() { SETUP_LINK=0; print_account_step main "$OPENALGO_TEST_DOMAIN"; }
-if run default_end && grep -q "Open https://${OPENALGO_TEST_DOMAIN}/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "${tmp}/said" \
+if run default_end && grep -q "Open https://${OPENALGO_TEST_DOMAIN}/setup now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "${tmp}/said" \
     && ! grep -q "server setup-link" "$calls"; then
     ok "the default install ends telling the trader to create the account now"
 else
@@ -323,7 +323,7 @@ fi
 
 # A stop that fails, under set -e: still checked, and said loudly.
 cannot_stop() { RUNNING=1 SETUP=fail SYSTEMCTL_RC=1; scripted_account native main; }
-if ! run cannot_stop && grep -q "WARNING: main could not be stopped" "${tmp}/said" && [ -e "$MARKER" ]; then
+if ! run cannot_stop && grep -q "WARNING: main could not be stopped.*https://${OPENALGO_TEST_DOMAIN}/setup can create" "${tmp}/said" && [ -e "$MARKER" ]; then
     ok "an instance that could not be stopped is reported loudly"
 else
     bad "An instance that could not be stopped was not reported: $(cat "${tmp}/said")"

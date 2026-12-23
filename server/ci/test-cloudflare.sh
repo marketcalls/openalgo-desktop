@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# CI (server.yml, server-shellcheck): `openalgo-ctl cloudflare on|off` on a
+# stubbed host (stub-host.sh, with the library's own nginx functions): off
+# until asked for, only Cloudflare's networks are ever written, and a list
+# that is not Cloudflare's changes nothing. What a real nginx makes of the
+# file is check-cloudflare.sh's, on a real host.
+#
+#   server/ci/test-cloudflare.sh
+
+# The stubs are called by the script under test, which also expands CASE.
+# shellcheck disable=SC2329,SC2016
+set -euo pipefail
+# shellcheck source-path=SCRIPTDIR source=stub-host.sh
+. "$(dirname "${BASH_SOURCE[0]}")/stub-host.sh"
+export REAL_SITES=1
+# Cloudflare's answer, ${T}/list, and an update.sh that installs nothing.
+export CASE='curl() { cat "${T}/list" 2>/dev/null || return 6; }
+    installed_version() { echo 1.0.14; }; download_deb() { echo "/x/$1"; }; dpkg-deb() { echo 1.0.15; }
+    install_deb() { :; }; as_service() { :; }; latest_version() { echo 1.0.15; }; docker_data_path() { :; }
+    eval "${THEN:-}"'
+known=$(sed -n 's/^OPENALGO_CLOUDFLARE_RANGES="\(.*\)"$/\1/p' "${install_dir}/lib/common.sh")
+file="${tmp}/etc/proxy/main.cloudflare" site="${tmp}/sites/openalgo-main"
+
+# Cloudflare's list as its API gives it, of <networks>.
+list() {
+    python3 -c 'import json, sys
+print(json.dumps({"result": {"ipv4_cidrs": [n for n in sys.argv[1:] if "." in n], "ipv6_cidrs": [n for n in sys.argv[1:] if ":" in n]}, "success": True}))' "$@" > "${tmp}/list"
+}
+# One instance, main, whose site is this version's, or with "before" the one
+# an earlier version wrote.
+host() {
+    existing
+    mkdir -p "${tmp}/etc/proxy" "${tmp}/nginx"
+    sed "s/@DOMAIN@/algo.example.com/; s/@INSTANCE@/main/; s#/etc/openalgo#${tmp}/etc#" "${install_dir}/../nginx/openalgo.conf.template" > "$site"
+    [ "${1:-}" != before ] || sed -i '/cloudflar/d' "$site"
+    ln -s "$site" "${tmp}/enabled/openalgo-main"
+    # shellcheck disable=SC2086 # one argument per network
+    list $known
+}
+trusted() { sed -n 's/^set_real_ip_from \(.*\);$/\1/p' "$file" | tr '\n' ' '; }
+included() { grep -cxF "    include ${tmp}/etc/proxy/main.cloudflar[e];" "$site"; }
+on() { run openalgo-ctl cloudflare on; }
+sorted() { tr ' ' '\n' | grep . | sort; }
+
+host
+if [ "$(included)" -eq 1 ] && [ ! -e "$file" ] && on && [ "$(trusted)" = "$known " ] \
+    && grep -qx "real_ip_header CF-Connecting-IP;" "$file" && called "reload nginx" && [ "$(included)" -eq 1 ]; then
+    ok "off until asked for; on trusts Cloudflare's networks and no other"
+else
+    bad "cloudflare on wrote: $(cat "$file" 2>/dev/null)"
+fi
+if run openalgo-ctl status && said "Cloudflare:   on" && run openalgo-ctl cloudflare off && [ -z "$(ls "${tmp}/etc/proxy")" ] && called "reload nginx" \
+    && run openalgo-ctl status && ! said "Cloudflare:" && run openalgo-ctl cloudflare off main && said "Cloudflare is not on"; then
+    ok "off again leaves nothing behind"
+else
+    bad "cloudflare off left: $(ls "${tmp}/etc/proxy")"
+fi
+
+# A site an earlier version wrote gets the place for it, with update.sh or
+# with the command, once.
+host before
+if on && [ "$(included)" -eq 1 ] && [ "$(trusted)" = "$known " ]; then
+    ok "an earlier version's site is brought up to it by the command"
+else
+    bad "The site of an earlier version does not read ${file}."
+fi
+host before
+if run update.sh --force && [ "$(included)" -eq 1 ] && run update.sh --force && [ "$(included)" -eq 1 ] && [ ! -e "$file" ]; then
+    ok "update.sh gives an earlier version's site the place for it, and turns nothing on"
+else
+    bad "After update.sh the site has $(included) places for Cloudflare's addresses."
+fi
+host
+sed -i '/cloudflar/d; /limit_conn_status/d' "$site"
+cp "$site" "${tmp}/before"
+if ! on && said "changed by hand" && cmp -s "$site" "${tmp}/before" && [ ! -e "$file" ]; then
+    ok "a site changed by hand is left alone, and the line to add is said"
+else
+    bad "A site without the place for it: cloudflare on did not stop."
+fi
+
+# A change of Cloudflare's list, on again or with update.sh.
+changed="${known#* } 198.41.0.0/17"
+for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
+    host
+    on || bad "cloudflare on failed."
+    # shellcheck disable=SC2086 # one argument per network
+    list $changed
+    # shellcheck disable=SC2086 # the command's words
+    if run $how && [ "$(trusted | sorted)" = "$(sorted <<< "$changed")" ] && [ "$(ls "${tmp}/etc/proxy")" = main.cloudflare ]; then
+        ok "${how%% -*} brings Cloudflare's networks up to date"
+    else
+        bad "After ${how} nginx trusts: $(trusted)"
+    fi
+done
+
+# What is not Cloudflare's list: OpenAlgo's copy the first time, else the
+# list in place stays; an update goes on.
+while IFS='|' read -r what make; do
+    host
+    eval "$make"
+    if on && [ "$(trusted)" = "$known " ] && said "OpenAlgo's copy" \
+        && echo "set_real_ip_from 173.245.48.0/20;" > "$file" && on && [ "$(trusted)" = "173.245.48.0/20 " ] && said "stays" \
+        && run update.sh --force && [ "$(trusted)" = "173.245.48.0/20 " ] && said "every native instance is up"; then
+        ok "${what}: not taken as Cloudflare's list"
+    else
+        bad "With ${what} for a list nginx trusts: $(trusted)"
+    fi
+done <<'LISTS'
+no answer|rm "${tmp}/list"
+a web page|echo "<html>Sign in to this network</html>" > "${tmp}/list"
+an answer cut short|truncate -s 200 "${tmp}/list"
+no IPv6 networks|list ${known%% 2400*}
+every address|list $known 0.0.0.0/0
+half of all addresses|list $known 128.0.0.0/1
+a private network|list $known 192.168.0.0/16
+a network with a private one in it|list $known 192.160.0.0/12
+this server itself|list $known 127.0.0.1/32
+a wide IPv6 network|list $known 2000::/3
+an address that is not a network|list $known 173.245.48.1/20
+nginx settings in it|list $known "1.1.1.0/24; } server { listen 81"
+somebody else's networks|list 8.8.8.0/24 1.1.1.0/24 2001:4860::/32
+LISTS
+
+# nginx refuses the new file: the one in place goes back; the same for off.
+host
+on || bad "cloudflare on failed."
+# shellcheck disable=SC2086 # one argument per network
+list $changed
+if ! THEN='nginx() { [ "$1" != -t ] || ! grep -q "198.41.0.0/17" "${T}/etc/proxy/main.cloudflare"; }' on && [ "$(trusted)" = "$known " ] \
+    && ! THEN='nginx() { [ "$1" != -t ]; }' run openalgo-ctl cloudflare off && [ "$(trusted)" = "$known " ] && said "nothing was changed" && ! said /dev/null; then
+    ok "nginx refuses: Cloudflare's networks stay as they were"
+else
+    bad "After nginx refused, it trusts: $(trusted)"
+fi
+
+# Off while visitors still come through Cloudflare is asked first.
+host
+on || bad "cloudflare on failed."
+if ! PROXIED=algo.example.com run openalgo-ctl cloudflare off && said "Nothing was changed" && [ -e "$file" ]; then
+    ok "off is refused without an answer while the domain goes through Cloudflare"
+else
+    bad "cloudflare off went ahead although the domain goes through Cloudflare."
+fi
+
+# A new domain keeps it; and whoever needs it is told.
+if run change-domain.sh main --domain new.example.com --yes --force && [ "$(trusted)" = "$known " ] \
+    && grep -qF "main.cloudflar[e];" "$site" && said "does not go through Cloudflare's proxy"; then
+    ok "a new domain keeps it"
+else
+    bad "After change-domain.sh Cloudflare is off."
+fi
+host
+told="sudo openalgo-ctl cloudflare on main"
+if PROXIED=new.example.com run change-domain.sh main --domain new.example.com --yes --force && said "$told"; then
+    ok "a domain behind Cloudflare is told how to turn it on"
+else
+    bad "A move to a domain behind Cloudflare says nothing of it."
+fi
+# The user guide's file for every site, from before this command.
+host
+mkdir -p "${tmp}/nginx/conf.d"
+echo "real_ip_header CF-Connecting-IP;" > "${tmp}/nginx/conf.d/cloudflare-real-ip.conf"
+if PROXIED=new.example.com run change-domain.sh main --domain new.example.com --yes --force && ! said "$told"; then
+    ok "not where nginx reads it from Cloudflare already"
+else
+    bad "A server that reads the visitor from Cloudflare is told to turn it on."
+fi
+
+exit "$fail"

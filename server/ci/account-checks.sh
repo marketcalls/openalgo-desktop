@@ -89,10 +89,10 @@ rm -f "$jar"
 code=$(post /auth/login "{\"username\":\"trader\",\"password\":\"${password}\"}")
 [ "$code" = 200 ] && [ "$(field status)" = success ] && ok "signed in with the password" \
     || bad "The sign-in answered ${code}: $(head -c 300 "$tmp/b")"
-cookie=$(grep -i '^set-cookie: *session=' "$tmp/h" | head -n 1 | tr -d '\r' || true)
-echo "$cookie" | grep -qi 'httponly' || bad "The session cookie is not HttpOnly: ${cookie}"
-echo "$cookie" | grep -qi 'samesite=lax' || bad "The session cookie is not SameSite=Lax: ${cookie}"
-echo "$cookie" | grep -qi '; *secure' || bad "The session cookie is not Secure: ${cookie}"
+cookie=$(grep -i '^set-cookie: *session=' "$tmp/h" | sed -n 1p | tr -d '\r' || true)
+grep -qi 'httponly' <<< "$cookie" || bad "The session cookie is not HttpOnly: ${cookie}"
+grep -qi 'samesite=lax' <<< "$cookie" || bad "The session cookie is not SameSite=Lax: ${cookie}"
+grep -qi '; *secure' <<< "$cookie" || bad "The session cookie is not Secure: ${cookie}"
 code=$(req -X POST -H 'Content-Type: application/json' -d '{"apikey":"not-a-real-key"}' "${site}/api/v1/ping")
 [ "$code" != 503 ] && ok "the API is open after the sign-in (${code})" || bad "The API stayed locked after the sign-in."
 
@@ -107,7 +107,7 @@ next_minute
 code=$(post /auth/2fa/enroll "{\"password\":\"${password}\"}")
 [ "$code" = 200 ] && [ -n "$(field totp_secret)" ] && ok "a key after the password" \
     || bad "Two-factor setup with the password answered ${code}."
-grep -i '^cache-control:' "$tmp/h" | grep -qi 'no-store' || bad "The key's answer may be cached (no Cache-Control: no-store)."
+grep -qi '^cache-control:.*no-store' "$tmp/h" || bad "The key's answer may be cached (no Cache-Control: no-store)."
 first=$(field totp_secret)
 post /auth/2fa/enroll "{\"password\":\"${password}\"}" >/dev/null
 [ "$(field totp_secret)" != "$first" ] && ok "a new key each time" || bad "The same key was shown twice."

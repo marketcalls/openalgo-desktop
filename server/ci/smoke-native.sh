@@ -44,12 +44,15 @@ in_journal() {
     grep -qF -f - /tmp/journal.txt
 }
 step() { echo; echo "=== $1"; }
+# Whether /api/v1/ping at <origin> answers the locked 503.
+locked_at() {
+    [ "$(curl -sk -o /dev/null -w '%{http_code}' -X POST -d '{}' -H 'Content-Type: application/json' "${1}/api/v1/ping")" = 503 ]
+}
 # The app answers its locked 503 on loopback (up to 60 s after a start).
 wait_locked() {
     local i
     for ((i = 0; i < 30; i++)); do
-        curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' \
-            http://127.0.0.1:5000/api/v1/ping | grep -qx 503 && return 0
+        locked_at http://127.0.0.1:5000 && return 0
         sleep 2
     done
     return 1
@@ -94,7 +97,7 @@ for forged in none bogus; do
     dpkg-query -W openalgo-server >/dev/null 2>&1 && bad "The unsigned package was installed (${forged} signature)."
 done
 rm -rf "$unsigned"
-/usr/local/lib/openalgo-server/cosign version 2>&1 | grep -q 'v3\.1\.7' || bad "The pinned cosign is not installed."
+grep -q 'v3\.1\.7' <<< "$(/usr/local/lib/openalgo-server/cosign version 2>&1)" || bad "The pinned cosign is not installed."
 
 step "install.sh, first run (--skip-verify: the CI package is signed by nobody)"
 if [ -n "$scripted" ]; then
@@ -122,12 +125,12 @@ else
         "${install_dir}/install.sh" --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
     grep -q "fail2ban is on" /tmp/first.txt || bad "The install did not set up fail2ban when asked to."
     fail2ban-client status sshd >/dev/null || bad "fail2ban's sshd jail is not running."
-    grep -q "Open https://${domain}/ now and create your OpenAlgo account" /tmp/first.txt \
+    grep -q "Open https://${domain}/setup now and create your OpenAlgo account" /tmp/first.txt \
         || bad "The install did not tell the trader to create the account on the site."
     grep -q "/setup#" /tmp/first.txt && bad "The default install printed a setup link."
     [ -e /var/lib/openalgo/main/setup-link ] && bad "The default install made the instance ask for a setup link."
 fi
-grep -l -- "--skip-verify" /var/log/openalgo-install/install_*.log | grep -q . || bad "The install log does not record --skip-verify."
+grep -q -- "--skip-verify" /var/log/openalgo-install/install_*.log || bad "The install log does not record --skip-verify."
 systemctl is-active --quiet openalgo@main || bad "openalgo@main is not running."
 [ "$(stat -c '%a %U:%G' /var/lib/openalgo/main)" = "700 openalgo:openalgo" ] \
     || bad "The data folder is $(stat -c '%a %U:%G' /var/lib/openalgo/main)."
@@ -145,7 +148,7 @@ grep -Eqx '[0-9a-f]{64}' /etc/openalgo/proxy/main.secret || bad "The secret is n
 [ "$(grep -c 'include /etc/openalgo/proxy/main.nginx;' /etc/nginx/sites-available/openalgo-main)" = 5 ] \
     || bad "The site does not send the secret from every proxied location."
 pid=$(systemctl show openalgo@main -p MainPID --value)
-tr '\0' ' ' < "/proc/${pid}/cmdline" | grep -q -- '--proxy-secret-file /run/credentials/openalgo@main.service/proxy-secret' \
+grep -q -- '--proxy-secret-file /run/credentials/openalgo@main.service/proxy-secret' <<< "$(tr '\0' ' ' < "/proc/${pid}/cmdline")" \
     || bad "The app does not read the secret from its credential: $(tr '\0' ' ' < "/proc/${pid}/cmdline")"
 grep -q "$(cat /etc/openalgo/proxy/main.secret)" "/proc/${pid}/cmdline" && bad "The secret is on the app's command line."
 grep -q "$(cat /etc/openalgo/proxy/main.secret)" "/proc/${pid}/environ" && bad "The secret is in the app's environment."
@@ -181,7 +184,7 @@ for want in 'User=openalgo' 'NoNewPrivileges=yes' 'ProtectSystem=strict' 'Protec
 done
 # systemctl show prints LoadCredential as [unprintable] (systemd 255), so
 # the unit's text and the credential the running instance got are checked.
-systemctl cat openalgo@main | grep -qx 'LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret' \
+grep -qx 'LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret' <<< "$(systemctl cat openalgo@main)" \
     || bad "The unit lacks LoadCredential=proxy-secret:/etc/openalgo/proxy/%i.secret."
 cmp -s /etc/openalgo/proxy/main.secret /run/credentials/openalgo@main.service/proxy-secret \
     || bad "The running instance's credential is not /etc/openalgo/proxy/main.secret."
@@ -250,10 +253,8 @@ rm -f /etc/openalgo/proxy/main.secret /etc/openalgo/proxy/main.nginx
 sed -i '/include \/etc\/openalgo\/proxy\/main.nginx;/d' /etc/nginx/sites-available/openalgo-main
 nginx -t && systemctl reload nginx
 "${install_dir}/update.sh" --deb "$deb" --force --skip-verify || bad "update.sh to the same build failed."
-curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' http://127.0.0.1:5000/api/v1/ping \
-    | grep -qx 503 || bad "The instance is not answering after update.sh."
-curl -sk -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' "https://${domain}/api/v1/ping" \
-    | grep -qx 503 || bad "The instance is not answering through nginx after update.sh."
+locked_at http://127.0.0.1:5000 || bad "The instance is not answering after update.sh."
+locked_at "https://${domain}" || bad "The instance is not answering through nginx after update.sh."
 grep -Eqx '[0-9a-f]{64}' /etc/openalgo/proxy/main.secret || bad "update.sh did not make the proxy's secret."
 [ "$(grep -c 'include /etc/openalgo/proxy/main.nginx;' /etc/nginx/sites-available/openalgo-main)" = 5 ] \
     || bad "update.sh did not make the site send the proxy's secret."
@@ -283,9 +284,41 @@ openalgo-ctl backup main </dev/null || bad "openalgo-ctl backup failed."
 kept=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d | wc -l)
 [ "$kept" = 5 ] || bad "openalgo-ctl backup left ${kept} backups, not 5."
 [ ! -e /var/backups/openalgo/main/20200101_000001 ] || bad "The oldest backup was kept."
-newest=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | head -n 1)
+newest=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d -printf '%f\n' | sort -r | sed -n 1p)
 [ "${newest#2020}" = "$newest" ] || bad "The new backup is not the newest kept (${newest})."
 systemctl is-active --quiet openalgo@main || bad "openalgo-ctl backup left the instance stopped."
+
+step "change-domain.sh: a move that fails puts the old domain back"
+moved=moved.ci.test
+grep -q " ${moved}\$" /etc/hosts || echo "127.0.0.1 ${moved}" >> /etc/hosts
+# The service does not start while nginx's site is the new domain's.
+install -d /etc/systemd/system/openalgo@.service.d
+cat > /etc/systemd/system/openalgo@.service.d/ci-refuse-move.conf <<UNIT
+[Service]
+ExecStartPre=+/bin/sh -c '! grep -q ${moved} /etc/nginx/sites-available/openalgo-main'
+UNIT
+systemctl daemon-reload
+rc=0
+"${install_dir}/change-domain.sh" main --domain "$moved" --yes --no-tls --force > /tmp/move.txt 2>&1 || rc=$?
+cat /tmp/move.txt
+[ "$rc" = 1 ] || bad "A move whose start failed exited ${rc}, not 1."
+grep -q "main serves ${domain} as before" /tmp/move.txt || bad "The failed move did not say that ${domain} is served as before."
+[ "$(cat /etc/openalgo/main.domain)" = "$domain" ] || bad "The failed move left another domain in main.domain."
+locked_at "https://${domain}" || bad "The old domain does not answer after a move that failed."
+rm /etc/systemd/system/openalgo@.service.d/ci-refuse-move.conf
+systemctl daemon-reload
+
+step "change-domain.sh: to a new domain and back"
+for to in "$moved" "$domain"; do
+    "${install_dir}/change-domain.sh" main --domain "$to" --yes --no-tls --force || bad "change-domain.sh to ${to} failed."
+    locked_at "https://${to}" || bad "The instance does not answer on ${to} after the move."
+    [ "$(cat /etc/openalgo/main.domain)" = "$to" ] || bad "main.domain does not say ${to}."
+done
+locked_at "https://${moved}" && bad "The domain the instance moved away from still answers."
+[ -f "/etc/nginx/sites-available/openalgo-main.${domain}.bak" ] || bad "The first site was not kept."
+
+step "openalgo-ctl cloudflare: the visitor from Cloudflare's addresses, and from no other"
+"${here}/check-cloudflare.sh" main "$domain" || fail=1
 
 if [ "$rollback" = --rollback ]; then
     step "update.sh to a build that does not start: rolled back"
@@ -300,8 +333,7 @@ if [ "$rollback" = --rollback ]; then
     "${install_dir}/update.sh" --deb "${broken}/openalgo-server_999.0.0_$(dpkg --print-architecture).deb" --force --skip-verify || rc=$?
     [ "$rc" = 1 ] || bad "update.sh to a broken build exited ${rc}, not 1."
     [ "$(dpkg-query -W -f='${Version}' openalgo-server)" = "$have" ] || bad "The package was not rolled back to ${have}."
-    curl -s -o /dev/null -w '%{http_code}\n' -X POST -d '{}' -H 'Content-Type: application/json' http://127.0.0.1:5000/api/v1/ping \
-        | grep -qx 503 || bad "The instance is not answering after the rollback."
+    locked_at http://127.0.0.1:5000 || bad "The instance is not answering after the rollback."
     [ -z "$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -name '*_update')" ] \
         || bad "update.sh kept its backup after the rollback came up."
 fi

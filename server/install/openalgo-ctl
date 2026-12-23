@@ -16,6 +16,10 @@
 #                                      for a lost phone; asks for the account's password
 #                                      (stops the instance meanwhile)
 #   openalgo-ctl reset   [instance]    start fresh after a forgotten password (stops it meanwhile)
+#   openalgo-ctl cloudflare on|off [instance]
+#                                      for a domain behind Cloudflare's proxy (the orange cloud):
+#                                      limits and bans count your visitors, not Cloudflare
+#                                      (on again brings Cloudflare's addresses up to date)
 #
 # The instance may be left out when there is only one. Run it as root
 # (sudo): it reads the data folders and talks to systemd and Docker.
@@ -77,6 +81,7 @@ cmd_list() {
 cmd_status() {
     local i="$1"
     echo "Instance:     ${i} ($(instance_kind "$i"), $(instance_domain "$i"))"
+    [ ! -f "$(cloudflare_file "$i")" ] || echo "Cloudflare:   on (nginx takes the visitor's address from it)"
     if [ "$(instance_kind "$i")" = native ]; then
         echo "Service:      openalgo@${i} $(systemctl is-active "openalgo@${i}" || true)"
         as_service status --data "${OPENALGO_DATA_ROOT}/${i}" --http "127.0.0.1:$(instance_http_port "$i")"
@@ -152,6 +157,25 @@ cmd_setup_link() {
     run_server_command "$(instance_kind "$i")" "$i" setup-link --site "https://$(instance_domain "$i")"
 }
 
+# Off while the domain still goes through Cloudflare has nginx count, and
+# fail2ban ban, Cloudflare's addresses, so that is asked first.
+cmd_cloudflare() {
+    local i="$2" domain
+    domain=$(instance_domain "$i")
+    [ -n "$domain" ] || die "${i} has no domain yet: its installation was cut short. Run the installer again first."
+    init_log cloudflare
+    if [ "$1" = on ]; then
+        cloudflare_on "$i"
+        cloudflare_note "$i" "$domain"
+    elif [ -f "$(cloudflare_file "$i")" ] && domain_behind_cloudflare "$domain" \
+        && ! ask_yes_no "${domain} still goes through Cloudflare's proxy. With this off, all visitors share Cloudflare's addresses in limits and bans. Set the record to DNS only first. Turn it off now all the same?" n; then
+        log_message "Nothing was changed." "$YELLOW"
+        exit 1
+    else
+        cloudflare_off "$i"
+    fi
+}
+
 main() {
     local command="${1:-}" i
     [ $# -gt 0 ] && shift
@@ -182,6 +206,14 @@ main() {
             esac
             i=$(pick_instance "${2:-}")
             cmd_account two-factor "$i" "$1"
+            ;;
+        cloudflare)
+            case "${1:-}" in
+                on | off) ;;
+                *) echo "Use: openalgo-ctl cloudflare on|off [instance]" >&2; exit 2 ;;
+            esac
+            i=$(pick_instance "${2:-}")
+            cmd_cloudflare "$1" "$i"
             ;;
         *) echo "Unknown command \"${command}\"." >&2; usage >&2; exit 2 ;;
     esac

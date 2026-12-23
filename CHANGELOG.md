@@ -3,6 +3,41 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.15
+
+### OpenAlgo on your own server
+
+- **Automatic security updates are no longer reported as off when they are
+  on.** The installer could end with "Another file in /etc/apt/apt.conf.d
+  turns automatic updates off" on a server where they run every day; the
+  updates themselves were never affected.
+- **The installer's last line opens the setup form.** It says to open
+  `https://<your domain>/setup`; the front page it named before is two
+  clicks away from the form.
+- **A domain change that fails leaves the old domain working.**
+  `change-domain.sh` puts back the addresses, the nginx site and the running
+  instance when any step fails, on Ctrl+C or when the SSH session is lost,
+  and says what state the server is in; the same command run again carries
+  on. The saved copy of the old site is never written over. A server on
+  which 1.0.14's script stopped half-way is finished, or taken back to its
+  old domain, by the new one.
+- **An update on a Docker host brings everything to the new version.**
+  `update.sh` also updates `openalgo-ctl` and the nginx files there, from
+  the release's signed package, and removes the images of earlier releases,
+  which filled the disk over time. The image each instance ran before stays,
+  for going back.
+- **The installers use only released files.** A script downloaded with
+  `wget` took one of its files from the development branch; it now takes it
+  from the release it installs. The documented commands are the same.
+- **Behind Cloudflare's proxy, one command counts your visitors.**
+  `sudo openalgo-ctl cloudflare on` has nginx take the visitor's address
+  from Cloudflare, for request limits, sign-in attempts and bans, on
+  requests from Cloudflare's own addresses only. It is off unless you turn
+  it on; `update.sh` keeps the addresses up to date. The file the user guide
+  had you write by hand keeps working.
+- **The image tag `1.0` moves when a release is published**, as `latest`
+  does, no longer while the release is still a draft.
+
 ## 1.0.14
 
 OpenAlgo web's changes outside the AI Agent from 15 to 20 December (the

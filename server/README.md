@@ -73,9 +73,14 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
+What the script downloads besides itself comes from the release it installs
+(the latest, or the one `--version` names), never from newer, unreleased
+code; when that release needs an earlier form of the script, it runs the
+release's own copy and says so.
+
 It asks every question first; after them it runs on its own. Your
 OpenAlgo account is created as on OpenAlgo web: when the installer ends,
-open your site and fill in the setup form (see
+open `https://<your domain>/setup` and fill in the form (see
 [Create your account](#create-your-account)).
 
 1. **Your domain**, for example `algo.example.com`.
@@ -103,8 +108,7 @@ open your site and fill in the setup form (see
    open to it). The default is no, and the question is not asked when your
    domain goes through Cloudflare's proxy (the orange cloud) and its
    OpenAlgo site does not read the visitor's address from Cloudflare
-   (`real_ip_header CF-Connecting-IP` and `set_real_ip_from` for every one
-   of [Cloudflare's ranges](https://www.cloudflare.com/ips/)): nginx then
+   (`sudo openalgo-ctl cloudflare on`): nginx then
    sees Cloudflare's addresses, and blocking one would block every
    visitor. Answer no if any other proxy or CDN sits in front of the
    server. The proxies a site reads the visitor from are never blocked;
@@ -157,15 +161,15 @@ OpenAlgo for algo.example.com is running.
   Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset main
 After every restart of the server, sign in again: until then the API, webhooks and bots wait.
 
-Open https://algo.example.com/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it.
+Open https://algo.example.com/setup now and create your OpenAlgo account. Until you do, anyone who opens the site can create it.
 ```
 
 ### Create your account
 
-**Open your site as soon as the installer ends** and fill in the setup
-form: your user name, email and password. Then sign in. This is the same
-first-run form as OpenAlgo web, and the same rule applies: until the
-account exists, **whoever opens the site first can create it**. A new
+**Open `https://<your domain>/setup` as soon as the installer ends** and
+fill in the form: your user name, email and password. Then sign in. This is
+the same first-run form as OpenAlgo web, and the same rule applies: until
+the account exists, **whoever opens the site first can create it**. A new
 domain is rarely found within minutes, but do not leave a fresh site
 without its account. Once the account exists, the form is closed for good:
 nobody else can create one, from any browser.
@@ -282,9 +286,9 @@ sudo ./install-docker.sh
 It asks the same questions as `install.sh` (all of them first), puts the
 same nginx site, certificate and firewall in front, hardens the server the
 same way (security updates, kernel settings, the journal's cap) and ends
-the same way: open your site and create your account, or, with
-`--setup-link`, the one-time setup link the form then needs. It takes the
-same `--admin-*` options. In place of the package it:
+the same way: open `https://<your domain>/setup` and create your account,
+or, with `--setup-link`, the one-time setup link the form then needs. It
+takes the same `--admin-*` options. In place of the package it:
 
 1. Installs a pinned copy of `cosign`, checked by its SHA-256, at
    `/usr/local/lib/openalgo-server/cosign`, apart from any cosign the server
@@ -389,13 +393,16 @@ your own must:
   `Secure` and sends HSTS only on https.
 
 **Cloudflare.** With the domain's record **Proxied** (orange cloud), every
-request reaches nginx from a Cloudflare address, and the installers' site
-does not take the visitor's address from Cloudflare's headers (nginx's
-`real_ip` module), so limits, sign-in attempts and bans count Cloudflare's
-addresses. Use **DNS only** (grey cloud), or add the
-`/etc/nginx/conf.d/cloudflare-real-ip.conf` file the user guide gives
-(`set_real_ip_from` for each of Cloudflare's published ranges and
-`real_ip_header CF-Connecting-IP`)
+request reaches nginx from a Cloudflare address, so limits, sign-in attempts
+and bans count Cloudflare's addresses. Use **DNS only** (grey cloud), or
+`sudo openalgo-ctl cloudflare on <instance>` (off by default): that
+instance's site then takes the visitor's address from `CF-Connecting-IP`, on
+requests from [Cloudflare's published
+ranges](https://www.cloudflare.com/ips/) and from no other address. The list
+comes from Cloudflare, is refused when it is not plausibly Cloudflare's, and
+is read again by every `update.sh` and by running the command again; a list
+that cannot be read leaves the one in place. The domain's other Cloudflare
+settings are in the user guide
 ([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
 ## The first sign-in
@@ -436,6 +443,7 @@ has only one.
 | `sudo openalgo-ctl setup-link [instance]` | Lock the setup form behind a one-time link and print the link (a new one replaces the last). Only while there is no account |
 | `sudo openalgo-ctl setup [instance]` | Create the OpenAlgo account here, over SSH, instead of on the site; on an account without two-factor sign-in, offers to turn it on |
 | `sudo openalgo-ctl two-factor off [instance]` | Turn two-factor sign-in off after the account's password, for a lost phone. `two-factor on` turns it on with a QR code in the terminal |
+| `sudo openalgo-ctl cloudflare on [instance]` | For a domain behind Cloudflare's proxy: limits and bans count your visitors, not Cloudflare. `cloudflare off` turns it off ([Cloudflare](#your-own-reverse-proxy)) |
 | `sudo openalgo-ctl reset [instance]` | Start fresh after a forgotten password (see [below](#your-login-setup-two-factor-sign-in-and-a-forgotten-password)) |
 
 `restart`, `backup`, `setup`, `two-factor` and `reset` stop a running
@@ -450,10 +458,13 @@ with `apt` does not restart running instances. Use `update.sh`, which updates
 every instance on the server, native and Docker:
 
 ```bash
-wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/update.sh
+wget -O update.sh https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/update.sh
 chmod +x update.sh
 sudo ./update.sh
 ```
+
+Download it again for each update, with `-O`: without it `wget` keeps an
+earlier `update.sh` and saves the new one as `update.sh.1`.
 
 1. It finds every instance.
 2. It runs only between 00:30 and 08:00 IST, because an update restarts
@@ -481,6 +492,16 @@ sudo ./update.sh
    version comes up is it kept, and the message names it.
    Native instances share the package, so if one does not come up, all of
    them go back together. Each Docker instance moves on its own.
+8. Once an instance runs the new version, it brings the server's own files
+   to that version: the settings nginx's OpenAlgo sites share and, on a
+   Docker host, `openalgo-ctl` and the files it uses, from the release's
+   package, checked by cosign as in step 5 (fetched before anything stops,
+   so without them nothing is updated). If one cannot be written, or nginx
+   refuses it, the earlier ones go back and it says so.
+9. On a Docker host it removes the images of earlier releases, which would
+   otherwise fill the disk. Each instance's image and the one it ran before
+   are kept, and so is any image a container uses or that you built or
+   tagged yourself.
 
 Then sign in again on each instance.
 
@@ -489,7 +510,7 @@ Then sign in again on each instance.
 | `--version <x.y.z>` | A given release instead of the latest; not older than the installed one |
 | `--force` | Run outside the update window (00:30 to 08:00 IST) |
 | `--deb <file>` | Install this package file (its signature, `<file>.sigstore.json` from the same release, beside it) |
-| `--image <ref>` | Use this image, already on the server; not older than the running one (by its version label) |
+| `--image <ref>` | Use this image, already on the server; not older than the running one (by its version label). `openalgo-ctl` and the nginx files come from the release it is of, or from `--version` |
 | `--skip-verify` | Do not check the signatures of the package and the image (warns, and the log records it) |
 
 ## Going back to an earlier version
@@ -536,6 +557,9 @@ sudo sed -i 's|^    image: .*|    image: <the old image, as the log names it>|' 
 sudo docker compose up -d
 ```
 
+`update.sh` keeps the image each instance ran before its last update, so the
+old image is still on the server; Docker downloads any other again.
+
 Then sign in again.
 
 ## Changing the domain
@@ -543,17 +567,31 @@ Then sign in again.
 Point the new domain's DNS at the server first, then:
 
 ```bash
-wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/change-domain.sh
+wget -O change-domain.sh https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/change-domain.sh
 chmod +x change-domain.sh
 sudo ./change-domain.sh main --domain new.example.com
 ```
 
 It runs only between 00:30 and 08:00 IST, as `update.sh` does, because it
-restarts OpenAlgo; `--force` runs it at any time. It gets a certificate for the new domain first; if that fails, nothing has
-changed. Then it keeps a copy of the old nginx site
-(`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`), writes
-the site for the new domain, sets the instance's addresses to the new domain
-and restarts it. Sign in again, then change:
+restarts OpenAlgo; `--force` runs it at any time. In order, it:
+
+1. gets a certificate for the new domain; if that fails, nothing has
+   changed and OpenAlgo was not stopped;
+2. keeps a copy of the old nginx site
+   (`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`; a copy
+   already there is never written over, a different one gets its date);
+3. stops the instance, sets its addresses to the new domain, writes the site
+   for the new domain, and starts it again.
+
+**If a step fails, the old domain is put back**: its addresses, its site and
+the instance running again, and the script says so. The same happens after
+Ctrl+C or a lost SSH session. Should something not go back (a full disk, for
+example), it is named, and the same command finishes the move later, or
+`--domain` with the old domain goes back. After a power failure in the middle,
+do the same. That also repairs a server on which 1.0.14's script moved nginx
+and then stopped.
+
+Sign in again, then change:
 
 - the redirect URL in your broker's developer console, to
   `https://new.example.com/<broker>/callback`;
@@ -664,8 +702,9 @@ cosign verify \
 
 A good signature prints the verified claims; anything else is an error.
 The release notes list each image's digest. Tags: `1.0.14` (a release),
-`1.0` (the newest 1.0.x), `latest` (the newest release), and `edge` (the
-newest build of the main branch, for testing only).
+`1.0` (the newest 1.0.x) and `latest` (the newest release), which move when
+a release is published, and `edge` (the newest build of the main branch, for
+testing only).
 
 `--skip-verify` is the only way past the check. Use it only for an image you
 built yourself (`docker build -t openalgo-server .` in this repository, then
@@ -736,8 +775,8 @@ To undo a host setting, delete its file and apply the change:
 | `/var/lib/openalgo/<instance>` | A native instance's data folder (owner `openalgo`, readable by that user only) |
 | `/etc/openalgo/<instance>.conf` | Its ports (`HTTP_PORT`, `WS_PORT`; no secrets) |
 | `/etc/openalgo/<instance>.domain` | Its domain |
-| `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only) |
-| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), and your `docker-compose.override.yaml` |
+| `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only); `<instance>.cloudflare`, Cloudflare's addresses, if you turned that on |
+| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), `.previous-image` (the image it ran before its last update), and your `docker-compose.override.yaml` |
 | Docker volume `openalgo-<instance>_openalgo_data` | A Docker instance's data folder |
 | `/var/backups/openalgo/<instance>/` | Backups (root only) |
 | `/var/cache/openalgo-server/` | Package files kept for rolling back |
@@ -745,6 +784,7 @@ To undo a host setting, delete its file and apply the change:
 | `/etc/nginx/sites-available/openalgo-<instance>` | The instance's nginx site |
 | `/etc/letsencrypt/live/<domain>/` | Its certificate |
 | `/usr/bin/openalgo-server`, `/usr/bin/openalgo-ctl` | The program and the manager (native package) |
+| `/usr/local/bin/openalgo-ctl`, `/usr/local/share/openalgo-server/` | The manager and the files it uses, on a server without the native package (Docker) |
 
 ## Removing OpenAlgo from the server
 

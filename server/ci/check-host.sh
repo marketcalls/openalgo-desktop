@@ -87,7 +87,7 @@ check_firewall_first() {
 check_updates() {
     local origins line
     step "Automatic security updates"
-    dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed' \
+    grep -q 'ok installed' <<< "$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null)" \
         && ok "unattended-upgrades is installed" || bad "unattended-upgrades is not installed."
     apt-config dump > /tmp/apt-config.txt
     grep -qx 'APT::Periodic::Unattended-Upgrade "1";' /tmp/apt-config.txt || bad "APT::Periodic::Unattended-Upgrade is not 1."
@@ -98,10 +98,10 @@ check_updates() {
     [ -n "$origins" ] || bad "No Origins-Pattern is set."
     while IFS= read -r line; do
         [ -n "$line" ] || continue
-        echo "$line" | grep -Eq -- '-security|label=Debian-Security' || bad "An origin that is not a security archive: ${line}"
+        grep -Eq -- '-security|label=Debian-Security' <<< "$line" || bad "An origin that is not a security archive: ${line}"
     done <<< "$origins"
     # What unattended-upgrade itself reads from those settings.
-    line=$(timeout 180 unattended-upgrade --dry-run --debug 2>&1 | grep -m 1 'Allowed origins are' || true)
+    line=$(timeout 180 unattended-upgrade --dry-run --debug 2>&1 | grep 'Allowed origins are' | sed -n 1p || true)
     echo "$line"
     if [ -z "$line" ]; then
         bad "unattended-upgrade --dry-run did not list its origins."
@@ -137,7 +137,7 @@ check_kernel() {
 
 check_logs_and_ssh() {
     step "The journal's cap, SSH and the firewall"
-    systemd-analyze cat-config systemd/journald.conf 2>/dev/null | grep -Eq '^SystemMaxUse=' \
+    grep -Eq '^SystemMaxUse=' <<< "$(systemd-analyze cat-config systemd/journald.conf 2>/dev/null)" \
         && ok "the journal has a size cap" || bad "The journal has no SystemMaxUse."
     if compgen -G '/etc/ssh/sshd_config.d/*openalgo*' >/dev/null; then
         bad "An unattended install changed SSH: $(ls /etc/ssh/sshd_config.d/*openalgo*)."

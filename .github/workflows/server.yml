@@ -59,21 +59,33 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
         run: |
           shellcheck --version
           shellcheck -x server/install/*.sh server/install/openalgo-ctl server/install/lib/common.sh \
             server/packaging/build-deb.sh server/packaging/debian/postinst server/packaging/debian/prerm \
             server/packaging/debian/postrm server/ci/*.sh
+      - name: No pipe into a command that stops reading early
+        run: server/ci/test-pipes.sh
       - name: The releases the native install accepts
         run: server/ci/test-os-release.sh
-      - name: The SSH ports the firewall opens, and Cloudflare's addresses
+      - name: The SSH ports the firewall opens, automatic updates, and Cloudflare's addresses
         run: server/ci/test-host-rules.sh
       - name: The account steps never leave the open setup form against the operator's choice
         run: server/ci/test-account-step.sh
       - name: The installers and openalgo-ctl from first line to last, the host stubbed
         run: server/ci/test-installers.sh
+      - name: change-domain.sh stopped at each of its steps leaves the old domain working
+        run: server/ci/test-change-domain.sh
+      - name: The installers take their files from the release, not from master
+        run: server/ci/test-release-files.sh
+      - name: openalgo-ctl cloudflare trusts Cloudflare's addresses and no other
+        run: server/ci/test-cloudflare.sh
+      - name: update.sh on a Docker host, its own files and old images included
+        run: server/ci/test-update.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py server/ci/on-terminal.py
       - name: The reference compose file parses
@@ -98,8 +110,10 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           check-latest: true
@@ -149,7 +163,7 @@ jobs:
           echo "$(basename "$deb"): $(dpkg-deb -f "$deb" Depends)" >> "$GITHUB_STEP_SUMMARY"
       - name: lintian
         run: lintian --fail-on error,warning --info --display-info "${{ steps.deb.outputs.deb }}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-deb-${{ matrix.arch }}
           path: ${{ steps.deb.outputs.deb }}
@@ -177,8 +191,10 @@ jobs:
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
           - { name: debian-13-arm, os: ubuntu-24.04-arm, arch: arm64, kind: debian, image: "debian:13" }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-deb-${{ matrix.arch }}
           path: ${{ runner.temp }}/deb
@@ -224,7 +240,9 @@ jobs:
           - { os: ubuntu-latest, arch: amd64, platform: linux/amd64 }
           - { os: ubuntu-24.04-arm, arch: arm64, platform: linux/arm64 }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The Rust image is the pinned toolchain
         run: |
           want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -245,7 +263,7 @@ jobs:
         # 1.0.14 audit); release.yml checks it before tagging.
         id: version
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | sed -n 1p)
           [ -n "$version" ] || { echo "::error::No version in src-tauri/Cargo.toml."; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - id: meta
@@ -286,7 +304,7 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker save "${IMAGE}:ci" | gzip -1 > "${RUNNER_TEMP}/server-image.tar.gz"
       - if: matrix.arch == 'amd64'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-image-amd64
           path: ${{ runner.temp }}/server-image.tar.gz
@@ -320,7 +338,7 @@ jobs:
           echo "$DIGEST" > "${RUNNER_TEMP}/digests/${{ matrix.arch }}"
           echo "${{ matrix.arch }}: ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.arch }}
@@ -333,8 +351,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-image-amd64
           path: ${{ runner.temp }}/image
@@ -385,7 +405,7 @@ jobs:
           cp server/install/install-docker.sh "$alone/"
           sudo "${alone}/install-docker.sh" --yes --no-tls --skip-verify --version 0.0.0 --domain second.ci.test --image "${IMAGE}:ci" \
             2>&1 | tee "${RUNNER_TEMP}/alone.txt"
-          grep -q "Open https://second.ci.test/ now" "${RUNNER_TEMP}/alone.txt"
+          grep -q "Open https://second.ci.test/setup now" "${RUNNER_TEMP}/alone.txt"
           sudo openalgo-ctl list | tee "${RUNNER_TEMP}/list.txt"
           grep -Eq "^second-ci-test +docker +second.ci.test +5001/8766 +running" "${RUNNER_TEMP}/list.txt"
           sudo sh -ec 'cd /opt/openalgo-server/second-ci-test && docker compose down -v && cd / \
@@ -410,8 +430,8 @@ jobs:
           grep -Eq "signature cannot be checked|not signed by the OpenAlgo release workflow" "${RUNNER_TEMP}/unsigned.txt"
           test ! -e /opt/openalgo-server/unsigned-ci-test
           sudo test -x /usr/local/lib/openalgo-server/cosign
-          sudo /usr/local/lib/openalgo-server/cosign version | grep -q 'v3\.1\.7'
-          sudo sh -c 'grep -l -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log' | grep -q .
+          grep -q 'v3\.1\.7' <<< "$(sudo /usr/local/lib/openalgo-server/cosign version 2>&1)"
+          sudo sh -c 'grep -q -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log'
       - name: Headers, cookie, names, anonymous routes, the feed's Origin check
         run: server/ci/web-checks.sh openalgo.ci.test 5000
       - name: What install-docker.sh did to the host (updates, kernel, journal, SSH, nginx)
@@ -437,15 +457,30 @@ jobs:
           [ "${rc:-0}" -le 2 ] || { echo "::error::ZAP did not complete (exit ${rc})."; exit 1; }
           python3 -I server/ci/zap_report.py "${RUNNER_TEMP}/zap/zap-report.json"
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-zap-report
           path: ${{ runner.temp }}/zap/
           retention-days: 14
-      - name: update.sh to the same image and back
+      - name: update.sh brings the host's own files and removes an old image
+        # The files as an earlier release left them, and the image of 1.0.14,
+        # pulled: with the CI image named as the one to go back to, nothing
+        # needs it.
         run: |
+          tools=/usr/local/share/openalgo-server
+          echo "# an earlier release's" | sudo tee "${tools}/nginx/openalgo-proxy.conf" /etc/nginx/snippets/openalgo-proxy.conf
+          sudo rm -f "${tools}/version"
+          docker pull -q "${IMAGE}:1.0.14"
+          echo "${IMAGE}:ci" | sudo tee /opt/openalgo-server/openalgo-ci-test/.previous-image
           sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force
           sudo openalgo-ctl status openalgo-ci-test
+          cmp server/nginx/openalgo-proxy.conf "${tools}/nginx/openalgo-proxy.conf"
+          cmp server/nginx/openalgo-proxy.conf /etc/nginx/snippets/openalgo-proxy.conf
+          docker image inspect "${IMAGE}:ci" > /dev/null
+          if docker image inspect "${IMAGE}:1.0.14" > /dev/null 2>&1; then
+            echo "::error::update.sh left the image of 1.0.14, which nothing uses."
+            exit 1
+          fi
       - name: Logs
         if: failure()
         run: |
@@ -464,7 +499,7 @@ jobs:
       # cosign's keyless signature: GitHub's OIDC identity, no stored key.
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: server-digest-*
           path: ${{ runner.temp }}/digests

@@ -112,7 +112,7 @@ Feature: OpenAlgo on the trader's own server
   Scenario: The first visitor creates the account, once
     Given an install without a setup link
     When the installer ends
-    Then it says to open the site now, and that until then anyone who opens it can create the account
+    Then it says to open "https://algo.example.com/setup" now, and that until then anyone who opens the site can create the account
     When the trader fills in the setup form
     Then the account is created
     And a second form from any browser is refused
@@ -473,6 +473,98 @@ Feature: OpenAlgo on the trader's own server
     And both instances run again and no copy is left
 
   # Source: server/install/update.sh
+  # Test: server/ci/test-update.sh "a Docker host's openalgo-ctl, shared file and nginx files follow its instances"
+  # Test: server/ci/test-update.sh "files left at the earlier version come with the next run, at the same version"
+  # Test: server/ci/test-update.sh "a native update brings nginx's shared settings from the new package"
+  @FR-SRV-44 @server
+  Scenario: The server's own files follow an update
+    Given a Docker host whose instance and openalgo-ctl are of 1.0.14
+    When update.sh has moved the instance to 1.0.15
+    Then openalgo-ctl, the shared file and the nginx files are 1.0.15's, from the signed package
+
+  # Source: server/install/update.sh
+  # Test: server/ci/test-update.sh "the new version does not answer"
+  # Test: server/ci/test-update.sh "the release's package is not signed"
+  # Test: server/ci/test-update.sh "a full disk: the earlier openalgo-ctl and files are put back, the next run finishes"
+  # Test: server/ci/test-update.sh "nginx refuses the new shared settings: the earlier ones are put back"
+  @FR-SRV-44 @server
+  Scenario Outline: The server's own files stay when they cannot follow
+    Given a Docker host whose instance and openalgo-ctl are of 1.0.14
+    When update.sh is run and <event>
+    Then the files of 1.0.14 are in place and the run says what happened
+
+    Examples:
+      | event                                     |
+      | the new version does not answer           |
+      | the release's package is not signed       |
+      | one of the files cannot be written        |
+
+  # Source: server/install/lib/common.sh
+  # Test: server/ci/test-update.sh "old images go; those in use, stopped, to go back to or not ours stay"
+  # Test: server/ci/test-update.sh "no image goes when an instance's image cannot be told"
+  @FR-SRV-44 @server
+  Scenario: Old images do not fill the disk
+    Given a Docker host with the images of several earlier releases
+    When an update has succeeded
+    Then each instance's image and the one it ran before are kept
+    And the other releases' images are gone, unless a container uses them
+
+  # Source: server/nginx/openalgo.conf.template
+  # Test: server/ci/check-cloudflare.sh "on, from Cloudflare's address"
+  # Test: server/ci/check-cloudflare.sh "on, from any other address"
+  @FR-SRV-46 @server
+  Scenario Outline: Whose address counts behind Cloudflare's proxy
+    Given an instance with Cloudflare <state>
+    When a request from <address> names another address as the visitor
+    Then OpenAlgo counts <counted>
+
+    Examples:
+      | state | address                   | counted                   |
+      | off   | one of Cloudflare's       | Cloudflare's address      |
+      | on    | one of Cloudflare's       | the visitor it names      |
+      | on    | any other address         | the address it comes from |
+
+  # Source: server/install/lib/common.sh
+  # Test: server/ci/test-cloudflare.sh "a web page: not taken as Cloudflare's list"
+  # Test: server/ci/test-cloudflare.sh "every address: not taken as Cloudflare's list"
+  # Test: server/ci/test-cloudflare.sh "update.sh brings Cloudflare's networks up to date"
+  @FR-SRV-46 @server
+  Scenario: Cloudflare's list of addresses is read again
+    Given an instance with Cloudflare on
+    When update.sh reads the list and the answer is Cloudflare's
+    Then nginx believes the addresses in it and no others
+    And an answer that is not such a list, or none, leaves the one in place
+
+  # Source: server/install/openalgo-ctl
+  # Test: server/ci/test-cloudflare.sh "off again leaves nothing behind"
+  # Test: server/ci/test-cloudflare.sh "off is refused without an answer while the domain goes through Cloudflare"
+  @FR-SRV-46 @server
+  Scenario: Cloudflare is turned off
+    Given an instance with Cloudflare on
+    When the operator turns it off
+    Then nginx counts the address each request comes from
+    But while the domain still goes through Cloudflare it asks first
+
+  # Source: server/install/install.sh
+  # Test: server/ci/test-release-files.sh "install.sh alone uses the latest release's shared file"
+  # Test: server/ci/test-release-files.sh "a release this script does not work with runs its own copy"
+  @FR-SRV-45 @server
+  Scenario: An installer downloaded while master is ahead of the release
+    Given install.sh downloaded on its own from master, and 1.0.15 the latest release
+    When it is run
+    Then its shared file is 1.0.15's
+    And if 1.0.15 needs its own install.sh, that copy runs with the same arguments
+
+  # Source: server/install/install.sh
+  # Test: server/ci/test-release-files.sh "a release without a server installer: it stops and says so"
+  # Test: server/ci/test-release-files.sh "GitHub cannot be reached: it stops and says so"
+  @FR-SRV-45 @server
+  Scenario: The release's files cannot be had
+    Given install.sh downloaded on its own
+    When the release it is about has no such file, or GitHub cannot be reached
+    Then it stops, says so, and nothing on the server has changed
+
+  # Source: server/install/update.sh
   # Test: server/ci/smoke-native.sh "update.sh to an older version: refused, nothing stopped"
   @FR-SRV-34 @server
   Scenario: An update to an older version
@@ -482,19 +574,52 @@ Feature: OpenAlgo on the trader's own server
     And the instance was not stopped and no copy was made
 
   # Source: server/install/change-domain.sh
-  # Test: server/ci/test-installers.sh "change-domain.sh did not move the instance at 00:30 IST."
-  # Test: server/ci/test-installers.sh "change-domain.sh that fails after the stop starts the instance again"
+  # Test: server/ci/test-change-domain.sh "a move, with the certificate before anything is stopped"
+  # Test: server/ci/smoke-native.sh "change-domain.sh: to a new domain and back"
   @FR-SRV-35 @FR-SRV-36 @server
   Scenario: An instance moves to a new domain
     Given an instance on algo.example.com
     When the operator moves it to new.example.com
     Then the instance serves the new domain and runs again
-    When a move fails after the instance was stopped
-    Then the instance is started again
+    And the old nginx site is kept beside the new one
 
   # Source: server/install/change-domain.sh
-  # Test: none
-  @FR-SRV-35 @server @no-automated-test
+  # Test: server/ci/test-change-domain.sh "the certificate is refused"
+  # Test: server/ci/test-change-domain.sh "the server address is refused"
+  # Test: server/ci/test-change-domain.sh "nginx refuses the new site"
+  # Test: server/ci/test-change-domain.sh "OpenAlgo does not answer"
+  # Test: server/ci/test-change-domain.sh "the session is lost while OpenAlgo starts"
+  # Test: server/ci/smoke-native.sh "change-domain.sh: a move that fails puts the old domain back"
+  @FR-SRV-35 @FR-SRV-36 @server
+  Scenario Outline: A move that fails leaves the old domain working
+    Given a running instance on algo.example.com
+    When the move to new.example.com stops because <event>
+    Then the instance runs and serves algo.example.com as before
+    And the same command run again finishes the move
+
+    Examples:
+      | event                                   |
+      | the new domain gets no certificate      |
+      | the app's address cannot be written     |
+      | nginx refuses the new site              |
+      | OpenAlgo does not answer after the start |
+      | the SSH session is lost                 |
+
+  # Source: server/install/change-domain.sh
+  # Test: server/ci/test-change-domain.sh "a half-moved server: the same command finishes"
+  # Test: server/ci/test-change-domain.sh "a half-moved server goes back to its old domain"
+  # Test: server/ci/test-change-domain.sh "a copy of an old site is never written over"
+  @FR-SRV-35 @server
+  Scenario: A move that was cut short is finished or undone
+    Given a server where nginx is on new.example.com and the app still on algo.example.com
+    When the operator runs change-domain.sh again
+    Then new.example.com works, and the copy of the old site is unchanged
+    When the operator asks for algo.example.com instead
+    Then algo.example.com works again
+
+  # Source: server/install/change-domain.sh
+  # Test: server/ci/test-change-domain.sh "the certificate is refused"
+  @FR-SRV-35 @server
   Scenario: The new domain gets no certificate
     Given an instance on algo.example.com
     When Let's Encrypt refuses a certificate for new.example.com
@@ -587,14 +712,14 @@ Feature: OpenAlgo on the trader's own server
   # Source: .github/workflows/server.yml
   # Test: .github/workflows/server.yml "Sign every digest (cosign, keyless)"
   # Test: .github/workflows/server.yml "The signature verifies, the SBOM and provenance are attached"
-  # Test: .github/workflows/server-image-latest.yml "Verify the version's image and tag it latest"
+  # Test: .github/workflows/server-image-latest.yml "Verify the version's image and tag it latest and X.Y"
   @FR-SRV-41 @server
   Scenario: The published image is signed
     Given an image that passed every check on the main branch
     When it is published
     Then its signature is made and verified for x64 and ARM64
     And its list of parts and its build record are attached
-    And "latest" moves to it only when its release is published
+    And "latest" and "1.0" move to it only when its release is published
 
   # Source: src-tauri/src/server/routes/settings.rs
   # Test: src-tauri/src/server/tests/proxy.rs "the_server_build_refuses_what_only_the_desktop_offers"

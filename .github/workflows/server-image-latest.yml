@@ -1,10 +1,10 @@
 name: Server image latest
 
-# Moves ghcr.io/marketcalls/openalgo-server:latest to a release's image when
-# the maintainer publishes the release, not while it is a draft: release.yml
-# tags the image X.Y.Z and X.Y on the draft, and a draft that is never
-# published must not become what `docker compose pull` fetches
-# (docs/server-build.md, W11). A pre-release does not move latest.
+# Moves ghcr.io/marketcalls/openalgo-server:latest, and X.Y for a release
+# X.Y.Z, to a release's image when the maintainer publishes the release, not
+# while it is a draft: release.yml tags the image only X.Y.Z on the draft,
+# and a draft that is never published must not become what `docker compose
+# pull` fetches (docs/server-build.md, W11). A pre-release moves neither.
 # The digest is checked against server.yml's keyless signature first.
 
 on:
@@ -13,7 +13,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: The published release whose image becomes latest (vX.Y.Z)
+        description: The published release whose image becomes latest and X.Y (vX.Y.Z)
         required: true
 
 permissions:
@@ -21,7 +21,7 @@ permissions:
 
 jobs:
   latest:
-    name: tag latest
+    name: tag latest and X.Y
     if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -34,7 +34,7 @@ jobs:
     steps:
       - name: The tag is a release version
         run: |
-          printf '%s' "$TAG" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+          grep -Eqx 'v[0-9]+\.[0-9]+\.[0-9]+' <<< "$TAG" \
             || { echo "::error::${TAG} is not a release tag (vX.Y.Z)."; exit 1; }
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -43,7 +43,7 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
-      - name: Verify the version's image and tag it latest
+      - name: Verify the version's image and tag it latest and X.Y
         run: |
           set -euo pipefail
           index=$(docker buildx imagetools inspect "${IMAGE}:${TAG#v}" --format '{{json .Manifest}}' \
@@ -51,5 +51,7 @@ jobs:
           cosign verify "${IMAGE}@${index}" \
             --certificate-identity-regexp '^https://github\.com/marketcalls/openalgo-desktop/\.github/workflows/server\.yml@refs/heads/master$' \
             --certificate-oidc-issuer https://token.actions.githubusercontent.com > /dev/null
-          docker buildx imagetools create -t "${IMAGE}:latest" "${IMAGE}@${index}"
-          echo "${IMAGE}:latest is now ${IMAGE}@${index} (${TAG})" >> "$GITHUB_STEP_SUMMARY"
+          line="${TAG#v}"
+          line="${line%.*}"
+          docker buildx imagetools create -t "${IMAGE}:latest" -t "${IMAGE}:${line}" "${IMAGE}@${index}"
+          echo "${IMAGE}:latest and :${line} are now ${IMAGE}@${index} (${TAG})" >> "$GITHUB_STEP_SUMMARY"

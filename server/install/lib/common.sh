@@ -27,6 +27,12 @@
 #   /etc/fail2ban/jail.d/openalgo.conf, filter.d/openalgo-signin.conf   (asked)
 #   /etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf             (asked)
 
+# No pipe into a command that stops reading early (grep -q, grep -m, head,
+# awk with exit): the writer is then killed by SIGPIPE, and under pipefail a
+# match reads as none, on some runs and not on others. 1.0.14 said that
+# automatic security updates were off when they were on that way. Read the
+# output first, then match it: `have=$(command)`, `grep -q ... <<< "$have"`.
+# server/ci/test-pipes.sh refuses such a pipe.
 set -euo pipefail
 
 # A cron job's PATH has no sbin folder, where nginx, ufw, sshd and runuser are.
@@ -47,10 +53,10 @@ OPENALGO_BACKUP_ROOT=/var/backups/openalgo
 # oldest beyond this. update.sh's own copy lives only for its update.
 OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
-# The files and openalgo-ctl install-docker.sh puts on a host without the
-# package (install_tools).
+# The package's openalgo-ctl, and the files and openalgo-ctl install-docker.sh
+# and update.sh put on a host without the package (install_tools).
+OPENALGO_PACKAGE_CTL=/usr/bin/openalgo-ctl
 OPENALGO_TOOLS=/usr/local/share/openalgo-server
-# shellcheck disable=SC2034 # used by install-docker.sh
 OPENALGO_TOOLS_CTL=/usr/local/bin/openalgo-ctl
 OPENALGO_LOG_DIR=/var/log/openalgo-install
 OPENALGO_BIN=/usr/bin/openalgo-server
@@ -110,9 +116,11 @@ SETUP_LINK=0
 declare -A SETUP_LINK_SAID=()
 # Bumped when an entry script needs functions an older common.sh lacks: an
 # installed copy without this value is not used (each script's common_sh,
-# which greps for this exact line).
+# which greps for this exact line). 1.0.14's scripts, kept on a server,
+# take master's copy of this file without looking at it: what they call
+# keeps its name and arguments.
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=5
+OPENALGO_COMMON_API=6
 
 # ---------------------------------------------------------------- messages
 
@@ -216,7 +224,7 @@ OPENALGO_TESTED_RELEASES="Ubuntu 22.04 and 24.04, Debian 12 and 13"
 # One field of /etc/os-release, without its quotes. Read, never sourced:
 # the file sets VERSION, which the installers use for the release.
 os_release_field() {
-    sed -n "s/^${1}=//p" /etc/os-release | head -n 1 | tr -d "\"'"
+    sed -n "s/^${1}=//p" /etc/os-release | sed -n 1p | tr -d "\"'"
 }
 
 # os_release_supported <ID> <VERSION_ID>: 0 for a release CI tests, 1 for
@@ -318,7 +326,7 @@ setup_timezone() {
 # A 3 GB swap file below 2 GB of memory, as the web's installer. Safe to run
 # again: nothing is appended twice.
 setup_swap() {
-    local mem_mb swap_mb
+    local mem_mb swap_mb on
     mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
     swap_mb=$(awk '/SwapTotal/ {print int($2 / 1024)}' /proc/meminfo)
     if [ "$mem_mb" -ge 2048 ] || [ "$swap_mb" -ge 2048 ]; then
@@ -337,8 +345,8 @@ setup_swap() {
         chmod 600 /swapfile
         mkswap /swapfile >/dev/null || check_status "Could not prepare /swapfile."
     fi
-    swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile \
-        || check_status "Could not turn on /swapfile."
+    on=$(swapon --show=NAME --noheadings) || on=""
+    grep -qx /swapfile <<< "$on" || swapon /swapfile || check_status "Could not turn on /swapfile."
     grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
     printf 'vm.swappiness=10\n' > /etc/sysctl.d/90-openalgo-swap.conf
     sysctl -q -p /etc/sysctl.d/90-openalgo-swap.conf || true
@@ -462,11 +470,18 @@ instance_kind() {
     fi
 }
 
-instance_domain() {
+# The file with an instance's domain: one that is there says its address was
+# set. Beside it, <file>.moving names the domain change-domain.sh has begun
+# to move it to and has not finished.
+domain_file() {
     case "$(instance_kind "$1")" in
-        native) cat "${OPENALGO_CONF_DIR}/${1}.domain" 2>/dev/null || true ;;
-        docker) cat "${OPENALGO_DOCKER_ROOT}/${1}/domain" 2>/dev/null || true ;;
+        native) echo "${OPENALGO_CONF_DIR}/${1}.domain" ;;
+        docker) echo "${OPENALGO_DOCKER_ROOT}/${1}/domain" ;;
     esac
+}
+
+instance_domain() {
+    cat "$(domain_file "$1")" 2>/dev/null || true
 }
 
 # The HTTP port of an instance, from its file.
@@ -485,7 +500,7 @@ instance_ws_port() {
 }
 
 port_listening() {
-    ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+    [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
 }
 
 # The first offset n whose ports (5000+n, 8765+n) no instance uses and
@@ -546,10 +561,7 @@ configure_public_address() {
 set_domain() {
     local kind="$1" instance="$2" domain="$3"
     configure_public_address "$kind" "$instance" "$domain"
-    case "$kind" in
-        native) printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain" ;;
-        docker) printf '%s\n' "$domain" > "${OPENALGO_DOCKER_ROOT}/${instance}/domain" ;;
-    esac
+    printf '%s\n' "$domain" > "$(domain_file "$instance")"
 }
 
 # Refuses to set up <instance>, whose files are there, for a domain other
@@ -685,7 +697,7 @@ scripted_account_before_start() {
     [ -n "$ADMIN_USER" ] || return 0
     if instance_running "$instance"; then
         wait_for_app "$(instance_http_port "$instance")" 60 || true
-        if check_setup "$instance" | grep -q '"needs_setup": *false'; then
+        if setup_says "$instance" '"needs_setup": *false'; then
             back_online "$instance"
             return 0
         fi
@@ -700,14 +712,21 @@ check_setup() {
         "http://127.0.0.1:$(instance_http_port "$1")/auth/check-setup"
 }
 
+# Whether <instance> (running) answers /auth/check-setup with <pattern>.
+setup_says() {
+    local said
+    said=$(check_setup "$1") || return 1
+    grep -q -- "$2" <<< "$said"
+}
+
 # Whether <instance> (running) still waits for its account.
 needs_account() {
-    check_setup "$1" | grep -q '"needs_setup": *true'
+    setup_says "$1" '"needs_setup": *true'
 }
 
 # Whether <instance> (running) asks for its setup link.
 asks_for_setup_link() {
-    check_setup "$1" | grep -q '"needs_setup_link": *true'
+    setup_says "$1" '"needs_setup_link": *true'
 }
 
 # With --setup-link, <instance> of <kind> for <domain> gets its setup link
@@ -773,7 +792,7 @@ take_offline() {
         log_message "WARNING: $(offline_marker "$instance") could not be written, so ${held} keeps ${instance} from starting again with the open setup form." "$RED" || true
     fi
     if instance_running "$instance"; then
-        log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
+        log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/setup can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
     fi
     return 0
 }
@@ -881,7 +900,7 @@ print_account_step() {
     if needs_account "$instance"; then
         local made="${SETUP_LINK_SAID[$instance]:-}"
         if [ -z "$made" ] && [ "$SETUP_LINK" -eq 0 ] && ! asks_for_setup_link "$instance"; then
-            log_message "\nOpen https://${domain}/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "$YELLOW"
+            log_message "\nOpen https://${domain}/setup now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "$YELLOW"
             log_message "To require a one-time setup link instead, run: sudo openalgo-ctl setup-link ${instance} (or install with --setup-link). Two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet." "$NC"
             return 0
         fi
@@ -991,7 +1010,7 @@ compose() {
 docker_data_path() {
     local volume
     volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' \
-        "$(compose "$1" ps -a -q openalgo-server | head -n 1)")
+        "$(compose "$1" ps -a -q openalgo-server | sed -n 1p)")
     docker volume inspect -f '{{.Mountpoint}}' "$volume"
 }
 
@@ -1101,7 +1120,7 @@ verify_deb() {
 image_digest_ref() {
     local ref="$1" digest
     digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
-        | grep -m1 "^${OPENALGO_IMAGE}@" | cut -d@ -f2 || true)
+        | sed -n "s|^${OPENALGO_IMAGE}@||p" | sed -n 1p || true)
     [ -n "$digest" ] && echo "${OPENALGO_IMAGE}@${digest}"
 }
 
@@ -1136,6 +1155,76 @@ local_image() {
         check_image_version "$pinned" "$tag"
     fi
     echo "$pinned"
+}
+
+# The image an instance ran before the one it runs now (update.sh writes
+# it), which going back to the earlier version needs.
+previous_image_file() {
+    echo "${OPENALGO_DOCKER_ROOT}/${1}/.previous-image"
+}
+
+# <ref>'s ID on this host. By its digest when it has one: that names one
+# image whatever became of the tag.
+image_id() {
+    local ref="$1"
+    case "$ref" in *:*@*) ref="${ref%%[:@]*}@${ref##*@}" ;; esac
+    docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null
+}
+
+# Removes the images of earlier releases from this host, which otherwise
+# stay for good and fill the disk. Only what the installers pulled: an image
+# of OPENALGO_IMAGE with a release's tag or none. Kept: every image an
+# instance's compose files name or any container uses, stopped ones
+# included, and for each instance the one it ran before (for one updated
+# before this was recorded, the newest of the rest). Never forced, so Docker
+# refuses one in use besides; when it is not certain what is in use, none is
+# removed. Nothing here fails an update.
+remove_old_images() {
+    local i ref refs id tags label keep=" " spare=0 olds="" removed=0
+    for i in $(docker_instances); do
+        refs=$(compose "$i" config --images 2>> "$LOG_FILE") || refs=""
+        if [ -z "$refs" ]; then
+            log_message "Old images were left alone: ${i}'s compose file could not be read." "$YELLOW"
+            return 0
+        fi
+        for ref in $refs; do
+            if ! id=$(image_id "$ref"); then
+                log_message "Old images were left alone: the image of ${i} (${ref}) could not be found." "$YELLOW"
+                return 0
+            fi
+            keep="${keep}${id} "
+        done
+        if ref=$(cat "$(previous_image_file "$i")" 2>/dev/null) && [ -n "$ref" ]; then
+            id=$(image_id "$ref") && keep="${keep}${id} "
+        else
+            spare=1
+        fi
+    done
+    refs=$(docker ps -aq --no-trunc) || return 0
+    for ref in $refs; do
+        id=$(docker inspect -f '{{.Image}}' "$ref" 2>/dev/null) && keep="${keep}${id} "
+    done
+    refs=$(docker image ls -q --no-trunc "$OPENALGO_IMAGE") || return 0
+    for id in $refs; do
+        # Listed once for each of its tags.
+        case "${keep}${olds}" in *" ${id}"[[:space:]]*) continue ;; esac
+        [ -n "$(image_digest_ref "$id")" ] || continue
+        tags=$(docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}' "$id") || continue
+        tags=$(grep -v '^$' <<< "$tags" | grep -Evx "${OPENALGO_IMAGE//./\\.}:[0-9]+\\.[0-9]+\\.[0-9]+") && continue
+        label=$(docker image inspect -f "{{ index .Config.Labels \"${OPENALGO_VERSION_LABEL}\" }}" "$id") || continue
+        [[ "$label" =~ ^[0-9A-Za-z.+-]+$ ]] || label=unknown
+        olds="${olds}${label} ${id}"$'\n'
+    done
+    olds=$(grep . <<< "$olds" | sort -V) || return 0
+    [ "$spare" -eq 0 ] || olds=$(sed '$d' <<< "$olds")
+    while read -r label id; do
+        [ -n "$id" ] || continue
+        if docker image rm "$id" >> "$LOG_FILE" 2>&1; then
+            removed=$((removed + 1))
+            log_message "Removed the image of ${label}, which nothing here uses." "$NC"
+        fi
+    done <<< "$olds"
+    [ "$removed" -eq 0 ] || log_message "Each instance's image and the one it ran before are kept." "$NC"
 }
 
 # The image line of an instance's compose file.
@@ -1208,17 +1297,19 @@ download_deb() {
 # The folder of a release's shared files (nginx, the compose file,
 # openalgo-ctl and lib/common.sh), taken from its signed package
 # (download_deb), for a host without the package (Docker). Extracted once
-# per version into the package cache; prints the folder.
+# per version into the package cache; prints the folder. One unpacked with
+# --skip-verify is not used by a run that checks signatures.
 release_files() {
-    local version="${VERSION:-}" deb dir
-    [ -n "$version" ] || version=$(latest_version)
+    local version="${VERSION:-}" deb dir checked=verified
+    [ -n "$version" ] || version=$(latest_version) || die "Could not ask GitHub for the latest release."
+    [ "$SKIP_VERIFY" -eq 0 ] || checked=unverified
     dir="${OPENALGO_PACKAGE_CACHE}/files-${version}"
-    if [ ! -f "${dir}/.complete" ]; then
+    if [ ! -f "${dir}/.complete" ] || { [ "$SKIP_VERIFY" -eq 0 ] && [ "$(cat "${dir}/.complete")" != verified ]; }; then
         deb=$(download_deb "$version") || exit 1
         rm -rf "$dir"
         install -d -m 0755 "$dir"
         dpkg-deb -x "$deb" "$dir" || check_status "Could not unpack ${deb}."
-        touch "${dir}/.complete"
+        echo "$checked" > "${dir}/.complete"
     fi
     echo "$dir"
 }
@@ -1273,6 +1364,117 @@ shared_file() {
     echo "$candidate"
 }
 
+# What a host without the package keeps of a release, as shared_file names
+# it: openalgo-ctl and the files it, update.sh and change-domain.sh use.
+OPENALGO_TOOL_FILES="install/lib/common.sh nginx/openalgo-http.conf nginx/openalgo-proxy.conf nginx/openalgo-default.conf
+    nginx/openalgo-challenge.conf.template nginx/openalgo.conf.template docker-compose.yaml install/openalgo-ctl"
+
+# Puts <file> at <path> with <mode>, whole or not at all: a full disk leaves
+# the one that is there.
+put_whole() {
+    install -m "$3" "$1" "${2}.new" && mv -f "${2}.new" "$2" && return 0
+    rm -f "${2}.new"
+    return 1
+}
+
+# The release the fresh files are of: the checkout's beside this script, or
+# this run's (release_files).
+tools_release() {
+    local cargo
+    cargo="$(dirname "${BASH_SOURCE[0]}")/../../../src-tauri/Cargo.toml"
+    if [ -f "$cargo" ]; then
+        sed -n 's/^version = "\(.*\)"$/\1/p' "$cargo" | sed -n 1p
+    else
+        echo "${VERSION:-$(latest_version)}"
+    fi
+}
+
+# The path of each of OPENALGO_TOOL_FILES as this run's release has it, one
+# per line, downloaded and checked if need be. Fails, nothing changed, when
+# one cannot be had.
+fresh_tools() {
+    local rel src
+    for rel in $OPENALGO_TOOL_FILES; do
+        src=$(shared_file "$rel" fresh) || return 1
+        [ -s "$src" ] || die "The release's ${rel} is empty, so it was not used."
+        echo "$src"
+    done
+}
+
+# openalgo-ctl and the files it and the scripts use, on a host without the
+# native package: this run's release, every run, never an older one. They
+# come "fresh" (shared_file), since a second run works from the common.sh
+# the first one put here. Each file is replaced whole (a rename, so a
+# running openalgo-ctl keeps the one it started from), and when one cannot
+# be written the earlier ones go back.
+install_tools() {
+    local release have rel src dest mode saved failed="" list files=() i=0 plain='^[0-9]+\.[0-9]+\.[0-9]+$'
+    if [ -x "$OPENALGO_PACKAGE_CTL" ]; then
+        # The package has its own; copies from before it was installed
+        # would be found first and stay at their version. Not while this
+        # run works from them, the package being older.
+        case "${BASH_SOURCE[0]}" in
+            "$OPENALGO_TOOLS"/*) ;;
+            *) rm -rf "$OPENALGO_TOOLS" "$OPENALGO_TOOLS_CTL" ;;
+        esac
+        return 0
+    fi
+    release=$(tools_release)
+    have=$(cat "${OPENALGO_TOOLS}/version" 2>/dev/null) || have=""
+    if [[ "$have" =~ $plain ]] && [[ "$release" =~ $plain ]] \
+        && [ "$(printf '%s\n' "$have" "$release" | sort -V | tail -n 1)" != "$release" ]; then
+        log_message "openalgo-ctl and its files stay at ${have}, newer than ${release}." "$NC"
+        return 0
+    fi
+    list=$(fresh_tools) || exit 1
+    mapfile -t files <<< "$list"
+    rm -rf "$OPENALGO_TOOLS"/.before.*
+    install -d -m 0755 "$OPENALGO_TOOLS" "${OPENALGO_TOOLS}/lib" "${OPENALGO_TOOLS}/nginx"
+    saved=$(mktemp -d "${OPENALGO_TOOLS}/.before.XXXXXX") || die "Could not write to ${OPENALGO_TOOLS} (is the disk full?), so openalgo-ctl and its files stay as they were."
+    for rel in $OPENALGO_TOOL_FILES; do
+        src="${files[$i]}"
+        i=$((i + 1))
+        dest=$(tool_path "$rel")
+        if [ -f "$dest" ]; then
+            cmp -s "$src" "$dest" && continue
+            cp -p "$dest" "${saved}/${dest##*/}" || { failed="$dest"; break; }
+        fi
+        mode=0644
+        [ "$rel" != install/openalgo-ctl ] || mode=0755
+        put_whole "$src" "$dest" "$mode" || { failed="$dest"; break; }
+        CHANGED=1
+    done
+    if [ -n "$failed" ]; then
+        for rel in $OPENALGO_TOOL_FILES; do
+            dest=$(tool_path "$rel")
+            [ ! -f "${saved}/${dest##*/}" ] || mv -f "${saved}/${dest##*/}" "$dest" || true
+        done
+        rm -rf "$saved"
+        die "Could not write ${failed} (is the disk full?), so openalgo-ctl and its files stay as they were."
+    fi
+    rm -rf "$saved"
+    printf '%s\n' "$release" > "${OPENALGO_TOOLS}/version" || rm -f "${OPENALGO_TOOLS}/version"
+}
+
+# Where install_tools keeps one of OPENALGO_TOOL_FILES.
+tool_path() {
+    case "$1" in
+        install/openalgo-ctl) echo "$OPENALGO_TOOLS_CTL" ;;
+        *) echo "${OPENALGO_TOOLS}/${1#install/}" ;;
+    esac
+}
+
+# The unpacked packages of other releases than <version>, and the packages
+# themselves, on a host without the package: nothing goes back to them there.
+prune_release_files() {
+    local version="$1" f
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || return 0
+    for f in "$OPENALGO_PACKAGE_CACHE"/files-* "$OPENALGO_PACKAGE_CACHE"/openalgo-server_*; do
+        case "$f" in *"/files-${version}") continue ;; esac
+        [ ! -e "$f" ] || rm -rf -- "$f"
+    done
+}
+
 # ---------------------------------------------------------------- nginx and TLS
 
 NGINX_AVAILABLE=/etc/nginx/sites-available
@@ -1293,7 +1495,7 @@ render() {
 nginx_http2_form() {
     local version
     version=$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p')
-    if [ -n "$version" ] && [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then
+    if [ -n "$version" ] && [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | sed -n 1p)" = 1.25.1 ]; then
         NGINX_HTTP2_LISTEN=""
         NGINX_HTTP2_DIRECTIVE="http2 on;"
     else
@@ -1317,8 +1519,10 @@ tls_ocsp_lines() {
     fi
 }
 
-# Puts <content file> at <path> and reloads nginx; a failed `nginx -t`
-# puts the old file back. Returns 1 when nothing changed.
+# Puts <content file> at <path> and reloads nginx; a file that cannot be
+# written or a failed `nginx -t` puts the old one back. Returns 1 when
+# nothing changed. Callers run it under `||`, where set -e is off, so every
+# step says what its failure does.
 install_nginx_file() {
     local src="$1" dest="$2" link="${3:-}" backup="" new_link=0
     if [ -f "$dest" ] && cmp -s "$src" "$dest" && { [ -z "$link" ] || [ -L "$link" ]; }; then
@@ -1326,9 +1530,12 @@ install_nginx_file() {
     fi
     if [ -f "$dest" ]; then
         backup="${dest}.bak.$(date +%Y%m%d_%H%M%S)"
-        cp -p "$dest" "$backup"
+        cp -p "$dest" "$backup" || { rm -f "$backup"; die "Could not copy ${dest} before changing it (is the disk full?), so it was left as it is."; }
     fi
-    install -m 0644 "$src" "$dest"
+    if ! install -m 0644 "$src" "$dest"; then
+        if [ -n "$backup" ]; then mv "$backup" "$dest"; else rm -f "$dest"; fi
+        die "Could not write ${dest} (is the disk full?), so the old one was kept."
+    fi
     # The site is enabled before the test and the reload, so both see it.
     if [ -n "$link" ] && [ ! -L "$link" ]; then
         ln -s "$dest" "$link"
@@ -1358,11 +1565,33 @@ check_web_ports() {
 # The files every OpenAlgo site shares: the request limits, the log format
 # and the error answers' headers (conf.d), and the proxy snippet. Rewritten
 # from this version's copies, so a site written from this version's
-# template finds what it uses.
+# template finds what it uses. Both or neither: the ones there go back when
+# nginx refuses the new ones. The caller reloads nginx.
+NGINX_ETC=/etc/nginx
 install_nginx_shared() {
-    install -d -m 0755 /etc/nginx/snippets /etc/nginx/conf.d
-    install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
-    install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
+    local http proxy saved good=1 dest
+    local http_dest="${NGINX_ETC}/conf.d/openalgo.conf" proxy_dest="${NGINX_ETC}/snippets/openalgo-proxy.conf"
+    http=$(shared_file nginx/openalgo-http.conf) || exit 1
+    proxy=$(shared_file nginx/openalgo-proxy.conf) || exit 1
+    cmp -s "$http" "$http_dest" && cmp -s "$proxy" "$proxy_dest" && return 0
+    install -d -m 0755 "${NGINX_ETC}/snippets" "${NGINX_ETC}/conf.d"
+    # Beside them, so putting them back is a rename, which a full disk allows.
+    saved=$(mktemp -d "${NGINX_ETC}/.openalgo-before.XXXXXX") || die "Could not write to ${NGINX_ETC} (is the disk full?), so nginx's settings were left as they are."
+    for dest in "$http_dest" "$proxy_dest"; do
+        [ ! -f "$dest" ] || cp -p "$dest" "${saved}/${dest##*/}" \
+            || { rm -rf "$saved"; die "Could not copy ${dest} before changing it (is the disk full?), so it was left as it is."; }
+    done
+    put_whole "$http" "$http_dest" 0644 && put_whole "$proxy" "$proxy_dest" 0644 \
+        && nginx -t >> "$LOG_FILE" 2>&1 || good=0
+    if [ "$good" -eq 0 ]; then
+        for dest in "$http_dest" "$proxy_dest"; do
+            if [ -f "${saved}/${dest##*/}" ]; then mv -f "${saved}/${dest##*/}" "$dest"; else rm -f "$dest"; fi
+        done
+        rm -rf "$saved"
+        die "The settings nginx's OpenAlgo sites share could not be written, or nginx refused them (nginx -t), so the earlier ones were put back. See ${LOG_FILE}."
+    fi
+    rm -rf "$saved"
+    CHANGED=1
 }
 
 # The secret nginx proves itself to <instance> with (docs/server-build.md,
@@ -1408,8 +1637,9 @@ ensure_proxy_secret() {
 
 # A site written before the proxy secret: the line that sends it after each
 # include of the proxy snippet, and the error answers' own CSP and COOP
-# (nginx's 413, 429, 502 and 504) after its Permissions-Policy. Returns 1
-# when the site already has both (or there is no site).
+# (nginx's 413, 429, 502 and 504) after its Permissions-Policy; before
+# 1.0.15, the place for Cloudflare's addresses (cloudflare_file). Returns 1
+# when the site already has them all (or there is no site).
 upgrade_site() {
     local instance="$1" site="${NGINX_AVAILABLE}/openalgo-${1}" out rc=0
     [ -f "$site" ] || return 1
@@ -1421,6 +1651,9 @@ upgrade_site() {
     if ! grep -qF 'openalgo_csp_fallback' "$out"; then
         # shellcheck disable=SC2016 # nginx's variables, not the shell's
         sed -i 's|^\([[:space:]]*\)add_header Permissions-Policy .*always;$|&\n\1add_header Content-Security-Policy $openalgo_csp_fallback always;\n\1add_header Cross-Origin-Opener-Policy $openalgo_coop_fallback always;|' "$out"
+    fi
+    if ! grep -qF "include $(cloudflare_include "$instance");" "$out"; then
+        sed -i "s|^\([[:space:]]*\)limit_conn_status 429;\$|&\n\1include $(cloudflare_include "$instance");|" "$out"
     fi
     install_nginx_file "$out" "$site" || rc=$?
     rm -f "$out"
@@ -1454,7 +1687,8 @@ setup_nginx_common() {
 write_site() {
     local template="$1" name="${2:-openalgo-${INSTANCE:?}}" out rc=0
     out=$(mktemp)
-    render "$(shared_file "nginx/${template}")" > "$out"
+    render "$(shared_file "nginx/${template}")" > "$out" && [ -s "$out" ] \
+        || die "Could not write the nginx site ${name} (is the disk full?). Nothing of nginx was changed."
     install_nginx_file "$out" "${NGINX_AVAILABLE}/${name}" "${NGINX_ENABLED}/${name}" || rc=$?
     rm -f "$out"
     return "$rc"
@@ -1463,6 +1697,13 @@ write_site() {
 remove_site() {
     rm -f "${NGINX_ENABLED}/${1}" "${NGINX_AVAILABLE}/${1}"
     nginx -t >> "$LOG_FILE" 2>&1 && systemctl reload nginx
+}
+
+# The site obtain_certificate answers Let's Encrypt's challenge from, left by
+# a run that was cut short: it would answer the domain's HTTP requests in
+# place of the instance's own site.
+drop_challenge_site() {
+    [ ! -e "${NGINX_AVAILABLE}/openalgo-challenge-${1}" ] || remove_site "openalgo-challenge-${1}" || true
 }
 
 # Sets TLS_CERT and TLS_KEY for DOMAIN: Let's Encrypt through certbot, or
@@ -1485,6 +1726,7 @@ obtain_certificate() {
     TLS_KEY="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
     if [ -f "$TLS_CERT" ]; then
         log_message "Certificate for ${DOMAIN}: already there." "$GREEN"
+        drop_challenge_site "${INSTANCE:?}"
         return 0
     fi
     # A site of its own for the challenge, so an instance's live site (when
@@ -1563,8 +1805,9 @@ setup_firewall() {
 # HTTPS and SSH in before a certificate is asked for. The firewall is
 # otherwise left as the trader has it, off included.
 open_web_ports() {
-    local port
-    ufw status 2>/dev/null | grep -q '^Status: active' || return 0
+    local port status
+    status=$(ufw status 2>/dev/null) || return 0
+    grep -q '^Status: active' <<< "$status" || return 0
     log_message "\nFirewall: letting in HTTP and HTTPS for the certificate..." "$BLUE"
     {
         ufw allow OpenSSH || ufw allow 22/tcp
@@ -1584,7 +1827,7 @@ ssh_client_address() {
     local ip="${SSH_CLIENT:-}"
     ip="${ip:-${SSH_CONNECTION:-}}"
     ip="${ip%% *}"
-    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1) || true
+    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | sed -n 1p) || true
     # The [2001:db8::1] and fe80::1%eth0 forms.
     ip="${ip#\[}"
     ip="${ip%\]}"
@@ -1615,6 +1858,110 @@ EOF
 # Through its proxy nginx sees these addresses, never the visitor's, unless
 # nginx is set to read the visitor from Cloudflare's header (real_ip).
 OPENALGO_CLOUDFLARE_RANGES="173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18 190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14 172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32 2a06:98c0::/29 2c0f:f248::/32"
+
+# Where <instance>'s site reads the visitor's address from when it is
+# behind Cloudflare's proxy: a file only cloudflare_on writes, included by
+# that site alone, as a pattern (nginx starts without the file).
+cloudflare_file() {
+    echo "${OPENALGO_PROXY_DIR}/${1}.cloudflare"
+}
+
+cloudflare_include() {
+    echo "${OPENALGO_PROXY_DIR}/${1}.cloudflar[e]"
+}
+
+# The networks in Cloudflare's list (its API's answer, on standard input),
+# on one line. Fails on anything that is not such a list: no IPv4 or no
+# IPv6 network, a network that is not one, is private or is far wider than
+# any of Cloudflare's, or a list with less than half of the networks known
+# to be Cloudflare's. Whoever is on this list can name any visitor.
+cloudflare_networks() {
+    # shellcheck disable=SC2086 # one argument per range
+    python3 -c 'import ipaddress, json, sys
+known = {ipaddress.ip_network(n) for n in sys.argv[1:]}
+own = [ipaddress.ip_network(n) for n in ("0.0.0.0/8", "10.0.0.0/8", "100.64.0.0/10", "127.0.0.0/8",
+    "169.254.0.0/16", "172.16.0.0/12", "192.168.0.0/16", "224.0.0.0/3", "::/8", "fc00::/6", "ff00::/8")]
+try:
+    said = json.load(sys.stdin)["result"]
+    v4 = [ipaddress.IPv4Network(str(n)) for n in said["ipv4_cidrs"]]
+    v6 = [ipaddress.IPv6Network(str(n)) for n in said["ipv6_cidrs"]]
+except (KeyError, TypeError, ValueError):
+    sys.exit(1)
+nets = v4 + v6
+if not v4 or not v6 or len(nets) > 100 or 2 * len(known.intersection(nets)) < len(known):
+    sys.exit(1)
+for n in nets:
+    if n.prefixlen < (12 if n.version == 4 else 28) or any(n.version == o.version and n.overlaps(o) for o in own):
+        sys.exit(1)
+print(*nets)' $OPENALGO_CLOUDFLARE_RANGES 2>> "$LOG_FILE"
+}
+
+# Has <instance>'s nginx site take the visitor's address from Cloudflare
+# (CF-Connecting-IP) on a request from one of Cloudflare's addresses, which
+# it publishes; from any other address the header is ignored. Run again it
+# brings those addresses up to date. A list that cannot be read, or is not
+# one (cloudflare_networks), changes nothing where one is in place; the
+# first time, OpenAlgo's own copy of the list is used.
+cloudflare_on() {
+    local instance="$1" file networks="" out rc=0 n
+    file=$(cloudflare_file "$instance")
+    networks=$(curl -fsS -m 20 --retry 2 --proto '=https' https://api.cloudflare.com/client/v4/ips 2>> "$LOG_FILE" | cloudflare_networks) || networks=""
+    if [ -z "$networks" ]; then
+        if [ -f "$file" ]; then
+            log_message "${instance}: Cloudflare's list of its addresses could not be read, so the one in place stays." "$YELLOW"
+            return 0
+        fi
+        log_message "Cloudflare's list of its addresses could not be read, so OpenAlgo's copy of it is used; update.sh brings it up to date." "$YELLOW"
+        networks="$OPENALGO_CLOUDFLARE_RANGES"
+    fi
+    upgrade_site "$instance" || true
+    grep -qF "include $(cloudflare_include "$instance");" "${NGINX_AVAILABLE}/openalgo-${instance}" \
+        || die "${instance}'s nginx site was changed by hand, so nothing was. Add this line to its server block for port 443 (${NGINX_AVAILABLE}/openalgo-${instance}) and run this again: include $(cloudflare_include "$instance");"
+    out=$(mktemp)
+    {
+        printf '# Written by openalgo-ctl; edit nothing here. Up to date again: sudo openalgo-ctl cloudflare on %s\n' "$instance"
+        printf "# On a request from one of Cloudflare's addresses, the visitor is whom Cloudflare names.\n"
+        for n in $networks; do printf 'set_real_ip_from %s;\n' "$n"; done
+        printf 'real_ip_header CF-Connecting-IP;\nreal_ip_recursive off;\n'
+    } > "$out" || die "Could not write a temporary file (is the disk full?), so nothing was changed."
+    # Returns 1 when it was already so; a list nginx refuses is taken back.
+    install_nginx_file "$out" "$file" || rc=$?
+    rm -f "$out" "$file".bak.*
+    [ "$rc" -ne 0 ] || CHANGED=1
+    log_message "${instance}: the visitor's address comes from Cloudflare, on requests from its $(wc -w <<< "$networks") networks only." "$GREEN"
+}
+
+# <instance> no longer behind Cloudflare's proxy: nginx counts whoever
+# connects, as from the start.
+cloudflare_off() {
+    local instance="$1" file
+    file=$(cloudflare_file "$instance")
+    if [ ! -f "$file" ]; then
+        log_message "${instance}: Cloudflare is not on." "$NC"
+        return 0
+    fi
+    mv "$file" "${file}.off" || die "Could not remove ${file}, so nothing was changed."
+    if ! nginx -t >> "$LOG_FILE" 2>&1; then
+        mv "${file}.off" "$file"
+        die "nginx refuses its settings (see: sudo nginx -t). Fix that first; nothing was changed."
+    fi
+    systemctl reload nginx || systemctl restart nginx || check_status "nginx did not reload."
+    rm -f "${file}.off"
+    log_message "${instance}: Cloudflare is off; nginx counts the address each request comes from." "$GREEN"
+}
+
+# What nginx reads the visitor from, set against what <domain>'s DNS says:
+# a line for the trader when the two do not fit.
+cloudflare_note() {
+    local instance="$1" domain="$2"
+    if [ -f "$(cloudflare_file "$instance")" ]; then
+        domain_behind_cloudflare "$domain" \
+            || log_message "${domain} does not go through Cloudflare's proxy, and nginx is set for it: harmless, and right if you are about to turn the proxy on. Else: sudo openalgo-ctl cloudflare off ${instance}" "$YELLOW"
+    elif domain_behind_cloudflare "$domain" \
+        && ! grep -rEiqs '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${NGINX_ETC}/nginx.conf" "${NGINX_ETC}/conf.d" "${NGINX_AVAILABLE}/openalgo-${instance}"; then
+        log_message "${domain} goes through Cloudflare's proxy, so request limits, sign-in attempts and bans count Cloudflare's addresses, not your visitors'. To count your visitors: sudo openalgo-ctl cloudflare on ${instance}" "$YELLOW"
+    fi
+}
 
 # Whether <address> is in one of the networks that follow it.
 address_in_ranges() {
@@ -1669,19 +2016,22 @@ sys.exit(0 if all(any(n.version == h.version and n.subnet_of(h) for h in have) f
 # or with real_ip set in that site the visitor's from its proxies. Prints
 # those proxies for the jail's ignoreip; fails, saying why, when a ban
 # could fall on a proxy and so on every visitor. Only the site's own file
-# is read: settings elsewhere on the host do not decide what this log holds.
+# and its <cloudflare file> (cloudflare_file, if there is one) are read:
+# settings elsewhere on the host do not decide what this log holds.
 site_signin_sources() {
-    local domain="$1" site="$2" raw=() sources
+    local domain="$1" site="$2" files=("$2") raw=() sources
     [ -f "$site" ] || return 1
-    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "$site" | tr '\n' ' ')"
+    [ ! -f "${3:-}" ] || files+=("$3")
+    read -r -a raw <<< "$(awk '$1 == "set_real_ip_from" {sub(/;$/, "", $2); print $2}' "${files[@]}" | tr '\n' ' ')"
     if ! sources=$(proxy_sources ${raw[@]+"${raw[@]}"}); then
         log_message "fail2ban does not watch OpenAlgo's sign-in: ${site} trusts too wide a network as its proxy (set_real_ip_from), so a ban could fall on anyone." "$YELLOW"
         return 1
     fi
     if domain_behind_cloudflare "$domain"; then
         # shellcheck disable=SC2086 # one argument per network
-        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "$site"             || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
-            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (real_ip_header CF-Connecting-IP, and set_real_ip_from for every Cloudflare range), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+        if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${files[@]}" \
+            || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (sudo openalgo-ctl cloudflare on), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
             return 1
         fi
     fi
@@ -1727,25 +2077,26 @@ real_ip_elsewhere() {
 # Returns 1 for no.
 SIGNIN_JAIL_QUESTION="Also ban addresses that keep failing OpenAlgo's sign-in? Answer no if a proxy or CDN sits in front of this server and nginx does not read the visitor's address from it (real_ip): it would ban the proxy, and with it every visitor."
 signin_jail_wanted() {
-    local instance domain sources all="" config elsewhere i sites=() domains=()
+    local instance domain sources all="" config elsewhere i sites=() domains=() proxied=()
     compgen -G '/var/log/nginx/*_access.log' >/dev/null || return 1
     for instance in $(native_instances) $(docker_instances); do
         domain=$(instance_domain "$instance")
         [ -n "$domain" ] || continue
         domains+=("$domain")
         sites+=("${NGINX_AVAILABLE}/openalgo-${instance}")
+        proxied+=("$(cloudflare_file "$instance")")
     done
     if ! config=$(nginx -T 2>/dev/null); then
         log_message "fail2ban does not watch OpenAlgo's sign-in: nginx's settings could not be read (sudo nginx -T), so it is not known whose address its log holds." "$YELLOW"
         return 1
     fi
-    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}"})
+    elsewhere=$(real_ip_elsewhere "$(real_ip_files <<< "$config")" ${sites[@]+"${sites[@]}" "${proxied[@]}"})
     if [ -n "$elsewhere" ]; then
         log_message "fail2ban does not watch OpenAlgo's sign-in: ${elsewhere} sets real_ip for nginx, which can change whose address the OpenAlgo sites log, so a ban could fall on a proxy and block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
         return 1
     fi
     for i in ${domains[@]+"${!domains[@]}"}; do
-        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}") || return 1
+        sources=$(site_signin_sources "${domains[$i]}" "${sites[$i]}" "${proxied[$i]}") || return 1
         all="${all} ${sources}"
     done
     answered_or_ask "$ANSWER_SIGNIN_JAIL" "$SIGNIN_JAIL_QUESTION" n || return 1
@@ -1951,9 +2302,10 @@ EOF
 }
 
 setup_security_updates() {
-    local timer
+    local timer have
     log_message "\nAutomatic security updates (security fixes only, no automatic reboot)..." "$BLUE"
-    if ! dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed'; then
+    have=$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null) || have=""
+    if ! grep -q 'ok installed' <<< "$have"; then
         apt_install unattended-upgrades
         CHANGED=1
     fi
@@ -1967,7 +2319,8 @@ setup_security_updates() {
             log_message "${timer} could not be turned on (masked?), so updates do not run by themselves (see: systemctl status ${timer})." "$YELLOW"
         fi
     done
-    if apt-config dump 2>/dev/null | grep -qx 'APT::Periodic::Unattended-Upgrade "1";'; then
+    have=$(apt-config dump 2>/dev/null) || have=""
+    if grep -qx 'APT::Periodic::Unattended-Upgrade "1";' <<< "$have"; then
         HOST_NOTES+=("Security updates install by themselves every day (security fixes only; the server never reboots by itself, and OpenAlgo and Docker are never restarted by an update).")
     else
         log_message "Another file in /etc/apt/apt.conf.d turns automatic updates off, and it was left alone (see: apt-config dump | grep Periodic)." "$YELLOW"
@@ -2228,9 +2581,10 @@ create_native_instance() {
     log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
 }
 
-# The instance's nginx site with its certificate (DOMAIN and INSTANCE set),
-# sending the instance's proxy secret.
-setup_site() {
+# What the instance's nginx site needs (DOMAIN and INSTANCE set), without
+# touching the site it has: the proxy secret, the certificate, and the
+# values write_site fills in.
+prepare_site() {
     local email="$1" no_tls="$2"
     ensure_proxy_secret "$INSTANCE" "$(instance_kind "$INSTANCE")"
     HTTP_PORT=$(instance_http_port "$INSTANCE")
@@ -2238,6 +2592,12 @@ setup_site() {
     obtain_certificate "$email" "$no_tls"
     nginx_http2_form
     tls_ocsp_lines "$TLS_CERT"
+}
+
+# The instance's nginx site with its certificate (DOMAIN and INSTANCE set),
+# sending the instance's proxy secret.
+setup_site() {
+    prepare_site "$1" "$2"
     if write_site openalgo.conf.template; then
         CHANGED=1
     fi
@@ -2269,6 +2629,7 @@ print_summary() {
     log_message "  SDK and API base URL:  https://${domain}   feed: wss://${domain}/ws" "$NC"
     log_message "  Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset ${instance}" "$NC"
     log_message "After every restart of the server, sign in again: until then the API, webhooks and bots wait." "$YELLOW"
+    cloudflare_note "$instance" "$domain"
 }
 
 # A run that changed nothing says so (a second install.sh run).

@@ -26,6 +26,8 @@
 - Every Windows setup a release ships goes through the same install smoke
   steps: the matrix picks only the runner, the bundle and the processor
   the check expects, and no step is skipped or allowed to fail.
+- The server's image: a draft gives it the version's tag alone; `latest` and
+  X.Y, which a server may follow, move when the release is published.
 - Windows ARM64: CI's build makes the NSIS setup alone and saves no cache,
   and rust-test's copy on windows-11-arm runs rust-test's cargo steps word
   for word, the doc tests aside.
@@ -51,6 +53,7 @@ RELEASE = os.path.join(ROOT, ".github", "workflows", "release.yml")
 CI = os.path.join(ROOT, ".github", "workflows", "ci.yml")
 SECURITY = os.path.join(ROOT, ".github", "workflows", "security.yml")
 SMOKE = os.path.join(ROOT, ".github", "workflows", "install-smoke.yml")
+IMAGE_LATEST = os.path.join(ROOT, ".github", "workflows", "server-image-latest.yml")
 RELEASE_DOC = os.path.join(ROOT, "docs", "release", "release-workflow.md")
 PREFLIGHT = os.path.join(ROOT, "scripts", "release", "preflight.sh")
 SCAN = os.path.join(ROOT, "scripts", "ci", "advisory_scan.sh")
@@ -537,6 +540,71 @@ class StillDraft(unittest.TestCase):
         code, log = self.run_check("false")
         self.assertEqual(code, 1, log)
         self.assertIn("Release 12 is no longer a draft", log)
+
+
+class ServerImageTags(unittest.TestCase):
+    """Which tags each workflow puts on the server's image, by running its
+    step with a `docker` that writes down what it is asked and a `cosign`
+    that answers `signed`."""
+
+    IMAGE = "ghcr.io/marketcalls/openalgo-server"
+
+    def tags(self, step: str, tag: str, signed: bool = True) -> tuple[int, list[str]]:
+        with tempfile.TemporaryDirectory() as tmp:
+            calls = os.path.join(tmp, "calls")
+            open(calls, "w", encoding="utf-8").close()
+            label = json.dumps({"config": {"Labels": {"org.opencontainers.image.version": tag[1:]}}})
+            answers = {
+                "docker": f"""case "$*" in
+                    *.Manifest*) echo '{{"digest": "sha256:abc"}}' ;;
+                    *.Image*) echo '{{"linux/amd64": {label}, "linux/arm64": {label}}}' ;;
+                    *create*) echo "$*" >> "$CALLS" ;;
+                esac""",
+                "cosign": "exit 0" if signed else "exit 1",
+            }
+            for name, body in answers.items():
+                path = os.path.join(tmp, name)
+                with open(path, "w", encoding="utf-8") as f:
+                    f.write(f"#!/bin/bash\n{body}\n")
+                os.chmod(path, 0o755)
+            env = dict(
+                os.environ,
+                PATH=f"{tmp}{os.pathsep}{os.environ['PATH']}",
+                IMAGE=self.IMAGE,
+                TAG=tag,
+                SHA="0123456789abcdef",
+                RUNNER_TEMP=tmp,
+                GITHUB_STEP_SUMMARY=os.path.join(tmp, "summary"),
+                CALLS=calls,
+            )
+            # What follows the tagging only writes the release's notes.
+            r = subprocess.run(["bash", "-c", script(step)], env=env, capture_output=True, text=True)
+            made = [w.split(":", 1)[1] for c in read(calls).splitlines() for w in re.findall(r"-t (\S+)", c)]
+        return r.returncode, made
+
+    def draft(self) -> str:
+        steps = job_steps(read(RELEASE), "server")
+        return step_named(steps, "Tag the image CI built and signed for this commit")
+
+    def published(self) -> str:
+        return step_named(job_steps(read(IMAGE_LATEST), "latest"), "Verify the version's image and tag it latest and X.Y")
+
+    def test_a_draft_tags_the_version_alone(self):
+        for tag in ("v1.0.15", "v1.1.0-rc.1"):
+            self.assertEqual(self.tags(self.draft(), tag), (0, [tag[1:]]))
+
+    def test_publishing_moves_latest_and_the_minor_line(self):
+        text = read(IMAGE_LATEST)
+        self.assertIn("\n  release:\n    types: [published]\n", text)
+        self.assertIn("!github.event.release.prerelease", job_if(text, "latest"))
+        self.assertEqual(self.tags(self.published(), "v1.0.15"), (0, ["latest", "1.0"]))
+        self.assertEqual(self.tags(self.published(), "v1.12.3"), (0, ["latest", "1.12"]))
+
+    def test_an_image_without_our_signature_gets_no_tag(self):
+        for step in (self.draft(), self.published()):
+            code, made = self.tags(step, "v1.0.15", signed=False)
+            self.assertNotEqual(code, 0)
+            self.assertEqual(made, [])
 
 
 class WhatCiStarted(unittest.TestCase):
