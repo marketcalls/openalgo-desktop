@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.15.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.16.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.15 with the Agent. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.16 with the Agent. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -158,9 +158,55 @@ Estimate: 34.5 to 56 Claude hours ([server-build.md](server-build.md#estimate)).
   - The premium chart's per-bar log lines at DEBUG.
 - **Test reference cases:** the web's new market timings and Nubra margin tests (#2824, #2813), and the CI flakes fixed in #2818 where the desktop has the same test.
 
-## 1.0.15: the AI Agent
+## 1.0.15: the web's new look
 
-1.0.15 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17).
+Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 look, and every merged web change outside the AI Agent is carried. In progress.
+
+- **The v3 look** (OpenAlgo web 701f3032f, with aa42fcee4, eeb62c7a5 and 93e2b1fb2): the side rail, the status strip, the Live light, Live dark and Analyzer looks, the bundled fonts, and the phone and tablet layouts. Signing in to several brokers keeps the desktop's own flow, and desktop-only screens take the new look too. The Agent's pages get the new frame and colours, and their new layout with the rest of the Agent in 1.0.16.
+- **Web changes after e82472bb4:** listed under "Left from 1.0.14" below (Nubra, Upstox, Dhan and Fyers).
+- **Desktop issues:** #271 (Zebu SENSEX and BANKEX), #261 (Fyers charts), #260 (a blank window on macOS 12), #262 (Amibroker live data), #253 (a resting stop after its position closes), #250, #251 and #252 (XTS and Noren).
+- **Desktop pull requests to review:** #267, #243 and #229.
+- **Open web pull requests** are carried once they are merged on the web.
+
+### Also in 1.0.15
+
+- Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
+  - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
+  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 40 broker adapters to mark a definite session refusal apart from other failures.
+  - Blocking work started from a request (health, account, sign-in, admin, watchlist and device routes) is not yet routed through `AppState::off_runtime`, so shutdown does not wait for it.
+  - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
+  - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
+  - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
+- Left from 1.0.14 (the server build's reviews, 2026-12-20):
+  - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
+  - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
+  - `update.sh` on a Docker host leaves `openalgo-ctl`, `common.sh` and the nginx files at the version of the last `install-docker.sh` run, and old images are never removed, so they fill the disk over time.
+  - A damaged Historify file (`historify.duckdb`) stops the whole app from opening, with no window that says why, unless the damage is only a crash log it cannot replay. It should be moved aside and reported, as that log is, and any other failure to open the data should be shown in a window (`state.rs` `Stores::open`, `desktop.rs`).
+  - An MCX option leaves the live expiry lists at 23:30 on its expiry day, also in the months the evening session runs to 23:55 (`options_service::cutoff`).
+  - The P&L Tracker leaves out what it could not read without saying so: positions carried from earlier days when the position book fails, and a traded symbol whose candles fail. The page should say what is missing (the web does the same).
+  - CSV files of the order book, trade book, positions and holdings write a negative number as text (`'-120.50`), because the guard against spreadsheet formulas takes the minus sign for one, and are named by the UTC date, so between 00:00 and 05:30 IST by the day before (the web does the same).
+  - The four book pages replace the rows last shown with the error when a refresh fails; they should keep them and say when they were read, as the Health page does (PROD-PAR-01).
+  - The **Strategies** panel: its Live or Analyzer badge says where a running strategy's orders go from the app's present mode, though a run keeps the side it was started on; and its note speaks of a hidden window and of quitting OpenAlgo on a server too.
+  - Tests the scenarios of `docs/bdd` have none of (`@no-automated-test`), first the strategy kill switch closing an open run (`the_kill_switch_locks_and_flattens` has no open run), the daily loss limit over several runs, and the Telegram `/closeall` confirmation.
+  - Two comments out of date: `order_router::should_route_to_pending` (the web refuses an order whose mode cannot be read since #2702) and `messaging/channels/notice.rs` (the Agent is in the app since 1.0.4).
+  - `change-domain.sh` moves nginx to the new domain before it sets the app's own addresses: if that last step fails, neither domain works until the script is run again, and the second run overwrites the saved copy of the old site.
+  - Web commits of 22 December that came after 1.0.14's cut: Nubra keeps an index's price and an option's open interest after the close (3256a8b5f; the desktop reads both from the feed, which goes quiet at 15:30, so its option tools show zeros or fail for Nubra in the evening), Upstox Plus accounts get 30-level depth (2031dab12), Dhan accounts on the Data APIs Pro plan get 200-level depth (4412057c8), and Fyers daily history asks for 366 days at a time (a5d06399a; the failure it fixes, on candles of two widths, the desktop does not have).
+  - From the first install of the release (test server, Ubuntu 26.10, 2026-12-23): the installer can say "Another file in /etc/apt/apt.conf.d turns automatic updates off" when they are on, because `apt-config dump | grep -q` under `pipefail` counts the closed pipe as a failure (`setup_security_updates`; 6 of 10 tries). Read the output first, then match it, here and at the other pipes into `grep -q` in `server/install`.
+  - The installer's last line says to open `https://<domain>/`, which is the home page; the setup form is two clicks on (Login, then Set up your account). Print `https://<domain>/setup`, and let the login page go straight to setup while there is no account, as OpenAlgo web's does.
+  - Four open CodeQL alerts, none a weakness: three sit in the test module of `security/mod.rs` (move it to `security/tests.rs`, which the scan leaves out), one is the empty default of `text` in `device_auth/service/pages.rs`. `serde`'s yanked patch versions move with the next `cargo update`.
+  - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
+  - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
+  - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
+  - CoinDCX (from the 1.0.14 review): price snapshots asked for while more than 32 are in flight are dropped instead of queued, and a late first snapshot can briefly replace a newer live price; INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; the feed corpus is worked by hand until its pin passes the web's CoinDCX adapter, with no case for the options stream.
+  - Live basket legs and splits refuse fractional crypto sizes, which the web takes.
+  - The Straddle PnL Simulator and its `/straddlepnl/api/lotsize` count whole lot sizes only, as the web's do, so a crypto straddle with a lot of 0.01 is simulated with 1; the Agent's lot figures read whole lots too.
+  - A web write-up: OpenAlgo web sends the order book's rounded price back from Modify Order, and rounds the order ticket's price to two decimals, whatever the tick.
+  - Proven sign-in sources (an address or browser that signed in in the last 30 days) are kept in memory; whether to keep them across a restart.
+- Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16) and with the rest of the old 1.0.14 plan to 1.0.15 (2026-12-17). The server build's Cargo features (1.0.14) are written against the Tauri now pinned; the upgrade then touches only the `desktop` feature. It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
+
+## 1.0.16: the AI Agent
+
+1.0.16 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
 
@@ -224,40 +270,3 @@ The engine work needs a design note the maintainer approves before it is built.
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
 - **Safety:** an egress guard for the engines' own web tools, a safety test after each engine update, and saved agent keys sealed under the agent's own key.
-
-### Also in 1.0.15
-
-- Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
-  - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
-  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 40 broker adapters to mark a definite session refusal apart from other failures.
-  - Blocking work started from a request (health, account, sign-in, admin, watchlist and device routes) is not yet routed through `AppState::off_runtime`, so shutdown does not wait for it.
-  - The Nubra feed-corpus glue still follows the web before #2798 and #2810; it is updated at the next move of the corpus pin.
-  - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
-  - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
-- Left from 1.0.14 (the server build's reviews, 2026-12-20):
-  - The web's v3 look (OpenAlgo web 701f3032f and its follow-ups aa42fcee4, eeb62c7a5, 93e2b1fb2): about 600 files of pages and docs, carried with the Agent's pages.
-  - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
-  - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
-  - `update.sh` on a Docker host leaves `openalgo-ctl`, `common.sh` and the nginx files at the version of the last `install-docker.sh` run, and old images are never removed, so they fill the disk over time.
-  - A damaged Historify file (`historify.duckdb`) stops the whole app from opening, with no window that says why, unless the damage is only a crash log it cannot replay. It should be moved aside and reported, as that log is, and any other failure to open the data should be shown in a window (`state.rs` `Stores::open`, `desktop.rs`).
-  - An MCX option leaves the live expiry lists at 23:30 on its expiry day, also in the months the evening session runs to 23:55 (`options_service::cutoff`).
-  - The P&L Tracker leaves out what it could not read without saying so: positions carried from earlier days when the position book fails, and a traded symbol whose candles fail. The page should say what is missing (the web does the same).
-  - CSV files of the order book, trade book, positions and holdings write a negative number as text (`'-120.50`), because the guard against spreadsheet formulas takes the minus sign for one, and are named by the UTC date, so between 00:00 and 05:30 IST by the day before (the web does the same).
-  - The four book pages replace the rows last shown with the error when a refresh fails; they should keep them and say when they were read, as the Health page does (PROD-PAR-01).
-  - The **Strategies** panel: its Live or Analyzer badge says where a running strategy's orders go from the app's present mode, though a run keeps the side it was started on; and its note speaks of a hidden window and of quitting OpenAlgo on a server too.
-  - Tests the scenarios of `docs/bdd` have none of (`@no-automated-test`), first the strategy kill switch closing an open run (`the_kill_switch_locks_and_flattens` has no open run), the daily loss limit over several runs, and the Telegram `/closeall` confirmation.
-  - Two comments out of date: `order_router::should_route_to_pending` (the web refuses an order whose mode cannot be read since #2702) and `messaging/channels/notice.rs` (the Agent is in the app since 1.0.4).
-  - `change-domain.sh` moves nginx to the new domain before it sets the app's own addresses: if that last step fails, neither domain works until the script is run again, and the second run overwrites the saved copy of the old site.
-  - Web commits of 22 December that came after 1.0.14's cut: Nubra keeps an index's price and an option's open interest after the close (3256a8b5f; the desktop reads both from the feed, which goes quiet at 15:30, so its option tools show zeros or fail for Nubra in the evening), Upstox Plus accounts get 30-level depth (2031dab12), Dhan accounts on the Data APIs Pro plan get 200-level depth (4412057c8), and Fyers daily history asks for 366 days at a time (a5d06399a; the failure it fixes, on candles of two widths, the desktop does not have).
-  - From the first install of the release (test server, Ubuntu 26.10, 2026-12-23): the installer can say "Another file in /etc/apt/apt.conf.d turns automatic updates off" when they are on, because `apt-config dump | grep -q` under `pipefail` counts the closed pipe as a failure (`setup_security_updates`; 6 of 10 tries). Read the output first, then match it, here and at the other pipes into `grep -q` in `server/install`.
-  - The installer's last line says to open `https://<domain>/`, which is the home page; the setup form is two clicks on (Login, then Set up your account). Print `https://<domain>/setup`, and let the login page go straight to setup while there is no account, as OpenAlgo web's does.
-  - Four open CodeQL alerts, none a weakness: three sit in the test module of `security/mod.rs` (move it to `security/tests.rs`, which the scan leaves out), one is the empty default of `text` in `device_auth/service/pages.rs`. `serde`'s yanked patch versions move with the next `cargo update`.
-  - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
-  - CI hardening: every action pinned by SHA where some are still tags, and `persist-credentials: false` on checkouts.
-  - Cloudflare in front of nginx: a ready `real_ip` include with Cloudflare's ranges (today the guide says how).
-  - CoinDCX (from the 1.0.14 review): price snapshots asked for while more than 32 are in flight are dropped instead of queued, and a late first snapshot can briefly replace a newer live price; INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; the feed corpus is worked by hand until its pin passes the web's CoinDCX adapter, with no case for the options stream.
-  - Live basket legs and splits refuse fractional crypto sizes, which the web takes.
-  - The Straddle PnL Simulator and its `/straddlepnl/api/lotsize` count whole lot sizes only, as the web's do, so a crypto straddle with a lot of 0.01 is simulated with 1; the Agent's lot figures read whole lots too.
-  - A web write-up: OpenAlgo web sends the order book's rounded price back from Modify Order, and rounds the order ticket's price to two decimals, whatever the tick.
-  - Proven sign-in sources (an address or browser that signed in in the last 30 days) are kept in memory; whether to keep them across a restart.
-- Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16) and with the rest of the old 1.0.14 plan to 1.0.15 (2026-12-17). The server build's Cargo features (1.0.14) are written against the Tauri now pinned; the upgrade then touches only the `desktop` feature. It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.

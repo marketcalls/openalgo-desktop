@@ -10,7 +10,7 @@ Written 17 December 2026 against 1.0.13 and revised 18 December 2026 with the
 maintainer's decisions of that day.
 
 **Decided (maintainer, 17 December 2026):** the server build is 1.0.14, and
-the Agent work planned for 1.0.14 moves to 1.0.15 (`docs/roadmap.md`). The
+the Agent work planned for 1.0.14 moves to a later release, now 1.0.16 (`docs/roadmap.md`). The
 architecture is the maintainer's diagram, "OpenAlgo Desktop as a web app on
 Ubuntu: one repo, two builds": one headless instance per trader behind nginx
 and Let's Encrypt, the shared `openalgo_desktop_lib` unchanged, a `desktop`
