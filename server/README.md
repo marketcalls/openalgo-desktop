@@ -73,6 +73,11 @@ chmod +x install.sh
 sudo ./install.sh
 ```
 
+What the script downloads besides itself comes from the release it installs
+(the latest, or the one `--version` names), never from newer, unreleased
+code; when that release needs an earlier form of the script, it runs the
+release's own copy and says so.
+
 It asks every question first; after them it runs on its own. Your
 OpenAlgo account is created as on OpenAlgo web: when the installer ends,
 open `https://<your domain>/setup` and fill in the form (see

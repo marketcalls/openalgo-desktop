@@ -178,7 +178,6 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
   - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
 - Left from 1.0.14 (the server build's reviews, 2026-12-20):
-  - The installers' helper downloads pinned to the release tag (today `common.sh` comes from master).
   - The image tag `<major>.<minor>` on GHCR moves while the release is still a draft; it should move when the release is published, as `latest` does.
   - A damaged Historify file (`historify.duckdb`) stops the whole app from opening, with no window that says why, unless the damage is only a crash log it cannot replay. It should be moved aside and reported, as that log is, and any other failure to open the data should be shown in a window (`state.rs` `Stores::open`, `desktop.rs`).
   - An MCX option leaves the live expiry lists at 23:30 on its expiry day, also in the months the evening session runs to 23:55 (`options_service::cutoff`).

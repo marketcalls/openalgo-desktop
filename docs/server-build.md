@@ -1097,6 +1097,17 @@ a note; any other distribution, an older release, or Debian testing and
 unstable, which have no version number, stops with a sentence pointing to
 Docker).
 
+A script downloaded on its own (`common_sh`, the same text in each) uses
+the server's installed `common.sh` when it has the `OPENALGO_COMMON_API` the
+script needs; else it downloads the one of the release it is about, by its
+tag (`refs/tags/v<version>`: `--version`'s, that of `--deb`'s package, else
+the latest published). It never takes master's, which may be ahead of the
+release: 1.0.14 did. When that release's `common.sh` has another API, the
+release's own copy of the script is downloaded beside it and run with the
+same arguments. The documented addresses stay on master, so the commands on
+the website and in the guides keep working. The other files (nginx, compose,
+`openalgo-ctl`) come from the release's signed package (`release_files`).
+
 **`install.sh`** (`sudo ./install.sh`, downloaded from
 `raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/install.sh`):
 

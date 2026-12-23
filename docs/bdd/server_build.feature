@@ -509,6 +509,25 @@ Feature: OpenAlgo on the trader's own server
     Then each instance's image and the one it ran before are kept
     And the other releases' images are gone, unless a container uses them
 
+  # Source: server/install/install.sh
+  # Test: server/ci/test-release-files.sh "install.sh alone uses the latest release's shared file"
+  # Test: server/ci/test-release-files.sh "a release this script does not work with runs its own copy"
+  @FR-SRV-45 @server
+  Scenario: An installer downloaded while master is ahead of the release
+    Given install.sh downloaded on its own from master, and 1.0.15 the latest release
+    When it is run
+    Then its shared file is 1.0.15's
+    And if 1.0.15 needs its own install.sh, that copy runs with the same arguments
+
+  # Source: server/install/install.sh
+  # Test: server/ci/test-release-files.sh "a release without a server installer: it stops and says so"
+  # Test: server/ci/test-release-files.sh "GitHub cannot be reached: it stops and says so"
+  @FR-SRV-45 @server
+  Scenario: The release's files cannot be had
+    Given install.sh downloaded on its own
+    When the release it is about has no such file, or GitHub cannot be reached
+    Then it stops, says so, and nothing on the server has changed
+
   # Source: server/install/update.sh
   # Test: server/ci/smoke-native.sh "update.sh to an older version: refused, nothing stopped"
   @FR-SRV-34 @server

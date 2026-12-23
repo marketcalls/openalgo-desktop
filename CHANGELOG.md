@@ -26,6 +26,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   the release's signed package, and removes the images of earlier releases,
   which filled the disk over time. The image each instance ran before stays,
   for going back.
+- **The installers use only released files.** A script downloaded with
+  `wget` took one of its files from the development branch; it now takes it
+  from the release it installs. The documented commands are the same.
 
 ## 1.0.14
 

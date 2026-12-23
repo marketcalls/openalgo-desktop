@@ -116,7 +116,9 @@ SETUP_LINK=0
 declare -A SETUP_LINK_SAID=()
 # Bumped when an entry script needs functions an older common.sh lacks: an
 # installed copy without this value is not used (each script's common_sh,
-# which greps for this exact line).
+# which greps for this exact line). 1.0.14's scripts, kept on a server,
+# take master's copy of this file without looking at it: what they call
+# keeps its name and arguments.
 # shellcheck disable=SC2034
 OPENALGO_COMMON_API=6
 

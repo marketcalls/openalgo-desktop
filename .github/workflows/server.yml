@@ -78,6 +78,8 @@ jobs:
         run: server/ci/test-installers.sh
       - name: change-domain.sh stopped at each of its steps leaves the old domain working
         run: server/ci/test-change-domain.sh
+      - name: The installers take their files from the release, not from master
+        run: server/ci/test-release-files.sh
       - name: update.sh on a Docker host, its own files and old images included
         run: server/ci/test-update.sh
       - name: The CI scripts compile

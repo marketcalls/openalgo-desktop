@@ -75,6 +75,7 @@ trader's computer is off.
 - **FR-SRV-35** `change-domain.sh` gets the new domain's certificate first, then moves the site and both addresses to it; a step that fails puts the old domain back, and a copy of an old site is never written over. (`server/install/change-domain.sh`)
 - **FR-SRV-36** `openalgo-ctl` manages every instance, native or Docker, and starts again what it stopped however the command ends. (`server/install/openalgo-ctl`)
 - **FR-SRV-44** `update.sh` brings the server's own files (`openalgo-ctl`, the shared file and the nginx settings the sites share) to the version its instances run, from the signed package, and removes old images nothing on a Docker host uses or would go back to. (`server/install/update.sh`)
+- **FR-SRV-45** An installer downloaded on its own takes its other files from the release it is about, by its tag, and never from unreleased code; when the release needs its own copy of the script, that one runs. (`server/install/install.sh`)
 - **FR-SRV-37** `openalgo-ctl backup` keeps the newest five copies and never half a copy; `openalgo-ctl reset` deletes them all, since the old password still opens them. (`server/install/openalgo-ctl`)
 - **FR-SRV-38** Removing the package stops its instances and keeps every trader's data. (`server/packaging/debian/prerm`)
 
