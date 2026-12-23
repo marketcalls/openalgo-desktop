@@ -43,7 +43,10 @@ export function StrikeSelect({
   return (
     <Field label={label} phoneLabel={false}>
       <Select value={value} onValueChange={onValueChange} disabled={chain.length === 0}>
-        <SelectTrigger className={cn(TRIGGER_H, 'w-[150px] font-mono md:w-full xl:w-[200px]')}>
+        <SelectTrigger
+          aria-label={label}
+          className={cn(TRIGGER_H, 'w-[150px] font-mono md:w-full xl:w-[200px]')}
+        >
           <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent>
@@ -93,6 +96,7 @@ export function UnderlyingSearch({
     >
       <div className="relative min-w-0 xl:flex-1">
         <Input
+          aria-label="Underlying"
           value={value}
           placeholder="Select or search e.g. NIFTY / CRUDEOIL"
           onFocus={onFocus}
@@ -143,6 +147,7 @@ export function EquitySearch({ value, onChange, showResults, results, onPick }: 
           className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3"
         />
         <Input
+          aria-label="Symbol"
           value={value}
           placeholder="Search e.g. RELIANCE"
           onChange={onChange}
@@ -213,6 +218,7 @@ export function PresetField({
       </label>
       <Input
         type="number"
+        aria-label={`${label} value`}
         inputMode="decimal"
         disabled={!checked}
         value={value}
@@ -224,7 +230,10 @@ export function PresetField({
         )}
       />
       <Select value={unit} onValueChange={onUnitChange}>
-        <SelectTrigger className={cn(TRIGGER_H, '[grid-area:unit] w-20 xl:w-[72px]')}>
+        <SelectTrigger
+          aria-label={`${label} unit`}
+          className={cn(TRIGGER_H, '[grid-area:unit] w-20 xl:w-[72px]')}
+        >
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

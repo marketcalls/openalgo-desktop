@@ -1032,7 +1032,7 @@ export default function Scalping() {
   const exchangeField = (
     <Field label="Exchange" inlineFrom="md" className="shrink-0">
       <Select value={exchange} onValueChange={(v) => setExchange(v as ScalpingExchange)}>
-        <SelectTrigger className={cn(TRIGGER_H, 'font-mono md:w-20')}>
+        <SelectTrigger aria-label="Exchange" className={cn(TRIGGER_H, 'font-mono md:w-20')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -1049,7 +1049,7 @@ export default function Scalping() {
   const segmentField = (
     <Field label="Segment" inlineFrom="md" className="shrink-0">
       <Select value={segment} onValueChange={(v) => setSegment(v as Segment)}>
-        <SelectTrigger className={cn(TRIGGER_H, 'md:w-28')}>
+        <SelectTrigger aria-label="Segment" className={cn(TRIGGER_H, 'md:w-28')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -1083,6 +1083,7 @@ export default function Scalping() {
               <button
                 type="button"
                 key={tf}
+                aria-pressed={chartTf === tf}
                 onClick={() => setChartTf(tf)}
                 className={cn(
                   'rounded-sm border px-3 font-mono text-sm font-medium transition-colors outline-ring focus-visible:outline-2 focus-visible:-outline-offset-2 md:px-2.5 xl:px-2 xl:text-xs',
@@ -1147,7 +1148,7 @@ export default function Scalping() {
   const optionsExpiryField = (
     <Field label="Expiry" phoneLabel={false} className="w-[112px] shrink-0 md:w-[120px] xl:w-auto">
       <Select value={expiry} onValueChange={setExpiry} disabled={!underlying}>
-        <SelectTrigger className={cn(TRIGGER_H, 'font-mono xl:w-[112px]')}>
+        <SelectTrigger aria-label="Expiry" className={cn(TRIGGER_H, 'font-mono xl:w-[112px]')}>
           <SelectValue placeholder="Select expiry" />
         </SelectTrigger>
         <SelectContent>
@@ -1201,7 +1202,7 @@ export default function Scalping() {
           }
         }}
       >
-        <SelectTrigger className={cn(TRIGGER_H, 'font-mono xl:w-[132px]')}>
+        <SelectTrigger aria-label="Expiry" className={cn(TRIGGER_H, 'font-mono xl:w-[132px]')}>
           <SelectValue placeholder="Select expiry" />
         </SelectTrigger>
         <SelectContent>
@@ -1356,12 +1357,14 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
+            aria-label="Decrease quantity"
             onClick={() => setEquityShares((q) => Math.max(1, q - 1))}
           >
             −
           </Button>
           <Input
             type="number"
+            aria-label="Qty"
             inputMode="numeric"
             min={1}
             value={equityShares}
@@ -1375,6 +1378,7 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
+            aria-label="Increase quantity"
             onClick={() => setEquityShares((q) => q + 1)}
           >
             +
@@ -1386,6 +1390,7 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
+            aria-label="Decrease quantity"
             onClick={() => setLots((n) => Math.max(1, n - 1))}
           >
             −
@@ -1397,6 +1402,7 @@ export default function Scalping() {
             variant="outline"
             size="icon-sm"
             className={STEP}
+            aria-label="Increase quantity"
             onClick={() => setLots((n) => Math.min(MAX_LOTS, n + 1))}
           >
             +
@@ -1409,7 +1415,7 @@ export default function Scalping() {
   const productField = (
     <Field label="Product Type">
       <Select value={product} onValueChange={(v) => setProduct(v as ScalpingProduct)}>
-        <SelectTrigger className={cn(TRIGGER_H, 'font-mono md:w-28')}>
+        <SelectTrigger aria-label="Product Type" className={cn(TRIGGER_H, 'font-mono md:w-28')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>
@@ -1426,7 +1432,7 @@ export default function Scalping() {
   const orderTypeField = (
     <Field label="Order Type">
       <Select value="MARKET" disabled>
-        <SelectTrigger className={cn(TRIGGER_H, 'md:w-28')}>
+        <SelectTrigger aria-label="Order Type" className={cn(TRIGGER_H, 'md:w-28')}>
           <SelectValue />
         </SelectTrigger>
         <SelectContent>

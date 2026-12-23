@@ -187,3 +187,16 @@
   width: 16px;
   height: 16px;
 }
+
+/*
+ * The "React Flow" credit, which the library's free licence asks to keep in
+ * view. Its own grey reads at under 3:1 on a light ground and less on a dark
+ * one, so it takes the secondary text tone on the canvas's own ground.
+ */
+.flow-canvas .react-flow__attribution {
+  background: var(--surface);
+}
+
+.flow-canvas .react-flow__attribution a {
+  color: var(--text-2);
+}

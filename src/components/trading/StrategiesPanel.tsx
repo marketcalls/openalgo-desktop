@@ -597,7 +597,7 @@ export function StrategiesPanel({ getChartContext }: Props) {
 
   return (
     <PanelShell
-      id="trading-strategies-panel"
+      id="oa-panel-strategies"
       label="Strategies"
       storageKey="trading.panel.strategies.width"
       defaultWidth={400}

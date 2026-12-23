@@ -1,6 +1,11 @@
 import { describe, expect, it, vi } from 'vitest'
 import { render, screen, userEvent } from '@/test/test-utils'
 import { isPanelId, type PanelId, RightRail } from './RightRail'
+import { RAIL_PANELS } from './railPanels'
+
+const PANEL_SOURCES = Object.values(
+  import.meta.glob<string>('./*Panel.tsx', { query: '?raw', import: 'default', eager: true })
+)
 
 function rail(active: PanelId | null = null) {
   const onSelect = vi.fn()
@@ -25,6 +30,13 @@ describe('RightRail', () => {
 
     await userEvent.click(button)
     expect(onSelect).toHaveBeenCalledWith(null)
+  })
+
+  // The panels are too heavy to draw nine of here, so their source is read.
+  it.each(RAIL_PANELS)('points the $label button at the panel it opens', ({ id, label }) => {
+    rail(id)
+    const controls = screen.getByRole('button', { name: label }).getAttribute('aria-controls')
+    expect(PANEL_SOURCES.filter((source) => source.includes(`id="${controls}"`))).toHaveLength(1)
   })
 
   it('leaves the panels that were already there alone', () => {

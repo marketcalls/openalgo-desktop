@@ -2,6 +2,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Locator, type Page, test } from '@playwright/test'
 import { brokerEntry, brokerList, saved } from '../src/test/brokerList'
 import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChargesFixture'
+import { stubTerminal } from './support/terminalAnswers'
 import { stubTools } from './support/toolAnswers'
 
 /**
@@ -746,6 +747,100 @@ test.describe('Accessibility - option tools and strategies', () => {
     await page.goto('/strategy/7')
     await page.getByRole('tab', { name: 'Webhook' }).click()
     await expect(page.getByLabel('Webhook URL (token redacted)')).toBeVisible()
+
+    expect(await scan(page, wcag)).toEqual([])
+  })
+})
+
+/** The contrast of an element's text with the grounds under it, laid one over the other. */
+async function contrast(element: Locator) {
+  return element.evaluate((node) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) throw new Error('no canvas to mix colours on')
+    const luminance = () => {
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((channel) => {
+        const c = channel / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const paint = (colour: string) => {
+      context.fillStyle = colour
+      context.fillRect(0, 0, 1, 1)
+    }
+    const grounds: string[] = []
+    for (let at: Element | null = node; at; at = at.parentElement) {
+      grounds.unshift(getComputedStyle(at).backgroundColor)
+    }
+    grounds.forEach(paint)
+    const ground = luminance()
+    paint(getComputedStyle(node).color)
+    const text = luminance()
+    return (Math.max(ground, text) + 0.05) / (Math.min(ground, text) + 0.05)
+  })
+}
+
+/** The terminal's side panels; the Assistant waits for the Agent's release. */
+const SIDE_PANELS = [
+  'watchlist',
+  'options',
+  'objects',
+  'alerts',
+  'data',
+  'scripts',
+  'backtest',
+  'strategies',
+] as const
+
+test.describe('Accessibility - the terminals and the Flow editor', () => {
+  for (const look of LOOKS) {
+    for (const panel of SIDE_PANELS) {
+      test(`the terminal with its ${panel} panel (${look})`, async ({ page }) => {
+        await signedIn(page)
+        await wear(page, look)
+        await stubTerminal(page)
+        await page.addInitScript((id) => localStorage.setItem('oa-trading-panel', id), panel)
+        await page.goto('/trading')
+        // The rail's button names this panel, and axe checks that it is there.
+        await expect(page.locator(`#oa-panel-${panel}`)).toBeVisible({ timeout: 30_000 })
+        if (panel === 'strategies') await expect(page.getByText('trend.os')).toBeVisible()
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+
+    test(`/scalping accessibility scan (${look})`, async ({ page }) => {
+      await signedIn(page)
+      await wear(page, look)
+      await stubTerminal(page)
+      await page.goto('/scalping')
+      await expect(page.getByRole('combobox', { name: 'Product Type' })).toBeVisible()
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+
+    test(`the Flow editor accessibility scan (${look})`, async ({ page }) => {
+      await signedIn(page)
+      await wear(page, look)
+      await stubTerminal(page)
+      await page.goto('/flow/editor/1')
+      const credit = page.getByRole('link', { name: 'React Flow attribution' })
+      await expect(credit).toBeVisible()
+
+      expect(await scan(page, wcag)).toEqual([])
+      // axe gives no verdict on the credit, which the canvas lies under.
+      expect(await contrast(credit)).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+
+  test('/scalping accessibility scan on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signedIn(page)
+    await stubTerminal(page)
+    await page.goto('/scalping')
+    await expect(page.getByRole('combobox', { name: 'Product Type' })).toBeVisible()
 
     expect(await scan(page, wcag)).toEqual([])
   })

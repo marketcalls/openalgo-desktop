@@ -13,6 +13,7 @@
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { expectControlsNamed } from '@/test/a11y-utils'
 import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import Scalping from './Scalping'
 
@@ -139,6 +140,23 @@ describe('Scalping strike lists', () => {
     mountPage()
     await waitFor(() => expect(scalping.getStrikes).toHaveBeenCalled())
     expect(scalping.getStrikes.mock.calls[0][3]).toBe(50)
+  })
+})
+
+describe('Scalping controls', () => {
+  beforeEach(stubTerminal)
+
+  afterEach(() => {
+    localStorage.clear()
+  })
+
+  it('each have a name, the caption beside them being plain text', async () => {
+    const { container } = mountPage()
+    await waitFor(() => expect(scalping.getStrikes).toHaveBeenCalled())
+    for (const name of ['Exchange', 'Segment', 'Expiry', 'Call Strike', 'Product Type']) {
+      expect(screen.getByRole('combobox', { name })).toBeInTheDocument()
+    }
+    await expectControlsNamed(container)
   })
 })
 

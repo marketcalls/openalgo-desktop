@@ -581,7 +581,7 @@ export function BacktestPanel({
 
   return (
     <PanelShell
-      id="trading-backtest-panel"
+      id="oa-panel-backtest"
       label="Backtest"
       storageKey="trading.panel.backtest.width"
       defaultWidth={400}

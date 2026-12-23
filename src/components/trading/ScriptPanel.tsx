@@ -764,7 +764,7 @@ export function ScriptPanel({ onAddToChart, onBacktest, openFile = null, onOpene
 
   return (
     <PanelShell
-      id="trading-scripts-panel"
+      id="oa-panel-scripts"
       label="Scripts"
       storageKey="trading.panel.scripts.width"
       defaultWidth={480}
