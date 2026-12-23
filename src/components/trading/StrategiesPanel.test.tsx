@@ -85,8 +85,9 @@ describe('the note on where a run lives', () => {
 
   it('speaks of the app on the desktop', async () => {
     await show()
-    expect(note()).toContain('A run lives in a hidden window of OpenAlgo')
+    expect(note()).toContain('before it does. A run lives in a hidden window of OpenAlgo')
     expect(note()).toContain('quitting OpenAlgo')
+    expect(note()).toContain('as they are. A run trades on the side it was started on')
   })
 
   it('speaks of the server on a server', async () => {

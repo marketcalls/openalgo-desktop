@@ -964,7 +964,7 @@ export function StrategiesPanel({ getChartContext }: Props) {
 
         <p className={cn(NOTE, 'mt-auto p-3')}>
           Pause ends a strategy and leaves its position for you to manage. Stop closes what it is
-          holding first, which spends a spread and cannot be taken back, so it asks before it does.
+          holding first, which spends a spread and cannot be taken back, so it asks before it does.{' '}
           <RunLife /> A run trades on the side it was started on, with your broker if it started in
           live mode and against the sandbox if it started in analyzer mode; switching the mode later
           does not move it, so its exits go where its entries went. A run keeps the script as it was
