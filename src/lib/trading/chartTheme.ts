@@ -110,7 +110,7 @@ export function isLightTheme(mode: ThemeMode, appMode: AppMode): boolean {
  * against the background. On white they are a step darker, because the
  * last-price tag prints white text on them and has to stay readable (4.6:1
  * and 4.9:1). The analyzer shares the dark pair: the mode is told by its
- * violet chrome, and an up candle must mean the same thing in both.
+ * chrome, and an up candle must mean the same thing in both.
  */
 export const CANDLE_PAIRS = {
   dark: { up: '#14b887', down: '#f0525f' },
