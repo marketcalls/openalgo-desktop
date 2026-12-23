@@ -67,7 +67,12 @@ export function HomeIntegrations() {
                 RULE
               )}
             >
-              <dt className={cn(MICRO, 'text-foreground md:flex md:min-h-7.5 md:items-center md:self-start')}>
+              <dt
+                className={cn(
+                  MICRO,
+                  'text-foreground md:flex md:min-h-7.5 md:items-center md:self-start'
+                )}
+              >
                 {row.group}
               </dt>
               <dd>
