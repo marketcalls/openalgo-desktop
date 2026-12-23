@@ -146,6 +146,11 @@ beforeEach(() => {
 })
 
 describe('ChartTest charts', () => {
+  it('names the exchange list', () => {
+    render(<ChartTest />)
+    expect(screen.getByRole('combobox', { name: 'Exchange' })).toBeInTheDocument()
+  })
+
   it('hands the engine real UTC seconds, for history and for the live candle', async () => {
     const { rerender } = render(<ChartTest />)
     await addChart('RELIANCE')

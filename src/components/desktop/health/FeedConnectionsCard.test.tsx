@@ -73,8 +73,7 @@ describe('Broker feed connections card', () => {
     expect(rowValue('Broker market data')).toBe('Connected')
     expect(rowValue('Reconnects')).toBe('3 (1 after it went quiet)')
     expect(rowValue('Last reconnect')).toBe('10:28:00 am IST: the broker sent nothing for too long')
-    const card = cardOf('Broker Feed Connections')
-    expect(card.className).toMatch(/yellow/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'warn')
     expect(screen.getByRole('status')).toHaveTextContent(
       'The market data feed reconnected at 10:28:00 am IST because the broker sent nothing for too long; prices paused until it was back. If this keeps happening, check your internet connection.'
     )
@@ -86,7 +85,7 @@ describe('Broker feed connections card', () => {
       last_reconnect: { reason: 'closed', at: new Date(NOW - 3 * 60 * 60_000).toISOString() },
     })
     render(<FeedConnectionsCard read={read([feed('market_data', old)])} now={NOW} />)
-    expect(cardOf('Broker Feed Connections').className).not.toMatch(/yellow|red/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'pass')
     expect(screen.queryByRole('status')).toBeNull()
     expect(rowValue('Last reconnect')).toBe(
       '07:30:00 am IST: the broker or the network closed the connection'
@@ -96,7 +95,7 @@ describe('Broker feed connections card', () => {
   it('tells the trader to log in again when the broker refused the feed', () => {
     const refused = connection({ state: 'auth_failed' })
     render(<FeedConnectionsCard read={read([feed('market_data', refused)])} now={NOW} />)
-    expect(cardOf('Broker Feed Connections').className).toMatch(/red/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'fail')
     expect(rowValue('Broker market data')).toBe('Refused by the broker')
     expect(screen.getByRole('status')).toHaveTextContent(
       'The broker refused its market data feed, so it is not streaming. Log in to your broker again.'
@@ -107,7 +106,7 @@ describe('Broker feed connections card', () => {
     const words = 'Close other Sahi streaming apps or sessions, then reconnect.'
     const halted = connection({ broker: 'sahi', state: 'connection_limit', message: words })
     render(<FeedConnectionsCard read={read([feed('market_data', halted)])} now={NOW} />)
-    expect(cardOf('Broker Feed Connections').className).toMatch(/red/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'fail')
     expect(rowValue('Broker market data')).toBe('Too many connections')
     const note = screen.getByRole('status')
     expect(note).toHaveTextContent(words)
@@ -130,7 +129,7 @@ describe('Broker feed connections card', () => {
     const { unmount } = render(
       <FeedConnectionsCard read={read([pooled('auth_failed')])} now={NOW} />
     )
-    expect(cardOf('Broker Feed Connections').className).toMatch(/red/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'fail')
     expect(rowValue('Broker market data')).toBe('Connected')
     expect(rowValue('Connection 2')).toBe('Refused by the broker, 1 symbol')
     expect(screen.getByRole('status')).toHaveTextContent(
@@ -139,7 +138,7 @@ describe('Broker feed connections card', () => {
     unmount()
 
     render(<FeedConnectionsCard read={read([pooled('reconnecting')])} now={NOW} />)
-    expect(cardOf('Broker Feed Connections').className).toMatch(/yellow/)
+    expect(cardOf('Broker Feed Connections')).toHaveAttribute('data-level', 'warn')
     expect(screen.getByRole('status')).toHaveTextContent(
       /Connection 2 of the market data feed carries 1 symbol and is not streaming \(reconnecting\)/
     )

@@ -8,6 +8,7 @@
  */
 
 import type { CurrentMetrics, HealthLevel } from '@/api/health'
+import { MISSING } from '@/lib/classes'
 import { type HealthRead, REFRESH_INTERVAL_MS } from './useHealthReads'
 
 /** A sample older than two sampling periods no longer describes the app. */
@@ -39,7 +40,7 @@ const DAY = new Intl.DateTimeFormat('en-CA', {
  * does not read as one from this afternoon.
  */
 export function readTime(ms: number | null, now: number = Date.now()): string {
-  if (ms === null) return '-'
+  if (ms === null) return MISSING
   const at = new Date(ms)
   const date = DAY.format(at) === DAY.format(new Date(now)) ? '' : `${DATE.format(at)}, `
   return `${date}${CLOCK.format(at)} IST`

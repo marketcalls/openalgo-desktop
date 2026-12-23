@@ -3,7 +3,7 @@
  * `market_data.broker_feeds[].connection` in /health/api/current: its
  * state now, how often it reconnected and why it last did. A trader who
  * sees prices lag can tell a broker that keeps dropping or going quiet
- * from a slow app. The card turns red when the broker refused the feed,
+ * from a slow app. The card's dot turns red when the broker refused the feed,
  * and amber while a feed reconnects or for a while after it did.
  */
 
@@ -192,30 +192,28 @@ export function FeedConnectionsCard({
       ? null
       : `As read at ${readTime(read.readAt, now)}; the refresh at ${readTime(read.failedAt, now)} failed.`
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-      <AppCard
-        title="Broker Feed Connections"
-        level={level(feeds, now)}
-        note="Reconnects are counted since OpenAlgo started, or since this broker's feed began."
-        warning={warning(feeds, now)}
-        stale={stale}
-      >
-        {feeds.map((f) => (
-          <Fragment key={f.name}>
-            <Row label={feedName(f)} value={STATES[f.connection.state] ?? f.connection.state} />
-            {(f.connections?.open ?? []).length > 1 &&
-              (f.connections?.open ?? []).map((c, i) => (
-                <Row
-                  key={`${f.name}-${i + 1}`}
-                  label={`Connection ${i + 1}`}
-                  value={`${STATES[c.state] ?? c.state}, ${symbols(c.instruments)}`}
-                />
-              ))}
-            <Row label="Reconnects" value={reconnects(f.connection)} />
-            <Row label="Last reconnect" value={lastReconnect(f.connection, now)} />
-          </Fragment>
-        ))}
-      </AppCard>
-    </div>
+    <AppCard
+      title="Broker Feed Connections"
+      level={level(feeds, now)}
+      note="Reconnects are counted since OpenAlgo started, or since this broker's feed began."
+      warning={warning(feeds, now)}
+      stale={stale}
+    >
+      {feeds.map((f) => (
+        <Fragment key={f.name}>
+          <Row label={feedName(f)} value={STATES[f.connection.state] ?? f.connection.state} />
+          {(f.connections?.open ?? []).length > 1 &&
+            (f.connections?.open ?? []).map((c, i) => (
+              <Row
+                key={`${f.name}-${i + 1}`}
+                label={`Connection ${i + 1}`}
+                value={`${STATES[c.state] ?? c.state}, ${symbols(c.instruments)}`}
+              />
+            ))}
+          <Row label="Reconnects" value={reconnects(f.connection)} />
+          <Row label="Last reconnect" value={lastReconnect(f.connection, now)} />
+        </Fragment>
+      ))}
+    </AppCard>
   )
 }

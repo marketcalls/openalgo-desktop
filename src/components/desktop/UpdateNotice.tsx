@@ -11,6 +11,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from '@/components/ui/dialog'
+import { Progress } from '@/components/ui/progress'
 import { isDesktopShell, openExternal } from '@/lib/desktop'
 import { downloadPercent, type PendingWarning, useUpdateStore } from '@/stores/updateStore'
 
@@ -63,12 +64,14 @@ function WarningView({ pending }: { pending: PendingWarning }) {
 
 function ReleaseNotes({ notes }: { notes: string | null }) {
   if (!notes) {
-    return <p className="text-muted-foreground text-sm">The release page lists what is new.</p>
+    return <p className="text-sm leading-5 text-text-2">The release page lists what is new.</p>
   }
   return (
     <section
       aria-label="Release notes"
-      className="max-h-64 overflow-y-auto whitespace-pre-wrap rounded-md border border-line bg-raised p-3 text-sm"
+      // biome-ignore lint/a11y/noNoninteractiveTabindex: long notes scroll, so the box has to be reachable by keyboard
+      tabIndex={0}
+      className="max-h-64 overflow-y-auto rounded-md bg-raised p-3 text-sm leading-5 whitespace-pre-wrap"
     >
       {notes}
     </section>
@@ -156,18 +159,7 @@ function UpdateDialog() {
     const percent = downloadPercent(status)
     title = `Updating to ${offer.version}`
     description = 'Downloading the update and checking its signature.'
-    body = (
-      <div
-        role="progressbar"
-        aria-label="Download progress"
-        aria-valuemin={0}
-        aria-valuemax={100}
-        aria-valuenow={percent ?? undefined}
-        className="h-2 w-full overflow-hidden rounded-full bg-secondary"
-      >
-        <div className="h-full bg-primary transition-all" style={{ width: `${percent ?? 5}%` }} />
-      </div>
-    )
+    body = <Progress aria-label="Download progress" tone="accent" value={percent ?? undefined} />
     footer = (
       <Button variant="outline" onClick={s.closeDialog}>
         Hide
@@ -202,13 +194,13 @@ function UpdateDialog() {
       <div className="space-y-3">
         <ReleaseNotes notes={offer.notes} />
         {status.can_install ? (
-          <p className="text-muted-foreground text-sm">
+          <p className="text-sm leading-5 text-text-2">
             {desktop
               ? 'Update downloads the new version, checks its signature, installs it and restarts OpenAlgo. Nothing is downloaded until you choose Update.'
               : 'Open OpenAlgo Desktop on this computer to install it.'}
           </p>
         ) : (
-          <p className="text-sm">{status.manual_reason}</p>
+          <p className="text-sm leading-5">{status.manual_reason}</p>
         )}
       </div>
     )
@@ -248,7 +240,9 @@ function UpdateDialog() {
           </Alert>
         )}
         {body}
-        {footer && <DialogFooter>{footer}</DialogFooter>}
+        {footer && (
+          <DialogFooter className="max-md:[&_[data-slot=button]]:h-11">{footer}</DialogFooter>
+        )}
       </DialogContent>
     </Dialog>
   )

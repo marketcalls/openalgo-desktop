@@ -2,7 +2,7 @@
  * Desktop: what /health/api/current reports beyond the web's process
  * metrics, one compact card each: the data files and their growth, market
  * data missed per feed and on the way to apps, records not saved, the
- * prices strategy risk management read, and order tracking. A card turns
+ * prices strategy risk management read, and order tracking. A card's dot turns
  * amber or red, with a sentence saying what it means, when something was
  * missed or lost.
  *
@@ -11,6 +11,7 @@
  * keep their last figures, marked with when they were read.
  */
 
+import type { ReactNode } from 'react'
 import type {
   BrokerFeedLosses,
   CurrentMetrics,
@@ -23,8 +24,12 @@ import type {
   StoreGrowth,
   StrategyTicks,
 } from '@/api/health'
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
+import { Notice } from '@/components/ui/alert'
+import { CardContent } from '@/components/ui/card'
+import { Skeleton } from '@/components/ui/skeleton'
+import { MISSING, RULE_LINE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
+import { Panel, STATUS_DOT } from './HealthParts'
 import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
@@ -69,7 +74,7 @@ const MODE_NAMES: Record<string, string> = { live: 'Live', sandbox: 'Sandbox' }
 const TRADER_CHECKS = ['Market Data', 'Order Tracking', 'Records Saved', 'Strategy Prices']
 
 function mb(v: number | null | undefined): string {
-  return v == null ? '-' : `${v.toFixed(1)} MB`
+  return v == null ? MISSING : `${v.toFixed(1)} MB`
 }
 
 function signedMb(v: number): string {
@@ -80,11 +85,24 @@ function count(n: number, one: string, many: string): string {
   return `${n.toLocaleString('en-IN')} ${n === 1 ? one : many}`
 }
 
-export function Row({ label, value }: { label: string; value: string }) {
+/** A label and its value, 28 high as the page's other lists; a figure is mono, words are not. */
+export function Row({
+  label,
+  value,
+  figure = false,
+}: {
+  label: string
+  value: ReactNode
+  figure?: boolean
+}) {
   return (
-    <div className="flex justify-between gap-2">
-      <dt className="text-muted-foreground">{label}</dt>
-      <dd className="font-medium text-right">{value}</dd>
+    <div className="flex min-h-7 items-start justify-between gap-4 border-b border-grid py-1.5 last:border-b-0">
+      <dt className="shrink-0 text-text-2 max-md:shrink">{label}</dt>
+      <dd
+        className={cn('min-w-0 text-right wrap-break-word text-foreground', figure && 'font-mono')}
+      >
+        {value}
+      </dd>
     </div>
   )
 }
@@ -105,37 +123,29 @@ export function AppCard({
   note?: string | null
   warning?: string | null
   stale?: string | null
-  children: React.ReactNode
+  children: ReactNode
 }) {
   return (
-    <Card
-      className={cn(
-        level === 'warn' && 'border-yellow-500/50',
-        level === 'fail' && 'border-red-500/50'
-      )}
+    <Panel
+      data-level={level}
+      title={
+        <span className="flex items-center gap-2">
+          <span aria-hidden="true" className={cn('size-1.5 rounded-full', STATUS_DOT[level])} />
+          {title}
+        </span>
+      }
     >
-      <CardHeader className="pb-3">
-        <CardTitle className="text-base">{title}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <dl className="space-y-2 text-sm">{children}</dl>
-        {note && <p className="text-xs text-muted-foreground">{note}</p>}
+      <CardContent className="space-y-2 pt-1">
+        <dl className="text-xs leading-4">{children}</dl>
         {warning && (
-          <p
-            role="status"
-            className={cn(
-              'text-xs',
-              level === 'fail'
-                ? 'text-red-700 dark:text-red-400'
-                : 'text-yellow-800 dark:text-yellow-400'
-            )}
-          >
+          <Notice tone={level === 'fail' ? 'loss' : 'warning'} size="compact" role="status">
             {warning}
-          </p>
+          </Notice>
         )}
-        {stale && <p className="text-xs text-muted-foreground">{stale}</p>}
+        {note && <p className="text-xs leading-4 text-text-2">{note}</p>}
+        {stale && <p className="text-xs leading-4 text-text-2">{stale}</p>}
       </CardContent>
-    </Card>
+    </Panel>
   )
 }
 
@@ -149,6 +159,31 @@ function NotKnownCard({ title }: { title: string }) {
     >
       <Row label="Status" value="Not known" />
     </AppCard>
+  )
+}
+
+/** A check whose first read is still running, in the shape it will take. */
+function PendingCard({ title }: { title: string }) {
+  return (
+    <Panel title={title}>
+      <CardContent className="space-y-3 py-3" aria-hidden="true">
+        <Skeleton className="h-3 w-3/5" />
+        <Skeleton className="h-3 w-2/5" />
+        <Skeleton className="h-3 w-1/2" />
+      </CardContent>
+    </Panel>
+  )
+}
+
+/**
+ * The checks tile on hairlines. The frame draws the line under the last row,
+ * so a row the checks do not fill still ends on it.
+ */
+function CardGrid({ className, children }: { className: string; children: ReactNode }) {
+  return (
+    <div className={cn('overflow-hidden border-b', RULE_LINE)}>
+      <div className={cn('-mr-px -mb-px grid md:grid-cols-2', className)}>{children}</div>
+    </div>
   )
 }
 
@@ -219,12 +254,18 @@ export function DataFilesCard({
         const store = growth?.stores[name]
         const size = store?.size_mb ?? sizes?.[name] ?? null
         return (
-          <Row key={name} label={STORE_NAMES[name]} value={sizeAndGrowth(size, store, hours)} />
+          <Row
+            key={name}
+            label={STORE_NAMES[name]}
+            value={sizeAndGrowth(size, store, hours)}
+            figure
+          />
         )
       })}
       <Row
         label="All data"
         value={sizeAndGrowth(growth?.total.size_mb ?? null, growth?.total, hours)}
+        figure
       />
     </AppCard>
   )
@@ -334,13 +375,21 @@ export function MarketDataCard({ data, stale }: { data: MarketDataLosses; stale?
         }
       />
       {orderUpdatesSkipped > 0 && (
-        <Row label="Order updates skipped" value={orderUpdatesSkipped.toLocaleString('en-IN')} />
+        <Row
+          label="Order updates skipped"
+          value={orderUpdatesSkipped.toLocaleString('en-IN')}
+          figure
+        />
       )}
       <Row
         label="Missed by apps on the feed"
         value={appsMissed > 0 ? count(appsMissed, 'update', 'updates') : 'none'}
       />
-      <Row label="Replaced by a newer price" value={apps.coalesced.toLocaleString('en-IN')} />
+      <Row
+        label="Replaced by a newer price"
+        value={apps.coalesced.toLocaleString('en-IN')}
+        figure
+      />
     </AppCard>
   )
 }
@@ -367,7 +416,11 @@ export function RecordsCard({ data, stale }: { data: RecordLosses; stale?: strin
         label="Monitoring records"
         value={monitoring > 0 ? `${monitoring.toLocaleString('en-IN')} not saved` : 'all saved'}
       />
-      <Row label="Saves retried" value={data.monitoring_retried_batches.toLocaleString('en-IN')} />
+      <Row
+        label="Saves retried"
+        value={data.monitoring_retried_batches.toLocaleString('en-IN')}
+        figure
+      />
     </AppCard>
   )
 }
@@ -395,15 +448,17 @@ export function StrategyTicksCard({ data, stale }: { data: StrategyTicks; stale?
       stale={stale}
       warning={strategyTicksWarning(data)}
     >
-      <Row label="Prices read" value={data.ticks_queued.toLocaleString('en-IN')} />
-      <Row label="Combined while busy" value={data.ticks_folded.toLocaleString('en-IN')} />
-      <Row label="Missed" value={data.ticks_missed.toLocaleString('en-IN')} />
+      <Row label="Prices read" value={data.ticks_queued.toLocaleString('en-IN')} figure />
+      <Row label="Combined while busy" value={data.ticks_folded.toLocaleString('en-IN')} figure />
+      <Row label="Missed" value={data.ticks_missed.toLocaleString('en-IN')} figure />
       <Row
         label="Strategies with exits waiting"
         value={data.exits_waiting.toLocaleString('en-IN')}
+        figure
       />
       <Row
         label="Longest exit wait"
+        figure={data.oldest_exit_wait_s !== null}
         value={
           data.oldest_exit_wait_s === null
             ? 'none'
@@ -439,25 +494,42 @@ export function OrderTrackingCard({ data, stale }: { data: OrderFacts; stale?: s
       }
     >
       <Row label="Order book checks" value={data.running ? 'running' : 'stopped'} />
-      <Row label="Order book reads" value={data.book_reads.toLocaleString('en-IN')} />
-      <Row label="Reads that failed" value={data.book_read_failures.toLocaleString('en-IN')} />
-      <Row label="Unconfirmed orders" value={data.unconfirmed_orders.toLocaleString('en-IN')} />
-      <Row label="Order updates lost" value={lost.toLocaleString('en-IN')} />
+      <Row label="Order book reads" value={data.book_reads.toLocaleString('en-IN')} figure />
+      <Row
+        label="Reads that failed"
+        value={data.book_read_failures.toLocaleString('en-IN')}
+        figure
+      />
+      <Row
+        label="Unconfirmed orders"
+        value={data.unconfirmed_orders.toLocaleString('en-IN')}
+        figure
+      />
+      <Row label="Order updates lost" value={lost.toLocaleString('en-IN')} figure />
     </AppCard>
   )
 }
 
-/** Every card the sample carries data for; the trader's checks always. */
-export function AppHealthCards({ read }: { read: HealthRead<CurrentMetrics> }) {
+/**
+ * Every card the sample carries data for; the trader's checks always.
+ * `children` tile after them (the feed connections).
+ */
+export function AppHealthCards({
+  read,
+  children,
+}: {
+  read: HealthRead<CurrentMetrics>
+  children?: ReactNode
+}) {
   const metrics = read.data
   if (!metrics) {
-    if (read.failedAt === null) return null
+    const Check = read.failedAt === null ? PendingCard : NotKnownCard
     return (
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+      <CardGrid className="xl:grid-cols-4">
         {TRADER_CHECKS.map((title) => (
-          <NotKnownCard key={title} title={title} />
+          <Check key={title} title={title} />
         ))}
-      </div>
+      </CardGrid>
     )
   }
   const stale =
@@ -466,7 +538,7 @@ export function AppHealthCards({ read }: { read: HealthRead<CurrentMetrics> }) {
       : `As read at ${readTime(read.readAt)}; the refresh at ${readTime(read.failedAt)} failed.`
   const { database, market_data, records, strategy_ticks, order_facts } = metrics
   return (
-    <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+    <CardGrid className="xl:grid-cols-3">
       {(database.growth || database.sizes_mb) && (
         <DataFilesCard sizes={database.sizes_mb} growth={database.growth} stale={stale} />
       )}
@@ -490,6 +562,7 @@ export function AppHealthCards({ read }: { read: HealthRead<CurrentMetrics> }) {
       ) : (
         <NotKnownCard title="Strategy Prices" />
       )}
-    </div>
+      {children}
+    </CardGrid>
   )
 }

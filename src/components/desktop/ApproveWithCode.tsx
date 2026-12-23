@@ -11,9 +11,9 @@ import { Button } from '@/components/ui/button'
  */
 export function ApproveWithCode() {
   return (
-    <Button asChild variant="outline" size="sm" className="w-fit">
+    <Button asChild variant="outline" size="sm" className="h-11 shrink-0 md:h-7">
       <Link to="/device">
-        <KeyRound className="h-4 w-4 mr-2" aria-hidden="true" />
+        <KeyRound aria-hidden="true" />
         Approve a sign-in with a code
       </Link>
     </Button>

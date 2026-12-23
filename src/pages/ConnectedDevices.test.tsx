@@ -348,7 +348,10 @@ describe('Connected devices', () => {
       'Trading period ended',
       'Signed out on the device',
     ])
-    expect(section.querySelector('[data-device-row="recent"]')?.className).toMatch(/opacity/)
+    expect(section.querySelector('[data-device-row="recent"]')?.className).toMatch(
+      // 80% keeps the greyed text at 4.5:1; the web's 60% leaves it at 2.9:1.
+      /\bopacity-80\b/
+    )
     expect(within(section).queryByRole('button', { name: 'Sign out' })).not.toBeInTheDocument()
   })
 

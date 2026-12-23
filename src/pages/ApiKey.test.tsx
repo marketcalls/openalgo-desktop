@@ -205,6 +205,11 @@ describe('ApiKey page', () => {
 
   // The key is kept in memory for the books, quotes and order pages; the old
   // one stops working on regeneration, so they must move to the new one.
+  it('has a page heading', async () => {
+    render(<ApiKey />)
+    expect(await screen.findByRole('heading', { level: 1, name: 'API Key' })).toBeInTheDocument()
+  })
+
   it('puts a regenerated key in memory for the other pages', async () => {
     const user = userEvent.setup()
     render(<ApiKey />)

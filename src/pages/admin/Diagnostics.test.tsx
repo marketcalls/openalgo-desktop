@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen, within } from '@testing-library/react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
@@ -96,6 +96,14 @@ beforeEach(() => {
     groups: [],
     total_entries: 0,
     total_groups: 0,
+  })
+})
+
+describe('Diagnostics errors card', () => {
+  it('names the level list', async () => {
+    const card = await renderCard(systemInfo(EVENTLET_DEFAULT), 'Errors')
+    fireEvent.click(card.getByRole('button', { name: /^Recent/ }))
+    expect(card.getByRole('combobox', { name: 'Error level' })).toBeInTheDocument()
   })
 })
 

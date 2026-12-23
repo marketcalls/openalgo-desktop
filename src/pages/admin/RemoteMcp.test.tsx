@@ -64,6 +64,20 @@ describe('Remote MCP page', () => {
     )
   }
 
+  it('names every switch for a screen reader', async () => {
+    renderPage()
+    expect(await screen.findByRole('switch', { name: 'Remote MCP enabled' })).toBeInTheDocument()
+    expect(screen.getAllByRole('switch').map((s) => s.getAttribute('aria-label'))).toEqual([
+      'Remote MCP enabled',
+      'Auto-approve hosted clients',
+      'Allow order placement (write:orders)',
+      'Allow order placement through Remote MCP',
+    ])
+    for (const name of ['Scope', 'Outcome']) {
+      expect(screen.getByRole('combobox', { name })).toBeInTheDocument()
+    }
+  })
+
   // docs-9: the desktop applies a save at once; the web's "restart the
   // service" toast and banner said otherwise.
   it('applies a save at once and never asks for a restart', async () => {
