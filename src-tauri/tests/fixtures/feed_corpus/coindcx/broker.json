@@ -11,12 +11,12 @@
     "orders": false
   },
   "sources": [
-    "broker/coindcx/streaming/coindcx_mapping.py::CoinDCXCapabilityRegistry (web 0535289d2)",
-    "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._publish_for_ids (web 0535289d2)",
+    "broker/coindcx/streaming/coindcx_mapping.py::CoinDCXCapabilityRegistry",
+    "broker/coindcx/streaming/coindcx_adapter.py::CoinDCXWebSocketAdapter._publish_for_ids",
     "services/order_update_service.py (no CoinDCX order updates)"
   ],
   "notes": [
-    "CoinDCX joined the web after the corpus pin (1c88438ec), so the pinned web tree has no CoinDCX registry: web_offers.json records it by hand from these levels, and its cases are by-hand until the pin moves past 0535289d2.",
+    "CoinDCX joined the web after the pin its cases were written at, so they are worked by hand from the web's adapter; the levels now come from the web's own registry (web_offers.json).",
     "The web publishes 5 levels a side in Depth mode and no order updates for CoinDCX."
   ]
 }

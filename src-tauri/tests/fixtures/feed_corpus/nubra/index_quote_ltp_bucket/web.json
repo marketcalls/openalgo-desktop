@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "nubra",
-  "inputs_sha256": "c7728d3f31f2b6870fb0ea3667ad63d17183b73bd72d60975999182d0c56612d",
+  "inputs_sha256": "6980a082327bd2c90d4e464b056ed9cba9bb7897722b6ee56f1f9d4e2595427b",
   "instruments": [
     {
       "symbol": "NIFTY",
@@ -227,8 +227,72 @@
     },
     {
       "line": 12,
-      "published": [],
-      "deliveries": []
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_INDEX_NIFTY_QUOTE",
+          "exchange": "NSE_INDEX",
+          "symbol": "NIFTY",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "mode": "quote",
+            "ltp": 24370.25,
+            "open": 24310.0,
+            "high": 24400.25,
+            "low": 24290.75,
+            "close": 24350.5,
+            "volume": 0,
+            "prev_close": 24300.0,
+            "timestamp": 1740729568039
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NSE_INDEX_NIFTY_LTP",
+          "exchange": "NSE_INDEX",
+          "symbol": "NIFTY",
+          "mode": 1,
+          "data": {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "mode": "ltp",
+            "ltp": 24370.25,
+            "timestamp": 1740729568039
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        },
+        {
+          "client": "b",
+          "publication": 0,
+          "mode": 1,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": []
+        },
+        {
+          "client": "b",
+          "publication": 1,
+          "mode": 1,
+          "topic_mode": 1,
+          "broker": "nubra",
+          "serves": [
+            1
+          ]
+        }
+      ]
     }
   ]
 }

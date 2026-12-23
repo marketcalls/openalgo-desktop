@@ -1,0 +1,18 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe_orders"}, "reply": {"type": "subscribe_orders", "status": "success", "message": "Subscribed to order updates"}}
+{"step": "upstream_connected", "socket": "orders", "connection": 1, "note": "The interactive socket, with the interactive token and the login's account in its address."}
+{"step": "push", "frame": "frames/open.txt", "socket": "orders"}
+{"step": "push", "frame": "frames/connected.txt", "socket": "orders"}
+{"step": "push", "frame": "frames/joined.txt", "socket": "orders"}
+{"step": "silence", "client": "a", "note": "The handshake and the join are not relayed."}
+{"step": "push", "frame": "frames/order_new.txt", "socket": "orders"}
+{"step": "receive", "client": "a", "frame": "expected/order_new.json"}
+{"step": "push", "frame": "frames/trade.txt", "socket": "orders"}
+{"step": "silence", "client": "a", "note": "Each trade is followed by an order with the same cumulative fill: only the order is relayed."}
+{"step": "push", "frame": "frames/order_partial.txt", "socket": "orders"}
+{"step": "receive", "client": "a", "frame": "expected/order_partial.json"}
+{"step": "push", "frame": "frames/order_filled.txt", "socket": "orders"}
+{"step": "receive", "client": "a", "frame": "expected/order_filled.json"}
+{"step": "push", "frame": "frames/order_rejected.txt", "socket": "orders"}
+{"step": "receive", "client": "a", "frame": "expected/order_rejected.json"}
+{"step": "push", "frame": "frames/order_cancelled.txt", "socket": "orders"}
+{"step": "receive", "client": "a", "frame": "expected/order_cancelled.json"}

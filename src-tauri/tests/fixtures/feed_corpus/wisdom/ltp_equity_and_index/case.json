@@ -42,7 +42,7 @@
     }
   ],
   "provenance": {
-    "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
     "method": "web-script",
     "sources": [
       "broker/wisdom/streaming/wisdom_websocket.py::WisdomWebSocketClient._new_socketio",

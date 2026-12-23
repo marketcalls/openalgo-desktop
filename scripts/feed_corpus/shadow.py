@@ -148,8 +148,9 @@ def _load_order(path: Path) -> int:
 class ShadowAdapter:
     """The broker's web adapter's `subscribe`, on an instance of its own."""
 
-    def __init__(self, web_root: Path, broker: str, master):
+    def __init__(self, web_root: Path, broker: str, master, state: dict[str, Any]):
         self.broker = broker
+        self.state = state
         self.master = master
         self.last_error: str | None = None
         self.ns: dict = {"__name__": "web_shadow", "__builtins__": self._builtins()}
@@ -227,6 +228,7 @@ class ShadowAdapter:
         obj.logger = NullLogger()
         obj.lock = threading.Lock()
         obj.broker_name = self.broker
+        obj.__dict__.update(self.state)
         return obj
 
     def subscribe(self, symbol: str, exchange: str, mode: int, depth: int) -> dict | None:

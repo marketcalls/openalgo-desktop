@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "1c88438ec6f9d699cf3c4bb8de5c8b5b72e9f3e4",
+  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
   "adapter": "samco",
   "inputs_sha256": "88b7793d285d569c1d4119597e1b6b6f7f5bebaffd1aff831e279baa3d89d798",
   "instruments": [

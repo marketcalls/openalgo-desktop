@@ -1,11 +1,12 @@
 //! RMoney: the XTS market data feed with its own configuration
-//! (`brokers::rmoney::CONFIG`; the family's feed in [`super::xts`]).
+//! (`brokers::rmoney::CONFIG`; the family's feed in [`super::xts`]), and,
+//! alone in the family, order updates on the interactive socket.
 
 use super::harness::{corpus_cases, Env, Feeds};
 use openalgo_desktop_lib::brokers::rmoney::CONFIG;
 
 fn feeds(env: &Env) -> Feeds {
-    super::xts::feeds(&CONFIG, env)
+    super::xts::feeds(&CONFIG, env).with_order_feed(super::xts::order_feed(&CONFIG, env))
 }
 
 corpus_cases!(
@@ -22,6 +23,7 @@ corpus_cases!(
         index_quote_root,
         index_quote_touchline,
         ltp_equity_and_index,
+        order_lifecycle,
         payload_bids_cleared_asks_kept,
         payload_book_info_clear,
         payload_keys,

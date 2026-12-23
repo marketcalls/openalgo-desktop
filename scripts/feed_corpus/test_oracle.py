@@ -369,7 +369,7 @@ def probe_registries_read(web: Path) -> list[str]:
     offers = web_offers.compute(web)["brokers"]
     for broker, depth, orders, source in (
         ("compositedge", [5, 20], False, "registry"),
-        ("dhan", [5, 20], True, "registry"),
+        ("dhan", [5, 20, 200], True, "registry"),
         ("samco", [5], True, "registry"),
     ):
         want = {"depth": depth, "orders": orders, "source": source}

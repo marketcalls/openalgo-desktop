@@ -1,0 +1,1 @@
+0{"sid":"corpus","upgrades":[],"pingInterval":25000,"pingTimeout":20000}

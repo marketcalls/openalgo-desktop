@@ -14,6 +14,7 @@
 //! and wait for it before the next event is pushed.
 
 use super::harness::{Env, Feeds};
+use openalgo_desktop_lib::brokers::common::streaming::OrderFeed;
 use openalgo_desktop_lib::brokers::families::xts::{XtsBroker, XtsConfig};
 use openalgo_desktop_lib::brokers::types::AuthToken;
 use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials};
@@ -61,4 +62,14 @@ fn feeds_with(
         .with_user_id(USER);
     let feed = broker.create_feed(&auth).expect("the XTS market feed");
     Feeds::boxed(feed).with_broker(broker, &auth)
+}
+
+/// The interactive socket's order feed of a member that has one, as
+/// `XtsBroker::create_order_feed` makes it for a session, on the case's
+/// `orders` socket.
+pub(super) fn order_feed(cfg: &'static XtsConfig, env: &Env) -> OrderFeed {
+    XtsBroker::with_base_url(cfg, env.symbols(), env.http_url())
+        .with_socket_base(env.url("orders"))
+        .create_order_feed(&AuthToken::new(INTERACTIVE).with_user_id(USER))
+        .expect("the XTS order feed")
 }

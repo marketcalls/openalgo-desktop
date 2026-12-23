@@ -25,17 +25,18 @@
         5
       ]
     },
-    "orders": false
+    "orders": "the XTS interactive socket's order event"
   },
   "sources": [
     "broker/rmoney/streaming/rmoney_mapping.py::RMoneyCapabilityRegistry",
     "broker/rmoney/streaming/rmoney_adapter.py",
     "broker/rmoney/streaming/rmoney_websocket.py",
-    "services/order_update_service.py:36 (no XTS order adapter) and :98 (_POLLING_BROKERS: groww, fivepaisa, samco)"
+    "broker/rmoney/streaming/rmoney_order_adapter.py",
+    "services/order_update_service.py::_BROKER_FACTORIES"
   ],
   "notes": [
     "LTP and Quote both subscribe 1501 (MODE_TO_XTS_CODE), the market data login carries no source, broadcastMode is Full; the adapter reads camelCase keys, segment names, Touchline for every code and books from Bids/Asks or BidInfo/AskInfo; an unsubscribe disconnects the whole adapter.",
     "Depth 20 on NSE and NFO, as the web's registry lists it (XtsBroker::feed_depth_levels, audit FB-06): both depths subscribe the same 1502 code, and the frames carry the levels its events bring.",
-    "The web streams no order updates for this broker (no order adapter, no polling); the desktop has none either (order_feed: false)."
+    "Order updates come on the XTS Interactive socket (web openalgo#2849); the other XTS members have none, on the web and here."
   ]
 }

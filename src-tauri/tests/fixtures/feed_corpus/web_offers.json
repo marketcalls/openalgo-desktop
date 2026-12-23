@@ -27,7 +27,7 @@
         5
       ],
       "orders": false,
-      "source": "by-hand"
+      "source": "registry"
     },
     "compositedge": {
       "depth": [
@@ -54,7 +54,8 @@
     "dhan": {
       "depth": [
         5,
-        20
+        20,
+        200
       ],
       "orders": true,
       "source": "registry"
@@ -214,7 +215,7 @@
         5,
         20
       ],
-      "orders": false,
+      "orders": true,
       "source": "registry"
     },
     "rupeezy": {
@@ -261,7 +262,8 @@
     },
     "upstox": {
       "depth": [
-        5
+        5,
+        30
       ],
       "orders": true,
       "source": "by-hand"
