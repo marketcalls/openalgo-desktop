@@ -20,7 +20,8 @@ vi.mock('@/api/trading', () => ({ tradingApi: api }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
 }))
-vi.mock('@/stores/themeStore', () => ({
+vi.mock('@/stores/themeStore', async (original) => ({
+  ...(await original<typeof import('@/stores/themeStore')>()),
   onModeChange: (listener: () => void) => {
     mode.listeners.add(listener)
     return () => mode.listeners.delete(listener)

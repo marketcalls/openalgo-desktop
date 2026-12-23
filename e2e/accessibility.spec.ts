@@ -49,7 +49,21 @@ function blocking(
     }))
 }
 
+/** Waits out fades: half-way through one a dialog's text has the contrast of neither end. */
+async function settled(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        // A spinner never ends.
+        .filter((one) => Number.isFinite(one.effect?.getComputedTiming().endTime))
+        .map((one) => one.finished.catch(() => {}))
+    )
+  )
+}
+
 async function scan(page: Page, configure: (axe: AxeBuilder) => AxeBuilder) {
+  await settled(page)
   const results = await configure(new AxeBuilder({ page })).analyze()
   const logged = results.violations.filter((v) => !FAILING_IMPACTS.has(v.impact as Impact))
   if (logged.length > 0) {
