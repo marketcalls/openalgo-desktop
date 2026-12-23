@@ -58,4 +58,23 @@ describe('Dashboard funds', () => {
     expect(figure('Unrealized P&L')).toBe('0.00')
     expect(figure('Realized P&L')).toBe('-250.75')
   })
+
+  it('reads -- for a figure that is not a number, never 0.00', async () => {
+    fetchMock.mockImplementationOnce(
+      async () =>
+        ({
+          ok: true,
+          status: 200,
+          json: async () => ({ status: 'success', data: { ...FUNDS, availablecash: 'N/A' } }),
+        }) as Response
+    )
+    render(
+      <MemoryRouter>
+        <Dashboard />
+      </MemoryRouter>
+    )
+
+    await waitFor(() => expect(figure('Realized P&L')).toBe('-250.75'))
+    expect(figure('Available Balance')).toBe('--')
+  })
 })

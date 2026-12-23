@@ -4,13 +4,16 @@
 // (Available Balance plus Utilised) live. With no capital known it shows no
 // percentage rather than one against a made-up base.
 
+import { signTone } from '@/components/books-a/bookStyles'
+import { cn } from '@/lib/utils'
+
 export type CapitalBasis = 'sandbox' | 'account'
 
 interface MtmPercentOfCapitalProps {
   mtm: number
-  /** `undefined` before the first load, `null` when it could not be read. */
-  capital: number | null | undefined
-  basis: CapitalBasis | null | undefined
+  /** `null` when it could not be read. */
+  capital: number | null
+  basis: CapitalBasis | null
 }
 
 const BASIS_LABEL: Record<CapitalBasis, string> = {
@@ -18,23 +21,18 @@ const BASIS_LABEL: Record<CapitalBasis, string> = {
   account: 'of account margin',
 }
 
+/** The caption of the Current MTM cell, which sets its size and quiet tone. */
 export function MtmPercentOfCapital({ mtm, capital, basis }: MtmPercentOfCapitalProps) {
-  if (capital === undefined) {
-    return <div className="text-sm text-muted-foreground">--</div>
-  }
   if (capital === null || capital <= 0 || !basis) {
-    return (
-      <div className="text-sm text-muted-foreground">
-        % not shown: your funds could not be read. Refresh to try again.
-      </div>
-    )
+    return <span>% not shown: your funds could not be read. Refresh to try again.</span>
   }
-  const tone = mtm >= 0 ? 'text-green-500' : 'text-red-500'
   return (
-    <div className={`text-sm ${tone}`}>
-      {mtm >= 0 ? '+' : ''}
-      {((mtm / capital) * 100).toFixed(2)}%{' '}
-      <span className="text-muted-foreground">{BASIS_LABEL[basis]}</span>
-    </div>
+    <>
+      <span className={cn('font-mono', signTone(mtm))}>
+        {mtm >= 0 ? '+' : ''}
+        {((mtm / capital) * 100).toFixed(2)}%
+      </span>{' '}
+      <span>{BASIS_LABEL[basis]}</span>
+    </>
   )
 }

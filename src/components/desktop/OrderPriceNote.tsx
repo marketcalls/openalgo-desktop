@@ -4,7 +4,7 @@ import type { PriceReading } from '@/hooks/useExactOrderPrices'
 export function OrderPriceNote({ reading }: { reading: PriceReading }) {
   if (reading === 'exact') return null
   return (
-    <p role="status" className="text-sm text-muted-foreground">
+    <p role="status" className="text-text-2 text-sm leading-5">
       {reading === 'loading'
         ? "Reading the order's exact price..."
         : "OpenAlgo could not read this order's exact price, so the price shown is rounded to 2 decimals. Check it before you modify the order."}

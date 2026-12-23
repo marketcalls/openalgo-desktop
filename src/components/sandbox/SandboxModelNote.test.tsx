@@ -6,7 +6,7 @@ describe('SandboxModelNote', () => {
   it('states every limit of the simulation', () => {
     render(<SandboxModelNote />)
     expect(screen.getByText('Sandbox model')).toBeInTheDocument()
-    const text = screen.getByRole('alert').textContent ?? ''
+    const text = screen.getByRole('region', { name: 'Sandbox model' }).textContent ?? ''
     for (const point of SANDBOX_MODEL_POINTS) {
       expect(text).toContain(point)
     }
@@ -24,7 +24,7 @@ describe('SandboxModelNote', () => {
   // that a fill paid brokerage and statutory charges.
   it('says a crypto venue pays only the venue fee', () => {
     render(<SandboxModelNote />)
-    const text = screen.getByRole('alert').textContent ?? ''
+    const text = screen.getByRole('region', { name: 'Sandbox model' }).textContent ?? ''
     expect(text).toMatch(/on a crypto venue it pays only the venue fee you set/)
     expect(text).toMatch(/nothing until you enter one/)
     expect(text).not.toMatch(/Each fill pays brokerage under your plan and the statutory charges/)
@@ -36,7 +36,7 @@ describe('SandboxModelNote', () => {
 
   it('uses trader vocabulary', () => {
     render(<SandboxModelNote />)
-    const text = (screen.getByRole('alert').textContent ?? '').toLowerCase()
+    const text = (screen.getByRole('region', { name: 'Sandbox model' }).textContent ?? '').toLowerCase()
     expect(text).not.toMatch(/paper trading|virtual trading/)
   })
 })
