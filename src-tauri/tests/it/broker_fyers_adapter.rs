@@ -530,25 +530,26 @@ async fn history_is_chunked_with_epoch_dates_and_oi_for_derivatives() {
     let fake = Fake::default();
     fake.on("GET", "/data/history", fx!("history_day.json"));
     let b = broker(&fake.serve().await);
-    let req = HistoryRequest {
-        key: QuoteKey::new("NSE", "SBIN"),
-        interval: "D".into(),
-        start: NaiveDate::from_ymd_opt(2025, 1, 1).unwrap(),
-        end: NaiveDate::from_ymd_opt(2025, 12, 31).unwrap(),
-    };
+    let req = history("D", days_ago(500), days_ago(30));
     let c = b.get_history(&auth(), &req).await.unwrap();
-    // Two 300-day chunks, deduplicated and sorted.
+    // Two chunks of at most 366 days, deduplicated and sorted.
     assert_eq!(c.len(), 2);
     assert!(c[0].timestamp < c[1].timestamp);
     let calls = fake.requests("GET", "/data/history");
     assert_eq!(calls.len(), 2);
     assert_eq!(
         calls[0].query,
-        "symbol=NSE%3ASBIN-EQ&resolution=1D&date_format=1&range_from=2025-01-01&range_to=2025-10-27&cont_flag=1"
+        format!(
+            "symbol=NSE%3ASBIN-EQ&resolution=1D&date_format=1&range_from={}&range_to={}&cont_flag=1",
+            days_ago(500),
+            days_ago(135)
+        )
     );
-    assert!(calls[1]
-        .query
-        .contains("range_from=2025-10-28&range_to=2025-12-31"));
+    assert!(calls[1].query.contains(&format!(
+        "range_from={}&range_to={}",
+        days_ago(134),
+        days_ago(30)
+    )));
 
     let fake = Fake::default();
     fake.on("GET", "/data/history", fx!("history_oi.json"));
@@ -556,8 +557,8 @@ async fn history_is_chunked_with_epoch_dates_and_oi_for_derivatives() {
     let req = HistoryRequest {
         key: QuoteKey::new("NFO", "NIFTY27OCT26FUT"),
         interval: "1m".into(),
-        start: NaiveDate::from_ymd_opt(2025, 10, 1).unwrap(),
-        end: NaiveDate::from_ymd_opt(2025, 10, 3).unwrap(),
+        start: days_ago(12),
+        end: days_ago(10),
     };
     let c = b.get_history(&auth(), &req).await.unwrap();
     assert_eq!(c[1].oi, 13_031_500);
@@ -579,8 +580,8 @@ async fn history_is_chunked_with_epoch_dates_and_oi_for_derivatives() {
     let req = HistoryRequest {
         key: QuoteKey::new("NSE", "SBIN"),
         interval: "5m".into(),
-        start: NaiveDate::from_ymd_opt(2025, 10, 1).unwrap(),
-        end: NaiveDate::from_ymd_opt(2025, 10, 3).unwrap(),
+        start: days_ago(12),
+        end: days_ago(10),
     };
     assert!(b.get_history(&auth(), &req).await.unwrap().is_empty());
     assert_eq!(fake.requests("GET", "/data/history").len(), 1);
@@ -594,12 +595,18 @@ async fn history_is_chunked_with_epoch_dates_and_oi_for_derivatives() {
     );
 }
 
-fn history(interval: &str, start: (i32, u32, u32), end: (i32, u32, u32)) -> HistoryRequest {
+/// The IST date `n` days ago. What Fyers serves is counted back from today,
+/// so a history test's dates are too.
+fn days_ago(n: i64) -> NaiveDate {
+    (chrono::Utc::now() + chrono::Duration::minutes(330)).date_naive() - chrono::Duration::days(n)
+}
+
+fn history(interval: &str, start: NaiveDate, end: NaiveDate) -> HistoryRequest {
     HistoryRequest {
         key: QuoteKey::new("NSE", "SBIN"),
         interval: interval.into(),
-        start: NaiveDate::from_ymd_opt(start.0, start.1, start.2).unwrap(),
-        end: NaiveDate::from_ymd_opt(end.0, end.1, end.2).unwrap(),
+        start,
+        end,
     }
 }
 
@@ -630,12 +637,16 @@ async fn a_history_chunk_that_keeps_failing_fails_the_history() {
     }
     let b = broker(&fake.serve().await);
     let e = b
-        .get_history(&auth(), &history("D", (2025, 1, 1), (2025, 12, 31)))
+        .get_history(&auth(), &history("D", days_ago(500), days_ago(30)))
         .await
         .unwrap_err();
     assert_eq!(
         e.client_message(),
-        "Fyers did not return the history for 28 Oct 2025 to 31 Dec 2025 (Bad gateway). Nothing is shown rather than a history with a gap; try again shortly."
+        format!(
+            "Fyers did not return the history for {} to {} (Bad gateway). Nothing is shown rather than a history with a gap; try again shortly.",
+            days_ago(134).format("%d %b %Y"),
+            days_ago(30).format("%d %b %Y")
+        )
     );
     // One send for the first chunk, the second's first try and three
     // retries: five, where the nested retries allowed up to sixteen per
@@ -651,7 +662,7 @@ async fn a_history_chunk_that_keeps_failing_fails_the_history() {
     );
     let b = broker(&fake.serve().await);
     let e = b
-        .get_history(&auth(), &history("5m", (2025, 10, 1), (2025, 10, 3)))
+        .get_history(&auth(), &history("5m", days_ago(12), days_ago(10)))
         .await
         .unwrap_err();
     assert!(
@@ -679,7 +690,7 @@ async fn each_history_chunk_is_asked_for_once() {
     let bad_symbol = json!({"s": "error", "code": -300, "message": "Invalid symbol"});
     let candle = |ts: i64| json!({"s": "ok", "code": 200, "message": "", "candles": [[ts, 1, 2, 0.5, 1.5, 100]]});
     // Two 60-day chunks of 5-minute data.
-    let range = history("5m", (2025, 8, 1), (2025, 11, 8));
+    let range = history("5m", days_ago(110), days_ago(10));
 
     // test_empty_chunk_then_data_returns_the_data
     let fake = Fake::default();
@@ -711,7 +722,7 @@ async fn each_history_chunk_is_asked_for_once() {
     chunk_answer(&fake, json!({"s": "error", "message": ""}));
     let b = broker(&fake.serve().await);
     let e = b
-        .get_history(&auth(), &history("5m", (2025, 11, 7), (2025, 11, 8)))
+        .get_history(&auth(), &history("5m", days_ago(11), days_ago(10)))
         .await
         .unwrap_err();
     assert!(
@@ -720,6 +731,72 @@ async fn each_history_chunk_is_asked_for_once() {
         e.client_message()
     );
     assert_eq!(fake.requests("GET", "/data/history").len(), 1);
+}
+
+/// marketcalls/openalgo-desktop#261: Fyers holds five years of daily candles
+/// on the Standard plan and a year of intraday ones, and refuses a request
+/// for older days. That refusal ends the history where the plan does; the
+/// chart showed only an error. The web fails the history too.
+#[tokio::test]
+async fn days_older_than_the_plan_holds_do_not_fail_the_history() {
+    let refused = json!({"s": "error", "code": -50, "message": "Invalid input"});
+    let candle = |ts: i64| json!({"s": "ok", "candles": [[ts, 1, 2, 0.5, 1.5, 100]]});
+    // Five served chunks, then the older days, newest first: the first
+    // refusal is the last request.
+    let fake = Fake::default();
+    for ts in 1..=5 {
+        chunk_answer(&fake, candle(1_700_000_000 + ts));
+    }
+    fake.on("GET", "/data/history", &refused.to_string());
+    let b = broker(&fake.serve().await);
+    let ten_years = history("D", days_ago(3650), days_ago(0));
+    let c = b.get_history(&auth(), &ten_years).await.unwrap();
+    assert_eq!(c.len(), 5);
+    let calls = fake.requests("GET", "/data/history");
+    assert_eq!(calls.len(), 6);
+    let from = |i: usize| {
+        let q = &calls[i].query;
+        q.split('&')
+            .find_map(|kv| kv.strip_prefix("range_from="))
+            .unwrap()
+            .to_string()
+    };
+    assert!(from(0) < from(1), "the served years, oldest first");
+    assert!(from(5) < from(0), "then the days before them");
+
+    // Nothing but days the plan does not hold: Fyers' reason, not an empty
+    // chart.
+    let only_older = history("D", days_ago(3650), days_ago(3000));
+    let e = b.get_history(&auth(), &only_older).await.unwrap_err();
+    assert!(e.client_message().contains("Invalid input"), "{e:?}");
+
+    // Older days that are held (Prime) are all read, and joined in order.
+    let fake = Fake::default();
+    fake.on("GET", "/data/history", &candle(1_700_000_000).to_string());
+    let b = broker(&fake.serve().await);
+    b.get_history(&auth(), &ten_years).await.unwrap();
+    assert!(fake.requests("GET", "/data/history").len() >= 11);
+
+    // Only a refusal ends it: an expired session or a throttle still fails.
+    for (body, code) in [
+        (
+            json!({"s": "error", "code": -16, "message": "Could not authenticate"}),
+            "AUTH_ERROR",
+        ),
+        (
+            json!({"s": "error", "code": -429, "message": "request limit reached"}),
+            "BROKER_ERROR",
+        ),
+    ] {
+        let fake = Fake::default();
+        for ts in 1..=5 {
+            chunk_answer(&fake, candle(1_700_000_000 + ts));
+        }
+        fake.on("GET", "/data/history", &body.to_string());
+        let b = broker(&fake.serve().await);
+        let e = b.get_history(&auth(), &ten_years).await.unwrap_err();
+        assert_eq!(e.code(), code, "{body}");
+    }
 }
 
 /// BRL-03: Fyers' Retry-After is honoured in full. A wait the request can

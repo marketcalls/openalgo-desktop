@@ -17,6 +17,7 @@ pub mod chain;
 mod data;
 mod funds;
 mod gtt;
+mod history_window;
 pub mod mapping;
 pub mod master_contract;
 mod orders;
@@ -350,9 +351,15 @@ pub(crate) fn code_message(v: &Value) -> (i64, String) {
     (code, message)
 }
 
-/// A body that says Fyers is throttling (code 429 without success).
+/// A body that says Fyers is throttling (code 429 or -429 without success).
 pub(crate) fn is_throttle_body(v: &Value) -> bool {
-    !is_ok(v) && code_message(v).0 == 429
+    !is_ok(v) && is_throttled(0, code_message(v).0)
+}
+
+/// Whether Fyers refused a request for its rate: HTTP 429, or a body code of
+/// 429 or -429, the one its "Plans & Limits" page names.
+pub(crate) fn is_throttled(status: u16, code: i64) -> bool {
+    status == 429 || matches!(code, 429 | -429)
 }
 
 pub(crate) fn session_expired() -> AppError {
@@ -365,7 +372,7 @@ pub(crate) fn fyers_error(status: u16, code: i64, message: &str) -> AppError {
     if status == 401 || matches!(code, -8 | -15 | -16 | -17) {
         return session_expired();
     }
-    if status == 429 || code == 429 {
+    if is_throttled(status, code) {
         return AppError::Broker(
             "Fyers is limiting requests right now. Wait a moment and try again.".into(),
         );

@@ -1,5 +1,6 @@
 //! Quotes, multiquotes, depth and history (web `api/data.py`).
 
+use super::history_window::requests;
 use super::mapping::num;
 use super::{FyersBroker, TIMEFRAME_MAP};
 use crate::brokers::common::de::{f64_lenient, i64_lenient};
@@ -371,10 +372,11 @@ pub fn fyers_resolution(interval: &str) -> Result<&'static str> {
         })
 }
 
-/// web chunk size: 300 days daily, 25 days for seconds, 60 days otherwise.
+/// web chunk size: 366 days daily, the most Fyers takes in one request
+/// (openalgo#2896), 25 days for seconds, 60 days otherwise.
 pub fn chunk_days(resolution: &str) -> i64 {
     if resolution == "1D" {
-        300
+        366
     } else if resolution.ends_with('S') {
         25
     } else {
@@ -417,7 +419,9 @@ pub fn effective_range(
 }
 
 /// Candle rows `[ts, o, h, l, c, v(, oi)]`; OI read only when requested and
-/// the row has seven columns (web).
+/// the row has seven columns: each row is read at its own width, since a
+/// future's older candles (before about January 2024) come without OI in the
+/// same reply as newer ones with it (web openalgo#2896).
 pub fn parse_candles(rows: &[Vec<Value>], with_oi: bool) -> Vec<Candle> {
     rows.iter()
         .filter_map(|r| {
@@ -472,6 +476,16 @@ fn today_ist() -> NaiveDate {
     (chrono::Utc::now() + chrono::Duration::seconds(crate::clock::IST_OFFSET_SECS)).date_naive()
 }
 
+/// What Fyers answered to one chunk.
+enum Chunk {
+    Candles(Vec<Candle>),
+    /// Fyers' own refusal of the range (an unknown symbol, days it does not
+    /// hold), never a throttle, an expired session or a failure.
+    Refused(AppError),
+}
+
+/// Candles of `req`: the days every Fyers plan holds, oldest first, then the
+/// older ones, newest first, until Fyers refuses one (`history_window`).
 pub async fn get_history(
     b: &FyersBroker,
     auth: &AuthToken,
@@ -479,45 +493,102 @@ pub async fn get_history(
 ) -> Result<Vec<Candle>> {
     let resolution = fyers_resolution(&req.interval)?;
     let row = b.lookup(&req.key)?;
-    let (start, end) = effective_range(resolution, req.start, req.end, today_ist())?;
-    let with_oi = wants_oi(&req.key.exchange);
-    let encoded = urlencoding::encode(row.br_symbol()).into_owned();
+    let today = today_ist();
+    let range = effective_range(resolution, req.start, req.end, today)?;
+    let exchange = &req.key.exchange;
+    let asked = requests(exchange, resolution, chunk_days(resolution), range, today);
+    let mut reader = ChunkReader {
+        b,
+        auth,
+        symbol: urlencoding::encode(row.br_symbol()).into_owned(),
+        resolution,
+        with_oi: wants_oi(exchange),
+        // One deadline and one retry budget for every chunk (BRL-04): a
+        // failing chunk can no longer cost four sends per attempt times
+        // four attempts, and a chunk that still fails fails the history
+        // rather than leaving a silent gap.
+        op: super::ratelimit::Op::within(HISTORY_DEADLINE),
+    };
     let mut out = Vec::new();
-    // One deadline and one retry budget for every chunk (BRL-04): a
-    // failing chunk can no longer cost four sends per attempt times four
-    // attempts, and a chunk that still fails fails the history rather than
-    // leaving a silent gap.
-    let mut op = super::ratelimit::Op::within(HISTORY_DEADLINE);
-    for (from, to) in crate::brokers::common::history::chunks(start, end, chunk_days(resolution)) {
-        let mut path = format!(
-            "/data/history?symbol={}&resolution={}&date_format=1&range_from={}&range_to={}&cont_flag=1",
-            encoded,
-            resolution,
-            from.format("%Y-%m-%d"),
-            to.format("%Y-%m-%d")
-        );
-        if with_oi {
-            path.push_str("&oi_flag=1");
+    for (from, to) in asked.served {
+        match reader.read(from, to).await? {
+            Chunk::Candles(candles) => out.extend(candles),
+            Chunk::Refused(e) => return Err(chunk_error(from, to, e)),
         }
+    }
+    for (from, to) in asked.older {
+        match reader.read(from, to).await? {
+            Chunk::Candles(candles) => out.extend(candles),
+            // Not one day of it is held: why, rather than an empty chart.
+            Chunk::Refused(e) if out.is_empty() => return Err(chunk_error(from, to, e)),
+            Chunk::Refused(e) => {
+                tracing::info!(
+                    "Fyers holds no {} history up to {} on this plan ({}); the chart starts after it",
+                    req.interval,
+                    to,
+                    e
+                );
+                break;
+            }
+        }
+    }
+    Ok(sort_dedupe(out))
+}
+
+/// Reads one history's chunks within its one budget.
+struct ChunkReader<'a> {
+    b: &'a FyersBroker,
+    auth: &'a AuthToken,
+    /// The broker symbol, encoded.
+    symbol: String,
+    resolution: &'static str,
+    with_oi: bool,
+    op: super::ratelimit::Op,
+}
+
+impl ChunkReader<'_> {
+    fn path(&self, from: NaiveDate, to: NaiveDate) -> String {
+        let oi = if self.with_oi { "&oi_flag=1" } else { "" };
+        format!(
+            "/data/history?symbol={}&resolution={}&date_format=1&range_from={}&range_to={}&cont_flag=1{}",
+            self.symbol,
+            self.resolution,
+            from.format("%Y-%m-%d"),
+            to.format("%Y-%m-%d"),
+            oi
+        )
+    }
+
+    async fn read(&mut self, from: NaiveDate, to: NaiveDate) -> Result<Chunk> {
+        let path = self.path(from, to);
         let mut attempt = 0u32;
         loop {
-            let failure = match b.raw_in(&mut op, Method::GET, &path, auth, None).await {
+            let sent = self
+                .b
+                .raw_in(&mut self.op, Method::GET, &path, self.auth, None)
+                .await;
+            let failure = match sent {
                 Ok((_, v)) if super::is_ok(&v) => {
                     let rows: Vec<Vec<Value>> = v
                         .get("candles")
                         .and_then(|c| serde_json::from_value(c.clone()).ok())
                         .unwrap_or_default();
-                    out.extend(parse_candles(&rows, with_oi));
-                    break;
+                    return Ok(Chunk::Candles(parse_candles(&rows, self.with_oi)));
                 }
                 // A range with no candles (a holiday stretch, before
                 // listing) is an answer, not a failure.
-                Ok((_, v)) if is_no_data(&v) => break,
+                Ok((_, v)) if is_no_data(&v) => return Ok(Chunk::Candles(Vec::new())),
                 Ok((status, v)) => {
                     let (code, message) = super::code_message(&v);
                     let err = super::fyers_error(status.as_u16(), code, &message);
                     if !status.is_server_error() {
-                        return Err(chunk_error(from, to, err));
+                        let refused = matches!(err, AppError::Broker(_))
+                            && !super::is_throttled(status.as_u16(), code);
+                        return if refused {
+                            Ok(Chunk::Refused(err))
+                        } else {
+                            Err(chunk_error(from, to, err))
+                        };
                     }
                     err
                 }
@@ -527,11 +598,12 @@ pub async fn get_history(
             };
             // A transport failure or a server error: retried within the
             // request's one budget, never past its deadline.
-            let backoff = b.retry_base.saturating_mul(2 * (attempt + 1));
-            if op.retries_left == 0 || tokio::time::Instant::now() + backoff > op.deadline {
+            let backoff = self.b.retry_base.saturating_mul(2 * (attempt + 1));
+            if self.op.retries_left == 0 || tokio::time::Instant::now() + backoff > self.op.deadline
+            {
                 return Err(chunk_error(from, to, failure));
             }
-            op.retries_left -= 1;
+            self.op.retries_left -= 1;
             attempt += 1;
             tracing::debug!(
                 "Fyers history chunk {}..{} failed ({}); retry in {:?}",
@@ -543,5 +615,4 @@ pub async fn get_history(
             tokio::time::sleep(backoff).await;
         }
     }
-    Ok(sort_dedupe(out))
 }
