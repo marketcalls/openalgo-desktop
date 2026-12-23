@@ -31,8 +31,10 @@
  * go where its entries went). That is the intended behaviour and it
  * is also the thing a trader must not have to infer: the same button, pressed
  * on the same strategy, either simulates or spends money depending on a setting
- * made somewhere else on the site. So the mode is on the header, and the start
- * button says which destination it is about to use.
+ * made somewhere else on the site. So each running row wears the side it was
+ * started on, and the start button says which destination it is about to use.
+ * The header does not show the platform's present mode, as the web's does: beside
+ * a run started on the other side it would name the wrong one.
  *
  * **Refusals are shown in the server's own words.** The runner refuses a start
  * for reasons a trader can act on, naming the script and what is missing.
@@ -51,7 +53,7 @@ import {
   startStrategy,
   strategyPositions,
 } from '@/api/openscriptRunner'
-import { MODE_PLATE } from '@/components/layout/AccountControls'
+import { RunLife, RunSide } from '@/components/desktop/StrategyRunNotes'
 import { type PriceableItem, useLivePrice } from '@/hooks/useLivePrice'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { type InputDeclaration, inputsOf, settingsFromForm } from '@/lib/trading/backtestInputs'
@@ -605,19 +607,7 @@ export function StrategiesPanel({ getChartContext }: Props) {
     >
       <div className={cn(PANEL_HEADER, RULE, 'gap-2 px-3')}>
         <span className={TITLE}>Strategies</span>
-        <span
-          // The same plate the toolbar's account controls wear, so the mode
-          // reads as one thing wherever it is shown.
-          className={cn(MODE_PLATE, 'ml-auto h-5 px-1.5')}
-          title={
-            isLive
-              ? 'Orders from a running strategy go to your broker'
-              : 'Orders from a running strategy go to the sandbox'
-          }
-        >
-          {isLive ? 'Live' : 'Analyzer'}
-        </span>
-        <span className="shrink-0 text-xs text-text-3">{running.length} running</span>
+        <span className="ml-auto shrink-0 text-xs text-text-3">{running.length} running</span>
       </div>
 
       <div className={cn('flex items-center gap-2 border-b px-3 py-2', RULE)}>
@@ -759,9 +749,11 @@ export function StrategiesPanel({ getChartContext }: Props) {
 
                   {/* Everything under the name lines up with the name, past the dot. */}
                   <div className="flex flex-col gap-2 pl-3.5">
-                    <div className="font-mono text-xs text-text-2">
+                    <div className="flex items-center gap-2 font-mono text-xs text-text-2">
+                      {run && <RunSide mode={run.mode} />}
+                      {/* Desktop: no process number, a run here has none. */}
                       {run
-                        ? `${run.symbol} ${run.exchange} ${run.interval} ${run.product} · pid ${run.pid}`
+                        ? `${run.symbol} ${run.exchange} ${run.interval} ${run.product}`
                         : held
                           ? `${held.symbol} ${held.exchange} ${held.interval} ${held.product}`
                           : 'No instrument set. Set one before this can start.'}
@@ -973,13 +965,10 @@ export function StrategiesPanel({ getChartContext }: Props) {
         <p className={cn(NOTE, 'mt-auto p-3')}>
           Pause ends a strategy and leaves its position for you to manage. Stop closes what it is
           holding first, which spends a spread and cannot be taken back, so it asks before it does.
-          A run lives in a hidden window of OpenAlgo, not in this page: leaving this page, or
-          closing it in a browser, stops nothing, but closing or quitting OpenAlgo, signing out or
-          restarting for an update pauses every run and leaves its positions as they are. A run
-          trades on the side it was started on, with your broker if it started in live mode and
-          against the sandbox if it started in analyzer mode; switching the mode later does not move
-          it, so its exits go where its entries went. A run keeps the script as it was when it
-          started: changes you save apply the next time it starts.
+          <RunLife /> A run trades on the side it was started on, with your broker if it started in
+          live mode and against the sandbox if it started in analyzer mode; switching the mode later
+          does not move it, so its exits go where its entries went. A run keeps the script as it was
+          when it started: changes you save apply the next time it starts.
         </p>
       </div>
     </PanelShell>
