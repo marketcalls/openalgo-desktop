@@ -611,6 +611,11 @@ impl Broker for FyersBroker {
         }
     }
 
+    /// Web `_TBT_SUFFIX`: "TCS:50" is how the web asks for the 50 levels.
+    fn symbol_depths(&self) -> &'static [u8] {
+        &[50]
+    }
+
     fn feed_room(&self) -> Option<FeedRoom> {
         Some(streaming::plan_limits::market_room(self.limiter.clone()))
     }

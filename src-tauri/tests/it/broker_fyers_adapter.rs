@@ -1352,6 +1352,9 @@ fn identity_and_capabilities() {
     assert_eq!(b.feed_depth_levels("NSE"), vec![5, 50]);
     assert_eq!(b.feed_depth_levels("NFO"), vec![5, 50]);
     assert_eq!(b.feed_depth_levels("MCX"), vec![5]);
+    // The documented way to ask for them (web docs, "On Fyers, use the `:50`
+    // suffix"), beside `"depth": 50`.
+    assert_eq!(b.symbol_depths(), &[50]);
     assert!(b.create_depth_feed(&auth(), 20).is_err());
     assert!(matches!(
         b.create_order_feed(&auth()).unwrap(),
