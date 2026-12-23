@@ -4,7 +4,7 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { render, screen, userEvent, within } from '@/test/test-utils'
+import { render, screen, userEvent } from '@/test/test-utils'
 import type { Trade } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({ getTrades: vi.fn() }))
@@ -50,8 +50,8 @@ const TRADES = [
 ]
 
 function count(label: string): string {
-  const card = screen.getByText(label).closest('[data-slot="card"]') as HTMLElement
-  return within(card).getByText(/^\d+$/).textContent ?? ''
+  // The summary strip: each count is the description of its term.
+  return screen.getByText(label, { selector: 'dt' }).nextElementSibling?.textContent ?? ''
 }
 
 describe('Trade book', () => {

@@ -42,7 +42,9 @@ describe('the Flow alert category', () => {
     expect(profile).toContain("key: 'flow',")
     expect(profile).toContain("label: 'Flow Workflows',")
     expect(profile).toContain("description: 'Visual workflow creation, execution, and management',")
-    expect(profile).toContain('<strong>Flow:</strong> Visual workflow execution and management')
+    expect(profile.replace(/\s+/g, ' ')).toContain(
+      '<strong className={HELP_LEAD}>Flow:</strong> Visual workflow execution and management'
+    )
   })
 
   it('is the category the Flow pages toast under', () => {

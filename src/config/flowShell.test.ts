@@ -56,8 +56,8 @@ describe('the Flow Editor menu entry (F-102)', () => {
 describe('the Flow alert category on the Profile page (F-104, F-407)', () => {
   it('describes its card as data and workflow automation, without the web Python strategies', () => {
     const profile = read('pages/Profile.tsx')
-    const card = profile.slice(profile.indexOf('<CardTitle>Data & Automation</CardTitle>'))
-    const description = card.slice(0, card.indexOf('</CardDescription>'))
+    const card = profile.slice(profile.indexOf("title: 'Data & Automation'"))
+    const description = card.slice(0, card.indexOf('categories:'))
     expect(description.replace(/\s+/g, ' ')).toContain(
       'Notifications from historical data and workflow automation'
     )
