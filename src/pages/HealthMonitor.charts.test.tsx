@@ -9,6 +9,11 @@
  * timestamp, so parsing it already gives real UTC, and the engine labels UTC
  * in IST by itself. A page that shifted the times again, or passed a formatter
  * that added the offset, would label every point 5h30m late without failing.
+ *
+ * The figures wait as skeletons only while the first read runs. A read that
+ * failed must end them, because a skeleton that never ends tells the operator
+ * the figures are still coming when none will. Desktop: the page then says
+ * what could not be read instead of drawing panels of dashes.
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
@@ -244,5 +249,41 @@ describe('HealthMonitor charts', () => {
     expect(memory.destroyed).toBe(1)
     expect(fd.host.innerHTML).toBe('')
     expect(memory.host.innerHTML).toBe('')
+  })
+})
+
+const STATS_PANELS = ['File Descriptor Stats', 'Memory Stats', 'Connection Stats', 'Status Summary']
+
+function panel(title: string): HTMLElement {
+  const found = screen.getByText(title).closest<HTMLElement>('[data-slot="card"]')
+  if (!found) throw new Error(`no panel around ${title}`)
+  return found
+}
+
+const skeletons = (title: string) => panel(title).querySelectorAll('[data-slot="skeleton"]').length
+
+describe('HealthMonitor 24 h figures', () => {
+  it('waits as skeletons while the first read runs, then says what could not be read', async () => {
+    let fail: (reason: Error) => void = () => {}
+    const pending = new Promise<never>((_resolve, reject) => {
+      fail = reject
+    })
+    harness.api.getCurrentMetrics.mockReturnValue(pending)
+    harness.api.getMetricsHistory.mockReturnValue(pending)
+    harness.api.getHealthStats.mockReturnValue(pending)
+    harness.api.getActiveAlerts.mockReturnValue(pending)
+
+    render(<HealthMonitor />)
+
+    // Status Summary has four rows, the other three panels five.
+    expect(STATS_PANELS.map(skeletons)).toEqual([5, 5, 5, 4])
+    expect(skeletons('Records Saved')).toBeGreaterThan(0)
+
+    await act(async () => fail(new Error('health service unreachable')))
+
+    await waitFor(() => expect(screen.getByText('Statistics')).toBeInTheDocument())
+    expect(panel('Statistics')).toHaveTextContent('Could not read the statistics.')
+    for (const title of STATS_PANELS) expect(screen.queryByText(title)).toBeNull()
+    expect(document.querySelectorAll('[data-slot="skeleton"]')).toHaveLength(0)
   })
 })

@@ -1,5 +1,6 @@
 import { type EmptyHealthStats, type HealthStats, hasHealthSamples } from '@/api/health'
-import { Card, CardContent } from '@/components/ui/card'
+import { RULE_LINE } from '@/lib/classes'
+import { cn } from '@/lib/utils'
 
 /**
  * Desktop: an empty statistics window has no figures to show (the groups
@@ -8,11 +9,9 @@ import { Card, CardContent } from '@/components/ui/card'
 export function NoHealthSamples({ stats }: { stats: HealthStats | EmptyHealthStats | null }) {
   if (!stats || hasHealthSamples(stats)) return null
   return (
-    <Card>
-      <CardContent className="p-4 text-sm text-muted-foreground">
-        No health samples in the last {stats.time_period_hours} hours yet. OpenAlgo records one
-        every minute while it runs; check back shortly.
-      </CardContent>
-    </Card>
+    <p className={cn('border-b px-3 py-3 text-sm leading-5 text-text-2 xl:px-4', RULE_LINE)}>
+      No health samples in the last {stats.time_period_hours} hours yet. OpenAlgo records one every
+      minute while it runs; check back shortly.
+    </p>
   )
 }

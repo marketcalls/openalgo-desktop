@@ -19,6 +19,6 @@ describe('readTime', () => {
   })
 
   it('says nothing was read', () => {
-    expect(readTime(null, now)).toBe('-')
+    expect(readTime(null, now)).toBe('--')
   })
 })

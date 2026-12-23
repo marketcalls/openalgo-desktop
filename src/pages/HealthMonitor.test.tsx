@@ -277,9 +277,19 @@ describe('Health Monitor', () => {
     )
     render(<HealthMonitor />)
 
-    expect(await screen.findByText('Records Saved')).toBeInTheDocument()
-    expect(screen.getByText('2 not saved')).toBeInTheDocument()
+    expect(await screen.findByText('2 not saved')).toBeInTheDocument()
+    expect(card('Records Saved')).toHaveAttribute('data-level', 'warn')
     expect(screen.getByText(/Some records were not saved/)).toBeInTheDocument()
+  })
+
+  // An unknown sample is not a failed one: it takes the quiet tag.
+  it('tags an unknown sample as unknown, not as a failure', async () => {
+    api.getMetricsHistory.mockResolvedValue([{ ...SAMPLE, overall_status: 'unknown' }])
+    render(<HealthMonitor />)
+
+    const tag = await within(card('Recent Metrics')).findByText('unknown')
+    expect(tag.className).toContain('bg-raised')
+    expect(tag.className).not.toContain('bg-loss-soft')
   })
 
   it('reaches Resolve from the keyboard and resolves with Enter', async () => {

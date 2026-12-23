@@ -1,10 +1,14 @@
 import { useState } from 'react'
 import { type HeldOrder, markHeldOrderNotPlaced } from '@/api/health'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { CardContent } from '@/components/ui/card'
 import { showToast } from '@/utils/toast'
+import { Panel } from './HealthParts'
 import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
+
+/** 44 high on a phone, where it is tapped. */
+const ACTION = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
 
 const heldKey = (order: HeldOrder) => `${order.owner}:${order.id}`
 
@@ -52,82 +56,91 @@ export function UnconfirmedOrders({
     return notRefreshed ? <UnconfirmedNotKnown read={read} /> : null
   }
   return (
-    <Card className="border-destructive/50">
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2 text-destructive">
-          Unconfirmed Orders ({orders.length})
-        </CardTitle>
-        <CardDescription>
+    <Panel
+      title={`Unconfirmed Orders (${orders.length})`}
+      titleClassName="text-loss"
+      className="border-r-0"
+    >
+      <div className="space-y-1 border-b border-grid px-(--card-pad) py-2 text-xs leading-4 text-text-2">
+        <p>
           The broker did not confirm these orders and does not show them. They are not sent again.
           Check the broker's order book and trade book; if an order is not there, mark it as not
           placed to resume.
-        </CardDescription>
+        </p>
         {notRefreshed && (
-          <p className="text-sm text-yellow-800 dark:text-yellow-400">
+          <p className="font-medium text-warning">
             Could not refresh this list at {readTime(read.failedAt)}; shown as read at{' '}
             {readTime(read.readAt)}. An order may have been found or settled since.
           </p>
         )}
-      </CardHeader>
-      <CardContent>
-        <div className="space-y-3">
-          {orders.map((order) => (
-            <div
-              key={heldKey(order)}
-              className="rounded-lg border border-red-500/50 bg-red-500/10 p-3 flex items-start justify-between gap-4"
-            >
-              <div>
-                <p className="font-medium">
-                  {order.action} {order.quantity} {order.symbol} ({order.exchange})
-                </p>
-                <p className="text-sm text-neutral-600 dark:text-muted-foreground">
-                  {order.message}
-                </p>
-                <p className="text-xs text-neutral-600 dark:text-muted-foreground">
-                  Since {order.since}
-                </p>
-              </div>
+      </div>
+      <ul>
+        {orders.map((order) => (
+          <li
+            key={heldKey(order)}
+            className="flex flex-col gap-2 border-b border-grid bg-loss-soft px-(--card-pad) py-2 last:border-b-0 md:flex-row md:items-center md:gap-4"
+          >
+            <div className="min-w-0 flex-1">
+              <p className="font-mono text-sm leading-5 font-medium break-words text-foreground">
+                {order.action} {order.quantity} {order.symbol} ({order.exchange})
+              </p>
+              <p className="text-xs leading-4 text-text-2">{order.message}</p>
+              <p className="text-xs leading-4 text-text-2">
+                Since <span className="font-mono">{order.since}</span>
+              </p>
+            </div>
+            <div className="flex shrink-0 gap-2">
               {confirmingHeld === heldKey(order) ? (
-                <div className="flex gap-2">
-                  <Button variant="destructive" size="sm" onClick={() => handleNotPlaced(order)}>
+                <>
+                  <Button
+                    variant="danger-outline"
+                    size="sm"
+                    className={ACTION}
+                    onClick={() => handleNotPlaced(order)}
+                  >
                     Confirm not placed
                   </Button>
-                  <Button variant="outline" size="sm" onClick={() => setConfirmingHeld(null)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className={ACTION}
+                    onClick={() => setConfirmingHeld(null)}
+                  >
                     Cancel
                   </Button>
-                </div>
+                </>
               ) : (
                 <Button
                   variant="outline"
                   size="sm"
+                  className={ACTION}
                   onClick={() => setConfirmingHeld(heldKey(order))}
                 >
                   Not placed
                 </Button>
               )}
             </div>
-          ))}
-        </div>
-      </CardContent>
-    </Card>
+          </li>
+        ))}
+      </ul>
+    </Panel>
   )
 }
 
 /** The list could not be read now, and there is none to show as last read. */
 function UnconfirmedNotKnown({ read }: { read: HealthRead<HeldOrder[]> }) {
   return (
-    <Card className="border-yellow-500/50">
-      <CardHeader>
-        <CardTitle className="text-yellow-800 dark:text-yellow-400">
-          Unconfirmed Orders: not known
-        </CardTitle>
-        <CardDescription>
-          {read.data === null
-            ? 'OpenAlgo could not read the orders waiting for your decision, so this page cannot show whether there are any.'
-            : `There were none when last read at ${readTime(read.readAt)}, but the refresh at ${readTime(read.failedAt)} failed, so a newer one may not show.`}{' '}
-          {STILL_HELD}
-        </CardDescription>
-      </CardHeader>
-    </Card>
+    <Panel
+      title="Unconfirmed Orders: not known"
+      titleClassName="text-warning"
+      className="border-r-0"
+    >
+      <CardContent className="text-sm leading-5 text-text-2">
+        {read.data === null
+          ? 'OpenAlgo could not read the orders waiting for your decision, so this page cannot show whether there are any.'
+          : `There were none when last read at ${readTime(read.readAt)}, but the refresh at ${readTime(read.failedAt)} failed, so a newer one may not show.`}{' '}
+        {STILL_HELD}
+      </CardContent>
+    </Panel>
   )
 }

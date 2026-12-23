@@ -22,21 +22,7 @@
  * every point 5h30m late.
  */
 
-import {
-  Activity,
-  AlertCircle,
-  CheckCircle,
-  Database,
-  Download,
-  HardDrive,
-  Loader2,
-  MemoryStick,
-  Network,
-  RefreshCw,
-  Server,
-  WifiOff,
-  XCircle,
-} from 'lucide-react'
+import { Activity, Download, RefreshCw } from 'lucide-react'
 import {
   type Chart,
   type ChartTheme,
@@ -44,26 +30,51 @@ import {
   type PriceFormat,
   type SeriesApi,
 } from 'openalgo-charts'
-import { useEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useRef, useState } from 'react'
 import {
   acknowledgeAlert,
+  type CurrentMetrics,
   exportMetricsCSV,
   type HealthAlert,
+  type HealthStats,
   type HistoricalMetric,
   hasHealthSamples,
   resolveAlert,
 } from '@/api/health'
 import { AppHealthCards } from '@/components/desktop/health/AppHealthCards'
 import { FeedConnectionsCard } from '@/components/desktop/health/FeedConnectionsCard'
+import {
+  CELL,
+  ListRow,
+  Panel,
+  RowField,
+  SkeletonListRows,
+  STATUS_DOT,
+  type Status,
+  StatusIcon,
+} from '@/components/desktop/health/HealthParts'
+import { HostPanels } from '@/components/desktop/health/HostPanels'
 import { NoHealthSamples } from '@/components/desktop/health/NoHealthSamples'
 import { NotRefreshed, NotRefreshedCard } from '@/components/desktop/health/NotRefreshed'
-import { formatAge, readTime, sampleFreshness } from '@/components/desktop/health/sampleFreshness'
+import {
+  formatAge,
+  readTime,
+  type SampleFreshness,
+  sampleFreshness,
+} from '@/components/desktop/health/sampleFreshness'
 import { UnconfirmedOrders } from '@/components/desktop/health/UnconfirmedOrders'
-import { REFRESH_INTERVAL_MS, useHealthReads } from '@/components/desktop/health/useHealthReads'
-// Alert components removed - using custom styled divs for theme compatibility
+import {
+  type HealthRead,
+  notReadYet,
+  REFRESH_INTERVAL_MS,
+  useHealthReads,
+} from '@/components/desktop/health/useHealthReads'
+import { HEAD } from '@/components/log-pages/parts'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { CardContent } from '@/components/ui/card'
+import { type KeyValueItem, KeyValueList } from '@/components/ui/key-value-list'
+import { Skeleton } from '@/components/ui/skeleton'
 import {
   Table,
   TableBody,
@@ -72,6 +83,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useMediaQuery } from '@/hooks/useMediaQuery'
+import { BELOW_LG_QUERY } from '@/lib/breakpoints'
+import { MISSING, RULE } from '@/lib/classes'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { cn } from '@/lib/utils'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
@@ -84,65 +98,89 @@ const MAX_CHART_POINTS = 1200
 const NO_HISTORY: HistoricalMetric[] = []
 const NO_ALERTS: HealthAlert[] = []
 
-interface MetricCardProps {
-  title: string
-  icon: React.ElementType
-  value: string | number
-  subtitle?: string
-  status: 'pass' | 'warn' | 'fail' | 'unknown'
-  loading?: boolean
+// Only a figure in trouble takes a colour; a passing one stays in ink.
+const STATUS_VALUE: Record<Status, string> = {
+  pass: 'text-foreground',
+  warn: 'text-warning',
+  fail: 'text-loss',
+  unknown: 'text-text-2',
 }
 
-function MetricCard({ title, icon: Icon, value, subtitle, status, loading }: MetricCardProps) {
-  // Color mappings matching Latency Dashboard style
-  const valueColors = {
-    pass: 'text-green-700 dark:text-green-500',
-    warn: 'text-yellow-800 dark:text-yellow-500',
-    fail: 'text-red-500',
-    unknown: 'text-primary',
-  }
+const STATUS_BAND: Record<Status, string> = {
+  pass: 'bg-profit-soft border-profit/40',
+  warn: 'bg-warning-soft border-warning/40',
+  fail: 'bg-loss-soft border-loss/40',
+  unknown: 'bg-raised border-line',
+}
 
-  const iconColors = {
-    pass: 'text-green-500 opacity-20',
-    warn: 'text-yellow-500 opacity-20',
-    fail: 'text-red-500 opacity-20',
-    unknown: 'text-primary opacity-20',
-  }
+const STATUS_TAG = {
+  pass: 'profit',
+  warn: 'warning',
+  fail: 'loss',
+  unknown: 'secondary',
+} as const satisfies Record<Status, string>
 
+const ALERT_ROW: Record<HealthAlert['severity'], string> = {
+  warn: 'bg-warning-soft',
+  fail: 'bg-loss-soft',
+}
+
+/** A button in an alert's row: 24 px, and a 44 px target on a phone. */
+const ROW_ACTION = 'max-md:h-11 max-md:px-[15px] max-md:text-sm'
+
+interface MetricCellProps {
+  title: string
+  value: string | number
+  subtitle?: string
+  status: Status
+  loading?: boolean
+  className?: string
+}
+
+/** One figure of the metric strip: status dot and label, the value, its caption. */
+function MetricCell({ title, value, subtitle, status, loading, className }: MetricCellProps) {
   return (
-    <Card>
-      <CardContent className="p-4">
-        {loading ? (
-          <div className="flex items-center justify-center py-6">
-            <Loader2 className="h-6 w-6 animate-spin text-muted-foreground" />
-          </div>
-        ) : (
-          <div className="flex items-center justify-between">
-            <div>
-              <p className="text-sm text-muted-foreground">{title}</p>
-              <p className={cn('text-2xl font-bold', valueColors[status])}>{value}</p>
-              {subtitle && <p className="text-xs text-muted-foreground">{subtitle}</p>}
-            </div>
-            <Icon className={cn('h-8 w-8', iconColors[status])} />
-          </div>
-        )}
-      </CardContent>
-    </Card>
+    <div
+      className={cn(
+        'flex min-w-0 flex-col gap-1 border-r border-b border-line px-3 py-3 xl:px-4',
+        RULE,
+        className
+      )}
+    >
+      <span className="flex items-start gap-1.5 text-xs leading-4 font-medium tracking-[0.06em] text-text-3 uppercase font-stretch-[90%]">
+        <span
+          aria-hidden="true"
+          className={cn('mt-[5px] size-1.5 shrink-0 rounded-full', STATUS_DOT[status])}
+        />
+        {title}
+      </span>
+      {loading ? (
+        <>
+          <Skeleton className="my-1 h-4 w-20" />
+          <Skeleton className="h-3 w-16" />
+        </>
+      ) : (
+        <>
+          <span className={cn('font-mono text-lg leading-6 font-medium', STATUS_VALUE[status])}>
+            {value}
+          </span>
+          {subtitle && <span className="truncate text-xs leading-4 text-text-3">{subtitle}</span>}
+        </>
+      )}
+    </div>
   )
 }
 
-function StatusIcon({ status }: { status: 'pass' | 'warn' | 'fail' | 'unknown' }) {
-  if (status === 'pass') return <CheckCircle className="h-4 w-4 text-green-500" />
-  if (status === 'warn') return <AlertCircle className="h-4 w-4 text-yellow-500" />
-  if (status === 'fail') return <XCircle className="h-4 w-4 text-red-500" />
-  return <WifiOff className="h-4 w-4 text-muted-foreground" />
+/** A warning or failure count takes its colour only when there is one. */
+function flagged(count: number, tone: string): ReactNode {
+  return count > 0 ? <span className={tone}>{count}</span> : count
 }
 
 const IST_TIME_ZONE = 'Asia/Kolkata'
 
 function formatIstDateTime(timestamp: string, options?: Intl.DateTimeFormatOptions): string {
   const date = new Date(timestamp)
-  if (Number.isNaN(date.getTime())) return '-'
+  if (Number.isNaN(date.getTime())) return '--'
   return new Intl.DateTimeFormat('en-IN', {
     timeZone: IST_TIME_ZONE,
     year: 'numeric',
@@ -248,6 +286,8 @@ export default function HealthMonitor() {
   const memoryChartRef = useRef<MetricChart | null>(null)
   const mode = useThemeStore((state) => state.mode)
   const appMode = useThemeStore((state) => state.appMode)
+  // Below 1024 the tables read as rows; the test environment answers false and keeps the tables.
+  const listRows = useMediaQuery(BELOW_LG_QUERY)
 
   // Fetch all data
   const fetchData = async (displayToast = false) => {
@@ -395,532 +435,491 @@ export default function HealthMonitor() {
     showToast.success('Exporting metrics to CSV', 'monitoring')
   }
 
-  if (loading) {
-    return (
-      <div className="flex items-center justify-center min-h-screen">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    )
-  }
-
   // Desktop: a missing or stale sample is UNKNOWN, never the PASS it last showed.
   // A WARN or FAIL last read stays, with when it was read, after a failed refresh.
   const { overallStatus, verdictReadAt, sampleAge, staleReason, cardStatus } = sampleFreshness(
     reads.current
   )
-  const metricsPending = !currentMetrics && reads.current.failedAt === null
+  const samples = stats && hasHealthSamples(stats) ? stats : null
 
   return (
-    <div className="container mx-auto p-6 space-y-6">
-      {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-3xl font-bold tracking-tight">System Health Monitor</h1>
-          <p className="text-muted-foreground mt-1">
-            Real-time infrastructure monitoring • Updates every 10 seconds
-          </p>
-        </div>
-        <div className="flex items-center gap-2">
-          <Button variant="outline" size="sm" onClick={() => fetchData(true)} disabled={refreshing}>
-            <RefreshCw className={cn('h-4 w-4 mr-2', refreshing && 'animate-spin')} />
+    <div data-page-flush className="flex min-w-0 flex-col">
+      <div
+        className={cn(
+          'flex flex-col gap-3 border-b border-line bg-surface px-3 py-3 md:min-h-12 md:flex-row md:items-center md:gap-4 md:py-2 xl:px-4',
+          RULE
+        )}
+      >
+        <h1 className="sr-only">System Health Monitor</h1>
+        <p className="min-w-0 flex-1 text-sm leading-5 text-text-2 md:truncate">
+          Real-time infrastructure monitoring • Updates every 10 seconds
+        </p>
+        <div className="grid auto-cols-fr grid-flow-col gap-2 md:flex md:shrink-0 md:items-center">
+          <Button
+            variant="outline"
+            className="max-md:h-11"
+            onClick={() => fetchData(true)}
+            disabled={refreshing || loading}
+          >
+            <RefreshCw className={cn(refreshing && 'animate-spin')} />
             Refresh
           </Button>
+          {/* A state, not an action: on reads as the current thing, in the accent. */}
           <Button
-            variant={autoRefresh ? 'default' : 'outline'}
-            size="sm"
+            variant="outline"
+            className={cn(
+              'max-md:h-11',
+              autoRefresh &&
+                'border-brand bg-brand-soft text-brand hover:bg-brand-soft hover:text-brand active:bg-brand-soft'
+            )}
             onClick={() => setAutoRefresh(!autoRefresh)}
+            disabled={loading}
           >
-            <Activity className="h-4 w-4 mr-2" />
+            <Activity />
             Auto: {autoRefresh ? 'ON' : 'OFF'}
           </Button>
-          <Button variant="outline" size="sm" onClick={handleExport}>
-            <Download className="h-4 w-4 mr-2" />
+          <Button
+            variant="outline"
+            className="max-md:h-11"
+            onClick={handleExport}
+            disabled={loading}
+          >
+            <Download />
             Export CSV
           </Button>
         </div>
       </div>
 
-      {/* Overall Status Banner */}
       {(currentMetrics || staleReason) && (
         <div
           className={cn(
-            'rounded-lg border p-4 flex items-center gap-4',
-            overallStatus === 'pass' && 'border-green-500/50 bg-green-500/10',
-            overallStatus === 'warn' && 'border-yellow-500/50 bg-yellow-500/10',
-            overallStatus === 'fail' && 'border-red-500/50 bg-red-500/10',
-            overallStatus === 'unknown' && 'border-muted-foreground/40 bg-muted/40'
+            'flex flex-wrap items-center gap-x-3 gap-y-0.5 border-b px-3 py-2.5 xl:px-4',
+            RULE,
+            STATUS_BAND[overallStatus]
           )}
         >
           <StatusIcon status={overallStatus} />
-          <div>
-            <p className="font-semibold">
-              System Status: {overallStatus.toUpperCase()}
-              {verdictReadAt !== null && ` when last read at ${readTime(verdictReadAt)}`}
+          <p className="text-sm leading-5 font-semibold text-foreground">
+            System Status: {overallStatus.toUpperCase()}
+            {verdictReadAt !== null && ` when last read at ${readTime(verdictReadAt)}`}
+          </p>
+          {currentMetrics && (
+            <p className="text-xs leading-4 text-text-2 max-md:basis-full max-md:pl-7">
+              Last updated (IST):{' '}
+              <span className="font-mono">{formatIstDateTime(currentMetrics.timestamp)}</span>
+              {sampleAge !== null && ` (${formatAge(sampleAge)})`}
             </p>
-            {currentMetrics && (
-              <p className="text-sm text-neutral-600 dark:text-muted-foreground">
-                Last updated (IST): {formatIstDateTime(currentMetrics.timestamp)}
-                {sampleAge !== null && ` (${formatAge(sampleAge)})`}
-              </p>
-            )}
-            {staleReason && (
-              <p className="text-sm text-neutral-600 dark:text-muted-foreground">{staleReason}</p>
-            )}
-          </div>
+          )}
+          {staleReason && (
+            <p className="basis-full pl-7 text-xs leading-4 text-text-2">{staleReason}</p>
+          )}
         </div>
       )}
 
-      {/* Metric Cards */}
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-5">
-        <MetricCard
-          title={currentMetrics?.fd.limit == null ? 'Process Handles' : 'File Descriptors'}
-          icon={HardDrive}
-          value={
-            currentMetrics
-              ? currentMetrics.fd.limit != null
-                ? `${currentMetrics.fd.count} / ${currentMetrics.fd.limit}`
-                : `${currentMetrics.fd.count}`
-              : '-'
-          }
-          subtitle={
-            currentMetrics
-              ? currentMetrics.fd.limit != null
-                ? `${(currentMetrics.fd.usage_percent ?? 0).toFixed(1)}% used`
-                : `threshold: ${currentMetrics.fd.status === 'pass' ? 'OK' : currentMetrics.fd.status}`
-              : undefined
-          }
-          status={cardStatus(currentMetrics?.fd.status)}
-          loading={metricsPending}
+      {/* What asks for action sits under the status it explains. */}
+      <UnconfirmedOrders read={reads.held} onResolved={() => fetchData()} />
+      <NotRefreshedCard title="Active Alerts" read={reads.alerts} what="the alerts" />
+      {alerts.length > 0 && (
+        <AlertsPanel
+          read={reads.alerts}
+          alerts={alerts}
+          onAcknowledge={handleAcknowledgeAlert}
+          onResolve={handleResolveAlert}
         />
-        <MetricCard
-          title="Memory Usage"
-          icon={MemoryStick}
-          value={currentMetrics ? `${(currentMetrics.memory.rss_mb ?? 0).toFixed(1)} MB` : '-'}
-          subtitle={
-            currentMetrics
-              ? `${(currentMetrics.memory.percent ?? 0).toFixed(1)}% of system`
-              : undefined
-          }
-          status={cardStatus(currentMetrics?.memory.status)}
-          loading={metricsPending}
-        />
-        <MetricCard
-          title="Database Connections"
-          icon={Database}
-          value={currentMetrics?.database.total ?? '-'}
-          subtitle="Active connections"
-          status={cardStatus(currentMetrics?.database.status)}
-          loading={metricsPending}
-        />
-        <MetricCard
-          title="WebSocket Connections"
-          icon={Network}
-          value={currentMetrics?.websocket.total ?? '-'}
-          subtitle={
-            currentMetrics ? `${currentMetrics.websocket.total_symbols} symbols` : undefined
-          }
-          status={cardStatus(currentMetrics?.websocket.status)}
-          loading={metricsPending}
-        />
-        <MetricCard
-          title="Active Threads"
-          icon={Server}
-          value={currentMetrics?.threads.count ?? '-'}
-          subtitle={
-            currentMetrics
-              ? currentMetrics.threads.stuck > 0
-                ? `${currentMetrics.threads.stuck} stuck`
-                : 'None stuck'
-              : undefined
-          }
-          status={cardStatus(currentMetrics?.threads.status)}
-          loading={metricsPending}
-        />
-      </div>
+      )}
 
-      <AppHealthCards read={reads.current} />
-      <FeedConnectionsCard read={reads.current} />
+      <MetricStrip
+        loading={notReadYet(reads.current)}
+        currentMetrics={currentMetrics}
+        cardStatus={cardStatus}
+      />
 
-      {/* Charts - Placed above Top Memory Processes */}
-      <div className="grid gap-4 lg:grid-cols-2">
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">File Descriptors (6h)</CardTitle>
-            <CardDescription>Historical FD usage over the last 6 hours</CardDescription>
+      <AppHealthCards read={reads.current}>
+        <FeedConnectionsCard read={reads.current} />
+      </AppHealthCards>
+
+      <div className="overflow-hidden">
+        <div className="-mr-px grid lg:grid-cols-2">
+          <Panel
+            title="File Descriptors (6h)"
+            description="Historical FD usage over the last 6 hours"
+          >
             <NotRefreshed read={reads.history} what="this chart" />
-          </CardHeader>
-          <CardContent>
-            <div ref={fdChartContainerRef} className="w-full h-[300px]" />
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-lg">Memory Usage (6h)</CardTitle>
-            <CardDescription>
-              Historical memory consumption in MB over the last 6 hours
-            </CardDescription>
+            <CardContent>
+              <div ref={fdChartContainerRef} className="h-[200px] w-full xl:h-60" />
+            </CardContent>
+          </Panel>
+          <Panel
+            title="Memory Usage (6h)"
+            description="Historical memory consumption in MB over the last 6 hours"
+          >
             <NotRefreshed read={reads.history} what="this chart" />
-          </CardHeader>
-          <CardContent>
-            <div ref={memoryChartContainerRef} className="w-full h-[300px]" />
-          </CardContent>
-        </Card>
+            <CardContent>
+              <div ref={memoryChartContainerRef} className="h-[200px] w-full xl:h-60" />
+            </CardContent>
+          </Panel>
+        </div>
       </div>
 
       <NotRefreshedCard title="Statistics" read={reads.stats} what="the statistics" />
-
       <NoHealthSamples stats={stats} />
-
-      {/* Statistics - 2x2 grid for balanced layout */}
-      {stats && hasHealthSamples(stats) && (
-        <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">File Descriptor Stats</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Current:</dt>
-                  <dd className="font-medium">{stats.fd.current}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Average:</dt>
-                  <dd className="font-medium">{stats.fd.avg.toFixed(1)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Min / Max:</dt>
-                  <dd className="font-medium">
-                    {stats.fd.min} / {stats.fd.max}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Warnings:</dt>
-                  <dd className="font-medium text-yellow-600 dark:text-yellow-400">
-                    {stats.fd.warn_count}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Failures:</dt>
-                  <dd className="font-medium text-red-600 dark:text-red-400">
-                    {stats.fd.fail_count}
-                  </dd>
-                </div>
-              </dl>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Memory Stats</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Current:</dt>
-                  <dd className="font-medium">{stats.memory.current_mb.toFixed(1)} MB</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Average:</dt>
-                  <dd className="font-medium">{stats.memory.avg_mb.toFixed(1)} MB</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Min / Max:</dt>
-                  <dd className="font-medium">
-                    {stats.memory.min_mb.toFixed(1)} / {stats.memory.max_mb.toFixed(1)} MB
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Warnings:</dt>
-                  <dd className="font-medium text-yellow-600 dark:text-yellow-400">
-                    {stats.memory.warn_count}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Failures:</dt>
-                  <dd className="font-medium text-red-600 dark:text-red-400">
-                    {stats.memory.fail_count}
-                  </dd>
-                </div>
-              </dl>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Connection Stats</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">DB Current:</dt>
-                  <dd className="font-medium">{stats.database.current}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">DB Average:</dt>
-                  <dd className="font-medium">{stats.database.avg.toFixed(1)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">WS Current:</dt>
-                  <dd className="font-medium">{stats.websocket.current}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">WS Average:</dt>
-                  <dd className="font-medium">{stats.websocket.avg.toFixed(1)}</dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Threads:</dt>
-                  <dd className="font-medium">{stats.threads.current}</dd>
-                </div>
-              </dl>
-            </CardContent>
-          </Card>
-
-          <Card>
-            <CardHeader className="pb-3">
-              <CardTitle className="text-base">Status Summary</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <dl className="space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Overall (Pass/Warn/Fail):</dt>
-                  <dd className="font-medium">
-                    {stats.status?.overall
-                      ? `${stats.status.overall.pass}/${stats.status.overall.warn}/${stats.status.overall.fail}`
-                      : '-'}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">DB Warn/Fail:</dt>
-                  <dd className="font-medium">
-                    {stats.status?.database
-                      ? `${stats.status.database.warn}/${stats.status.database.fail}`
-                      : '-'}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">WS Warn/Fail:</dt>
-                  <dd className="font-medium">
-                    {stats.status?.websocket
-                      ? `${stats.status.websocket.warn}/${stats.status.websocket.fail}`
-                      : '-'}
-                  </dd>
-                </div>
-                <div className="flex justify-between">
-                  <dt className="text-muted-foreground">Threads Warn/Fail:</dt>
-                  <dd className="font-medium">
-                    {stats.status?.threads
-                      ? `${stats.status.threads.warn}/${stats.status.threads.fail}`
-                      : '-'}
-                  </dd>
-                </div>
-              </dl>
-            </CardContent>
-          </Card>
-        </div>
+      {(samples || notReadYet(reads.stats)) && (
+        <StatsPanels loading={notReadYet(reads.stats)} stats={samples} />
       )}
 
-      {/* Top Memory Processes */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Top Memory Processes</CardTitle>
-          <CardDescription>
-            Memory used by OpenAlgo's own process, not the rest of the computer
-          </CardDescription>
-          <NotRefreshed read={reads.current} what="this list" />
-        </CardHeader>
-        <CardContent>
-          {currentMetrics?.processes && currentMetrics.processes.length > 0 ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Process</TableHead>
-                  <TableHead className="text-right">PID</TableHead>
-                  <TableHead className="text-right">RSS (MB)</TableHead>
-                  <TableHead className="text-right">VMS (MB)</TableHead>
-                  <TableHead className="text-right">Mem %</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {currentMetrics.processes.map((proc) => (
-                  <TableRow key={`${proc.pid}-${proc.name}`}>
-                    <TableCell className="font-medium">{proc.name}</TableCell>
-                    <TableCell className="text-right font-mono text-xs">
-                      {proc.pid ?? '-'}
-                    </TableCell>
-                    <TableCell className="text-right">{proc.rss_mb.toFixed(1)}</TableCell>
-                    <TableCell className="text-right">{proc.vms_mb.toFixed(1)}</TableCell>
-                    <TableCell className="text-right">{proc.memory_percent.toFixed(2)}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : currentMetrics ? (
-            <div className="text-sm text-muted-foreground">No process data available.</div>
-          ) : null}
-        </CardContent>
-      </Card>
+      <HostPanels read={reads.current} listRows={listRows} />
 
-      {/* Thread Details */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Thread Details</CardTitle>
-          <CardDescription>Recent thread snapshot from the application</CardDescription>
-          <NotRefreshed read={reads.current} what="this list" />
-        </CardHeader>
-        <CardContent>
-          {currentMetrics?.threads.details && currentMetrics.threads.details.length > 0 ? (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Thread</TableHead>
-                  <TableHead className="text-right">ID</TableHead>
-                  <TableHead className="text-right">Daemon</TableHead>
-                  <TableHead className="text-right">Alive</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {currentMetrics.threads.details.map((thread) => (
-                  <TableRow key={`${thread.id}-${thread.name}`}>
-                    <TableCell className="font-medium">{thread.name}</TableCell>
-                    <TableCell className="text-right font-mono text-xs">
-                      {thread.id ?? '-'}
-                    </TableCell>
-                    <TableCell className="text-right">{thread.daemon ? 'Yes' : 'No'}</TableCell>
-                    <TableCell className="text-right">{thread.alive ? 'Yes' : 'No'}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : currentMetrics ? (
-            <div className="text-sm text-muted-foreground">No thread details available.</div>
-          ) : null}
-        </CardContent>
-      </Card>
-
-      <UnconfirmedOrders read={reads.held} onResolved={() => fetchData()} />
-
-      <NotRefreshedCard title="Active Alerts" read={reads.alerts} what="the alerts" />
-
-      {/* Active Alerts */}
-      {alerts.length > 0 && (
-        <Card className="border-destructive/50">
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-destructive">
-              <AlertCircle className="h-5 w-5" />
-              Active Alerts ({alerts.length})
-            </CardTitle>
-            <CardDescription>System health alerts requiring attention</CardDescription>
-            <NotRefreshed read={reads.alerts} what="the alerts" />
-          </CardHeader>
-          <CardContent>
-            <div className="space-y-3">
-              {alerts.map((alert) => (
-                <div
-                  key={alert.id}
-                  className={cn(
-                    'rounded-lg border p-3 flex items-start justify-between gap-4',
-                    alert.severity === 'fail' && 'border-red-500/50 bg-red-500/10',
-                    alert.severity === 'warn' && 'border-yellow-500/50 bg-yellow-500/10'
-                  )}
-                >
-                  <div className="flex items-start gap-3">
-                    <StatusIcon status={alert.severity} />
-                    <div>
-                      <p className="font-medium">
-                        {alert.alert_type.replace(/_/g, ' ').toUpperCase()}
-                      </p>
-                      <p className="text-sm text-neutral-600 dark:text-muted-foreground">
-                        {alert.message}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    {!alert.acknowledged && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleAcknowledgeAlert(alert.id)}
-                      >
-                        Acknowledge
-                      </Button>
-                    )}
-                    {alert.resolvable && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => handleResolveAlert(alert.id)}
-                      >
-                        Resolve
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              ))}
-            </div>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Recent Metrics Table */}
-      <Card>
-        <CardHeader>
-          <CardTitle className="text-lg">Recent Metrics</CardTitle>
-          <CardDescription>Last 20 samples from the monitoring system</CardDescription>
-          <NotRefreshed read={reads.history} what="these samples" />
-        </CardHeader>
-        <CardContent>
-          {reads.history.data !== null && (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Time</TableHead>
-                  <TableHead className="text-right">FDs</TableHead>
-                  <TableHead className="text-right">Memory (MB)</TableHead>
-                  <TableHead className="text-right">DB Conns</TableHead>
-                  <TableHead className="text-right">WS Conns</TableHead>
-                  <TableHead className="text-right">Threads</TableHead>
-                  <TableHead>Status</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {historicalMetrics
-                  .slice(-20)
-                  .reverse()
-                  .map((metric, idx) => (
-                    // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- no field is unique (sample times are stored to the second and the row id is not sent), and the row holds no state, so a shifted position only redraws text
-                    <TableRow key={idx}>
-                      <TableCell className="font-mono text-xs">
-                        {formatIstTime(metric.timestamp)}
-                      </TableCell>
-                      <TableCell className="text-right">{metric.fd_count}</TableCell>
-                      <TableCell className="text-right">
-                        {metric.memory_rss_mb.toFixed(1)}
-                      </TableCell>
-                      <TableCell className="text-right">{metric.db_connections}</TableCell>
-                      <TableCell className="text-right">{metric.ws_connections}</TableCell>
-                      <TableCell className="text-right">{metric.threads}</TableCell>
-                      <TableCell>
-                        <Badge
-                          variant={
-                            metric.overall_status === 'pass'
-                              ? 'default'
-                              : metric.overall_status === 'warn'
-                                ? 'secondary'
-                                : 'destructive'
-                          }
-                        >
-                          {metric.overall_status}
-                        </Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-              </TableBody>
-            </Table>
-          )}
-        </CardContent>
-      </Card>
+      <RecentMetricsPanel read={reads.history} listRows={listRows} />
     </div>
+  )
+}
+
+/** Unacknowledged and acknowledged alerts, tinted by severity. */
+function AlertsPanel({
+  read,
+  alerts,
+  onAcknowledge,
+  onResolve,
+}: {
+  read: HealthRead<HealthAlert[]>
+  alerts: HealthAlert[]
+  onAcknowledge: (alertId: number) => void
+  onResolve: (alertId: number) => void
+}) {
+  return (
+    <Panel
+      title={`Active Alerts (${alerts.length})`}
+      titleClassName="text-loss"
+      description="System health alerts requiring attention"
+      className="border-r-0"
+    >
+      <NotRefreshed read={read} what="the alerts" />
+      <ul>
+        {alerts.map((alert) => (
+          <li
+            key={alert.id}
+            className={cn(
+              'flex flex-col gap-2 border-b border-grid px-3 py-2 last:border-b-0 md:flex-row md:items-center md:gap-3 xl:px-4',
+              ALERT_ROW[alert.severity]
+            )}
+          >
+            <div className="flex min-w-0 flex-1 items-start gap-3">
+              <span className="mt-0.5">
+                <StatusIcon status={alert.severity} />
+              </span>
+              <div className="min-w-0">
+                <p className="text-sm leading-5 font-medium text-foreground">
+                  {alert.alert_type.replace(/_/g, ' ').toUpperCase()}
+                </p>
+                <p className="text-xs leading-4 text-text-2">{alert.message}</p>
+              </div>
+            </div>
+            <div className="flex shrink-0 gap-2 empty:hidden max-md:ml-7">
+              {!alert.acknowledged && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className={ROW_ACTION}
+                  onClick={() => onAcknowledge(alert.id)}
+                >
+                  Acknowledge
+                </Button>
+              )}
+              {alert.resolvable && (
+                <Button
+                  variant="outline"
+                  size="xs"
+                  className={ROW_ACTION}
+                  onClick={() => onResolve(alert.id)}
+                >
+                  Resolve
+                </Button>
+              )}
+            </div>
+          </li>
+        ))}
+      </ul>
+    </Panel>
+  )
+}
+
+const METRIC_TITLES = [
+  'File Descriptors',
+  'Memory Usage',
+  'Database Connections',
+  'WebSocket Connections',
+  'Active Threads',
+] as const
+
+/** The five live figures, each with its status dot; skeletons until the first answer. */
+function MetricStrip({
+  loading,
+  currentMetrics,
+  cardStatus,
+}: {
+  loading: boolean
+  currentMetrics: CurrentMetrics | null
+  cardStatus: SampleFreshness['cardStatus']
+}) {
+  return (
+    <div className="overflow-hidden">
+      <div className="-mr-px grid grid-cols-2 md:grid-cols-5">
+        {currentMetrics ? (
+          <LiveMetricCells metrics={currentMetrics} cardStatus={cardStatus} />
+        ) : (
+          METRIC_TITLES.map((title, index) => (
+            <MetricCell
+              key={title}
+              title={title}
+              value={MISSING}
+              status="unknown"
+              loading={loading}
+              className={cn(index === 4 && 'max-md:col-span-2')}
+            />
+          ))
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Shown as Process Handles where the host reports no descriptor limit. */
+function FileDescriptorCell({ fd, status }: { fd: CurrentMetrics['fd']; status: Status }) {
+  return (
+    <MetricCell
+      title={fd.limit == null ? 'Process Handles' : 'File Descriptors'}
+      value={fd.limit != null ? `${fd.count} / ${fd.limit}` : `${fd.count}`}
+      subtitle={
+        fd.limit != null
+          ? `${(fd.usage_percent ?? 0).toFixed(1)}% used`
+          : `threshold: ${fd.status === 'pass' ? 'OK' : fd.status}`
+      }
+      status={status}
+    />
+  )
+}
+
+function LiveMetricCells({
+  metrics,
+  cardStatus,
+}: {
+  metrics: CurrentMetrics
+  cardStatus: SampleFreshness['cardStatus']
+}) {
+  const { fd, memory, database, websocket, threads } = metrics
+  return (
+    <>
+      <FileDescriptorCell fd={fd} status={cardStatus(fd.status)} />
+      <MetricCell
+        title="Memory Usage"
+        value={`${(memory.rss_mb ?? 0).toFixed(1)} MB`}
+        subtitle={`${(memory.percent ?? 0).toFixed(1)}% of system`}
+        status={cardStatus(memory.status)}
+      />
+      <MetricCell
+        title="Database Connections"
+        value={database.total ?? MISSING}
+        subtitle="Active connections"
+        status={cardStatus(database.status)}
+      />
+      <MetricCell
+        title="WebSocket Connections"
+        value={websocket.total ?? MISSING}
+        subtitle={`${websocket.total_symbols} symbols`}
+        status={cardStatus(websocket.status)}
+      />
+      <MetricCell
+        title="Active Threads"
+        value={threads.count ?? MISSING}
+        subtitle={threads.stuck > 0 ? `${threads.stuck} stuck` : 'None stuck'}
+        status={cardStatus(threads.status)}
+        className="max-md:col-span-2"
+      />
+    </>
+  )
+}
+
+/**
+ * The 24 h figures in four panels. Values are skeletons while the first read runs; a read that
+ * failed leaves stats null, and each value then reads as the missing dash, never as loading.
+ */
+function StatsPanels({ loading, stats }: { loading: boolean; stats: HealthStats | null }) {
+  const pending = <Skeleton className="ml-auto h-3 w-12" />
+  const statsList = (items: KeyValueItem[]) => (
+    <CardContent className="py-1">
+      <KeyValueList
+        density={28}
+        items={loading && !stats ? items.map((item) => ({ ...item, value: pending })) : items}
+      />
+    </CardContent>
+  )
+  return (
+    <div className="overflow-hidden">
+      <div className="-mr-px grid md:grid-cols-2 xl:grid-cols-4">
+        <Panel title="File Descriptor Stats">
+          {statsList([
+            { label: 'Current:', value: stats?.fd.current },
+            { label: 'Average:', value: stats?.fd.avg.toFixed(1) },
+            { label: 'Min / Max:', value: stats && `${stats.fd.min} / ${stats.fd.max}` },
+            { label: 'Warnings:', value: stats && flagged(stats.fd.warn_count, 'text-warning') },
+            { label: 'Failures:', value: stats && flagged(stats.fd.fail_count, 'text-loss') },
+          ])}
+        </Panel>
+        <Panel title="Memory Stats">
+          {statsList([
+            { label: 'Current:', value: stats && `${stats.memory.current_mb.toFixed(1)} MB` },
+            { label: 'Average:', value: stats && `${stats.memory.avg_mb.toFixed(1)} MB` },
+            {
+              label: 'Min / Max:',
+              value:
+                stats && `${stats.memory.min_mb.toFixed(1)} / ${stats.memory.max_mb.toFixed(1)} MB`,
+            },
+            {
+              label: 'Warnings:',
+              value: stats && flagged(stats.memory.warn_count, 'text-warning'),
+            },
+            { label: 'Failures:', value: stats && flagged(stats.memory.fail_count, 'text-loss') },
+          ])}
+        </Panel>
+        <Panel title="Connection Stats">
+          {statsList([
+            { label: 'DB Current:', value: stats?.database.current },
+            { label: 'DB Average:', value: stats?.database.avg.toFixed(1) },
+            { label: 'WS Current:', value: stats?.websocket.current },
+            { label: 'WS Average:', value: stats?.websocket.avg.toFixed(1) },
+            { label: 'Threads:', value: stats?.threads.current },
+          ])}
+        </Panel>
+        <Panel title="Status Summary">
+          {statsList([
+            {
+              label: 'Overall (Pass/Warn/Fail):',
+              value: stats?.status?.overall
+                ? `${stats.status.overall.pass}/${stats.status.overall.warn}/${stats.status.overall.fail}`
+                : undefined,
+            },
+            {
+              label: 'DB Warn/Fail:',
+              value: stats?.status?.database
+                ? `${stats.status.database.warn}/${stats.status.database.fail}`
+                : undefined,
+            },
+            {
+              label: 'WS Warn/Fail:',
+              value: stats?.status?.websocket
+                ? `${stats.status.websocket.warn}/${stats.status.websocket.fail}`
+                : undefined,
+            },
+            {
+              label: 'Threads Warn/Fail:',
+              value: stats?.status?.threads
+                ? `${stats.status.threads.warn}/${stats.status.threads.fail}`
+                : undefined,
+            },
+          ])}
+        </Panel>
+      </div>
+    </div>
+  )
+}
+
+/** The last 20 samples, newest first: a table from 1024 up, rows below. */
+function RecentMetricsPanel({
+  read,
+  listRows,
+}: {
+  read: HealthRead<HistoricalMetric[]>
+  listRows: boolean
+}) {
+  const loading = notReadYet(read)
+  const recentMetrics = (read.data ?? NO_HISTORY).slice(-20).reverse()
+  return (
+    <Panel
+      title="Recent Metrics"
+      description="Last 20 samples from the monitoring system"
+      className="border-r-0"
+    >
+      <NotRefreshed read={read} what="these samples" />
+      {!loading && read.data === null ? null : listRows && loading ? (
+        <SkeletonListRows rows={6} />
+      ) : listRows ? (
+        <ul className="text-xs leading-4">
+          {recentMetrics.map((metric, idx) => (
+            // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- no field is unique (sample times are stored to the second and the row id is not sent), and the row holds no state, so a shifted position only redraws text
+            <ListRow key={idx}>
+              <div className="flex items-center justify-between gap-3">
+                <span className="font-mono text-sm leading-5 font-medium text-foreground">
+                  {formatIstTime(metric.timestamp)}
+                </span>
+                <Badge variant={STATUS_TAG[metric.overall_status]}>{metric.overall_status}</Badge>
+              </div>
+              <div className="flex flex-wrap gap-x-4 gap-y-1">
+                <RowField label="FDs">{metric.fd_count}</RowField>
+                <RowField label="Memory (MB)">{metric.memory_rss_mb.toFixed(1)}</RowField>
+                <RowField label="DB Conns">{metric.db_connections}</RowField>
+                <RowField label="WS Conns">{metric.ws_connections}</RowField>
+                <RowField label="Threads">{metric.threads}</RowField>
+              </div>
+            </ListRow>
+          ))}
+        </ul>
+      ) : (
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead className={HEAD}>Time</TableHead>
+              <TableHead className={cn(HEAD, 'text-right')}>FDs</TableHead>
+              <TableHead className={cn(HEAD, 'text-right')}>Memory (MB)</TableHead>
+              <TableHead className={cn(HEAD, 'text-right')}>DB Conns</TableHead>
+              <TableHead className={cn(HEAD, 'text-right')}>WS Conns</TableHead>
+              <TableHead className={cn(HEAD, 'text-right')}>Threads</TableHead>
+              <TableHead className={HEAD}>Status</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {loading
+              ? Array.from({ length: 6 }, (_, row) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder rows with no data of their own
+                  <TableRow key={row}>
+                    {Array.from({ length: 7 }, (_, cell) => (
+                      // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- placeholder cells with no data of their own
+                      <TableCell key={cell} className={CELL}>
+                        <Skeleton className={cn('h-3 w-14', cell > 0 && cell < 6 && 'ml-auto')} />
+                      </TableCell>
+                    ))}
+                  </TableRow>
+                ))
+              : recentMetrics.map((metric, idx) => (
+                  // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- no field is unique (sample times are stored to the second and the row id is not sent), and the row holds no state, so a shifted position only redraws text
+                  <TableRow key={idx}>
+                    <TableCell className={cn(CELL, 'font-mono')}>
+                      {formatIstTime(metric.timestamp)}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                      {metric.fd_count}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                      {metric.memory_rss_mb.toFixed(1)}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                      {metric.db_connections}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                      {metric.ws_connections}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'text-right font-mono')}>
+                      {metric.threads}
+                    </TableCell>
+                    <TableCell className={cn(CELL, 'py-1')}>
+                      <Badge variant={STATUS_TAG[metric.overall_status]}>
+                        {metric.overall_status}
+                      </Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+          </TableBody>
+        </Table>
+      )}
+    </Panel>
   )
 }

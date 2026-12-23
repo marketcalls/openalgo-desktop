@@ -51,6 +51,11 @@ export interface HealthRead<T> {
   failedAt: number | null
 }
 
+/** Neither an answer nor a failure has come yet: the first read is still running. */
+export function notReadYet(read: HealthRead<unknown>): boolean {
+  return read.data === null && read.failedAt === null
+}
+
 /** What each read answers. */
 interface Answers {
   current: CurrentMetrics
