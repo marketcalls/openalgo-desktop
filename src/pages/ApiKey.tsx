@@ -250,6 +250,7 @@ export default function ApiKey() {
 
   return (
     <div data-page-flush className={BODY}>
+      <h1 className="sr-only">API Key</h1>
       <div className={COLUMNS}>
         <div className="flex flex-col">
           {/* API Key Management */}
@@ -322,7 +323,7 @@ export default function ApiKey() {
           <Card className={PANEL}>
             <CardHeader>
               <CardTitle>
-                <h3>Order Execution Mode</h3>
+                <h2>Order Execution Mode</h2>
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-3">

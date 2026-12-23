@@ -125,9 +125,12 @@ export default function TelegramConfig() {
             )}
 
             <div className="space-y-2">
-              <Label>{config?.has_token ? 'Update Token (optional)' : 'Bot Token'}</Label>
+              <Label htmlFor="telegram-token">
+                {config?.has_token ? 'Update Token (optional)' : 'Bot Token'}
+              </Label>
               <div className="relative">
                 <Input
+                  id="telegram-token"
                   type={showToken ? 'text' : 'password'}
                   placeholder={
                     config?.has_token ? 'Enter new token to update' : 'Enter your bot token'
@@ -166,12 +169,13 @@ export default function TelegramConfig() {
             {/* Broadcast Toggle */}
             <div className="flex items-center justify-between gap-4">
               <div>
-                <Label>Broadcast Messages</Label>
+                <Label htmlFor="telegram-broadcast">Broadcast Messages</Label>
                 <p className="text-sm leading-5 text-text-2">
                   Allow sending broadcast messages to all users
                 </p>
               </div>
               <Switch
+                id="telegram-broadcast"
                 // The track is 28 by 16; a phone gets a 44 target around it.
                 className="relative max-md:after:absolute max-md:after:-inset-x-2 max-md:after:-inset-y-3.5"
                 checked={broadcastEnabled}
@@ -181,8 +185,9 @@ export default function TelegramConfig() {
 
             {/* Rate Limit */}
             <div className="space-y-2">
-              <Label>Rate Limit (messages per minute)</Label>
+              <Label htmlFor="telegram-rate-limit">Rate Limit (messages per minute)</Label>
               <Input
+                id="telegram-rate-limit"
                 type="number"
                 value={rateLimit}
                 onChange={(e) => setRateLimit(parseInt(e.target.value, 10) || 10)}
@@ -256,7 +261,7 @@ function SetupGuide() {
         </div>
 
         <div>
-          <h4 className="mb-2 text-sm leading-5 font-semibold text-foreground">Quick Steps:</h4>
+          <h2 className="mb-2 text-sm leading-5 font-semibold text-foreground">Quick Steps:</h2>
           <ol className="list-decimal space-y-1.5 pl-6 text-sm leading-6 text-text-2 marker:font-mono marker:text-xs marker:text-text-3">
             <li>
               Get a bot token from <strong className="text-foreground">@BotFather</strong> on

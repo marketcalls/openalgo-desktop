@@ -490,6 +490,7 @@ export default function RemoteMcp() {
               </p>
             </div>
             <Switch
+              aria-label="Remote MCP enabled"
               checked={pendingSettings.http_enabled}
               onCheckedChange={(v) => setPendingSettings({ ...pendingSettings, http_enabled: v })}
               className="mt-0.5"
@@ -512,6 +513,7 @@ export default function RemoteMcp() {
               </p>
             </div>
             <Switch
+              aria-label="Auto-approve hosted clients"
               checked={!pendingSettings.require_approval}
               onCheckedChange={(v) =>
                 setPendingSettings({ ...pendingSettings, require_approval: !v })
@@ -534,6 +536,7 @@ export default function RemoteMcp() {
               </p>
             </div>
             <Switch
+              aria-label="Allow order placement (write:orders)"
               checked={pendingSettings.write_scope_enabled}
               onCheckedChange={(v) =>
                 setPendingSettings({ ...pendingSettings, write_scope_enabled: v })
@@ -798,7 +801,11 @@ export default function RemoteMcp() {
             </div>
             <div className="flex w-full gap-2 md:w-auto">
               <Select value={auditScope} onValueChange={setAuditScope}>
-                <SelectTrigger size="sm" className="flex-1 max-md:h-11! md:w-44 md:flex-none">
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Scope"
+                  className="flex-1 max-md:h-11! md:w-44 md:flex-none"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -810,7 +817,11 @@ export default function RemoteMcp() {
                 </SelectContent>
               </Select>
               <Select value={auditOutcome} onValueChange={setAuditOutcome}>
-                <SelectTrigger size="sm" className="flex-1 max-md:h-11! md:w-44 md:flex-none">
+                <SelectTrigger
+                  size="sm"
+                  aria-label="Outcome"
+                  className="flex-1 max-md:h-11! md:w-44 md:flex-none"
+                >
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -832,7 +843,9 @@ export default function RemoteMcp() {
             <Table className={TABLE_INSET}>
               <TableHeader className="max-md:sr-only">
                 <TableRow className="hover:bg-transparent">
-                  <TableHead className="w-8" />
+                  <TableHead className="w-8">
+                    <span className="sr-only">Details</span>
+                  </TableHead>
                   <TableHead className="md:max-xl:hidden">Time</TableHead>
                   <TableHead>Tool</TableHead>
                   <TableHead>Scope</TableHead>

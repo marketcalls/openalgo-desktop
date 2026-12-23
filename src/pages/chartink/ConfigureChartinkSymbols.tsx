@@ -299,10 +299,11 @@ export default function ConfigureChartinkSymbols() {
                   <div className="grid grid-cols-2 gap-4 md:max-lg:grid-cols-4">
                     {/* Symbol Search */}
                     <div className="col-span-2 space-y-2">
-                      <Label>Search Symbol</Label>
+                      <Label htmlFor="chartink-search">Search Symbol</Label>
                       <Popover open={searchOpen} onOpenChange={setSearchOpen}>
                         <PopoverTrigger asChild>
                           <Button
+                            id="chartink-search"
                             variant="outline"
                             role="combobox"
                             aria-expanded={searchOpen}
@@ -367,8 +368,9 @@ export default function ConfigureChartinkSymbols() {
 
                     {/* Chartink Symbol */}
                     <div className="col-span-2 space-y-2">
-                      <Label>Chartink Symbol</Label>
+                      <Label htmlFor="chartink-symbol">Chartink Symbol</Label>
                       <Input
+                        id="chartink-symbol"
                         placeholder="RELIANCE"
                         value={chartinkSymbol}
                         onChange={(e) => setChartinkSymbol(e.target.value.toUpperCase())}
@@ -378,12 +380,13 @@ export default function ConfigureChartinkSymbols() {
 
                     {/* Exchange */}
                     <div className="space-y-2">
-                      <Label>Exchange</Label>
+                      <Label htmlFor="chartink-exchange">Exchange</Label>
                       <Select
                         value={exchange}
                         onValueChange={(value) => setExchange(value as 'NSE' | 'BSE')}
                       >
                         <SelectTrigger
+                          id="chartink-exchange"
                           className={cn(TRIGGER, 'w-full font-mono data-placeholder:font-sans')}
                         >
                           <SelectValue placeholder="Select" />
@@ -400,8 +403,9 @@ export default function ConfigureChartinkSymbols() {
 
                     {/* Quantity */}
                     <div className="space-y-2">
-                      <Label>Quantity</Label>
+                      <Label htmlFor="chartink-quantity">Quantity</Label>
                       <Input
+                        id="chartink-quantity"
                         type="number"
                         min="1"
                         value={quantity}
@@ -413,12 +417,13 @@ export default function ConfigureChartinkSymbols() {
 
                     {/* Product Type */}
                     <div className="col-span-2 space-y-2">
-                      <Label>Product</Label>
+                      <Label htmlFor="chartink-product">Product</Label>
                       <Select
                         value={productType}
                         onValueChange={(value) => setProductType(value as 'MIS' | 'CNC')}
                       >
                         <SelectTrigger
+                          id="chartink-product"
                           className={cn(TRIGGER, 'w-full font-mono data-placeholder:font-sans')}
                         >
                           <SelectValue placeholder="Select" />
@@ -449,8 +454,9 @@ export default function ConfigureChartinkSymbols() {
               <TabsContent value="bulk">
                 <form onSubmit={handleBulkSubmit} className="mt-2 space-y-4">
                   <div className="space-y-2">
-                    <Label>CSV Data</Label>
+                    <Label htmlFor="chartink-csv">CSV Data</Label>
                     <Textarea
+                      id="chartink-csv"
                       placeholder="ChartinkSymbol,Exchange,Quantity,Product&#10;RELIANCE,NSE,100,CNC&#10;TATAMOTORS,BSE,50,MIS"
                       value={csvData}
                       onChange={(e) => setCsvData(e.target.value)}

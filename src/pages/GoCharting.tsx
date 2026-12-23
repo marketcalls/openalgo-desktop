@@ -287,7 +287,7 @@ export default function GoCharting() {
             <div className="space-y-2">
               <Label htmlFor="exchange">Exchange</Label>
               <Select value={exchange} onValueChange={setExchange}>
-                <SelectTrigger className={cn(TRIGGER, 'font-mono')}>
+                <SelectTrigger id="exchange" className={cn(TRIGGER, 'font-mono')}>
                   <SelectValue placeholder="Select Exchange" />
                 </SelectTrigger>
                 <SelectContent className="font-mono">
@@ -305,7 +305,7 @@ export default function GoCharting() {
               <div className="space-y-2">
                 <Label htmlFor="product">Product Type</Label>
                 <Select value={product} onValueChange={setProduct}>
-                  <SelectTrigger className={TRIGGER}>
+                  <SelectTrigger id="product" className={TRIGGER}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -323,7 +323,7 @@ export default function GoCharting() {
             <div className="space-y-2">
               <Label htmlFor="action">Action</Label>
               <Select value={action} onValueChange={setAction}>
-                <SelectTrigger className={cn(TRIGGER, 'font-mono')}>
+                <SelectTrigger id="action" className={cn(TRIGGER, 'font-mono')}>
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent className="font-mono">

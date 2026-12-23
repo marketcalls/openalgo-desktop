@@ -330,17 +330,20 @@ const DURATION_OPTIONS = (
 )
 
 function SettingField({
+  id,
   label,
   hint,
   children,
 }: {
+  /** The id of the field inside, so its label names it. */
+  id: string
   label: string
   hint: string
   children: ReactNode
 }) {
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
-      <Label className="block text-foreground">
+      <Label htmlFor={id} className="block text-foreground">
         {label} <span className="text-xs leading-4 font-normal text-text-3">{hint}</span>
       </Label>
       {children}
@@ -940,6 +943,7 @@ export default function SecurityDashboard() {
                 </h2>
                 <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_minmax(0,9rem)] gap-2 md:flex md:flex-1 md:items-center">
                   <Input
+                    aria-label="IP Address"
                     placeholder="IP Address"
                     value={banIP}
                     onChange={(e) => setBanIP(e.target.value)}
@@ -949,6 +953,7 @@ export default function SecurityDashboard() {
                     )}
                   />
                   <Input
+                    aria-label="Reason"
                     placeholder="Reason"
                     value={banReason}
                     onChange={(e) => setBanReason(e.target.value)}
@@ -959,6 +964,7 @@ export default function SecurityDashboard() {
                   />
                   <Select value={banDuration} onValueChange={setBanDuration}>
                     <SelectTrigger
+                      aria-label="Ban duration"
                       className={cn(
                         'max-md:col-start-2 max-md:row-start-1 md:w-[120px] md:flex-none',
                         selectTouch
@@ -992,6 +998,7 @@ export default function SecurityDashboard() {
                 </h2>
                 <div className="flex min-w-0 flex-col gap-2 md:flex-1 md:flex-row md:items-center md:gap-4">
                   <Input
+                    aria-label="Host or domain"
                     placeholder="Host/Domain (e.g., example.com)"
                     value={banHost}
                     onChange={(e) => setBanHost(e.target.value)}
@@ -1566,13 +1573,20 @@ export default function SecurityDashboard() {
                   </div>
                 </div>
                 <div
+                  // Dimmed fields are out of use for the keyboard as well as the pointer.
+                  inert={!formSettings.auto_ban_enabled}
                   className={cn(
                     'grid grid-cols-1 items-end gap-3 md:grid-cols-3 xl:grid-cols-5',
                     !formSettings.auto_ban_enabled && 'pointer-events-none opacity-50'
                   )}
                 >
-                  <SettingField label="404 Error Threshold" hint="(per day)">
+                  <SettingField
+                    id="security-404-threshold"
+                    label="404 Error Threshold"
+                    hint="(per day)"
+                  >
                     <Input
+                      id="security-404-threshold"
                       type="number"
                       value={formSettings['404_threshold']}
                       onChange={(e) =>
@@ -1586,7 +1600,7 @@ export default function SecurityDashboard() {
                       className={cn('text-right font-mono', touch)}
                     />
                   </SettingField>
-                  <SettingField label="404 Ban Duration" hint="(hours)">
+                  <SettingField id="security-404-duration" label="404 Ban Duration" hint="(hours)">
                     <Select
                       value={String(formSettings['404_ban_duration'])}
                       onValueChange={(val) =>
@@ -1596,14 +1610,19 @@ export default function SecurityDashboard() {
                         })
                       }
                     >
-                      <SelectTrigger className={selectTouch}>
+                      <SelectTrigger id="security-404-duration" className={selectTouch}>
                         <SelectValue />
                       </SelectTrigger>
                       {DURATION_OPTIONS}
                     </Select>
                   </SettingField>
-                  <SettingField label="Invalid API Threshold" hint="(per day)">
+                  <SettingField
+                    id="security-api-threshold"
+                    label="Invalid API Threshold"
+                    hint="(per day)"
+                  >
                     <Input
+                      id="security-api-threshold"
                       type="number"
                       value={formSettings.api_threshold}
                       onChange={(e) =>
@@ -1617,7 +1636,7 @@ export default function SecurityDashboard() {
                       className={cn('text-right font-mono', touch)}
                     />
                   </SettingField>
-                  <SettingField label="API Ban Duration" hint="(hours)">
+                  <SettingField id="security-api-duration" label="API Ban Duration" hint="(hours)">
                     <Select
                       value={String(formSettings.api_ban_duration)}
                       onValueChange={(val) =>
@@ -1627,14 +1646,19 @@ export default function SecurityDashboard() {
                         })
                       }
                     >
-                      <SelectTrigger className={selectTouch}>
+                      <SelectTrigger id="security-api-duration" className={selectTouch}>
                         <SelectValue />
                       </SelectTrigger>
                       {DURATION_OPTIONS}
                     </Select>
                   </SettingField>
-                  <SettingField label="Repeat Offender Limit" hint="(before permanent)">
+                  <SettingField
+                    id="security-repeat-limit"
+                    label="Repeat Offender Limit"
+                    hint="(before permanent)"
+                  >
                     <Input
+                      id="security-repeat-limit"
                       type="number"
                       value={formSettings.repeat_offender_limit}
                       onChange={(e) =>
@@ -1686,7 +1710,11 @@ export default function SecurityDashboard() {
               actions={
                 <div className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:w-auto">
                   <Select value={loginFilter} onValueChange={(v) => setLoginFilter(v)}>
-                    <SelectTrigger size="sm" className={cn('md:w-[140px]', selectTouch)}>
+                    <SelectTrigger
+                      size="sm"
+                      aria-label="Filter login attempts"
+                      className={cn('md:w-[140px]', selectTouch)}
+                    >
                       <SelectValue placeholder="Filter" />
                     </SelectTrigger>
                     <SelectContent>

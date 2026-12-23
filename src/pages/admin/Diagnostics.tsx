@@ -511,6 +511,7 @@ export default function Diagnostics() {
                   {errorView === 'recent' ? (
                     <div className="flex w-full flex-wrap items-center gap-2 2xl:ml-auto 2xl:w-auto">
                       <select
+                        aria-label="Error level"
                         value={errorLevelFilter}
                         onChange={(e) => setErrorLevelFilter(e.target.value)}
                         className="border-edge bg-raised text-foreground focus-visible:outline-ring h-11 flex-1 rounded-md border px-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-0 md:h-7 md:w-32 md:flex-none md:text-xs"

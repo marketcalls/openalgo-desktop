@@ -158,7 +158,10 @@ export default function ChartTest() {
         )}
       >
         <Select value={exchange} onValueChange={setExchange}>
-          <SelectTrigger className="w-[140px] max-md:data-[size=default]:h-11 max-md:w-28">
+          <SelectTrigger
+            aria-label="Exchange"
+            className="w-[140px] max-md:data-[size=default]:h-11 max-md:w-28"
+          >
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>

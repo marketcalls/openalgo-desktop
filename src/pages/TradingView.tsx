@@ -262,10 +262,12 @@ export default function TradingView() {
             {/* Mode Selector: a two-segment switch that assistive technology reads as tabs */}
             <Tabs value={alertMode} onValueChange={(v) => setAlertMode(v as 'strategy' | 'line')}>
               <TabsList className="grid h-9 w-full grid-cols-2 rounded-md border-0 bg-raised p-0.5 max-md:h-11">
-                <TabsTrigger value="strategy" className={SEGMENT}>
+                {/* The two choices switch the form below, not tab panels: with none to
+                    point at, the panel ids the tabs carry would lead nowhere. */}
+                <TabsTrigger value="strategy" aria-controls={undefined} className={SEGMENT}>
                   Strategy Alert
                 </TabsTrigger>
-                <TabsTrigger value="line" className={SEGMENT}>
+                <TabsTrigger value="line" aria-controls={undefined} className={SEGMENT}>
                   Line Alert
                 </TabsTrigger>
               </TabsList>
@@ -320,7 +322,7 @@ export default function TradingView() {
             <div className="space-y-2">
               <Label htmlFor="exchange">Exchange</Label>
               <Select value={exchange} onValueChange={setExchange}>
-                <SelectTrigger className={cn(TRIGGER, 'font-mono')}>
+                <SelectTrigger id="exchange" className={cn(TRIGGER, 'font-mono')}>
                   <SelectValue placeholder="Select Exchange" />
                 </SelectTrigger>
                 <SelectContent className="font-mono">
@@ -338,7 +340,7 @@ export default function TradingView() {
               <div className="space-y-2">
                 <Label htmlFor="product">Product Type</Label>
                 <Select value={product} onValueChange={setProduct}>
-                  <SelectTrigger className={TRIGGER}>
+                  <SelectTrigger id="product" className={TRIGGER}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -358,7 +360,7 @@ export default function TradingView() {
                 <div className="space-y-2">
                   <Label htmlFor="action">Action</Label>
                   <Select value={action} onValueChange={setAction}>
-                    <SelectTrigger className={cn(TRIGGER, 'font-mono')}>
+                    <SelectTrigger id="action" className={cn(TRIGGER, 'font-mono')}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="font-mono">

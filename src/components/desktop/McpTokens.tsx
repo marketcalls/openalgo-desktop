@@ -126,7 +126,7 @@ export function McpTokens() {
     <Card className="border-0 border-b">
       <CardHeader>
         <CardTitle>
-          <h3>AI clients (MCP)</h3>
+          <h2>AI clients (MCP)</h2>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -195,7 +195,7 @@ export function McpTokens() {
         ) : null}
 
         <div className="space-y-1.5">
-          <h4 className={MICRO}>Active tokens</h4>
+          <h3 className={MICRO}>Active tokens</h3>
           {tokens.length === 0 ? (
             <p className="text-sm leading-5 text-text-2">No AI client tokens yet.</p>
           ) : (

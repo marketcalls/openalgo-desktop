@@ -184,12 +184,12 @@ function ActiveDevice({
 }
 
 function EndedDevice({ row }: { row: EndedDeviceRow }) {
-  // An ended session's row is dimmed to 60%; the text inside steps up a tone
-  // so it still reads through the dimming.
+  // An ended session's row is dimmed to 80% (the web's 60% leaves it at 2.9:1); the text
+  // inside steps up a tone so it still reads through the dimming.
   return (
     <li
       data-device-row="recent"
-      className="grid gap-x-6 gap-y-1 px-(--card-pad) py-3 opacity-60 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-center xl:grid-cols-[360px_minmax(0,1fr)]"
+      className="grid gap-x-6 gap-y-1 px-(--card-pad) py-3 opacity-80 lg:grid-cols-[300px_minmax(0,1fr)] lg:items-center xl:grid-cols-[360px_minmax(0,1fr)]"
     >
       <div className="flex min-w-0 gap-3">
         <ClientIcon clientId={row.client_id} />
