@@ -36,7 +36,9 @@ describe('SandboxModelNote', () => {
 
   it('uses trader vocabulary', () => {
     render(<SandboxModelNote />)
-    const text = (screen.getByRole('region', { name: 'Sandbox model' }).textContent ?? '').toLowerCase()
+    const text = (
+      screen.getByRole('region', { name: 'Sandbox model' }).textContent ?? ''
+    ).toLowerCase()
     expect(text).not.toMatch(/paper trading|virtual trading/)
   })
 })

@@ -11,6 +11,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useHostServer } from '@/hooks/useHostServer'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -27,6 +28,8 @@ export function TokenRevealDialog({
   phone: boolean
   onContinue: (strategyId: number) => void
 }) {
+  // Desktop: the webhook address uses the Host Server URL (or the tunnel's).
+  const hostServer = useHostServer()
   return (
     <Dialog
       open={revealed !== null}
@@ -50,7 +53,7 @@ export function TokenRevealDialog({
               <div className="flex items-center gap-2">
                 <Input
                   readOnly
-                  value={`${window.location.origin}/strategy/webhook/${revealed.token}`}
+                  value={`${hostServer}/strategy/webhook/${revealed.token}`}
                   className={cn('font-mono text-xs', FIELD_TOUCH)}
                 />
                 <Button
@@ -58,7 +61,7 @@ export function TokenRevealDialog({
                   size={phone ? 'touch' : 'default'}
                   onClick={() => {
                     navigator.clipboard.writeText(
-                      `${window.location.origin}/strategy/webhook/${revealed.token}`
+                      `${hostServer}/strategy/webhook/${revealed.token}`
                     )
                     showToast.success('Copied URL')
                   }}

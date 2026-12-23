@@ -5,8 +5,10 @@ import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { useHostServer } from '@/hooks/useHostServer'
 import { cn } from '@/lib/utils'
 import type { Strategy } from '@/types/strategy_module'
+import { WebhookAllowlistNote } from '../WebhookAllowlistNote'
 
 const PAYLOAD = 'bg-pressed text-foreground overflow-x-auto rounded-md p-3 font-mono text-xs'
 
@@ -48,6 +50,8 @@ export function WebhookTab({
 }) {
   const isSignal = strategy.strategy_kind === 'signal'
   const sampleLegId = strategy.legs[0]?.id ?? 1
+  // Desktop: the Host Server URL (or the tunnel's), not this page's address.
+  const hostServer = useHostServer()
 
   return (
     <StratPanel
@@ -59,13 +63,14 @@ export function WebhookTab({
         <Label className={MICRO}>Webhook URL (token redacted)</Label>
         <Input
           readOnly
-          value={`${window.location.origin}/strategy/webhook/••••••••••••`}
+          value={`${hostServer}/strategy/webhook/••••••••••••`}
           className="font-mono text-xs max-md:h-11"
         />
         <p className={HINT}>
           Lost the token? Rotate it below; the previous one stops working immediately.
         </p>
       </div>
+      <WebhookAllowlistNote />
 
       {isSignal ? (
         <>

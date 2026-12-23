@@ -23,6 +23,7 @@ import {
   pnlToneClass,
   type Run,
 } from '@/types/strategy_module'
+import { runModeIndex } from '../runModes'
 import { STAT_CELL } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol, Stat, StatStrip } from './detailParts'
 
@@ -165,18 +166,17 @@ export function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
 
   const allTrips = useMemo(() => buildRoundTrips(orders), [orders])
 
-  const runModeById = useMemo(() => {
-    const map = new Map<number, string>()
-    for (const run of runs) map.set(run.id, run.mode)
-    return map
-  }, [runs])
+  // Desktop (SM-05): by the mode stamped on each order, not only the at most
+  // 100 runs loaded; a trip of an unknown run is in neither mode, never Sandbox.
+  const runModeById = useMemo(() => runModeIndex(runs, orders), [runs, orders])
 
   const tripsByMode = useMemo(() => {
     const live: RoundTrip[] = []
     const sandbox: RoundTrip[] = []
     for (const trip of allTrips) {
-      if (runModeById.get(trip.run_id) === 'live') live.push(trip)
-      else sandbox.push(trip)
+      const mode = runModeById.get(trip.run_id)
+      if (mode === 'live') live.push(trip)
+      else if (mode === 'sandbox') sandbox.push(trip)
     }
     return { live, sandbox }
   }, [allTrips, runModeById])
@@ -206,7 +206,7 @@ export function HistoryTab({ runs, orders }: { runs: Run[]; orders: Order[] }) {
       } else {
         byRun.set(trip.run_id, {
           run_id: trip.run_id,
-          mode: runModeById.get(trip.run_id) ?? 'sandbox',
+          mode: runModeById.get(trip.run_id) ?? 'unknown',
           entry_time: trip.entry_time,
           exit_time: trip.exit_time,
           num_legs: 1,

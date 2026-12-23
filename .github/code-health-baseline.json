@@ -23,7 +23,6 @@
     "src/pages/StrategyBuilder.tsx": "web",
     "src/pages/Trading.tsx": "web",
     "src/pages/monitoring/SecurityDashboard.tsx": "web",
-    "src/pages/strategy/Detail.tsx": "web",
     "src/pages/strategy/Wizard.tsx": "web",
     "src/types/strategy_module.ts": "web"
   },

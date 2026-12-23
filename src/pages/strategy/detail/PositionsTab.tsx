@@ -29,6 +29,8 @@ import {
   type Run,
   type Strategy,
 } from '@/types/strategy_module'
+import { OtherModePositions } from '../OtherModePositions'
+import { finalisedRealized, modeLabel, ordersOfMode, runModeIndex } from '../runModes'
 import { brokerBookRunId, brokerNumber, STAT_CELL } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol } from './detailParts'
 
@@ -118,9 +120,17 @@ export function PositionsTab({
   // stranded by an earlier run and the realized-lifetime column. Runtime legs
   // are different—they are a mark frame owned by one exact run, so a stale
   // frame must never value the authoritative run's local fallback.
+  // Desktop (SM-03): only the orders of this book's mode are its positions;
+  // the other mode's residuals are listed apart (OtherModePositions).
+  const modes = useMemo(() => runModeIndex(runs, orders), [runs, orders])
+  const viewMode = runId === null ? null : (modes.get(runId) ?? null)
+  const bookOrders = useMemo(
+    () => (viewMode === null ? orders : ordersOfMode(orders, modes, viewMode)),
+    [orders, modes, viewMode]
+  )
   const derived = useMemo(
-    () => derivePositions(orders, strategy.product, live.runId === runId ? live.legs : []),
-    [orders, strategy.product, live.runId, live.legs, runId]
+    () => derivePositions(bookOrders, strategy.product, live.runId === runId ? live.legs : []),
+    [bookOrders, strategy.product, live.runId, live.legs, runId]
   )
   const broker = useBrokerBook(
     strategy.id,
@@ -187,22 +197,24 @@ export function PositionsTab({
   )
 
   const checkpoint = strategy.status === 'running' && live.runId === runId ? live.checkpoint : null
-  // Lifetime realized is the sum of every finalised run. The current run's
-  // in-flight realized comes from the checkpoint, because its run row is not
-  // written until the run ends.
-  const historicalRealized = runs
-    .filter((run) => run.id !== runId)
-    .reduce((sum, run) => sum + run.pnl_realized, 0)
+  // Lifetime realized is the sum of every finalised run of this book's mode,
+  // summed by the server over the whole history (desktop, SM-05: the runs list
+  // holds at most 100 and mixes modes). The current run's in-flight realized
+  // comes from the checkpoint, because its run row is not written until the
+  // run ends.
+  const finalisedTotal = finalisedRealized(strategy, viewMode)
   const runRealized = stoppedRun?.pnl_realized ?? checkpoint?.pnl_realized ?? null
   const runUnrealized = stoppedRun ? 0 : (checkpoint?.pnl_unrealized ?? null)
   const runTotal = stoppedRun?.pnl_realized ?? checkpoint?.pnl_total ?? null
   // Historical runs are known, but the lifetime total is not: an active run
   // with no checkpoint may already have realized P&L. Never add an invented
   // zero contribution just to keep the tile numeric.
-  const cumulativeRealized = runRealized === null ? null : historicalRealized + runRealized
+  const inFlightRealized = stoppedRun ? 0 : (checkpoint?.pnl_realized ?? null)
+  const cumulativeRealized =
+    finalisedTotal === null || inFlightRealized === null ? null : finalisedTotal + inFlightRealized
   const formatCurrentPnl = stoppedRun ? formatPnl : formatLivePnl
 
-  return (
+  const book = (
     <StratPanel
       title="Strategy positions"
       meta={
@@ -253,7 +265,9 @@ export function PositionsTab({
           >
             {formatLivePnl(cumulativeRealized)}
           </div>
-          <div className="text-text-3 text-xs">Lifetime across all runs</div>
+          <div className="text-text-3 text-xs">
+            Lifetime across all {viewMode === null ? '' : `${modeLabel(viewMode)} `}runs
+          </div>
         </div>
       </div>
 
@@ -332,5 +346,17 @@ export function PositionsTab({
         </Table>
       )}
     </StratPanel>
+  )
+
+  return (
+    <>
+      {book}
+      <OtherModePositions
+        orders={orders}
+        modes={modes}
+        viewMode={viewMode}
+        product={strategy.product}
+      />
+    </>
   )
 }

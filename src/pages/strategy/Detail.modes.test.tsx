@@ -190,7 +190,7 @@ describe('Live and Sandbox attribution on the Detail page', () => {
     expect(await screen.findByRole('button', { name: /Live\s*\(1\)/ })).toBeInTheDocument()
     expect(screen.getByRole('button', { name: /Sandbox\s*\(0\)/ })).toBeInTheDocument()
     const byMode = card('By mode')
-    const liveCard = within(byMode).getByText('LIVE').closest('.rounded-md') as HTMLElement
+    const liveCard = within(byMode).getByText('LIVE').parentElement?.parentElement as HTMLElement
     expect(liveCard).toHaveTextContent('1 trade')
     expect(liveCard).toHaveTextContent('+650.00')
   })
