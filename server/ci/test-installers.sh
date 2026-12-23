@@ -118,7 +118,7 @@ fail2ban='ANSWER_FAIL2BAN=y; who() { return 1; }; signin_jail_wanted() { return 
 fresh
 if CASE="$fail2ban" run install.sh --yes --domain algo.example.com \
     && called "start main" && called "put_host_file /etc/fail2ban/jail.d/openalgo.conf" \
-    && said "Your SSH address could not be found" && said "Open https://algo.example.com/ now"; then
+    && said "Your SSH address could not be found" && said "Open https://algo.example.com/setup now"; then
     ok "fail2ban without an SSH address, then OpenAlgo is started"
 else
     bad "install.sh with fail2ban and no SSH_CLIENT did not finish."
@@ -145,7 +145,7 @@ fresh
 if CASE='timedatectl() { echo UTC; }; signin_jail_wanted() { answered_or_ask "$ANSWER_SIGNIN_JAIL" "$SIGNIN_JAIL_QUESTION" n; }' \
     T="$tmp" python3 "${here}/on-terminal.py" "${tmp}/answers" -- bash "${tmp}/run/install.sh" --domain algo.example.com --no-tls \
     > "${tmp}/said" 2>&1 && called "put_host_file /etc/fail2ban/jail.d/openalgo.conf" && called "start main" \
-    && ! called "put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf" && said "Open https://algo.example.com/ now"; then
+    && ! called "put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf" && said "Open https://algo.example.com/setup now"; then
     ok "install.sh on a terminal, with yes to fail2ban"
 else
     bad "install.sh on a terminal with yes to fail2ban did not finish."
@@ -171,7 +171,7 @@ fi
 echo "${tmp}/tools/lib/common.sh" > "${tmp}/library"
 echo "# the next version's" >> "${package}/nginx/openalgo-http.conf"
 if run install-docker.sh --yes --domain algo.example.com && called "start algo-example-com" \
-    && said "Open https://algo.example.com/ now" \
+    && said "Open https://algo.example.com/setup now" \
     && cmp -s "${package}/nginx/openalgo-http.conf" "${tmp}/tools/nginx/openalgo-http.conf"; then
     ok "the same command again carries on, with this version's files"
 else

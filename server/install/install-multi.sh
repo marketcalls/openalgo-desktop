@@ -12,7 +12,7 @@
 # server itself is set up as by install.sh (firewall, security updates,
 # kernel settings, fail2ban when asked). Every question is asked at the
 # start. Each trader then creates their account on their site's setup form,
-# as on OpenAlgo web (two-factor sign-in off until they turn it on on
+# https://<domain>/setup, as on OpenAlgo web (two-factor sign-in off until they turn it on on
 # Profile); until they do, whoever opens that site first can. With
 # --setup-link (or yes to its question) each new instance takes the form only
 # with a one-time setup link, printed at the end (a new link: sudo

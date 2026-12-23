@@ -75,7 +75,7 @@ sudo ./install.sh
 
 It asks every question first; after them it runs on its own. Your
 OpenAlgo account is created as on OpenAlgo web: when the installer ends,
-open your site and fill in the setup form (see
+open `https://<your domain>/setup` and fill in the form (see
 [Create your account](#create-your-account)).
 
 1. **Your domain**, for example `algo.example.com`.
@@ -157,15 +157,15 @@ OpenAlgo for algo.example.com is running.
   Manage it:             sudo openalgo-ctl status|logs|restart|backup|setup-link|two-factor|reset main
 After every restart of the server, sign in again: until then the API, webhooks and bots wait.
 
-Open https://algo.example.com/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it.
+Open https://algo.example.com/setup now and create your OpenAlgo account. Until you do, anyone who opens the site can create it.
 ```
 
 ### Create your account
 
-**Open your site as soon as the installer ends** and fill in the setup
-form: your user name, email and password. Then sign in. This is the same
-first-run form as OpenAlgo web, and the same rule applies: until the
-account exists, **whoever opens the site first can create it**. A new
+**Open `https://<your domain>/setup` as soon as the installer ends** and
+fill in the form: your user name, email and password. Then sign in. This is
+the same first-run form as OpenAlgo web, and the same rule applies: until
+the account exists, **whoever opens the site first can create it**. A new
 domain is rarely found within minutes, but do not leave a fresh site
 without its account. Once the account exists, the form is closed for good:
 nobody else can create one, from any browser.
@@ -282,9 +282,9 @@ sudo ./install-docker.sh
 It asks the same questions as `install.sh` (all of them first), puts the
 same nginx site, certificate and firewall in front, hardens the server the
 same way (security updates, kernel settings, the journal's cap) and ends
-the same way: open your site and create your account, or, with
-`--setup-link`, the one-time setup link the form then needs. It takes the
-same `--admin-*` options. In place of the package it:
+the same way: open `https://<your domain>/setup` and create your account,
+or, with `--setup-link`, the one-time setup link the form then needs. It
+takes the same `--admin-*` options. In place of the package it:
 
 1. Installs a pinned copy of `cosign`, checked by its SHA-256, at
    `/usr/local/lib/openalgo-server/cosign`, apart from any cosign the server

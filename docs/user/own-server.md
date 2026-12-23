@@ -83,9 +83,9 @@ nothing answered on HTTPS: see
 ## Creating your account and two-factor sign-in
 
 Your OpenAlgo account is created as on OpenAlgo web. When the installer
-ends, it says: "Open https://<your domain>/ now and create your OpenAlgo
-account." Open your site, fill in the setup form (user name, email and
-password), then sign in. **Do it right away**: until the account exists,
+ends, it says: "Open https://<your domain>/setup now and create your
+OpenAlgo account." Open that address, fill in the form (user name, email
+and password), then sign in. **Do it right away**: until the account exists,
 whoever opens the site first can create it. Once it exists the form is
 closed for good, and nobody else can create an account from any browser.
 You can also create the account over SSH with `sudo openalgo-ctl setup`.

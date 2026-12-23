@@ -888,7 +888,7 @@ an opt-in per instance.
   spends the budget too (someone trying to claim a server that has its
   account); a field the rules refuse does not. The page sends the trader to
   sign in.
-- **The installers' default** ends with "Open https://<domain>/ now and
+- **The installers' default** ends with "Open https://<domain>/setup now and
   create your OpenAlgo account. Until you do, anyone who opens the site
   can create it." and how to require a link instead. The trade-off is in
   `docs/security/known-residuals.md`.

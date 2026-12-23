@@ -125,7 +125,7 @@ else
         "${install_dir}/install.sh" --no-tls --skip-verify --deb "$deb" --domain "$domain" 2>&1 | tee /tmp/first.txt
     grep -q "fail2ban is on" /tmp/first.txt || bad "The install did not set up fail2ban when asked to."
     fail2ban-client status sshd >/dev/null || bad "fail2ban's sshd jail is not running."
-    grep -q "Open https://${domain}/ now and create your OpenAlgo account" /tmp/first.txt \
+    grep -q "Open https://${domain}/setup now and create your OpenAlgo account" /tmp/first.txt \
         || bad "The install did not tell the trader to create the account on the site."
     grep -q "/setup#" /tmp/first.txt && bad "The default install printed a setup link."
     [ -e /var/lib/openalgo/main/setup-link ] && bad "The default install made the instance ask for a setup link."

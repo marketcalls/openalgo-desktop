@@ -18,7 +18,7 @@
 # changed; when root may sign in with a password and has a key, it offers
 # (default no) to make root key-only. Every question is asked at the start;
 # then it runs on its own. Your OpenAlgo account is created as on OpenAlgo
-# web: open https://<domain>/ as soon as it ends and fill in the setup form
+# web: open https://<domain>/setup as soon as it ends and fill in the form
 # (two-factor sign-in off; turn it on later on Profile). Until you do,
 # whoever opens the site first can create the account. To prevent that,
 # answer yes to the setup-link question (default no) or give --setup-link:

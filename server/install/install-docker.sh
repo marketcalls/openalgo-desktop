@@ -22,7 +22,7 @@
 # container); sets up the same nginx site, certificate, firewall, security
 # updates, kernel settings, journal cap and fail2ban (asked) as install.sh;
 # starts the container and waits until it is healthy; and tells you to
-# create your OpenAlgo account on the site's setup form at once, as
+# create your OpenAlgo account at once, on https://<domain>/setup, as
 # install.sh does (or, with --setup-link, prints the one-time setup link the
 # form then needs). Every question is asked at the start. Several domains on
 # one server are several runs.

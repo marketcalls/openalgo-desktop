@@ -11,6 +11,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   on.** The installer could end with "Another file in /etc/apt/apt.conf.d
   turns automatic updates off" on a server where they run every day; the
   updates themselves were never affected.
+- **The installer's last line opens the setup form.** It says to open
+  `https://<your domain>/setup`; the front page it named before is two
+  clicks away from the form.
 
 ## 1.0.14
 

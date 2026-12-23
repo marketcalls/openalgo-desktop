@@ -387,7 +387,7 @@ jobs:
           cp server/install/install-docker.sh "$alone/"
           sudo "${alone}/install-docker.sh" --yes --no-tls --skip-verify --version 0.0.0 --domain second.ci.test --image "${IMAGE}:ci" \
             2>&1 | tee "${RUNNER_TEMP}/alone.txt"
-          grep -q "Open https://second.ci.test/ now" "${RUNNER_TEMP}/alone.txt"
+          grep -q "Open https://second.ci.test/setup now" "${RUNNER_TEMP}/alone.txt"
           sudo openalgo-ctl list | tee "${RUNNER_TEMP}/list.txt"
           grep -Eq "^second-ci-test +docker +second.ci.test +5001/8766 +running" "${RUNNER_TEMP}/list.txt"
           sudo sh -ec 'cd /opt/openalgo-server/second-ci-test && docker compose down -v && cd / \

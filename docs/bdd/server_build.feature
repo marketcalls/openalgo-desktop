@@ -112,7 +112,7 @@ Feature: OpenAlgo on the trader's own server
   Scenario: The first visitor creates the account, once
     Given an install without a setup link
     When the installer ends
-    Then it says to open the site now, and that until then anyone who opens it can create the account
+    Then it says to open "https://algo.example.com/setup" now, and that until then anyone who opens the site can create the account
     When the trader fills in the setup form
     Then the account is created
     And a second form from any browser is refused

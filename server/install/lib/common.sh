@@ -786,7 +786,7 @@ take_offline() {
         log_message "WARNING: $(offline_marker "$instance") could not be written, so ${held} keeps ${instance} from starting again with the open setup form." "$RED" || true
     fi
     if instance_running "$instance"; then
-        log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/ can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
+        log_message "WARNING: ${instance} could not be stopped, so its site still shows the open setup form: whoever opens https://$(instance_domain "$instance")/setup can create the OpenAlgo account. Stop it now: sudo systemctl disable --now openalgo@${instance} (Docker: sudo docker compose down, in ${OPENALGO_DOCKER_ROOT}/${instance})." "$RED"
     fi
     return 0
 }
@@ -894,7 +894,7 @@ print_account_step() {
     if needs_account "$instance"; then
         local made="${SETUP_LINK_SAID[$instance]:-}"
         if [ -z "$made" ] && [ "$SETUP_LINK" -eq 0 ] && ! asks_for_setup_link "$instance"; then
-            log_message "\nOpen https://${domain}/ now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "$YELLOW"
+            log_message "\nOpen https://${domain}/setup now and create your OpenAlgo account. Until you do, anyone who opens the site can create it." "$YELLOW"
             log_message "To require a one-time setup link instead, run: sudo openalgo-ctl setup-link ${instance} (or install with --setup-link). Two-factor sign-in is off; turn it on later on Profile, TOTP tab, recommended for a server on the internet." "$NC"
             return 0
         fi
