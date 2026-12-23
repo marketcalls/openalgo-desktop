@@ -482,8 +482,6 @@ export default function Sandbox() {
         {!phone && resetButton}
       </SandboxBand>
 
-      <SandboxModelNote />
-
       {/* Configuration Sections: two columns from 1024, each sized by its own width. */}
       <div className="grid lg:grid-cols-2">
         <div className="@container min-w-0">{categories.slice(0, split).map(renderCategory)}</div>
@@ -493,6 +491,9 @@ export default function Sandbox() {
       </div>
 
       {phone && <div className="p-3">{resetButton}</div>}
+
+      {/* After the page's own content, which starts where the web's does. */}
+      <SandboxModelNote />
 
       {/* Reset Confirmation Dialog */}
       <Dialog open={showResetDialog} onOpenChange={setShowResetDialog}>

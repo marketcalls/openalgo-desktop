@@ -487,8 +487,6 @@ export default function Analyzer() {
         </p>
       </div>
 
-      <SandboxModelNote />
-
       {filters}
 
       {/* Stats: the right hairline of the last column is clipped. */}
@@ -519,6 +517,9 @@ export default function Analyzer() {
       </div>
 
       <div aria-busy={isLoading || undefined}>{listRows ? renderList() : renderTable()}</div>
+
+      {/* After the page's own content, which starts where the web's does. */}
+      <SandboxModelNote />
 
       {/* Request Details Dialog: a full-height sheet on phones. */}
       <Dialog open={showDetailsDialog} onOpenChange={setShowDetailsDialog}>
