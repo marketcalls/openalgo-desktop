@@ -170,8 +170,8 @@ pub struct XtsHooks {
     /// The master as RMoney's web reads it since #2849: calendar spreads
     /// (`InstrumentType` 4) are left out, cash and index rows are typed
     /// `EQ`, one row per (symbol, exchange) is kept, the newest listing (the
-    /// highest token), and a failed index list carries the stored index
-    /// rows forward.
+    /// highest token), and a failed index list carries every stored index
+    /// row forward, not only its own exchange's.
     pub checked_master: bool,
     /// History as RMoney's web reads it since #2849: a daily series in one
     /// request, intraday bars labelled by their own start (a finished bar
@@ -798,11 +798,16 @@ impl Broker for XtsBroker {
         master_contract::download(self, Vec::new()).await
     }
 
-    /// A member with a checked master carries its stored index rows (typed
-    /// `EQ`) into a download whose index list fails (web rmoney
-    /// `stored_index_rows`, #2849).
+    /// The stored index rows go into a download whose index list fails (web
+    /// rmoney `stored_index_rows`, #2849; every member here,
+    /// marketcalls/openalgo-desktop#251), typed `EQ` by a checked master and
+    /// `INDEX` by the others.
     fn carries_stored(&self) -> Option<&'static str> {
-        self.cfg.hooks.checked_master.then_some("EQ")
+        Some(if self.cfg.hooks.checked_master {
+            "EQ"
+        } else {
+            "INDEX"
+        })
     }
 
     async fn download_master_carrying(

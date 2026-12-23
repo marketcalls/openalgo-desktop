@@ -324,10 +324,19 @@ pub fn parse_segment(segment: &str, body: &str, hooks: &XtsHooks) -> Vec<SymToke
     }
 }
 
+/// The exchange an index list's rows are stored under.
+fn index_exchange(code: u8) -> &'static str {
+    if code == 1 {
+        "NSE_INDEX"
+    } else {
+        "BSE_INDEX"
+    }
+}
+
 /// `fetch_index_list` + `process_index_data` for one segment code
 /// (1 -> NSE_INDEX, 11 -> BSE_INDEX). Entries are `"NIFTY 50_26000"`.
 pub fn parse_index_list(code: u8, result: &Value) -> Vec<SymToken> {
-    let exchange = if code == 1 { "NSE_INDEX" } else { "BSE_INDEX" };
+    let exchange = index_exchange(code);
     result
         .get("indexList")
         .and_then(Value::as_array)
@@ -362,81 +371,26 @@ pub fn parse_index_list(code: u8, result: &Value) -> Vec<SymToken> {
         .unwrap_or_default()
 }
 
-/// Download every configured segment plus both index lists. A segment
-/// download failure aborts (the web raises before truncating the table);
-/// a failing index list is logged and skipped (`mc:146-151`). A member with
-/// a checked master (`XtsHooks::checked_master`, RMoney #2849) follows
-/// `checked`: its index rows come from `stored` when a list fails.
+/// Download every configured segment plus both index lists. A segment that
+/// fails, or whose file has no usable rows, stops the refresh, which keeps
+/// the stored master: a master without NSE F&O, installed as complete,
+/// refuses every order for it until the next day
+/// (marketcalls/openalgo-desktop#251; the web installs it). An index list
+/// that fails keeps the index rows of `stored` (`Broker::carries_stored`).
+/// A member with a checked master (`XtsHooks::checked_master`, RMoney #2849)
+/// follows `checked` for both.
 pub(crate) async fn download(b: &XtsBroker, stored: Vec<SymToken>) -> Result<Vec<SymToken>> {
-    let checked = b.cfg.hooks.checked_master;
     let mut out = Vec::new();
     for seg in b.cfg.master_segments {
-        let resp = b
-            .http
-            .post(b.md_url("/instruments/master"))
-            .header("Content-Type", "application/json")
-            .timeout(http::DOWNLOAD_TIMEOUT)
-            .json(&json!({"exchangeSegmentList": [seg]}))
-            .send()
-            .await?;
-        let status = resp.status();
-        if !status.is_success() {
-            tracing::warn!(
-                broker = b.cfg.id,
-                status = status.as_u16(),
-                "Master download for {} failed",
-                seg
-            );
-            return Err(AppError::Broker(format!(
-                "{} did not send the instrument list. Try the download again shortly.",
-                b.cfg.name
-            )));
-        }
-        let (_, v): (_, Value) = http::read_json(b.cfg.id, resp).await?;
-        let Some(body) = v.get("result").and_then(Value::as_str) else {
-            return Err(AppError::Broker(format!(
-                "{} sent an instrument list OpenAlgo could not read. Try again shortly.",
-                b.cfg.name
-            )));
-        };
-        let mut rows = parse_segment(seg, body, &b.cfg.hooks);
-        if checked {
-            rows = checked::segment(b.cfg.name, seg, body, rows)?;
-        }
-        tracing::info!(
-            broker = b.cfg.id,
-            "Master segment {}: {} instruments",
-            seg,
-            rows.len()
-        );
-        out.extend(rows);
+        out.extend(segment_rows(b, seg).await?);
     }
     let mut indices = Vec::new();
-    let mut index_failed = false;
+    let mut failed = Vec::new();
     for code in [1u8, 11] {
-        let url = format!(
-            "{}?exchangeSegment={}",
-            b.md_url("/instruments/indexlist"),
-            code
-        );
-        let res = async {
-            let resp = b
-                .http
-                .get(&url)
-                .header("Content-Type", "application/json")
-                .send()
-                .await?;
-            let (_, v): (_, Value) = http::read_json(b.cfg.id, resp).await?;
-            Ok::<Value, AppError>(v)
-        }
-        .await;
-        match res {
-            Ok(v) => indices.extend(parse_index_list(
-                code,
-                v.get("result").unwrap_or(&Value::Null),
-            )),
+        match index_list(b, code).await {
+            Ok(rows) => indices.extend(rows),
             Err(e) => {
-                index_failed = true;
+                failed.push(index_exchange(code));
                 tracing::warn!(
                     broker = b.cfg.id,
                     "Index list {} unavailable: {}",
@@ -446,9 +400,128 @@ pub(crate) async fn download(b: &XtsBroker, stored: Vec<SymToken>) -> Result<Vec
             }
         }
     }
-    if checked {
-        indices = checked::indices(b.cfg.id, indices, index_failed, stored);
+    if b.cfg.hooks.checked_master {
+        indices = checked::indices(b.cfg.id, indices, !failed.is_empty(), stored);
+    } else {
+        indices.extend(carried(&out, &failed, stored));
     }
     out.extend(indices);
     Ok(out)
+}
+
+/// The stored rows of the index exchanges whose list failed, less those
+/// today's cash files already list.
+fn carried(today: &[SymToken], failed: &[&str], stored: Vec<SymToken>) -> Vec<SymToken> {
+    let listed: Vec<&SymToken> = today
+        .iter()
+        .filter(|r| failed.contains(&r.exchange.as_str()))
+        .collect();
+    let known = |r: &SymToken| {
+        listed
+            .iter()
+            .any(|l| l.exchange == r.exchange && (l.symbol == r.symbol || l.token == r.token))
+    };
+    stored
+        .into_iter()
+        .filter(|r| failed.contains(&r.exchange.as_str()) && !known(r))
+        .collect()
+}
+
+/// One segment's file as the member reads it.
+async fn segment_rows(b: &XtsBroker, seg: &str) -> Result<Vec<SymToken>> {
+    let resp = b
+        .http
+        .post(b.md_url("/instruments/master"))
+        .header("Content-Type", "application/json")
+        .timeout(http::DOWNLOAD_TIMEOUT)
+        .json(&json!({"exchangeSegmentList": [seg]}))
+        .send()
+        .await?;
+    let status = resp.status();
+    if !status.is_success() {
+        tracing::warn!(
+            broker = b.cfg.id,
+            status = status.as_u16(),
+            "Master download for {} failed",
+            seg
+        );
+        return Err(AppError::Broker(format!(
+            "{} did not send the instrument list. Try the download again shortly.",
+            b.cfg.name
+        )));
+    }
+    let (_, v): (_, Value) = http::read_json(b.cfg.id, resp).await?;
+    let Some(body) = v.get("result").and_then(Value::as_str) else {
+        return Err(AppError::Broker(format!(
+            "{} sent an instrument list OpenAlgo could not read. Try again shortly.",
+            b.cfg.name
+        )));
+    };
+    let mut rows = parse_segment(seg, body, &b.cfg.hooks);
+    if b.cfg.hooks.checked_master {
+        rows = checked::segment(seg, body, rows);
+    }
+    if rows.is_empty() && seg != MAY_BE_EMPTY {
+        return Err(AppError::Broker(format!(
+            "The {} {} symbol file had no usable rows. Your existing symbols were kept; try the download again.",
+            b.cfg.name,
+            segment_name(seg)
+        )));
+    }
+    tracing::info!(
+        broker = b.cfg.id,
+        "Master segment {}: {} instruments",
+        seg,
+        rows.len()
+    );
+    Ok(rows)
+}
+
+/// The segment a member may answer with no contracts at all: CompositEdge
+/// lists no currency derivatives (its file was empty on 2026-12-23, when
+/// the other five held 180,000 rows). Every other segment a member is asked
+/// for always has some.
+const MAY_BE_EMPTY: &str = "NSECD";
+
+/// A segment as the trader knows it (web rmoney's processor names).
+fn segment_name(segment: &str) -> &str {
+    match segment {
+        "NSECM" => "NSE Cash",
+        "BSECM" => "BSE Cash",
+        "NSEFO" => "NSE F&O",
+        "BSEFO" => "BSE F&O",
+        "MCXFO" => "MCX",
+        other => other,
+    }
+}
+
+/// One index list. An answer that is not a success, or that carries no
+/// list, is an error, never an empty list: the index rows would vanish, and
+/// with them every strike worked out from an index's price.
+async fn index_list(b: &XtsBroker, code: u8) -> Result<Vec<SymToken>> {
+    let url = format!(
+        "{}?exchangeSegment={}",
+        b.md_url("/instruments/indexlist"),
+        code
+    );
+    let resp = b
+        .http
+        .get(&url)
+        .header("Content-Type", "application/json")
+        .send()
+        .await?;
+    let (_, v): (_, Value) = http::read_json(b.cfg.id, resp).await?;
+    let refused = v
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| t != "success");
+    match v.get("result") {
+        Some(result) if !refused && result.get("indexList").is_some_and(Value::is_array) => {
+            Ok(parse_index_list(code, result))
+        }
+        _ => Err(AppError::Broker(format!(
+            "{} did not send its index list.",
+            b.cfg.name
+        ))),
+    }
 }

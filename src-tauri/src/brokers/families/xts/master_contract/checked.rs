@@ -8,10 +8,8 @@
 //! - cash and index rows are typed `EQ`, not the raw BSE series, `INDEX`
 //!   or `SPOT`;
 //! - one row per symbol and exchange, the newest listing (highest token);
-//! - a segment with no usable rows stops the refresh, which keeps the
-//!   stored master;
-//! - when an index list fails, the stored index rows are carried forward
-//!   (`Broker::carries_stored`).
+//! - when either index list fails, the stored index rows are carried
+//!   forward (`Broker::carries_stored`) in place of both.
 //!
 //! Rows the same token takes on two exchanges are two instruments (26135
 //! is an NSE and a BSE index); the store keys rows by exchange and token,
@@ -19,7 +17,6 @@
 
 use super::{field, rows};
 use crate::brokers::common::symbols::SymToken;
-use crate::error::{AppError, Result};
 use std::collections::{HashMap, HashSet};
 
 /// XTS `InstrumentType` of a calendar spread.
@@ -30,19 +27,14 @@ const CASH_TYPE: &str = "EQ";
 const INDEX_EXCHANGES: [&str; 2] = ["NSE_INDEX", "BSE_INDEX"];
 
 /// One parsed segment under the checked rules; `body` is the file the
-/// rows were read from, `broker` the member's name for the trader.
-pub(super) fn segment(
-    broker: &str,
-    segment: &str,
-    body: &str,
-    parsed: Vec<SymToken>,
-) -> Result<Vec<SymToken>> {
+/// rows were read from.
+pub(super) fn segment(segment: &str, body: &str, parsed: Vec<SymToken>) -> Vec<SymToken> {
     let spreads: HashSet<&str> = rows(body)
         .filter(|r| field(r, 2) == SPREAD)
         .map(|r| field(&r, 1))
         .collect();
     let cash = matches!(segment, "NSECM" | "BSECM");
-    let kept: Vec<SymToken> = parsed
+    let kept = parsed
         .into_iter()
         .filter(|r| cash || !spreads.contains(r.token.as_str()))
         .map(|mut r| {
@@ -52,15 +44,7 @@ pub(super) fn segment(
             r
         })
         .collect();
-    let kept = newest_listing(kept);
-    if kept.is_empty() {
-        return Err(AppError::Broker(format!(
-            "The {} {} symbol file had no usable rows. Your existing symbols were kept; try the download again.",
-            broker,
-            segment_name(segment)
-        )));
-    }
-    Ok(kept)
+    newest_listing(kept)
 }
 
 /// The index rows to store: the lists' (typed `EQ`) when both answered,
@@ -111,15 +95,4 @@ fn newest_listing(rows: Vec<SymToken>) -> Vec<SymToken> {
         }
     }
     out
-}
-
-/// A segment as the trader knows it (web's processor names).
-fn segment_name(segment: &str) -> &str {
-    match segment {
-        "NSECM" => "NSE Cash",
-        "BSECM" => "BSE Cash",
-        "NSEFO" => "NSE F&O",
-        "BSEFO" => "BSE F&O",
-        other => other,
-    }
 }
