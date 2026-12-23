@@ -1506,7 +1506,7 @@ export default function ProfilePage() {
             </Card>
 
             {/* Theme Mode Selection */}
-            <Card className={cn(PANEL, isAnalyzerMode && 'opacity-60')}>
+            <Card className={cn(PANEL, isAnalyzerMode && 'opacity-70')}>
               <CardHeader>
                 <CardTitle>Theme Mode</CardTitle>
               </CardHeader>
@@ -1593,7 +1593,7 @@ export default function ProfilePage() {
             </Card>
 
             {/* Accent Color Selection */}
-            <Card className={cn(PANEL, isAnalyzerMode && 'opacity-60')}>
+            <Card className={cn(PANEL, isAnalyzerMode && 'opacity-70')}>
               <CardHeader>
                 <CardTitle>Accent Color</CardTitle>
               </CardHeader>

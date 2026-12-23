@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
+import { brokerEntry, brokerList, saved } from '../src/test/brokerList'
 import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChargesFixture'
 
 /**
@@ -11,6 +12,14 @@ import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChar
  * make a red run green: name the pages it covers and why it cannot be fixed
  * now, and remove it once it is.
  */
+
+/** A broker logged in, two with saved keys, and one with none. */
+const BROKERS = brokerList([
+  { ...saved(brokerEntry('zerodha', 'Zerodha', 'redirect'), {}), active: true },
+  saved(brokerEntry('fyers', 'Fyers', 'redirect'), {}),
+  saved(brokerEntry('angel', 'Angel One', 'form'), {}),
+  brokerEntry('groww', 'Groww', 'form'),
+])
 
 type Impact = 'minor' | 'moderate' | 'serious' | 'critical'
 
@@ -110,6 +119,10 @@ const SIGNED_IN_PAGES = [
   '/sandbox',
   '/logs',
   '/profile',
+  '/profile?tab=broker',
+  '/profile?tab=alerts',
+  '/profile?tab=theme',
+  '/profile?tab=totp',
   '/tools',
   '/health',
   '/flow',
@@ -123,6 +136,22 @@ const SIGNED_IN_PAGES = [
  * A new finding fails; one accepted for a reason goes here with that reason.
  */
 const KNOWN: Readonly<Partial<Record<(typeof SIGNED_IN_PAGES)[number], readonly string[]>>> = {}
+
+type Look = 'light' | 'dark' | 'analyzer'
+const LOOKS = ['light', 'dark', 'analyzer'] as const
+
+/** The theme store's persisted choice, as a trader who works in that look has it. */
+async function wear(page: Page, look: Look) {
+  await page.addInitScript(
+    (state) => localStorage.setItem('openalgo-theme', JSON.stringify({ state, version: 1 })),
+    {
+      mode: look === 'dark' ? 'dark' : 'light',
+      color: 'magenta',
+      appMode: look === 'analyzer' ? 'analyzer' : 'live',
+      nav: 'rail',
+    }
+  )
+}
 
 async function signedIn(page: Page, theme: 'light' | 'dark' = 'light') {
   if (theme === 'dark') {
@@ -532,6 +561,29 @@ test.describe('Accessibility - signed in', () => {
     }
   }
 
+  // Analyzer is a look of its own, drawn once the server says the mode is on.
+  for (const path of ['/dashboard', '/tools', '/profile?tab=broker', '/profile?tab=theme']) {
+    test(`${path} accessibility scan (analyzer)`, async ({ page }) => {
+      await signedIn(page)
+      await wear(page, 'analyzer')
+      await page.route('**/auth/analyzer-mode', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            status: 'success',
+            data: { mode: 'analyze', analyze_mode: true },
+          }),
+        })
+      )
+      await page.goto(path)
+      await page.waitForLoadState('networkidle')
+      await expect(page.locator('html')).toHaveClass(/analyzer/)
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+  }
+
   test('/profile with a new password typed', async ({ page }) => {
     await signedIn(page)
     await page.goto('/profile')
@@ -542,8 +594,75 @@ test.describe('Accessibility - signed in', () => {
   })
 })
 
+/**
+ * The sign-in side in every look: the public pages, first-time setup, and the
+ * broker pages with a broker in each state their cards show.
+ */
+test.describe('Accessibility - the sign-in side', () => {
+  const PUBLIC = ['/', '/faq', '/download', '/login', '/reset-password', '/error', '/no-such-page']
+  const BROKER = ['/broker', '/broker/config', '/broker/angel/totp', '/broker/samco/auth']
+
+  for (const look of LOOKS) {
+    for (const path of PUBLIC) {
+      test(`${path} accessibility scan (${look})`, async ({ page }) => {
+        await wear(page, look)
+        await page.goto(path)
+        await page.waitForLoadState('networkidle')
+        await expect(page.getByRole('heading').first()).toBeVisible()
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+
+    test(`/setup accessibility scan (${look})`, async ({ page }) => {
+      await wear(page, look)
+      await page.route('**/auth/check-setup', (route) =>
+        route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ status: 'success', needs_setup: true }),
+        })
+      )
+      await page.goto('/setup')
+      await page.waitForLoadState('networkidle')
+      await page.getByLabel('Password', { exact: true }).fill('abcDEF12')
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+
+    for (const path of BROKER) {
+      test(`${path} accessibility scan (${look})`, async ({ page }) => {
+        await signedIn(page)
+        await wear(page, look)
+        await page.route('**/api/broker/list', (route) =>
+          route.fulfill({
+            status: 200,
+            contentType: 'application/json',
+            body: JSON.stringify({ status: 'success', data: BROKERS }),
+          })
+        )
+        await page.goto(path)
+        await page.waitForLoadState('networkidle')
+        await expect(page.getByRole('link').first()).toBeVisible()
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+  }
+})
+
 test.describe('Accessibility - Mobile', () => {
   test.use({ viewport: { width: 375, height: 667 } })
+
+  test('the open menu', async ({ page }) => {
+    await signedIn(page)
+    await page.goto('/dashboard')
+    await page.waitForLoadState('networkidle')
+    await page.getByRole('button', { name: 'Toggle menu' }).click()
+    await expect(page.getByRole('dialog')).toBeVisible()
+
+    expect(await scan(page, wcag)).toEqual([])
+  })
 
   test('mobile layout accessibility scan', async ({ page }) => {
     await page.goto('/')

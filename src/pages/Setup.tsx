@@ -232,7 +232,7 @@ export default function Setup() {
                 className={FIELD}
               />
               {/* The meter fills in the threshold colours; the label repeats its band in words. */}
-              <Progress value={passwordStrength} />
+              <Progress aria-label="Password strength" value={passwordStrength} />
               {strengthInfo.label && (
                 <p className={cn(CAPTION, 'font-medium', strengthInfo.color)}>
                   {strengthInfo.label}
