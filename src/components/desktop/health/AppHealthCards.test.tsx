@@ -225,7 +225,10 @@ describe('App health cards', () => {
 
   // PROD-REL-05: what the bridge skipped relaying the deeper book to apps
   // is counted against the depth socket, which health did not list.
-  it('names the market depth feed and counts what apps missed on it', () => {
+  it.each([
+    ['market_depth', 'Broker market depth'],
+    ['market_depth_200', 'Broker 200-level market depth'],
+  ])('names the %s feed and counts what apps missed on it', (name, label) => {
     render(
       <AppHealthCards
         read={fresh({
@@ -233,14 +236,14 @@ describe('App health cards', () => {
             status: 'warn',
             broker_feeds: [
               feed('market_data', {}, {}),
-              feed('market_depth', { feed_clients: 4 }, { feed_clients: 4 }),
+              feed(name, { feed_clients: 4 }, { feed_clients: 4 }),
             ],
             feed_clients: { coalesced: 0, dropped: 0, skipped: 0 },
           },
         })}
       />
     )
-    expect(rowValue('Broker market depth')).toBe('1,200 updates since it connected')
+    expect(rowValue(label)).toBe('1,200 updates since it connected')
     expect(rowValue('Missed by apps on the feed')).toBe('4 updates')
     expect(screen.getByRole('status')).toHaveTextContent(/Apps on the market data feed missed/)
   })

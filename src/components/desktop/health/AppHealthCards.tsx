@@ -60,6 +60,8 @@ export const FEED_NAMES: Record<string, string> = {
   market_data: 'Broker market data',
   order_updates: 'Broker order updates',
   market_depth: 'Broker market depth',
+  // Dhan's own socket for its 200-level books.
+  market_depth_200: 'Broker 200-level market depth',
 }
 
 const GAP_CAUSES: Record<string, string> = {

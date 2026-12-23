@@ -814,7 +814,7 @@ In the desktop:
 ### Trying the feed in the app
 
 The app has the same test pages as OpenAlgo web: **`/websocket/test`** for
-market data (`/websocket/test/20`, `/30` and `/50` request those depth levels)
+market data (`/websocket/test/20`, `/30`, `/50` and `/200` request those depth levels)
 and **`/websocket/order`** for the order-update stream. Use them to check a
 broker's feed before you point your own client at it.
 

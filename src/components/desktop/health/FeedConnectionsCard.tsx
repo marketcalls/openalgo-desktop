@@ -102,7 +102,8 @@ function feedName(f: Feed): string {
 const SENTENCE_NAMES: Record<string, { feed: string; paused: string }> = {
   market_data: { feed: 'market data feed', paused: 'prices' },
   order_updates: { feed: 'order update feed', paused: 'order updates' },
-  market_depth: { feed: 'market depth feed', paused: 'market depth' },
+  market_depth: { feed: 'market depth feed', paused: 'market depth updates' },
+  market_depth_200: { feed: '200-level market depth feed', paused: '200-level depth updates' },
 }
 
 function inSentence(f: Feed): { feed: string; paused: string } {

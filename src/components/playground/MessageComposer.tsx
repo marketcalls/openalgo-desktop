@@ -392,7 +392,10 @@ export function MessageComposer({
           }}
           disabled={disabled}
         >
-          <SelectTrigger className="min-w-0 flex-1 max-md:data-[size=default]:h-11">
+          <SelectTrigger
+            aria-label="Message template"
+            className="min-w-0 flex-1 max-md:data-[size=default]:h-11"
+          >
             <SelectValue placeholder="Select a template..." />
           </SelectTrigger>
           <SelectContent>
