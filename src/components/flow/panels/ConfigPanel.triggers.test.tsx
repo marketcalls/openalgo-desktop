@@ -215,7 +215,7 @@ describe('start: run-on days (F-531)', () => {
   const day = (name: string) => screen.getByRole('button', { name })
   const selected = () =>
     ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].filter((name) =>
-      day(name).classList.contains('bg-primary')
+      day(name).classList.contains('border-foreground')
     )
 
   it.each(['daily', 'weekly'])('shows the days for %s', (scheduleType) => {
@@ -438,18 +438,20 @@ describe('webhookTrigger (F-535)', () => {
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Secret copied'))
   })
 
-  it('says the webhook is enabled, in green', async () => {
+  it('says the webhook is enabled, in an info notice', async () => {
     openPanel('webhookTrigger', { label: 'TV' })
-    const pill = await screen.findByText('Webhook enabled')
-    expect(pill).toHaveClass('text-green-600')
+    const notice = (await screen.findByText('Webhook enabled')).parentElement
+    expect(notice).toHaveClass('border-info/40')
+    expect(notice?.querySelector('svg')).toHaveClass('lucide-info')
     expect(screen.queryByText('Webhook disabled')).not.toBeInTheDocument()
   })
 
-  it('says the webhook is disabled, in yellow', async () => {
+  it('says the webhook is disabled, in a warning', async () => {
     api.webhook.mockResolvedValue(webhookInfo({ webhook_enabled: false }))
     openPanel('webhookTrigger', { label: 'TV' })
-    const pill = await screen.findByText('Webhook disabled')
-    expect(pill).toHaveClass('text-yellow-600')
+    const notice = (await screen.findByText('Webhook disabled')).parentElement
+    expect(notice).toHaveClass('border-warning/40')
+    expect(notice?.querySelector('svg')).toHaveClass('lucide-triangle-alert')
     expect(screen.queryByText('Webhook enabled')).not.toBeInTheDocument()
   })
 

@@ -224,7 +224,7 @@ describe('F-652 the empty state, Add Leg and the basket problem', () => {
       screen.getByText('No legs yet. Add one, or load a readymade strategy above and edit it.')
     ).toBeInTheDocument()
     expect(screen.getByText('0/10')).toBeInTheDocument()
-    expect(screen.getByText('Add at least one leg')).toHaveClass('text-destructive')
+    expect(screen.getByText('Add at least one leg')).toHaveClass('text-loss')
   })
 
   it('appends a default leg at the node quantity and opens only that row', async () => {
@@ -263,7 +263,7 @@ describe('F-652 the empty state, Add Leg and the basket problem', () => {
 
   it('names the first incomplete leg under the list', () => {
     mount([ATM_CE, { ...ATM_CE, offset: 'XYZ' }])
-    expect(screen.getByText('Leg 2 is incomplete')).toHaveClass('text-destructive')
+    expect(screen.getByText('Leg 2 is incomplete')).toHaveClass('text-loss')
   })
 
   it('ends with the note about the underlying and calendar spreads', () => {
@@ -291,7 +291,7 @@ describe('F-653 the leg row header', () => {
     expect(openRows()).toEqual(['false', 'true', 'false'])
   })
 
-  it('summarises a bought leg in green and a sold leg in red', () => {
+  it('summarises a bought leg in the buy colour and a sold leg in the sell colour', () => {
     mount([
       ATM_CE,
       {
@@ -303,8 +303,8 @@ describe('F-653 the leg row header', () => {
         expiry: '25AUG26',
       },
     ])
-    expect(screen.getByText('BUY 1x ATM CE')).toHaveClass('text-green-600')
-    expect(screen.getByText('SELL 2x OTM3 25AUG26 PE')).toHaveClass('text-red-600')
+    expect(screen.getByText('BUY 1x ATM CE')).toHaveClass('text-buy')
+    expect(screen.getByText('SELL 2x OTM3 25AUG26 PE')).toHaveClass('text-sell')
   })
 
   it('duplicates a leg right after itself and opens the copy', async () => {
@@ -332,9 +332,9 @@ describe('F-653 the leg row header', () => {
     mount([ATM_CE, { ...ATM_CE, offset: 'XYZ', quantity: 'abc' }])
     expect(screen.getByText('Use ATM, ITM1-ITM50 or OTM1-OTM50')).toBeInTheDocument()
     expect(screen.queryByText('Quantity must be a number')).toBeNull()
-    expect(rowBox(1)).toHaveClass('border-destructive/50')
-    expect(rowBox(0)).toHaveClass('border-border')
-    expect(rowBox(0)).not.toHaveClass('border-destructive/50')
+    expect(rowBox(1)).toHaveClass('border-loss/50')
+    expect(rowBox(0)).toHaveClass('border-line')
+    expect(rowBox(0)).not.toHaveClass('border-loss/50')
   })
 })
 
@@ -382,13 +382,13 @@ describe('F-654 side, option type and strike', () => {
     expect(saved[0].offset).toBe('OTM3')
   })
 
-  it('colours the ATM row of the listed strikes amber', async () => {
+  it('sets the ATM row of the listed strikes in strong text', async () => {
     const { user } = mount([{ ...ATM_CE, strikeMode: 'STRIKE', strike: 24200 }])
     await listed()
     await user.click(screen.getByLabelText('Strike price'))
     const listbox = await screen.findByRole('listbox')
-    expect(within(listbox).getByText('ATM')).toHaveClass('text-amber-500')
-    expect(within(listbox).getByText('ITM1')).toHaveClass('text-muted-foreground')
+    expect(within(listbox).getByText('ATM')).toHaveClass('text-foreground')
+    expect(within(listbox).getByText('ITM1')).toHaveClass('text-text-2')
   })
 
   it('switches between the listed strikes and a typed strike', async () => {

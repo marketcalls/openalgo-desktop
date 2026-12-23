@@ -40,7 +40,7 @@ export function FlowWebhookReachability({
   return (
     <Alert
       variant="destructive"
-      className={compact ? 'p-2 [&>svg]:top-2 [&>svg]:left-2' : undefined}
+      className={compact ? 'p-2 text-xs leading-4 [&>svg]:top-2 [&>svg]:left-2' : undefined}
     >
       <AlertTriangle aria-hidden="true" />
       <AlertDescription className={compact ? 'text-xs leading-4' : undefined}>

@@ -60,6 +60,8 @@ const SECTIONS: Array<[string, Array<[string[], string]>]> = [
   ],
 ]
 
+const KEYS = new Set(['Ctrl', 'S', 'Escape', '?', 'Delete', 'Backspace'])
+
 function renderPage() {
   render(
     <MemoryRouter>
@@ -81,11 +83,16 @@ describe('/flow/shortcuts', () => {
     renderPage()
     const section = screen.getByRole('heading', { level: 2, name: title })
       .parentElement as HTMLElement
+    // Each key or gesture is the first element of its group, before any plus.
     const drawn = [...section.querySelectorAll(':scope > div > div')].map((row) => [
-      [...row.querySelectorAll('kbd')].map((k) => k.textContent),
+      [...(row.lastElementChild?.children ?? [])].map((k) => k.firstElementChild?.textContent),
       row.querySelector('span')?.textContent,
     ])
     expect(drawn).toEqual(rows)
+    // Only a key the trader presses wears a cap; a gesture or a button is words.
+    const caps = [...section.querySelectorAll('kbd')].map((k) => k.textContent)
+    const pressed = rows.flatMap(([keys]) => keys).filter((k) => KEYS.has(k))
+    expect(caps).toEqual(pressed)
     // Keys of a combination are joined with a plus.
     for (const [keys] of rows.filter(([k]) => k.length > 1)) {
       expect(within(section).getAllByText('+').length).toBeGreaterThan(0)

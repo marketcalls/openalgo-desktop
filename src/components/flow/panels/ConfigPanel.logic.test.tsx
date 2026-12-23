@@ -96,18 +96,18 @@ describe('timeCondition (F-611)', () => {
 
   it('lights no condition type until one is stored', () => {
     openPanel('timeCondition')
-    for (const name of ['Entry', 'Exit', 'Custom']) expect(kind(name)).toHaveClass('bg-muted')
+    for (const name of ['Entry', 'Exit', 'Custom']) expect(kind(name)).toHaveClass('border-edge')
   })
 
   it.each([
-    ['Entry', 'entry', 'border-green-500'],
-    ['Exit', 'exit', 'border-red-500'],
-    ['Custom', 'custom', 'bg-primary'],
-  ])('stores %s as %s and lights it', (name, value, lit) => {
+    ['Entry', 'entry'],
+    ['Exit', 'exit'],
+    ['Custom', 'custom'],
+  ])('stores %s as %s and lights it', (name, value) => {
     openPanel('timeCondition')
     fireEvent.click(kind(name))
     expect(stored().conditionType).toBe(value)
-    expect(kind(name)).toHaveClass(lit)
+    expect(kind(name)).toHaveClass('border-foreground')
   })
 
   it('compares at or after by default and offers five operators', () => {

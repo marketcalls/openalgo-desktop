@@ -64,7 +64,8 @@ describe('PhoneTabBar', () => {
       'Scripts',
       'Backtest',
       'Strategies',
-      'Agent',
+      // The desktop's panel keeps the name Assistant (RightRail).
+      'Assistant',
     ])
     const books = within(within(sheet).getByRole('list', { name: 'Books' })).getAllByRole('button')
     expect(books.map((b) => b.textContent)).toEqual(['Trades', 'GTT'])

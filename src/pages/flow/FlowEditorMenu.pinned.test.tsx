@@ -177,7 +177,7 @@ afterEach(() => {
 })
 
 describe('F-164 the editor header', () => {
-  it('shows the logo and openalgo, Flow Editor in the middle, then Dashboard and the account controls', async () => {
+  it('shows the logo and openalgo, Dashboard, the account in the narrow band, Flow Editor, then the account in the wide band', async () => {
     renderEditor()
     await loaded()
     const logo = screen.getByRole('img', { name: 'OpenAlgo' })
@@ -185,11 +185,12 @@ describe('F-164 the editor header', () => {
     const brand = screen.getByText('openalgo')
     const title = screen.getByText('Flow Editor')
     const dashboard = screen.getByRole('link', { name: /Dashboard/ })
-    const userMenu = screen.getByRole('button', { name: 'Open user menu' })
+    const [narrow, wide] = screen.getAllByRole('button', { name: 'Open user menu' })
     expect(precedes(logo, brand)).toBe(true)
-    expect(precedes(brand, title)).toBe(true)
-    expect(precedes(title, dashboard)).toBe(true)
-    expect(precedes(dashboard, userMenu)).toBe(true)
+    expect(precedes(brand, dashboard)).toBe(true)
+    expect(precedes(dashboard, narrow)).toBe(true)
+    expect(precedes(narrow, title)).toBe(true)
+    expect(precedes(title, wide)).toBe(true)
   })
 })
 
@@ -257,8 +258,8 @@ describe('F-165 the toolbar while a request is out', () => {
   })
 })
 
-describe('F-166 the actions menu', () => {
-  it('lists Run Now, Show Logs, Export Workflow, Replace from JSON and Keyboard Shortcuts, in that order', async () => {
+describe('F-166 the actions menu and Run Now beside it', () => {
+  it('lists Show Logs, Export Workflow, Replace from JSON and Keyboard Shortcuts, in that order', async () => {
     renderEditor()
     await loaded()
     const menu = await openMenu(userEvent.setup())
@@ -266,13 +267,7 @@ describe('F-166 the actions menu', () => {
       within(menu)
         .getAllByRole('menuitem')
         .map((item) => item.textContent)
-    ).toEqual([
-      'Run Now',
-      'Show Logs',
-      'Export Workflow',
-      'Replace from JSON',
-      'Keyboard Shortcuts',
-    ])
+    ).toEqual(['Show Logs', 'Export Workflow', 'Replace from JSON', 'Keyboard Shortcuts'])
   })
 
   it('Show Logs opens the execution log and Hide Logs closes it', async () => {
@@ -307,17 +302,13 @@ describe('F-166 the actions menu', () => {
     renderEditor()
     const user = userEvent.setup()
     await loaded()
-    await openMenu(user)
-    const first = await screen.findByRole('menuitem', { name: 'Run Now' })
-    expect(first).not.toHaveAttribute('aria-disabled')
-    await user.click(first)
+    const run = screen.getByRole('button', { name: 'Run Now' })
+    expect(run).toBeEnabled()
+    await user.click(run)
     await waitFor(() => expect(api.executeWorkflow).toHaveBeenCalledTimes(1))
-    await openMenu(user)
-    expect(await screen.findByRole('menuitem', { name: 'Run Now' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    await waitFor(() => expect(run).toBeDisabled())
     ran.resolve({ status: 'success', message: 'done' })
+    await waitFor(() => expect(run).toBeEnabled())
   })
 
   it('Run Now is disabled while a save is out', async () => {
@@ -328,11 +319,7 @@ describe('F-166 the actions menu', () => {
     await user.type(await loaded(), ' v2')
     await user.click(screen.getByRole('button', { name: /Save/ }))
     await waitFor(() => expect(api.updateWorkflow).toHaveBeenCalledTimes(1))
-    await openMenu(user)
-    expect(await screen.findByRole('menuitem', { name: 'Run Now' })).toHaveAttribute(
-      'aria-disabled',
-      'true'
-    )
+    expect(screen.getByRole('button', { name: 'Run Now' })).toBeDisabled()
     saved.resolve(stored({ name: 'Opening range breakout v2' }))
   })
 })

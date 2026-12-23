@@ -121,9 +121,9 @@ describe('F-681 the data nodes', () => {
     ['priorPeriodOhlc', 'Prev Day'],
     ['symbol', 'Symbol Info'],
     ['barOffset', 'Bar Offset'],
-  ])('%s shows the symbol, - when unset', (type) => {
+  ])('%s shows the symbol, -- when unset', (type) => {
     expect(row(face(type, { symbol: 'RELIANCE' }), 'Symbol')).toBe('RELIANCE')
-    expect(row(face(type), 'Symbol')).toBe('-')
+    expect(row(face(type), 'Symbol')).toBe('--')
   })
 
   it.each([
@@ -152,11 +152,11 @@ describe('F-681 the data nodes', () => {
     expect(has(face('getDepth'), '5-level bid/ask')).toBe(true)
   })
 
-  it('Order Status shows the last six of the order id, - when unset', () => {
+  it('Order Status shows the last six of the order id, -- when unset', () => {
     const el = face('getOrderStatus', { orderId: '250829000777111' })
     expect(subtitle(el, 'Order Status')).toBe('Check order')
     expect(row(el, 'Order ID')).toBe('...777111')
-    expect(row(face('getOrderStatus'), 'Order ID')).toBe('-')
+    expect(row(face('getOrderStatus'), 'Order ID')).toBe('--')
   })
 
   it('Open Position shows the product, else the exchange default', () => {
@@ -272,8 +272,8 @@ describe('F-681 the data nodes', () => {
     expect(row(el, 'Expiry')).toBe('28AUG26')
     const blank = face('optionSymbol')
     expect(subtitle(blank, 'Option Symbol')).toBe('CE ATM')
-    expect(row(blank, 'Underlying')).toBe('-')
-    expect(row(blank, 'Expiry')).toBe('-')
+    expect(row(blank, 'Underlying')).toBe('--')
+    expect(row(blank, 'Expiry')).toBe('--')
   })
 
   it.each([
@@ -301,8 +301,8 @@ describe('F-681 the data nodes', () => {
     expect(row(el, 'Expiry')).toBe('28AUG26')
     const blank = face(type)
     expect(subtitle(blank, title)).toBe('NSE_INDEX')
-    expect(row(blank, 'Underlying')).toBe('-')
-    expect(row(blank, 'Expiry')).toBe('-')
+    expect(row(blank, 'Underlying')).toBe('--')
+    expect(row(blank, 'Expiry')).toBe('--')
   })
 
   it('Option Chain shows the strike count only when set', () => {
@@ -345,13 +345,13 @@ describe('IND-085 the Indicator node', () => {
     expect(has(face('indicator'), 'SMA')).toBe(true)
   })
 
-  it('reads the interval under the title, D when unset, and the symbol row, - when unset', () => {
+  it('reads the interval under the title, D when unset, and the symbol row, -- when unset', () => {
     const el = face('indicator', { indicatorName: 'ema', interval: '5m', symbol: 'SBIN' })
     expect(subtitle(el, 'EMA')).toBe('5m')
     expect(row(el, 'Symbol')).toBe('SBIN')
     const blank = face('indicator', { indicatorName: 'ema' })
     expect(subtitle(blank, 'EMA')).toBe('D')
-    expect(row(blank, 'Symbol')).toBe('-')
+    expect(row(blank, 'Symbol')).toBe('--')
     expect(has(blank, 'Source')).toBe(false)
   })
 

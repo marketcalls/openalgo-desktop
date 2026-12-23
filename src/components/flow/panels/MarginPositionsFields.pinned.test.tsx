@@ -129,7 +129,7 @@ describe('F-661 JSON mode and field mode', () => {
       'Every leg needs symbol, exchange, action, quantity, product and pricetype. Use this view for {{variable}} references, which are interpolated before the JSON is parsed.'
     )
     expect(help.id).toBe('margin-json-help')
-    expect(help).toHaveClass('text-muted-foreground')
+    expect(help).toHaveClass('text-text-2')
   })
 
   it('writes the JSON text as typed', () => {
@@ -154,7 +154,7 @@ describe('F-661 JSON mode and field mode', () => {
     }
     const help = screen.getByText(parseError)
     expect(help.id).toBe('margin-json-help')
-    expect(help).toHaveClass('text-destructive')
+    expect(help).toHaveClass('text-loss')
   })
 
   it('locks a {{variable}} basket in the JSON box and says why, in full', () => {
@@ -179,7 +179,7 @@ describe('F-662 the field list', () => {
     expect(
       screen.getByText('No positions yet. Margin is estimated for the basket as a whole.')
     ).toBeInTheDocument()
-    expect(screen.getByText('Add at least one position')).toHaveClass('text-destructive')
+    expect(screen.getByText('Add at least one position')).toHaveClass('text-loss')
   })
 
   it('appends a default position after the ones already there', async () => {
@@ -216,7 +216,7 @@ describe('F-662 the field list', () => {
     renderEditor(basket(leg({ symbol: '' }), leg(), leg({ pricetype: 'LIMIT', price: '0' })))
     const item = screen.getByText('2 positions need attention')
     expect(item.tagName).toBe('LI')
-    expect(item).toHaveClass('text-destructive')
+    expect(item).toHaveClass('text-loss')
   })
 
   it('counts a single position needing attention in the singular', () => {
@@ -382,7 +382,7 @@ describe('F-664 the lot hint', () => {
   it('offers to round an odd quantity to one lot in the singular', async () => {
     const { onChange } = renderEditor(basket({ ...NFO_LEG, quantity: '40' }))
     expect(await screen.findByText('40 units is not a multiple of the 65-unit lot.')).toHaveClass(
-      'text-destructive'
+      'text-loss'
     )
     await userEvent.click(screen.getByRole('button', { name: 'Round to 1 lot' }))
     expect(lastWrite(onChange)[0].quantity).toBe('65')
@@ -392,7 +392,7 @@ describe('F-664 the lot hint', () => {
     getSymbolLotSizes.mockRejectedValue(new Error('no broker session'))
     renderEditor(basket(NFO_LEG))
     const failed = await screen.findByText('Lot-size lookup failed. Quantity is in units.')
-    expect(failed).toHaveClass('text-destructive')
+    expect(failed).toHaveClass('text-loss')
     expect(getSymbolLotSizes).toHaveBeenCalledTimes(1)
 
     const row = failed.parentElement as HTMLElement

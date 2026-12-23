@@ -1,8 +1,9 @@
 /**
  * The shell every node face shares (parity F-672): the root the Flow CSS
- * keys on, `workflow-node` with the face's category class (node-start,
- * node-trigger, node-action, node-condition, node-data, node-utility) or its
- * coloured left border, the `selected` class only while selected, how many
+ * keys on, `workflow-node`, with the category class of the faces that have one
+ * (node-start, node-trigger, node-action, node-condition, node-data,
+ * node-utility) and no colour or width of its own (flowCanvas.css sets both for
+ * every face), the `selected` class only while selected, how many
  * values it sets in `mono-data`, and the memo wrapper and display name each
  * face is registered with. The group box is the one face outside that shell.
  */
@@ -29,83 +30,68 @@ function root(type: string, selected: boolean): HTMLElement {
 
 /** Every face but the group: its root classes, mono-data values and display name. */
 const SHELLS: Array<[type: string, classes: string, mono: number, displayName: string]> = [
-  ['start', 'workflow-node node-start min-w-[120px]', 0, 'StartNode'],
-  ['priceAlert', 'workflow-node node-condition min-w-[120px]', 2, 'PriceAlertNode'],
-  ['webhookTrigger', 'workflow-node node-trigger min-w-[120px]', 0, 'WebhookTriggerNode'],
-  ['httpRequest', 'workflow-node min-w-[140px] border-l-primary', 0, 'HttpRequestNode'],
-  ['orderUpdateTrigger', 'workflow-node node-trigger min-w-[120px]', 1, 'OrderUpdateTriggerNode'],
-  ['placeOrder', 'workflow-node node-action min-w-[120px]', 2, 'PlaceOrderNode'],
-  ['smartOrder', 'workflow-node node-action min-w-[120px]', 3, 'SmartOrderNode'],
-  ['optionsOrder', 'workflow-node node-action min-w-[130px]', 2, 'OptionsOrderNode'],
-  ['optionsMultiOrder', 'workflow-node node-action min-w-[130px]', 1, 'OptionsMultiOrderNode'],
-  ['cancelAllOrders', 'workflow-node node-action min-w-[110px]', 0, 'CancelAllOrdersNode'],
-  ['closePositions', 'workflow-node node-action min-w-[110px]', 0, 'ClosePositionsNode'],
-  ['cancelOrder', 'workflow-node node-action min-w-[120px]', 1, 'CancelOrderNode'],
-  ['modifyOrder', 'workflow-node node-action min-w-[120px]', 1, 'ModifyOrderNode'],
-  ['basketOrder', 'workflow-node node-action min-w-[120px]', 1, 'BasketOrderNode'],
-  ['splitOrder', 'workflow-node node-action min-w-[120px]', 1, 'SplitOrderNode'],
-  ['positionCheck', 'workflow-node node-condition min-w-[120px]', 1, 'PositionCheckNode'],
-  ['fundCheck', 'workflow-node node-condition min-w-[110px]', 1, 'FundCheckNode'],
-  ['timeWindow', 'workflow-node node-condition min-w-[120px]', 2, 'TimeWindowNode'],
-  ['timeCondition', 'workflow-node node-condition min-w-[120px]', 1, 'TimeConditionNode'],
-  ['priceCondition', 'workflow-node node-condition min-w-[120px]', 1, 'PriceConditionNode'],
-  ['varCondition', 'workflow-node node-condition min-w-[130px]', 1, 'VarConditionNode'],
-  ['andGate', 'workflow-node node-condition min-w-[100px]', 0, 'AndGateNode'],
-  ['orGate', 'workflow-node node-condition min-w-[100px]', 0, 'OrGateNode'],
-  ['notGate', 'workflow-node node-condition min-w-[100px]', 0, 'NotGateNode'],
-  ['getQuote', 'workflow-node min-w-[110px] border-l-primary', 1, 'GetQuoteNode'],
-  ['getDepth', 'workflow-node min-w-[110px] border-l-primary', 1, 'GetDepthNode'],
-  ['getOrderStatus', 'workflow-node min-w-[120px] border-l-primary', 1, 'GetOrderStatusNode'],
-  ['history', 'workflow-node min-w-[110px] border-l-primary', 1, 'HistoryNode'],
-  ['indicator', 'workflow-node min-w-[130px] border-l-primary', 1, 'IndicatorNode'],
-  ['priorPeriodOhlc', 'workflow-node min-w-[120px] border-l-primary', 1, 'PriorPeriodOhlcNode'],
-  ['strategyPnl', 'workflow-node min-w-[130px] border-l-primary', 1, 'StrategyPnlNode'],
-  ['barOffset', 'workflow-node min-w-[120px] border-l-primary', 2, 'BarOffsetNode'],
-  ['openPosition', 'workflow-node min-w-[110px] border-l-primary', 1, 'OpenPositionNode'],
-  ['expiry', 'workflow-node min-w-[110px] border-l-primary', 2, 'ExpiryNode'],
-  ['intervals', 'workflow-node min-w-[110px] border-l-primary', 0, 'IntervalsNode'],
-  ['multiQuotes', 'workflow-node node-data min-w-[130px]', 1, 'MultiQuotesNode'],
-  ['symbol', 'workflow-node min-w-[120px] border-l-primary', 1, 'SymbolNode'],
-  ['optionSymbol', 'workflow-node min-w-[130px] border-l-primary', 2, 'OptionSymbolNode'],
-  ['orderBook', 'workflow-node min-w-[110px] border-l-primary', 0, 'OrderBookNode'],
-  ['tradeBook', 'workflow-node min-w-[110px] border-l-primary', 0, 'TradeBookNode'],
-  ['positionBook', 'workflow-node min-w-[110px] border-l-primary', 0, 'PositionBookNode'],
-  ['syntheticFuture', 'workflow-node min-w-[130px] border-l-primary', 2, 'SyntheticFutureNode'],
-  ['optionChain', 'workflow-node min-w-[130px] border-l-primary', 2, 'OptionChainNode'],
-  ['subscribeLtp', 'workflow-node min-w-[120px] border-l-green-500', 0, 'SubscribeLTPNode'],
-  ['subscribeQuote', 'workflow-node min-w-[120px] border-l-green-500', 0, 'SubscribeQuoteNode'],
-  ['subscribeDepth', 'workflow-node min-w-[120px] border-l-green-500', 0, 'SubscribeDepthNode'],
-  ['unsubscribe', 'workflow-node min-w-[120px] border-l-red-500', 1, 'UnsubscribeNode'],
-  ['holdings', 'workflow-node min-w-[120px] border-l-amber-500', 0, 'HoldingsNode'],
-  ['funds', 'workflow-node min-w-[120px] border-l-amber-500', 0, 'FundsNode'],
-  ['margin', 'workflow-node min-w-[120px] border-l-amber-500', 1, 'MarginNode'],
-  [
-    'telegramAlert',
-    'workflow-node min-w-[120px] border-l-muted-foreground',
-    0,
-    'TelegramAlertNode',
-  ],
-  [
-    'whatsappAlert',
-    'workflow-node min-w-[120px] border-l-muted-foreground',
-    0,
-    'WhatsappAlertNode',
-  ],
-  ['slackAlert', 'workflow-node min-w-[120px] border-l-muted-foreground', 0, 'SlackAlertNode'],
-  ['discordAlert', 'workflow-node min-w-[120px] border-l-muted-foreground', 0, 'DiscordAlertNode'],
-  ['delay', 'workflow-node min-w-[100px] border-l-muted-foreground', 1, 'DelayNode'],
-  ['waitUntil', 'workflow-node node-utility min-w-[120px]', 1, 'WaitUntilNode'],
-  ['variable', 'workflow-node node-utility min-w-[120px]', 2, 'VariableNode'],
-  [
-    'mathExpression',
-    'workflow-node min-w-[140px] border-purple-500/50 bg-purple-500/5',
-    0,
-    'MathExpressionNode',
-  ],
-  ['log', 'workflow-node node-utility min-w-[110px]', 0, 'LogNode'],
-  ['holidays', 'workflow-node min-w-[110px] border-l-purple-400', 1, 'HolidaysNode'],
-  ['timings', 'workflow-node min-w-[110px] border-l-purple-400', 1, 'TimingsNode'],
-  ['calendar', 'workflow-node min-w-[130px] border-l-purple-400', 1, 'CalendarNode'],
+  ['start', 'workflow-node node-start', 0, 'StartNode'],
+  ['priceAlert', 'workflow-node node-condition', 2, 'PriceAlertNode'],
+  ['webhookTrigger', 'workflow-node node-trigger', 0, 'WebhookTriggerNode'],
+  ['httpRequest', 'workflow-node', 0, 'HttpRequestNode'],
+  ['orderUpdateTrigger', 'workflow-node node-trigger', 1, 'OrderUpdateTriggerNode'],
+  ['placeOrder', 'workflow-node node-action', 2, 'PlaceOrderNode'],
+  ['smartOrder', 'workflow-node node-action', 3, 'SmartOrderNode'],
+  ['optionsOrder', 'workflow-node node-action', 2, 'OptionsOrderNode'],
+  ['optionsMultiOrder', 'workflow-node node-action', 1, 'OptionsMultiOrderNode'],
+  ['cancelAllOrders', 'workflow-node node-action', 0, 'CancelAllOrdersNode'],
+  ['closePositions', 'workflow-node node-action', 0, 'ClosePositionsNode'],
+  ['cancelOrder', 'workflow-node node-action', 1, 'CancelOrderNode'],
+  ['modifyOrder', 'workflow-node node-action', 1, 'ModifyOrderNode'],
+  ['basketOrder', 'workflow-node node-action', 1, 'BasketOrderNode'],
+  ['splitOrder', 'workflow-node node-action', 1, 'SplitOrderNode'],
+  ['positionCheck', 'workflow-node node-condition', 1, 'PositionCheckNode'],
+  ['fundCheck', 'workflow-node node-condition', 1, 'FundCheckNode'],
+  ['timeWindow', 'workflow-node node-condition', 2, 'TimeWindowNode'],
+  ['timeCondition', 'workflow-node node-condition', 1, 'TimeConditionNode'],
+  ['priceCondition', 'workflow-node node-condition', 1, 'PriceConditionNode'],
+  ['varCondition', 'workflow-node node-condition', 1, 'VarConditionNode'],
+  ['andGate', 'workflow-node node-condition', 0, 'AndGateNode'],
+  ['orGate', 'workflow-node node-condition', 0, 'OrGateNode'],
+  ['notGate', 'workflow-node node-condition', 0, 'NotGateNode'],
+  ['getQuote', 'workflow-node', 1, 'GetQuoteNode'],
+  ['getDepth', 'workflow-node', 1, 'GetDepthNode'],
+  ['getOrderStatus', 'workflow-node', 1, 'GetOrderStatusNode'],
+  ['history', 'workflow-node', 1, 'HistoryNode'],
+  ['indicator', 'workflow-node', 1, 'IndicatorNode'],
+  ['priorPeriodOhlc', 'workflow-node', 1, 'PriorPeriodOhlcNode'],
+  ['strategyPnl', 'workflow-node', 1, 'StrategyPnlNode'],
+  ['barOffset', 'workflow-node', 2, 'BarOffsetNode'],
+  ['openPosition', 'workflow-node', 1, 'OpenPositionNode'],
+  ['expiry', 'workflow-node', 2, 'ExpiryNode'],
+  ['intervals', 'workflow-node', 0, 'IntervalsNode'],
+  ['multiQuotes', 'workflow-node node-data', 1, 'MultiQuotesNode'],
+  ['symbol', 'workflow-node', 1, 'SymbolNode'],
+  ['optionSymbol', 'workflow-node', 2, 'OptionSymbolNode'],
+  ['orderBook', 'workflow-node', 0, 'OrderBookNode'],
+  ['tradeBook', 'workflow-node', 0, 'TradeBookNode'],
+  ['positionBook', 'workflow-node', 0, 'PositionBookNode'],
+  ['syntheticFuture', 'workflow-node', 2, 'SyntheticFutureNode'],
+  ['optionChain', 'workflow-node', 2, 'OptionChainNode'],
+  ['subscribeLtp', 'workflow-node', 0, 'SubscribeLTPNode'],
+  ['subscribeQuote', 'workflow-node', 0, 'SubscribeQuoteNode'],
+  ['subscribeDepth', 'workflow-node', 0, 'SubscribeDepthNode'],
+  ['unsubscribe', 'workflow-node', 1, 'UnsubscribeNode'],
+  ['holdings', 'workflow-node', 0, 'HoldingsNode'],
+  ['funds', 'workflow-node', 0, 'FundsNode'],
+  ['margin', 'workflow-node', 1, 'MarginNode'],
+  ['telegramAlert', 'workflow-node', 0, 'TelegramAlertNode'],
+  ['whatsappAlert', 'workflow-node', 0, 'WhatsappAlertNode'],
+  ['slackAlert', 'workflow-node', 0, 'SlackAlertNode'],
+  ['discordAlert', 'workflow-node', 0, 'DiscordAlertNode'],
+  ['delay', 'workflow-node', 1, 'DelayNode'],
+  ['waitUntil', 'workflow-node node-utility', 1, 'WaitUntilNode'],
+  ['variable', 'workflow-node node-utility', 2, 'VariableNode'],
+  ['mathExpression', 'workflow-node', 0, 'MathExpressionNode'],
+  ['log', 'workflow-node node-utility', 0, 'LogNode'],
+  ['holidays', 'workflow-node', 1, 'HolidaysNode'],
+  ['timings', 'workflow-node', 1, 'TimingsNode'],
+  ['calendar', 'workflow-node', 1, 'CalendarNode'],
 ]
 
 describe('every node face shares the workflow-node shell (F-672)', () => {
@@ -143,10 +129,8 @@ describe('every node face shares the workflow-node shell (F-672)', () => {
 
   it('draws the group as a dashed box, ringed while selected', () => {
     const box =
-      'min-h-[150px] min-w-[200px] rounded-lg border-2 border-dashed border-border/50 bg-muted/20'
+      'min-h-[150px] min-w-[200px] rounded-md border-2 border-dashed border-line-strong bg-raised/40'
     expect(root('group', false).className).toBe(box)
-    expect(root('group', true).className).toBe(
-      `${box} ring-2 ring-primary ring-offset-2 ring-offset-background`
-    )
+    expect(root('group', true).className).toBe(`${box} outline-brand outline-2 outline-offset-2`)
   })
 })

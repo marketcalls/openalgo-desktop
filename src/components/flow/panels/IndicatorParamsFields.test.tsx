@@ -217,7 +217,7 @@ describe('F-668 JSON mode', () => {
 
     const box = screen.getByPlaceholderText('{"period": 14}') as HTMLInputElement
     expect(box.value).toBe('{"period": 9}')
-    expect(screen.getByText(JSON_HELP)).toHaveClass('text-muted-foreground')
+    expect(screen.getByText(JSON_HELP)).toHaveClass('text-text-2')
     expect(screen.queryByText('Period', { selector: 'label' })).toBeNull()
 
     await userEvent.click(screen.getByRole('button', { name: 'Use fields' }))
@@ -238,7 +238,7 @@ describe('F-668 JSON mode', () => {
     const raw = '{"period": {{len}}}'
     renderFields('alma', raw)
     expect((screen.getByPlaceholderText('{"period": 14}') as HTMLInputElement).value).toBe(raw)
-    expect(screen.getByText(parseError(raw))).toHaveClass('text-destructive')
+    expect(screen.getByText(parseError(raw))).toHaveClass('text-loss')
     expect(screen.queryByText(JSON_HELP)).toBeNull()
     // Desktop (F-668): "Use fields" did nothing here; it is disabled and says why.
     const useFields = screen.getByRole('button', { name: 'Use fields' })
@@ -250,7 +250,7 @@ describe('F-668 JSON mode', () => {
   it.each(['[14]', '14', 'null', '"period"'])('refuses %s as not a JSON object', (raw) => {
     renderFields('alma', raw)
     expect(screen.getByText('Params must be a JSON object, e.g. {"period": 14}')).toHaveClass(
-      'text-destructive'
+      'text-loss'
     )
   })
 
@@ -266,7 +266,7 @@ describe('F-668 JSON mode', () => {
 
     it('says Invalid JSON', () => {
       renderFields('alma', '{oops')
-      expect(screen.getByText('Invalid JSON')).toHaveClass('text-destructive')
+      expect(screen.getByText('Invalid JSON')).toHaveClass('text-loss')
     })
   })
 })
@@ -375,7 +375,7 @@ describe('desktop: when the fields view cannot be used (F-668)', () => {
   it('disables Use fields while the JSON is malformed, and says why', () => {
     const raw = '{"period": 9'
     renderFields('alma', raw)
-    expect(screen.getByText(parseError(raw))).toHaveClass('text-destructive')
+    expect(screen.getByText(parseError(raw))).toHaveClass('text-loss')
     const useFields = screen.getByRole('button', { name: 'Use fields' })
     expect(useFields).toBeDisabled()
     expect(useFields).toHaveAccessibleDescription(MALFORMED_REASON)

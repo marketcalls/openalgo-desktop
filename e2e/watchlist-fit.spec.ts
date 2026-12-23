@@ -137,7 +137,7 @@ async function openWatchlist(page: Page, instruments: Instrument[]): Promise<Loc
   await expect(panel).toBeVisible({ timeout: 60_000 })
   // The figures arrive after the list does, and every test here measures them.
   const firstPercent = panel.locator('[data-column="changePercent"][data-direction]').first()
-  await expect(firstPercent).not.toHaveText('-', { timeout: 30_000 })
+  await expect(firstPercent).not.toHaveText('--', { timeout: 30_000 })
   return panel
 }
 

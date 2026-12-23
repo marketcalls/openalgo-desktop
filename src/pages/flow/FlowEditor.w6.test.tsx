@@ -137,8 +137,7 @@ async function openMenu(user: ReturnType<typeof userEvent.setup>) {
 }
 
 async function runNow(user: ReturnType<typeof userEvent.setup>) {
-  await openMenu(user)
-  await user.click(await screen.findByRole('menuitem', { name: 'Run Now' }))
+  await user.click(await screen.findByRole('button', { name: 'Run Now' }))
 }
 
 function iconOf(element: Element | null | undefined) {
@@ -221,12 +220,10 @@ describe('F-154 a run started in the background', () => {
     expect(toast.info).toHaveBeenCalledWith(STARTED_IN_BACKGROUND, 'flow')
 
     const line = screen.getByText(STARTED_IN_BACKGROUND)
-    // The log row: an info line is neither the red error nor the amber warning.
-    const row = line.closest('div.rounded-lg.border')
-    expect(row).toHaveClass('border-border', 'bg-background')
-    expect(row).not.toHaveClass('border-red-500/30')
-    expect(row).not.toHaveClass('border-amber-500/30')
-    expect(line).not.toHaveClass('text-red-500')
+    // The log row: an info line is tinted neither as an error nor as a warning.
+    const row = line.parentElement
+    expect(row).not.toHaveClass('bg-loss-soft')
+    expect(row).not.toHaveClass('bg-warning-soft')
     expect(iconOf(row?.querySelector('svg'))).toContain('lucide-circle-check')
     expect(screen.queryByText('started')).not.toBeInTheDocument()
     expect(screen.queryByText('No logs yet')).not.toBeInTheDocument()
@@ -256,32 +253,22 @@ describe('F-157 keyboard shortcuts inside an editable element', () => {
   })
 })
 
-describe('F-162 the status panel', () => {
-  function panelOf(text: string) {
-    const label = screen.getByText(text)
-    return { panel: label.parentElement, dot: label.previousElementSibling }
-  }
-
-  it('is tinted green with a green dot while the workflow is active', async () => {
+describe('F-162 the status pill beside the name', () => {
+  it('has the done dot while the workflow is active', async () => {
     api.getWorkflow.mockResolvedValue(stored({ is_active: true }))
     renderEditor()
     await loaded()
-    await screen.findByText('Workflow active')
-    const { panel, dot } = panelOf('Workflow active')
-    expect(panel).toHaveClass('border-green-500/30', 'bg-green-500/5')
-    expect(dot).toHaveClass('h-2', 'w-2', 'rounded-full', 'bg-green-500')
-    expect(dot).not.toHaveClass('bg-muted-foreground')
+    const pill = await screen.findByText('Workflow active')
+    expect(pill).toHaveClass('before:bg-profit')
+    expect(screen.queryByText('Workflow inactive')).not.toBeInTheDocument()
   })
 
-  it('is plain with a grey dot while the workflow is inactive', async () => {
+  it('has the off dot while the workflow is inactive', async () => {
     renderEditor()
     await loaded()
-    const { panel, dot } = panelOf('Workflow inactive')
-    expect(panel).toHaveClass('border-border', 'bg-card')
-    expect(panel).not.toHaveClass('border-green-500/30')
-    expect(panel).not.toHaveClass('bg-green-500/5')
-    expect(dot).toHaveClass('bg-muted-foreground')
-    expect(dot).not.toHaveClass('bg-green-500')
+    const pill = screen.getByText('Workflow inactive')
+    expect(pill).toHaveClass('before:bg-text-3')
+    expect(pill).not.toHaveClass('before:bg-profit')
   })
 })
 
@@ -320,26 +307,25 @@ describe('F-163 the right-hand panel', () => {
 })
 
 describe('F-164 the account controls in the editor header', () => {
-  function modeBadge(label: string) {
-    return screen.getByText(label).closest('[data-slot="badge"]')
-  }
+  // Drawn once per band layout (CSS shows one); these use the first.
+  const account = (name: string) => screen.getAllByRole('button', { name })[0]
+  const modePlate = (label: string) => screen.getAllByText(label)[0].parentElement
 
-  it('shows Live Mode on the plain badge in live mode, and Analyze Mode in purple in analyzer mode', async () => {
+  it('shows Live Mode on the plate in live mode, and Analyze Mode in analyzer mode', async () => {
     useThemeStore.setState({ appMode: 'live', mode: 'light' })
     const { unmount } = renderEditor()
     await loaded()
-    const live = modeBadge('Live Mode')
-    expect(live).toHaveTextContent('Live ModeLive')
-    expect(live).not.toHaveClass('bg-purple-500')
+    expect(modePlate('Live Mode')).toHaveTextContent('Live ModeLive')
     expect(screen.queryByText('Analyze Mode')).not.toBeInTheDocument()
     unmount()
 
     useThemeStore.setState({ appMode: 'analyzer' })
     renderEditor()
     await loaded()
-    const analyzer = modeBadge('Analyze Mode')
+    const analyzer = modePlate('Analyze Mode')
     expect(analyzer).toHaveTextContent('Analyze ModeAnalyze')
-    expect(analyzer).toHaveClass('bg-purple-500', 'text-white')
+    // The plate's colours come from the .analyzer class on the page.
+    expect(analyzer).toHaveClass('[.analyzer_&]:border-dashed', '[.analyzer_&]:text-brand')
     expect(screen.queryByText('Live Mode')).not.toBeInTheDocument()
   })
 
@@ -348,18 +334,18 @@ describe('F-164 the account controls in the editor header', () => {
     const { unmount } = renderEditor()
     const user = userEvent.setup()
     await loaded()
-    const toDark = screen.getByRole('button', { name: 'Switch to dark mode' })
+    const toDark = account('Switch to dark mode')
     expect(toDark).toBeEnabled()
     expect(toDark).toHaveAttribute('title', 'Switch to dark mode')
     await user.click(toDark)
     expect(useThemeStore.getState().mode).toBe('dark')
-    expect(screen.getByRole('button', { name: 'Switch to light mode' })).toBeEnabled()
+    expect(account('Switch to light mode')).toBeEnabled()
     unmount()
 
     useThemeStore.setState({ appMode: 'analyzer', mode: 'dark' })
     renderEditor()
     await loaded()
-    const locked = screen.getByRole('button', { name: 'Switch to light mode' })
+    const locked = account('Switch to light mode')
     expect(locked).toBeDisabled()
     expect(useThemeStore.getState().mode).toBe('dark')
   })
@@ -368,7 +354,7 @@ describe('F-164 the account controls in the editor header', () => {
     renderEditor()
     const user = userEvent.setup()
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Open user menu' }))
+    await user.click(account('Open user menu'))
     const docs = await screen.findByRole('menuitem', { name: 'Docs' })
     expect(docs.tagName).toBe('A')
     expect(docs).toHaveAttribute('href', 'https://docs.openalgo.in')
@@ -390,7 +376,7 @@ describe('F-164 the account controls in the editor header', () => {
     renderEditor()
     const user = userEvent.setup()
     await loaded()
-    await user.click(screen.getByRole('button', { name: 'Open user menu' }))
+    await user.click(account('Open user menu'))
     await user.click(await screen.findByRole('menuitem', { name: 'Logout' }))
     const confirm = await screen.findByRole('dialog', { name: 'Confirm Logout' })
     expect(logoutRequest).not.toHaveBeenCalled()
