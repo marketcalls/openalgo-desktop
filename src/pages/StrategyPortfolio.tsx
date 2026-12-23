@@ -668,7 +668,7 @@ export default function StrategyPortfolio() {
             return (
               <TabsTrigger key={key} value={key} className="flex-none gap-2 max-md:h-11">
                 {cfg.label}
-                <Badge variant="count">{cfg.items.length}</Badge>
+                <Badge variant="count">{loadedOnce[key] ? cfg.items.length : MISSING}</Badge>
               </TabsTrigger>
             )
           })}

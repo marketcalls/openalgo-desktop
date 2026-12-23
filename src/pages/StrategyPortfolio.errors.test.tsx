@@ -72,6 +72,8 @@ describe('Strategy Portfolio lists', () => {
     const alert = await screen.findByRole('alert')
     expect(alert).toHaveTextContent('Could not load your MyTrades strategies')
     expect(screen.queryByText('No strategies in MyTrades yet.')).toBeNull()
+    expect(screen.getByRole('tab', { name: /MyTrades/ })).toHaveTextContent('MyTrades--')
+    expect(screen.getByRole('tab', { name: /Simulation/ })).toHaveTextContent('Simulation1')
     fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
     await waitFor(() => expect(screen.getByText('Iron condor')).toBeInTheDocument())
     expect(screen.queryByRole('alert')).toBeNull()
