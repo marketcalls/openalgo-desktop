@@ -14,6 +14,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **The installer's last line opens the setup form.** It says to open
   `https://<your domain>/setup`; the front page it named before is two
   clicks away from the form.
+- **A domain change that fails leaves the old domain working.**
+  `change-domain.sh` puts back the addresses, the nginx site and the running
+  instance when any step fails, on Ctrl+C or when the SSH session is lost,
+  and says what state the server is in; the same command run again carries
+  on. The saved copy of the old site is never written over. A server on
+  which 1.0.14's script stopped half-way is finished, or taken back to its
+  old domain, by the new one.
 
 ## 1.0.14
 

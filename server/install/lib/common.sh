@@ -118,7 +118,7 @@ declare -A SETUP_LINK_SAID=()
 # installed copy without this value is not used (each script's common_sh,
 # which greps for this exact line).
 # shellcheck disable=SC2034
-OPENALGO_COMMON_API=5
+OPENALGO_COMMON_API=6
 
 # ---------------------------------------------------------------- messages
 
@@ -468,11 +468,18 @@ instance_kind() {
     fi
 }
 
-instance_domain() {
+# The file with an instance's domain: one that is there says its address was
+# set. Beside it, <file>.moving names the domain change-domain.sh has begun
+# to move it to and has not finished.
+domain_file() {
     case "$(instance_kind "$1")" in
-        native) cat "${OPENALGO_CONF_DIR}/${1}.domain" 2>/dev/null || true ;;
-        docker) cat "${OPENALGO_DOCKER_ROOT}/${1}/domain" 2>/dev/null || true ;;
+        native) echo "${OPENALGO_CONF_DIR}/${1}.domain" ;;
+        docker) echo "${OPENALGO_DOCKER_ROOT}/${1}/domain" ;;
     esac
+}
+
+instance_domain() {
+    cat "$(domain_file "$1")" 2>/dev/null || true
 }
 
 # The HTTP port of an instance, from its file.
@@ -552,10 +559,7 @@ configure_public_address() {
 set_domain() {
     local kind="$1" instance="$2" domain="$3"
     configure_public_address "$kind" "$instance" "$domain"
-    case "$kind" in
-        native) printf '%s\n' "$domain" > "${OPENALGO_CONF_DIR}/${instance}.domain" ;;
-        docker) printf '%s\n' "$domain" > "${OPENALGO_DOCKER_ROOT}/${instance}/domain" ;;
-    esac
+    printf '%s\n' "$domain" > "$(domain_file "$instance")"
 }
 
 # Refuses to set up <instance>, whose files are there, for a domain other
@@ -1330,8 +1334,10 @@ tls_ocsp_lines() {
     fi
 }
 
-# Puts <content file> at <path> and reloads nginx; a failed `nginx -t`
-# puts the old file back. Returns 1 when nothing changed.
+# Puts <content file> at <path> and reloads nginx; a file that cannot be
+# written or a failed `nginx -t` puts the old one back. Returns 1 when
+# nothing changed. Callers run it under `||`, where set -e is off, so every
+# step says what its failure does.
 install_nginx_file() {
     local src="$1" dest="$2" link="${3:-}" backup="" new_link=0
     if [ -f "$dest" ] && cmp -s "$src" "$dest" && { [ -z "$link" ] || [ -L "$link" ]; }; then
@@ -1339,9 +1345,12 @@ install_nginx_file() {
     fi
     if [ -f "$dest" ]; then
         backup="${dest}.bak.$(date +%Y%m%d_%H%M%S)"
-        cp -p "$dest" "$backup"
+        cp -p "$dest" "$backup" || { rm -f "$backup"; die "Could not copy ${dest} before changing it (is the disk full?), so it was left as it is."; }
     fi
-    install -m 0644 "$src" "$dest"
+    if ! install -m 0644 "$src" "$dest"; then
+        if [ -n "$backup" ]; then mv "$backup" "$dest"; else rm -f "$dest"; fi
+        die "Could not write ${dest} (is the disk full?), so the old one was kept."
+    fi
     # The site is enabled before the test and the reload, so both see it.
     if [ -n "$link" ] && [ ! -L "$link" ]; then
         ln -s "$dest" "$link"
@@ -1467,7 +1476,8 @@ setup_nginx_common() {
 write_site() {
     local template="$1" name="${2:-openalgo-${INSTANCE:?}}" out rc=0
     out=$(mktemp)
-    render "$(shared_file "nginx/${template}")" > "$out"
+    render "$(shared_file "nginx/${template}")" > "$out" && [ -s "$out" ] \
+        || die "Could not write the nginx site ${name} (is the disk full?). Nothing of nginx was changed."
     install_nginx_file "$out" "${NGINX_AVAILABLE}/${name}" "${NGINX_ENABLED}/${name}" || rc=$?
     rm -f "$out"
     return "$rc"
@@ -1476,6 +1486,13 @@ write_site() {
 remove_site() {
     rm -f "${NGINX_ENABLED}/${1}" "${NGINX_AVAILABLE}/${1}"
     nginx -t >> "$LOG_FILE" 2>&1 && systemctl reload nginx
+}
+
+# The site obtain_certificate answers Let's Encrypt's challenge from, left by
+# a run that was cut short: it would answer the domain's HTTP requests in
+# place of the instance's own site.
+drop_challenge_site() {
+    [ ! -e "${NGINX_AVAILABLE}/openalgo-challenge-${1}" ] || remove_site "openalgo-challenge-${1}" || true
 }
 
 # Sets TLS_CERT and TLS_KEY for DOMAIN: Let's Encrypt through certbot, or
@@ -1498,6 +1515,7 @@ obtain_certificate() {
     TLS_KEY="/etc/letsencrypt/live/${DOMAIN}/privkey.pem"
     if [ -f "$TLS_CERT" ]; then
         log_message "Certificate for ${DOMAIN}: already there." "$GREEN"
+        drop_challenge_site "${INSTANCE:?}"
         return 0
     fi
     # A site of its own for the challenge, so an instance's live site (when
@@ -2244,9 +2262,10 @@ create_native_instance() {
     log_message "Instance ${instance}: ports $((OPENALGO_FIRST_HTTP_PORT + offset)) and $((OPENALGO_FIRST_WS_PORT + offset)), data in ${OPENALGO_DATA_ROOT}/${instance}." "$GREEN"
 }
 
-# The instance's nginx site with its certificate (DOMAIN and INSTANCE set),
-# sending the instance's proxy secret.
-setup_site() {
+# What the instance's nginx site needs (DOMAIN and INSTANCE set), without
+# touching the site it has: the proxy secret, the certificate, and the
+# values write_site fills in.
+prepare_site() {
     local email="$1" no_tls="$2"
     ensure_proxy_secret "$INSTANCE" "$(instance_kind "$INSTANCE")"
     HTTP_PORT=$(instance_http_port "$INSTANCE")
@@ -2254,6 +2273,12 @@ setup_site() {
     obtain_certificate "$email" "$no_tls"
     nginx_http2_form
     tls_ocsp_lines "$TLS_CERT"
+}
+
+# The instance's nginx site with its certificate (DOMAIN and INSTANCE set),
+# sending the instance's proxy secret.
+setup_site() {
+    prepare_site "$1" "$2"
     if write_site openalgo.conf.template; then
         CHANGED=1
     fi

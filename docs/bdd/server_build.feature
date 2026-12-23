@@ -482,19 +482,52 @@ Feature: OpenAlgo on the trader's own server
     And the instance was not stopped and no copy was made
 
   # Source: server/install/change-domain.sh
-  # Test: server/ci/test-installers.sh "change-domain.sh did not move the instance at 00:30 IST."
-  # Test: server/ci/test-installers.sh "change-domain.sh that fails after the stop starts the instance again"
+  # Test: server/ci/test-change-domain.sh "a move, with the certificate before anything is stopped"
+  # Test: server/ci/smoke-native.sh "change-domain.sh: to a new domain and back"
   @FR-SRV-35 @FR-SRV-36 @server
   Scenario: An instance moves to a new domain
     Given an instance on algo.example.com
     When the operator moves it to new.example.com
     Then the instance serves the new domain and runs again
-    When a move fails after the instance was stopped
-    Then the instance is started again
+    And the old nginx site is kept beside the new one
 
   # Source: server/install/change-domain.sh
-  # Test: none
-  @FR-SRV-35 @server @no-automated-test
+  # Test: server/ci/test-change-domain.sh "the certificate is refused"
+  # Test: server/ci/test-change-domain.sh "the server address is refused"
+  # Test: server/ci/test-change-domain.sh "nginx refuses the new site"
+  # Test: server/ci/test-change-domain.sh "OpenAlgo does not answer"
+  # Test: server/ci/test-change-domain.sh "the session is lost while OpenAlgo starts"
+  # Test: server/ci/smoke-native.sh "change-domain.sh: a move that fails puts the old domain back"
+  @FR-SRV-35 @FR-SRV-36 @server
+  Scenario Outline: A move that fails leaves the old domain working
+    Given a running instance on algo.example.com
+    When the move to new.example.com stops because <event>
+    Then the instance runs and serves algo.example.com as before
+    And the same command run again finishes the move
+
+    Examples:
+      | event                                   |
+      | the new domain gets no certificate      |
+      | the app's address cannot be written     |
+      | nginx refuses the new site              |
+      | OpenAlgo does not answer after the start |
+      | the SSH session is lost                 |
+
+  # Source: server/install/change-domain.sh
+  # Test: server/ci/test-change-domain.sh "a half-moved server: the same command finishes"
+  # Test: server/ci/test-change-domain.sh "a half-moved server goes back to its old domain"
+  # Test: server/ci/test-change-domain.sh "a copy of an old site is never written over"
+  @FR-SRV-35 @server
+  Scenario: A move that was cut short is finished or undone
+    Given a server where nginx is on new.example.com and the app still on algo.example.com
+    When the operator runs change-domain.sh again
+    Then new.example.com works, and the copy of the old site is unchanged
+    When the operator asks for algo.example.com instead
+    Then algo.example.com works again
+
+  # Source: server/install/change-domain.sh
+  # Test: server/ci/test-change-domain.sh "the certificate is refused"
+  @FR-SRV-35 @server
   Scenario: The new domain gets no certificate
     Given an instance on algo.example.com
     When Let's Encrypt refuses a certificate for new.example.com

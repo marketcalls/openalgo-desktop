@@ -288,6 +288,35 @@ newest=$(find /var/backups/openalgo/main -mindepth 1 -maxdepth 1 -type d -printf
 [ "${newest#2020}" = "$newest" ] || bad "The new backup is not the newest kept (${newest})."
 systemctl is-active --quiet openalgo@main || bad "openalgo-ctl backup left the instance stopped."
 
+step "change-domain.sh: a move that fails puts the old domain back"
+moved=moved.ci.test
+grep -q " ${moved}\$" /etc/hosts || echo "127.0.0.1 ${moved}" >> /etc/hosts
+# The service does not start while nginx's site is the new domain's.
+install -d /etc/systemd/system/openalgo@.service.d
+cat > /etc/systemd/system/openalgo@.service.d/ci-refuse-move.conf <<UNIT
+[Service]
+ExecStartPre=+/bin/sh -c '! grep -q ${moved} /etc/nginx/sites-available/openalgo-main'
+UNIT
+systemctl daemon-reload
+rc=0
+"${install_dir}/change-domain.sh" main --domain "$moved" --yes --no-tls --force > /tmp/move.txt 2>&1 || rc=$?
+cat /tmp/move.txt
+[ "$rc" = 1 ] || bad "A move whose start failed exited ${rc}, not 1."
+grep -q "main serves ${domain} as before" /tmp/move.txt || bad "The failed move did not say that ${domain} is served as before."
+[ "$(cat /etc/openalgo/main.domain)" = "$domain" ] || bad "The failed move left another domain in main.domain."
+locked_at "https://${domain}" || bad "The old domain does not answer after a move that failed."
+rm /etc/systemd/system/openalgo@.service.d/ci-refuse-move.conf
+systemctl daemon-reload
+
+step "change-domain.sh: to a new domain and back"
+for to in "$moved" "$domain"; do
+    "${install_dir}/change-domain.sh" main --domain "$to" --yes --no-tls --force || bad "change-domain.sh to ${to} failed."
+    locked_at "https://${to}" || bad "The instance does not answer on ${to} after the move."
+    [ "$(cat /etc/openalgo/main.domain)" = "$to" ] || bad "main.domain does not say ${to}."
+done
+locked_at "https://${moved}" && bad "The domain the instance moved away from still answers."
+[ -f "/etc/nginx/sites-available/openalgo-main.${domain}.bak" ] || bad "The first site was not kept."
+
 if [ "$rollback" = --rollback ]; then
     step "update.sh to a build that does not start: rolled back"
     have=$(dpkg-query -W -f='${Version}' openalgo-server)

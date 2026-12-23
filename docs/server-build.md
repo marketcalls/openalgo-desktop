@@ -1232,12 +1232,19 @@ site and certificate; runs `setup` for each.
    `.deb` or image tag, restore its backup, start it, and say so. The web's
    `update.sh` has no rollback.
 
-**`change-domain.sh`**: backs up the nginx site and the instance's settings,
-gets a certificate for the new domain (restoring everything if certbot
-fails), rewrites the site, sets `host_server` and `websocket_url`, restarts,
+**`change-domain.sh`**: gets a certificate for the new domain (nothing else is
+touched if certbot fails), copies the nginx site, stops the instance, sets
+`host_server` and `websocket_url`, rewrites the site, starts the instance,
 and reminds the trader to change the broker's redirect URL. It finds the
 site by the instance name it was written with. Like `update.sh` it runs only
-between 00:30 and 08:00 IST without `--force`.
+between 00:30 and 08:00 IST without `--force`. From 1.0.15 a failure at any
+step puts back both addresses, the site and the running instance (an EXIT
+trap, so Ctrl+C and a lost session too); `<domain file>.moving` marks a move
+from its first change until it is done or undone, so a run after a power
+failure, or after an undo that could not finish, knows to carry on
+(`server/ci/test-change-domain.sh` stops it at every step). In 1.0.14 nginx
+was moved first and the addresses last, so a failure between them left
+neither domain working.
 
 **`openalgo-ctl`**: `list`, `status [instance]`, `logs [instance]`,
 `restart [instance]`, `backup [instance]`, `setup [instance]`,

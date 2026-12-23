@@ -76,6 +76,8 @@ jobs:
         run: server/ci/test-account-step.sh
       - name: The installers and openalgo-ctl from first line to last, the host stubbed
         run: server/ci/test-installers.sh
+      - name: change-domain.sh stopped at each of its steps leaves the old domain working
+        run: server/ci/test-change-domain.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py server/ci/on-terminal.py
       - name: The reference compose file parses

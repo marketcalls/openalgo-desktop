@@ -549,11 +549,25 @@ sudo ./change-domain.sh main --domain new.example.com
 ```
 
 It runs only between 00:30 and 08:00 IST, as `update.sh` does, because it
-restarts OpenAlgo; `--force` runs it at any time. It gets a certificate for the new domain first; if that fails, nothing has
-changed. Then it keeps a copy of the old nginx site
-(`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`), writes
-the site for the new domain, sets the instance's addresses to the new domain
-and restarts it. Sign in again, then change:
+restarts OpenAlgo; `--force` runs it at any time. In order, it:
+
+1. gets a certificate for the new domain; if that fails, nothing has
+   changed and OpenAlgo was not stopped;
+2. keeps a copy of the old nginx site
+   (`/etc/nginx/sites-available/openalgo-<instance>.<old domain>.bak`; a copy
+   already there is never written over, a different one gets its date);
+3. stops the instance, sets its addresses to the new domain, writes the site
+   for the new domain, and starts it again.
+
+**If a step fails, the old domain is put back**: its addresses, its site and
+the instance running again, and the script says so. The same happens after
+Ctrl+C or a lost SSH session. Should something not go back (a full disk, for
+example), it is named, and the same command finishes the move later, or
+`--domain` with the old domain goes back. After a power failure in the middle,
+do the same. That also repairs a server on which 1.0.14's script moved nginx
+and then stopped.
+
+Sign in again, then change:
 
 - the redirect URL in your broker's developer console, to
   `https://new.example.com/<broker>/callback`;

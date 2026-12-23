@@ -72,7 +72,7 @@ trader's computer is off.
 - **FR-SRV-32** `update.sh` and `change-domain.sh` run only between 00:30 and 08:00 IST, unless forced, because a restart waits for a sign-in. (`server/install/lib/common.sh`)
 - **FR-SRV-33** `update.sh` copies each running instance's data first and, when the new version does not answer, puts back the old version with that data; the copy is deleted once the instance runs. (`server/install/update.sh`)
 - **FR-SRV-34** `update.sh` only moves forward: an older version is refused before anything stops. (`server/install/update.sh`)
-- **FR-SRV-35** `change-domain.sh` gets the new domain's certificate first, then moves the site and both addresses to it. (`server/install/change-domain.sh`)
+- **FR-SRV-35** `change-domain.sh` gets the new domain's certificate first, then moves the site and both addresses to it; a step that fails puts the old domain back, and a copy of an old site is never written over. (`server/install/change-domain.sh`)
 - **FR-SRV-36** `openalgo-ctl` manages every instance, native or Docker, and starts again what it stopped however the command ends. (`server/install/openalgo-ctl`)
 - **FR-SRV-37** `openalgo-ctl backup` keeps the newest five copies and never half a copy; `openalgo-ctl reset` deletes them all, since the old password still opens them. (`server/install/openalgo-ctl`)
 - **FR-SRV-38** Removing the package stops its instances and keeps every trader's data. (`server/packaging/debian/prerm`)

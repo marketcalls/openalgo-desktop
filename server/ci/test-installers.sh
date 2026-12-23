@@ -1,115 +1,15 @@
 #!/usr/bin/env bash
 # CI (server.yml, server-shellcheck): the installers and openalgo-ctl from
-# their first line to their last, as an operator runs them, with everything
-# that touches the host stubbed (apt, nginx, systemd, Docker, the server's
-# own commands). Each case runs the real script in a new bash, so set -e,
-# set -u and the traps behave as on a server; ${tmp}/calls says what it did,
-# in order, and ${tmp}/said what it printed.
+# their first line to their last, on a stubbed host (stub-host.sh).
+# change-domain.sh, step by step: test-change-domain.sh.
 #
 #   server/ci/test-installers.sh
 
 # The stubs are called by the scripts under test, which also expand CASE.
 # shellcheck disable=SC2329,SC2016
 set -euo pipefail
-here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-install_dir="$(cd "${here}/../install" && pwd)"
-
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-fail=0
-bad() { echo "::error::$1"; echo "  did: $(did)"; sed 's/^/  said: /' "${tmp}/said"; fail=1; }
-ok() { echo "ok: $1"; }
-
-# The scripts under test, beside a lib/common.sh that is the real one (at
-# ${tmp}/library) with the stubs after it.
-mkdir -p "${tmp}/run/lib"
-cp "$install_dir"/*.sh "$install_dir/openalgo-ctl" "${tmp}/run/"
-echo "${install_dir}/lib/common.sh" > "${tmp}/library"
-api=$(grep -x 'OPENALGO_COMMON_API=[0-9]*' "${install_dir}/lib/common.sh")
-printf '. "$(cat "${T}/library")"\n%s\n. "${T}/stubs"\neval "${CASE:-}"\n' "$api" > "${tmp}/run/lib/common.sh"
-
-cat > "${tmp}/stubs" <<'STUBS'
-OPENALGO_CONF_DIR="${T}/etc" OPENALGO_PROXY_DIR="${T}/etc/proxy" OPENALGO_DATA_ROOT="${T}/data"
-OPENALGO_TOOLS="${T}/tools" OPENALGO_TOOLS_CTL="${T}/openalgo-ctl"
-OPENALGO_DOCKER_ROOT="${T}/opt" OPENALGO_BACKUP_ROOT="${T}/backups" NGINX_AVAILABLE="${T}/sites"
-call() { echo "$*" >> "${T}/calls"; }
-# The host's own commands and settings: recorded, not done.
-require_root() { :; }
-init_log() { LOG_FILE="${T}/log"; }
-detect_os() { OS_ID=ubuntu OS_VERSION=24.04; }
-detect_arch() { ARCH=amd64; }
-for step in setup_timezone setup_swap install_host_packages ensure_package install_cosign \
-    setup_firewall install_nginx_shared upgrade_site nginx open_web_ports harden_host offer_root_keys_only ensure_proxy_secret; do
-    eval "${step}() { call ${step}; }"
-done
-setup_nginx_common() { check_web_ports; call setup_nginx_common; }
-setup_site() { call "setup_site ${INSTANCE} ${DOMAIN} ${EMAIL}"; [ "${CERTIFICATE:-ok}" = ok ] || die "Let's Encrypt did not issue a certificate for ${DOMAIN}."; }
-apt_install() { call "apt_install $*"; }
-put_host_file() { cat > /dev/null; call "put_host_file $1"; }
-fail2ban-client() { return 0; }
-# Without the owner and group, which need root.
-install() {
-    local args=()
-    while [ $# -gt 0 ]; do
-        case "$1" in -o | -g) shift 2 ;; *) args+=("$1"); shift ;; esac
-    done
-    command install "${args[@]}"
-}
-port_listening() { return 1; }
-wait_for_app() { return 0; }
-check_setup() { echo '{"needs_setup": true}'; }
-pull_image() { echo "ghcr.io/marketcalls/openalgo-server:$1@sha256:0"; }
-latest_version() { echo 1.0.14; }
-# The release's package, unpacked.
-release_files() { echo "${T}/release"; }
-# Port 80 or 443 held by BUSY.
-ss() { [ -z "${BUSY:-}" ] || echo "LISTEN 0 511 *:80 *:* users:((\"${BUSY}\",pid=9,fd=4))"; }
-# An instance runs while ${T}/running/<instance> is there. (No bare `return`
-# in what an EXIT trap calls: there it means the status before the trap.)
-systemctl() {
-    local unit="${*: -1}"
-    unit="${unit#openalgo@}"
-    case "$1" in
-        is-active) [ -e "${T}/running/${unit}" ] ;;
-        is-enabled) echo enabled ;;
-        start | enable) call "start ${unit}"; : > "${T}/running/${unit}" ;;
-        stop) call "stop ${unit}"; rm -f "${T}/running/${unit}" ;;
-        *) call "systemctl $*" ;;
-    esac
-}
-compose() {
-    local instance="$1"
-    shift
-    case "$1" in
-        ps) [ ! -e "${T}/running/${instance}" ] || echo container ;;
-        up) call "start ${instance}"; : > "${T}/running/${instance}" ;;
-        stop) call "stop ${instance}"; rm -f "${T}/running/${instance}" ;;
-    esac
-}
-docker() { case "$*" in *Health.Status*) echo healthy ;; esac; }
-run_server_command() {
-    call "server $2 ${*:3}"
-    [ "${3} ${4:-}" != "${SERVER_FAILS:-}" ]
-}
-STUBS
-
-# run <script> [arguments]: one run; settings for the stubs come from the
-# environment, and CASE is evaluated after them.
-run() {
-    local script="$1" rc=0
-    shift
-    : > "${tmp}/calls"
-    { T="$tmp" bash "${tmp}/run/${script}" "$@" > "${tmp}/said" 2>&1 < "${STDIN:-/dev/null}" || rc=$?; } 2>/dev/null
-    return "$rc"
-}
-did() { tr '\n' ';' < "${tmp}/calls"; }
-said() { grep -qF -- "$1" "${tmp}/said"; }
-called() { grep -qxF -- "$1" "${tmp}/calls"; }
-# A server with nothing on it.
-fresh() {
-    rm -rf "${tmp:?}"/{etc,data,opt,backups,sites,running,tools,openalgo-ctl}
-    mkdir -p "${tmp}"/{etc,data,opt,backups,sites,running}
-}
+# shellcheck source-path=SCRIPTDIR source=stub-host.sh
+. "$(dirname "${BASH_SOURCE[0]}")/stub-host.sh"
 
 # ---- fail2ban answered yes under sudo, which passes neither SSH_CLIENT nor
 # SSH_CONNECTION on, with no login record either.
@@ -209,7 +109,7 @@ fi
 # since OpenAlgo refuses every request for a domain it was not given.
 for script in install.sh install-docker.sh; do
     fresh
-    if ! SERVER_FAILS="config set" run "$script" --yes --domain algo.example.com && ! grep -q "^start [am]" "${tmp}/calls" \
+    if ! SERVER_FAILS="config set*" run "$script" --yes --domain algo.example.com && ! grep -q "^start [am]" "${tmp}/calls" \
         && run "$script" --yes --domain algo.example.com \
         && grep -q "^server .* config set host_server https://algo.example.com$" "${tmp}/calls" \
         && grep -q "^server .* config set websocket_url wss://algo.example.com/ws$" "${tmp}/calls" \
@@ -254,13 +154,6 @@ fi
 
 # ---- update.sh and change-domain.sh restart OpenAlgo, so they refuse market
 # hours, before anything is changed.
-existing() {
-    fresh
-    printf 'HTTP_PORT=5000\nWS_PORT=8765\n' > "${tmp}/etc/main.conf"
-    echo algo.example.com > "${tmp}/etc/main.domain"
-    mkdir "${tmp}/data/main"
-    : > "${tmp}/running/main"
-}
 for time in 0029 0800 1015 2355; do
     for command in "update.sh --version 1.0.15" "change-domain.sh main --domain new.example.com --yes"; do
         existing
@@ -272,7 +165,7 @@ for time in 0029 0800 1015 2355; do
     done
 done
 existing
-if run_at=0030 CASE='date() { echo "$run_at"; }' run change-domain.sh main --domain new.example.com --yes \
+if run_at=0030 REAL_SITES=1 CASE='date() { echo "$run_at"; }' run change-domain.sh main --domain new.example.com --yes \
     && [ "$(cat "${tmp}/etc/main.domain")" = new.example.com ] && called "start main"; then
     ok "update.sh and change-domain.sh keep to 00:30 to 08:00 IST"
 else
@@ -295,8 +188,8 @@ else
     bad "openalgo-ctl backup without a name went on with two instances."
 fi
 
-# ---- An instance stopped for a backup, an account command or a domain
-# change is started again however the run ends.
+# ---- An instance stopped for a backup or an account command is started
+# again however the run ends.
 half_copy='cp() { mkdir -p "$3"; : > "${3}/half"; echo "cp: No space left on device" >&2; return 1; }'
 no_copies() { [ -z "$(find "${tmp}/backups" -mindepth 2)" ]; }
 existing
@@ -343,13 +236,6 @@ if ! CASE="$half_copy" run openalgo-ctl backup main && [ -z "$(did)" ]; then
     ok "a stopped instance stays stopped"
 else
     bad "openalgo-ctl backup started an instance that was stopped."
-fi
-existing
-if ! SERVER_FAILS="config set" run change-domain.sh main --domain new.example.com --yes --no-tls --force \
-    && called "stop main" && [ "$(tail -n 1 "${tmp}/calls")" = "start main" ]; then
-    ok "change-domain.sh that fails after the stop starts the instance again"
-else
-    bad "A failed change-domain.sh left the instance stopped."
 fi
 # update.sh: the second instance's copy fails, so nothing is updated and
 # the first one's copy goes too.

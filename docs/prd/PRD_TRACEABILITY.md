@@ -638,8 +638,8 @@ scenarios that name an automated test; the others are tagged
 | FR-SRV-32 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-33 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
 | FR-SRV-34 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
-| FR-SRV-35 | `server/install/change-domain.sh` | [server_build](../bdd/server_build.feature) | 1 of 2 |
-| FR-SRV-36 | `server/install/openalgo-ctl` | [server_build](../bdd/server_build.feature) | 3 of 3 |
+| FR-SRV-35 | `server/install/change-domain.sh` | [server_build](../bdd/server_build.feature) | 4 of 4 |
+| FR-SRV-36 | `server/install/openalgo-ctl` | [server_build](../bdd/server_build.feature) | 4 of 4 |
 | FR-SRV-37 | `server/install/openalgo-ctl` | [server_build](../bdd/server_build.feature) | 1 of 2 |
 | FR-SRV-38 | `server/packaging/debian/prerm` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-39 | `Dockerfile` | [server_build](../bdd/server_build.feature) | 1 of 1 |
