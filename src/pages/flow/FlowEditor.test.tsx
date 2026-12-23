@@ -104,8 +104,7 @@ async function loaded() {
 }
 
 async function runNow(user: ReturnType<typeof userEvent.setup>) {
-  await user.click(await screen.findByRole('button', { name: 'Workflow actions' }))
-  await user.click(await screen.findByRole('menuitem', { name: 'Run Now' }))
+  await user.click(await screen.findByRole('button', { name: 'Run Now' }))
 }
 
 beforeEach(() => {
@@ -496,12 +495,27 @@ describe('export and replace (IE-05, IE-16, V-153)', () => {
 })
 
 describe('the editor header is the app account controls (desktop)', () => {
+  // The band draws the account once per layout, below 1280 and from it, and CSS
+  // shows one; jsdom has no CSS, so these use the first.
+  const account = (name: string) => screen.getAllByRole('button', { name })[0]
+
+  it('draws the account once in the narrow band and once in the wide one', async () => {
+    renderEditor()
+    await loaded()
+    const copies = screen
+      .getAllByRole('button', { name: 'Open user menu' })
+      .map((button) => button.parentElement)
+    expect(copies).toHaveLength(2)
+    expect(copies[0]).toHaveClass('xl:hidden')
+    expect(copies[1]).toHaveClass('hidden', 'xl:flex')
+  })
+
   it('offers Check for Updates in the profile menu, as every other page does', async () => {
     renderEditor()
     const user = userEvent.setup()
     await loaded()
     expect(screen.getByRole('link', { name: /Dashboard/ })).toHaveAttribute('href', '/dashboard')
-    await user.click(screen.getByRole('button', { name: 'Open user menu' }))
+    await user.click(account('Open user menu'))
     expect(await screen.findByRole('menuitem', { name: 'Check for Updates' })).toBeInTheDocument()
     expect(screen.getByRole('menuitem', { name: 'Logout' })).toBeInTheDocument()
   })
@@ -517,7 +531,7 @@ describe('the editor header is the app account controls (desktop)', () => {
     })
     renderEditor()
     await loaded()
-    await userEvent.setup().click(screen.getByRole('button', { name: 'Switch to Analyze mode' }))
+    await userEvent.setup().click(account('Switch to Analyze mode'))
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith('Switched to Analyze mode'))
     useThemeStore.setState({ appMode: 'live', toggleAppMode: original })
   })
@@ -526,7 +540,7 @@ describe('the editor header is the app account controls (desktop)', () => {
     renderEditor()
     const user = userEvent.setup()
     await user.type(await loaded(), ' v2')
-    await user.click(screen.getByRole('button', { name: 'Open user menu' }))
+    await user.click(account('Open user menu'))
     await user.click(await screen.findByRole('menuitem', { name: 'Positions' }))
     expect(await screen.findByText('Leave without saving?')).toBeInTheDocument()
     expect(screen.queryByText('positions page')).not.toBeInTheDocument()

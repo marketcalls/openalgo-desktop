@@ -169,7 +169,7 @@ describe('F-161 the canvas props', () => {
     expect('deleteKeyCode' in props).toBe(true)
     expect(props.deleteKeyCode).toBeNull()
     expect(props.defaultEdgeOptions).toEqual({ type: 'insertable', animated: true })
-    expect(props.connectionLineStyle).toEqual({ stroke: 'var(--color-primary)', strokeWidth: 2 })
+    expect(props.connectionLineStyle).toEqual({ stroke: 'var(--brand)', strokeWidth: 2 })
     expect(props.connectionRadius).toBe(30)
     expect(props.connectOnClick).toBe(true)
   })
@@ -184,13 +184,14 @@ describe('F-161 the canvas props', () => {
     expect(props.onConnect).toBe(store().onConnect)
   })
 
-  it('draws the dotted background, the controls, the minimap and the status panel', async () => {
+  it('draws the dotted background, the controls and the minimap, with the state beside the name', async () => {
     renderEditor()
     await canvas()
-    expect(captured.background).toEqual({ gap: 16, size: 1 })
+    expect(captured.background).toEqual({ gap: 16, size: 1, color: 'var(--flow-dot)' })
     expect(captured.controls).toBeGreaterThan(0)
     expect(captured.miniMap).toEqual({ nodeStrokeWidth: 3, pannable: true, zoomable: true })
-    expect(captured.panel).toMatchObject({ position: 'bottom-center', className: 'mb-4' })
+    // The state left the canvas for the toolbar in v3.
+    expect(captured.panel).toBeUndefined()
     expect(screen.getByText('Workflow inactive')).toBeInTheDocument()
   })
 })

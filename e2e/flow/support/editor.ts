@@ -163,18 +163,19 @@ export async function editorAction(page: Page, item: string): Promise<void> {
   await page.getByRole('menuitem', { name: item }).click()
 }
 
-/** Run Now from the actions menu; resolves with the execute route's answer. */
+/** The toolbar's Run Now; resolves with the execute route's answer. */
 export async function runNow(page: Page, id: number): Promise<any> {
   const answered = page.waitForResponse(
     (r) => r.request().method() === 'POST' && r.url().endsWith(`/flow/api/workflows/${id}/execute`)
   )
-  await editorAction(page, 'Run Now')
+  await clearToasts(page)
+  await page.getByRole('button', { name: 'Run Now', exact: true }).click()
   const response = await answered
   expect(response.status()).toBe(200)
   return response.json()
 }
 
-/** The Execution Log panel and its entries' messages. */
+/** The Execution Log under the canvas and its entries' messages. */
 export function executionLog(page: Page): Locator {
-  return page.locator('div.w-80').filter({ has: page.getByText('Execution Log', { exact: true }) })
+  return page.getByRole('button', { name: 'Close execution log' }).locator('xpath=../..')
 }
