@@ -1,3 +1,4 @@
+import { INSET, RULE_LINE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import type { ForwardSource } from '@/types/option-chain'
 
@@ -59,17 +60,18 @@ export function ToolModelNote({
   model,
   strikes,
   forwardSource,
-  className,
 }: {
   model: ToolModel
   strikes: number
   /** Where the tool's forward came from, when its answer says. */
   forwardSource?: ForwardSource | null
-  className?: string
 }) {
   if (!(strikes > 0)) return null
   return (
-    <p className={cn('text-xs text-muted-foreground', className)} data-testid="tool-model-note">
+    <p
+      className={cn('border-t py-2 text-xs leading-4 text-text-3', RULE_LINE, INSET)}
+      data-testid="tool-model-note"
+    >
       {toolModelText(model, strikes, forwardSource)}
     </p>
   )

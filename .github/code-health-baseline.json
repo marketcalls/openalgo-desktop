@@ -16,7 +16,6 @@
     "src/lib/trading/chartProfiles.ts": "web",
     "src/lib/trading/terminal.ts": "web",
     "src/pages/Historify.tsx": "web",
-    "src/pages/OptionChain.tsx": "web",
     "src/pages/OrderBook.tsx": "web",
     "src/pages/Profile.tsx": "web",
     "src/pages/Scalping.tsx": "web",

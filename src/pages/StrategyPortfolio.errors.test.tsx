@@ -99,4 +99,35 @@ describe('Strategy Portfolio lists', () => {
     expect(alert).toHaveTextContent('The list below is from the last successful load')
     expect(screen.getByText('Iron condor')).toBeInTheDocument()
   })
+
+  it('leaves a strategy with an unpriced open leg out of the total and says so', async () => {
+    const leg = {
+      id: 'l1',
+      segment: 'OPTION',
+      side: 'BUY',
+      lots: 1,
+      lotSize: 65,
+      expiry: '27OCT99',
+      strike: 25000,
+      optionType: 'CE',
+      price: 100,
+      iv: 0,
+      active: true,
+      symbol: 'NIFTY27OCT9925000CE',
+    }
+    const open = { ...IRON, legs: [leg] } as unknown as PortfolioEntry
+    const closed = {
+      ...entry(3, 'Closed call', 'mytrades'),
+      legs: [{ ...leg, exitPrice: 110 }],
+    } as unknown as PortfolioEntry
+    mocks.list.mockResolvedValueOnce([open, closed]).mockResolvedValueOnce([])
+    renderPage()
+    await screen.findByText('Iron condor')
+    expect(screen.getByText('₹650', { exact: false, selector: '.text-2xl' })).toBeInTheDocument()
+    expect(
+      screen.getByText('1 strategy has an open leg with no price and is not counted.')
+    ).toBeInTheDocument()
+    const row = screen.getByText('Iron condor').closest('[role="button"]') as HTMLElement
+    expect(within(row).getByText('--')).toBeInTheDocument()
+  })
 })
