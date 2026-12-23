@@ -1,8 +1,14 @@
 //! Zebu (MYNT), a Noren member (web `broker/zebu/`). Shoonya's dialect on
 //! `go.mynt.in`; MPP on MARKET only, raw tick sizes, exact-name index
-//! table, no BSE indices, no margin endpoint, single history request.
+//! table, no margin endpoint, single history request.
+//!
+//! Zebu's BSE file lists no index, as Shoonya's does not, so SENSEX and
+//! BANKEX come from the fixed rows Shoonya and TradeSmart use: tokens 1 and
+//! 12 are BSE's own index codes, which Flattrade, on the same back end,
+//! publishes in its file. The web leaves `BSE_INDEX` out of Zebu's
+//! `plugin.json` and master although its quote, history and feed code maps
+//! it to `BSE`: a recorded difference (marketcalls/openalgo-desktop#271).
 
-use crate::brokers::common::mapping::Exchange;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::families::noren::*;
 
@@ -13,17 +19,6 @@ pub static HOOKS: NorenHooks = NorenHooks {
     margin_total: hooks::margin_used,
     cancel_error: hooks::cancel_message,
 };
-
-/// `plugin.json`: no BSE_INDEX.
-pub const EXCHANGES: &[Exchange] = &[
-    Exchange::Nse,
-    Exchange::Bse,
-    Exchange::Nfo,
-    Exchange::Bfo,
-    Exchange::Cds,
-    Exchange::Mcx,
-    Exchange::NseIndex,
-];
 
 pub static CONFIG: NorenConfig = NorenConfig {
     id: "zebu",
@@ -36,7 +31,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     login: Login::GenAcsTok {
         authorize_url: "https://go.mynt.in/OAuthlogin/authorize/oauth",
     },
-    exchanges: EXCHANGES,
+    exchanges: NOREN_EXCHANGES,
     master_files: &[
         MasterFile {
             exchange: "NSE",
@@ -72,7 +67,7 @@ pub static CONFIG: NorenConfig = NorenConfig {
     tick_rule: TickRule::Raw,
     tick_source: None,
     index_naming: IndexNaming::ExactName,
-    bse_indices: BseIndices::Absent,
+    bse_indices: BseIndices::Manual,
     nse_index_brexchange: "NSE",
     index_instrument_type: "INDEX",
     nse_all_eq: false,

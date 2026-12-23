@@ -78,7 +78,7 @@ fn member_configs_carry_the_web_hosts_and_login_variants() {
     let z = zebu::config();
     assert_eq!(z.rest_url, "https://go.mynt.in/NorenWClientAPI");
     assert_eq!(z.ws_url, "wss://go.mynt.in/NorenWSAPI/");
-    assert!(!z.exchanges.contains(&Exchange::BseIndex));
+    assert!(z.exchanges.contains(&Exchange::BseIndex));
     assert_eq!(z.margin, MarginApi::Unsupported);
     assert_eq!(z.mpp, MppScope::MarketOnly);
     assert!(z
@@ -273,6 +273,27 @@ fn shoonya_master_symbols_expiry_and_ticks() {
     assert!(r.by_symbol("BFO", "SENSEX29OCT26FUT").is_some());
 }
 
+/// Zebu's BSE file carries no index row, so SENSEX and BANKEX are added
+/// with the tokens the other Noren members use
+/// (marketcalls/openalgo-desktop#271).
+#[test]
+fn zebu_lists_the_bse_indices_beside_its_stocks() {
+    let file = "Exchange,Token,LotSize,Symbol,TradingSymbol,Instrument,TickSize,\nBSE,500112,1,SBIN,SBIN,A,0.05,\nBSE,538683,1,SENSEXBEES,SENSEXBEES,B,0.01,\n";
+    let rows = parse_file(zebu::config(), "BSE", file);
+    let indices: Vec<_> = rows
+        .iter()
+        .filter(|r| r.exchange == "BSE_INDEX")
+        .map(|r| (r.symbol.as_str(), r.br_symbol(), r.token.as_str()))
+        .collect();
+    assert_eq!(
+        indices,
+        [("SENSEX", "SENSEX", "1"), ("BANKEX", "BANKEX", "12")]
+    );
+    assert_eq!(rows.iter().filter(|r| r.exchange == "BSE").count(), 2);
+    // Zebu is asked for them on its own exchange code, as for NIFTY.
+    assert_eq!(noren_exchange("BSE_INDEX"), "BSE");
+}
+
 #[test]
 fn flattrade_master_csv_layout() {
     let cfg = flattrade::config();
@@ -371,12 +392,6 @@ fn zebu_master_exact_index_names_raw_ticks() {
         rows.iter().find(|r| r.token == "3045").unwrap().tick_size,
         0.05
     );
-    let bse = parse_file(
-        zebu::config(),
-        "BSE",
-        fixture!("shoonya", "BSE_symbols.txt"),
-    );
-    assert!(bse.iter().all(|r| r.exchange == "BSE"));
 }
 
 #[test]
