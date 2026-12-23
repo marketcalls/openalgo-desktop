@@ -132,23 +132,23 @@ describe('ActionField (F-518)', () => {
     const onChange = mount(ActionField, undefined)
     expect(screen.getByText('Action').tagName).toBe('LABEL')
     for (const name of ['BUY', 'SELL']) {
-      expect(button(name)).toHaveClass('border-border', 'bg-muted')
-      expect(button(name).className).not.toMatch(/green|red/)
+      expect(button(name)).toHaveClass('border-edge', 'text-text-2')
+      expect(button(name).className).not.toMatch(/-(buy|sell)\b/)
     }
     expect(onChange).not.toHaveBeenCalled()
   })
 
-  it('writes the side clicked and marks BUY green, SELL red', () => {
+  it('writes the side clicked and fills BUY in the buy colour, SELL in the sell colour', () => {
     const onChange = mount(ActionField, undefined)
     fireEvent.click(button('SELL'))
     expect(onChange).toHaveBeenLastCalledWith('SELL')
-    expect(button('SELL')).toHaveClass('bg-red-500/20', 'border-red-500', 'text-red-600')
-    expect(button('BUY')).toHaveClass('bg-muted')
+    expect(button('SELL')).toHaveClass('border-sell', 'bg-sell', 'text-on-fill')
+    expect(button('BUY')).toHaveClass('border-edge')
 
     fireEvent.click(button('BUY'))
     expect(onChange).toHaveBeenLastCalledWith('BUY')
-    expect(button('BUY')).toHaveClass('bg-green-500/20', 'border-green-500', 'text-green-600')
-    expect(button('SELL')).toHaveClass('bg-muted')
+    expect(button('BUY')).toHaveClass('border-buy', 'bg-buy', 'text-on-fill')
+    expect(button('SELL')).toHaveClass('border-edge')
   })
 
   it('takes {{webhook.action}} from the payload, says it must be BUY or SELL, and falls back to BUY', () => {
@@ -161,7 +161,7 @@ describe('ActionField (F-518)', () => {
 
     toFixed('Action')
     expect(onChange).toHaveBeenLastCalledWith('BUY')
-    expect(button('BUY')).toHaveClass('bg-green-500/20')
+    expect(button('BUY')).toHaveClass('bg-buy')
   })
 })
 

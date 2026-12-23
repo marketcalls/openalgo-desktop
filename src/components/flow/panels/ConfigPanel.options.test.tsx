@@ -14,6 +14,7 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { flowQueryKeys, type IndexSymbolInfo } from '@/api/flow'
 import { useFlowWorkflowStore } from '@/stores/flowWorkflowStore'
+import { TAG_BUY, TAG_SELL } from './inspectorStyles'
 
 const api = vi.hoisted(() => ({ lots: vi.fn() }))
 vi.mock('@/api/flow', async (importOriginal) => ({
@@ -294,16 +295,16 @@ describe('optionsOrder (F-542)', () => {
     openPanel('optionsOrder', OPTION)
     const call = screen.getByRole('button', { name: 'Call (CE)' })
     const put = screen.getByRole('button', { name: 'Put (PE)' })
-    expect(call).toHaveClass('bg-muted')
-    expect(put).toHaveClass('bg-muted')
+    expect(call).toHaveClass('border-edge')
+    expect(put).toHaveClass('border-edge')
     expect(stored().optionType).toBeUndefined()
 
     fireEvent.click(put)
     expect(stored().optionType).toBe('PE')
-    expect(screen.getByRole('button', { name: 'Put (PE)' })).toHaveClass('text-red-600')
+    expect(screen.getByRole('button', { name: 'Put (PE)' })).toHaveClass('border-foreground')
     fireEvent.click(screen.getByRole('button', { name: 'Call (CE)' }))
     expect(stored().optionType).toBe('CE')
-    expect(screen.getByRole('button', { name: 'Call (CE)' })).toHaveClass('text-green-600')
+    expect(screen.getByRole('button', { name: 'Call (CE)' })).toHaveClass('border-foreground')
   })
 
   it('takes the option type from the payload, says CE or PE, and falls back to CE', () => {
@@ -383,11 +384,11 @@ describe('optionsMultiOrder: strategy, action and quantity (F-543)', () => {
     expect(screen.getByText('Short strategy')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'BUY' }))
     expect(stored().action).toBe('BUY')
-    expect(screen.getByRole('button', { name: 'BUY' })).toHaveClass('text-green-600')
+    expect(screen.getByRole('button', { name: 'BUY' })).toHaveClass('bg-buy')
     expect(screen.getByText('Long strategy')).toBeInTheDocument()
     fireEvent.click(screen.getByRole('button', { name: 'SELL' }))
     expect(stored().action).toBe('SELL')
-    expect(screen.getByRole('button', { name: 'SELL' })).toHaveClass('text-red-600')
+    expect(screen.getByRole('button', { name: 'SELL' })).toHaveClass('bg-sell')
     expect(screen.getByText('Short strategy')).toBeInTheDocument()
   })
 
@@ -443,58 +444,56 @@ describe('optionsMultiOrder: the pricing notes (F-544)', () => {
 })
 
 describe('optionsMultiOrder: the legs preview (F-545)', () => {
-  const GREEN = 'text-green-600'
-  const RED = 'text-red-600'
   const multi = (data: Record<string, unknown>) =>
     openPanel('optionsMultiOrder', { underlying: 'NIFTY', ...data })
 
   it('a straddle sells ATM CE and PE when no action is stored', () => {
     multi({ strategy: 'straddle' })
     expect(previewRows()).toEqual([
-      ['ATM CE', 'SELL', RED],
-      ['ATM PE', 'SELL', RED],
+      ['ATM CE', 'SELL', TAG_SELL],
+      ['ATM PE', 'SELL', TAG_SELL],
     ])
   })
 
-  it('a straddle follows a BUY action, in green', () => {
+  it('a straddle follows a BUY action, in the buy tag', () => {
     multi({ strategy: 'straddle', action: 'BUY' })
     expect(previewRows()).toEqual([
-      ['ATM CE', 'BUY', GREEN],
-      ['ATM PE', 'BUY', GREEN],
+      ['ATM CE', 'BUY', TAG_BUY],
+      ['ATM PE', 'BUY', TAG_BUY],
     ])
   })
 
   it('a strangle with no width previews OTM2 with the node action', () => {
     multi({ strategy: 'strangle', action: 'BUY' })
     expect(previewRows()).toEqual([
-      ['OTM2 CE', 'BUY', GREEN],
-      ['OTM2 PE', 'BUY', GREEN],
+      ['OTM2 CE', 'BUY', TAG_BUY],
+      ['OTM2 PE', 'BUY', TAG_BUY],
     ])
   })
 
   it('an iron condor previews its four fixed legs whatever the action', () => {
     multi({ strategy: 'iron_condor', action: 'BUY' })
     expect(previewRows()).toEqual([
-      ['OTM2 CE', 'SELL', RED],
-      ['OTM4 CE', 'BUY', GREEN],
-      ['OTM2 PE', 'SELL', RED],
-      ['OTM4 PE', 'BUY', GREEN],
+      ['OTM2 CE', 'SELL', TAG_SELL],
+      ['OTM4 CE', 'BUY', TAG_BUY],
+      ['OTM2 PE', 'SELL', TAG_SELL],
+      ['OTM4 PE', 'BUY', TAG_BUY],
     ])
   })
 
   it('a bull call spread buys ATM CE and sells OTM2 CE whatever the action', () => {
     multi({ strategy: 'bull_call_spread', action: 'SELL' })
     expect(previewRows()).toEqual([
-      ['ATM CE', 'BUY', GREEN],
-      ['OTM2 CE', 'SELL', RED],
+      ['ATM CE', 'BUY', TAG_BUY],
+      ['OTM2 CE', 'SELL', TAG_SELL],
     ])
   })
 
   it('a bear put spread buys ATM PE and sells OTM2 PE whatever the action', () => {
     multi({ strategy: 'bear_put_spread', action: 'SELL' })
     expect(previewRows()).toEqual([
-      ['ATM PE', 'BUY', GREEN],
-      ['OTM2 PE', 'SELL', RED],
+      ['ATM PE', 'BUY', TAG_BUY],
+      ['OTM2 PE', 'SELL', TAG_SELL],
     ])
   })
 

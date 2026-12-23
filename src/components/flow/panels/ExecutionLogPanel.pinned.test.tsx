@@ -1,69 +1,33 @@
 /**
  * The execution log panel, pinned where the audit found the web's behaviour
- * untested: the status icon and pill for every run state, the close button,
- * the empty state, the entry tints and icons, the time format and the footer.
+ * untested: the status pill for every run state, the close button, the empty
+ * state, the entry tints and icons, the time format and the counts. In v3 one
+ * pill says the state (its dot is the icon) and the counts sit in the header.
  *
  * Pins: F-641 F-642.
  */
 
-import { render, screen, within } from '@testing-library/react'
+import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it, vi } from 'vitest'
 import { ExecutionLogPanel, type ExecutionStatus, type LogEntry } from './ExecutionLogPanel'
-
-function header(container: HTMLElement) {
-  const title = within(container).getByText('Execution Log')
-  return title.parentElement as HTMLElement
-}
 
 function classOf(element: Element | null | undefined) {
   return element?.getAttribute('class') ?? ''
 }
 
 describe('F-641 the panel header', () => {
-  const states: Array<[ExecutionStatus, string, string[], string[]]> = [
-    [
-      'running',
-      'Executing...',
-      ['lucide-clock', 'animate-pulse', 'text-amber-500'],
-      ['bg-amber-500/10', 'text-amber-500'],
-    ],
-    [
-      'started',
-      'Running in background',
-      ['lucide-clock', 'text-amber-500'],
-      ['bg-amber-500/10', 'text-amber-500'],
-    ],
-    [
-      'success',
-      'Completed',
-      ['lucide-circle-check', 'text-green-500'],
-      ['bg-green-500/10', 'text-green-500'],
-    ],
-    ['error', 'Failed', ['lucide-circle-x', 'text-red-500'], ['bg-red-500/10', 'text-red-500']],
-    [
-      'idle',
-      'Ready',
-      ['lucide-terminal', 'text-muted-foreground'],
-      ['bg-muted', 'text-muted-foreground'],
-    ],
+  const states: Array<[ExecutionStatus, string, string]> = [
+    ['running', 'Executing...', 'before:bg-text-2'],
+    ['started', 'Running in background', 'before:bg-text-2'],
+    ['success', 'Completed', 'before:bg-profit'],
+    ['error', 'Failed', 'before:bg-loss'],
+    ['idle', 'Ready', 'before:bg-text-3'],
   ]
 
-  it.each(states)('%s shows %s with its icon and colour', (status, text, icon, pill) => {
-    const { container } = render(<ExecutionLogPanel logs={[]} status={status} onClose={() => {}} />)
-    const statusIcon = header(container).querySelector('svg')
-    for (const cls of icon) expect(classOf(statusIcon)).toContain(cls)
-    const label = screen.getByText(text)
-    for (const cls of pill) expect(label).toHaveClass(cls)
-  })
-
-  it('a started run does not pulse, a running one does', () => {
-    const { container, rerender } = render(
-      <ExecutionLogPanel logs={[]} status="started" onClose={() => {}} />
-    )
-    expect(classOf(header(container).querySelector('svg'))).not.toContain('animate-pulse')
-    rerender(<ExecutionLogPanel logs={[]} status="running" onClose={() => {}} />)
-    expect(classOf(header(container).querySelector('svg'))).toContain('animate-pulse')
+  it.each(states)('%s shows %s with a %s dot', (status, text, dot) => {
+    render(<ExecutionLogPanel logs={[]} status={status} onClose={() => {}} />)
+    expect(screen.getByText(text)).toHaveClass(dot)
   })
 
   it('the close button closes the panel', async () => {
@@ -77,14 +41,14 @@ describe('F-641 the panel header', () => {
 describe('F-642 the log entries', () => {
   const at = '2026-10-30T09:20:05'
 
-  it('says there are no logs yet and how to get some, with no footer', () => {
+  it('says there are no logs yet and how to get some, with no counts', () => {
     render(<ExecutionLogPanel logs={[]} status="idle" onClose={() => {}} />)
     expect(screen.getByText('No logs yet')).toBeInTheDocument()
     expect(screen.getByText('Click "Run Now" to execute the workflow')).toBeInTheDocument()
     expect(screen.queryByText(/log entries/)).not.toBeInTheDocument()
   })
 
-  it('tints each entry by level, with its icon, and colours the message', () => {
+  it('tints a warning and an error, each level with its own icon', () => {
     const logs: LogEntry[] = [
       { time: at, message: 'Quote received', level: 'info' },
       { time: at, message: 'Spread is wide', level: 'warning' },
@@ -92,24 +56,20 @@ describe('F-642 the log entries', () => {
     ]
     render(<ExecutionLogPanel logs={logs} status="error" onClose={() => {}} />)
 
-    const info = screen.getByText('Quote received')
-    expect(info.closest('.rounded-lg')).toHaveClass('border-border', 'bg-background')
-    expect(info.className).not.toMatch(/text-(red|amber)-500/)
-    expect(classOf(info.closest('.rounded-lg')?.querySelector('svg'))).toContain(
-      'lucide-circle-check'
-    )
+    const entry = (message: string) => screen.getByText(message).parentElement as HTMLElement
+    const info = entry('Quote received')
+    expect(classOf(info)).not.toMatch(/bg-(loss|warning)-soft/)
+    expect(classOf(info.querySelector('svg'))).toContain('lucide-circle-check')
 
-    const warning = screen.getByText('Spread is wide')
-    expect(warning.closest('.rounded-lg')).toHaveClass('border-amber-500/30', 'bg-amber-500/5')
-    expect(warning).toHaveClass('text-amber-500')
-    expect(classOf(warning.closest('.rounded-lg')?.querySelector('svg'))).toContain(
-      'lucide-circle-alert'
-    )
+    const warning = entry('Spread is wide')
+    expect(warning).toHaveClass('bg-warning-soft')
+    expect(classOf(warning.querySelector('svg'))).toContain('lucide-circle-alert')
+    expect(classOf(warning.querySelector('svg'))).toContain('text-warning')
 
-    const error = screen.getByText('Order rejected: RMS')
-    expect(error.closest('.rounded-lg')).toHaveClass('border-red-500/30', 'bg-red-500/5')
-    expect(error).toHaveClass('text-red-500')
-    expect(classOf(error.closest('.rounded-lg')?.querySelector('svg'))).toContain('lucide-circle-x')
+    const error = entry('Order rejected: RMS')
+    expect(error).toHaveClass('bg-loss-soft')
+    expect(classOf(error.querySelector('svg'))).toContain('lucide-circle-x')
+    expect(classOf(error.querySelector('svg'))).toContain('text-loss')
   })
 
   it('shows the time as 24-hour hh:mm:ss', () => {
@@ -141,12 +101,12 @@ describe('F-642 the log entries', () => {
           onClose={() => {}}
         />
       )
-      const shown = screen.getByText('Quote received').previousElementSibling
+      const shown = screen.getByText('Quote received').parentElement?.firstElementChild
       expect(shown?.textContent).toBe('Invalid Date')
     }
   )
 
-  it('counts the entries and the errors in the footer', () => {
+  it('counts the entries and the errors', () => {
     const logs: LogEntry[] = [
       { time: at, message: 'one', level: 'info' },
       { time: at, message: 'two', level: 'error' },

@@ -54,6 +54,7 @@ import { usePinNewestQuestion } from '@/lib/agent/useThreadScroll'
 import type { ChartContext } from '@/lib/trading/chartContract'
 import { cn } from '@/lib/utils'
 import { PANEL_HEADER, PanelShell } from './panelShell'
+import { FOCUS, HELP, RULE } from './panels/panelStyles'
 
 /**
  * The starting prompts, and deliberately four.
@@ -164,19 +165,21 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           thing to keep in step with a symbol the operator can change at any
           moment without saying anything to the agent. */}
       <div className={PANEL_HEADER}>
-        <Bot className="h-4 w-4 shrink-0 text-muted-foreground" aria-hidden />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium">Assistant</span>
+        <Bot className="ml-1 size-4 shrink-0 text-text-2" aria-hidden />
+        <span className="ml-1 min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+          Assistant
+        </span>
         <Button
           type="button"
           variant="ghost"
-          size="icon"
-          className="h-8 w-8 shrink-0 text-muted-foreground hover:text-foreground"
+          size="icon-sm"
+          className="shrink-0 text-text-2 hover:text-foreground"
           onClick={reset}
           disabled={running || messages.length === 0}
           aria-label="Start a new conversation"
           title="New conversation"
         >
-          <SquarePen className="h-4 w-4" aria-hidden />
+          <SquarePen className="size-4" aria-hidden />
         </Button>
       </div>
 
@@ -192,9 +195,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
           >
             {messages.length === 0 ? (
               <div className="flex h-full flex-col items-center justify-center gap-2 px-5 text-center">
-                <Bot className="h-8 w-8 text-muted-foreground/50" aria-hidden />
+                <Bot className="size-6 text-text-3" aria-hidden />
                 <p className="text-sm font-medium">Ask about this chart</p>
-                <p className="text-xs leading-relaxed text-muted-foreground">
+                <p className={HELP}>
                   It reads the symbol, interval and bars you are looking at, and it can mark up the
                   chart.{' '}
                   {tradingEnabled
@@ -219,10 +222,10 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
             )}
           </div>
 
-          <div className="shrink-0 space-y-2 border-t border-border px-3 py-2.5">
+          <div className={cn('shrink-0 space-y-2 border-t px-3 py-2.5', RULE)}>
             {error && (
               <Alert variant="destructive" className="py-2">
-                <AlertCircle className="h-4 w-4" aria-hidden />
+                <AlertCircle className="size-4" aria-hidden />
                 <AlertDescription className="text-xs">{error}</AlertDescription>
               </Alert>
             )}
@@ -237,9 +240,9 @@ export function AgentPanel({ getChartContext, onChartCommand, onCaptureChart }: 
                     type="button"
                     onClick={() => prefillComposer(chip.fill(getChartContext()))}
                     className={cn(
-                      'rounded-full border border-border px-2.5 py-1 text-[11px] leading-none',
-                      'text-muted-foreground transition-colors hover:bg-accent hover:text-foreground',
-                      'focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring'
+                      'h-6 rounded-md bg-raised px-2 text-xs leading-none text-text-2',
+                      'transition-colors duration-120 hover:bg-pressed hover:text-foreground',
+                      FOCUS
                     )}
                   >
                     {chip.label}

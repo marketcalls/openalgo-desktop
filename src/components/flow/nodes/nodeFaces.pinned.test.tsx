@@ -79,7 +79,10 @@ const TRUE_FALSE: HandleFace[] = [
   { id: 'false', kind: 'source', position: 'bottom', left: '75%' },
 ]
 
-/** The branch captions under the node, left then right, with their colours. */
+/**
+ * The branch captions under the node, left then right, with their colours. In v3
+ * both are neutral: a side's colour is kept for BUY and SELL.
+ */
 function captions(el: HTMLElement): Array<[string | null, string]> {
   const row = [...el.querySelectorAll<HTMLElement>('div.mt-2')].at(-1)
   return [...(row?.children ?? [])].map((c) => [c.textContent, c.className])
@@ -149,20 +152,20 @@ describe('F-675 the Price Alert node', () => {
     expect(handles(face('priceAlert'))).toEqual(TRUE_FALSE)
   })
 
-  it('captions the branches Yes and No in the buy and sell colours', () => {
+  it("captions the branches Yes and No, neither in a side's colour", () => {
     expect(captions(face('priceAlert'))).toEqual([
-      ['Yes', 'text-buy'],
-      ['No', 'text-sell'],
+      ['Yes', 'text-text-2'],
+      ['No', 'text-text-2'],
     ])
   })
 
-  it('titles itself with the exchange, NSE when unset, and shows the symbol or -', () => {
+  it('titles itself with the exchange, NSE when unset, and shows the symbol or --', () => {
     const el = face('priceAlert', { exchange: 'NFO', symbol: 'NIFTY25AUGFUT' })
     expect(subtitle(el, 'Price Alert')).toBe('NFO')
     expect(row(el, 'Symbol')).toBe('NIFTY25AUGFUT')
     const blank = face('priceAlert')
     expect(subtitle(blank, 'Price Alert')).toBe('NSE')
-    expect(row(blank, 'Symbol')).toBe('-')
+    expect(row(blank, 'Symbol')).toBe('--')
   })
 
   it.each([
@@ -201,7 +204,7 @@ describe('F-676 the Webhook and Order Update triggers', () => {
     const el = face('webhookTrigger', { label: 'TradingView alert' })
     expect(subtitle(el, 'Webhook')).toBe('External Trigger')
     expect(has(el, 'TradingView alert')).toBe(true)
-    expect(face('webhookTrigger').querySelector('.bg-muted\\/50')).toBeNull()
+    expect(face('webhookTrigger').querySelectorAll('span')).toHaveLength(0)
   })
 
   it('an order update shows the status it waits for, complete by default', () => {
@@ -244,22 +247,22 @@ describe('F-677 the order nodes', () => {
     })
     expect(subtitle(el, 'Place Order')).toBe('NFO')
     expect(row(el, 'Symbol')).toBe('NIFTY25AUGFUT')
-    expect(leaf(el, 'SELL').classList.contains('badge-sell')).toBe(true)
+    expect(leaf(el, 'SELL').classList.contains('text-sell')).toBe(true)
     expect(row(el, 'Qty:')).toBe('75')
     expect(has(el, 'LIMIT')).toBe(true)
     // An NFO order with no product of its own goes out NRML.
     expect(has(el, 'NRML')).toBe(true)
   })
 
-  it('Place Order: the fallbacks NSE, -, BUY, 0, MARKET and the cash product', () => {
+  it('Place Order: the fallbacks NSE, --, BUY, 0, MARKET and the cash product', () => {
     const el = face('placeOrder')
     expect(subtitle(el, 'Place Order')).toBe('NSE')
-    expect(row(el, 'Symbol')).toBe('-')
+    expect(row(el, 'Symbol')).toBe('--')
     expect(has(el, 'BUY')).toBe(true)
     expect(row(el, 'Qty:')).toBe('0')
     expect(has(el, 'MARKET')).toBe(true)
     expect(has(el, 'MIS')).toBe(true)
-    expect(leaf(face('placeOrder', { action: 'BUY' }), 'BUY').classList.contains('badge-buy')).toBe(
+    expect(leaf(face('placeOrder', { action: 'BUY' }), 'BUY').classList.contains('text-buy')).toBe(
       true
     )
     expect(has(face('placeOrder', { exchange: 'NFO', product: 'MIS' }), 'MIS')).toBe(true)
@@ -278,7 +281,7 @@ describe('F-677 the order nodes', () => {
       positionSize: -10,
     })
     expect(subtitle(el, 'Smart Order')).toBe('BSE')
-    expect(leaf(el, 'SELL').classList.contains('badge-sell')).toBe(true)
+    expect(leaf(el, 'SELL').classList.contains('text-sell')).toBe(true)
     expect(row(el, 'Qty:')).toBe('5')
     expect(row(el, 'Target Pos')).toBe('-10')
     expect(row(face('smartOrder'), 'Target Pos')).toBe('0')
@@ -297,7 +300,7 @@ describe('F-677 the order nodes', () => {
     expect(subtitle(el, 'Options')).toBe('BANKNIFTY')
     expect(row(el, 'Strike')).toBe('OTM2 PE')
     expect(row(el, 'Expiry')).toBe('Next Month')
-    expect(leaf(el, 'SELL').classList.contains('badge-sell')).toBe(true)
+    expect(leaf(el, 'SELL').classList.contains('text-sell')).toBe(true)
     expect(row(el, 'Qty:')).toBe('30')
     const blank = face('optionsOrder')
     expect(subtitle(blank, 'Options')).toBe('NIFTY')
@@ -309,10 +312,10 @@ describe('F-677 the order nodes', () => {
   })
 
   it.each([
-    ['placeOrder', 'badge-buy', 'badge-sell'],
-    ['smartOrder', 'badge-buy', 'badge-sell'],
-    ['optionsOrder', 'badge-buy', 'badge-sell'],
-    ['splitOrder', 'text-green-500', 'text-red-500'],
+    ['placeOrder', 'text-buy', 'text-sell'],
+    ['smartOrder', 'text-buy', 'text-sell'],
+    ['optionsOrder', 'text-buy', 'text-sell'],
+    ['splitOrder', 'text-buy', 'text-sell'],
   ])(
     '%s with no stored side shows BUY in the buy colour (desktop: the web drew it red)',
     (type, buy, sell) => {
@@ -368,10 +371,10 @@ describe('F-677 the order nodes', () => {
   it('Split Order: exchange and the side in the buy or sell colour', () => {
     const el = face('splitOrder', { exchange: 'NFO', symbol: 'SBIN', action: 'SELL' })
     expect(subtitle(el, 'Split Order')).toBe('NFO')
-    expect(leaf(el, 'SELL').classList.contains('text-red-500')).toBe(true)
-    expect(
-      leaf(face('splitOrder', { action: 'BUY' }), 'BUY').classList.contains('text-green-500')
-    ).toBe(true)
+    expect(leaf(el, 'SELL').classList.contains('text-sell')).toBe(true)
+    expect(leaf(face('splitOrder', { action: 'BUY' }), 'BUY').classList.contains('text-buy')).toBe(
+      true
+    )
     expect(subtitle(face('splitOrder'), 'Split Order')).toBe('NSE')
   })
 
@@ -422,18 +425,18 @@ describe('F-677 the order rows the pins above skip', () => {
     return [...(leaf(el, text).parentElement?.children ?? [])].map((c) => c.textContent)
   }
 
-  it('Smart Order shows the symbol or -, then the price type and the product', () => {
+  it('Smart Order shows the symbol or --, then the price type and the product', () => {
     const el = face('smartOrder', { symbol: 'SBIN', priceType: 'SL-M', product: 'CNC' })
     expect(row(el, 'Symbol')).toBe('SBIN')
     expect(rowOf(el, 'SL-M')).toEqual(['SL-M', 'CNC'])
     const blank = face('smartOrder')
-    expect(row(blank, 'Symbol')).toBe('-')
+    expect(row(blank, 'Symbol')).toBe('--')
     expect(rowOf(blank, 'MARKET')).toEqual(['MARKET', 'MIS'])
   })
 
-  it('Split Order shows the symbol or -', () => {
+  it('Split Order shows the symbol or --', () => {
     expect(row(face('splitOrder', { symbol: 'RELIANCE' }), 'Symbol')).toBe('RELIANCE')
-    expect(row(face('splitOrder'), 'Symbol')).toBe('-')
+    expect(row(face('splitOrder'), 'Symbol')).toBe('--')
   })
 
   it('Options shows a stored product and price type, product first', () => {
@@ -449,8 +452,8 @@ describe('F-678 the condition nodes', () => {
       const el = face(type)
       expect(handles(el)).toEqual(TRUE_FALSE)
       expect(captions(el)).toEqual([
-        ['True', 'text-buy'],
-        ['False', 'text-sell'],
+        ['True', 'text-text-2'],
+        ['False', 'text-text-2'],
       ])
     }
   )
@@ -474,7 +477,7 @@ describe('F-678 the condition nodes', () => {
   it('Position Check shows threshold 0 when unset and an unknown check as stored', () => {
     expect(row(face('positionCheck', { condition: 'pnl_above' }), 'Threshold:')).toBe('0')
     expect(row(face('positionCheck', { condition: 'odd_check' }), 'Check')).toBe('odd_check')
-    expect(row(face('positionCheck'), 'Symbol')).toBe('-')
+    expect(row(face('positionCheck'), 'Symbol')).toBe('--')
   })
 
   it('Fund Check: the minimum, 0 when unset, and what it checks', () => {
@@ -534,8 +537,8 @@ describe('F-679 the Time Condition and NOT gate', () => {
       { id: 'no', kind: 'source', position: 'bottom', left: '75%' },
     ])
     expect(captions(el)).toEqual([
-      ['Yes', 'text-buy'],
-      ['No', 'text-sell'],
+      ['Yes', 'text-text-2'],
+      ['No', 'text-text-2'],
     ])
   })
 
@@ -575,8 +578,8 @@ describe('F-679 the Time Condition and NOT gate', () => {
     expect(has(el, 'NOT')).toBe(true)
     expect(has(el, 'Inverts condition')).toBe(true)
     expect(captions(el)).toEqual([
-      ['Yes', 'text-buy'],
-      ['No', 'text-sell'],
+      ['Yes', 'text-text-2'],
+      ['No', 'text-text-2'],
     ])
   })
 })
@@ -590,8 +593,8 @@ describe('F-680 the AND and OR gates', () => {
     expect(has(el, tile)).toBe(true)
     expect(has(el, caption)).toBe(true)
     expect(captions(el)).toEqual([
-      ['True', 'text-buy'],
-      ['False', 'text-sell'],
+      ['True', 'text-text-2'],
+      ['False', 'text-text-2'],
     ])
   })
 

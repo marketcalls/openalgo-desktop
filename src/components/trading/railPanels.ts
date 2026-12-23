@@ -80,7 +80,7 @@ export const RAIL_PANELS = [
   },
   {
     id: 'agent',
-    label: 'Agent',
+    label: 'Assistant',
     icon: Bot,
     hint: 'Ask about this chart, or have it changed for you',
   },

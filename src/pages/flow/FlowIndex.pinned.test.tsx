@@ -178,19 +178,19 @@ afterEach(() => {
 })
 
 describe('F-110 loading the list', () => {
-  it('shows only a spinner until the list arrives, then the list', async () => {
+  it('shows placeholder rows under the page actions until the list arrives, then the list', async () => {
     const list = deferred<WorkflowListItem[]>()
     api.listWorkflows.mockReturnValue(list.promise)
     const { container } = renderIndex()
     await waitFor(() => expect(api.listWorkflows).toHaveBeenCalledTimes(1))
-    expect(container.querySelector('svg.animate-spin')).not.toBeNull()
-    expect(screen.queryByRole('heading', { name: 'Flow Editor' })).not.toBeInTheDocument()
-    expect(screen.queryByRole('button', { name: 'New Workflow' })).not.toBeInTheDocument()
+    expect(container.querySelector('[aria-busy="true"]')).not.toBeNull()
+    expect(screen.getByRole('button', { name: 'New Workflow' })).toBeEnabled()
+    expect(screen.getByRole('button', { name: 'Import' })).toBeEnabled()
     expect(screen.queryByText('No workflows yet')).not.toBeInTheDocument()
 
     list.resolve([ORB])
     expect(await screen.findByText(ORB.name)).toBeInTheDocument()
-    expect(container.querySelector('svg.animate-spin')).toBeNull()
+    expect(container.querySelector('[aria-busy="true"]')).toBeNull()
   })
 })
 
@@ -242,25 +242,23 @@ describe('F-113 no workflows yet', () => {
   })
 })
 
-describe('F-114 the grid of cards', () => {
-  it('draws one card per workflow in the order the server sent, in a 1/2/3 column grid', async () => {
+describe('F-114 the list of rows', () => {
+  it('draws one row per workflow in the order the server sent', async () => {
     const third: WorkflowListItem = { ...EXPIRY_DAY, id: 9, name: 'Gap fill' }
     api.listWorkflows.mockResolvedValue([EXPIRY_DAY, third, ORB])
     renderIndex()
     await screen.findByText(ORB.name)
-    const cards = screen.getAllByRole('link', { name: /^Open workflow / })
-    expect(cards.map((card) => card.getAttribute('aria-label'))).toEqual([
+    const rows = screen.getAllByRole('link', { name: /^Open workflow / })
+    expect(rows.map((row) => row.getAttribute('aria-label'))).toEqual([
       'Open workflow Expiry day straddle',
       'Open workflow Gap fill',
       'Open workflow Opening range breakout',
     ])
-    const grid = cards[0].parentElement
-    expect(grid).toHaveClass('grid', 'sm:grid-cols-2', 'lg:grid-cols-3')
-    for (const card of cards) expect(card.parentElement).toBe(grid)
+    for (const row of rows) expect(row.parentElement).toBe(rows[0].parentElement)
   })
 })
 
-describe('F-115 a workflow card', () => {
+describe('F-115 a workflow row', () => {
   it('is a focusable link that opens the editor on a mouse click', async () => {
     renderIndex()
     const card = await screen.findByRole('link', { name: `Open workflow ${ORB.name}` })
@@ -278,50 +276,51 @@ describe('F-115 a workflow card', () => {
     expect(await screen.findByText('editor for 8')).toBeInTheDocument()
   })
 
-  it('tints an active workflow green with a green dot, and a stopped one grey', async () => {
+  it('fills the dot and sets the name in strong text for an active workflow only', async () => {
     renderIndex()
     const active = await screen.findByRole('link', { name: `Open workflow ${ORB.name}` })
     const stopped = screen.getByRole('link', { name: `Open workflow ${EXPIRY_DAY.name}` })
-    expect(active).toHaveClass('border-green-500/30')
-    expect(active.querySelector('div.h-2.w-2.rounded-full')).toHaveClass('bg-green-500')
-    expect(stopped).not.toHaveClass('border-green-500/30')
-    expect(stopped.querySelector('div.h-2.w-2.rounded-full')).toHaveClass('bg-muted-foreground')
+    expect(active.querySelector('span.size-2.rounded-full')).toHaveClass('bg-foreground')
+    expect(within(active).getByText(ORB.name)).toHaveClass('font-semibold')
+    expect(stopped.querySelector('span.size-2.rounded-full')).not.toHaveClass('bg-foreground')
+    expect(stopped.querySelector('span.size-2.rounded-full')).toHaveClass('border-edge')
+    expect(within(stopped).getByText(EXPIRY_DAY.name)).toHaveClass('font-medium')
   })
 
-  it('titles the card with the name and clamps a description to two lines', async () => {
+  it('never cuts the name, and clamps a description to two lines', async () => {
     renderIndex()
     const active = await screen.findByRole('link', { name: `Open workflow ${ORB.name}` })
     const stopped = screen.getByRole('link', { name: `Open workflow ${EXPIRY_DAY.name}` })
-    expect(within(active).getByText(ORB.name)).toHaveAttribute('data-slot', 'card-title')
-    expect(within(active).getByText('NIFTY futures at 09:20')).toHaveClass('line-clamp-2')
-    expect(stopped.querySelector('[data-slot="card-description"]')).toBeNull()
+    expect(within(active).getByText(ORB.name)).toHaveClass('[overflow-wrap:anywhere]')
+    const description = within(active).getByText('NIFTY futures at 09:20')
+    expect(description).toHaveClass('max-lg:line-clamp-2')
+    expect(description).toHaveAttribute('title', 'NIFTY futures at 09:20')
+    expect(stopped.querySelector('p')).toBeNull()
   })
 })
 
-describe('F-116 the card footer', () => {
-  const statuses: Array<[string | null, string, string[]]> = [
-    ['completed', 'Last: completed', ['lucide-circle-check', 'text-green-500']],
-    ['failed', 'Last: failed', ['lucide-circle-x', 'text-red-500']],
-    ['running', 'Last: running', ['lucide-loader-circle', 'animate-spin']],
-    ['pending', 'Last: pending', ['lucide-clock', 'text-muted-foreground']],
-    ['cancelled', 'Last: cancelled', ['lucide-circle-alert']],
-    [null, 'No executions', ['lucide-circle-alert']],
+describe('F-116 the last run and the date', () => {
+  // A status the tone map does not know keeps an empty ring, never a guessed outcome.
+  const statuses: Array<[string | null, string, string]> = [
+    ['completed', 'Last: completed', 'before:bg-profit'],
+    ['failed', 'Last: failed', 'before:bg-loss'],
+    ['running', 'Last: running', 'before:bg-text-2'],
+    ['pending', 'Last: pending', 'before:bg-text-2'],
+    ['cancelled', 'Last: cancelled', 'before:border-edge'],
+    [null, 'No executions', 'before:bg-text-3'],
   ]
 
-  it.each(statuses)('shows %s with its own icon', async (status, text, classes) => {
+  it.each(statuses)('shows %s with its own dot', async (status, text, dot) => {
     api.listWorkflows.mockResolvedValue([{ ...ORB, last_execution_status: status }])
     renderIndex()
-    const label = await screen.findByText(text)
-    const icon = label.previousElementSibling
-    expect(icon?.tagName.toLowerCase()).toBe('svg')
-    for (const cls of classes) expect(iconOf(icon)).toContain(cls)
+    expect(await screen.findByText(text)).toHaveClass(dot)
   })
 
   it('shows the date the workflow was last updated, not created', async () => {
     api.listWorkflows.mockResolvedValue([ORB])
     renderIndex()
     const label = await screen.findByText('Last: completed')
-    const date = label.parentElement?.nextElementSibling
+    const date = label.nextElementSibling
     expect(date?.textContent).toMatch(/\b27\b/)
     expect(date?.textContent).toMatch(/2026/)
   })
@@ -338,7 +337,10 @@ describe('F-117 the actions menu', () => {
         .map((item) => item.textContent)
     ).toEqual(['Edit', 'Webhook', 'Deactivate', 'Delete'])
     expect(within(menu).getByRole('separator')).toBeInTheDocument()
-    expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toHaveClass('text-destructive')
+    expect(within(menu).getByRole('menuitem', { name: 'Delete' })).toHaveAttribute(
+      'data-variant',
+      'destructive'
+    )
     await user.keyboard('{Escape}')
     await waitFor(() => expect(screen.queryByRole('menu')).not.toBeInTheDocument())
 
@@ -752,9 +754,9 @@ describe('F-132 the authentication method tiles', () => {
     const url = within(dialog).getByRole('button', { name: /Secret in URL/ })
     expect(payload).toHaveTextContent('For TradingView, custom scripts')
     expect(url).toHaveTextContent('For Chartink, fixed-format services')
-    expect(url).toHaveClass('border-primary', 'bg-primary/5')
-    expect(payload).not.toHaveClass('border-primary')
-    expect(payload).toHaveClass('border-border')
+    expect(url).toHaveClass('border-brand', 'bg-brand-soft')
+    expect(payload).not.toHaveClass('border-brand')
+    expect(payload).toHaveClass('border-edge')
   })
 
   it('switches to the secret in the payload, disabled while that is out, then says so and fetches again', async () => {

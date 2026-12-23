@@ -10,7 +10,7 @@ export const STOPS_UNAVAILABLE_TEXT =
 export function StopsUnavailable({ show }: { show: boolean }) {
   if (!show) return null
   return (
-    <span role="alert" className="text-xs text-destructive">
+    <span role="alert" className="text-xs leading-4 text-loss">
       {STOPS_UNAVAILABLE_TEXT}
     </span>
   )
