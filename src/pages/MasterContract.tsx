@@ -479,7 +479,7 @@ export default function MasterContract() {
 
         {downloading && (
           <div className={cn('space-y-1.5 border-t border-line px-3 py-2 xl:px-4', RULE)}>
-            <Progress value={undefined} />
+            <Progress value={undefined} aria-label="Download progress" />
             <p className="text-xs leading-4 text-text-2">Downloading master contract data...</p>
           </div>
         )}
@@ -533,7 +533,11 @@ export default function MasterContract() {
           <div className="px-3 py-2 xl:px-4">
             <ValueRow label="Health Score">
               <span className="flex items-center gap-3">
-                <Progress value={cacheHealth?.health_score || 0} className="w-24" />
+                <Progress
+                  value={cacheHealth?.health_score || 0}
+                  className="w-24"
+                  aria-label="Cache health"
+                />
                 <span className="w-12 text-right font-mono">{cacheHealth?.health_score || 0}%</span>
               </span>
             </ValueRow>

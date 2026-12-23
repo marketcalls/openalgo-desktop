@@ -1,6 +1,6 @@
 import { Route, Routes } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { axe } from '@/test/a11y-utils'
+import { expectControlsNamed } from '@/test/a11y-utils'
 import { render, screen } from '@/test/test-utils'
 import ConfigureChartinkSymbols from './chartink/ConfigureChartinkSymbols'
 import GoCharting from './GoCharting'
@@ -34,13 +34,6 @@ vi.mock('@/api/chartink', () => ({
   },
 }))
 
-const NAMED = ['button-name', 'label', 'select-name', 'aria-valid-attr-value']
-
-async function expectNamed(container: Element) {
-  const results = await axe(container, { runOnly: { type: 'rule', values: NAMED } })
-  expect(results).toHaveNoViolations()
-}
-
 beforeEach(() => {
   vi.stubGlobal(
     'fetch',
@@ -55,7 +48,7 @@ describe('fields named for a screen reader', () => {
     const { container } = render(<TradingView />)
     expect(await screen.findByRole('combobox', { name: 'Exchange' })).toBeInTheDocument()
     expect(screen.getByRole('combobox', { name: 'Product Type' })).toBeInTheDocument()
-    await expectNamed(container)
+    await expectControlsNamed(container)
   })
 
   it('on GoCharting', async () => {
@@ -63,7 +56,7 @@ describe('fields named for a screen reader', () => {
     for (const name of ['Exchange', 'Product Type', 'Action']) {
       expect(await screen.findByRole('combobox', { name })).toBeInTheDocument()
     }
-    await expectNamed(container)
+    await expectControlsNamed(container)
   })
 
   it('in the Telegram settings', async () => {
@@ -73,7 +66,7 @@ describe('fields named for a screen reader', () => {
       screen.getByRole('spinbutton', { name: 'Rate Limit (messages per minute)' })
     ).toBeInTheDocument()
     expect(screen.getByLabelText('Update Token (optional)')).toBeInTheDocument()
-    await expectNamed(container)
+    await expectControlsNamed(container)
   })
 
   it('on the Chartink symbols page', async () => {
@@ -87,6 +80,6 @@ describe('fields named for a screen reader', () => {
       expect(await screen.findByRole('combobox', { name })).toBeInTheDocument()
     }
     expect(screen.getByRole('spinbutton', { name: 'Quantity' })).toBeInTheDocument()
-    await expectNamed(container)
+    await expectControlsNamed(container)
   })
 })

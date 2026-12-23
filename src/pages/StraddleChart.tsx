@@ -543,7 +543,7 @@ export default function StraddleChart() {
       <h1 className="sr-only">Straddle Chart</h1>
       <ToolBand>
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -560,6 +560,7 @@ export default function StraddleChart() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-[140px] ${CONTROL}`}
             >
@@ -598,7 +599,7 @@ export default function StraddleChart() {
         </Popover>
 
         <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
-          <SelectTrigger className={`w-full font-mono md:w-[140px] ${TRIGGER}`}>
+          <SelectTrigger aria-label="Expiry" className={`w-full font-mono md:w-[140px] ${TRIGGER}`}>
             <SelectValue placeholder="Expiry" />
           </SelectTrigger>
           <SelectContent>
@@ -611,7 +612,10 @@ export default function StraddleChart() {
         </Select>
 
         <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-          <SelectTrigger className={`w-full font-mono md:w-[88px] ${TRIGGER}`}>
+          <SelectTrigger
+            aria-label="Interval"
+            className={`w-full font-mono md:w-[88px] ${TRIGGER}`}
+          >
             <SelectValue placeholder="Interval" />
           </SelectTrigger>
           <SelectContent>
@@ -624,7 +628,7 @@ export default function StraddleChart() {
         </Select>
 
         <Select value={selectedDays} onValueChange={setSelectedDays}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Days" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Days" />
           </SelectTrigger>
           <SelectContent>

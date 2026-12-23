@@ -35,3 +35,22 @@ export function useRequestGeneration() {
     []
   )
 }
+
+/**
+ * Drops the request still running when the inputs it was made for change: its
+ * answer belongs to the old inputs and must not be drawn under the new ones.
+ * `inputs` is a value whose identity changes with them, such as the page's
+ * own load callback.
+ */
+export function useDropOnInputChange(
+  requests: ReturnType<typeof useRequestGeneration>,
+  inputs: unknown,
+  setIsLoading: (loading: boolean) => void
+) {
+  // biome-ignore lint/correctness/useExhaustiveDependencies: the inputs' identity is the trigger; the body only invalidates
+  useEffect(() => {
+    requests.invalidate()
+    setIsLoading(false)
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- the inputs' identity is the trigger: any change to them drops the request still running for the old ones, and the body never reads them
+  }, [inputs, requests, setIsLoading])
+}

@@ -370,6 +370,7 @@ export function EditLegDialog({
               </button>
               <input
                 type="number"
+                aria-label="Lot Qty"
                 min={1}
                 value={lots}
                 onChange={(e) => setLots(Math.max(1, Number(e.target.value) || 1))}

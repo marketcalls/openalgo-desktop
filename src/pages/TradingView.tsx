@@ -26,6 +26,7 @@ import {
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { readJsonReply } from '@/lib/jsonReply'
+import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -299,8 +300,11 @@ export default function TradingView() {
                     {searchResults.map((result) => (
                       <div
                         key={`${result.exchange}:${result.symbol}:${result.token}`}
-                        className="flex min-h-[52px] cursor-pointer items-center justify-between gap-3 border-b border-grid px-3 py-2 last:border-b-0 hover:bg-raised"
-                        onClick={() => handleResultClick(result)}
+                        className={cn(
+                          'flex min-h-[52px] cursor-pointer items-center justify-between gap-3 border-b border-grid px-3 py-2 last:border-b-0 hover:bg-raised',
+                          ROW_FOCUS
+                        )}
+                        {...pressable(() => handleResultClick(result))}
                       >
                         <div className="min-w-0">
                           <div className="font-mono text-sm font-medium wrap-anywhere">

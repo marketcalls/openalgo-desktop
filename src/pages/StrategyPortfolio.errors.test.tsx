@@ -2,6 +2,7 @@ import { fireEvent, render, screen, waitFor, within } from '@testing-library/rea
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { PortfolioEntry } from '@/api/strategy-portfolio'
+import { expectControlsNamed } from '@/test/a11y-utils'
 import StrategyPortfolio from './StrategyPortfolio'
 
 /**
@@ -129,7 +130,26 @@ describe('Strategy Portfolio lists', () => {
     expect(
       screen.getByText('1 strategy has an open leg with no price and is not counted.')
     ).toBeInTheDocument()
-    const row = screen.getByText('Iron condor').closest('[role="button"]') as HTMLElement
+    const row = screen.getByText('Iron condor').closest('li') as HTMLElement
     expect(within(row).getByText('--')).toBeInTheDocument()
+  })
+
+  it('opens a row by a click on it or by its button, which holds no other button', async () => {
+    mocks.list.mockResolvedValueOnce([IRON]).mockResolvedValueOnce([])
+    const { container } = renderPage()
+    const name = await screen.findByText('Iron condor')
+    const legs = screen.getByRole('button', { name: 'Legs of Iron condor' })
+    expect(legs).toHaveAttribute('aria-expanded', 'false')
+    await expectControlsNamed(container)
+
+    fireEvent.click(name)
+    expect(legs).toHaveAttribute('aria-expanded', 'true')
+    // Enter or Space on the button reaches the page as a click on it.
+    fireEvent.click(legs)
+    expect(legs).toHaveAttribute('aria-expanded', 'false')
+    // Delete asks, and leaves the row as it was.
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }))
+    expect(await screen.findByText('Delete strategy?')).toBeInTheDocument()
+    expect(legs).toHaveAttribute('aria-expanded', 'false')
   })
 })

@@ -60,8 +60,11 @@ export function WebhookTab({
       contentClassName="flex flex-col gap-4"
     >
       <div className="flex max-w-[600px] flex-col gap-1.5">
-        <Label className={MICRO}>Webhook URL (token redacted)</Label>
+        <Label htmlFor="webhook-url" className={MICRO}>
+          Webhook URL (token redacted)
+        </Label>
         <Input
+          id="webhook-url"
           readOnly
           value={`${hostServer}/strategy/webhook/••••••••••••`}
           className="font-mono text-xs max-md:h-11"

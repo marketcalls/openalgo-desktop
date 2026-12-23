@@ -1,8 +1,10 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ArbitragePair } from '@/api/arbitrage'
+import { legsFresh, rankRows } from '@/lib/arbitrageFreshness'
 import type { DataCallback, SymbolData } from '@/lib/MarketDataManager'
-import Arbitrage, { computeRow, legsFresh, rankRows } from './Arbitrage'
+import { expectControlsNamed } from '@/test/a11y-utils'
+import Arbitrage, { computeRow } from './Arbitrage'
 
 /**
  * A calendar spread is live only when both legs are (TOOLS-12, gate T13).
@@ -150,5 +152,23 @@ describe('Arbitrage page', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Trade' })).toBeEnabled(), {
       timeout: 3000,
     })
+  })
+
+  it('names the filters and the order form for a screen reader', async () => {
+    render(<Arbitrage />)
+    await waitFor(() => expect(callbacks.size).toBe(2))
+    act(() => {
+      callbacks.get('NFO:NIFTY27OCT26FUT')?.(tick('NIFTY27OCT26FUT', 0, 100))
+      callbacks.get('NFO:NIFTY24NOV26FUT')?.(tick('NIFTY24NOV26FUT', 0, 101))
+    })
+    const trade = await screen.findByRole('button', { name: 'Trade' }, { timeout: 3000 })
+    await waitFor(() => expect(trade).toBeEnabled(), { timeout: 3000 })
+    fireEvent.click(trade)
+    const form = await screen.findByRole('dialog')
+    for (const name of ['Lots', 'Near leg limit price', 'Far leg limit price']) {
+      expect(screen.getByRole('spinbutton', { name })).toBeInTheDocument()
+    }
+    await expectControlsNamed(form)
+    await expectControlsNamed(document.body)
   })
 })

@@ -543,6 +543,7 @@ export default function Search() {
           <Select value={copyFormat} onValueChange={(v) => setCopyFormat(v as CopyFormat)}>
             <SelectTrigger
               size="sm"
+              aria-label="Copy format"
               className="w-56 max-md:col-span-2 max-md:w-full max-md:data-[size=sm]:h-11 max-md:data-[size=sm]:text-sm"
             >
               <SelectValue />
@@ -803,6 +804,7 @@ export default function Search() {
             <Button
               variant="outline"
               size="icon-sm"
+              aria-label="Previous page"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
               className="max-md:size-11"
@@ -815,6 +817,7 @@ export default function Search() {
             <Button
               variant="outline"
               size="icon-sm"
+              aria-label="Next page"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={currentPage >= totalPages}
               className="max-md:size-11"
@@ -829,7 +832,11 @@ export default function Search() {
               setCurrentPage(1)
             }}
           >
-            <SelectTrigger size="sm" className="w-36 max-md:data-[size=sm]:h-11">
+            <SelectTrigger
+              size="sm"
+              aria-label="Rows per page"
+              className="w-36 max-md:data-[size=sm]:h-11"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

@@ -127,6 +127,8 @@ export function QuoteCard({
           variant="ghost"
           size="icon-xs"
           onClick={onToggleCard}
+          aria-label={`Details of ${label}`}
+          aria-expanded={expanded}
           className="-ml-1 max-md:size-11"
         >
           {expanded ? <ChevronDown /> : <ChevronRight />}

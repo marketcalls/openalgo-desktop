@@ -25,3 +25,18 @@ export async function checkA11y(container: Element) {
   const results = await axe(container)
   expect(results).toHaveNoViolations()
 }
+
+const NAMING_RULES = [
+  'button-name',
+  'label',
+  'select-name',
+  'aria-input-field-name',
+  'aria-valid-attr-value',
+  'nested-interactive',
+]
+
+/** Every control under `container` says what it is, and none lies inside another. */
+export async function expectControlsNamed(container: Element) {
+  const results = await axe(container, { runOnly: { type: 'rule', values: NAMING_RULES } })
+  expect(results).toHaveNoViolations()
+}

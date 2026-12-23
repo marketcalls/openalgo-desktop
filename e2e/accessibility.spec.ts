@@ -1,7 +1,8 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { brokerEntry, brokerList, saved } from '../src/test/brokerList'
 import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChargesFixture'
+import { stubTools } from './support/toolAnswers'
 
 /**
  * Axe scans that fail on what they find.
@@ -127,6 +128,16 @@ const SIGNED_IN_PAGES = [
   '/health',
   '/flow',
   '/flow/shortcuts',
+  '/search',
+  '/websocket/test',
+  '/websocket/order',
+  '/logs/traffic',
+  '/action-center',
+  '/master-contract',
+  '/sector-rotation',
+  '/admin/holidays',
+  '/admin/timings',
+  '/chartink/new',
 ] as const
 
 /**
@@ -584,6 +595,29 @@ test.describe('Accessibility - signed in', () => {
     })
   }
 
+  // Historify has a bar of its own in place of the app's.
+  for (const width of [1280, 390]) {
+    test(`/historify at ${width}, and its dialogs`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await signedIn(page)
+      await page.goto('/historify')
+      await page.waitForLoadState('networkidle')
+      await expect(page.getByRole('tab', { name: /Watch/ })).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+
+      await page.getByRole('tab', { name: /Export/ }).click()
+      await page.getByRole('button', { name: /Upload|Import/ }).first().click()
+      await expect(page.getByLabel('Data File')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+      await page.keyboard.press('Escape')
+
+      await page.getByRole('tab', { name: /Sched/ }).click()
+      await page.getByRole('button', { name: 'Create Schedule' }).first().click()
+      await expect(page.getByLabel('Lookback Days')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+    })
+  }
+
   test('/profile with a new password typed', async ({ page }) => {
     await signedIn(page)
     await page.goto('/profile')
@@ -651,7 +685,105 @@ test.describe('Accessibility - the sign-in side', () => {
   }
 })
 
+/**
+ * The option tools, the strategy pages and Strategy Portfolio, each with data
+ * on it: `ready` is something the page draws only from the server's answer,
+ * and `press` is the button that asks for it where the page waits for one.
+ */
+const TOOL_VIEWS: readonly { path: string; ready: string | RegExp; press?: string }[] = [
+  { path: '/optionchain', ready: 'ATM Strike' },
+  { path: '/ivchart', ready: /ATM Strike/ },
+  { path: '/oitracker', ready: /PCR \(Vol\)/ },
+  { path: '/oirange', ready: /Strikes in range/ },
+  { path: '/maxpain', ready: /PCR \(Vol\)/ },
+  { path: '/straddle', ready: /Straddle Strike/ },
+  { path: '/straddlepnl', ready: /Trade Log/, press: 'Simulate' },
+  { path: '/volsurface', ready: 'Strikes:', press: 'Load Surface' },
+  { path: '/gex', ready: 'GEX Table' },
+  { path: '/strikeprofile', ready: 'Strike Profile' },
+  { path: '/gammadensity', ready: 'Sigma Move' },
+  { path: '/ivsmile', ready: 'IV Near ATM' },
+  { path: '/oiprofile', ready: /Candles/ },
+  { path: '/arbitrage', ready: 'NIFTY' },
+  { path: '/strategybuilder', ready: 'Strategy Builder' },
+  { path: '/strategybuilder/portfolio', ready: 'Iron condor weekly' },
+  { path: '/strategy/new', ready: 'Leg Builder' },
+  { path: '/strategy/7', ready: 'NIFTY short strangle' },
+]
+
+async function openTool(page: Page, { path, ready, press }: (typeof TOOL_VIEWS)[number]) {
+  await stubTools(page)
+  await page.goto(path)
+  await page.waitForLoadState('networkidle')
+  if (press) await page.getByRole('button', { name: press, exact: true }).click()
+  await expect(page.locator('main').getByText(ready).first()).toBeAttached()
+}
+
+test.describe('Accessibility - option tools and strategies', () => {
+  for (const view of TOOL_VIEWS) {
+    for (const look of LOOKS) {
+      test(`${view.path} accessibility scan (${look})`, async ({ page }) => {
+        await signedIn(page)
+        await wear(page, look)
+        await openTool(page, view)
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+
+    test(`${view.path} accessibility scan on a phone`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await signedIn(page)
+      await openTool(page, view)
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+  }
+
+  test("a strategy's webhook address", async ({ page }) => {
+    await signedIn(page)
+    await stubTools(page)
+    await page.goto('/strategy/7')
+    await page.getByRole('tab', { name: 'Webhook' }).click()
+    await expect(page.getByLabel('Webhook URL (token redacted)')).toBeVisible()
+
+    expect(await scan(page, wcag)).toEqual([])
+  })
+})
+
+/** How far from the middle of a control a tap still lands on it, up to 40px each way. */
+async function touchArea(control: Locator) {
+  return control.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    const x = box.left + box.width / 2
+    const y = box.top + box.height / 2
+    const hits = (dx: number, dy: number) => {
+      const top = document.elementFromPoint(x + dx, y + dy)
+      return top !== null && el.contains(top)
+    }
+    const reach = (dx: number, dy: number) => {
+      let n = 0
+      while (n < 40 && hits(dx * (n + 0.5), dy * (n + 0.5))) n++
+      return n
+    }
+    return { width: reach(1, 0) + reach(-1, 0), height: reach(0, 1) + reach(0, -1) }
+  })
+}
+
 test.describe('Accessibility - Mobile', () => {
+  test('a switch can be tapped in a 44 by 44 area', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signedIn(page)
+    await stubTools(page)
+    await page.goto('/oirange')
+    const autoRefresh = page.getByRole('switch', { name: 'Auto-refresh (1m)' })
+    await autoRefresh.scrollIntoViewIfNeeded()
+
+    const area = await touchArea(autoRefresh)
+    expect(area.width).toBeGreaterThanOrEqual(44)
+    expect(area.height).toBeGreaterThanOrEqual(44)
+  })
+
   test.use({ viewport: { width: 375, height: 667 } })
 
   test('the open menu', async ({ page }) => {

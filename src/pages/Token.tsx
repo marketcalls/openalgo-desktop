@@ -14,6 +14,7 @@ import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { MICRO, RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
+import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 
 interface SearchResult {
@@ -575,8 +576,11 @@ export default function Token() {
                 {searchResults.map((result) => (
                   <div
                     key={`${result.exchange}:${result.symbol}:${result.token}`}
-                    className="cursor-pointer rounded-sm px-2.5 py-2 hover:bg-raised max-md:py-2.5"
-                    onClick={() => handleResultClick(result)}
+                    className={cn(
+                      'cursor-pointer rounded-sm px-2.5 py-2 hover:bg-raised max-md:py-2.5',
+                      ROW_FOCUS
+                    )}
+                    {...pressable(() => handleResultClick(result))}
                   >
                     <div className="flex items-center justify-between gap-3">
                       <div className="min-w-0 flex-1">

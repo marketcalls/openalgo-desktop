@@ -32,6 +32,7 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { useMarketData } from '@/hooks/useMarketData'
 import { MISSING } from '@/lib/classes'
@@ -776,26 +777,22 @@ export default function StrategyPortfolio() {
                           key={entry.id}
                           className="border-b border-line [--tw-border-style:var(--rule-style)]"
                         >
-                          {/* Clickable summary row — plain div so the inner action
-                              buttons (Open, Delete) remain real <button>s. Accessibility
-                              handled via role/tabIndex/onKeyDown. */}
-                          {/* biome-ignore lint/a11y/useSemanticElements: row contains nested <button> actions (View, Delete), so it cannot itself be a <button>. Accessibility is provided via role/tabIndex/onKeyDown. */}
+                          {/* A click anywhere on the row opens its legs. For the keyboard and a
+                              screen reader that is the button lying over the row, a sibling of
+                              View and Delete: a row with role="button" may hold no buttons. */}
                           <div
-                            role="button"
-                            tabIndex={0}
                             onClick={() => toggleRow(entry.id)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter' || e.key === ' ') {
-                                e.preventDefault()
-                                toggleRow(entry.id)
-                              }
-                            }}
-                            aria-expanded={expanded}
                             className={cn(
                               ROW_GRID,
-                              'cursor-pointer py-3 text-left outline-none hover:bg-raised/60 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring lg:min-h-13 lg:py-1.5 xl:min-h-12 xl:py-2'
+                              'relative cursor-pointer py-3 text-left hover:bg-raised/60 lg:min-h-13 lg:py-1.5 xl:min-h-12 xl:py-2'
                             )}
                           >
+                            <button
+                              type="button"
+                              aria-expanded={expanded}
+                              aria-label={`Legs of ${entry.name}`}
+                              className="pointer-events-none absolute inset-0 outline-none focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                            />
                             <ChevronDown
                               className={cn(
                                 'col-start-1 row-start-1 size-4 shrink-0 text-text-3 transition-transform max-lg:row-span-2',
@@ -907,7 +904,7 @@ export default function StrategyPortfolio() {
                                 ))}
                               </ul>
 
-                              <div className="overflow-x-auto max-md:hidden">
+                              <ScrollBox className="overflow-x-auto max-md:hidden">
                                 <table className="w-full min-w-[944px] table-fixed text-sm xl:min-w-[1040px]">
                                   <thead>
                                     <tr className={cn('border-b', RULE)}>
@@ -944,7 +941,7 @@ export default function StrategyPortfolio() {
                                     ))}
                                   </tbody>
                                 </table>
-                              </div>
+                              </ScrollBox>
                             </div>
                           )}
                         </li>

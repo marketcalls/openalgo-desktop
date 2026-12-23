@@ -183,6 +183,7 @@ export function PositionsPanel({
             <Checkbox
               checked={allSelected ? true : activeCount > 0 ? 'indeterminate' : false}
               onCheckedChange={() => onToggleAll(!allSelected)}
+              aria-label="Select all legs"
               title={allSelected ? 'Exclude all legs' : 'Include all legs'}
             />
             <label className="text-sm text-foreground">Select all</label>

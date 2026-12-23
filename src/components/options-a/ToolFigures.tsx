@@ -1,4 +1,5 @@
 import type * as React from 'react'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import { Skeleton } from '@/components/ui/skeleton'
 import { cn } from '@/lib/utils'
 
@@ -10,7 +11,7 @@ import { cn } from '@/lib/utils'
  */
 export function ToolFigureStrip({ className, children, ...props }: React.ComponentProps<'div'>) {
   return (
-    <div
+    <ScrollBox
       data-slot="tool-figures"
       className={cn(
         'border-line bg-surface flex w-full min-w-0 overflow-x-auto border-b [--tw-border-style:var(--rule-style)] md:flex-wrap md:overflow-hidden',
@@ -19,7 +20,7 @@ export function ToolFigureStrip({ className, children, ...props }: React.Compone
       {...props}
     >
       {children}
-    </div>
+    </ScrollBox>
   )
 }
 

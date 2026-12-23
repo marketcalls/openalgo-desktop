@@ -111,7 +111,7 @@ describe('strategy webhook address', () => {
     )
     await screen.findByText('Webhook address')
     await user.click(screen.getByRole('tab', { name: 'Webhook' }))
-    const url = await screen.findByDisplayValue(/\/strategy\/webhook\//)
+    const url = await screen.findByRole('textbox', { name: 'Webhook URL (token redacted)' })
     await vi.waitFor(() =>
       expect((url as HTMLInputElement).value).toBe(
         'https://desk.ngrok-free.app/strategy/webhook/••••••••••••'

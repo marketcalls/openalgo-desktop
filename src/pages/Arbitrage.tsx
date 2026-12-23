@@ -14,6 +14,7 @@ import {
 } from '@/components/ui/dialog'
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import {
   Select,
   SelectContent,
@@ -25,6 +26,13 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from '@/co
 import { Switch } from '@/components/ui/switch'
 import { useMarketDataContextOptional } from '@/contexts/MarketDataContext'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
+import {
+  ageLabel,
+  type LegObservation,
+  legsFresh,
+  rankRows,
+  tradeTitle,
+} from '@/lib/arbitrageFreshness'
 import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { MarketDataManager, type SymbolData } from '@/lib/MarketDataManager'
 import { serverSentence } from '@/lib/serverSentence'
@@ -34,19 +42,13 @@ import { showToast } from '@/utils/toast'
 // Recompute the ranked table on a fixed cadence rather than on every tick so a
 // large depth-subscription set (~hundreds of futures) does not thrash React.
 const REFRESH_MS = 750
-// A leg is considered "live" if its last tick arrived within this window.
-const FRESH_MS = 6000
 
 type Direction = 'SHORT_SPREAD' | 'LONG_SPREAD'
 
-interface Quote {
+interface Quote extends LegObservation {
   bid?: number
   ask?: number
   ltp?: number
-  ts?: number
-  /** Where the observation came from: a WebSocket session (its epoch) or REST. */
-  source?: 'websocket' | 'rest'
-  epoch?: number
 }
 
 interface SpreadRow {
@@ -85,20 +87,6 @@ function extractQuote(sd: SymbolData | undefined): Quote | undefined {
     source: sd.updateSource,
     epoch: sd.connectionEpoch,
   }
-}
-
-/**
- * Desktop: a spread is live only when BOTH legs were observed within
- * FRESH_MS and in the same session (the same WebSocket epoch, or both from
- * REST). The web takes the newer of the two timestamps, so one fresh leg
- * made a stale far price look executable (TOOLS-12).
- */
-export function legsFresh(near: Quote | undefined, far: Quote | undefined, now: number): boolean {
-  const live = (q: Quote | undefined) =>
-    q?.ts != null && q.ts > 0 && now - q.ts >= 0 && now - q.ts < FRESH_MS
-  if (!live(near) || !live(far)) return false
-  if (near?.source !== far?.source) return false
-  return near?.source !== 'websocket' || near?.epoch === far?.epoch
 }
 
 function midPrice(q?: Quote): number | undefined {
@@ -169,22 +157,6 @@ export function computeRow(
     liquid,
     hasData: spreadPct != null,
   }
-}
-
-/** Rank live spreads first, then by spread; a stale spread is never ranked above a live one. */
-export function rankRows(rows: SpreadRow[]): SpreadRow[] {
-  return [...rows].sort((a, b) => {
-    if (a.fresh !== b.fresh) return a.fresh ? -1 : 1
-    if (a.spreadPct == null && b.spreadPct == null) return 0
-    if (a.spreadPct == null) return 1
-    if (b.spreadPct == null) return -1
-    return b.spreadPct - a.spreadPct
-  })
-}
-
-function ageLabel(ms?: number): string {
-  if (ms == null) return 'no tick yet'
-  return ms < 1000 ? 'just now' : `${Math.round(ms / 1000)}s ago`
 }
 
 function directionLabel(dir: Direction): string {
@@ -466,9 +438,11 @@ export default function Arbitrage() {
   const filterControls = (
     <>
       <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
-        <Label className="text-xs font-normal text-text-2">Exchange</Label>
+        <Label htmlFor="arb-exchange" className="text-xs font-normal text-text-2">
+          Exchange
+        </Label>
         <Select value={exchangeFilter} onValueChange={setExchangeFilter}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger id="arb-exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -483,9 +457,11 @@ export default function Arbitrage() {
       </div>
 
       <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
-        <Label className="text-xs font-normal text-text-2">Pair type</Label>
+        <Label htmlFor="arb-pair-type" className="text-xs font-normal text-text-2">
+          Pair type
+        </Label>
         <Select value={typeFilter} onValueChange={setTypeFilter}>
-          <SelectTrigger className={`w-full md:w-36 ${TRIGGER}`}>
+          <SelectTrigger id="arb-pair-type" className={`w-full md:w-36 ${TRIGGER}`}>
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -497,8 +473,11 @@ export default function Arbitrage() {
       </div>
 
       <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
-        <Label className="text-xs font-normal text-text-2">Min spread %</Label>
+        <Label htmlFor="arb-min-spread" className="text-xs font-normal text-text-2">
+          Min spread %
+        </Label>
         <Input
+          id="arb-min-spread"
           type="number"
           inputMode="decimal"
           step="0.05"
@@ -510,8 +489,11 @@ export default function Arbitrage() {
       </div>
 
       <div className="flex flex-col gap-1.5 md:flex-row md:items-center md:gap-2">
-        <Label className="text-xs font-normal text-text-2">Underlying</Label>
+        <Label htmlFor="arb-underlying" className="text-xs font-normal text-text-2">
+          Underlying
+        </Label>
         <Input
+          id="arb-underlying"
           placeholder="Search e.g. NIFTY"
           value={search}
           onChange={(e) => setSearch(e.target.value)}
@@ -613,9 +595,9 @@ export default function Arbitrage() {
           {tradeRow && (
             <div className="space-y-4">
               <div className="space-y-1.5">
-                <Label>Direction</Label>
+                <Label htmlFor="arb-direction">Direction</Label>
                 <Select value={tradeDir} onValueChange={(v) => onChangeDir(v as Direction)}>
-                  <SelectTrigger className={`w-full ${TRIGGER}`}>
+                  <SelectTrigger id="arb-direction" className={`w-full ${TRIGGER}`}>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -629,8 +611,9 @@ export default function Arbitrage() {
 
               <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
                 <div className="space-y-1.5">
-                  <Label>Lots</Label>
+                  <Label htmlFor="arb-lots">Lots</Label>
                   <Input
+                    id="arb-lots"
                     type="number"
                     min="1"
                     step="1"
@@ -640,7 +623,7 @@ export default function Arbitrage() {
                   />
                 </div>
                 <div className="space-y-1.5">
-                  <Label>Price type</Label>
+                  <Label htmlFor="arb-price-type">Price type</Label>
                   <Select
                     value={pricetype}
                     onValueChange={(v) => {
@@ -648,7 +631,7 @@ export default function Arbitrage() {
                       if (tradeRow) prefillPrices(tradeRow, tradeDir)
                     }}
                   >
-                    <SelectTrigger className={`w-full font-mono ${TRIGGER}`}>
+                    <SelectTrigger id="arb-price-type" className={`w-full font-mono ${TRIGGER}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -662,9 +645,9 @@ export default function Arbitrage() {
                   </Select>
                 </div>
                 <div className="col-span-2 space-y-1.5 sm:col-span-1">
-                  <Label>Product</Label>
+                  <Label htmlFor="arb-product">Product</Label>
                   <Select value={product} onValueChange={(v) => setProduct(v as 'NRML' | 'MIS')}>
-                    <SelectTrigger className={`w-full font-mono ${TRIGGER}`}>
+                    <SelectTrigger id="arb-product" className={`w-full font-mono ${TRIGGER}`}>
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -707,6 +690,7 @@ export default function Arbitrage() {
                         value={nearPrice}
                         onChange={(e) => setNearPrice(e.target.value)}
                         placeholder="Near leg limit price"
+                        aria-label="Near leg limit price"
                         className={`text-right font-mono ${CONTROL}`}
                       />
                     )}
@@ -728,6 +712,7 @@ export default function Arbitrage() {
                         value={farPrice}
                         onChange={(e) => setFarPrice(e.target.value)}
                         placeholder="Far leg limit price"
+                        aria-label="Far leg limit price"
                         className={`text-right font-mono ${CONTROL}`}
                       />
                     )}
@@ -771,13 +756,6 @@ function spreadText(row: SpreadRow): string {
   return row.spreadPct == null ? '--' : `${row.spreadPct.toFixed(2)}%`
 }
 
-/** Why Trade is off, for a pair whose legs are not both priced lately (TOOLS-12). */
-function tradeTitle(row: SpreadRow): string | undefined {
-  return row.hasData && !row.fresh
-    ? 'Both legs need a recent price before this spread can be traded'
-    : undefined
-}
-
 /** Whether a pair's legs ticked lately: the profit dot when live, text 3 when stale. */
 function FreshDot({ row }: { row: SpreadRow }) {
   return (
@@ -811,7 +789,7 @@ function Opportunities({
       No pairs match the current filters (or no live quotes yet).
     </div>
   ) : wide ? (
-    <div className="overflow-x-auto">
+    <ScrollBox className="overflow-x-auto">
       <table className="w-full text-sm">
         <thead className="bg-raised">
           <tr className={HEAD_ROW}>
@@ -833,7 +811,7 @@ function Opportunities({
           ))}
         </tbody>
       </table>
-    </div>
+    </ScrollBox>
   ) : (
     <ul>
       {rows.map((row) => (

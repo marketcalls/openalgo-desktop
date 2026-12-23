@@ -6,6 +6,7 @@ import type { ComponentType } from 'react'
 import { MemoryRouter } from 'react-router'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { EXPIRY_TEXT } from '@/hooks/useExpiryLookup'
+import { expectControlsNamed } from '@/test/a11y-utils'
 import { axiosFailure } from '@/test/axiosAnswer'
 
 /**
@@ -261,6 +262,19 @@ describe.each(PAGES)('$name', ({ load, listing, data }) => {
     expect(listing.getExpiries.mock.calls.length).toBe(lookups + 1)
     expect(listing.getExpiries).toHaveBeenLastCalledWith('NFO', 'NIFTY')
     if (data) await waitFor(() => expect(data()).toHaveBeenCalled())
+  })
+
+  it('names every control for a screen reader', async () => {
+    const { default: Page } = await load()
+    const { container } = render(
+      <MemoryRouter>
+        <Page />
+      </MemoryRouter>
+    )
+    await waitFor(() => expect(screen.getAllByText(EXPIRY).length).toBeGreaterThan(0))
+    expect(screen.getByRole('combobox', { name: 'Exchange' })).toBeInTheDocument()
+    expect(screen.getByRole('combobox', { name: 'Underlying' })).toBeInTheDocument()
+    await expectControlsNamed(container)
   })
 })
 

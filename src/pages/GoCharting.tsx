@@ -24,6 +24,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -264,8 +265,11 @@ export default function GoCharting() {
                     {searchResults.map((result) => (
                       <div
                         key={`${result.exchange}:${result.symbol}`}
-                        className="flex min-h-[52px] cursor-pointer items-center justify-between gap-3 border-b border-grid px-3 py-2 last:border-b-0 hover:bg-raised"
-                        onClick={() => handleResultClick(result)}
+                        className={cn(
+                          'flex min-h-[52px] cursor-pointer items-center justify-between gap-3 border-b border-grid px-3 py-2 last:border-b-0 hover:bg-raised',
+                          ROW_FOCUS
+                        )}
+                        {...pressable(() => handleResultClick(result))}
                       >
                         <div className="min-w-0">
                           <div className="font-mono text-sm font-medium wrap-anywhere">

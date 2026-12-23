@@ -844,8 +844,9 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
                 lockMode === 'lock_and_trail' && 'sm:grid-cols-3'
               )}
             >
-              <Field label="If profit reaches (₹)">
+              <Field label="If profit reaches (₹)" htmlFor="lock-profit-reaches">
                 <Input
+                  id="lock-profit-reaches"
                   type="number"
                   min={0}
                   value={lockProfitReaches}
@@ -853,8 +854,9 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
                   className={cn('bg-surface font-mono', FIELD_TOUCH)}
                 />
               </Field>
-              <Field label="Lock floor (₹)">
+              <Field label="Lock floor (₹)" htmlFor="lock-profit-floor">
                 <Input
+                  id="lock-profit-floor"
                   type="number"
                   min={0}
                   value={lockProfitFloor}
@@ -863,8 +865,9 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
                 />
               </Field>
               {lockMode === 'lock_and_trail' && (
-                <Field label="Trail step (₹)">
+                <Field label="Trail step (₹)" htmlFor="lock-trail-step">
                   <Input
+                    id="lock-trail-step"
                     type="number"
                     min={0}
                     value={lockTrailStep}
@@ -912,16 +915,18 @@ export default function StrategyWizard({ editing }: StrategyWizardProps = {}) {
       </label>
       {schedulerEnabled && (
         <div className="grid grid-cols-2 gap-3">
-          <Field label="Start time (IST)">
+          <Field label="Start time (IST)" htmlFor="scheduler-start">
             <Input
+              id="scheduler-start"
               type="time"
               value={schedulerStart}
               onChange={(event) => setSchedulerStart(event.target.value)}
               className={cn('font-mono', FIELD_TOUCH)}
             />
           </Field>
-          <Field label="Auto-stop time (IST)">
+          <Field label="Auto-stop time (IST)" htmlFor="scheduler-stop">
             <Input
+              id="scheduler-stop"
               type="time"
               value={schedulerStop}
               onChange={(event) => setSchedulerStop(event.target.value)}
