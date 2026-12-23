@@ -170,14 +170,16 @@ differently, it is on purpose:
 - **Depth answers.** A Depth subscribe is answered as the web answers it
   for your broker (maintainer decision 2026-10-16: echo like the web).
   Where the web's adapter repeats the depth asked for (Zerodha, Fyers,
-  Upstox, Kotak and others), so does the desktop, although Zerodha
-  streams 5 levels when 20 or 50 are asked for; where it reports the level
-  it falls back to (Angel, Arrow, Dhan, the XTS brokers and others), so
-  does the desktop; Arrow and HDFC answer an LTP or Quote subscribe with
+  Kotak and others), so does the desktop, although Zerodha streams 5
+  levels when 20 or 50 are asked for; where it reports the level it gives
+  you (Angel, Arrow, Dhan, Upstox, the XTS brokers and others), so does
+  the desktop; Arrow and HDFC answer an LTP or Quote subscribe with
   `"depth": null` and IIFL Capital always with 5, as on the web. Fyers
   names 5 when a 50-level book is served 5 levels instead: its 50-level
   connection did not start, or your API plan's 50-level symbols are in use
-  (1 on Standard, 5 on Prime). The answer can therefore name more levels
+  (1 on Standard, 5 on Prime). Which broker and plan has 20, 30, 50 or 200
+  levels is on [Depth](../api/websocket-streaming/depth.md#depth-levels-5-20-30-50-and-200).
+  The answer can therefore name more levels
   than are streamed: read the depth from the frames, not from the answer.
 - **Fyers symbol limit.** Fyers streams at most 100 symbols on the Standard
   API plan and 5,000 on Prime, counted for all your apps together, as on

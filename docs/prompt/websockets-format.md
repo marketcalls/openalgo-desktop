@@ -278,25 +278,35 @@ exchange:
 | Broker | Levels streamed |
 | --- | --- |
 | Fyers | 50 on NSE and NFO (from Fyers' 50-level feed); 5 elsewhere |
-| Dhan | 20 on NSE and NFO (from Dhan's 20-level feed); 5 elsewhere. Dhan Sandbox has no live feed. |
+| Dhan | 20 on NSE and NFO (from Dhan's 20-level feed), 200 on NSE and NFO for up to 3 symbols with the Data APIs Pro plan; 5 elsewhere. Dhan Sandbox has no live feed. |
+| Upstox | 30 on NSE and NFO for up to 50 symbols a connection, with an Upstox Plus account; 5 elsewhere |
 | Every other broker | 5 |
 
 The feed streams the largest level the broker serves that is not above the
 one you asked for, or the broker's smallest level when you asked for fewer.
 On Fyers, `"depth": 20` or `30` therefore streams 5 levels and `50` streams
-50; on Zerodha, every depth streams 5.
+50; on Zerodha, every depth streams 5. Upstox streams its 30 levels for any
+depth above 5. When a deeper level is not available (the plan, the number of
+symbols, a feed that sends no book), Fyers and Upstox stream 5 and Dhan
+streams 20 in place of 200 and 5 in place of 20.
+
+A client that cannot send `depth`, such as the Python SDK, puts it in the
+symbol: `TCS:20` and `TCS:200` on Dhan, `TCS:50` on Fyers. That is a
+subscription of its own: its frames carry `TCS:200` as `symbol`, and it is
+unsubscribed under that name. More is on
+[Depth](../api/websocket-streaming/depth.md#depth-levels-5-20-30-50-and-200).
 
 The `depth` in the acknowledgement is what that broker's web adapter answers,
-so it can name more levels than are streamed: Zerodha, Fyers, Upstox, Kotak
-and several others repeat the depth you asked for, while Angel, Dhan, the XTS
-brokers and others report the level actually used. Arrow, both HDFC brokers
+so it can name more levels than are streamed: Zerodha, Fyers, Kotak and
+several others repeat the depth you asked for, while Angel, Dhan, Upstox, the
+XTS brokers and others report the level actually used. Arrow, both HDFC brokers
 and Rupeezy answer an LTP or Quote subscribe with `"depth": null`, and IIFL
 Capital always with 5. **Read the number of levels from the frames, not from
 the acknowledgement.** The full list is in
 [Moving from OpenAlgo web](../user/moving-from-openalgo-web.md#the-market-data-feed).
 
-In the desktop, a depth level is never refused per instrument; the web
-answers some brokers' unsupported depths with an item error.
+Some brokers refuse a depth they do not stream (Angel, Samco, Motilal, Paytm
+and others), with an error for that symbol, in the web's words.
 
 ### Unsubscription
 
@@ -541,8 +551,8 @@ quantity, average price or totals; Fyers sends only what its feed sent;
 Kotak's ticks before a full quote carry only the price, the previous close
 and the last trade. `ltt` is left out when there is no trade time. A Depth
 frame that arrives before the instrument's first quote (a 50-level Fyers or
-20-level Dhan book can) carries `ltp`, `timestamp`, the totals and the book
-only.
+a 20 or 200-level Dhan book can) carries `ltp`, `timestamp`, the totals and
+the book only.
 
 Since openalgo#2377 and #2361: `close` is the previous day's close on Dhan
 (left out until Dhan has sent it, never the day's own close after the
@@ -835,8 +845,7 @@ Everything not listed here behaves as on OpenAlgo web.
   regenerated API key.
 - Wrong keys count against the caller's failure budget, shared with
   `/api/v1` and MCP; once it is spent, a wrong key closes the connection.
-- A `depth` that is not a positive whole number is refused; any other depth is
-  served from the levels the broker has, never refused per instrument.
+- A `depth` that is not a whole number is refused before the broker is asked.
 - At most 3000 subscriptions per connection.
 - Quote and Depth data use one set of field names for every broker, with the
   broker's web names added beside them. Change fields are sent for indices

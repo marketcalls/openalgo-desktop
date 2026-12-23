@@ -91,7 +91,7 @@ The broker sees one consumer. Everything else taps in downstream.
 | Reader | How it gets prices | Notes |
 | --- | --- | --- |
 | The app's screens | Port 8765, like any other client | The page's `MarketDataManager` (`src/lib/MarketDataManager.ts`) asks the server for the feed address and the API key, then authenticates. After repeated connection failures it falls back to polling quotes over REST. |
-| Your programs | Port 8765 | The web protocol: authenticate, subscribe, modes 1/2/3 (LTP, Quote, Depth), depth 5/20/30/50 |
+| Your programs | Port 8765 | The web protocol: authenticate, subscribe, modes 1/2/3 (LTP, Quote, Depth), depth 5/20/30/50/200 |
 | Sandbox engine | The broker manager's broadcast, directly | Fills resting orders from ticks; quotes symbols whose feed has been quiet for 30 seconds ([Sandbox mode](user/sandbox.md)) |
 | Strategy module | The broker manager's broadcast, directly | Stops, targets and trailing for strategy legs; a symbol with no tick for 10 seconds is quoted over REST every 2 seconds |
 | Scalping stops | The broker manager's broadcast, directly | Each tick drives one evaluation of the stops on that symbol |
@@ -117,8 +117,11 @@ A full tick reaches Quote subscribers; LTP subscribers get the price fields;
 Depth subscribers get the depth snapshot with the last tick's quote fields.
 Index ticks reach every mode. A client that holds several modes of one
 symbol gets one frame per mode for each tick, as the web's recorded
-transcripts show. A broker that serves deeper books on a separate socket
-(Fyers 50 levels, Dhan 20) gets a second manager for depth.
+transcripts show. A broker that serves deeper books on separate sockets
+(Fyers 50 levels; Dhan 20, and 200 with one connection a symbol) gets a
+manager for each. Dhan's are open only while they carry a book, and a book its
+200-level socket cannot serve steps down to 20 levels, then to the market
+feed's 5 (`feed/bridge/deep.rs`).
 
 Within one broker connection the bridge keeps each instrument's last known
 quote and merges every broker message into it by what the message says it

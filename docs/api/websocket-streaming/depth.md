@@ -26,8 +26,9 @@ ws://127.0.0.1:8765
 }
 ```
 
-`"mode": 3` is the same. `depth` is 5, 20, 30 or 50 and defaults to 5; the old
-name `depth_level` is also read.
+`"mode": 3` is the same. `depth` is 5, 20, 30, 50 or 200 and defaults to 5; the
+old name `depth_level` is also read. Which levels you can have is under
+[Depth levels](#depth-levels-5-20-30-50-and-200).
 
 ## Sample Response
 
@@ -78,29 +79,75 @@ Illustrative values:
 }
 ```
 
-## Levels Each Broker Streams
+## Depth levels: 5, 20, 30, 50 and 200
 
-| Broker | Levels |
-|--------|--------|
-| Fyers | 5, and 50 on NSE and NFO |
-| Dhan | 5, and 20 on NSE and NFO (not Dhan Sandbox) |
-| Every other broker | 5 |
+Five levels are the default. More levels need a broker, and often a plan, that
+streams them. Upstox's 30 levels and Dhan's 200 came with 1.0.15.
+
+| Levels | Broker and plan | Exchanges | Symbols at once | How to ask |
+|--------|-----------------|-----------|-----------------|------------|
+| 5 | Every broker that streams depth | As the broker allows | The broker's streaming limit | The default |
+| 20 | Dhan, Data APIs plan | NSE, NFO | 50 | `"depth": 20`, or `TCS:20` |
+| 30 | Upstox, Upstox Plus account | NSE, NFO | 50 per connection | `"depth": 30` |
+| 50 | Fyers | NSE, NFO | Standard: 1. Prime: 5 | `"depth": 50`, or `TCS:50` |
+| 200 | Dhan, Data APIs Pro plan | NSE, NFO | 3 | `"depth": 200`, or `TCS:200` |
+
+A 200-level request on Dhan:
+
+```json
+{
+  "action": "subscribe",
+  "mode": "Depth",
+  "depth": 200,
+  "symbols": [
+    {"exchange": "NSE", "symbol": "TCS"}
+  ]
+}
+```
 
 You receive the largest level your broker streams that is not more than you
-asked for, else its smallest:
+asked for, else its smallest. Upstox is the exception: any depth above 5 gets
+its 30 levels.
 
-| Asked for | Fyers on NSE/NFO | Dhan on NSE/NFO | Others |
-|-----------|------------------|-----------------|--------|
-| 5 | 5 | 5 | 5 |
-| 20 | 5 | 20 | 5 |
-| 30 | 5 | 20 | 5 |
-| 50 | 50 | 20 | 5 |
+| Asked for | Fyers on NSE/NFO | Dhan on NSE/NFO | Upstox on NSE/NFO | Others |
+|-----------|------------------|-----------------|-------------------|--------|
+| 5 | 5 | 5 | 5 | 5 |
+| 20 | 5 | 20 | 30 | 5 |
+| 30 | 5 | 20 | 30 | 5 |
+| 50 | 50 | 20 | 30 | 5 |
+| 200 | 50 | 200 | 30 | 5 |
 
-The `depth` in the subscribe acknowledgement follows OpenAlgo web's adapter
-for your broker, so for some brokers it names the level asked for rather than
-the level streamed (Zerodha acknowledges 20 and streams 5). Count the levels
-in the frames. The full table is in
-[WebSocket Streaming](./README.md#the-depth-in-the-acknowledgement).
+- **When the level is not available**, these three brokers send fewer levels,
+  usually not an error. Dhan sends 20 in place of 200 when three symbols
+  already have it, when the plan does not include it, or when no book arrives
+  for 30 seconds. It sends 5 in place of 20 when no book arrives for 30
+  seconds, but a 51st 20-level symbol is refused with an error. Upstox sends 5
+  past the 50th symbol, and 5 on an account without Plus. Fyers sends 5 past
+  the plan's limit. On other exchanges all three send 5.
+- **Another broker may refuse a level it does not have**, with an error for
+  that symbol, as on OpenAlgo web.
+- **Check what you got.** `depth` in the subscribe acknowledgement is the
+  level granted at that moment, and a later fallback on Dhan or Upstox sends
+  no new one. Some brokers' acknowledgements name the level asked for rather
+  than the level streamed (Zerodha acknowledges 20 and streams 5). Count the
+  levels in `depth.buy` and `depth.sell`. The full table is in
+  [WebSocket Streaming](./README.md#the-depth-in-the-acknowledgement).
+- **A depth in the symbol is a subscription of its own.** It is for programs
+  that cannot send `depth`, such as the Python SDK. Ticks arrive under
+  `TCS:200`, and you unsubscribe with `TCS:200`. Only Dhan (`:20`, `:200`) and
+  Fyers (`:50`) take one.
+- **Last price.** A 20, 50 or 200-level book comes apart from the symbol's
+  quote, so the first one can arrive before any price and says `ltp` 0. The
+  next ones carry the latest quote; no second subscription is needed.
+- **Dhan opens at most five feed connections for one login**, and drops the
+  oldest past that. The desktop uses one for prices, one for 20 levels and up
+  to three for 200 levels, each only while something needs it (the price
+  connection stays open). Close other programs that stream from the same Dhan
+  login while you use three 200-level books.
+
+Upstox does not say why it will not send 30 levels, so the desktop takes a
+connection that closes without a 30-level book for an account without Plus.
+That fallback has not been checked on such an account.
 
 ## Unsubscribe from Depth
 
@@ -147,6 +194,18 @@ finally:
     client.disconnect()
 ```
 
+### More than 5 levels from the Python SDK
+
+`subscribe_depth()` has no depth argument, so put the level in the symbol:
+
+```python
+instruments = [{"exchange": "NSE", "symbol": "TCS:200"}]   # Dhan: ":20" or ":200". Fyers: ":50"
+client.subscribe_depth(instruments, on_data_received=on_depth)
+```
+
+Upstox takes no depth in the symbol, so its 30 levels need a WebSocket client
+that sends `"depth": 30`.
+
 ## Message Fields
 
 ### Subscribe/Unsubscribe Message
@@ -155,7 +214,7 @@ finally:
 |-------|------|-------------|
 | action | string | `subscribe` or `unsubscribe` |
 | mode | integer or string | `3` or `Depth` in any case |
-| depth | integer | Levels wanted: 5, 20, 30 or 50; default 5 |
+| depth | integer | Levels wanted, default 5; see [Depth levels](#depth-levels-5-20-30-50-and-200) |
 | symbols | array | Symbol objects. A single `symbol` and `exchange` at the top level also works. |
 | request_id | any | Optional, echoed in the acknowledgement |
 
@@ -205,8 +264,8 @@ page.
   fields and no `depth`.
 - A quote field the broker's feed does not carry is left out here too, as on
   the [Quote](./quote.md#data-object-equities-futures-and-options) page. A
-  book that arrives before the symbol's first quote (a 50-level Fyers or
-  20-level Dhan book can) carries `ltp`, `timestamp`, the totals and the
+  book that arrives before the symbol's first quote (a 50-level Fyers or a
+  20 or 200-level Dhan book can) carries `ltp`, `timestamp`, the totals and the
   levels only; the next one carries the quote.
 - With the market closed, the levels are `{"price": 0.0, "quantity": 0,
   "orders": 0}`.

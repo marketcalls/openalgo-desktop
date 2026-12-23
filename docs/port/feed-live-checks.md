@@ -27,11 +27,16 @@ broker, symbol, time and the frame text.
 - **Zerodha:** CDS prices in rupees (USDINR near 88, not 8,812,340).
 - **Angel:** depth circuit limits present.
 - **Upstox:** `currentTs` as the timestamp; the closing-auction fields in
-  the closing session; a second connection opens past 1,000 symbols.
+  the closing session; a second connection opens past 1,000 symbols. With an
+  Upstox Plus account, Depth 30 on NSE and NFO carries 30 levels; without
+  Plus, it settles at 5 levels within a few seconds and prices keep coming
+  (neither has been seen on a real account, here or on the web).
 - **Dhan:** the day close after 15:30; a 20-level book on an illiquid
   contract falls back to 5 levels after 30 s and says `depth_level` 5;
   Depth 5 and Depth 20 on one symbol keep a steady book size each; the
-  disconnect frame at logout.
+  disconnect frame at logout. With Data APIs Pro, Depth 200 on three symbols
+  and a fourth at 20 levels, with prices still streaming (five connections in
+  all); without Pro, Depth 200 is served 20 levels at once (reason 806).
 - **Dhan (Sandbox):** simulated prices every second on a real sandbox login.
 - **Fyers:** circuits and best bid/ask on the HSM feed; TBT 50 beside Depth
   5: the ticker as `token`, the levels present, the book's own feed time.

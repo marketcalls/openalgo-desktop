@@ -328,7 +328,7 @@ from a live web instance:
 ### Real-Time WebSocket Streaming
 
 - The market data feed on `ws://127.0.0.1:8765` speaks the web's protocol
-- Subscribe to LTP, Quote or Depth (5, 20, 30 and 50 levels) for any symbol,
+- Subscribe to LTP, Quote or Depth (5, 20, 30, 50 and 200 levels) for any symbol,
   and to the order update stream
 - One broker feed shared by the app's screens, your scripts and the sandbox
 - Reconnects by itself after a network outage and when the computer wakes

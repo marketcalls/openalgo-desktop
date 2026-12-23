@@ -49,8 +49,8 @@ a cleared book side) is sent.
 - A book without totals takes the tick's; a book without order counts
   (Upstox) sends levels without `orders`.
 - A Depth holder that has had a book at its own depth never gets a
-  shallower one. While a Dhan 20 or Fyers 50 subscription streams from the
-  broker's deeper socket, its holders get that socket's books (and every
+  shallower one. While a Dhan 20 or 200 or a Fyers 50 subscription streams
+  from the broker's deeper socket, its holders get that socket's books (and every
   tick with the last of them), never the main feed's 5 levels in between;
   a holder at 5 gets the main feed's books. Before the holder's first book
   from that socket, and again once that socket's session ends or the
@@ -59,18 +59,32 @@ a cleared book side) is sent.
   the instrument's main-feed book where one exists, as the web sends a book
   in that frame: a frame without a `depth` key breaks a client reading
   `data['depth']` and leaves a blank book for up to 30 s on a quiet
-  contract. After a fallback the deep holder gets the main feed's book.
+  contract. After a fallback the deep holder gets the book a step down:
+  Dhan's 200 levels step to its 20-level socket, and 20 to the main feed's 5
+  (`feed::bridge::deep` lists the reasons; openalgo#2899).
   Web defect: the web's listener (`server.py` around 2102) sends every
   Depth publish of a symbol to every Depth client, so a Dhan 20 client
   there sees its book alternate between 20 and 5 levels, and a 5 client
   receives 20-level books uncut (`protocol::book_for`, `reaches`; tests
   `fanout_tests::a_5_and_a_20_holder_each_get_books_at_their_own_depth`,
   `bridge::first_book_tests`).
+- A depth in the symbol (`TCS:200` on Dhan, `TCS:50` on Fyers) is another
+  name of the same instrument, for a client that cannot send `depth`. The
+  broker sees one subscription; each name's holders get the frames they
+  subscribed to, under their own name (`Broker::symbol_depths`,
+  `bridge::desired`). A broker that reads no depth from the symbol refuses it
+  as an unknown symbol, as its web adapter does.
+- Upstox gives 30 levels to any depth above 5 on NSE and NFO, on its market
+  feed (`full_d30`, openalgo#2898). The key is asked for in `full` first and
+  then in `full_d30`, because Upstox ignores a mode it will not serve and
+  names no plan; a connection that closes without one 30-level tick is the
+  refusal, and the login is served 5 from then on.
 - A frame names the levels its book was served at: Dhan's `depth_level`
-  says 5 while a 20-level subscription is served the main feed's book
-  (before its first own book, or after a fallback; web dhan_adapter.py:930,
-  1042), and Fyers sends no 50-level keys then (`DepthBook::levels`, set by
-  the bridge for a broker with a deeper socket).
+  says 5 while a deeper subscription is served the main feed's book (before
+  its first own book, or after a fallback; web dhan_adapter.py:930, 1042) and
+  20 while a 200-level one is served from the 20-level socket, and Fyers
+  sends no 50-level keys then (`DepthBook::levels`, set by the bridge for a
+  broker with a deeper socket).
 - A book goes out level for level as the adapter carries it: a broker's
   fixed empty slots (price 0, quantity 0: the Zerodha golden fixtures carry
   five a side) are kept, and nothing pads a short book. The levels an
@@ -252,7 +266,7 @@ the tick (`carried`, `absent`), a `QuoteExtras` field or a `BrokerField`.
 | compositedge, fivepaisaxts, ibulls, iifl, jainamxts, rmoney, wisdom (XTS) | `ltq` in LTP only (`nt`: Quote and Depth name it `last_quantity`); D circuits, and the canonical `oi` in Depth only; no canonical change on an index (`no_index_change`) | number | `absent` for every field an event lacks, `carried(LastQuantity)` on 1512, circuits from 1502 root fields; Jainam and RMoney mark a 1105 text event's counts `NumberForm::Double` (`float()` on the web); RMoney's 1501 is an LTP message while the symbol is held at LTP only (`XtsHooks::touchline_by_holding`) |
 | definedge | Q `change_percent`, `percent_change`, `prev_oi`, `total_oi`, `bid`, `bid_qty`, `ask`, `ask_qty`, `last_trade_time` (the depth feed's `ltt` text); D `ltq`, `ltt_time` (the same text), `total_buy_qty`, `total_sell_qty`, circuits, `52w_high`, `52w_low` | number | `extras` previous OI, total OI, best bid and ask, circuits, 52-week range (done); OI in Quote (`carried`, done); `time_text = TimeOfDay` for a clock `ltt`, never for `ft` (done) |
 | deltaexchange | L `open`, `high`, `low`, `close`, `oi` (a double), `bid_price`, `bid_qty`, `ask_price`, `ask_qty`; D `totalbuyqty`, `totalsellqty` (no canonical book totals); depth levels without `orders` | number | best bid and ask from the ticker `q` array, the last book's totals on a ticker; `absent(Orders)` on the book |
-| dhan | L `last_trade_time` (s); Q `day_close`; D `prev_oi`, `oi_high`, `oi_low`, `depth_level`; no change keys on an index | number | previous close as `close` and the packet's close as `extras.day_close` (audit P-03), previous OI, `BrokerField::OiHigh` / `OiLow`; a 20-level book has no totals of its own |
+| dhan | L `last_trade_time` (s); Q `day_close`; D `prev_oi`, `oi_high`, `oi_low`, `depth_level`; no change keys on an index | number | previous close as `close` and the packet's close as `extras.day_close` (audit P-03), previous OI, `BrokerField::OiHigh` / `OiLow`; a 20 or 200-level book has no totals of its own |
 | dhan_sandbox | Q `last_trade_quantity` (no `last_quantity`); every instrument alike, an index's average price, book totals and five-level book included; no change keys | number | the simulated feed (`dhan_sandbox::feed`): no broker packet, every field drawn by the web's model |
 | firstock | Q `oi`, circuits (Depth's `oi` is the total OI) | number | `carried(OpenInterest)` on Quote, circuits |
 | fivepaisa | L `last_trade_time`; Q `last_trade_quantity`, `percent_change`; Quote only `bid_price`, `bid_quantity`, `ask_price`, `ask_quantity`; no `price_change*` on an index | number | best bid and ask; a price 5paisa sends as 0 with none held `absent`; a whole price `NumberForm::Integer` |

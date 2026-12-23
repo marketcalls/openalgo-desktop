@@ -217,7 +217,7 @@ Two modules, two directions:
   boundary and at shutdown.
 - `feed/` is the **client side**, the desktop form of the web's
   `websocket_proxy/server.py`: the listener on 8765, the web protocol
-  (`authenticate`, `subscribe`, modes 1/2/3, depth 5/20/30/50, `market_data`
+  (`authenticate`, `subscribe`, modes 1/2/3, depth 5/20/30/50/200, `market_data`
   and `order_update` frames, `ping`, the error frame, the 4401 close), the
   per-client registry and a bounded outbox per client. `FeedService` starts
   it after the HTTP server, watches the settings and restarts it on a port
