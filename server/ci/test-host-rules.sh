@@ -3,7 +3,8 @@
 # server/install/lib/common.sh that decide from text the server gives them:
 # which SSH ports the firewall lets in (valid_ssh_ports and ssh_ports, from
 # `sshd -T` and ssh.socket only), which addresses are Cloudflare's proxy (address_in_ranges with
-# OPENALGO_CLOUDFLARE_RANGES), and when fail2ban may watch an OpenAlgo
+# OPENALGO_CLOUDFLARE_RANGES), whether security updates install by
+# themselves (setup_security_updates), and when fail2ban may watch an OpenAlgo
 # site's sign-in and which proxies it must never ban (proxy_sources,
 # networks_cover, site_signin_sources, and real_ip_files with
 # real_ip_elsewhere for a setting outside the OpenAlgo sites).
@@ -61,6 +62,32 @@ rules=$( { setup_firewall 3>&1 > /dev/null 2>&1; } | tr '\n' ';')
 same "the firewall's rules" "$rules" \
     "ufw default deny incoming;ufw default allow outgoing;ufw allow OpenSSH;ufw allow 2200/tcp;ufw allow 2222/tcp;ufw allow Nginx Full;ufw --force enable;"
 unset -f ufw systemctl sshd_settings
+
+# Automatic security updates, read from more text than a pipe holds with the
+# line that matters first: a reader that stops at the match (grep -q in a
+# pipe) kills the writer, and pipefail then turns the match into none.
+long() { local i; echo "$1"; for ((i = 0; i < 4000; i++)); do echo "APT::Some::Other::Setting::Number${i} \"a value of ordinary length\";"; done; }
+dpkg-query() { long 'install ok installed'; }
+apt-config() { long "APT::Periodic::Unattended-Upgrade \"${DAILY}\";"; }
+apt_install() { echo "apt_install $*"; }
+put_host_file() { cat > /dev/null; return 1; }
+systemctl() { return 0; }
+updates() {
+    HOST_NOTES=()
+    # In this shell's own pipefail, as in an install.
+    setup_security_updates 2>&1 | grep -v '^$' | grep -v 'Automatic security updates (' || true
+    HOST_NOTES=()
+    setup_security_updates > /dev/null 2>&1
+    echo "${HOST_NOTES[*]:-no note}"
+}
+DAILY=1
+same "security updates on: said so, with no warning" "$(updates)" \
+    "Security updates install by themselves every day (security fixes only; the server never reboots by itself, and OpenAlgo and Docker are never restarted by an update)."
+DAILY=0
+same "security updates turned off by another file: the warning" "$(updates | sed 's/ (see:.*//')" \
+    "Another file in /etc/apt/apt.conf.d turns automatic updates off, and it was left alone
+no note"
+unset -f long dpkg-query apt-config apt_install put_host_file systemctl updates
 
 cloudflare() {
     # shellcheck disable=SC2086 # one argument per range

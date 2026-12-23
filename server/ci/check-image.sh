@@ -40,8 +40,8 @@ if paths | grep -E '^(usr/)?s?bin/(apt|apt-get|dpkg|apk|yum|dnf|rpm|pip3?|curl|w
     bad "The image has a package manager or downloader (above)."
 fi
 if awk '$1 ~ /^-..[sS]|^-.....[sS]/' "$listing" | grep .; then bad "The image has setuid or setgid files (above)."; fi
-grep -E ' data/?$' "$listing" | grep -q '^drwx------ 1000/1000 ' || bad "/data is not owner-only for 1000:1000: $(grep -E ' data/?$' "$listing")"
-grep -E ' usr/bin/openalgo-server$' "$listing" | grep -q '^-rwxr-xr-x 0/0 ' \
+grep -Eq '^drwx------ 1000/1000 .* data/?$' "$listing" || bad "/data is not owner-only for 1000:1000: $(grep -E ' data/?$' "$listing")"
+grep -Eq '^-rwxr-xr-x 0/0 .* usr/bin/openalgo-server$' "$listing" \
     || bad "The binary is not root's and 0755: $(grep -E ' usr/bin/openalgo-server$' "$listing")"
 echo "Image files: $(wc -l < "$listing") entries"
 

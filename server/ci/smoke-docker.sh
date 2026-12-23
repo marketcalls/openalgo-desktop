@@ -46,7 +46,8 @@ healthy() {
 
 step "compose file"
 docker compose config -q
-docker compose config | grep -Eq 'privileged: true|seccomp[:=]unconfined|apparmor[:=]unconfined|docker\.sock' \
+docker compose config > config.txt
+grep -Eq 'privileged: true|seccomp[:=]unconfined|apparmor[:=]unconfined|docker\.sock' config.txt \
     && bad "The compose file loosens the container's confinement."
 
 step "config before the first start"

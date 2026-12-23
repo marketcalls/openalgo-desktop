@@ -27,6 +27,12 @@
 #   /etc/fail2ban/jail.d/openalgo.conf, filter.d/openalgo-signin.conf   (asked)
 #   /etc/ssh/sshd_config.d/10-openalgo-root-keys-only.conf             (asked)
 
+# No pipe into a command that stops reading early (grep -q, grep -m, head,
+# awk with exit): the writer is then killed by SIGPIPE, and under pipefail a
+# match reads as none, on some runs and not on others. 1.0.14 said that
+# automatic security updates were off when they were on that way. Read the
+# output first, then match it: `have=$(command)`, `grep -q ... <<< "$have"`.
+# server/ci/test-pipes.sh refuses such a pipe.
 set -euo pipefail
 
 # A cron job's PATH has no sbin folder, where nginx, ufw, sshd and runuser are.
@@ -216,7 +222,7 @@ OPENALGO_TESTED_RELEASES="Ubuntu 22.04 and 24.04, Debian 12 and 13"
 # One field of /etc/os-release, without its quotes. Read, never sourced:
 # the file sets VERSION, which the installers use for the release.
 os_release_field() {
-    sed -n "s/^${1}=//p" /etc/os-release | head -n 1 | tr -d "\"'"
+    sed -n "s/^${1}=//p" /etc/os-release | sed -n 1p | tr -d "\"'"
 }
 
 # os_release_supported <ID> <VERSION_ID>: 0 for a release CI tests, 1 for
@@ -318,7 +324,7 @@ setup_timezone() {
 # A 3 GB swap file below 2 GB of memory, as the web's installer. Safe to run
 # again: nothing is appended twice.
 setup_swap() {
-    local mem_mb swap_mb
+    local mem_mb swap_mb on
     mem_mb=$(awk '/MemTotal/ {print int($2 / 1024)}' /proc/meminfo)
     swap_mb=$(awk '/SwapTotal/ {print int($2 / 1024)}' /proc/meminfo)
     if [ "$mem_mb" -ge 2048 ] || [ "$swap_mb" -ge 2048 ]; then
@@ -337,8 +343,8 @@ setup_swap() {
         chmod 600 /swapfile
         mkswap /swapfile >/dev/null || check_status "Could not prepare /swapfile."
     fi
-    swapon --show=NAME --noheadings | grep -qx /swapfile || swapon /swapfile \
-        || check_status "Could not turn on /swapfile."
+    on=$(swapon --show=NAME --noheadings) || on=""
+    grep -qx /swapfile <<< "$on" || swapon /swapfile || check_status "Could not turn on /swapfile."
     grep -q '^/swapfile ' /etc/fstab || echo '/swapfile none swap sw 0 0' >> /etc/fstab
     printf 'vm.swappiness=10\n' > /etc/sysctl.d/90-openalgo-swap.conf
     sysctl -q -p /etc/sysctl.d/90-openalgo-swap.conf || true
@@ -485,7 +491,7 @@ instance_ws_port() {
 }
 
 port_listening() {
-    ss -Hltn "sport = :$1" 2>/dev/null | grep -q .
+    [ -n "$(ss -Hltn "sport = :$1" 2>/dev/null)" ]
 }
 
 # The first offset n whose ports (5000+n, 8765+n) no instance uses and
@@ -685,7 +691,7 @@ scripted_account_before_start() {
     [ -n "$ADMIN_USER" ] || return 0
     if instance_running "$instance"; then
         wait_for_app "$(instance_http_port "$instance")" 60 || true
-        if check_setup "$instance" | grep -q '"needs_setup": *false'; then
+        if setup_says "$instance" '"needs_setup": *false'; then
             back_online "$instance"
             return 0
         fi
@@ -700,14 +706,21 @@ check_setup() {
         "http://127.0.0.1:$(instance_http_port "$1")/auth/check-setup"
 }
 
+# Whether <instance> (running) answers /auth/check-setup with <pattern>.
+setup_says() {
+    local said
+    said=$(check_setup "$1") || return 1
+    grep -q -- "$2" <<< "$said"
+}
+
 # Whether <instance> (running) still waits for its account.
 needs_account() {
-    check_setup "$1" | grep -q '"needs_setup": *true'
+    setup_says "$1" '"needs_setup": *true'
 }
 
 # Whether <instance> (running) asks for its setup link.
 asks_for_setup_link() {
-    check_setup "$1" | grep -q '"needs_setup_link": *true'
+    setup_says "$1" '"needs_setup_link": *true'
 }
 
 # With --setup-link, <instance> of <kind> for <domain> gets its setup link
@@ -991,7 +1004,7 @@ compose() {
 docker_data_path() {
     local volume
     volume=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/data"}}{{.Name}}{{end}}{{end}}' \
-        "$(compose "$1" ps -a -q openalgo-server | head -n 1)")
+        "$(compose "$1" ps -a -q openalgo-server | sed -n 1p)")
     docker volume inspect -f '{{.Mountpoint}}' "$volume"
 }
 
@@ -1101,7 +1114,7 @@ verify_deb() {
 image_digest_ref() {
     local ref="$1" digest
     digest=$(docker image inspect -f '{{range .RepoDigests}}{{println .}}{{end}}' "$ref" 2>/dev/null \
-        | grep -m1 "^${OPENALGO_IMAGE}@" | cut -d@ -f2 || true)
+        | sed -n "s|^${OPENALGO_IMAGE}@||p" | sed -n 1p || true)
     [ -n "$digest" ] && echo "${OPENALGO_IMAGE}@${digest}"
 }
 
@@ -1293,7 +1306,7 @@ render() {
 nginx_http2_form() {
     local version
     version=$(nginx -v 2>&1 | sed -n 's#.*nginx/\([0-9][0-9.]*\).*#\1#p')
-    if [ -n "$version" ] && [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | head -n 1)" = 1.25.1 ]; then
+    if [ -n "$version" ] && [ "$(printf '%s\n' 1.25.1 "$version" | sort -V | sed -n 1p)" = 1.25.1 ]; then
         NGINX_HTTP2_LISTEN=""
         NGINX_HTTP2_DIRECTIVE="http2 on;"
     else
@@ -1563,8 +1576,9 @@ setup_firewall() {
 # HTTPS and SSH in before a certificate is asked for. The firewall is
 # otherwise left as the trader has it, off included.
 open_web_ports() {
-    local port
-    ufw status 2>/dev/null | grep -q '^Status: active' || return 0
+    local port status
+    status=$(ufw status 2>/dev/null) || return 0
+    grep -q '^Status: active' <<< "$status" || return 0
     log_message "\nFirewall: letting in HTTP and HTTPS for the certificate..." "$BLUE"
     {
         ufw allow OpenSSH || ufw allow 22/tcp
@@ -1584,7 +1598,7 @@ ssh_client_address() {
     local ip="${SSH_CLIENT:-}"
     ip="${ip:-${SSH_CONNECTION:-}}"
     ip="${ip%% *}"
-    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | head -n 1) || true
+    [ -n "$ip" ] || ip=$(who -m 2>/dev/null | sed -n 's/.*(\([^)]*\)).*/\1/p' | sed -n 1p) || true
     # The [2001:db8::1] and fe80::1%eth0 forms.
     ip="${ip#\[}"
     ip="${ip%\]}"
@@ -1951,9 +1965,10 @@ EOF
 }
 
 setup_security_updates() {
-    local timer
+    local timer have
     log_message "\nAutomatic security updates (security fixes only, no automatic reboot)..." "$BLUE"
-    if ! dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null | grep -q 'ok installed'; then
+    have=$(dpkg-query -W -f='${Status}' unattended-upgrades 2>/dev/null) || have=""
+    if ! grep -q 'ok installed' <<< "$have"; then
         apt_install unattended-upgrades
         CHANGED=1
     fi
@@ -1967,7 +1982,8 @@ setup_security_updates() {
             log_message "${timer} could not be turned on (masked?), so updates do not run by themselves (see: systemctl status ${timer})." "$YELLOW"
         fi
     done
-    if apt-config dump 2>/dev/null | grep -qx 'APT::Periodic::Unattended-Upgrade "1";'; then
+    have=$(apt-config dump 2>/dev/null) || have=""
+    if grep -qx 'APT::Periodic::Unattended-Upgrade "1";' <<< "$have"; then
         HOST_NOTES+=("Security updates install by themselves every day (security fixes only; the server never reboots by itself, and OpenAlgo and Docker are never restarted by an update).")
     else
         log_message "Another file in /etc/apt/apt.conf.d turns automatic updates off, and it was left alone (see: apt-config dump | grep Periodic)." "$YELLOW"

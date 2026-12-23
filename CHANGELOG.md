@@ -3,6 +3,15 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## 1.0.15
+
+### OpenAlgo on your own server
+
+- **Automatic security updates are no longer reported as off when they are
+  on.** The installer could end with "Another file in /etc/apt/apt.conf.d
+  turns automatic updates off" on a server where they run every day; the
+  updates themselves were never affected.
+
 ## 1.0.14
 
 OpenAlgo web's changes outside the AI Agent from 15 to 20 December (the

@@ -20,7 +20,7 @@ marker='var openalgoRunner=(function('
 
 if [ -n "$bundle" ]; then
     [ -s "$bundle" ] || { echo "::error::${bundle} is missing or empty: npm run build did not build the runner bundle."; exit 1; }
-    head -c "${#marker}" "$bundle" | grep -qF "$marker" \
+    [ "$(head -c "${#marker}" "$bundle")" = "$marker" ] \
         || { echo "::error::${bundle} does not start with '${marker}'; update the marker in $0."; exit 1; }
     if ! python3 -I -c 'import sys; sys.exit(0 if open(sys.argv[2], "rb").read() in open(sys.argv[1], "rb").read() else 1)' "$binary" "$bundle"; then
         echo "::error::${binary} does not embed ${bundle}: live strategy starts would be refused."

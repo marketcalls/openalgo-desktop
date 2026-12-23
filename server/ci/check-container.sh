@@ -46,9 +46,9 @@ mounts=$(docker inspect -f '{{range .Mounts}}{{.Type}}:{{.Destination}}{{"\n"}}{
 secret=$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.Source}}{{end}}{{end}}' "$c")
 [ -n "$secret" ] && [ "$(sudo stat -c '%a %u:%g' "$secret")" = "400 1000:1000" ] \
     || bad "The proxy's secret on the host is $(sudo stat -c '%a %u:%g' "$secret" 2>/dev/null || echo missing), not 400 1000:1000."
-docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.RW}}{{end}}{{end}}' "$c" | grep -qx false \
+[ "$(docker inspect -f '{{range .Mounts}}{{if eq .Destination "/run/secrets/proxy_secret"}}{{.RW}}{{end}}{{end}}' "$c")" = false ] \
     || bad "The proxy's secret is mounted writable."
-docker inspect -f '{{range .Mounts}}{{.Source}}{{end}}' "$c" | grep -q docker.sock && bad "The Docker socket is mounted."
+grep -q docker.sock <<< "$(docker inspect -f '{{range .Mounts}}{{.Source}}{{end}}' "$c")" && bad "The Docker socket is mounted."
 
 # The app process itself, as the kernel sees it.
 pid=$(docker inspect -f '{{.State.Pid}}' "$c")
@@ -56,12 +56,12 @@ app=$(pgrep -P "$pid" -x openalgo-server || true)
 [ -n "$app" ] || app="$pid"
 status=$(sudo cat "/proc/${app}/status")
 echo "$status" | grep -E '^(Name|Uid|Gid|CapEff|CapPrm|CapBnd|NoNewPrivs|Seccomp):'
-echo "$status" | grep -qE '^Uid:\s+1000\s+1000\s+1000\s+1000$' || bad "The app does not run as UID 1000."
-echo "$status" | grep -qE '^Gid:\s+1000\s+1000\s+1000\s+1000$' || bad "The app does not run as GID 1000."
-echo "$status" | grep -qE '^CapEff:\s+0+$' || bad "The app has effective capabilities."
-echo "$status" | grep -qE '^CapPrm:\s+0+$' || bad "The app has permitted capabilities."
-echo "$status" | grep -qE '^NoNewPrivs:\s+1$' || bad "NoNewPrivs is not set."
-echo "$status" | grep -qE '^Seccomp:\s+2$' || bad "Docker's seccomp filter is not on."
+grep -qE '^Uid:\s+1000\s+1000\s+1000\s+1000$' <<< "$status" || bad "The app does not run as UID 1000."
+grep -qE '^Gid:\s+1000\s+1000\s+1000\s+1000$' <<< "$status" || bad "The app does not run as GID 1000."
+grep -qE '^CapEff:\s+0+$' <<< "$status" || bad "The app has effective capabilities."
+grep -qE '^CapPrm:\s+0+$' <<< "$status" || bad "The app has permitted capabilities."
+grep -qE '^NoNewPrivs:\s+1$' <<< "$status" || bad "NoNewPrivs is not set."
+grep -qE '^Seccomp:\s+2$' <<< "$status" || bad "Docker's seccomp filter is not on."
 
 # The data volume on the host: owner-only for 1000:1000.
 volume=$(docker inspect -f '{{range .Mounts}}{{.Name}}{{end}}' "$c")

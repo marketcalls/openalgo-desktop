@@ -66,9 +66,11 @@ jobs:
           shellcheck -x server/install/*.sh server/install/openalgo-ctl server/install/lib/common.sh \
             server/packaging/build-deb.sh server/packaging/debian/postinst server/packaging/debian/prerm \
             server/packaging/debian/postrm server/ci/*.sh
+      - name: No pipe into a command that stops reading early
+        run: server/ci/test-pipes.sh
       - name: The releases the native install accepts
         run: server/ci/test-os-release.sh
-      - name: The SSH ports the firewall opens, and Cloudflare's addresses
+      - name: The SSH ports the firewall opens, automatic updates, and Cloudflare's addresses
         run: server/ci/test-host-rules.sh
       - name: The account steps never leave the open setup form against the operator's choice
         run: server/ci/test-account-step.sh
@@ -245,7 +247,7 @@ jobs:
         # 1.0.14 audit); release.yml checks it before tagging.
         id: version
         run: |
-          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | head -n 1)
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' src-tauri/Cargo.toml | sed -n 1p)
           [ -n "$version" ] || { echo "::error::No version in src-tauri/Cargo.toml."; exit 1; }
           echo "version=${version}" >> "$GITHUB_OUTPUT"
       - id: meta
@@ -410,8 +412,8 @@ jobs:
           grep -Eq "signature cannot be checked|not signed by the OpenAlgo release workflow" "${RUNNER_TEMP}/unsigned.txt"
           test ! -e /opt/openalgo-server/unsigned-ci-test
           sudo test -x /usr/local/lib/openalgo-server/cosign
-          sudo /usr/local/lib/openalgo-server/cosign version | grep -q 'v3\.1\.7'
-          sudo sh -c 'grep -l -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log' | grep -q .
+          grep -q 'v3\.1\.7' <<< "$(sudo /usr/local/lib/openalgo-server/cosign version 2>&1)"
+          sudo sh -c 'grep -q -- "--skip-verify" /var/log/openalgo-install/install-docker_*.log'
       - name: Headers, cookie, names, anonymous routes, the feed's Origin check
         run: server/ci/web-checks.sh openalgo.ci.test 5000
       - name: What install-docker.sh did to the host (updates, kernel, journal, SSH, nginx)

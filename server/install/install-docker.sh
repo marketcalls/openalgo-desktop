@@ -103,7 +103,7 @@ install_docker() {
         curl -fsSL -m 60 --retry 3 -o "${dir}/docker.asc" "https://download.docker.com/linux/${OS_ID}/gpg" \
             || check_status "Could not download Docker's signing key."
         fingerprint=$(gpg --batch --homedir "$dir" --with-colons --show-keys "${dir}/docker.asc" 2>/dev/null \
-            | awk -F: '$1 == "fpr" { print $10; exit }')
+            | awk -F: '$1 == "fpr" && !seen++ { print $10 }')
         [ "$fingerprint" = "$DOCKER_KEY_FINGERPRINT" ] \
             || die "Docker's signing key has fingerprint ${fingerprint:-none}, not ${DOCKER_KEY_FINGERPRINT}, so Docker was not installed."
         install -d -m 0755 /etc/apt/keyrings
@@ -172,10 +172,10 @@ write_compose() {
 }
 
 subnet_free() {
-    local net
+    local net subnets
     for net in $(docker network ls -q); do
-        docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net" \
-            | grep -q "172\.30\.${1}\.0/24" && return 1
+        subnets=$(docker network inspect -f '{{range .IPAM.Config}}{{.Subnet}} {{end}}' "$net") || subnets=""
+        case " ${subnets} " in *" 172.30.${1}.0/24 "*) return 1 ;; esac
     done
     return 0
 }

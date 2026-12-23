@@ -115,7 +115,7 @@ bad() { echo "::error::$1"; fail=1; }
 ok() { echo "ok: $1"; }
 # What was done, without the mask checks (kept_offline, back_online).
 did() { grep -v '^systemctl is-enabled' "$calls" | tr '\n' ' ' || true; }
-first2() { grep -v '^systemctl is-enabled' "$calls" | head -n 2 | tr '\n' ' ' || true; }
+first2() { grep -v '^systemctl is-enabled' "$calls" | sed -n 1,2p | tr '\n' ' ' || true; }
 # Runs case <name> in a new bash under set -euo pipefail, as the
 # installers run (a subshell would not do: bash ignores set -e in anything
 # called from an `if`, as run is), with these functions and settings: its

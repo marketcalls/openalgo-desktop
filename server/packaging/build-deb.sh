@@ -17,7 +17,7 @@ here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 server="$(dirname "$here")"
 repo="$(dirname "$server")"
 arch=$(dpkg --print-architecture)
-version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${repo}/src-tauri/Cargo.toml" | head -n 1)
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' "${repo}/src-tauri/Cargo.toml" | sed -n 1p)
 [ -n "$version" ] || { echo "No version in src-tauri/Cargo.toml." >&2; exit 1; }
 
 # The shared libraries the binary links, all from libc6, libgcc-s1 or
