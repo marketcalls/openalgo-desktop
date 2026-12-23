@@ -473,6 +473,43 @@ Feature: OpenAlgo on the trader's own server
     And both instances run again and no copy is left
 
   # Source: server/install/update.sh
+  # Test: server/ci/test-update.sh "a Docker host's openalgo-ctl, shared file and nginx files follow its instances"
+  # Test: server/ci/test-update.sh "files left at the earlier version come with the next run, at the same version"
+  # Test: server/ci/test-update.sh "a native update brings nginx's shared settings from the new package"
+  @FR-SRV-44 @server
+  Scenario: The server's own files follow an update
+    Given a Docker host whose instance and openalgo-ctl are of 1.0.14
+    When update.sh has moved the instance to 1.0.15
+    Then openalgo-ctl, the shared file and the nginx files are 1.0.15's, from the signed package
+
+  # Source: server/install/update.sh
+  # Test: server/ci/test-update.sh "the new version does not answer"
+  # Test: server/ci/test-update.sh "the release's package is not signed"
+  # Test: server/ci/test-update.sh "a full disk: the earlier openalgo-ctl and files are put back, the next run finishes"
+  # Test: server/ci/test-update.sh "nginx refuses the new shared settings: the earlier ones are put back"
+  @FR-SRV-44 @server
+  Scenario Outline: The server's own files stay when they cannot follow
+    Given a Docker host whose instance and openalgo-ctl are of 1.0.14
+    When update.sh is run and <event>
+    Then the files of 1.0.14 are in place and the run says what happened
+
+    Examples:
+      | event                                     |
+      | the new version does not answer           |
+      | the release's package is not signed       |
+      | one of the files cannot be written        |
+
+  # Source: server/install/lib/common.sh
+  # Test: server/ci/test-update.sh "old images go; those in use, stopped, to go back to or not ours stay"
+  # Test: server/ci/test-update.sh "no image goes when an instance's image cannot be told"
+  @FR-SRV-44 @server
+  Scenario: Old images do not fill the disk
+    Given a Docker host with the images of several earlier releases
+    When an update has succeeded
+    Then each instance's image and the one it ran before are kept
+    And the other releases' images are gone, unless a container uses them
+
+  # Source: server/install/update.sh
   # Test: server/ci/smoke-native.sh "update.sh to an older version: refused, nothing stopped"
   @FR-SRV-34 @server
   Scenario: An update to an older version

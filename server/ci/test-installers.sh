@@ -53,15 +53,9 @@ fi
 
 # ---- install-docker.sh downloaded on its own: every run after the first
 # works from the common.sh the first one installed.
-repo="$(cd "${here}/../.." && pwd)"
 package="${tmp}/release/usr/share/openalgo-server"
-mkdir -p "${package}/lib" "${tmp}/release/usr/bin" "${tmp}/downloaded/a/b"
-cp "${install_dir}/lib/common.sh" "${package}/lib/"
-cp "${install_dir}/lib/common.sh" "${tmp}/downloaded/a/b/common.sh"
-cp -R "${repo}/server/nginx" "${repo}/docker-compose.yaml" "$package/"
-cp "${install_dir}/openalgo-ctl" "${tmp}/release/usr/bin/"
+downloaded
 fresh
-echo "${tmp}/downloaded/a/b/common.sh" > "${tmp}/library"
 if ! CERTIFICATE=refused run install-docker.sh --yes --domain algo.example.com \
     && said "Let's Encrypt did not issue a certificate" && [ -x "${tmp}/openalgo-ctl" ]; then
     ok "a first Docker install stopped by its certificate"

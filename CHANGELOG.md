@@ -21,6 +21,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   on. The saved copy of the old site is never written over. A server on
   which 1.0.14's script stopped half-way is finished, or taken back to its
   old domain, by the new one.
+- **An update on a Docker host brings everything to the new version.**
+  `update.sh` also updates `openalgo-ctl` and the nginx files there, from
+  the release's signed package, and removes the images of earlier releases,
+  which filled the disk over time. The image each instance ran before stays,
+  for going back.
 
 ## 1.0.14
 

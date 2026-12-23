@@ -647,6 +647,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SRV-41 | `.github/workflows/server.yml` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-42 | `src-tauri/src/server/routes/settings.rs` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-43 | `src/components/auth/StartFreshCard.tsx` | [server_build](../bdd/server_build.feature) | 1 of 2 |
+| FR-SRV-44 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 3 of 3 |
 
 ## [Sign-in and security](sign-in-and-security.md)
 

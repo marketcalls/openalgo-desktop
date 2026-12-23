@@ -27,6 +27,11 @@
 #    update that made it, as the app's own (REL-02).
 # 7. Rolls back what does not come up: the previous package or image, the
 #    backed-up data, started again, and says so.
+# 8. Once an instance runs the new version, brings the server's own files to
+#    it: the settings nginx's OpenAlgo sites share and, on a Docker host,
+#    openalgo-ctl and the files it uses, from the release's signed package.
+#    They work with the version before it too. On a Docker host, old images
+#    that no instance uses, or would go back to, are removed.
 #
 # Options: --version <x.y.z>, --force; --deb <file> (a package file, with
 # its signature <file>.sigstore.json from the release beside it) and
@@ -108,6 +113,9 @@ running_image_version() {
 
 trap start_stopped EXIT
 
+# 1 once a Docker instance runs the version asked for.
+DOCKER_CURRENT=0
+
 # Native instances share one package: all are stopped and backed up, the
 # package moves, and if any instance does not come up, the old package and
 # every instance's backup go back (they were all upgraded by the new one).
@@ -166,6 +174,8 @@ update_native() {
     if [ ${#failed[@]} -eq 0 ]; then
         log_message "openalgo-server ${new}: every native instance is up." "$GREEN"
         for i in "${instances[@]}"; do drop_backup "$i" "${backups[$i]}"; done
+        # From the package that was just installed.
+        (refresh_nginx) || return 1
         return 0
     fi
     log_message "Not answering on ${new}: ${failed[*]}. Rolling back to ${old}..." "$RED"
@@ -211,6 +221,7 @@ update_docker() {
     [ -n "$new" ] || return 1
     if [ "$new" = "$old" ] && [ -z "$IMAGE" ]; then
         log_message "${i}: already ${old}." "$GREEN"
+        DOCKER_CURRENT=1
         return 0
     fi
     log_message "\nUpdating ${i}: ${old} to ${new}..." "$BLUE"
@@ -232,7 +243,11 @@ update_docker() {
     start_instance "$i" || true
     if wait_for_app "$(instance_http_port "$i")" 300; then
         log_message "${i}: up on ${new}." "$GREEN"
+        DOCKER_CURRENT=1
         rm -f "${file}.before-update"
+        # What going back needs, kept by remove_old_images. Unwritten, it
+        # keeps the newest of the old ones instead.
+        [ "$new" = "$old" ] || printf '%s\n' "$old" > "$(previous_image_file "$i")" || rm -f "$(previous_image_file "$i")"
         drop_backup "$i" "$backup"
         return 0
     fi
@@ -257,13 +272,55 @@ update_docker() {
 # reloaded by each site's change (upgrade_site), else here.
 prepare_instances() {
     local i
-    install_nginx_shared
     for i in "$@"; do
         ensure_proxy_secret "$i" "$(instance_kind "$i")"
+    done
+    install_nginx_shared
+    for i in "$@"; do
         upgrade_site "$i" || true
     done
     nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t), so nothing was updated. See ${LOG_FILE}."
     systemctl reload nginx || check_status "nginx did not reload."
+}
+
+# What every OpenAlgo site shares, from this version's files, once the
+# instances run it.
+refresh_nginx() {
+    install_nginx_shared
+    if [ -f "${NGINX_AVAILABLE}/openalgo-default" ]; then
+        install_nginx_file "$(shared_file nginx/openalgo-default.conf)" "${NGINX_AVAILABLE}/openalgo-default" || true
+    fi
+    systemctl reload nginx || check_status "nginx did not reload."
+}
+
+# The files of the release a Docker host is updated to, fetched and checked
+# before anything stops: without them nothing is updated. An image of your
+# own (--image) may be of no release; then the files stay as they are.
+TOOLS_READY=0
+fetch_tools() {
+    local label
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || return 0
+    if [ -n "$IMAGE" ] && [ -z "$VERSION" ]; then
+        label=$(running_image_version "$IMAGE") || label=""
+        if [[ "$label" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] && (VERSION="$label" fresh_tools > /dev/null); then
+            VERSION="$label"
+        else
+            log_message "openalgo-ctl and the nginx files stay as they are: the files of ${IMAGE}'s release (${label:-none}) could not be had. Name the release to take them from with --version." "$YELLOW"
+            return 0
+        fi
+    else
+        fresh_tools > /dev/null || die "The files of OpenAlgo ${VERSION} for this server could not be had, so nothing was updated."
+    fi
+    TOOLS_READY=1
+}
+
+# openalgo-ctl, the shared file and the nginx files of the version the
+# instances now run.
+refresh_tools() {
+    install_tools
+    refresh_nginx
+    prune_release_files "$VERSION"
+    log_message "openalgo-ctl and the nginx files of this server: $(cat "${OPENALGO_TOOLS}/version" 2>/dev/null || echo "$VERSION")." "$GREEN"
 }
 
 require_root
@@ -273,17 +330,31 @@ refuse_market_hours "$FORCE" "An update"
 mapfile -t NATIVE < <(native_instances)
 mapfile -t DOCKER < <(docker_instances)
 [ ${#NATIVE[@]} -gt 0 ] || [ ${#DOCKER[@]} -gt 0 ] || die "There is no OpenAlgo instance on this server to update."
+# One version for the whole run, whatever is published meanwhile.
+if [ -z "$VERSION" ] && { [ -z "$DEB" ] || [ ${#NATIVE[@]} -eq 0 ]; } && { [ -z "$IMAGE" ] || [ ${#DOCKER[@]} -eq 0 ]; }; then
+    VERSION=$(latest_version) || die "Could not ask GitHub for the latest release, so nothing was updated. Check this server's internet access, or name the release with --version."
+fi
+if [ ${#DOCKER[@]} -gt 0 ]; then
+    detect_arch
+    install_cosign
+    fetch_tools
+fi
 prepare_instances "${NATIVE[@]}" "${DOCKER[@]}"
 rc=0
 if [ ${#NATIVE[@]} -gt 0 ]; then
     update_native "${NATIVE[@]}" || rc=1
 fi
-if [ ${#DOCKER[@]} -gt 0 ]; then
-    detect_arch
-    install_cosign
-fi
 for i in "${DOCKER[@]}"; do
     update_docker "$i" || rc=1
 done
+if [ "$TOOLS_READY" -eq 1 ] && [ "$DOCKER_CURRENT" -eq 1 ] && ! (refresh_tools); then
+    log_message "The instances above run as they say, but this server's own files (openalgo-ctl, the nginx settings) were not all brought to ${VERSION}. Fix the cause above and run update.sh again." "$RED"
+    rc=1
+fi
+if [ ${#DOCKER[@]} -gt 0 ] && [ "$rc" -eq 0 ]; then
+    # With the package on this host too, openalgo-ctl is the package's.
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || install_tools
+    remove_old_images || true
+fi
 log_message "\nSign in again on each instance: until then the API, webhooks and bots wait." "$YELLOW"
 exit "$rc"

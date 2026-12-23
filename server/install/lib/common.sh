@@ -53,10 +53,10 @@ OPENALGO_BACKUP_ROOT=/var/backups/openalgo
 # oldest beyond this. update.sh's own copy lives only for its update.
 OPENALGO_BACKUPS_KEPT=5
 OPENALGO_PACKAGE_CACHE=/var/cache/openalgo-server
-# The files and openalgo-ctl install-docker.sh puts on a host without the
-# package (install_tools).
+# The package's openalgo-ctl, and the files and openalgo-ctl install-docker.sh
+# and update.sh put on a host without the package (install_tools).
+OPENALGO_PACKAGE_CTL=/usr/bin/openalgo-ctl
 OPENALGO_TOOLS=/usr/local/share/openalgo-server
-# shellcheck disable=SC2034 # used by install-docker.sh
 OPENALGO_TOOLS_CTL=/usr/local/bin/openalgo-ctl
 OPENALGO_LOG_DIR=/var/log/openalgo-install
 OPENALGO_BIN=/usr/bin/openalgo-server
@@ -1155,6 +1155,76 @@ local_image() {
     echo "$pinned"
 }
 
+# The image an instance ran before the one it runs now (update.sh writes
+# it), which going back to the earlier version needs.
+previous_image_file() {
+    echo "${OPENALGO_DOCKER_ROOT}/${1}/.previous-image"
+}
+
+# <ref>'s ID on this host. By its digest when it has one: that names one
+# image whatever became of the tag.
+image_id() {
+    local ref="$1"
+    case "$ref" in *:*@*) ref="${ref%%[:@]*}@${ref##*@}" ;; esac
+    docker image inspect -f '{{.Id}}' "$ref" 2>/dev/null
+}
+
+# Removes the images of earlier releases from this host, which otherwise
+# stay for good and fill the disk. Only what the installers pulled: an image
+# of OPENALGO_IMAGE with a release's tag or none. Kept: every image an
+# instance's compose files name or any container uses, stopped ones
+# included, and for each instance the one it ran before (for one updated
+# before this was recorded, the newest of the rest). Never forced, so Docker
+# refuses one in use besides; when it is not certain what is in use, none is
+# removed. Nothing here fails an update.
+remove_old_images() {
+    local i ref refs id tags label keep=" " spare=0 olds="" removed=0
+    for i in $(docker_instances); do
+        refs=$(compose "$i" config --images 2>> "$LOG_FILE") || refs=""
+        if [ -z "$refs" ]; then
+            log_message "Old images were left alone: ${i}'s compose file could not be read." "$YELLOW"
+            return 0
+        fi
+        for ref in $refs; do
+            if ! id=$(image_id "$ref"); then
+                log_message "Old images were left alone: the image of ${i} (${ref}) could not be found." "$YELLOW"
+                return 0
+            fi
+            keep="${keep}${id} "
+        done
+        if ref=$(cat "$(previous_image_file "$i")" 2>/dev/null) && [ -n "$ref" ]; then
+            id=$(image_id "$ref") && keep="${keep}${id} "
+        else
+            spare=1
+        fi
+    done
+    refs=$(docker ps -aq --no-trunc) || return 0
+    for ref in $refs; do
+        id=$(docker inspect -f '{{.Image}}' "$ref" 2>/dev/null) && keep="${keep}${id} "
+    done
+    refs=$(docker image ls -q --no-trunc "$OPENALGO_IMAGE") || return 0
+    for id in $refs; do
+        # Listed once for each of its tags.
+        case "${keep}${olds}" in *" ${id}"[[:space:]]*) continue ;; esac
+        [ -n "$(image_digest_ref "$id")" ] || continue
+        tags=$(docker image inspect -f '{{range .RepoTags}}{{println .}}{{end}}' "$id") || continue
+        tags=$(grep -v '^$' <<< "$tags" | grep -Evx "${OPENALGO_IMAGE//./\\.}:[0-9]+\\.[0-9]+\\.[0-9]+") && continue
+        label=$(docker image inspect -f "{{ index .Config.Labels \"${OPENALGO_VERSION_LABEL}\" }}" "$id") || continue
+        [[ "$label" =~ ^[0-9A-Za-z.+-]+$ ]] || label=unknown
+        olds="${olds}${label} ${id}"$'\n'
+    done
+    olds=$(grep . <<< "$olds" | sort -V) || return 0
+    [ "$spare" -eq 0 ] || olds=$(sed '$d' <<< "$olds")
+    while read -r label id; do
+        [ -n "$id" ] || continue
+        if docker image rm "$id" >> "$LOG_FILE" 2>&1; then
+            removed=$((removed + 1))
+            log_message "Removed the image of ${label}, which nothing here uses." "$NC"
+        fi
+    done <<< "$olds"
+    [ "$removed" -eq 0 ] || log_message "Each instance's image and the one it ran before are kept." "$NC"
+}
+
 # The image line of an instance's compose file.
 docker_image_of() {
     sed -n 's/^    image: //p' "${OPENALGO_DOCKER_ROOT}/${1}/docker-compose.yaml"
@@ -1225,17 +1295,19 @@ download_deb() {
 # The folder of a release's shared files (nginx, the compose file,
 # openalgo-ctl and lib/common.sh), taken from its signed package
 # (download_deb), for a host without the package (Docker). Extracted once
-# per version into the package cache; prints the folder.
+# per version into the package cache; prints the folder. One unpacked with
+# --skip-verify is not used by a run that checks signatures.
 release_files() {
-    local version="${VERSION:-}" deb dir
-    [ -n "$version" ] || version=$(latest_version)
+    local version="${VERSION:-}" deb dir checked=verified
+    [ -n "$version" ] || version=$(latest_version) || die "Could not ask GitHub for the latest release."
+    [ "$SKIP_VERIFY" -eq 0 ] || checked=unverified
     dir="${OPENALGO_PACKAGE_CACHE}/files-${version}"
-    if [ ! -f "${dir}/.complete" ]; then
+    if [ ! -f "${dir}/.complete" ] || { [ "$SKIP_VERIFY" -eq 0 ] && [ "$(cat "${dir}/.complete")" != verified ]; }; then
         deb=$(download_deb "$version") || exit 1
         rm -rf "$dir"
         install -d -m 0755 "$dir"
         dpkg-deb -x "$deb" "$dir" || check_status "Could not unpack ${deb}."
-        touch "${dir}/.complete"
+        echo "$checked" > "${dir}/.complete"
     fi
     echo "$dir"
 }
@@ -1288,6 +1360,113 @@ shared_file() {
     candidate="$(release_files)/${packaged}" || exit 1
     [ -f "$candidate" ] || die "The release's package has no ${rel}."
     echo "$candidate"
+}
+
+# What a host without the package keeps of a release, as shared_file names
+# it: openalgo-ctl and the files it, update.sh and change-domain.sh use.
+OPENALGO_TOOL_FILES="install/lib/common.sh nginx/openalgo-http.conf nginx/openalgo-proxy.conf nginx/openalgo-default.conf
+    nginx/openalgo-challenge.conf.template nginx/openalgo.conf.template docker-compose.yaml install/openalgo-ctl"
+
+# Puts <file> at <path> with <mode>, whole or not at all: a full disk leaves
+# the one that is there.
+put_whole() {
+    install -m "$3" "$1" "${2}.new" && mv -f "${2}.new" "$2" && return 0
+    rm -f "${2}.new"
+    return 1
+}
+
+# The release the fresh files are of: the checkout's beside this script, or
+# this run's (release_files).
+tools_release() {
+    local cargo
+    cargo="$(dirname "${BASH_SOURCE[0]}")/../../../src-tauri/Cargo.toml"
+    if [ -f "$cargo" ]; then
+        sed -n 's/^version = "\(.*\)"$/\1/p' "$cargo" | sed -n 1p
+    else
+        echo "${VERSION:-$(latest_version)}"
+    fi
+}
+
+# The path of each of OPENALGO_TOOL_FILES as this run's release has it, one
+# per line, downloaded and checked if need be. Fails, nothing changed, when
+# one cannot be had.
+fresh_tools() {
+    local rel src
+    for rel in $OPENALGO_TOOL_FILES; do
+        src=$(shared_file "$rel" fresh) || return 1
+        [ -s "$src" ] || die "The release's ${rel} is empty, so it was not used."
+        echo "$src"
+    done
+}
+
+# openalgo-ctl and the files it and the scripts use, on a host without the
+# native package: this run's release, every run, never an older one. They
+# come "fresh" (shared_file), since a second run works from the common.sh
+# the first one put here. Each file is replaced whole (a rename, so a
+# running openalgo-ctl keeps the one it started from), and when one cannot
+# be written the earlier ones go back.
+install_tools() {
+    local release have rel src dest mode saved failed="" list files=() i=0 plain='^[0-9]+\.[0-9]+\.[0-9]+$'
+    if [ -x "$OPENALGO_PACKAGE_CTL" ]; then
+        # The package has its own; copies from before it was installed
+        # would be found first and stay at their version.
+        rm -rf "$OPENALGO_TOOLS" "$OPENALGO_TOOLS_CTL"
+        return 0
+    fi
+    release=$(tools_release)
+    have=$(cat "${OPENALGO_TOOLS}/version" 2>/dev/null) || have=""
+    if [[ "$have" =~ $plain ]] && [[ "$release" =~ $plain ]] \
+        && [ "$(printf '%s\n' "$have" "$release" | sort -V | tail -n 1)" != "$release" ]; then
+        log_message "openalgo-ctl and its files stay at ${have}, newer than ${release}." "$NC"
+        return 0
+    fi
+    list=$(fresh_tools) || exit 1
+    mapfile -t files <<< "$list"
+    rm -rf "$OPENALGO_TOOLS"/.before.*
+    install -d -m 0755 "$OPENALGO_TOOLS" "${OPENALGO_TOOLS}/lib" "${OPENALGO_TOOLS}/nginx"
+    saved=$(mktemp -d "${OPENALGO_TOOLS}/.before.XXXXXX") || die "Could not write to ${OPENALGO_TOOLS} (is the disk full?), so openalgo-ctl and its files stay as they were."
+    for rel in $OPENALGO_TOOL_FILES; do
+        src="${files[$i]}"
+        i=$((i + 1))
+        dest=$(tool_path "$rel")
+        if [ -f "$dest" ]; then
+            cmp -s "$src" "$dest" && continue
+            cp -p "$dest" "${saved}/${dest##*/}" || { failed="$dest"; break; }
+        fi
+        mode=0644
+        [ "$rel" != install/openalgo-ctl ] || mode=0755
+        put_whole "$src" "$dest" "$mode" || { failed="$dest"; break; }
+        CHANGED=1
+    done
+    if [ -n "$failed" ]; then
+        for rel in $OPENALGO_TOOL_FILES; do
+            dest=$(tool_path "$rel")
+            [ ! -f "${saved}/${dest##*/}" ] || mv -f "${saved}/${dest##*/}" "$dest" || true
+        done
+        rm -rf "$saved"
+        die "Could not write ${failed} (is the disk full?), so openalgo-ctl and its files stay as they were."
+    fi
+    rm -rf "$saved"
+    printf '%s\n' "$release" > "${OPENALGO_TOOLS}/version" || rm -f "${OPENALGO_TOOLS}/version"
+}
+
+# Where install_tools keeps one of OPENALGO_TOOL_FILES.
+tool_path() {
+    case "$1" in
+        install/openalgo-ctl) echo "$OPENALGO_TOOLS_CTL" ;;
+        *) echo "${OPENALGO_TOOLS}/${1#install/}" ;;
+    esac
+}
+
+# The unpacked packages of other releases than <version>, and the packages
+# themselves, on a host without the package: nothing goes back to them there.
+prune_release_files() {
+    local version="$1" f
+    [ ! -x "$OPENALGO_PACKAGE_CTL" ] || return 0
+    for f in "$OPENALGO_PACKAGE_CACHE"/files-* "$OPENALGO_PACKAGE_CACHE"/openalgo-server_*; do
+        case "$f" in *"/files-${version}") continue ;; esac
+        [ ! -e "$f" ] || rm -rf -- "$f"
+    done
 }
 
 # ---------------------------------------------------------------- nginx and TLS
@@ -1380,11 +1559,33 @@ check_web_ports() {
 # The files every OpenAlgo site shares: the request limits, the log format
 # and the error answers' headers (conf.d), and the proxy snippet. Rewritten
 # from this version's copies, so a site written from this version's
-# template finds what it uses.
+# template finds what it uses. Both or neither: the ones there go back when
+# nginx refuses the new ones. The caller reloads nginx.
+NGINX_ETC=/etc/nginx
 install_nginx_shared() {
-    install -d -m 0755 /etc/nginx/snippets /etc/nginx/conf.d
-    install -m 0644 "$(shared_file nginx/openalgo-http.conf)" /etc/nginx/conf.d/openalgo.conf
-    install -m 0644 "$(shared_file nginx/openalgo-proxy.conf)" /etc/nginx/snippets/openalgo-proxy.conf
+    local http proxy saved good=1 dest
+    local http_dest="${NGINX_ETC}/conf.d/openalgo.conf" proxy_dest="${NGINX_ETC}/snippets/openalgo-proxy.conf"
+    http=$(shared_file nginx/openalgo-http.conf) || exit 1
+    proxy=$(shared_file nginx/openalgo-proxy.conf) || exit 1
+    cmp -s "$http" "$http_dest" && cmp -s "$proxy" "$proxy_dest" && return 0
+    install -d -m 0755 "${NGINX_ETC}/snippets" "${NGINX_ETC}/conf.d"
+    # Beside them, so putting them back is a rename, which a full disk allows.
+    saved=$(mktemp -d "${NGINX_ETC}/.openalgo-before.XXXXXX") || die "Could not write to ${NGINX_ETC} (is the disk full?), so nginx's settings were left as they are."
+    for dest in "$http_dest" "$proxy_dest"; do
+        [ ! -f "$dest" ] || cp -p "$dest" "${saved}/${dest##*/}" \
+            || { rm -rf "$saved"; die "Could not copy ${dest} before changing it (is the disk full?), so it was left as it is."; }
+    done
+    put_whole "$http" "$http_dest" 0644 && put_whole "$proxy" "$proxy_dest" 0644 \
+        && nginx -t >> "$LOG_FILE" 2>&1 || good=0
+    if [ "$good" -eq 0 ]; then
+        for dest in "$http_dest" "$proxy_dest"; do
+            if [ -f "${saved}/${dest##*/}" ]; then mv -f "${saved}/${dest##*/}" "$dest"; else rm -f "$dest"; fi
+        done
+        rm -rf "$saved"
+        die "The settings nginx's OpenAlgo sites share could not be written, or nginx refused them (nginx -t), so the earlier ones were put back. See ${LOG_FILE}."
+    fi
+    rm -rf "$saved"
+    CHANGED=1
 }
 
 # The secret nginx proves itself to <instance> with (docs/server-build.md,

@@ -78,6 +78,8 @@ jobs:
         run: server/ci/test-installers.sh
       - name: change-domain.sh stopped at each of its steps leaves the old domain working
         run: server/ci/test-change-domain.sh
+      - name: update.sh on a Docker host, its own files and old images included
+        run: server/ci/test-update.sh
       - name: The CI scripts compile
         run: python3 -m py_compile server/ci/anonymous_routes.py server/ci/zap_report.py server/ci/on-terminal.py
       - name: The reference compose file parses
@@ -446,10 +448,25 @@ jobs:
           name: server-zap-report
           path: ${{ runner.temp }}/zap/
           retention-days: 14
-      - name: update.sh to the same image and back
+      - name: update.sh brings the host's own files and removes an old image
+        # The files as an earlier release left them, and the image of 1.0.14,
+        # pulled: with the CI image named as the one to go back to, nothing
+        # needs it.
         run: |
+          tools=/usr/local/share/openalgo-server
+          echo "# an earlier release's" | sudo tee "${tools}/nginx/openalgo-proxy.conf" /etc/nginx/snippets/openalgo-proxy.conf
+          sudo rm -f "${tools}/version"
+          docker pull -q "${IMAGE}:1.0.14"
+          echo "${IMAGE}:ci" | sudo tee /opt/openalgo-server/openalgo-ci-test/.previous-image
           sudo server/install/update.sh --image "${IMAGE}:ci" --skip-verify --force
           sudo openalgo-ctl status openalgo-ci-test
+          cmp server/nginx/openalgo-proxy.conf "${tools}/nginx/openalgo-proxy.conf"
+          cmp server/nginx/openalgo-proxy.conf /etc/nginx/snippets/openalgo-proxy.conf
+          docker image inspect "${IMAGE}:ci" > /dev/null
+          if docker image inspect "${IMAGE}:1.0.14" > /dev/null 2>&1; then
+            echo "::error::update.sh left the image of 1.0.14, which nothing uses."
+            exit 1
+          fi
       - name: Logs
         if: failure()
         run: |

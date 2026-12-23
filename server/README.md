@@ -450,10 +450,13 @@ with `apt` does not restart running instances. Use `update.sh`, which updates
 every instance on the server, native and Docker:
 
 ```bash
-wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/update.sh
+wget -O update.sh https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/update.sh
 chmod +x update.sh
 sudo ./update.sh
 ```
+
+Download it again for each update, with `-O`: without it `wget` keeps an
+earlier `update.sh` and saves the new one as `update.sh.1`.
 
 1. It finds every instance.
 2. It runs only between 00:30 and 08:00 IST, because an update restarts
@@ -481,6 +484,16 @@ sudo ./update.sh
    version comes up is it kept, and the message names it.
    Native instances share the package, so if one does not come up, all of
    them go back together. Each Docker instance moves on its own.
+8. Once an instance runs the new version, it brings the server's own files
+   to that version: the settings nginx's OpenAlgo sites share and, on a
+   Docker host, `openalgo-ctl` and the files it uses, from the release's
+   package, checked by cosign as in step 5 (fetched before anything stops,
+   so without them nothing is updated). If one cannot be written, or nginx
+   refuses it, the earlier ones go back and it says so.
+9. On a Docker host it removes the images of earlier releases, which would
+   otherwise fill the disk. Each instance's image and the one it ran before
+   are kept, and so is any image a container uses or that you built or
+   tagged yourself.
 
 Then sign in again on each instance.
 
@@ -489,7 +502,7 @@ Then sign in again on each instance.
 | `--version <x.y.z>` | A given release instead of the latest; not older than the installed one |
 | `--force` | Run outside the update window (00:30 to 08:00 IST) |
 | `--deb <file>` | Install this package file (its signature, `<file>.sigstore.json` from the same release, beside it) |
-| `--image <ref>` | Use this image, already on the server; not older than the running one (by its version label) |
+| `--image <ref>` | Use this image, already on the server; not older than the running one (by its version label). `openalgo-ctl` and the nginx files come from the release it is of, or from `--version` |
 | `--skip-verify` | Do not check the signatures of the package and the image (warns, and the log records it) |
 
 ## Going back to an earlier version
@@ -536,6 +549,9 @@ sudo sed -i 's|^    image: .*|    image: <the old image, as the log names it>|' 
 sudo docker compose up -d
 ```
 
+`update.sh` keeps the image each instance ran before its last update, so the
+old image is still on the server; Docker downloads any other again.
+
 Then sign in again.
 
 ## Changing the domain
@@ -543,7 +559,7 @@ Then sign in again.
 Point the new domain's DNS at the server first, then:
 
 ```bash
-wget https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/change-domain.sh
+wget -O change-domain.sh https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/change-domain.sh
 chmod +x change-domain.sh
 sudo ./change-domain.sh main --domain new.example.com
 ```
@@ -751,7 +767,7 @@ To undo a host setting, delete its file and apply the change:
 | `/etc/openalgo/<instance>.conf` | Its ports (`HTTP_PORT`, `WS_PORT`; no secrets) |
 | `/etc/openalgo/<instance>.domain` | Its domain |
 | `/etc/openalgo/proxy/<instance>.secret`, `.nginx` | The secret nginx proves itself to the instance with, and the nginx line that sends it (root only) |
-| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), and your `docker-compose.override.yaml` |
+| `/opt/openalgo-server/<instance>/` | A Docker instance: `docker-compose.yaml`, `domain`, `proxy-secret` (the container's copy of the secret), `.previous-image` (the image it ran before its last update), and your `docker-compose.override.yaml` |
 | Docker volume `openalgo-<instance>_openalgo_data` | A Docker instance's data folder |
 | `/var/backups/openalgo/<instance>/` | Backups (root only) |
 | `/var/cache/openalgo-server/` | Package files kept for rolling back |
@@ -759,6 +775,7 @@ To undo a host setting, delete its file and apply the change:
 | `/etc/nginx/sites-available/openalgo-<instance>` | The instance's nginx site |
 | `/etc/letsencrypt/live/<domain>/` | Its certificate |
 | `/usr/bin/openalgo-server`, `/usr/bin/openalgo-ctl` | The program and the manager (native package) |
+| `/usr/local/bin/openalgo-ctl`, `/usr/local/share/openalgo-server/` | The manager and the files it uses, on a server without the native package (Docker) |
 
 ## Removing OpenAlgo from the server
 

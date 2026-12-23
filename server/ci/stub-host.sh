@@ -28,7 +28,8 @@ printf '. "$(cat "${T}/library")"\n%s\n. "${T}/stubs"\neval "${CASE:-}"\n' "$api
 
 cat > "${tmp}/stubs" <<'STUBS'
 OPENALGO_CONF_DIR="${T}/etc" OPENALGO_PROXY_DIR="${T}/etc/proxy" OPENALGO_DATA_ROOT="${T}/data"
-OPENALGO_TOOLS="${T}/tools" OPENALGO_TOOLS_CTL="${T}/openalgo-ctl"
+OPENALGO_TOOLS="${T}/tools" OPENALGO_TOOLS_CTL="${T}/openalgo-ctl" OPENALGO_PACKAGE_CTL="${T}/package-ctl"
+OPENALGO_PACKAGE_CACHE="${T}/cache" NGINX_ETC="${T}/nginx"
 OPENALGO_DOCKER_ROOT="${T}/opt" OPENALGO_BACKUP_ROOT="${T}/backups" NGINX_AVAILABLE="${T}/sites" NGINX_ENABLED="${T}/enabled"
 call() { echo "$*" >> "${T}/calls"; }
 # The host's own commands and settings: recorded, not done.
@@ -37,12 +38,14 @@ init_log() { LOG_FILE="${T}/log"; }
 detect_os() { OS_ID=ubuntu OS_VERSION=24.04; }
 detect_arch() { ARCH=amd64; }
 for step in setup_timezone setup_swap install_host_packages ensure_package install_cosign \
-    setup_firewall install_nginx_shared upgrade_site open_web_ports harden_host offer_root_keys_only ensure_proxy_secret; do
+    setup_firewall open_web_ports harden_host offer_root_keys_only ensure_proxy_secret; do
     eval "${step}() { call ${step}; }"
 done
 setup_nginx_common() { check_web_ports; call setup_nginx_common; }
 if [ -z "${REAL_SITES:-}" ]; then
     nginx() { call nginx; }
+    install_nginx_shared() { call install_nginx_shared; }
+    upgrade_site() { call upgrade_site; }
     setup_site() { call "setup_site ${INSTANCE} ${DOMAIN} ${EMAIL}"; [ "${CERTIFICATE:-ok}" = ok ] || die "Let's Encrypt did not issue a certificate for ${DOMAIN}."; }
 else
     # The library's own site functions. nginx refuses a site file named
@@ -129,9 +132,22 @@ run() {
 did() { tr '\n' ';' < "${tmp}/calls"; }
 said() { grep -qF -- "$1" "${tmp}/said"; }
 called() { grep -qxF -- "$1" "${tmp}/calls"; }
+# The release's package, unpacked, at ${tmp}/release (release_files), and
+# the shared file as a run of a downloaded script has it, with no checkout
+# beside it.
+downloaded() {
+    local package="${tmp}/release/usr/share/openalgo-server" repo="${install_dir}/../.."
+    rm -rf "${tmp:?}/release"
+    mkdir -p "${package}/lib" "${tmp}/release/usr/bin" "${tmp}/downloaded/a/b"
+    cp "${install_dir}/lib/common.sh" "${package}/lib/"
+    cp "${install_dir}/lib/common.sh" "${tmp}/downloaded/a/b/common.sh"
+    cp -R "${repo}/server/nginx" "${repo}/docker-compose.yaml" "$package/"
+    cp "${install_dir}/openalgo-ctl" "${tmp}/release/usr/bin/"
+    echo "${tmp}/downloaded/a/b/common.sh" > "${tmp}/library"
+}
 # A server with nothing on it.
 fresh() {
-    rm -rf "${tmp:?}"/{etc,data,opt,backups,sites,enabled,live,app,running,tools,openalgo-ctl,broken}
+    rm -rf "${tmp:?}"/{etc,data,opt,backups,sites,enabled,live,app,running,tools,openalgo-ctl,broken,package-ctl,cache,nginx,docker}
     mkdir -p "${tmp}"/{etc,data,opt,backups,sites,enabled,running}
 }
 # The same with one native instance, main, running on algo.example.com.

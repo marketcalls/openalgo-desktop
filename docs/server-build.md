@@ -1231,6 +1231,22 @@ site and certificate; runs `setup` for each.
 6. **Rolls back** an instance that does not come up: reinstall the previous
    `.deb` or image tag, restore its backup, start it, and say so. The web's
    `update.sh` has no rollback.
+7. Once an instance runs the new version (1.0.15), refreshes what the
+   release brings besides the program: the nginx settings the sites share,
+   from the new package, and on a Docker host, which has no package, the
+   copies in `/usr/local/share/openalgo-server` and
+   `/usr/local/bin/openalgo-ctl` (`install_tools`, from the release's signed
+   package unpacked, fetched and verified before anything stops). They work
+   with the version before too, so an instance that was rolled back or is
+   stopped needs nothing. 1.0.14 left them at the version of the last
+   `install-docker.sh` run; its `update.sh` still does, and the next run of
+   the new one brings them even when the image is already current.
+8. On a Docker host, after an update in which nothing failed, removes the
+   release images nothing uses (`remove_old_images`), never forced: kept are
+   the images of every instance's compose files and of every container, the
+   one each instance ran before (`<instance>/.previous-image`), and any
+   image with a tag of its own. When it cannot tell what is in use, it
+   removes none.
 
 **`change-domain.sh`**: gets a certificate for the new domain (nothing else is
 touched if certbot fails), copies the nginx site, stops the instance, sets
