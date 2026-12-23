@@ -58,6 +58,17 @@ pub fn i(v: &Value, k: &str) -> i64 {
     num_i64(v.get(k))
 }
 
+/// Noren's trade time `ltt` (`HH:MM:SS`, IST) on the trading day of the
+/// frame's feed time `ft` (epoch seconds; the receipt time when the frame
+/// has none), in epoch milliseconds; 0 when the frame has no readable one.
+/// Never `ft` itself: a frame that moves only the totals carries a new feed
+/// time beside an old trade. For every Noren feed, a member's own included
+/// (marketcalls/openalgo-desktop#252).
+pub(crate) fn trade_time_ms(ltt: &str, feed_secs: Option<i64>, now_ms: i64) -> i64 {
+    let reference_ms = feed_secs.filter(|s| *s > 0).map_or(now_ms, |s| s * 1000);
+    crate::clock::ist_time_of_day_ms(ltt, reference_ms, chrono::Duration::minutes(1)).unwrap_or(0)
+}
+
 fn clamp_i32(v: i64) -> i32 {
     v.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
