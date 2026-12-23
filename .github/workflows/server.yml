@@ -59,7 +59,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: shellcheck
         run: |
           shellcheck --version
@@ -108,8 +110,10 @@ jobs:
     env:
       RUSTFLAGS: -D warnings
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           check-latest: true
@@ -159,7 +163,7 @@ jobs:
           echo "$(basename "$deb"): $(dpkg-deb -f "$deb" Depends)" >> "$GITHUB_STEP_SUMMARY"
       - name: lintian
         run: lintian --fail-on error,warning --info --display-info "${{ steps.deb.outputs.deb }}"
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-deb-${{ matrix.arch }}
           path: ${{ steps.deb.outputs.deb }}
@@ -187,8 +191,10 @@ jobs:
           - { name: debian-13, os: ubuntu-latest, arch: amd64, kind: debian, image: "debian:13" }
           - { name: debian-13-arm, os: ubuntu-24.04-arm, arch: arm64, kind: debian, image: "debian:13" }
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-deb-${{ matrix.arch }}
           path: ${{ runner.temp }}/deb
@@ -234,7 +240,9 @@ jobs:
           - { os: ubuntu-latest, arch: amd64, platform: linux/amd64 }
           - { os: ubuntu-24.04-arm, arch: arm64, platform: linux/arm64 }
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: The Rust image is the pinned toolchain
         run: |
           want=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -296,7 +304,7 @@ jobs:
         if: matrix.arch == 'amd64'
         run: docker save "${IMAGE}:ci" | gzip -1 > "${RUNNER_TEMP}/server-image.tar.gz"
       - if: matrix.arch == 'amd64'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-image-amd64
           path: ${{ runner.temp }}/server-image.tar.gz
@@ -330,7 +338,7 @@ jobs:
           echo "$DIGEST" > "${RUNNER_TEMP}/digests/${{ matrix.arch }}"
           echo "${{ matrix.arch }}: ${IMAGE}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
       - if: github.event_name == 'push' && github.ref == 'refs/heads/master'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-digest-${{ matrix.arch }}
           path: ${{ runner.temp }}/digests/${{ matrix.arch }}
@@ -343,8 +351,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v7
-      - uses: actions/download-artifact@v8
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: server-image-amd64
           path: ${{ runner.temp }}/image
@@ -447,7 +457,7 @@ jobs:
           [ "${rc:-0}" -le 2 ] || { echo "::error::ZAP did not complete (exit ${rc})."; exit 1; }
           python3 -I server/ci/zap_report.py "${RUNNER_TEMP}/zap/zap-report.json"
       - if: always()
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: server-zap-report
           path: ${{ runner.temp }}/zap/
@@ -489,7 +499,7 @@ jobs:
       # cosign's keyless signature: GitHub's OIDC identity, no stored key.
       id-token: write
     steps:
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           pattern: server-digest-*
           path: ${{ runner.temp }}/digests
