@@ -4,6 +4,7 @@ import { type ServerComponent, serverSettingsApi } from '@/api/server-settings'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { RULE } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 
 /**
@@ -19,12 +20,12 @@ import { cn } from '@/lib/utils'
  * the card never claims more than it knows.
  */
 
-const BADGE: Record<ServerComponent['state'], string> = {
-  ok: 'bg-green-600 text-white hover:bg-green-600',
-  waiting: 'bg-amber-500 text-white hover:bg-amber-500',
-  problem: 'bg-destructive text-white hover:bg-destructive',
-  off: '',
-}
+const BADGE = {
+  ok: 'status-done',
+  waiting: 'status-warning',
+  problem: 'status-failed',
+  off: 'status-off',
+} as const satisfies Record<ServerComponent['state'], string>
 
 export function ServerStatusCard() {
   const [parts, setParts] = useState<ServerComponent[] | null>(null)
@@ -51,50 +52,52 @@ export function ServerStatusCard() {
   }, [load])
 
   return (
-    <Card>
-      <CardHeader className="flex flex-row items-start justify-between gap-4 space-y-0">
-        <div className="space-y-1.5">
-          <CardTitle>Server Status</CardTitle>
-          <CardDescription>
-            The parts of OpenAlgo Desktop that are running, and how each one is doing
-            {checkedAt ? `, as of ${checkedAt.toLocaleTimeString()}` : ''}.
-          </CardDescription>
-        </div>
-        <Button variant="outline" size="sm" onClick={() => void load()} disabled={loading}>
-          <RefreshCw className={cn('h-4 w-4 mr-1', loading && 'animate-spin')} />
+    <Card className="border-0 border-b">
+      <CardHeader className="flex flex-wrap items-center gap-x-3 gap-y-2">
+        <CardTitle className="flex-1">Server Status</CardTitle>
+        <Button
+          variant="outline"
+          size="sm"
+          className="h-11 w-full md:h-7 md:w-auto"
+          onClick={() => void load()}
+          disabled={loading}
+        >
+          <RefreshCw className={cn('h-4 w-4', loading && 'animate-spin')} />
           Refresh
         </Button>
       </CardHeader>
-      <CardContent>
+      <CardContent className="p-0">
+        <CardDescription className="p-(--card-pad)">
+          The parts of OpenAlgo Desktop that are running, and how each one is doing
+          {checkedAt ? `, as of ${checkedAt.toLocaleTimeString()}` : ''}.
+        </CardDescription>
         {error ? (
-          <p role="alert" className="text-sm text-destructive">
+          <p role="alert" className="px-(--card-pad) pb-(--card-pad) text-sm text-loss">
             {error}
           </p>
         ) : parts === null ? (
-          <p className="text-sm text-muted-foreground">Checking...</p>
+          <p className="px-(--card-pad) pb-(--card-pad) text-sm text-text-2">Checking...</p>
         ) : (
-          <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+          <ul className="grid md:grid-cols-2 lg:grid-cols-3">
             {parts.map((p) => (
               <li
                 key={p.name}
                 aria-label={`${p.name}: ${p.label}`}
-                className="flex flex-col gap-1 rounded-lg bg-muted p-3"
+                className={cn(
+                  'flex min-w-0 flex-col gap-1 border-t border-line px-(--card-pad) py-3',
+                  RULE
+                )}
               >
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium">{p.name}</span>
-                  <Badge
-                    variant={p.state === 'off' ? 'secondary' : 'default'}
-                    className={BADGE[p.state]}
-                  >
+                  <Badge variant={BADGE[p.state]} className="bg-raised px-2">
                     {p.label}
                   </Badge>
                 </div>
                 {p.address ? (
-                  <span className="font-mono text-xs text-muted-foreground">{p.address}</span>
+                  <span className="font-mono text-xs text-text-2">{p.address}</span>
                 ) : null}
-                {p.detail ? (
-                  <span className="text-xs text-muted-foreground">{p.detail}</span>
-                ) : null}
+                {p.detail ? <span className="text-xs text-text-2">{p.detail}</span> : null}
               </li>
             ))}
           </ul>

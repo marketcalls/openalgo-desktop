@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { BrokerList } from '@/api/broker-config'
+import { useThemeStore } from '@/stores/themeStore'
 import { brokerEntry, brokerList, saved } from '@/test/brokerList'
 import { fireEvent, render, screen, waitFor } from '@/test/test-utils'
 
@@ -206,5 +207,32 @@ describe('Profile tabs the desktop can serve', () => {
     expect(screen.getByText(/sends no email/)).toBeInTheDocument()
     const asked = client.get.mock.calls.map((c) => String(c[0]))
     expect(asked.some((u) => u.includes('/api/system/permissions'))).toBe(false)
+  })
+})
+
+describe('Profile theme navigation style', () => {
+  function renderThemeTab() {
+    window.history.pushState({}, '', '/profile?tab=theme')
+    return render(<Profile />)
+  }
+
+  afterEach(() => {
+    useThemeStore.setState({ appMode: 'live', nav: 'rail' })
+  })
+
+  it('offers the side rail and the top bar, with the side rail chosen by default', async () => {
+    useThemeStore.setState({ nav: 'rail' })
+    renderThemeTab()
+    const rail = await screen.findByRole('button', { name: /Side rail/ })
+    expect(rail).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByRole('button', { name: /Top bar/ })).toHaveAttribute('aria-pressed', 'false')
+  })
+
+  it('switches to the top bar even in Analyze mode, where colours are locked', async () => {
+    useThemeStore.setState({ appMode: 'analyzer', nav: 'rail' })
+    renderThemeTab()
+    fireEvent.click(await screen.findByRole('button', { name: /Top bar/ }))
+    expect(useThemeStore.getState().nav).toBe('top')
+    expect(screen.getByRole('button', { name: /Top bar/ })).toHaveAttribute('aria-pressed', 'true')
   })
 })
