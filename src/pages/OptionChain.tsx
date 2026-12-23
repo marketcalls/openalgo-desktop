@@ -396,7 +396,7 @@ export default function OptionChain() {
         selectors={
           <>
             <Select value={selectedExchange} onValueChange={handleExchangeChange}>
-              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Exchange" className={cn('w-24', TOOL_SELECT)}>
                 <SelectValue placeholder="Exchange" />
               </SelectTrigger>
               <SelectContent>
@@ -412,6 +412,7 @@ export default function OptionChain() {
                 <Button
                   variant="outline"
                   role="combobox"
+                  aria-label="Underlying"
                   aria-expanded={underlyingOpen}
                   className={cn('w-38', TOOL_COMBOBOX)}
                 >
@@ -452,7 +453,7 @@ export default function OptionChain() {
               onValueChange={setSelectedExpiry}
               disabled={expiries.length === 0}
             >
-              <SelectTrigger className={cn('w-36', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Expiry" className={cn('w-36', TOOL_SELECT)}>
                 <SelectValue placeholder="Select Expiry" />
               </SelectTrigger>
               <SelectContent>
@@ -465,7 +466,7 @@ export default function OptionChain() {
             </Select>
             {/* On a phone the strike count moves into the chain settings sheet */}
             <Select value={String(strikeCount)} onValueChange={(v) => setStrikeCount(Number(v))}>
-              <SelectTrigger className="w-30 max-md:hidden">
+              <SelectTrigger aria-label="Strike Count" className="w-30 max-md:hidden">
                 <SelectValue placeholder="Strike Count" />
               </SelectTrigger>
               <SelectContent>

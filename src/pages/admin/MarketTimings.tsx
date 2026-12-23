@@ -324,6 +324,7 @@ export default function MarketTimingsPage() {
             <div className="flex flex-col gap-2 px-(--card-pad) pb-3 sm:flex-row">
               <Input
                 type="date"
+                aria-label="Date"
                 value={checkDate}
                 onChange={(e) => {
                   setCheckDate(e.target.value)

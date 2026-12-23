@@ -158,6 +158,21 @@ describe('Broker feed connections card', () => {
     )
   })
 
+  it('names the 200-level depth feed, in its row and in its sentence', () => {
+    const now = connection({
+      state: 'reconnecting',
+      last_reconnect: {
+        reason: 'heartbeat_unanswered',
+        at: new Date(NOW - 5_000).toISOString(),
+      },
+    })
+    render(<FeedConnectionsCard read={read([feed('market_depth_200', now)])} now={NOW} />)
+    expect(rowValue('Broker 200-level market depth')).toMatch(/^Reconnecting/)
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'The 200-level market depth feed is reconnecting because the broker did not answer a keep-alive check; 200-level depth updates pause until it is back.'
+    )
+  })
+
   it('draws nothing when health carries no connection data', () => {
     const { container } = render(
       <FeedConnectionsCard read={read([feed('market_data')])} now={NOW} />

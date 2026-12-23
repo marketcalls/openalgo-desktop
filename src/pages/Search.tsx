@@ -38,7 +38,8 @@ import {
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { MICRO, RULE } from '@/lib/classes'
-import { cn } from '@/lib/utils'
+import { csvFileName } from '@/lib/csvFileName'
+import { cn, sanitizeCSV } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
 type CopyFormat = 'exchange_symbol' | 'symbol_exchange' | 'symbol' | 'token' | 'broker_symbol'
@@ -53,15 +54,6 @@ const COPY_FORMAT_OPTIONS: { value: CopyFormat; label: string; example: string }
 
 function rowKey(r: { symbol: string; exchange: string; token: string }): string {
   return `${r.exchange}:${r.symbol}:${r.token}`
-}
-
-function escapeCsvField(value: string | number | null | undefined): string {
-  if (value === null || value === undefined) return ''
-  const str = String(value)
-  if (/[",\n\r]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
 }
 
 interface SearchResult {
@@ -407,7 +399,7 @@ export default function Search() {
           r.contract_value,
           r.freeze_qty,
         ]
-          .map(escapeCsvField)
+          .map((value) => sanitizeCSV(value))
           .join(',')
       )
     }
@@ -415,10 +407,9 @@ export default function Search() {
     // BOM so Excel detects UTF-8 correctly when the user opens the file
     const blob = new Blob(['﻿', csv], { type: 'text/csv;charset=utf-8;' })
     const url = URL.createObjectURL(blob)
-    const ts = new Date().toISOString().replace(/[:.]/g, '-').slice(0, 19)
     const a = document.createElement('a')
     a.href = url
-    a.download = `openalgo-search-${ts}.csv`
+    a.download = csvFileName('openalgo-search')
     document.body.appendChild(a)
     a.click()
     document.body.removeChild(a)
@@ -543,6 +534,7 @@ export default function Search() {
           <Select value={copyFormat} onValueChange={(v) => setCopyFormat(v as CopyFormat)}>
             <SelectTrigger
               size="sm"
+              aria-label="Copy format"
               className="w-56 max-md:col-span-2 max-md:w-full max-md:data-[size=sm]:h-11 max-md:data-[size=sm]:text-sm"
             >
               <SelectValue />
@@ -803,6 +795,7 @@ export default function Search() {
             <Button
               variant="outline"
               size="icon-sm"
+              aria-label="Previous page"
               onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
               disabled={currentPage === 1}
               className="max-md:size-11"
@@ -815,6 +808,7 @@ export default function Search() {
             <Button
               variant="outline"
               size="icon-sm"
+              aria-label="Next page"
               onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
               disabled={currentPage >= totalPages}
               className="max-md:size-11"
@@ -829,7 +823,11 @@ export default function Search() {
               setCurrentPage(1)
             }}
           >
-            <SelectTrigger size="sm" className="w-36 max-md:data-[size=sm]:h-11">
+            <SelectTrigger
+              size="sm"
+              aria-label="Rows per page"
+              className="w-36 max-md:data-[size=sm]:h-11"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

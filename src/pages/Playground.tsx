@@ -587,6 +587,7 @@ export default function Playground() {
                   ? 'opacity-100'
                   : 'opacity-0 group-hover:opacity-100 pointer-coarse:opacity-100'
               )}
+              aria-label={`Close ${tab.endpoint.name}`}
               onClick={(e) => closeTab(tab.id, e)}
             >
               <X className="size-3.5 max-md:size-4" />
@@ -867,6 +868,7 @@ export default function Playground() {
                         <TabsContent value="body" className="m-0 flex-1 overflow-hidden">
                           <div className="flex h-full bg-surface">
                             <JsonEditor
+                              label="Request body (JSON)"
                               value={requestBody}
                               onChange={updateCurrentTabBody}
                               placeholder='{"apikey": ""}'

@@ -75,6 +75,7 @@ export function StrikePickerDialog({
         </DialogHeader>
         <div className="flex flex-col gap-3">
           <Input
+            aria-label="Filter strikes"
             placeholder="Filter (e.g. 24000)…"
             value={filter}
             onChange={(event) => setFilter(event.target.value)}

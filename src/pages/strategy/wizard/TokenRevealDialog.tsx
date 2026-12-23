@@ -49,9 +49,12 @@ export function TokenRevealDialog({
         {revealed && (
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
-              <Label className={MICRO}>Webhook URL</Label>
+              <Label htmlFor="created-webhook-url" className={MICRO}>
+                Webhook URL
+              </Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="created-webhook-url"
                   readOnly
                   value={`${hostServer}/strategy/webhook/${revealed.token}`}
                   className={cn('font-mono text-xs', FIELD_TOUCH)}

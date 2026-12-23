@@ -481,7 +481,7 @@ export default function OIProfile() {
       <ToolBand>
         {/* Exchange */}
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -499,6 +499,7 @@ export default function OIProfile() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-40 ${CONTROL}`}
             >
@@ -542,7 +543,7 @@ export default function OIProfile() {
           onValueChange={setSelectedExpiry}
           disabled={expiries.length === 0}
         >
-          <SelectTrigger className={`w-full font-mono md:w-40 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Expiry" className={`w-full font-mono md:w-40 ${TRIGGER}`}>
             <SelectValue placeholder="Expiry" />
           </SelectTrigger>
           <SelectContent>
@@ -556,7 +557,7 @@ export default function OIProfile() {
 
         {/* Interval */}
         <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Interval" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Interval" />
           </SelectTrigger>
           <SelectContent>

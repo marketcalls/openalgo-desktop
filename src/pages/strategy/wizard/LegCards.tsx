@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { type ReactNode, useId } from 'react'
 import { useExpiryResolution, useLotSize } from '@/api/strategy_module'
 import { Field } from '@/components/strategy-module/StrategyParts'
 import {
@@ -81,6 +81,7 @@ function LegRiskFields({
   leg: Leg
   update: <K extends keyof Leg>(key: K, value: Leg[K]) => void
 }) {
+  const id = useId()
   const unit = (leg.risk_unit ?? 'points') === 'percent' ? '%' : 'pts'
   return (
     <>
@@ -99,8 +100,9 @@ function LegRiskFields({
             ))}
           </div>
         </Field>
-        <Field label={`Stop Loss (${unit})`}>
+        <Field label={`Stop Loss (${unit})`} htmlFor={`${id}-sl`}>
           <Input
+            id={`${id}-sl`}
             type="number"
             step={0.01}
             min={0}
@@ -113,8 +115,9 @@ function LegRiskFields({
             className={cn('font-mono', FIELD_TOUCH)}
           />
         </Field>
-        <Field label={`Target (${unit})`}>
+        <Field label={`Target (${unit})`} htmlFor={`${id}-target`}>
           <Input
+            id={`${id}-target`}
             type="number"
             step={0.01}
             min={0}
@@ -127,8 +130,9 @@ function LegRiskFields({
             className={cn('font-mono', FIELD_TOUCH)}
           />
         </Field>
-        <Field label={`Trail SL: X (${unit})`}>
+        <Field label={`Trail SL: X (${unit})`} htmlFor={`${id}-trail-x`}>
           <Input
+            id={`${id}-trail-x`}
             type="number"
             step={0.01}
             min={0}
@@ -139,8 +143,9 @@ function LegRiskFields({
             className={cn('font-mono', FIELD_TOUCH)}
           />
         </Field>
-        <Field label="Trail SL: Y (step)">
+        <Field label="Trail SL: Y (step)" htmlFor={`${id}-trail-y`}>
           <Input
+            id={`${id}-trail-y`}
             type="number"
             step={0.01}
             min={0}
@@ -195,6 +200,7 @@ export function LegCard({
   onOpenStrikePicker,
   removable,
 }: LegCardProps) {
+  const id = useId()
   const segments = TAB_SEGMENTS[tab]
   const expiries = expiriesFor(tab, leg.segment)
 
@@ -209,8 +215,9 @@ export function LegCard({
           mode take a whole phone row and Strike mode two of the four, so its
           two choices are never cut off; the cells keep their order. */}
       <div className="grid grid-cols-2 gap-3 @xl:grid-cols-4 @[47.5rem]:grid-cols-[5.5rem_9rem_3.5rem_4.5rem_5rem_11.5rem_minmax(5.5rem,1fr)] @[47.5rem]:gap-x-2">
-        <Field label="Segment">
+        <Field label="Segment" htmlFor={`${id}-segment`}>
           <select
+            id={`${id}-segment`}
             value={leg.segment}
             onChange={(event) => {
               const segment = event.target.value as Segment
@@ -240,8 +247,9 @@ export function LegCard({
         </Field>
 
         {leg.segment !== 'cash' && (
-          <Field label="Expiry">
+          <Field label="Expiry" htmlFor={`${id}-expiry`}>
             <select
+              id={`${id}-expiry`}
               value={leg.expiry ?? expiries[0]}
               onChange={(event) => update('expiry', event.target.value as ExpiryRank)}
               className={SELECT_CLASS}
@@ -268,8 +276,9 @@ export function LegCard({
           </Field>
         )}
 
-        <Field label={batchQuantityLabelFor(leg.segment)}>
+        <Field label={batchQuantityLabelFor(leg.segment)} htmlFor={`${id}-lots`}>
           <Input
+            id={`${id}-lots`}
             type="number"
             min={1}
             max={maxBatchQuantityFor(leg.segment)}
@@ -343,8 +352,9 @@ export function LegCard({
             </Field>
 
             {leg.strike_mode === 'atm' ? (
-              <Field label="Strike offset">
+              <Field label="Strike offset" htmlFor={`${id}-strike-offset`}>
                 <select
+                  id={`${id}-strike-offset`}
                   value={leg.atm_offset ?? 'ATM'}
                   onChange={(event) => update('atm_offset', event.target.value)}
                   className={cn(SELECT_CLASS, 'font-mono')}
@@ -357,9 +367,14 @@ export function LegCard({
                 </select>
               </Field>
             ) : (
-              <Field label="Strike value" className="col-span-2 @xl:col-span-1">
+              <Field
+                label="Strike value"
+                className="col-span-2 @xl:col-span-1"
+                htmlFor={`${id}-strike`}
+              >
                 <div className="flex flex-wrap gap-2">
                   <Input
+                    id={`${id}-strike`}
                     type="number"
                     step={0.01}
                     value={leg.strike ?? ''}
@@ -420,6 +435,7 @@ export function SignalLegCard({
   onRemove,
   removable,
 }: SignalLegCardProps) {
+  const id = useId()
   const cashVenue = TAB_DEFAULT_EXCHANGE[tab]
   const derivativeVenue = derivativeExchangeFor(cashVenue)
   const venueFor = (segment: Segment) => (segment === 'futures' ? derivativeVenue : cashVenue)
@@ -469,8 +485,9 @@ export function SignalLegCard({
   return (
     <LegShell index={index} removable={removable} onRemove={onRemove}>
       <div className="grid grid-cols-1 gap-3 @xl:grid-cols-2">
-        <Field label="Symbol">
+        <Field label="Symbol" htmlFor={`${id}-symbol`}>
           <UnderlyingSearchField
+            id={`${id}-symbol`}
             value={leg.symbol ?? ''}
             onChange={(symbol) => {
               // Picking a symbol fills the venue in, but never overwrites
@@ -488,8 +505,9 @@ export function SignalLegCard({
           />
         </Field>
 
-        <Field label="Exchange">
+        <Field label="Exchange" htmlFor={`${id}-exchange`}>
           <select
+            id={`${id}-exchange`}
             value={leg.exchange || venueFor(leg.segment)}
             onChange={(event) => {
               const nextVenue = event.target.value.toUpperCase()
@@ -520,8 +538,9 @@ export function SignalLegCard({
       </div>
 
       <div className="grid grid-cols-2 gap-3 @xl:grid-cols-4">
-        <Field label="Segment">
+        <Field label="Segment" htmlFor={`${id}-segment`}>
           <select
+            id={`${id}-segment`}
             value={leg.segment}
             onChange={(event) => {
               const segment = event.target.value as Segment
@@ -548,8 +567,9 @@ export function SignalLegCard({
         </Field>
 
         {leg.segment === 'futures' && (
-          <Field label="Expiry">
+          <Field label="Expiry" htmlFor={`${id}-expiry`}>
             <select
+              id={`${id}-expiry`}
               value={leg.expiry ?? 'monthly'}
               onChange={(event) => update('expiry', event.target.value as ExpiryRank)}
               className={SELECT_CLASS}
@@ -576,8 +596,9 @@ export function SignalLegCard({
           </Field>
         )}
 
-        <Field label="Side">
+        <Field label="Side" htmlFor={`${id}-side`}>
           <select
+            id={`${id}-side`}
             value={leg.side ?? 'both'}
             onChange={(event) => update('side', event.target.value as LegSide)}
             className={SELECT_CLASS}
@@ -597,7 +618,9 @@ export function SignalLegCard({
 
         <div className="flex min-w-0 flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
-            <Label className={MICRO}>{quantityLabel}</Label>
+            <Label className={MICRO} htmlFor={`${id}-qty`}>
+              {quantityLabel}
+            </Label>
             <div className="border-line bg-raised flex h-5 gap-px rounded-sm border p-px max-md:h-11">
               {(['lots', 'units'] as QtyMode[]).map((mode) => (
                 <button
@@ -626,6 +649,7 @@ export function SignalLegCard({
             </div>
           </div>
           <Input
+            id={`${id}-qty`}
             type="number"
             min={qtyStep}
             max={qtyMode === 'lots' ? MAX_SIGNAL_LOTS : MAX_SIGNAL_QTY}

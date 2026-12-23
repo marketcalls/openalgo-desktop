@@ -290,7 +290,7 @@ export function AlertsPanel({ view, log, paneLabel, onEdit, onClearLog, revision
 
   return (
     <PanelShell
-      id="trading-alerts-panel"
+      id="oa-panel-alerts"
       label="Alerts"
       storageKey="trading.panel.alerts.width"
       defaultWidth={340}

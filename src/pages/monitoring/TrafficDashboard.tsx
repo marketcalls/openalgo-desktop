@@ -262,7 +262,11 @@ export default function TrafficDashboard() {
                   onValueChange={(v) => setFilter(v as typeof filter)}
                   disabled={isLoading}
                 >
-                  <SelectTrigger size="sm" className="w-[140px] max-md:h-11 max-md:text-sm">
+                  <SelectTrigger
+                    size="sm"
+                    aria-label="Requests shown"
+                    className="w-[140px] max-md:h-11 max-md:text-sm"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>

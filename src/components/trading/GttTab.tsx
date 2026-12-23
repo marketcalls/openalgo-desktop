@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/page-loader'
+import { csvFileName } from '@/lib/csvFileName'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -347,7 +348,7 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      const filename = `gtt_orderbook_${new Date().toISOString().split('T')[0]}.csv`
+      const filename = csvFileName('gtt_orderbook')
       a.download = filename
       a.click()
       URL.revokeObjectURL(url)

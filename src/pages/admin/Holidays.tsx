@@ -357,6 +357,7 @@ export default function HolidaysPage() {
             >
               <SelectTrigger
                 size="sm"
+                aria-label="Year"
                 className="flex-1 font-mono max-md:h-11! md:w-24 md:flex-none"
               >
                 <SelectValue />
@@ -500,7 +501,7 @@ export default function HolidaysPage() {
                   value: 'TRADING_HOLIDAY' | 'SETTLEMENT_HOLIDAY' | 'SPECIAL_SESSION'
                 ) => setNewHoliday({ ...newHoliday, holiday_type: value })}
               >
-                <SelectTrigger className={FIELD}>
+                <SelectTrigger className={FIELD} aria-label="Holiday Type">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -563,7 +564,7 @@ export default function HolidaysPage() {
                 </p>
                 {/* Add exchange selector */}
                 <Select onValueChange={(value) => addSpecialSessionExchange(value)} value="">
-                  <SelectTrigger className={cn('w-full', FIELD)}>
+                  <SelectTrigger className={cn('w-full', FIELD)} aria-label="Exchange to add">
                     <SelectValue placeholder="Select exchange to add..." />
                   </SelectTrigger>
                   <SelectContent>

@@ -59,6 +59,7 @@ import {
 } from '@/components/ui/command'
 import { Input } from '@/components/ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import {
   Select,
   SelectContent,
@@ -67,7 +68,7 @@ import {
   SelectValue,
 } from '@/components/ui/select'
 import { useExpiryLookup } from '@/hooks/useExpiryLookup'
-import { useRequestGeneration } from '@/hooks/useRequestGeneration'
+import { useDropOnInputChange, useRequestGeneration } from '@/hooks/useRequestGeneration'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { buildChartTheme, resolveCssColor } from '@/lib/trading/chartTheme'
 import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
@@ -94,6 +95,9 @@ const ADJUSTMENT_DEFAULTS: Record<string, number> = {
   SENSEX: 100,
   BANKEX: 100,
 }
+
+/** A select in the control band: a third of a phone row, its own width from 768. */
+const PICK = `col-span-4 w-full font-mono ${TRIGGER}`
 
 /** Every value on this chart is rupees or index points: two decimals. */
 const PRICE_FORMAT = { type: 'price', precision: 2, minMove: 0.01 } as const
@@ -618,14 +622,8 @@ export default function CustomStraddle() {
     applyDataToChart,
   ])
 
-  // Desktop: a simulation still running when its inputs change belongs to
-  // the old inputs; drop it rather than draw it under the new ones.
-  // biome-ignore lint/correctness/useExhaustiveDependencies: loadData's identity is the set of inputs; the body only invalidates
-  useEffect(() => {
-    requests.invalidate()
-    setIsLoading(false)
-    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- loadData's identity is the set of simulation inputs, so any input change drops the request still running for the old ones; the body never calls it
-  }, [loadData, requests])
+  // Desktop: loadData's identity is the set of simulation inputs.
+  useDropOnInputChange(requests, loadData, setIsLoading)
 
   // ── Display helpers ──────────────────────────────────────────
 
@@ -644,7 +642,7 @@ export default function CustomStraddle() {
       {/* Market controls, then the strategy's own; one band from 1280, two below */}
       <ToolBand className="grid-cols-12">
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[88px] ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`md:w-[88px] ${PICK}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -661,6 +659,7 @@ export default function CustomStraddle() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`col-span-4 w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-32 ${CONTROL}`}
             >
@@ -699,7 +698,7 @@ export default function CustomStraddle() {
         </Popover>
 
         <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
-          <SelectTrigger className={`col-span-4 w-full font-mono md:w-32 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Expiry" className={`md:w-32 ${PICK}`}>
             <SelectValue placeholder="Expiry" />
           </SelectTrigger>
           <SelectContent>
@@ -712,7 +711,7 @@ export default function CustomStraddle() {
         </Select>
 
         <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[72px] ${TRIGGER}`}>
+          <SelectTrigger aria-label="Interval" className={`md:w-[72px] ${PICK}`}>
             <SelectValue placeholder="Interval" />
           </SelectTrigger>
           <SelectContent>
@@ -725,7 +724,7 @@ export default function CustomStraddle() {
         </Select>
 
         <Select value={selectedDays} onValueChange={setSelectedDays}>
-          <SelectTrigger className={`col-span-4 w-full font-mono md:w-[88px] ${TRIGGER}`}>
+          <SelectTrigger aria-label="Days" className={`md:w-[88px] ${PICK}`}>
             <SelectValue placeholder="Days" />
           </SelectTrigger>
           <SelectContent>
@@ -863,7 +862,7 @@ export default function CustomStraddle() {
         <section className={`border-t border-line ${RULE}`}>
           <PanelHeader title={`Trade Log (${chartData.trades.length} trades)`} />
           {/* A table from 768; three-line rows on a phone */}
-          <div className="hidden max-h-[400px] overflow-auto md:block">
+          <ScrollBox className="hidden max-h-[400px] overflow-auto md:block">
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-10 bg-raised">
                 <tr
@@ -887,7 +886,7 @@ export default function CustomStraddle() {
                 ))}
               </tbody>
             </table>
-          </div>
+          </ScrollBox>
           <ul className="md:hidden">
             {chartData.trades.map((trade, idx) => (
               // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the same log as the table above, in the same order

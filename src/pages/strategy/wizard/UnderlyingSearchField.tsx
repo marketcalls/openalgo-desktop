@@ -27,8 +27,7 @@ export function UnderlyingSearchField({
   searchExchange,
   placeholder,
 }: {
-  /** Only set where a <Label htmlFor> points at it; omitted inside leg cards,
-   *  where the field is rendered once per leg and an id would repeat. */
+  /** What the field's <Label htmlFor> points at; a leg card makes it from its own useId. */
   id?: string
   value: string
   onChange: (symbol: string) => void

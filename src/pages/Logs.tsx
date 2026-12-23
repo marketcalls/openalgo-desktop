@@ -92,7 +92,7 @@ function JsonPane({ label, json, height }: { label: string; json: string; height
     <div className="flex min-w-0 flex-col gap-2">
       <h4 className={MICRO}>{label}</h4>
       <div className="border-line bg-surface overflow-hidden rounded-md border" style={{ height }}>
-        <JsonEditor value={json} readOnly={true} lineWrapping={false} />
+        <JsonEditor label={label} value={json} readOnly={true} lineWrapping={false} />
       </div>
     </div>
   )

@@ -5,22 +5,23 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** A negative number and nothing else: "-1+cmd" is not one. */
+const NEGATIVE_NUMBER = /^-\d+(?:\.\d+)?$/
+
 /**
- * Sanitize a value for CSV export to prevent formula injection.
- * Prefixes dangerous characters (=, +, -, @) with a single quote.
+ * One cell of a CSV export. Text that a spreadsheet would run as a formula is
+ * given a leading single quote.
+ *
+ * Desktop: a number is never text, so a loss stays a number that can be added
+ * up, where the web writes '-1250.5. A cell the guard touched is also put in
+ * quotes when it needs them: the web leaves "=1,=2" bare, and the part after
+ * the comma becomes a cell of its own with no guard.
  */
 export function sanitizeCSV(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return ''
-  const str = String(value)
-  // Prefix dangerous formula characters with a single quote
-  if (/^[=+\-@]/.test(str)) {
-    return `'${str}`
-  }
-  // Escape quotes and wrap in quotes if contains comma
-  if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-    return `"${str.replace(/"/g, '""')}"`
-  }
-  return str
+  if (typeof value === 'number') return Number.isFinite(value) ? String(value) : ''
+  const guarded = /^[=+\-@\t\r]/.test(value) && !NEGATIVE_NUMBER.test(value) ? `'${value}` : value
+  return /[",\n\r]/.test(guarded) ? `"${guarded.replace(/"/g, '""')}"` : guarded
 }
 
 /**

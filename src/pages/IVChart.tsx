@@ -439,7 +439,7 @@ export default function IVChart() {
         selectors={
           <>
             <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Exchange" className={cn('w-24', TOOL_SELECT)}>
                 <SelectValue placeholder="Exchange" />
               </SelectTrigger>
               <SelectContent>
@@ -456,6 +456,7 @@ export default function IVChart() {
                 <Button
                   variant="outline"
                   role="combobox"
+                  aria-label="Underlying"
                   aria-expanded={underlyingOpen}
                   className={cn('w-38', TOOL_COMBOBOX)}
                 >
@@ -491,7 +492,7 @@ export default function IVChart() {
             </Popover>
 
             <Select value={selectedExpiry} onValueChange={setSelectedExpiry}>
-              <SelectTrigger className={cn('w-34', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Expiry" className={cn('w-34', TOOL_SELECT)}>
                 <SelectValue placeholder="Expiry" />
               </SelectTrigger>
               <SelectContent>
@@ -511,7 +512,10 @@ export default function IVChart() {
         }
       >
         <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-          <SelectTrigger className={cn('w-20', TOOL_SELECT, 'max-md:w-auto max-md:min-w-24')}>
+          <SelectTrigger
+            aria-label="Interval"
+            className={cn('w-20', TOOL_SELECT, 'max-md:w-auto max-md:min-w-24')}
+          >
             <SelectValue placeholder="Interval" />
           </SelectTrigger>
           <SelectContent>
@@ -524,7 +528,10 @@ export default function IVChart() {
         </Select>
 
         <Select value={selectedDays} onValueChange={setSelectedDays}>
-          <SelectTrigger className={cn('w-24', TOOL_SELECT, 'max-md:w-auto max-md:min-w-24')}>
+          <SelectTrigger
+            aria-label="Days"
+            className={cn('w-24', TOOL_SELECT, 'max-md:w-auto max-md:min-w-24')}
+          >
             <SelectValue placeholder="Days" />
           </SelectTrigger>
           <SelectContent>
@@ -544,7 +551,13 @@ export default function IVChart() {
         <Tabs value={activeTab} onValueChange={handleTabChange} className="min-w-0">
           <TabsList className="w-full overflow-x-auto border-b-0 px-1 max-md:h-11 md:w-fit">
             {METRICS.map((m) => (
-              <TabsTrigger key={m} value={m} className="flex-none max-md:flex-1">
+              <TabsTrigger
+                key={m}
+                value={m}
+                // Desktop: the tabs pick what the one chart draws, so there is no panel to point at.
+                aria-controls={undefined}
+                className="flex-none max-md:flex-1"
+              >
                 {METRIC_CONFIG[m].label}
               </TabsTrigger>
             ))}

@@ -1,7 +1,9 @@
 import AxeBuilder from '@axe-core/playwright'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, type Locator, type Page, test } from '@playwright/test'
 import { brokerEntry, brokerList, saved } from '../src/test/brokerList'
 import { chargeSettings, costReport, estimateFor } from '../src/test/sandboxChargesFixture'
+import { stubTerminal } from './support/terminalAnswers'
+import { stubTools } from './support/toolAnswers'
 
 /**
  * Axe scans that fail on what they find.
@@ -47,7 +49,21 @@ function blocking(
     }))
 }
 
+/** Waits out fades: half-way through one a dialog's text has the contrast of neither end. */
+async function settled(page: Page) {
+  await page.evaluate(() =>
+    Promise.all(
+      document
+        .getAnimations()
+        // A spinner never ends.
+        .filter((one) => Number.isFinite(one.effect?.getComputedTiming().endTime))
+        .map((one) => one.finished.catch(() => {}))
+    )
+  )
+}
+
 async function scan(page: Page, configure: (axe: AxeBuilder) => AxeBuilder) {
+  await settled(page)
   const results = await configure(new AxeBuilder({ page })).analyze()
   const logged = results.violations.filter((v) => !FAILING_IMPACTS.has(v.impact as Impact))
   if (logged.length > 0) {
@@ -127,6 +143,16 @@ const SIGNED_IN_PAGES = [
   '/health',
   '/flow',
   '/flow/shortcuts',
+  '/search',
+  '/websocket/test',
+  '/websocket/order',
+  '/logs/traffic',
+  '/action-center',
+  '/master-contract',
+  '/sector-rotation',
+  '/admin/holidays',
+  '/admin/timings',
+  '/chartink/new',
 ] as const
 
 /**
@@ -584,6 +610,29 @@ test.describe('Accessibility - signed in', () => {
     })
   }
 
+  // Historify has a bar of its own in place of the app's.
+  for (const width of [1280, 390]) {
+    test(`/historify at ${width}, and its dialogs`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 844 })
+      await signedIn(page)
+      await page.goto('/historify')
+      await page.waitForLoadState('networkidle')
+      await expect(page.getByRole('tab', { name: /Watch/ })).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+
+      await page.getByRole('tab', { name: /Export/ }).click()
+      await page.getByRole('button', { name: /Upload|Import/ }).first().click()
+      await expect(page.getByLabel('Data File')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+      await page.keyboard.press('Escape')
+
+      await page.getByRole('tab', { name: /Sched/ }).click()
+      await page.getByRole('button', { name: 'Create Schedule' }).first().click()
+      await expect(page.getByLabel('Lookback Days')).toBeVisible()
+      expect(await scan(page, wcag)).toEqual([])
+    })
+  }
+
   test('/profile with a new password typed', async ({ page }) => {
     await signedIn(page)
     await page.goto('/profile')
@@ -651,7 +700,199 @@ test.describe('Accessibility - the sign-in side', () => {
   }
 })
 
+/**
+ * The option tools, the strategy pages and Strategy Portfolio, each with data
+ * on it: `ready` is something the page draws only from the server's answer,
+ * and `press` is the button that asks for it where the page waits for one.
+ */
+const TOOL_VIEWS: readonly { path: string; ready: string | RegExp; press?: string }[] = [
+  { path: '/optionchain', ready: 'ATM Strike' },
+  { path: '/ivchart', ready: /ATM Strike/ },
+  { path: '/oitracker', ready: /PCR \(Vol\)/ },
+  { path: '/oirange', ready: /Strikes in range/ },
+  { path: '/maxpain', ready: /PCR \(Vol\)/ },
+  { path: '/straddle', ready: /Straddle Strike/ },
+  { path: '/straddlepnl', ready: /Trade Log/, press: 'Simulate' },
+  { path: '/volsurface', ready: 'Strikes:', press: 'Load Surface' },
+  { path: '/gex', ready: 'GEX Table' },
+  { path: '/strikeprofile', ready: 'Strike Profile' },
+  { path: '/gammadensity', ready: 'Sigma Move' },
+  { path: '/ivsmile', ready: 'IV Near ATM' },
+  { path: '/oiprofile', ready: /Candles/ },
+  { path: '/arbitrage', ready: 'NIFTY' },
+  { path: '/strategybuilder', ready: 'Strategy Builder' },
+  { path: '/strategybuilder/portfolio', ready: 'Iron condor weekly' },
+  { path: '/strategy/new', ready: 'Leg Builder' },
+  { path: '/strategy/7', ready: 'NIFTY short strangle' },
+]
+
+async function openTool(page: Page, { path, ready, press }: (typeof TOOL_VIEWS)[number]) {
+  await stubTools(page)
+  await page.goto(path)
+  await page.waitForLoadState('networkidle')
+  if (press) await page.getByRole('button', { name: press, exact: true }).click()
+  await expect(page.locator('main').getByText(ready).first()).toBeAttached()
+}
+
+test.describe('Accessibility - option tools and strategies', () => {
+  for (const view of TOOL_VIEWS) {
+    for (const look of LOOKS) {
+      test(`${view.path} accessibility scan (${look})`, async ({ page }) => {
+        await signedIn(page)
+        await wear(page, look)
+        await openTool(page, view)
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+
+    test(`${view.path} accessibility scan on a phone`, async ({ page }) => {
+      await page.setViewportSize({ width: 390, height: 844 })
+      await signedIn(page)
+      await openTool(page, view)
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+  }
+
+  test("a strategy's webhook address", async ({ page }) => {
+    await signedIn(page)
+    await stubTools(page)
+    await page.goto('/strategy/7')
+    await page.getByRole('tab', { name: 'Webhook' }).click()
+    await expect(page.getByLabel('Webhook URL (token redacted)')).toBeVisible()
+
+    expect(await scan(page, wcag)).toEqual([])
+  })
+})
+
+/** The contrast of an element's text with the grounds under it, laid one over the other. */
+async function contrast(element: Locator) {
+  return element.evaluate((node) => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const context = canvas.getContext('2d', { willReadFrequently: true })
+    if (!context) throw new Error('no canvas to mix colours on')
+    const luminance = () => {
+      const [r, g, b] = [...context.getImageData(0, 0, 1, 1).data].map((channel) => {
+        const c = channel / 255
+        return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const paint = (colour: string) => {
+      context.fillStyle = colour
+      context.fillRect(0, 0, 1, 1)
+    }
+    const grounds: string[] = []
+    for (let at: Element | null = node; at; at = at.parentElement) {
+      grounds.unshift(getComputedStyle(at).backgroundColor)
+    }
+    grounds.forEach(paint)
+    const ground = luminance()
+    paint(getComputedStyle(node).color)
+    const text = luminance()
+    return (Math.max(ground, text) + 0.05) / (Math.min(ground, text) + 0.05)
+  })
+}
+
+/** The terminal's side panels; the Assistant waits for the Agent's release. */
+const SIDE_PANELS = [
+  'watchlist',
+  'options',
+  'objects',
+  'alerts',
+  'data',
+  'scripts',
+  'backtest',
+  'strategies',
+] as const
+
+test.describe('Accessibility - the terminals and the Flow editor', () => {
+  for (const look of LOOKS) {
+    for (const panel of SIDE_PANELS) {
+      test(`the terminal with its ${panel} panel (${look})`, async ({ page }) => {
+        await signedIn(page)
+        await wear(page, look)
+        await stubTerminal(page)
+        await page.addInitScript((id) => localStorage.setItem('oa-trading-panel', id), panel)
+        await page.goto('/trading')
+        // The rail's button names this panel, and axe checks that it is there.
+        await expect(page.locator(`#oa-panel-${panel}`)).toBeVisible({ timeout: 30_000 })
+        if (panel === 'strategies') await expect(page.getByText('trend.os')).toBeVisible()
+
+        expect(await scan(page, wcag)).toEqual([])
+      })
+    }
+
+    test(`/scalping accessibility scan (${look})`, async ({ page }) => {
+      await signedIn(page)
+      await wear(page, look)
+      await stubTerminal(page)
+      await page.goto('/scalping')
+      await expect(page.getByRole('combobox', { name: 'Product Type' })).toBeVisible()
+
+      expect(await scan(page, wcag)).toEqual([])
+    })
+
+    test(`the Flow editor accessibility scan (${look})`, async ({ page }) => {
+      await signedIn(page)
+      await wear(page, look)
+      await stubTerminal(page)
+      await page.goto('/flow/editor/1')
+      const credit = page.getByRole('link', { name: 'React Flow attribution' })
+      await expect(credit).toBeVisible()
+
+      expect(await scan(page, wcag)).toEqual([])
+      // axe gives no verdict on the credit, which the canvas lies under.
+      expect(await contrast(credit)).toBeGreaterThanOrEqual(4.5)
+    })
+  }
+
+  test('/scalping accessibility scan on a phone', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signedIn(page)
+    await stubTerminal(page)
+    await page.goto('/scalping')
+    await expect(page.getByRole('combobox', { name: 'Product Type' })).toBeVisible()
+
+    expect(await scan(page, wcag)).toEqual([])
+  })
+})
+
+/** How far from the middle of a control a tap still lands on it, up to 40px each way. */
+async function touchArea(control: Locator) {
+  return control.evaluate((el) => {
+    const box = el.getBoundingClientRect()
+    const x = box.left + box.width / 2
+    const y = box.top + box.height / 2
+    const hits = (dx: number, dy: number) => {
+      const top = document.elementFromPoint(x + dx, y + dy)
+      return top !== null && el.contains(top)
+    }
+    const reach = (dx: number, dy: number) => {
+      let n = 0
+      while (n < 40 && hits(dx * (n + 0.5), dy * (n + 0.5))) n++
+      return n
+    }
+    return { width: reach(1, 0) + reach(-1, 0), height: reach(0, 1) + reach(0, -1) }
+  })
+}
+
 test.describe('Accessibility - Mobile', () => {
+  test('a switch can be tapped in a 44 by 44 area', async ({ page }) => {
+    await page.setViewportSize({ width: 390, height: 844 })
+    await signedIn(page)
+    await stubTools(page)
+    await page.goto('/oirange')
+    const autoRefresh = page.getByRole('switch', { name: 'Auto-refresh (1m)' })
+    await autoRefresh.scrollIntoViewIfNeeded()
+
+    const area = await touchArea(autoRefresh)
+    expect(area.width).toBeGreaterThanOrEqual(44)
+    expect(area.height).toBeGreaterThanOrEqual(44)
+  })
+
   test.use({ viewport: { width: 375, height: 667 } })
 
   test('the open menu', async ({ page }) => {

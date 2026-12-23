@@ -91,6 +91,7 @@ import { useProfileMenuItems } from '@/hooks/useProfileMenuItems'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { RULE } from '@/lib/classes'
 import { readJsonReply } from '@/lib/jsonReply'
+import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -295,8 +296,8 @@ function SymbolSuggestions({
       {results.map((result) => (
         <div
           key={`${result.symbol}-${result.exchange}`}
-          className="cursor-pointer px-3 py-2 hover:bg-raised max-md:py-2.5"
-          onClick={() => onPick(result)}
+          className={cn('cursor-pointer px-3 py-2 hover:bg-raised max-md:py-2.5', ROW_FOCUS)}
+          {...pressable(() => onPick(result))}
         >
           <div className="font-mono text-sm font-medium">{result.symbol}</div>
           <div className="text-xs text-text-2">
@@ -1596,6 +1597,7 @@ export default function Historify() {
             <Label className="text-sm text-text-2">From</Label>
             <Input
               type="date"
+              aria-label="From"
               value={startDate}
               onChange={(e) => setStartDate(e.target.value)}
               className="mt-1 font-mono max-md:h-11"
@@ -1605,6 +1607,7 @@ export default function Historify() {
             <Label className="text-sm text-text-2">To</Label>
             <Input
               type="date"
+              aria-label="To"
               value={endDate}
               onChange={(e) => setEndDate(e.target.value)}
               className="mt-1 font-mono max-md:h-11"
@@ -1616,7 +1619,10 @@ export default function Historify() {
         <div>
           <Label className="text-sm text-text-2">Interval</Label>
           <Select value={selectedInterval} onValueChange={setSelectedInterval}>
-            <SelectTrigger className="mt-1 w-full max-md:data-[size=default]:h-11">
+            <SelectTrigger
+              aria-label="Interval"
+              className="mt-1 w-full max-md:data-[size=default]:h-11"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1640,7 +1646,11 @@ export default function Historify() {
               Only download new data after last timestamp
             </p>
           </div>
-          <Switch checked={incrementalDownload} onCheckedChange={setIncrementalDownload} />
+          <Switch
+            aria-label="Incremental Download"
+            checked={incrementalDownload}
+            onCheckedChange={setIncrementalDownload}
+          />
         </div>
       </div>
     </section>
@@ -1754,6 +1764,7 @@ export default function Historify() {
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
           <Input
             placeholder="Search symbol to add..."
+            aria-label="Symbol to add"
             value={newSymbol}
             onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
             className="pl-8 max-md:h-11"
@@ -1771,7 +1782,10 @@ export default function Historify() {
         </div>
         <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 lg:flex">
           <Select value={newExchange} onValueChange={setNewExchange}>
-            <SelectTrigger className="w-full font-mono max-md:data-[size=default]:h-11 lg:w-28">
+            <SelectTrigger
+              aria-label="Exchange"
+              className="w-full font-mono max-md:data-[size=default]:h-11 lg:w-28"
+            >
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1806,6 +1820,7 @@ export default function Historify() {
           <TableRow className="hover:bg-transparent">
             <TableHead className="w-10">
               <Checkbox
+                aria-label="Select all symbols"
                 checked={watchlistSelectedSymbols.size === watchlist.length && watchlist.length > 0}
                 onCheckedChange={(checked) => {
                   if (checked) {
@@ -1845,6 +1860,7 @@ export default function Historify() {
               >
                 <TableCell className="max-md:py-2">
                   <Checkbox
+                    aria-label={`Select ${item.symbol}`}
                     checked={watchlistSelectedSymbols.has(`${item.symbol}:${item.exchange}`)}
                     onCheckedChange={() => {
                       setWatchlistSelectedSymbols((prev) => {
@@ -1977,7 +1993,7 @@ export default function Historify() {
           <Link to="/dashboard">
             <Button variant="outline" className="max-md:h-11 max-sm:w-11 max-sm:px-0">
               <Home />
-              <span className="hidden sm:inline">Dashboard</span>
+              <span className="max-sm:sr-only">Dashboard</span>
             </Button>
           </Link>
 
@@ -2078,7 +2094,7 @@ export default function Historify() {
         >
           <Button variant="outline" className="max-md:h-11 max-sm:w-11 max-sm:px-0">
             <LineChart />
-            <span className="hidden sm:inline">Charts</span>
+            <span className="max-sm:sr-only">Charts</span>
           </Button>
         </Link>
       </div>
@@ -2146,6 +2162,7 @@ export default function Historify() {
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
                     <Input
                       placeholder="Quick add symbol to watchlist..."
+                      aria-label="Symbol to add"
                       value={newSymbol}
                       onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
                       className="pl-8 max-md:h-11"
@@ -2163,7 +2180,10 @@ export default function Historify() {
                   </div>
                   <div className="grid grid-cols-[minmax(0,1fr)_auto_auto] gap-2 md:flex">
                     <Select value={newExchange} onValueChange={setNewExchange}>
-                      <SelectTrigger className="w-full font-mono max-md:data-[size=default]:h-11 md:w-28">
+                      <SelectTrigger
+                        aria-label="Exchange"
+                        className="w-full font-mono max-md:data-[size=default]:h-11 md:w-28"
+                      >
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -2197,6 +2217,7 @@ export default function Historify() {
                     <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-text-3" />
                     <Input
                       placeholder="Filter symbols..."
+                      aria-label="Filter symbols"
                       value={catalogFilter.search}
                       onChange={(e) =>
                         setCatalogFilter((prev) => ({ ...prev, search: e.target.value }))
@@ -2208,7 +2229,10 @@ export default function Historify() {
                     value={catalogFilter.exchange || '__all__'}
                     onValueChange={(v) => setCatalogFilter((prev) => ({ ...prev, exchange: v }))}
                   >
-                    <SelectTrigger className="w-full max-md:data-[size=default]:h-11 md:w-32">
+                    <SelectTrigger
+                      aria-label="Exchange"
+                      className="w-full max-md:data-[size=default]:h-11 md:w-32"
+                    >
                       <SelectValue placeholder="Exchange" />
                     </SelectTrigger>
                     <SelectContent>
@@ -2227,6 +2251,7 @@ export default function Historify() {
                     <SelectTrigger
                       className="w-full max-md:data-[size=default]:h-11 md:w-36"
                       title="Filter symbols that have this interval"
+                      aria-label="Has interval"
                     >
                       <SelectValue placeholder="Has Interval" />
                     </SelectTrigger>
@@ -2278,6 +2303,7 @@ export default function Historify() {
                     <TableRow className="hover:bg-transparent">
                       <TableHead className="w-10">
                         <Checkbox
+                          aria-label="Select all symbols"
                           checked={
                             catalogSelectedSymbols.size === filteredGroupedCatalog.length &&
                             filteredGroupedCatalog.length > 0
@@ -2354,6 +2380,7 @@ export default function Historify() {
                           >
                             <TableCell>
                               <Checkbox
+                                aria-label={`Select ${item.symbol}`}
                                 checked={catalogSelectedSymbols.has(
                                   `${item.symbol}:${item.exchange}`
                                 )}
@@ -2932,8 +2959,9 @@ export default function Historify() {
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label>Name</Label>
+              <Label htmlFor="schedule-name">Name</Label>
               <Input
+                id="schedule-name"
                 value={scheduleName}
                 onChange={(e) => setScheduleName(e.target.value)}
                 placeholder="Daily Watchlist Update"
@@ -2941,8 +2969,9 @@ export default function Historify() {
               />
             </div>
             <div>
-              <Label>Description (optional)</Label>
+              <Label htmlFor="schedule-description">Description (optional)</Label>
               <Input
+                id="schedule-description"
                 value={scheduleDescription}
                 onChange={(e) => setScheduleDescription(e.target.value)}
                 placeholder="Downloads daily data for all watchlist symbols"
@@ -2951,12 +2980,15 @@ export default function Historify() {
             </div>
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Schedule Type</Label>
+                <Label htmlFor="schedule-type">Schedule Type</Label>
                 <Select
                   value={scheduleType}
                   onValueChange={(v) => setScheduleType(v as 'interval' | 'daily')}
                 >
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="schedule-type"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2966,12 +2998,15 @@ export default function Historify() {
                 </Select>
               </div>
               <div>
-                <Label>Data Interval</Label>
+                <Label htmlFor="schedule-data-interval">Data Interval</Label>
                 <Select
                   value={scheduleDataInterval}
                   onValueChange={(v) => setScheduleDataInterval(v as '1m' | 'D')}
                 >
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="schedule-data-interval"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -2985,12 +3020,15 @@ export default function Historify() {
             {scheduleType === 'interval' ? (
               <div className="grid grid-cols-2 gap-4">
                 <div>
-                  <Label>Every</Label>
+                  <Label htmlFor="schedule-every">Every</Label>
                   <Select
                     value={String(scheduleIntervalValue)}
                     onValueChange={(v) => setScheduleIntervalValue(parseInt(v, 10))}
                   >
-                    <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      id="schedule-every"
+                      className="mt-1 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3002,12 +3040,15 @@ export default function Historify() {
                   </Select>
                 </div>
                 <div>
-                  <Label>Unit</Label>
+                  <Label htmlFor="schedule-unit">Unit</Label>
                   <Select
                     value={scheduleIntervalUnit}
                     onValueChange={(v) => setScheduleIntervalUnit(v as 'minutes' | 'hours')}
                   >
-                    <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      id="schedule-unit"
+                      className="mt-1 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3041,7 +3082,10 @@ export default function Historify() {
                       )
                     }}
                   >
-                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      aria-label="Hour"
+                      className="w-20 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3060,7 +3104,10 @@ export default function Historify() {
                       setScheduleTimeOfDay(`${h.toString().padStart(2, '0')}:${v}`)
                     }}
                   >
-                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      aria-label="Minute"
+                      className="w-20 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3087,7 +3134,10 @@ export default function Historify() {
                       )
                     }}
                   >
-                    <SelectTrigger className="w-20 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      aria-label="AM or PM"
+                      className="w-20 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3100,8 +3150,9 @@ export default function Historify() {
             )}
 
             <div>
-              <Label>Lookback Days</Label>
+              <Label htmlFor="schedule-lookback">Lookback Days</Label>
               <Input
+                id="schedule-lookback"
                 type="number"
                 min="1"
                 max="30"
@@ -3207,8 +3258,9 @@ NIFTY24DEC25000CE,NFO"
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label>Symbol</Label>
+              <Label htmlFor="upload-symbol">Symbol</Label>
               <Input
+                id="upload-symbol"
                 value={uploadSymbol}
                 onChange={(e) => setUploadSymbol(e.target.value.toUpperCase())}
                 placeholder="RELIANCE"
@@ -3217,9 +3269,12 @@ NIFTY24DEC25000CE,NFO"
             </div>
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <Label>Exchange</Label>
+                <Label htmlFor="upload-exchange">Exchange</Label>
                 <Select value={uploadExchange} onValueChange={setUploadExchange}>
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="upload-exchange"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3232,9 +3287,12 @@ NIFTY24DEC25000CE,NFO"
                 </Select>
               </div>
               <div>
-                <Label>Interval</Label>
+                <Label htmlFor="upload-interval">Interval</Label>
                 <Select value={uploadInterval} onValueChange={setUploadInterval}>
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="upload-interval"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3249,8 +3307,9 @@ NIFTY24DEC25000CE,NFO"
               </div>
             </div>
             <div>
-              <Label>Data File</Label>
+              <Label htmlFor="upload-file">Data File</Label>
               <Input
+                id="upload-file"
                 ref={fileInputRef}
                 type="file"
                 accept=".csv,.parquet"
@@ -3262,11 +3321,11 @@ NIFTY24DEC25000CE,NFO"
               )}
               <p className="text-xs text-text-2 mt-2">
                 Download sample:{' '}
-                <a href="/historify/api/sample/csv" className="text-brand hover:underline">
+                <a href="/historify/api/sample/csv" className="text-brand underline">
                   CSV
                 </a>
                 {' | '}
-                <a href="/historify/api/sample/parquet" className="text-brand hover:underline">
+                <a href="/historify/api/sample/parquet" className="text-brand underline">
                   Parquet
                 </a>
               </p>
@@ -3298,9 +3357,12 @@ NIFTY24DEC25000CE,NFO"
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-4">
               <div>
-                <Label>Export Format</Label>
+                <Label htmlFor="export-format">Export Format</Label>
                 <Select value={exportFormat} onValueChange={(v: any) => setExportFormat(v)}>
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="export-format"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3311,9 +3373,12 @@ NIFTY24DEC25000CE,NFO"
                 </Select>
               </div>
               <div>
-                <Label>Symbols to Export</Label>
+                <Label htmlFor="export-symbols">Symbols to Export</Label>
                 <Select value={exportSymbols} onValueChange={(v: any) => setExportSymbols(v)}>
-                  <SelectTrigger className="mt-1 max-md:data-[size=default]:h-11">
+                  <SelectTrigger
+                    id="export-symbols"
+                    className="mt-1 max-md:data-[size=default]:h-11"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -3357,6 +3422,7 @@ NIFTY24DEC25000CE,NFO"
                       }}
                     >
                       <Checkbox
+                        aria-label={int}
                         checked={isSelected}
                         className="mb-1"
                         onClick={(e) => e.stopPropagation()}
@@ -3390,6 +3456,7 @@ NIFTY24DEC25000CE,NFO"
                     onChange={(e) => setCustomExportValue(e.target.value)}
                     className="h-8 w-14 text-center max-md:h-11"
                     placeholder="1"
+                    aria-label="Custom interval"
                   />
                   <Select
                     value={customExportUnit}
@@ -3397,7 +3464,10 @@ NIFTY24DEC25000CE,NFO"
                       setCustomExportUnit(v as 'm' | 'h' | 'W' | 'M' | 'Q' | 'Y')
                     }
                   >
-                    <SelectTrigger className="h-8 w-20 max-md:data-[size=default]:h-11">
+                    <SelectTrigger
+                      aria-label="Custom interval unit"
+                      className="h-8 w-20 max-md:data-[size=default]:h-11"
+                    >
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent>
@@ -3536,6 +3606,7 @@ NIFTY24DEC25000CE,NFO"
                           }}
                         >
                           <Checkbox
+                            aria-label={`Select ${item.symbol}`}
                             checked={isSelected}
                             onCheckedChange={() => {
                               setCatalogSelectedSymbols((prev) => {

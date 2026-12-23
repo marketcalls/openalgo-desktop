@@ -11,6 +11,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from '@/components/ui/select'
+import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 import { RULE } from './streamStyles'
 
@@ -98,8 +99,11 @@ export function SymbolsPanel({
               {results.map((result) => (
                 <div
                   key={`${result.exchange}:${result.symbol}`}
-                  className="flex cursor-pointer items-center justify-between gap-3 border-b border-line px-3 py-2 transition-colors last:border-0 hover:bg-raised"
-                  onClick={() => onPick(result.symbol, result.exchange)}
+                  className={cn(
+                    'flex cursor-pointer items-center justify-between gap-3 border-b border-line px-3 py-2 transition-colors last:border-0 hover:bg-raised',
+                    ROW_FOCUS
+                  )}
+                  {...pressable(() => onPick(result.symbol, result.exchange))}
                 >
                   <div className="min-w-0">
                     <span className="font-mono text-sm font-medium text-foreground">
@@ -117,7 +121,7 @@ export function SymbolsPanel({
         </div>
 
         <Select value={searchExchange} onValueChange={onSearchExchangeChange}>
-          <SelectTrigger className="max-md:data-[size=default]:h-11">
+          <SelectTrigger className="max-md:data-[size=default]:h-11" aria-label="Exchange">
             <SelectValue placeholder="All Exchanges" />
           </SelectTrigger>
           <SelectContent>
@@ -143,6 +147,7 @@ export function SymbolsPanel({
             )}
             <button
               type="button"
+              aria-label={`Remove ${key}`}
               onClick={() => onRemove(data.symbol, data.exchange)}
               className="flex size-5 items-center justify-center rounded-sm text-text-2 outline-ring transition-colors hover:bg-pressed hover:text-foreground focus-visible:outline-2 max-md:size-11"
             >

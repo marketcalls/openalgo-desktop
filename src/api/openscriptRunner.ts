@@ -58,6 +58,12 @@ export interface RunningStrategy {
   exchange: string | null
   interval: string | null
   product: string
+  /**
+   * Desktop: the side the run was started on, which it keeps until it ends. The
+   * web stops a run when the mode changes, so its answer has no such field.
+   */
+  mode?: 'live' | 'sandbox'
+  /** Desktop: always null, a run is not a process of its own. */
   pid: number | null
   started_at: string | null
   log: string | null

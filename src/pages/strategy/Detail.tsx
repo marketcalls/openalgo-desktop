@@ -759,9 +759,12 @@ export default function StrategyDetail() {
           </DialogHeader>
           {rotatedToken && (
             <div className="flex flex-col gap-1.5">
-              <Label className={MICRO}>New webhook URL</Label>
+              <Label htmlFor="new-webhook-url" className={MICRO}>
+                New webhook URL
+              </Label>
               <div className="flex items-center gap-2">
                 <Input
+                  id="new-webhook-url"
                   readOnly
                   value={`${hostServer}/strategy/webhook/${rotatedToken}`}
                   className="font-mono text-xs max-md:h-11"

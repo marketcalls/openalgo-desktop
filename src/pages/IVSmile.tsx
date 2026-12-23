@@ -28,6 +28,7 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import {
   Select,
   SelectContent,
@@ -360,7 +361,7 @@ export default function IVSmile() {
       <ToolBand>
         {/* Exchange selector */}
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -378,6 +379,7 @@ export default function IVSmile() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-40 ${CONTROL}`}
             >
@@ -421,7 +423,7 @@ export default function IVSmile() {
           onValueChange={setSelectedExpiry}
           disabled={expiries.length === 0}
         >
-          <SelectTrigger className={`w-full font-mono md:w-40 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Expiry" className={`w-full font-mono md:w-40 ${TRIGGER}`}>
             <SelectValue placeholder="Expiry" />
           </SelectTrigger>
           <SelectContent>
@@ -513,7 +515,7 @@ export default function IVSmile() {
             className={`relative flex min-h-0 flex-col border-t border-line lg:border-t-0 lg:border-l ${RULE}`}
           >
             <PanelHeader title={<h3>IV Near ATM</h3>} />
-            <div className="overflow-auto lg:absolute lg:inset-x-0 lg:top-10 lg:bottom-0">
+            <ScrollBox className="overflow-auto lg:absolute lg:inset-x-0 lg:top-10 lg:bottom-0">
               <table className="w-full text-sm">
                 <thead className="sticky top-0 z-10 bg-raised">
                   <tr className={HEAD_ROW}>
@@ -552,7 +554,7 @@ export default function IVSmile() {
                   ))}
                 </tbody>
               </table>
-            </div>
+            </ScrollBox>
           </section>
         )}
       </div>

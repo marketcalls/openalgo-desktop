@@ -226,7 +226,7 @@ export default function ServerSettings() {
             <div className={MESSAGE_ROW}>
               <Alert variant="destructive">
                 <AlertTriangle aria-hidden="true" />
-                <AlertTitle aria-level={3}>Live market data is not running</AlertTitle>
+                <AlertTitle>Live market data is not running</AlertTitle>
                 <AlertDescription>{feedStatus?.message}</AlertDescription>
               </Alert>
             </div>
@@ -272,9 +272,7 @@ export default function ServerSettings() {
                 <div className={MESSAGE_ROW}>
                   <Alert variant="warning">
                     <AlertTriangle aria-hidden="true" />
-                    <AlertTitle aria-level={3}>
-                      Anyone on your network can reach the login page
-                    </AlertTitle>
+                    <AlertTitle>Anyone on your network can reach the login page</AlertTitle>
                     <AlertDescription>
                       Traffic to other devices is not encrypted: use this only on a network you
                       trust, or reach OpenAlgo through a tunnel with https. Use a strong password
@@ -294,9 +292,7 @@ export default function ServerSettings() {
                 <div className={MESSAGE_ROW}>
                   <Alert variant="warning">
                     <AlertTriangle aria-hidden="true" />
-                    <AlertTitle aria-level={3}>
-                      Update your broker app and trading platforms
-                    </AlertTitle>
+                    <AlertTitle>Update your broker app and trading platforms</AlertTitle>
                     <AlertDescription>
                       A new app port changes the redirect URL your broker app must use and the
                       address your trading platforms and the Python SDK connect to. Update them

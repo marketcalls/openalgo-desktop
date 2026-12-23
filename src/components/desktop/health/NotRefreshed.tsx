@@ -1,6 +1,7 @@
 import { CardContent } from '@/components/ui/card'
+import { readTime } from '@/lib/readTime'
 import { Panel } from './HealthParts'
-import { notRefreshedText, readTime } from './sampleFreshness'
+import { notRefreshedText } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 /**

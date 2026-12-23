@@ -2,12 +2,12 @@
 
 import type * as React from 'react'
 
-import { useSidewaysScrollStop } from '@/hooks/useSidewaysScrollStop'
+import { useScrollStop } from '@/hooks/useScrollStop'
 import { cn } from '@/lib/utils'
 
 function Table({ className, ...props }: React.ComponentProps<'table'>) {
   // Desktop: a table wider than its panel can be scrolled from the keyboard.
-  const scrollStop = useSidewaysScrollStop<HTMLDivElement>()
+  const scrollStop = useScrollStop<HTMLDivElement>()
   return (
     <div
       data-slot="table-container"

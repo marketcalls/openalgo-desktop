@@ -26,6 +26,7 @@ import {
   sideVariant,
   TABLET_TOOL,
 } from '@/components/books-b/bookStyles'
+import { BookStaleNote } from '@/components/desktop/BookStaleNote'
 import { ChartSymbolLink } from '@/components/trading/ChartSymbolLink'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -49,8 +50,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { useBookRead } from '@/hooks/useBookRead'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
+import { csvFileName } from '@/lib/csvFileName'
 import { keyedRows } from '@/lib/rowKeys'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -130,7 +133,7 @@ export default function TradeBook() {
   const [trades, setTrades] = useState<Trade[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+  const { error, stale, read } = useBookRead('trades')
 
   // Filter state
   const [filters, setFilters] = useState<FilterState>({
@@ -207,23 +210,29 @@ export default function TradeBook() {
       }
 
       if (showRefresh) setIsRefreshing(true)
+      const token = read.begin()
 
       try {
         const response = await tradingApi.getTrades(apiKey)
+        if (!read.isCurrent(token)) return
         if (response.status === 'success' && response.data) {
           setTrades(response.data)
-          setError(null)
+          read.succeeded()
         } else {
-          setError(response.message || 'Failed to fetch trades')
+          read.failed(response.message)
         }
       } catch {
-        setError('Failed to fetch trades')
+        if (read.isCurrent(token)) read.failed()
       } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
+        if (read.isCurrent(token)) {
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, and read.forget() is followed by a new read, so it never sticks
+          setIsLoading(false)
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- as the line above
+          setIsRefreshing(false)
+        }
       }
     },
-    [apiKey]
+    [apiKey, read]
   )
 
   useEffect(() => {
@@ -238,10 +247,14 @@ export default function TradeBook() {
   // Listen for mode changes (live/analyze) and refresh data
   useEffect(() => {
     const unsubscribe = onModeChange(() => {
+      // Desktop: the other mode's rows are never shown, counted or acted on as this one's.
+      read.forget()
+      setTrades([])
+      setIsLoading(true)
       fetchTrades()
     })
     return () => unsubscribe()
-  }, [fetchTrades])
+  }, [fetchTrades, read])
 
   const exportToCSV = () => {
     if (sortedAndFilteredTrades.length === 0) {
@@ -278,7 +291,7 @@ export default function TradeBook() {
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      const filename = `tradebook_${new Date().toISOString().split('T')[0]}.csv`
+      const filename = csvFileName('tradebook')
       a.download = filename
       a.click()
       URL.revokeObjectURL(url)
@@ -422,6 +435,8 @@ export default function TradeBook() {
       </div>
 
       {/* Active Filters Bar */}
+      <BookStaleNote stale={stale} />
+
       {hasActiveFilters && (
         <ActiveFiltersRow
           mono

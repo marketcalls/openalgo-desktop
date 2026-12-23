@@ -28,9 +28,9 @@ import { Notice } from '@/components/ui/alert'
 import { CardContent } from '@/components/ui/card'
 import { Skeleton } from '@/components/ui/skeleton'
 import { MISSING, RULE_LINE } from '@/lib/classes'
+import { readTime } from '@/lib/readTime'
 import { cn } from '@/lib/utils'
 import { Panel, STATUS_DOT } from './HealthParts'
-import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 const STORE_NAMES: Record<string, string> = {
@@ -60,6 +60,8 @@ export const FEED_NAMES: Record<string, string> = {
   market_data: 'Broker market data',
   order_updates: 'Broker order updates',
   market_depth: 'Broker market depth',
+  // Dhan's own socket for its 200-level books.
+  market_depth_200: 'Broker 200-level market depth',
 }
 
 const GAP_CAUSES: Record<string, string> = {

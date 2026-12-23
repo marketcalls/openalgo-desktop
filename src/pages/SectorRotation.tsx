@@ -835,7 +835,7 @@ export default function SectorRotation() {
       <div className="min-w-0 space-y-1.5 max-md:basis-full">
         <Label className={MICRO}>Data source</Label>
         <Select value={store.source} onValueChange={(v) => store.setSource(v as 'db' | 'api')}>
-          <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')}>
+          <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')} aria-label="Data source">
             <SelectValue />
           </SelectTrigger>
           <SelectContent>
@@ -903,7 +903,7 @@ export default function SectorRotation() {
         <div className="min-w-0 space-y-1.5 max-md:flex-1 max-md:basis-36">
           <Label className={MICRO}>Benchmark</Label>
           <Select value={store.benchmark} onValueChange={store.setBenchmark}>
-            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')}>
+            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-40')} aria-label="Benchmark">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -923,7 +923,7 @@ export default function SectorRotation() {
             value={store.timeframe}
             onValueChange={(v) => store.setTimeframe(v as 'daily' | 'weekly')}
           >
-            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-32')}>
+            <SelectTrigger className={cn(SELECT_FIELD_SM, 'md:w-32')} aria-label="Timeframe">
               <SelectValue />
             </SelectTrigger>
             <SelectContent>

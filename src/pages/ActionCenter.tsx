@@ -564,7 +564,12 @@ export default function ActionCenterPage() {
           </div>
 
           <TabsList className="col-span-full row-start-2 h-11 border-transparent max-md:w-full max-md:overflow-x-auto md:h-10 md:pl-1 xl:pl-2">
-            <TabsTrigger value="pending" disabled={isLoading} className={TAB}>
+            <TabsTrigger
+              value="pending"
+              disabled={isLoading}
+              className={TAB}
+              aria-controls={undefined}
+            >
               Pending
               {stats.total_pending > 0 && (
                 // Warning, not alarm: it asks for attention and does not pulse.
@@ -573,15 +578,25 @@ export default function ActionCenterPage() {
                 </Badge>
               )}
             </TabsTrigger>
-            <TabsTrigger value="approved" disabled={isLoading} className={TAB}>
+            <TabsTrigger
+              value="approved"
+              disabled={isLoading}
+              className={TAB}
+              aria-controls={undefined}
+            >
               Approved
               {stats.total_approved > 0 && <Badge variant="count">{stats.total_approved}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="rejected" disabled={isLoading} className={TAB}>
+            <TabsTrigger
+              value="rejected"
+              disabled={isLoading}
+              className={TAB}
+              aria-controls={undefined}
+            >
               Rejected
               {stats.total_rejected > 0 && <Badge variant="count">{stats.total_rejected}</Badge>}
             </TabsTrigger>
-            <TabsTrigger value="all" disabled={isLoading} className={TAB}>
+            <TabsTrigger value="all" disabled={isLoading} className={TAB} aria-controls={undefined}>
               All Orders
             </TabsTrigger>
           </TabsList>

@@ -315,7 +315,7 @@ export default function VolSurface() {
       <h1 className="sr-only">Vol Surface</h1>
       <ToolBand>
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -332,6 +332,7 @@ export default function VolSurface() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-[140px] ${CONTROL}`}
             >
@@ -370,7 +371,10 @@ export default function VolSurface() {
         </Popover>
 
         <Select value={strikeCount} onValueChange={setStrikeCount}>
-          <SelectTrigger className={`w-full font-mono max-md:font-sans md:w-[136px] ${TRIGGER}`}>
+          <SelectTrigger
+            aria-label="Strikes"
+            className={`w-full font-mono max-md:font-sans md:w-[136px] ${TRIGGER}`}
+          >
             <SelectValue placeholder="Strikes" />
           </SelectTrigger>
           <SelectContent>

@@ -30,6 +30,7 @@ import {
   CommandList,
 } from '@/components/ui/command'
 import { Popover, PopoverContent, PopoverTrigger } from '@/components/ui/popover'
+import { ScrollBox } from '@/components/ui/scroll-box'
 import {
   Select,
   SelectContent,
@@ -483,7 +484,7 @@ export default function GEXDashboard() {
       <ToolBand>
         {/* Exchange selector */}
         <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-          <SelectTrigger className={`w-full font-mono md:w-24 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Exchange" className={`w-full font-mono md:w-24 ${TRIGGER}`}>
             <SelectValue placeholder="Exchange" />
           </SelectTrigger>
           <SelectContent>
@@ -501,6 +502,7 @@ export default function GEXDashboard() {
             <Button
               variant="outline"
               role="combobox"
+              aria-label="Underlying"
               aria-expanded={underlyingOpen}
               className={`w-full justify-between border-edge bg-raised px-2.5 font-mono font-normal max-md:px-2 md:w-40 ${CONTROL}`}
             >
@@ -544,7 +546,7 @@ export default function GEXDashboard() {
           onValueChange={setSelectedExpiry}
           disabled={expiries.length === 0}
         >
-          <SelectTrigger className={`w-full font-mono md:w-40 ${TRIGGER}`}>
+          <SelectTrigger aria-label="Expiry" className={`w-full font-mono md:w-40 ${TRIGGER}`}>
             <SelectValue placeholder="Expiry" />
           </SelectTrigger>
           <SelectContent>
@@ -703,7 +705,7 @@ export default function GEXDashboard() {
       {gexData?.chain && gexData.chain.length > 0 && (
         <section>
           <PanelHeader title={<h3>GEX Table</h3>} />
-          <div className="max-h-[500px] overflow-auto">
+          <ScrollBox className="max-h-[500px] overflow-auto">
             <table className="w-full text-sm">
               <thead className="sticky top-0 z-10 bg-raised">
                 <tr className={HEAD_ROW}>
@@ -749,7 +751,7 @@ export default function GEXDashboard() {
                 </tr>
               </tfoot>
             </table>
-          </div>
+          </ScrollBox>
         </section>
       )}
       <ToolModelNote model="gex" strikes={gexData?.chain?.length ?? 0} />

@@ -90,6 +90,7 @@ export function StreamBand({
       className="flex shrink-0 items-center gap-2 text-sm text-foreground max-md:h-11 max-md:basis-full"
     >
       <Switch
+        aria-label="Auto-reconnect"
         checked={autoReconnect}
         onCheckedChange={onAutoReconnectChange}
         className={SWITCH_TOUCH}
@@ -249,6 +250,7 @@ export function ConsolePanel({
             variant="ghost"
             size="icon-xs"
             onClick={onClear}
+            aria-label="Clear console"
             className="max-md:size-11 max-md:[&_svg:not([class*=size-])]:size-5"
           >
             <Trash2 />

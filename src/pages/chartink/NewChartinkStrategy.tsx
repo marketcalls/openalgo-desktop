@@ -172,7 +172,7 @@ export default function NewChartinkStrategy() {
                 value={formData.strategy_type}
                 onValueChange={(value) => setFormData({ ...formData, strategy_type: value })}
               >
-                <SelectTrigger className={TRIGGER}>
+                <SelectTrigger id="strategy_type" className={TRIGGER}>
                   <SelectValue placeholder="Select type" />
                 </SelectTrigger>
                 <SelectContent>

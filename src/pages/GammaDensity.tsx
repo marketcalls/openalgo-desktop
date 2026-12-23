@@ -361,7 +361,7 @@ export default function GammaDensity() {
           <>
             {/* Exchange selector */}
             <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Exchange" className={cn('w-24', TOOL_SELECT)}>
                 <SelectValue placeholder="Exchange" />
               </SelectTrigger>
               <SelectContent>
@@ -379,6 +379,7 @@ export default function GammaDensity() {
                 <Button
                   variant="outline"
                   role="combobox"
+                  aria-label="Underlying"
                   aria-expanded={underlyingOpen}
                   className={cn('w-38', TOOL_COMBOBOX)}
                 >
@@ -419,7 +420,7 @@ export default function GammaDensity() {
               onValueChange={setSelectedExpiry}
               disabled={expiries.length === 0}
             >
-              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Expiry" className={cn('w-38', TOOL_SELECT)}>
                 <SelectValue placeholder="Expiry" />
               </SelectTrigger>
               <SelectContent>

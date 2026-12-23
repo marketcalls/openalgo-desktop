@@ -483,7 +483,7 @@ export default function OIRange() {
           <>
             {/* Exchange selector */}
             <Select value={selectedExchange} onValueChange={setSelectedExchange}>
-              <SelectTrigger className={cn('w-24', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Exchange" className={cn('w-24', TOOL_SELECT)}>
                 <SelectValue placeholder="Exchange" />
               </SelectTrigger>
               <SelectContent>
@@ -501,6 +501,7 @@ export default function OIRange() {
                 <Button
                   variant="outline"
                   role="combobox"
+                  aria-label="Underlying"
                   aria-expanded={underlyingOpen}
                   className={cn('w-38', TOOL_COMBOBOX)}
                 >
@@ -541,7 +542,7 @@ export default function OIRange() {
               onValueChange={setSelectedExpiry}
               disabled={expiries.length === 0}
             >
-              <SelectTrigger className={cn('w-38', TOOL_SELECT)}>
+              <SelectTrigger aria-label="Expiry" className={cn('w-38', TOOL_SELECT)}>
                 <SelectValue placeholder="Expiry" />
               </SelectTrigger>
               <SelectContent>
@@ -583,7 +584,9 @@ export default function OIRange() {
       <div className="border-line bg-surface grid grid-cols-2 items-end gap-x-3 gap-y-3 border-b px-3 py-2 [--tw-border-style:var(--rule-style)] md:flex md:flex-wrap md:items-center md:gap-x-6 md:gap-y-2 xl:px-4">
         {/* Min strike */}
         <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-2">
-          <span className={RANGE_LABEL}>Min Strike</span>
+          <label htmlFor="oirange-min-strike" className={RANGE_LABEL}>
+            Min Strike
+          </label>
           <div className={STEPPER}>
             <Button
               variant="ghost"
@@ -596,6 +599,7 @@ export default function OIRange() {
               <Minus className="h-4 w-4" />
             </Button>
             <Input
+              id="oirange-min-strike"
               type="number"
               className={STEPPER_INPUT}
               value={minStrike ?? ''}
@@ -620,7 +624,9 @@ export default function OIRange() {
 
         {/* Max strike */}
         <div className="flex min-w-0 flex-col gap-1 md:flex-row md:items-center md:gap-2">
-          <span className={RANGE_LABEL}>Max Strike</span>
+          <label htmlFor="oirange-max-strike" className={RANGE_LABEL}>
+            Max Strike
+          </label>
           <div className={STEPPER}>
             <Button
               variant="ghost"
@@ -633,6 +639,7 @@ export default function OIRange() {
               <Minus className="h-4 w-4" />
             </Button>
             <Input
+              id="oirange-max-strike"
               type="number"
               className={STEPPER_INPUT}
               value={maxStrike ?? ''}

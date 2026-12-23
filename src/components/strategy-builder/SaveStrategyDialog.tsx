@@ -108,6 +108,7 @@ export function SaveStrategyDialog({
           <div className="space-y-1">
             <label className={MICRO_LABEL}>Strategy Name</label>
             <Input
+              aria-label="Strategy Name"
               value={name}
               onChange={(e) => setName(e.target.value)}
               placeholder="e.g. NIFTY Bull Call Spread"
@@ -129,6 +130,7 @@ export function SaveStrategyDialog({
                   <button
                     key={opt.value}
                     type="button"
+                    aria-pressed={selected}
                     onClick={() => setWatchlist(opt.value)}
                     className={cn(
                       'flex flex-col items-start gap-1 rounded-md border p-3 text-left transition-colors',

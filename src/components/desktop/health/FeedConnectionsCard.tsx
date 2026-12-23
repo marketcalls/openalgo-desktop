@@ -9,8 +9,8 @@
 
 import { Fragment } from 'react'
 import type { BrokerFeedLosses, CurrentMetrics, FeedConnection, HealthLevel } from '@/api/health'
+import { readTime } from '@/lib/readTime'
 import { AppCard, FEED_NAMES, Row } from './AppHealthCards'
-import { readTime } from './sampleFreshness'
 import type { HealthRead } from './useHealthReads'
 
 /** What ended the connection, as `DropCause::name` reports it. */
@@ -102,7 +102,8 @@ function feedName(f: Feed): string {
 const SENTENCE_NAMES: Record<string, { feed: string; paused: string }> = {
   market_data: { feed: 'market data feed', paused: 'prices' },
   order_updates: { feed: 'order update feed', paused: 'order updates' },
-  market_depth: { feed: 'market depth feed', paused: 'market depth' },
+  market_depth: { feed: 'market depth feed', paused: 'market depth updates' },
+  market_depth_200: { feed: '200-level market depth feed', paused: '200-level depth updates' },
 }
 
 function inSentence(f: Feed): { feed: string; paused: string } {
