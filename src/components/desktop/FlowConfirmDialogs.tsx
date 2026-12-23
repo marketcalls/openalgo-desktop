@@ -8,6 +8,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from '@/components/ui/alert-dialog'
+import { buttonVariants } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 
 /**
  * Desktop departure from the web's /flow list (parity F-120, F-137, lead
@@ -23,7 +25,7 @@ interface ConfirmProps {
   onConfirm: () => void
 }
 
-const DESTRUCTIVE = 'bg-destructive text-destructive-foreground hover:bg-destructive/90'
+const DESTRUCTIVE = cn(buttonVariants({ variant: 'destructive' }), 'max-md:h-11')
 
 export function DeleteWorkflowDialog({
   name,
@@ -44,7 +46,7 @@ export function DeleteWorkflowDialog({
                 cannot be undone. Export it first if you may want it back.
               </p>
               {isActive && (
-                <p className="font-medium text-destructive">
+                <p className="font-medium text-loss">
                   It is active now: it stops, and alerts sent to its webhook URL are refused.
                 </p>
               )}
@@ -52,7 +54,7 @@ export function DeleteWorkflowDialog({
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} className={DESTRUCTIVE}>
             Delete workflow
           </AlertDialogAction>
@@ -74,7 +76,7 @@ export function RegenerateWebhookDialog({ open, onOpenChange, onConfirm }: Confi
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>
-          <AlertDialogCancel>Cancel</AlertDialogCancel>
+          <AlertDialogCancel className="max-md:h-11">Cancel</AlertDialogCancel>
           <AlertDialogAction onClick={onConfirm} className={DESTRUCTIVE}>
             Regenerate
           </AlertDialogAction>
