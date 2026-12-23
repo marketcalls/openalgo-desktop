@@ -38,9 +38,12 @@ export function FlowWebhookReachability({
 }) {
   if (!webhookUrl || !isLocalWebhookUrl(webhookUrl)) return null
   return (
-    <Alert variant="destructive" className={compact ? 'p-2' : undefined}>
-      <AlertTriangle className="h-4 w-4" />
-      <AlertDescription className={compact ? 'text-[10px] leading-snug' : undefined}>
+    <Alert
+      variant="destructive"
+      className={compact ? 'p-2 text-xs leading-4 [&>svg]:top-2 [&>svg]:left-2' : undefined}
+    >
+      <AlertTriangle aria-hidden="true" />
+      <AlertDescription className={compact ? 'text-xs leading-4' : undefined}>
         <span>
           <strong>Webhook URL not accessible!</strong> TradingView, Chartink and other services
           cannot send alerts to this computer's own address. Turn on the{' '}

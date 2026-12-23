@@ -9,8 +9,8 @@ describe('ExecutionLogPanel on the desktop', () => {
     render(
       <ExecutionLogPanel logs={[warn as unknown as LogEntry]} status="success" onClose={() => {}} />
     )
-    const line = screen.getByText('Spread is wide')
-    expect(line.className).toContain('text-amber-500')
-    expect(line.closest('.rounded-lg')?.className).toContain('border-amber-500/30')
+    const line = screen.getByText('Spread is wide').parentElement
+    expect(line?.className).toContain('bg-warning-soft')
+    expect(line?.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle-alert')
   })
 })

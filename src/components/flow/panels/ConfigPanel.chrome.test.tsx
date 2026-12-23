@@ -179,9 +179,9 @@ describe('LOG_LEVELS (F-501)', () => {
     expect(offered('Log Level')).toEqual(['Info', 'Warning', 'Error'])
     const colour = (name: string) =>
       within(screen.getByRole('option', { name })).getByText(name).className
-    expect(colour('Info')).toBe('text-blue-400')
-    expect(colour('Warning')).toBe('text-yellow-400')
-    expect(colour('Error')).toBe('text-red-400')
+    expect(colour('Info')).toBe('text-text-2')
+    expect(colour('Warning')).toBe('text-warning')
+    expect(colour('Error')).toBe('text-loss')
     fireEvent.click(screen.getByRole('option', { name: 'Warning' }))
     expect(stored().level).toBe('warn')
   })
@@ -241,15 +241,15 @@ describe('CONDITION_TYPES (F-501)', () => {
 
     fireEvent.click(within(box).getByRole('button', { name: 'Exit' }))
     expect(stored().conditionType).toBe('exit')
-    expect(within(box).getByRole('button', { name: 'Exit' })).toHaveClass('text-red-600')
+    expect(within(box).getByRole('button', { name: 'Exit' })).toHaveClass('border-foreground')
 
     fireEvent.click(within(box).getByRole('button', { name: 'Entry' }))
     expect(stored().conditionType).toBe('entry')
-    expect(within(box).getByRole('button', { name: 'Entry' })).toHaveClass('text-green-600')
+    expect(within(box).getByRole('button', { name: 'Entry' })).toHaveClass('border-foreground')
 
     fireEvent.click(within(box).getByRole('button', { name: 'Custom' }))
     expect(stored().conditionType).toBe('custom')
-    expect(within(box).getByRole('button', { name: 'Custom' })).toHaveClass('bg-primary')
+    expect(within(box).getByRole('button', { name: 'Custom' })).toHaveClass('border-foreground')
   })
 })
 
@@ -271,7 +271,7 @@ describe('HTTP_METHODS (F-501)', () => {
     ]) {
       fireEvent.click(within(box).getByRole('button', { name: label }))
       expect(stored().method).toBe(value)
-      expect(within(box).getByRole('button', { name: label })).toHaveClass('bg-primary')
+      expect(within(box).getByRole('button', { name: label })).toHaveClass('border-foreground')
     }
   })
 })

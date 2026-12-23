@@ -118,7 +118,7 @@ describe('log (F-602)', () => {
     const options = openSelect('Log Level')
     expect(texts(options)).toEqual(['Info', 'Warning', 'Error'])
     const colour = (o: HTMLElement) => within(o).getByText(o.textContent ?? '').className
-    expect(options.map(colour)).toEqual(['text-blue-400', 'text-yellow-400', 'text-red-400'])
+    expect(options.map(colour)).toEqual(['text-text-2', 'text-warning', 'text-loss'])
     pick('Warning')
     expect(stored().level).toBe('warn')
   })
@@ -297,11 +297,11 @@ describe('httpRequest (F-607)', () => {
 
   it('lights no method until one is stored, and stores DEL as DELETE', () => {
     openPanel('httpRequest')
-    for (const name of METHODS) expect(method(name)).not.toHaveClass('bg-primary')
+    for (const name of METHODS) expect(method(name)).not.toHaveClass('border-foreground')
     fireEvent.click(method('DEL'))
     expect(stored().method).toBe('DELETE')
-    expect(method('DEL')).toHaveClass('bg-primary')
-    expect(method('GET')).not.toHaveClass('bg-primary')
+    expect(method('DEL')).toHaveClass('border-foreground')
+    expect(method('GET')).not.toHaveClass('border-foreground')
   })
 
   it.each([
@@ -312,7 +312,7 @@ describe('httpRequest (F-607)', () => {
     ['PATCH', 'PATCH', true],
   ])('a %s request (button %s) shows a body: %s', (storedMethod, button, hasBody) => {
     openPanel('httpRequest', { method: storedMethod })
-    expect(method(button)).toHaveClass('bg-primary')
+    expect(method(button)).toHaveClass('border-foreground')
     expect(labelled('Body (JSON)') !== null).toBe(hasBody)
   })
 

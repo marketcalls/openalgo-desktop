@@ -28,6 +28,7 @@ import {
 } from '@/components/ui/select'
 import { Switch } from '@/components/ui/switch'
 import { INDICATOR_PARAMS, type IndicatorParam } from '@/lib/flow/constants'
+import { FIELD_INPUT, FIELD_LABEL, FIELD_SELECT } from './inspectorStyles'
 
 interface IndicatorParamsFieldsProps {
   indicatorName: string
@@ -115,10 +116,11 @@ export function IndicatorParamsFields({
   const renderField = (spec: IndicatorParam) => {
     if (spec.type === 'bool') {
       return (
-        <div key={spec.name} className="flex items-center justify-between rounded-lg border p-3">
-          <Label className="text-xs" htmlFor={idFor(spec.name)}>
-            {spec.label}
-          </Label>
+        <div
+          key={spec.name}
+          className="border-line flex items-center justify-between rounded-md border p-3"
+        >
+          <Label htmlFor={idFor(spec.name)}>{spec.label}</Label>
           <Switch
             id={idFor(spec.name)}
             checked={Boolean(current(spec))}
@@ -131,11 +133,11 @@ export function IndicatorParamsFields({
     if (spec.choices) {
       return (
         <div key={spec.name} className="space-y-2">
-          <Label className="text-xs" htmlFor={idFor(spec.name)}>
+          <Label className={FIELD_LABEL} htmlFor={idFor(spec.name)}>
             {spec.label}
           </Label>
           <Select value={String(current(spec))} onValueChange={(v) => commit(spec.name, v)}>
-            <SelectTrigger id={idFor(spec.name)} className="h-8">
+            <SelectTrigger id={idFor(spec.name)} className={FIELD_SELECT}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -153,12 +155,12 @@ export function IndicatorParamsFields({
     if (spec.type === 'string') {
       return (
         <div key={spec.name} className="space-y-2">
-          <Label className="text-xs" htmlFor={idFor(spec.name)}>
+          <Label className={FIELD_LABEL} htmlFor={idFor(spec.name)}>
             {spec.label}
           </Label>
           <Input
             id={idFor(spec.name)}
-            className="h-8"
+            className={FIELD_INPUT}
             placeholder={String(spec.default)}
             value={String(current(spec))}
             onChange={(e) => commit(spec.name, e.target.value)}
@@ -170,14 +172,14 @@ export function IndicatorParamsFields({
     const draft = drafts[spec.name]
     return (
       <div key={spec.name} className="space-y-2">
-        <Label className="text-xs" htmlFor={idFor(spec.name)}>
+        <Label className={FIELD_LABEL} htmlFor={idFor(spec.name)}>
           {spec.label}
         </Label>
         <Input
           id={idFor(spec.name)}
           type="number"
           step={spec.type === 'float' ? 'any' : 1}
-          className="h-8"
+          className={FIELD_INPUT}
           placeholder={String(spec.default)}
           value={draft ?? String(current(spec))}
           onChange={(e) => {
@@ -201,14 +203,14 @@ export function IndicatorParamsFields({
   return (
     <div className="space-y-3">
       <div className="flex items-center justify-between">
-        <Label className="text-xs" htmlFor={showJson ? jsonId : undefined}>
+        <Label className={FIELD_LABEL} htmlFor={showJson ? jsonId : undefined}>
           Parameters
         </Label>
         <Button
           type="button"
           variant="ghost"
           size="sm"
-          className="h-6 px-2 text-[10px]"
+          className="h-6 px-2 text-xs"
           onClick={() => setJsonMode((m) => !m)}
           // Desktop: "Use fields" would do nothing here; say why instead.
           disabled={blockedReason !== null}
@@ -222,27 +224,27 @@ export function IndicatorParamsFields({
         <div className="space-y-2">
           <Input
             id={jsonId}
-            className="h-8"
+            className={FIELD_INPUT}
             placeholder='{"period": 14}'
             value={value}
             onChange={(e) => onChange(e.target.value)}
           />
           {error ? (
-            <p className="text-[10px] text-destructive">{error}</p>
+            <p className="text-xs text-loss">{error}</p>
           ) : (
-            <p className="text-[10px] text-muted-foreground">
+            <p className="text-xs text-text-2">
               Raw kwargs passed to the indicator. Use this for {'{{variable}}'} references, which
               are interpolated before the JSON is parsed - the fields view cannot represent them.
             </p>
           )}
           {blockedReason !== null && (
-            <p id={reasonId} className="text-[10px] text-muted-foreground">
+            <p id={reasonId} className="text-text-2 text-xs leading-4">
               {blockedReason}
             </p>
           )}
         </div>
       ) : specs.length === 0 ? (
-        <p className="text-[10px] text-muted-foreground">This indicator takes no parameters.</p>
+        <p className="text-xs text-text-2">This indicator takes no parameters.</p>
       ) : (
         <div className="space-y-3">{specs.map(renderField)}</div>
       )}

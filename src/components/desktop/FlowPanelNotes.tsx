@@ -12,7 +12,7 @@
  */
 export function FlowUnusedAlertFieldsNote() {
   return (
-    <p className="text-[10px] text-muted-foreground">
+    <p className="text-xs leading-4 text-text-2">
       Play Sound and Alert Message are saved with the workflow so it moves between OpenAlgo web and
       the desktop unchanged, but neither is used when the alert fires: the alert runs the nodes
       wired after it. Add a Telegram or WhatsApp node to be told.
@@ -28,7 +28,7 @@ export function FlowUnusedAlertFieldsNote() {
  */
 export function FlowHistoryDaysNote() {
   return (
-    <p className="text-[10px] text-muted-foreground">
+    <p className="text-xs leading-4 text-text-2">
       How many days of candles to fetch. Required: with no days the node stops before asking the
       broker.
     </p>

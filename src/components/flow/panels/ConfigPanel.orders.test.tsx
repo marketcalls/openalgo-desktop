@@ -107,7 +107,7 @@ describe('placeOrder (F-540)', () => {
     expect(fieldUnder('Quantity')).toHaveAttribute('min', '1')
     expect(triggerUnder('Price Type')).toHaveTextContent('Market')
     for (const side of ['BUY', 'SELL']) {
-      expect(screen.getByRole('button', { name: side })).toHaveClass('bg-muted')
+      expect(screen.getByRole('button', { name: side })).toHaveClass('border-edge')
     }
     expect(stored()).toEqual({ symbol: 'SBIN' })
   })

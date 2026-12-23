@@ -69,7 +69,7 @@ describe('a node type with no form (F-619)', () => {
   it('shows its palette label and description, then a Node Label box', () => {
     const { container } = openPanel('paletteOnly')
     expect(title()).toBe('Palette Only')
-    const card = screen.getByText('Palette Only', { selector: 'p' }).closest('.rounded-lg')
+    const card = screen.getByText('Palette Only', { selector: 'p' }).closest('.bg-raised')
     expect(card).not.toBeNull()
     expect(card).toHaveTextContent('A palette entry the panel has no form for')
     expect(card?.querySelector('svg')).not.toBeNull()
@@ -120,7 +120,7 @@ describe('the Node ID footer (F-620)', () => {
 describe('F-619: the card shows the info icon', () => {
   it('draws the Info icon beside the palette label', () => {
     openPanel('paletteOnly')
-    const card = screen.getByText('Palette Only', { selector: 'p' }).closest('.rounded-lg')
+    const card = screen.getByText('Palette Only', { selector: 'p' }).closest('.bg-raised')
     expect(card?.querySelector('svg')).toHaveClass('lucide-info')
   })
 })
