@@ -45,7 +45,7 @@ describe('FAQ brokers', () => {
     await userEvent.click(screen.getByRole('button', { name: 'What is OpenAlgo?' }))
     expect(
       await screen.findByText(
-        new RegExp(`across ${BROKER_COUNT} broker plugins: ${BROKER_COUNT - 2} securities`)
+        new RegExp(`across ${BROKER_COUNT} broker plugins, Indian brokers and crypto exchanges`)
       )
     ).toBeInTheDocument()
   })

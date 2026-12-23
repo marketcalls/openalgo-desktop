@@ -1,6 +1,6 @@
 import { ExternalLink } from 'lucide-react'
 import { Button } from '@/components/ui/button'
-import { Card, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 
 /** The newest release's page, which lists every installer and its checksums. */
 export const DESKTOP_LATEST_RELEASE_URL =
@@ -17,26 +17,24 @@ export const DESKTOP_LATEST_RELEASE_URL =
 export function DownloadThisApp() {
   return (
     <Card id="openalgo-desktop" className="scroll-mt-24">
-      <CardHeader>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1.5">
-            <CardTitle className="text-2xl" role="heading" aria-level={2}>
-              OpenAlgo Desktop
-            </CardTitle>
-            <CardDescription>
-              This is the app you are using. New versions come as an in-app update, so there is
-              nothing to download here. To install OpenAlgo Desktop on another computer, download it
-              from the release page.
-            </CardDescription>
-          </div>
-          <Button variant="outline" size="sm" asChild className="shrink-0">
-            <a href={DESKTOP_LATEST_RELEASE_URL} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="mr-2 h-4 w-4" />
-              Release page
-            </a>
-          </Button>
+      <div className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between md:p-6">
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <h2 className="text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground font-stretch-[112.5%]">
+            OpenAlgo Desktop
+          </h2>
+          <p className="text-sm leading-5 text-text-2">
+            This is the app you are using. New versions come as an in-app update, so there is
+            nothing to download here. To install OpenAlgo Desktop on another computer, download it
+            from the release page.
+          </p>
         </div>
-      </CardHeader>
+        <Button variant="outline" asChild className="shrink-0 self-start max-md:h-11">
+          <a href={DESKTOP_LATEST_RELEASE_URL} target="_blank" rel="noopener noreferrer">
+            <ExternalLink />
+            Release page
+          </a>
+        </Button>
+      </div>
     </Card>
   )
 }

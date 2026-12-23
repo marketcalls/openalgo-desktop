@@ -7,7 +7,7 @@ import Download from './Download'
 expect.extend(toHaveNoViolations)
 
 function cardOf(name: string): HTMLElement {
-  const heading = screen.getByText(name, { selector: '[data-slot="card-title"]' })
+  const heading = screen.getByRole('heading', { level: 2, name })
   const card = heading.closest<HTMLElement>('[data-slot="card"]')
   if (!card) throw new Error(`no card for ${name}`)
   return card
@@ -28,7 +28,7 @@ describe('Download page', () => {
       within(cardOf('Chrome Plugin')).getByRole('link', { name: /Download ZIP/ })
     ).toHaveAttribute(
       'href',
-      'https://github.com/marketcalls/openalgo-chrome/releases/download/v1.0/openalgo-chrome.zip'
+      'https://github.com/marketcalls/openalgo-chrome/releases/download/v2.0.1/openalgo-chrome-v2.0.1.zip'
     )
     expect(
       within(cardOf('Excel Add-in')).getByRole('link', { name: /Download EXE/ })
@@ -55,6 +55,40 @@ describe('Download page', () => {
       DESKTOP_LATEST_RELEASE_URL
     )
     expect(screen.getByText(/On this computer, your OpenAlgo is this app\./)).toBeVisible()
+  })
+
+  it('opens with the header Home and FAQ open with, Download marked current', () => {
+    render(<Download />)
+
+    const header = screen.getByRole('banner')
+    expect(within(header).getByRole('link', { name: 'Home' })).toHaveAttribute('href', '/')
+    expect(within(header).getByRole('link', { name: 'FAQ' })).toHaveAttribute('href', '/faq')
+    expect(within(header).getByRole('link', { name: 'Download' })).toHaveAttribute(
+      'aria-current',
+      'page'
+    )
+  })
+
+  it('keeps every way to use OpenAlgo, with the Play and TV links', () => {
+    render(<Download />)
+
+    const ways = screen.getByText('Ways to use OpenAlgo').nextElementSibling
+    if (!(ways instanceof HTMLElement)) throw new Error('the ways list is missing')
+    expect(
+      within(ways)
+        .getAllByRole('term')
+        .map((term) => term.textContent)
+    ).toEqual(['OpenAlgo web', 'OpenAlgo Desktop', 'Android', 'Android TV', 'iOS'])
+    expect(within(ways).getByRole('link', { name: 'Google Play' })).toHaveAttribute(
+      'href',
+      'https://play.google.com/store/apps/details?id=in.openalgo.mobile'
+    )
+    expect(within(ways).getByRole('link', { name: 'How to install' })).toHaveAttribute(
+      'href',
+      'https://docs.openalgo.in/trading-platform/tv-app'
+    )
+    // Desktop: the page the trader reads is the app, not OpenAlgo web.
+    expect(ways).toHaveTextContent('The whole platform on your own computer. You are using it now.')
   })
 
   it('has no accessibility violations', async () => {

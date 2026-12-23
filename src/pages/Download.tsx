@@ -1,10 +1,13 @@
-import { Apple, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
+import { Apple, Circle, Download as DownloadIcon, ExternalLink, Monitor } from 'lucide-react'
 import { type ReactNode, useState } from 'react'
 import { Link } from 'react-router'
 import { DownloadThisApp } from '@/components/desktop/DownloadThisApp'
+import { Footer } from '@/components/layout/Footer'
+import { PublicHeader } from '@/components/public/PublicHeader'
+import { DISPLAY, RULE, TEXT_LINK } from '@/components/public/publicStyles'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card'
+import { Card } from '@/components/ui/card'
 import {
   Table,
   TableBody,
@@ -14,6 +17,7 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { cn } from '@/lib/utils'
 
 type Platform = 'windows' | 'mac' | 'linux'
 
@@ -48,7 +52,7 @@ interface Product {
 
 function Code({ children }: { children: ReactNode }) {
   return (
-    <code className="rounded bg-muted px-1 py-0.5 font-mono text-xs text-foreground">
+    <code className="rounded-sm bg-raised px-1 py-px font-mono text-xs text-foreground [overflow-wrap:anywhere]">
       {children}
     </code>
   )
@@ -56,21 +60,57 @@ function Code({ children }: { children: ReactNode }) {
 
 function ExternalTextLink({ href, children }: { href: string; children: ReactNode }) {
   return (
-    <a
-      href={href}
-      target="_blank"
-      rel="noopener noreferrer"
-      className="text-primary underline-offset-4 hover:underline"
-    >
+    <a href={href} target="_blank" rel="noopener noreferrer" className={TEXT_LINK}>
       {children}
     </a>
   )
 }
 
-const FASTSCALPER_VERSION = '0.1.0'
-const fastscalperBase = `https://github.com/marketcalls/fastscalper-tauri/releases/download/v${FASTSCALPER_VERSION}`
+// Every way to reach one OpenAlgo. The phone and TV apps sign in to the trader's
+// own server with a code approved in Admin, Device sign-in.
+const WAYS_TO_USE: { name: string; detail: ReactNode }[] = [
+  { name: 'OpenAlgo web', detail: 'On your own server, in any browser.' },
+  {
+    name: 'OpenAlgo Desktop',
+    // Desktop: this page is part of the app, not of a server's site.
+    detail: 'The whole platform on your own computer. You are using it now.',
+  },
+  {
+    name: 'Android',
+    detail: (
+      <>
+        Phone app on{' '}
+        <ExternalTextLink href="https://play.google.com/store/apps/details?id=in.openalgo.mobile">
+          Google Play
+        </ExternalTextLink>
+        . Signs in to your OpenAlgo with a code.
+      </>
+    ),
+  },
+  {
+    name: 'Android TV',
+    detail: (
+      <>
+        Charts on your TV, signed in with a code.{' '}
+        <ExternalTextLink href="https://docs.openalgo.in/trading-platform/tv-app">
+          How to install
+        </ExternalTextLink>
+        .
+      </>
+    ),
+  },
+  { name: 'iOS', detail: 'Coming soon.' },
+]
 
-const CHROME_PLUGIN_VERSION = '1.0'
+const FASTSCALPER_VERSION = '0.1.1'
+const fastscalperBase = `https://github.com/marketcalls/fastscalper-tauri/releases/download/v${FASTSCALPER_VERSION}`
+const fastscalperFile = (suffix: string) =>
+  `${fastscalperBase}/FastScalper_${FASTSCALPER_VERSION}_${suffix}`
+const fastscalperRpm = (arch: string) =>
+  `${fastscalperBase}/FastScalper-${FASTSCALPER_VERSION}-1.${arch}.rpm`
+
+const CHROME_PLUGIN_VERSION = '2.0.1'
+const chromePluginZip = `openalgo-chrome-v${CHROME_PLUGIN_VERSION}.zip`
 const EXCEL_ADDIN_VERSION = '1.0.7'
 
 // Desktop: OpenAlgo Desktop's own entry (its installers, version and notes)
@@ -87,42 +127,57 @@ const products: Product[] = [
     downloads: {
       windows: [
         {
-          platform: 'Windows (MSI)',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_x64_en-US.msi`,
-          label: 'Download MSI',
+          platform: 'Windows 10 / 11 (x64)',
+          url: fastscalperFile('x64-setup.exe'),
+          label: 'Download EXE',
         },
         {
-          platform: 'Windows (EXE)',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_x64-setup.exe`,
-          label: 'Download EXE',
+          platform: 'Windows, for all users or managed installs (MSI)',
+          url: fastscalperFile('x64_en-US.msi'),
+          label: 'Download MSI',
         },
       ],
       mac: [
         {
-          platform: 'Mac Universal',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_universal.dmg`,
+          platform: 'macOS Apple Silicon (M1 and later)',
+          url: fastscalperFile('aarch64.dmg'),
           label: 'Download DMG',
         },
         {
-          platform: 'Mac Universal (Portable)',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_universal_mac.zip`,
-          label: 'Download ZIP',
+          platform: 'macOS Intel',
+          url: fastscalperFile('x64.dmg'),
+          label: 'Download DMG',
         },
       ],
       linux: [
         {
-          platform: 'Ubuntu / Debian',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_amd64.deb`,
+          platform: 'Ubuntu / Debian x64',
+          url: fastscalperFile('amd64.deb'),
           label: 'Download DEB',
         },
         {
-          platform: 'Fedora / Red Hat',
-          url: `${fastscalperBase}/fastscalper-${FASTSCALPER_VERSION}-1.x86_64.rpm`,
+          platform: 'Ubuntu / Debian ARM64',
+          url: fastscalperFile('arm64.deb'),
+          label: 'Download DEB',
+        },
+        {
+          platform: 'Fedora / Red Hat x64',
+          url: fastscalperRpm('x86_64'),
           label: 'Download RPM',
         },
         {
-          platform: 'AppImage',
-          url: `${fastscalperBase}/fastscalper_${FASTSCALPER_VERSION}_amd64.AppImage`,
+          platform: 'Fedora / Red Hat ARM64',
+          url: fastscalperRpm('aarch64'),
+          label: 'Download RPM',
+        },
+        {
+          platform: 'AppImage x64',
+          url: fastscalperFile('amd64.AppImage'),
+          label: 'Download AppImage',
+        },
+        {
+          platform: 'AppImage ARM64',
+          url: fastscalperFile('aarch64.AppImage'),
           label: 'Download AppImage',
         },
       ],
@@ -132,14 +187,15 @@ const products: Product[] = [
         title: 'Trading',
         items: [
           'One-click Long Entry, Long Exit, Short Entry and Short Exit (LE, LX, SE, SX).',
+          'Each order is a market order placed through your OpenAlgo.',
           'CNC, MIS and NRML products.',
-          'Voice alerts confirm each order, and can be turned off.',
+          'Voice alerts confirm each order, if you turn them on.',
         ],
       },
       {
         title: 'Settings',
         items: [
-          'API key and host URL of your OpenAlgo.',
+          'API key and host URL of your OpenAlgo, with a button to test the connection.',
           'Exchange and product.',
           'Settings are kept between sessions.',
         ],
@@ -147,11 +203,16 @@ const products: Product[] = [
       {
         title: 'Platforms',
         items: [
-          'Windows.',
-          'Intel and Apple Silicon Macs (one universal build).',
-          'Ubuntu, Debian and Fedora.',
+          'Windows 10 and 11.',
+          'Apple Silicon and Intel Macs, macOS 10.15 or later.',
+          'Ubuntu, Debian, Fedora and other Linux, on x64 or ARM.',
         ],
       },
+    ],
+    notes: [
+      'The installers are not code-signed yet, so Windows and macOS show a warning the first time the app is opened. The release notes say how to open it.',
+      'If the network fails during an order, FastScalper does not send it again. Check the order book before you try again.',
+      'Upgrading from 0.1.0? If Settings opens empty, enter your host URL and API key once, then check the exchange and product.',
     ],
   },
   {
@@ -160,12 +221,12 @@ const products: Product[] = [
     version: CHROME_PLUGIN_VERSION,
     license: 'MIT',
     description:
-      'Trade from your browser. The extension adds a small row of LE, LX, SE and SX buttons to any web page you are reading, and sends each order to your OpenAlgo.',
+      'Trade from your browser. The extension adds a small bar of LE, LX, SE and SX buttons to the web pages you choose and a trading panel to the Chrome toolbar, and sends each order to your OpenAlgo.',
     releaseUrl: `https://github.com/marketcalls/openalgo-chrome/releases/tag/v${CHROME_PLUGIN_VERSION}`,
     files: [
       {
         platform: 'Chrome extension (Windows, macOS, Linux)',
-        url: `https://github.com/marketcalls/openalgo-chrome/releases/download/v${CHROME_PLUGIN_VERSION}/openalgo-chrome.zip`,
+        url: `https://github.com/marketcalls/openalgo-chrome/releases/download/v${CHROME_PLUGIN_VERSION}/${chromePluginZip}`,
         label: 'Download ZIP',
       },
     ],
@@ -173,34 +234,43 @@ const products: Product[] = [
       {
         title: 'What it does',
         items: [
-          'Long Entry, Long Exit, Short Entry and Short Exit buttons on any web page.',
-          'A compact bar you can drag anywhere on the screen.',
-          'A notification after each order, so you see the result at once.',
+          'Long Entry, Long Exit, Short Entry and Short Exit buttons on every site, on the sites you pick, or nowhere.',
+          'Options: buy or write calls and puts at the money, in or out of the money, and close exactly the contracts it opened.',
+          'A toolbar panel with the live price and your net position, and buttons to close all positions or cancel all orders.',
+          'Live prices, and an alert when one of its orders fills or is rejected.',
         ],
       },
       {
         title: 'Settings',
         items: [
-          'Host URL and API key of your OpenAlgo.',
-          'Symbol, exchange (NSE, BSE, NFO, BFO, MCX, CDS), product (MIS, NRML, CNC) and quantity.',
+          'Host URL and API key of your OpenAlgo, with a connection test that shows Sandbox or Live.',
+          'Symbol, exchange, product and quantity.',
+          'An optional second click to confirm each order.',
+        ],
+      },
+      {
+        title: 'Safety',
+        items: [
+          'The API key stays inside the extension and never reaches a web page.',
+          'A web page cannot press its buttons for you.',
         ],
       },
     ],
     installSteps: [
       <>
-        Download <Code>openalgo-chrome.zip</Code> and unzip it.
+        Download <Code>{chromePluginZip}</Code> and unzip it.
       </>,
       <>
         Open <Code>chrome://extensions</Code> in Chrome.
       </>,
       'Turn on Developer mode, at the top right.',
-      <>
-        Click Load unpacked and select the unzipped <Code>openalgo-chrome</Code> folder.
-      </>,
-      'Open the extension settings from its menu (the three vertical dots), fill in every field and click Save before placing an order.',
+      'Click Load unpacked and select the unzipped folder.',
+      'The settings page opens: enter the host URL and API key, test the connection and save.',
     ],
     notes: [
       'The extension is not on the Chrome Web Store yet, which is why it is loaded with Developer mode.',
+      'Needs Chrome 116 or later.',
+      'Upgrading from 1.x? Replace the old version, or reload its card after replacing its files. Your settings carry over.',
     ],
   },
   {
@@ -300,7 +370,7 @@ function PlatformLabel({ platform }: { platform: Platform }) {
   if (platform === 'mac') {
     return (
       <>
-        <Apple className="h-4 w-4" />
+        <Apple aria-hidden="true" />
         macOS
       </>
     )
@@ -308,16 +378,14 @@ function PlatformLabel({ platform }: { platform: Platform }) {
   if (platform === 'linux') {
     return (
       <>
-        <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z" />
-        </svg>
+        <Circle aria-hidden="true" />
         Linux
       </>
     )
   }
   return (
     <>
-      <Monitor className="h-4 w-4" />
+      <Monitor aria-hidden="true" />
       Windows
     </>
   )
@@ -325,10 +393,10 @@ function PlatformLabel({ platform }: { platform: Platform }) {
 
 function DownloadTable({ items, version }: { items: DownloadItem[]; version: string }) {
   return (
-    <div className="rounded-md border">
+    <div className={cn('border border-line', RULE)}>
       <Table>
         <TableHeader>
-          <TableRow>
+          <TableRow className="hover:bg-transparent">
             <TableHead>Platform</TableHead>
             <TableHead className="hidden sm:table-cell">Version</TableHead>
             <TableHead className="text-right">Download</TableHead>
@@ -336,13 +404,15 @@ function DownloadTable({ items, version }: { items: DownloadItem[]; version: str
         </TableHeader>
         <TableBody>
           {items.map((item) => (
-            <TableRow key={item.url}>
+            <TableRow key={item.url} className="h-14 md:h-11">
               <TableCell className="whitespace-normal font-medium">{item.platform}</TableCell>
-              <TableCell className="hidden sm:table-cell">v{version}</TableCell>
+              <TableCell className="hidden font-mono text-text-2 sm:table-cell">
+                v{version}
+              </TableCell>
               <TableCell className="w-px text-right">
-                <Button size="sm" asChild>
+                <Button variant="secondary" asChild className="max-md:h-11">
                   <a href={item.url} target="_blank" rel="noopener noreferrer">
-                    <DownloadIcon className="mr-2 h-4 w-4" />
+                    <DownloadIcon />
                     {item.label}
                   </a>
                 </Button>
@@ -367,9 +437,12 @@ function ListBlock({
   const ListTag = ordered ? 'ol' : 'ul'
   return (
     <div className="space-y-2">
-      <h3 className="text-sm font-semibold">{title}</h3>
+      <h3 className="text-sm leading-5 font-semibold text-foreground">{title}</h3>
       <ListTag
-        className={`space-y-1.5 pl-5 text-sm text-muted-foreground ${ordered ? 'list-decimal' : 'list-disc'}`}
+        className={cn(
+          'space-y-1.5 pl-5 text-sm leading-5 text-text-2 marker:text-text-3',
+          ordered ? 'list-decimal' : 'list-disc'
+        )}
       >
         {items.map((item, index) => (
           // react-doctor-disable-next-line react-doctor/no-array-index-as-key -- the items are fixed text from the product definitions, never reordered or edited, and an ordered list's steps are identified by their position
@@ -380,34 +453,44 @@ function ListBlock({
   )
 }
 
+// One card per app, one after another, as the page was laid out before v3: the
+// head with Release notes, the feature lists, requirements and install steps,
+// the files for this computer's system, then what to know.
 function ProductDownloads({ product }: { product: Product }) {
   const [selectedPlatform, setSelectedPlatform] = useState<Platform>(detectPlatform)
 
+  // The jump links land each card clear of the sticky header (56, 60 with the Analyzer tape).
   return (
     <Card id={product.id} className="scroll-mt-24">
-      <CardHeader>
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Desktop: a level-2 heading, so the explainers' h3 follow one (axe
-                  heading-order; docs/web-sync/a11y-2026-11-08.md). */}
-              <CardTitle className="text-2xl" role="heading" aria-level={2}>
-                {product.name}
-              </CardTitle>
-              <Badge variant="secondary">v{product.version}</Badge>
-              <Badge variant="outline">{product.license}</Badge>
-            </div>
-            <CardDescription>{product.description}</CardDescription>
+      <div
+        className={cn(
+          'flex flex-col gap-3 border-b border-line p-4 sm:flex-row sm:items-start sm:justify-between md:p-6',
+          RULE
+        )}
+      >
+        <div className="flex min-w-0 flex-col gap-1.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-2xl leading-8 font-semibold tracking-[-0.02em] text-foreground font-stretch-[112.5%]">
+              {product.name}
+            </h2>
+            <Badge variant="secondary" className="font-mono">
+              v{product.version}
+            </Badge>
+            <Badge variant="outline" className="font-mono">
+              {product.license}
+            </Badge>
           </div>
-          <Button variant="outline" size="sm" asChild className="shrink-0">
-            <a href={product.releaseUrl} target="_blank" rel="noopener noreferrer">
-              <ExternalLink className="mr-2 h-4 w-4" />
-              Release notes
-            </a>
-          </Button>
+          <p className="text-sm leading-5 text-text-2">{product.description}</p>
         </div>
-      </CardHeader>
-      <CardContent className="space-y-6">
+        <Button variant="outline" asChild className="shrink-0 self-start max-md:h-11">
+          <a href={product.releaseUrl} target="_blank" rel="noopener noreferrer">
+            <ExternalLink />
+            Release notes
+          </a>
+        </Button>
+      </div>
+
+      <div className="flex flex-col gap-6 p-4 md:p-6">
         <div className="grid gap-6 sm:grid-cols-2 lg:grid-cols-3">
           {product.sections.map((section) => (
             <ListBlock key={section.title} title={section.title} items={section.items} />
@@ -429,10 +512,11 @@ function ProductDownloads({ product }: { product: Product }) {
           <Tabs
             value={selectedPlatform}
             onValueChange={(value) => setSelectedPlatform(value as Platform)}
+            className="gap-3"
           >
-            <TabsList className="mb-6 grid w-full grid-cols-3">
+            <TabsList className="h-11 w-full md:h-10 xl:h-9">
               {platformOrder.map((platform) => (
-                <TabsTrigger key={platform} value={platform} className="flex items-center gap-2">
+                <TabsTrigger key={platform} value={platform}>
                   <PlatformLabel platform={platform} />
                 </TabsTrigger>
               ))}
@@ -454,55 +538,77 @@ function ProductDownloads({ product }: { product: Product }) {
         {product.notes && <ListBlock title="Good to know" items={product.notes} />}
 
         {product.checksumsUrl && (
-          <p className="text-sm text-muted-foreground">
+          <p className="text-sm leading-5 text-text-2">
             To check a download, compare its checksum with{' '}
             <ExternalTextLink href={product.checksumsUrl}>SHA256SUMS.txt</ExternalTextLink>.
           </p>
         )}
-      </CardContent>
+      </div>
     </Card>
   )
 }
 
 export default function Download() {
   return (
-    <div className="container mx-auto max-w-4xl px-4 py-8">
-      <h1 className="mb-3 text-center text-4xl font-bold">
-        Download <span className="text-primary">OpenAlgo</span>
-      </h1>
-      <p className="mx-auto mb-6 max-w-2xl text-center text-muted-foreground">
-        OpenAlgo Desktop runs the whole platform on your own computer. FastScalper, the Chrome
-        Plugin and the Excel Add-in are companion apps that place orders through an OpenAlgo you
-        already run, on your computer or on your server.
-      </p>
+    <div className="flex min-h-screen flex-col bg-surface">
+      <PublicHeader page="download" />
 
-      <nav aria-label="Downloads" className="mb-8 flex flex-wrap justify-center gap-2">
-        {products.map((product) => (
-          <Button key={product.id} variant="outline" size="sm" asChild>
-            <a href={`#${product.id}`}>{product.name}</a>
-          </Button>
-        ))}
-      </nav>
+      {/* A centred column, as the page was before v3, by the owner's choice. */}
+      <main className="mx-auto w-full max-w-4xl px-4 py-8 md:px-6 md:py-12">
+        <h1 className={cn(DISPLAY, 'mb-3 text-center text-foreground')}>
+          Download <span className="text-text-2">OpenAlgo</span>
+        </h1>
+        <p className="mx-auto mb-6 max-w-2xl text-center text-sm leading-5 text-text-2 md:text-base md:leading-6">
+          OpenAlgo Desktop runs the whole platform on your own computer. FastScalper, the Chrome
+          Plugin and the Excel Add-in are companion apps that place orders through an OpenAlgo you
+          already run, on your computer or on your server.
+        </p>
 
-      <div className="space-y-8">
-        {/* Desktop: this app in place of the web's OpenAlgo Desktop card. */}
-        <DownloadThisApp />
+        <nav
+          aria-label="Downloads"
+          className="mb-8 grid grid-cols-2 gap-2 sm:flex sm:flex-wrap sm:justify-center"
+        >
+          {products.map((product) => (
+            <Button key={product.id} variant="outline" asChild className="max-md:h-11">
+              <a href={`#${product.id}`}>{product.name}</a>
+            </Button>
+          ))}
+        </nav>
 
-        <Card className="border-dashed">
-          <CardHeader>
-            <CardTitle className="text-lg">Before you use a companion app</CardTitle>
-            {/* Desktop: the web says OpenAlgo Desktop needs none of them. */}
-            <CardDescription>
-              FastScalper, the Chrome Plugin and the Excel Add-in need these from your OpenAlgo. On
-              this computer, your OpenAlgo is this app.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            <ol className="list-decimal space-y-1.5 pl-5 text-sm text-muted-foreground">
+        <div className="flex flex-col gap-8">
+          <Card className="gap-4 p-4 md:p-6">
+            <div className="text-lg leading-7 font-semibold text-foreground">
+              Ways to use OpenAlgo
+            </div>
+            <dl className="grid gap-x-8 gap-y-4 text-sm leading-5 sm:grid-cols-2 lg:grid-cols-3">
+              {WAYS_TO_USE.map((way) => (
+                <div key={way.name} className="flex flex-col gap-1">
+                  <dt className="font-semibold text-foreground">{way.name}</dt>
+                  <dd className="text-text-2">{way.detail}</dd>
+                </div>
+              ))}
+            </dl>
+          </Card>
+
+          {/* Desktop: this app in place of the web's OpenAlgo Desktop card. */}
+          <DownloadThisApp />
+
+          <Card className="gap-4 border-dashed p-4 md:p-6">
+            <div className="flex flex-col gap-1">
+              <div className="text-lg leading-7 font-semibold text-foreground">
+                Before you use a companion app
+              </div>
+              <div className="text-sm leading-5 text-text-2">
+                {/* Desktop: the web says OpenAlgo Desktop needs none of them. */}
+                FastScalper, the Chrome Plugin and the Excel Add-in need these from your OpenAlgo.
+                On this computer, your OpenAlgo is this app.
+              </div>
+            </div>
+            <ol className="list-decimal space-y-1.5 pl-5 text-sm leading-5 text-text-2 marker:text-text-3">
               <li>OpenAlgo running, on this computer or on your server.</li>
               <li>
                 An API key, from the{' '}
-                <Link to="/apikey" className="text-primary underline-offset-4 hover:underline">
+                <Link to="/apikey" className={TEXT_LINK}>
                   API Key
                 </Link>{' '}
                 page.
@@ -512,13 +618,14 @@ export default function Download() {
               </li>
               <li>Your broker logged in to OpenAlgo.</li>
             </ol>
-          </CardContent>
-        </Card>
+          </Card>
 
-        {products.map((product) => (
-          <ProductDownloads key={product.id} product={product} />
-        ))}
-      </div>
+          {products.map((product) => (
+            <ProductDownloads key={product.id} product={product} />
+          ))}
+        </div>
+      </main>
+      <Footer />
     </div>
   )
 }

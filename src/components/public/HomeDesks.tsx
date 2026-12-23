@@ -8,11 +8,13 @@ import { SectionHead } from './SectionHead'
 // self-hosted instance. Counts come from the code: tools.length is the /tools
 // registry, nodeTypes in components/flow/nodes is the Flow palette, and the
 // indicator count is what openalgo-charts ships.
+// Desktop: the backtester mentions are removed (out of scope).
 const platformDesks = [
   {
     icon: Server,
     title: 'Self-hosted algo trading',
-    desc: 'A unified broker API and execution engine on your own server, driven from TradingView, Amibroker, ChartInk, Excel, Python or MCP.',
+    // Desktop: runs on the trader's own computer rather than a server.
+    desc: 'A unified broker API and execution engine on your own computer, driven from TradingView, Amibroker, ChartInk, Excel, Python or MCP.',
   },
   {
     icon: CandlestickChart,
@@ -27,7 +29,7 @@ const platformDesks = [
   {
     icon: Sigma,
     title: 'Options trading platform',
-    desc: `${tools.length} built-in tools: option chain, Greeks, OI tracker, max pain, vol surface, GEX, IV smile, straddles and arbitrage, plus portfolio and SIP backtesters.`,
+    desc: `${tools.length} built-in tools: option chain, Greeks, OI tracker, max pain, vol surface, GEX, IV smile, straddles, arbitrage and a strategy builder.`,
   },
   {
     icon: Zap,
@@ -54,7 +56,7 @@ export function HomeDesks() {
             <span className="block text-text-2">A complete trading desk.</span>
           </>
         }
-        lede="Execution is only the starting point. Charting, no-code strategy building, options analytics, scalping and sandbox testing all run inside the same self-hosted stack."
+        lede="Execution is only the starting point. Charting, no-code strategy building, options analytics, scalping and sandbox testing all run inside the same app."
       />
       <div className={cn(HOME_COLUMN, 'grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:gap-5')}>
         {platformDesks.map((desk) => (

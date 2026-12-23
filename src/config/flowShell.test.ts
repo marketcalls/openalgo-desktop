@@ -97,12 +97,15 @@ describe('the Flow components stay inside the app (F-696)', () => {
     }
   })
 
-  it('name no host but the httpRequest example', () => {
+  it('name no host but the httpRequest example and the account menu Docs link', () => {
+    const allowed: Record<string, string[]> = {
+      'components/flow/panels/ConfigPanel.tsx': ['https://api.example.com'],
+      // The same entry the app's own account menu ends with.
+      'components/flow/EditorAccount.tsx': ['https://docs.openalgo.in'],
+    }
     for (const { path, text } of files) {
       const hosts = [...text.matchAll(/https?:\/\/[^\s'"`)]+/g)].map((m) => m[0])
-      expect(hosts, path).toEqual(
-        path.endsWith('ConfigPanel.tsx') ? ['https://api.example.com'] : []
-      )
+      expect(hosts, path).toEqual(allowed[path] ?? [])
     }
   })
 

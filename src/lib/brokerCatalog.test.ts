@@ -1,12 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import {
-  BROKER_COUNT,
-  brokerNamesSentence,
-  SECURITIES_BROKER_COUNT,
-  SUPPORTED_BROKERS,
-} from './brokerCatalog'
+import { BROKER_COUNT, brokerNamesSentence, SUPPORTED_BROKERS } from './brokerCatalog'
 
 const ROOT = process.cwd()
 
@@ -32,7 +27,6 @@ describe('the broker catalogue the FAQ shows', () => {
     expect(ids.length).toBeGreaterThan(30)
     expect(SUPPORTED_BROKERS.map((b) => b.id).sort()).toEqual([...ids].sort())
     expect(BROKER_COUNT).toBe(ids.length)
-    expect(SECURITIES_BROKER_COUNT).toBe(ids.length - 2)
   })
 
   it('names Rupeezy and reads as one list', () => {

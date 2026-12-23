@@ -1,9 +1,7 @@
 /**
  * Desktop: every broker OpenAlgo Desktop signs in to, with the name the FAQ
- * shows. The web's FAQ says 36 broker plugins and leaves Rupeezy, Sahi and
- * Nuvama out, although the web supports them (`broker/rupeezy`,
- * `broker/sahi`, `broker/nuvama`); the
- * FAQ here takes its count and its list from this table, and
+ * shows. The web writes its count and its list into the page; the FAQ here
+ * takes both from this table, and
  * `brokerCatalog.test.ts` fails when the table and the server's catalogue
  * (`src-tauri/src/brokers/catalog.rs`, `ALL_BROKERS`) differ (docs-39).
  */
@@ -11,8 +9,6 @@ export interface SupportedBroker {
   /** The catalogue id, as in `/<id>/callback`. */
   id: string
   name: string
-  /** Trades crypto rather than Indian markets. */
-  crypto?: true
 }
 
 /** Alphabetical by name, the order the FAQ lists them in. */
@@ -22,10 +18,10 @@ export const SUPPORTED_BROKERS: readonly SupportedBroker[] = [
   { id: 'aliceblue', name: 'Alice Blue' },
   { id: 'angel', name: 'Angel One' },
   { id: 'arrow', name: 'Arrow' },
-  { id: 'coindcx', name: 'CoinDCX', crypto: true },
+  { id: 'coindcx', name: 'CoinDCX' },
   { id: 'compositedge', name: 'CompositEdge' },
   { id: 'definedge', name: 'Definedge' },
-  { id: 'deltaexchange', name: 'Delta Exchange', crypto: true },
+  { id: 'deltaexchange', name: 'Delta Exchange' },
   { id: 'dhan', name: 'Dhan' },
   { id: 'dhan_sandbox', name: 'Dhan (Sandbox)' },
   { id: 'firstock', name: 'Firstock' },
@@ -61,9 +57,6 @@ export const SUPPORTED_BROKERS: readonly SupportedBroker[] = [
 
 /** How many brokers there are in all. */
 export const BROKER_COUNT = SUPPORTED_BROKERS.length
-
-/** How many of them trade Indian markets (all but the crypto exchanges). */
-export const SECURITIES_BROKER_COUNT = SUPPORTED_BROKERS.filter((b) => !b.crypto).length
 
 /** "A, B and C": the names in order, for a sentence. */
 export function brokerNamesSentence(): string {

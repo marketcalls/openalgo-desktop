@@ -94,7 +94,7 @@ describe('Flow is a page of this version', () => {
   })
 
   it('advertises on the Home page the node count the palette ships (parity D-55)', () => {
-    const home = readFileSync(join(SRC_DIR, 'pages', 'Home.tsx'), 'utf8')
+    const home = readFileSync(join(SRC_DIR, 'components', 'public', 'HomeDesks.tsx'), 'utf8')
     const advertised = Number(home.match(/wire (\d+) node types/)?.[1])
     expect(advertised).toBe(Object.keys(nodeTypes).length)
   })

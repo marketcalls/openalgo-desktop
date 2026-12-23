@@ -1,6 +1,7 @@
 import { ArrowRight, Download, LogIn } from 'lucide-react'
 import { Link } from 'react-router'
 import { Button } from '@/components/ui/button'
+import { BROKER_COUNT } from '@/lib/brokerCatalog'
 import { cn } from '@/lib/utils'
 import { DISPLAY, GUTTER, MICRO } from './publicStyles'
 
@@ -30,11 +31,12 @@ export function HomeHero() {
           <span className="block text-text-2">Trading Platform</span>
         </h1>
         <p className="mb-3 max-w-[36rem] text-base leading-6 font-semibold text-foreground md:text-lg md:leading-7">
-          A modern, self-hosted trading terminal built for the next decade. Open source and
-          community driven.
+          {/* Desktop: on the trader's own computer; the web says self-hosted. */}A modern trading
+          terminal on your own computer, built for the next decade. Open source and community
+          driven.
         </p>
         <p className="mb-8 max-w-[36rem] text-sm leading-5 text-text-2 md:mb-10 md:text-base md:leading-6">
-          Chart, trade and automate across 40 brokers, with AI agents built in.
+          Chart, trade and automate across {BROKER_COUNT} brokers, with AI agents built in.
         </p>
         <div className="grid w-full grid-cols-2 gap-3 sm:flex sm:w-auto sm:justify-center">
           <Button size="touch" asChild>
