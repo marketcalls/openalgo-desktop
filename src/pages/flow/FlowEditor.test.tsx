@@ -386,6 +386,15 @@ describe('departures from the web editor (desktop)', () => {
     expect(toast.info.mock.calls[0][0]).not.toMatch(/execution history/)
   })
 
+  it('names the file picker in Replace from JSON (desktop: the web leaves it unnamed)', async () => {
+    renderEditor()
+    const user = userEvent.setup()
+    await loaded()
+    await user.click(screen.getByRole('button', { name: 'Workflow actions' }))
+    await user.click(await screen.findByRole('menuitem', { name: 'Replace from JSON' }))
+    expect(await screen.findByLabelText('Workflow JSON file')).toHaveAttribute('type', 'file')
+  })
+
   it('Replace from JSON reloads the canvas with what was stored (F-169, V-154)', async () => {
     const replaced = stored({
       nodes: [

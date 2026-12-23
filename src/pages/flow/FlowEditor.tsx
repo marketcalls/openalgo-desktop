@@ -778,9 +778,10 @@ function FlowEditorContent() {
           </DialogHeader>
           <div className="space-y-2">
             {/* A native file input, so the browser's own file picker opens; only its button
-                is drawn as an outline button. */}
+                is drawn as an outline button. Desktop: named for a screen reader. */}
             <input
               type="file"
+              aria-label="Workflow JSON file"
               accept="application/json,.json"
               className={cn(
                 'text-text-2 block w-full cursor-pointer text-xs',
