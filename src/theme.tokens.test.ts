@@ -55,7 +55,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     '--loss-foreground': '#FFFFFF',
     '--buy': '#1957D2',
     '--buy-foreground': '#FFFFFF',
-    '--sell': '#C14900',
+    '--sell': '#BA4300',
     '--sell-foreground': '#FFFFFF',
     '--canvas': '#F5F5F5',
     '--surface': '#FFFFFF',
@@ -67,13 +67,13 @@ const EXPECTED: Record<string, Record<string, string>> = {
     '--edge': '#808080',
     '--grid': '#F0F0F0',
     '--text-2': '#525252',
-    '--text-3': '#6E6E6E',
+    '--text-3': '#6A6A6A',
     '--ink': '#0F0F0F',
     '--on-ink': '#FCFCFC',
     '--brand': '#C003A0',
     '--on-brand': '#FFFFFF',
     '--brand-soft': '#FFE6F7',
-    '--warning': '#976200',
+    '--warning': '#945F00',
     '--info': '#006C9D',
     '--on-fill': '#FFFFFF',
     '--profit-soft': '#DCF7E2',
@@ -143,7 +143,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     '--edge': '#636363',
     '--grid': '#141414',
     '--text-2': '#ABABAB',
-    '--text-3': '#828282',
+    '--text-3': '#8B8B8B',
     '--ink': '#F3F3F3',
     '--on-ink': '#0A0A0A',
     '--brand': '#F94AD3',
@@ -219,7 +219,7 @@ const EXPECTED: Record<string, Record<string, string>> = {
     '--edge': '#448C9B',
     '--grid': '#164A58',
     '--text-2': '#A2D1D9',
-    '--text-3': '#6CA3AE',
+    '--text-3': '#72AAB5',
     '--ink': '#E6F7FA',
     '--on-ink': '#001C28',
     '--brand': '#6CE6F1',
@@ -282,6 +282,18 @@ function hexToRgb(hex: string): [number, number, number] {
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255]
 }
 
+/** WCAG 2 contrast of two hex colours. */
+function contrast(a: string, b: string): number {
+  const luminance = (hex: string) => {
+    const [r, g, bl] = hexToRgb(hex)
+      .map((c) => c / 255)
+      .map((c) => (c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4))
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl
+  }
+  const [low, high] = [luminance(a), luminance(b)].sort((x, y) => x - y)
+  return (high + 0.05) / (low + 0.05)
+}
+
 describe('the theme colour tokens', () => {
   it.each(Object.keys(EXPECTED))('gives %s every colour in the palette', (selector) => {
     const declared = block(selector)
@@ -298,6 +310,30 @@ describe('the theme colour tokens', () => {
       }
     }
   })
+
+  // Desktop: the web's DESIGN.md lists these as short of 4.5:1 "until the
+  // tokens move"; they are moved here (docs/web-sync/a11y-2026-12-23.md).
+  it.each(Object.keys(EXPECTED))(
+    'keeps small text readable on tinted grounds in %s',
+    (selector) => {
+      const colour = (name: string) => EXPECTED[selector][name]
+      const pairs = [
+        ['--text-3', '--pressed'],
+        ['--sell', '--pressed'],
+        ['--warning', '--pressed'],
+        ...['profit', 'loss', 'buy', 'sell', 'warning'].map((tone) => [
+          `--${tone}`,
+          `--${tone}-soft`,
+        ]),
+      ]
+      for (const [text, ground] of pairs) {
+        expect(
+          contrast(colour(text), colour(ground)),
+          `${text} on ${ground} in ${selector}`
+        ).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  )
 
   it('holds the comparison series the chart hands out, in the same order', () => {
     const names = ['amber', 'lime', 'cyan', 'violet', 'pink']

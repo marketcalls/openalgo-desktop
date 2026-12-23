@@ -2,11 +2,18 @@
 
 import type * as React from 'react'
 
+import { useSidewaysScrollStop } from '@/hooks/useSidewaysScrollStop'
 import { cn } from '@/lib/utils'
 
 function Table({ className, ...props }: React.ComponentProps<'table'>) {
+  // Desktop: a table wider than its panel can be scrolled from the keyboard.
+  const scrollStop = useSidewaysScrollStop<HTMLDivElement>()
   return (
-    <div data-slot="table-container" className="relative w-full overflow-x-auto">
+    <div
+      data-slot="table-container"
+      className="relative w-full overflow-x-auto outline-ring -outline-offset-2 focus-visible:outline-2"
+      {...scrollStop}
+    >
       <table
         data-slot="table"
         className={cn('text-foreground w-full caption-bottom text-sm', className)}
