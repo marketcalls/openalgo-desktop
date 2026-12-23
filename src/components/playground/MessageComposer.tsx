@@ -428,6 +428,7 @@ export function MessageComposer({
       {/* JSON Editor */}
       <div className="min-h-0 flex-1 overflow-hidden rounded-md border border-line">
         <JsonEditor
+          label="WebSocket message (JSON)"
           value={value}
           onChange={onChange}
           placeholder='{"action": "authenticate", "api_key": "..."}'

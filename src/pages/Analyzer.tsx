@@ -559,13 +559,23 @@ export default function Analyzer() {
                   <div className="flex min-w-0 flex-col gap-2 overflow-hidden">
                     <h4 className={MICRO}>Request Data</h4>
                     <div className={paneHost} style={paneStyle}>
-                      <JsonEditor value={requestJson} readOnly={true} lineWrapping={phone} />
+                      <JsonEditor
+                        label="Request Data"
+                        value={requestJson}
+                        readOnly={true}
+                        lineWrapping={phone}
+                      />
                     </div>
                   </div>
                   <div className="flex min-w-0 flex-col gap-2 overflow-hidden">
                     <h4 className={MICRO}>Response Data</h4>
                     <div className={paneHost} style={paneStyle}>
-                      <JsonEditor value={responseJson} readOnly={true} lineWrapping={phone} />
+                      <JsonEditor
+                        label="Response Data"
+                        value={responseJson}
+                        readOnly={true}
+                        lineWrapping={phone}
+                      />
                     </div>
                   </div>
                 </div>

@@ -74,9 +74,10 @@ function Notice({ tone, size = 'default', className, ...props }: NoticeProps) {
   )
 }
 
-function AlertTitle({ className, ...props }: React.ComponentProps<'h5'>) {
+/** Desktop: not a heading. An alert sits at any depth of a page, and an h5 there skips levels. */
+function AlertTitle({ className, ...props }: React.ComponentProps<'div'>) {
   return (
-    <h5
+    <div
       data-slot="alert-title"
       className={cn('text-foreground mb-0.5 leading-5 font-medium', className)}
       {...props}

@@ -97,7 +97,7 @@ export function GeneratedJsonPanel({ json, onCopy }: GeneratedJsonPanelProps) {
       <div className="relative lg:flex-1">
         {json ? (
           <div className="lg:absolute lg:inset-0 lg:[&_.cm-theme-none]:h-full">
-            <JsonEditor value={json} readOnly className="h-full" />
+            <JsonEditor label="Generated JSON" value={json} readOnly className="h-full" />
           </div>
         ) : (
           <div className="p-8 text-center text-sm leading-5 text-text-2">

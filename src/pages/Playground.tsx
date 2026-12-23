@@ -867,6 +867,7 @@ export default function Playground() {
                         <TabsContent value="body" className="m-0 flex-1 overflow-hidden">
                           <div className="flex h-full bg-surface">
                             <JsonEditor
+                              label="Request body (JSON)"
                               value={requestBody}
                               onChange={updateCurrentTabBody}
                               placeholder='{"apikey": ""}'

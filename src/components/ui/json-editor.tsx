@@ -8,6 +8,8 @@ import { useMemo } from 'react'
 import { useThemeStore } from '@/stores/themeStore'
 
 interface JsonEditorProps {
+  /** Desktop: what the editor holds, read out by a screen reader. CodeMirror gives it no name. */
+  label: string
   value: string
   onChange?: (value: string) => void
   readOnly?: boolean
@@ -92,6 +94,7 @@ const baseTheme: Extension = EditorView.theme({
 })
 
 export function JsonEditor({
+  label,
   value,
   onChange,
   readOnly = false,
@@ -104,12 +107,17 @@ export function JsonEditor({
   const isDark = mode === 'dark' || appMode === 'analyzer'
 
   const extensions = useMemo(() => {
-    const exts = [json(), createJsonTheme(isDark), baseTheme]
+    const exts = [
+      json(),
+      createJsonTheme(isDark),
+      baseTheme,
+      EditorView.contentAttributes.of({ 'aria-label': label }),
+    ]
     if (lineWrapping) {
       exts.push(EditorView.lineWrapping)
     }
     return exts
-  }, [isDark, lineWrapping])
+  }, [isDark, label, lineWrapping])
 
   return (
     <div className={`h-full w-full ${className}`}>
