@@ -18,6 +18,9 @@
 //!   when corroboration does, which it cannot for an entry of an earlier
 //!   session (`net_before`). Several matching orders are never guessed
 //!   between: the trader is told and the claim stays.
+//! * **A Live run of another account** than the one the book was read
+//!   through is left alone: that book says nothing about its orders, which
+//!   stay unresolved until its own session is back.
 //!
 //! [`AbsenceTracker::judge`]: crate::services::order_reconciler::AbsenceTracker::judge
 //!
@@ -30,6 +33,7 @@ use super::session::session_started_at;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::Result;
+use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
 };
@@ -119,10 +123,12 @@ fn open_runs_of(store: &Store, mode: RunMode) -> Result<Vec<RunRow>> {
         .collect())
 }
 
-/// One open run as a reconcile pass reads it: its orders and, when one of
-/// them is unconfirmed, its strategy (none when it is gone) and the client
-/// tag each unconfirmed order was sent with (its witness).
+/// One open run as a reconcile pass reads it: the broker session it was
+/// started on, its orders and, when one of them is unconfirmed, its
+/// strategy (none when it is gone) and the client tag each unconfirmed
+/// order was sent with (its witness).
 struct RunRead {
+    owner: LiveOwner,
     orders: Vec<OrderRow>,
     strategy: Option<StrategyRow>,
     tags: HashMap<i64, String>,
@@ -130,9 +136,11 @@ struct RunRead {
 
 /// Read one open run for a reconcile pass.
 fn read_run(s: &Store, run: &RunRow) -> Result<RunRead> {
+    let owner = LiveOwner::new(&run.broker, &run.broker_account);
     let orders = s.list_orders(run.id)?;
     if !orders.iter().any(unconfirmed) {
         return Ok(RunRead {
+            owner,
             orders,
             strategy: None,
             tags: HashMap::new(),
@@ -155,6 +163,7 @@ fn read_run(s: &Store, run: &RunRow) -> Result<RunRead> {
         })
         .collect();
     Ok(RunRead {
+        owner,
         orders,
         strategy: s.get_strategy_unscoped(run.strategy_id)?,
         tags,
@@ -381,12 +390,16 @@ impl StrategyModule {
                     continue;
                 }
             };
+            // Another account's book: an order missing from it is not one
+            // never placed, and one like it there is somebody else's.
+            let elsewhere =
+                mode == RunMode::Live && run.owner.refusal(book.session.as_ref()).is_some();
             // Working orders: fold the book's fact (idempotent), from the
             // rows this pass read, never one read per order.
             for o in run
                 .orders
                 .iter()
-                .filter(|o| has_broker_id(o) && working(&o.status))
+                .filter(|o| !elsewhere && has_broker_id(o) && working(&o.status))
             {
                 let bid = o.broker_order_id.clone().unwrap_or_default();
                 if let Some(b) = book.by_id(&bid) {
@@ -401,6 +414,10 @@ impl StrategyModule {
             for o in run.orders.iter().filter(|o| unconfirmed(o)) {
                 let key = format!("{}:{}", mode.as_str(), o.id);
                 live_keys.insert(key.clone());
+                if elsewhere {
+                    unresolved += 1;
+                    continue;
+                }
                 let u = sought(o, run.tags.get(&o.id), session_start);
                 match book.find(&u, &|id: &str| book.owned(id)) {
                     Found::Order(b) => {

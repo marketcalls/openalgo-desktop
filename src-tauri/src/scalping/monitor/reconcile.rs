@@ -32,6 +32,12 @@ struct Followed {
     unresolved: usize,
 }
 
+/// What an exit order is known by while it is looked for: its leg, its
+/// attempt and its place in it (`confirm_not_placed` reads it back).
+fn child_key(leg: &str, attempt: &str, i: usize) -> String {
+    format!("{}#{}#{}", leg, attempt, i)
+}
+
 impl RiskMonitor {
     /// An attempt the reconciler still follows: an order of it may still
     /// fill, or every order ended a moment ago and the position book may
@@ -214,6 +220,10 @@ impl RiskMonitor {
     /// (the order reconciler's pass). A leg whose exit orders have all
     /// ended is cleared once the position book shows it flat. Returns how
     /// many unconfirmed orders are still unresolved.
+    ///
+    /// A Live stop set on another account than the one `book` was read
+    /// through is left alone, its position too: those books say nothing
+    /// about its exits (LOG-07).
     pub async fn reconcile_book(&self, mode: RunMode, book: &BookSnapshot) -> usize {
         let now = self.clock.now();
         let pending: Vec<(String, Gen, SlState, ExitAttempt)> = {
@@ -232,6 +242,14 @@ impl RiskMonitor {
         let mut unresolved = 0;
         let mut live = HashSet::new();
         for (key, gen, sl, mut a) in pending {
+            if mode == RunMode::Live && sl.owner.refusal(book.session.as_ref()).is_some() {
+                let working = a.children.iter().enumerate().filter(|(_, c)| !c.terminal());
+                for (i, c) in working {
+                    live.insert(child_key(&key, &a.id, i));
+                    unresolved += usize::from(c.state != ChildState::Working);
+                }
+                continue;
+            }
             if !a.working() {
                 // Every order ended: the position book may only now show
                 // the leg flat.
@@ -249,7 +267,7 @@ impl RiskMonitor {
                 if child.terminal() {
                     continue;
                 }
-                let akey = format!("{}#{}#{}", key, a.id, i);
+                let akey = child_key(&key, &a.id, i);
                 let f = match (child.state, child.order_id.clone()) {
                     (ChildState::Working, Some(id)) => {
                         self.follow_accepted(&p, &akey, &id, child, &mut live).await

@@ -5,6 +5,7 @@
 use super::*;
 use openalgo_desktop_lib::brokers::mock::{AfterSend, MockCall};
 use openalgo_desktop_lib::clock::Clock;
+use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, Corroboration, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
 };
@@ -284,12 +285,16 @@ fn empty_books(at: chrono::DateTime<chrono::Utc>) -> BookSnapshot {
 
 /// Empty books read from `from` on for more than the ten minutes a Live
 /// absence takes; how many orders the last read left unresolved.
-async fn read_empty_books(t: &T, from: chrono::DateTime<chrono::Utc>) -> usize {
+async fn read_empty_books(
+    t: &T,
+    from: chrono::DateTime<chrono::Utc>,
+    session: Option<&LiveOwner>,
+) -> usize {
     let mut left = 0;
     for i in 0..=(LIVE_RELEASE_SECS / ABSENT_SPAN_SECS + 1) {
         let at = from + chrono::Duration::seconds(i * ABSENT_SPAN_SECS);
         t.clock.set(at);
-        let books = empty_books(at);
+        let books = empty_books(at).with_session(session.cloned());
         left = t.m.reconcile_book(RunMode::Live, &books).await.unwrap();
     }
     left
@@ -304,7 +309,7 @@ async fn a_live_entry_of_an_earlier_day_is_never_released_by_itself() {
     let next_day = ist(2026, 10, 8, 9, 20);
     let t = t();
     let run = live_delivery_with_lost_entry(&t).await;
-    assert_eq!(read_empty_books(&t, next_day).await, 1, "released");
+    assert_eq!(read_empty_books(&t, next_day, None).await, 1, "released");
     assert_eq!(t.orders(run)[0].status, "unconfirmed");
     let held = t.m.held_orders();
     assert_eq!(held.len(), 1, "the trader is not told");
@@ -327,7 +332,7 @@ async fn a_live_entry_of_an_earlier_day_is_never_released_by_itself() {
     }
     let today = t.m.held_orders().remove(0).message;
     assert!(!today.contains("holdings"), "{today}");
-    assert_eq!(read_empty_books(&t, next_day).await, 1, "released");
+    assert_eq!(read_empty_books(&t, next_day, None).await, 1, "released");
     assert_eq!(t.orders(run)[0].status, "unconfirmed");
     let says = t.m.held_orders().remove(0).message;
     assert!(says.contains("positions and holdings"), "{says}");
@@ -339,13 +344,77 @@ async fn a_live_entry_of_an_earlier_day_is_never_released_by_itself() {
     let unread = format!("UPDATE sm_strategy_order SET placed_at = 'soon' WHERE id = {id}");
     t.m.store.execute_raw(&unread).unwrap();
     let today = t.clock.now();
-    assert_eq!(read_empty_books(&t, today).await, 1, "released");
+    assert_eq!(read_empty_books(&t, today, None).await, 1, "released");
 
     let t = self::t();
     let run = live_delivery_with_lost_entry(&t).await;
     let today = t.clock.now();
-    assert_eq!(read_empty_books(&t, today).await, 0, "still held");
+    assert_eq!(read_empty_books(&t, today, None).await, 0, "still held");
     assert_eq!(t.orders(run)[0].status, "rejected");
+}
+
+/// OpenAlgo died with an order on its way at one account, and the keys of
+/// another account at the same broker were saved while nobody was signed
+/// in: that account's empty books say nothing about the order.
+#[tokio::test]
+async fn another_accounts_empty_books_release_nothing() {
+    let t = t();
+    t.gw.sign_in("zerodha", "AB1234", t.clock.now());
+    let run = live_delivery_with_lost_entry(&t).await;
+    let other = LiveOwner::new("zerodha", "ZZ0001");
+    let now = t.clock.now();
+    assert_eq!(read_empty_books(&t, now, Some(&other)).await, 1, "released");
+    assert_eq!(t.orders(run)[0].status, "unconfirmed");
+
+    // An order already held stays on the Health page meanwhile.
+    let mine = LiveOwner::new("zerodha", "AB1234");
+    for i in 1..=i64::from(ABSENT_READS) + 1 {
+        let at = t.clock.now() + chrono::Duration::seconds(ABSENT_SPAN_SECS);
+        t.clock.set(at);
+        let unread = book(vec![], at).with_session(Some(mine.clone()));
+        let left = t.m.reconcile_book(RunMode::Live, &unread).await;
+        assert_eq!(left.unwrap(), 1, "read {i}");
+    }
+    assert_eq!(t.m.held_orders().len(), 1);
+    let now = t.clock.now();
+    assert_eq!(read_empty_books(&t, now, Some(&other)).await, 1, "released");
+    assert_eq!(t.m.held_orders().len(), 1, "gone from the Health page");
+
+    // Its own account's books settle it.
+    let now = t.clock.now();
+    assert_eq!(read_empty_books(&t, now, Some(&mine)).await, 0);
+    assert_eq!(t.orders(run)[0].status, "rejected");
+}
+
+/// An order like it, or with the same number, in the other account's book
+/// is not this run's.
+#[tokio::test]
+async fn another_accounts_look_alike_is_not_this_order() {
+    let t = t();
+    t.gw.sign_in("zerodha", "AB1234", t.clock.now());
+    let run = live_run_with_unconfirmed_exit(&t).await;
+    let entry = t.orders(run)[0].broker_order_id.clone().unwrap();
+    let alike = broker_row("OTHER-1", "BUY", 65, "complete", 121.0);
+    let numbered = broker_row(&entry, "SELL", 65, "rejected", 0.0);
+    let status = t.orders(run)[0].status.clone();
+    let of = |account: &str, rows: Vec<Value>| {
+        let session = LiveOwner::new("zerodha", account);
+        book(rows, t.clock.now()).with_session(Some(session))
+    };
+    let other = of("ZZ0001", vec![alike.clone(), numbered]);
+    let left = t.m.reconcile_book(RunMode::Live, &other).await;
+    assert_eq!(left.unwrap(), 1);
+    let exit = &exits(&t, run)[0];
+    assert_eq!(exit.broker_order_id, None, "bound to another's order");
+    assert_eq!(exit.status, "unconfirmed");
+    assert_eq!(t.orders(run)[0].status, status, "another's order's end");
+    assert_eq!(t.leg(run, 1).status, "open");
+
+    // The same row in its own account's book is its exit.
+    let mine = of("AB1234", vec![alike]);
+    t.m.reconcile_book(RunMode::Live, &mine).await.unwrap();
+    let exit = &exits(&t, run)[0];
+    assert_eq!(exit.broker_order_id.as_deref(), Some("OTHER-1"));
 }
 
 /// P2-6: an exit whose order row cannot be written is not sent: if its
