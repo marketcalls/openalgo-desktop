@@ -272,7 +272,7 @@ Each feed sends the keep-alive the web sends to the same broker (most ping
 every 30 seconds and expect an answer within 10; order update sockets every
 20), so a broker that is quiet but connected is not taken for dead. Feeds
 that reach their broker through a relay inside the app (AliceBlue, IIFL
-Capital, Nubra order updates) hear the broker's answers to the relay's
+Capital) hear the broker's answers to the relay's
 keep-alive the same way.
 
 ## Strategy prices and exits

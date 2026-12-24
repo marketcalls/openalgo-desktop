@@ -149,6 +149,8 @@ Per-broker fields, formats and notes:
 - **Market data subscriptions.** Zerodha needs an active Kite Connect
   subscription, and Dhan an active Data API subscription, for market data.
   Their cards say so.
+- **Nubra needs OpenAlgo 1.0.15 or later from 31 December 2026**, when Nubra
+  switches off the market data service that earlier versions use.
 
 ### Check the connection
 

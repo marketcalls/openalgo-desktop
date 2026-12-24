@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "mstock",
   "inputs_sha256": "47eac61749c02ce8b6891e650048a60a8c11cc9c7c3459831e59aa79194fc5fa",
   "instruments": [

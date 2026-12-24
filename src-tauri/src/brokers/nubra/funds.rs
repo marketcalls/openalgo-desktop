@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 
 pub async fn get_funds(b: &NubraBroker, auth: &AuthToken) -> Result<Funds> {
     let v = b
+        .api
         .get_ok("/sentinel/portfolio/user_funds_and_margin", auth)
         .await?;
     mapping::funds(&v).ok_or_else(|| {
@@ -71,6 +72,7 @@ pub async fn calculate_margin(
         )
     })?;
     let (status, v) = b
+        .api
         .call(
             Method::POST,
             "/sentinel/orders/funds_required",

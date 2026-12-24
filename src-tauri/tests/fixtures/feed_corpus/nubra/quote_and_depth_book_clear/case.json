@@ -1,9 +1,10 @@
 {
   "broker": "nubra",
-  "summary": "RELIANCE held at Quote and at Depth: an order book gives the Quote its best bid and ask; a book with no resting orders takes them off the Quote as it empties the Depth book (R107-06).",
+  "summary": "RELIANCE held at Quote and at Depth: a price and volume are for both, a book is for the Depth holder alone, and a book with no resting orders empties it.",
   "scenarios": [
     "depth-update",
-    "book-clear"
+    "book-clear",
+    "subscription-lifecycle"
   ],
   "instruments": [
     {
@@ -14,25 +15,41 @@
       "brexchange": "NSE"
     }
   ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 2885,
+              "prevClosePrice": 129800
+            }
+          ]
+        }
+      }
+    }
+  ],
   "provenance": {
-    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
     "method": "web-script",
     "sources": [
-      "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_index_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_ohlcv_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_orderbook_data"
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
     ],
-    "notes": [
-      "The review's input: book.hex then book_empty.hex with both modes held."
-    ]
+    "notes": []
   },
   "deviations": [
     {
       "key": "depth",
       "kind": "web-defect",
-      "reason": "The web pads a short side of Nubra's book to five zero levels (price 0, an integer) Nubra never sent; the desktop sends the levels Nubra sent.",
-      "ref": "nubra_adapter.py:870-875",
+      "reason": "The web fills each side of the book up to five levels with zeros Nubra never sent; the desktop sends the levels Nubra sent.",
+      "ref": "nubra_adapter.py _five",
       "approval": "book-levels-as-sent",
       "allows": [
         [
@@ -157,36 +174,36 @@
           {
             "buy": [
               {
-                "orders": 1,
                 "price": 1301.0,
-                "quantity": 10
+                "quantity": 10,
+                "orders": 1
               },
               {
-                "orders": 2,
                 "price": 1300.5,
-                "quantity": 20
+                "quantity": 20,
+                "orders": 2
               },
               {
-                "orders": 3,
                 "price": 1300.0,
-                "quantity": 30
+                "quantity": 30,
+                "orders": 3
               }
             ],
             "sell": [
               {
-                "orders": 1,
                 "price": 1301.5,
-                "quantity": 15
+                "quantity": 15,
+                "orders": 1
               },
               {
-                "orders": 2,
                 "price": 1302.0,
-                "quantity": 25
+                "quantity": 25,
+                "orders": 2
               },
               {
-                "orders": 4,
                 "price": 1302.5,
-                "quantity": 35
+                "quantity": 35,
+                "orders": 4
               }
             ]
           }
@@ -196,8 +213,8 @@
     {
       "key": "last_quantity",
       "kind": "web-defect",
-      "reason": "Nubra's order book carries the last traded quantity; the web drops it from the frames it builds on the book, the desktop keeps it (lost data).",
-      "ref": "nubra_adapter.py:878-892",
+      "reason": "Nubra's stats channel carries the last traded quantity; the web leaves it out of its Depth frame, the desktop keeps it (lost data).",
+      "ref": "nubra_adapter.py _Stream.message",
       "approval": "lost-data-kept",
       "allows": [
         [
@@ -211,23 +228,29 @@
       ]
     },
     {
-      "key": "ask",
-      "kind": "web-defect",
-      "reason": "The book has no asks after this message; the web sends ask 0, the desktop leaves the key out (a side the book does not have is not a price; R107-06, the review: omission is the authorized alternative to the zero).",
-      "ref": "nubra_adapter.py:878-892",
-      "approval": "leave-out-unsent",
+      "key": "close",
+      "kind": "desktop-decision",
+      "reason": "The desktop's depth frame carries the instrument's latest quote (feed::bridge::depth_update), the previous close and the day's prices included; the web's Nubra Depth dict has neither.",
+      "ref": "nubra_adapter.py _DEPTH_KEYS; feed/bridge/render.rs depth_update",
+      "approval": "per-broker-wire-shape",
       "allows": [
-        "zero-left-out"
+        [
+          "<absent>",
+          1298.0
+        ]
       ]
     },
     {
-      "key": "bid",
-      "kind": "web-defect",
-      "reason": "The book has no bids after this message; the web sends bid 0, the desktop leaves the key out (a side the book does not have is not a price; R107-06, the review: omission is the authorized alternative to the zero).",
-      "ref": "nubra_adapter.py:878-892",
-      "approval": "leave-out-unsent",
+      "key": "prev_close",
+      "kind": "desktop-decision",
+      "reason": "The desktop's depth frame carries the instrument's latest quote (feed::bridge::depth_update), the previous close and the day's prices included; the web's Nubra Depth dict has neither.",
+      "ref": "nubra_adapter.py _DEPTH_KEYS; feed/bridge/render.rs depth_update",
+      "approval": "per-broker-wire-shape",
       "allows": [
-        "zero-left-out"
+        [
+          "<absent>",
+          1298.0
+        ]
       ]
     },
     {
@@ -243,6 +266,23 @@
             "exchange": "NSE",
             "mode": 3,
             "client": "a"
+          },
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "missing-frame",
+      "kind": "desktop-decision",
+      "reason": "A book is for Depth holders. The web publishes it on the Depth topic alone and its server hands the Depth dict to the lower-mode holder too, without a new price; the desktop sends that holder nothing for it.",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "one-frame-per-held-mode",
+      "allows": [
+        [
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "mode": 2
           },
           "<absent>"
         ]

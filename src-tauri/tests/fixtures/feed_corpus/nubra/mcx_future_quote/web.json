@@ -1,0 +1,84 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+  "adapter": "nubra",
+  "inputs_sha256": "9450273488a03ac52b1cf643c7d400511d9a71919ebcc2592082ae8dfc3cf9ae",
+  "instruments": [
+    {
+      "symbol": "CRUDEOIL18JAN27FUT",
+      "exchange": "MCX",
+      "token": "488291",
+      "brsymbol": "FUT_CRUDEOIL_20270118",
+      "brexchange": "MCX",
+      "expiry": "18-JAN-27",
+      "lotsize": 100,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "CRUDEOIL18JAN27FUT",
+              "exchange": "MCX",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "nubra"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "nubra"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 5,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "MCX_CRUDEOIL18JAN27FUT_QUOTE",
+          "exchange": "MCX",
+          "symbol": "CRUDEOIL18JAN27FUT",
+          "mode": 2,
+          "data": {
+            "symbol": "CRUDEOIL18JAN27FUT",
+            "exchange": "MCX",
+            "timestamp": 1797999000000,
+            "mode": "quote",
+            "ltp": 5312.0,
+            "open": 5299.0,
+            "high": 5330.0,
+            "low": 5281.0,
+            "close": 5278.0,
+            "prev_close": 5278.0,
+            "volume": 4321,
+            "oi": 15210,
+            "last_quantity": 1
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

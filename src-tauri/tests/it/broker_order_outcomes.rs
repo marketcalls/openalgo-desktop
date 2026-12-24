@@ -147,7 +147,7 @@ async fn mstock_lost_answers_are_uncertain() {
 async fn nubra_lost_answers_are_uncertain() {
     use openalgo_desktop_lib::brokers::nubra::NubraBroker;
     let f = fake().await;
-    let b = NubraBroker::with_urls(symbols(), &f.base, "ws://127.0.0.1:1").with_fast_timings();
+    let b = NubraBroker::with_base_url(symbols(), &f.base).with_fast_timings();
     check(
         &b,
         &AuthToken::new("SESS1"),

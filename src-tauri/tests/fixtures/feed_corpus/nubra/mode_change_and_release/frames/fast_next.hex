@@ -1,0 +1,9 @@
+# The next price.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+1a13                  # fast (Fast, 19 bytes)
+0a11                  #   instruments (InstrumentFast, 17 bytes)
+08c516                #     ref_id = 2885
+108088dee58ed2f1f918  #     timestamp = 1797999002000000000
+18e6f807              #     last_traded_price = 130150

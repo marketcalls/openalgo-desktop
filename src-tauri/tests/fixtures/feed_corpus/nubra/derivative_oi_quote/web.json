@@ -1,16 +1,16 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "nubra",
-  "inputs_sha256": "2361bf6e9b17eeb87cb4e4f51c63bec9d46f4e8cb34cef634107ba92e7295742",
+  "inputs_sha256": "651161b6696f9a8f2be794526ac5f212c652e69d5227aa3d7255faf21bbe8dbd",
   "instruments": [
     {
-      "symbol": "NIFTY25NOV2625000CE",
+      "symbol": "NIFTY29DEC2625000CE",
       "exchange": "NFO",
       "token": "52175",
-      "brsymbol": "NIFTY25NOV2625000CE",
+      "brsymbol": "NIFTY29DEC2625000CE",
       "brexchange": "NSE",
-      "expiry": "25-NOV-26",
+      "expiry": "29-DEC-26",
       "strike": 25000.0,
       "lotsize": 75,
       "instrumenttype": "CE"
@@ -26,7 +26,7 @@
           "status": "success",
           "subscriptions": [
             {
-              "symbol": "NIFTY25NOV2625000CE",
+              "symbol": "NIFTY29DEC2625000CE",
               "exchange": "NFO",
               "status": "success",
               "mode": "Quote",
@@ -43,26 +43,23 @@
   ],
   "pushes": [
     {
-      "line": 3,
+      "line": 5,
       "published": [
         {
           "kind": "market",
-          "topic": "NFO_NIFTY25NOV2625000CE_QUOTE",
+          "topic": "NFO_NIFTY29DEC2625000CE_QUOTE",
           "exchange": "NFO",
-          "symbol": "NIFTY25NOV2625000CE",
+          "symbol": "NIFTY29DEC2625000CE",
           "mode": 2,
           "data": {
-            "symbol": "NIFTY25NOV2625000CE",
+            "symbol": "NIFTY29DEC2625000CE",
             "exchange": "NFO",
+            "timestamp": 1797999001000,
             "mode": "quote",
-            "ltp": 147.85,
-            "open": 0,
-            "high": 155.0,
-            "low": 139.0,
-            "close": 141.0,
-            "volume": 750000,
-            "prev_close": 141.0,
-            "timestamp": 1740729566039
+            "ltp": 180.5,
+            "volume": 123450,
+            "oi": 987675,
+            "last_quantity": 75
           }
         }
       ],

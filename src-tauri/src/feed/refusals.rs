@@ -66,9 +66,13 @@ pub(crate) fn refusal(
     if mode != Mode::Depth {
         return None;
     }
-    // nubra_adapter.py:379: an index has no book on Nubra's feed.
+    // nubra_adapter.py `subscribe` (adeb23997, UNSUPPORTED): Nubra sends no
+    // book for an index.
     if broker == "nubra" && key.is_index() {
-        return Some("Depth mode not supported for index symbols".to_string());
+        return Some(format!(
+            "{} is an index and has no market depth",
+            key.symbol
+        ));
     }
     let (accepted, words) = depths_accepted(broker)?;
     (!accepted.contains(&requested_depth))
@@ -84,10 +88,10 @@ pub(crate) fn exchange_before_lookup(broker: &str) -> bool {
     matches!(broker, "groww" | "sahi")
 }
 
-/// How `broker`'s web adapter words a symbol it cannot find in `mode`: the
-/// web's proxy does not look symbols up (`server.py:1282`), each adapter's
-/// `subscribe` does, at web a1b9e3250 (Nubra at 93dd8287fb).
-pub(crate) fn not_found(broker: &str, key: &InstrumentKey, mode: Mode) -> String {
+/// How `broker`'s web adapter words a symbol it cannot find: the web's proxy
+/// does not look symbols up (`server.py:1282`), each adapter's `subscribe`
+/// does, at web a1b9e3250 (Nubra at adeb23997).
+pub(crate) fn not_found(broker: &str, key: &InstrumentKey) -> String {
     let (s, e) = (&key.symbol, &key.exchange);
     match broker {
         // The Noren adapters' SYMBOL_NOT_FOUND: flattrade_adapter.py:513,
@@ -116,12 +120,11 @@ pub(crate) fn not_found(broker: &str, key: &InstrumentKey, mode: Mode) -> String
         // kotak_adapter.py:1190: a missing token is logged, and the
         // subscribe answered as failed.
         "kotak" => format!("Failed to subscribe to {e}:{s}"),
-        // nubra_adapter.py:497 for LTP and Quote, on the index channel,
-        // an index included (openalgo#2798, #2810); :576 for Depth.
-        "nubra" if mode != Mode::Depth => format!("{s} is not listed on {e}"),
-        // aliceblue_adapter.py:572, nubra_adapter.py:576,
-        // sahi_adapter.py:212, zerodha_adapter.py:284.
-        "aliceblue" | "nubra" | "sahi" | "zerodha" => format!("Token not found for {s} on {e}"),
+        // nubra_adapter.py `subscribe` (adeb23997): SYMBOL_NOT_FOUND.
+        "nubra" => format!("{s} is not listed on {e}"),
+        // aliceblue_adapter.py:572, sahi_adapter.py:212,
+        // zerodha_adapter.py:284.
+        "aliceblue" | "sahi" | "zerodha" => format!("Token not found for {s} on {e}"),
         // The SymbolMapper adapters' SYMBOL_NOT_FOUND (angel_adapter.py:369
         // and the XTS, Definedge, Firstock, 5paisa, Groww, IndMoney,
         // Motilal, mstock, Paytm, Samco, Tradejini and Upstox
@@ -193,7 +196,7 @@ mod tests {
         let nifty = InstrumentKey::new("NIFTY", "NSE_INDEX");
         assert_eq!(
             refusal("nubra", &nifty, Mode::Depth, 5).as_deref(),
-            Some("Depth mode not supported for index symbols")
+            Some("NIFTY is an index and has no market depth")
         );
         assert_eq!(refusal("nubra", &nse(), Mode::Depth, 5), None);
         assert_eq!(refusal("nubra", &nifty, Mode::Ltp, 5), None);
@@ -223,35 +226,20 @@ mod tests {
             ("kotak", "Failed to subscribe to MCX:GOLDX"),
             ("zerodha", "Token not found for GOLDX on MCX"),
             ("sahi", "Token not found for GOLDX on MCX"),
-            ("nubra", "Token not found for GOLDX on MCX"),
+            ("nubra", "GOLDX is not listed on MCX"),
             ("pocketful", "GOLDX was not found on MCX."),
         ];
         for (broker, words) in cases {
-            assert_eq!(not_found(broker, &mcx, Mode::Depth), words, "{broker}");
+            assert_eq!(not_found(broker, &mcx), words, "{broker}");
         }
         // Dhan reads a depth from the symbol (`TCS:200`) and names the
         // symbol without it, a depth it does not read staying in the name.
         for (asked, named) in [("GOLDX:200", "GOLDX"), ("GOLDX:50", "GOLDX:50")] {
             assert_eq!(
-                not_found("dhan", &InstrumentKey::new(asked, "MCX"), Mode::Depth),
+                not_found("dhan", &InstrumentKey::new(asked, "MCX")),
                 format!("Symbol {named} not found for exchange MCX")
             );
         }
-        // Nubra's LTP and Quote ride its index channel, which words it
-        // apart (web openalgo#2798, #2810), an index included.
-        assert_eq!(
-            not_found("nubra", &mcx, Mode::Ltp),
-            "GOLDX is not listed on MCX"
-        );
-        let nifty = InstrumentKey::new("NIFTYX", "NSE_INDEX");
-        assert_eq!(
-            not_found("nubra", &nifty, Mode::Quote),
-            "NIFTYX is not listed on NSE_INDEX"
-        );
-        assert_eq!(
-            not_found("zerodha", &mcx, Mode::Ltp),
-            "Token not found for GOLDX on MCX"
-        );
         assert!(exchange_before_lookup("groww") && exchange_before_lookup("sahi"));
         assert!(!exchange_before_lookup("indmoney") && !exchange_before_lookup("dhan"));
     }

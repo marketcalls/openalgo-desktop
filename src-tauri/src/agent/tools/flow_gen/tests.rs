@@ -17,10 +17,11 @@ use crate::flow::service::{transfer, Body};
 use crate::flow::store::workflows;
 use crate::flow::validator::{validate_workflow, ValidateOptions, TRIGGER_CONFIG_FIELDS};
 use crate::state::testing::{build, TestCtx};
+use crate::test_log::keep_every_log_line_reachable;
 use axum::http::StatusCode;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 /// The skill's own example: a TradingView alert to a market order.
 fn webhook_entry() -> Value {
@@ -62,31 +63,6 @@ fn legacy_schedule() -> Value {
 fn app() -> TestCtx {
     keep_every_log_line_reachable();
     build(crate::brokers::BrokerRegistry::new(), chrono::Utc::now())
-}
-
-/// Two quiet TRACE dispatchers that live as long as the test binary.
-///
-/// tracing-core caches, per log statement, whether any subscriber can see
-/// it. While at most one dispatcher is registered it asks only the calling
-/// thread's subscriber, so a save first run on a test thread with none
-/// caches its info line as never seen, and a capture on another thread
-/// then misses it (a parallel run did, once). With two dispatchers always
-/// registered every cache entry asks all of them, these two answer "seen",
-/// and the line reaches whichever subscriber the logging thread has. Every
-/// test here builds its app through this first, before any save runs.
-fn keep_every_log_line_reachable() {
-    static KEPT: OnceLock<[tracing::Dispatch; 2]> = OnceLock::new();
-    KEPT.get_or_init(|| {
-        let quiet = || {
-            tracing::Dispatch::new(
-                tracing_subscriber::fmt()
-                    .with_max_level(tracing::Level::TRACE)
-                    .with_writer(std::io::sink)
-                    .finish(),
-            )
-        };
-        [quiet(), quiet()]
-    });
 }
 
 /// Everything this thread logs while the capture lives.

@@ -440,3 +440,119 @@ Feature: Broker keys, sign-in and sessions
     Then OpenAlgo waits all of it and sends the order again
     But when it does not fit, the order is refused as not sent
     And it is never reported as an order that may have been placed
+
+  # Source: src-tauri/src/brokers/nubra/market_data_v2.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "an_unknown_symbol_is_an_error_and_not_a_zero_price"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "a_request_holds_at_most_500_entries"
+  @FR-BRK-36
+  Scenario: A symbol Nubra does not know
+    Given Nubra is connected
+    When a client asks for the quotes of RELIANCE and a symbol Nubra no longer lists
+    Then RELIANCE has its price
+    And the other symbol carries an error that says what to do
+    But never a price of 0
+
+  # Source: src-tauri/src/brokers/nubra/market_data_v2.rs, src-tauri/src/brokers/nubra/master_contract.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "an_index_is_found_with_a_symbol_table_from_before"
+  # Test: src-tauri/src/brokers/nubra/tests.rs "an_index_symbol_is_read_back_from_its_openalgo_symbol"
+  @FR-BRK-36
+  Scenario: A Nubra index after updating from an earlier version
+    Given the symbol list was downloaded by version 1.0.14
+    And NIFTYSMLCAP100 is an index Nubra lists under another name
+    When a client asks for its quote before the next download
+    Then it has its price
+
+  # Source: src-tauri/src/brokers/nubra/history_v2.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/history.rs "a_window_that_fails_fails_the_history"
+  @FR-BRK-37
+  Scenario: Part of a Nubra chart cannot be read
+    Given a chart of four months, which takes three requests
+    When Nubra does not answer the second one
+    Then the chart says why it could not be read
+    And no candles are shown with days missing between them
+
+  # Source: src-tauri/src/brokers/nubra/timeseries.rs
+  # Test: src-tauri/src/brokers/nubra/timeseries/tests.rs "a_long_history_leaves_room_for_other_charts_and_for_quotes"
+  @FR-BRK-37
+  Scenario: A long Nubra chart does not hold up a short one
+    Given a chart that takes 100 history requests is loading
+    When another chart is opened
+    Then it is read without waiting
+    And quotes of futures still get their open interest
+
+  # Source: src-tauri/src/brokers/nubra/timeseries.rs, src-tauri/src/brokers/nubra/market_data_v2.rs
+  # Test: src-tauri/src/brokers/nubra/timeseries/tests.rs "polled_quotes_leave_requests_for_charts"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "a_future_without_open_interest_is_not_asked_for_with_every_quote"
+  @FR-BRK-37
+  Scenario: Polled Nubra quotes do not hold up a chart
+    Given a client asks for the quote of a future again and again
+    When a chart is opened
+    Then it is read without waiting
+
+  # Source: src-tauri/src/brokers/nubra/streaming/stream.rs, src-tauri/src/brokers/nubra/streaming/closes.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "equity_quote_and_ltp"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "prices_and_the_previous_close_make_the_quote"
+  @FR-BRK-38
+  Scenario: A live Nubra quote is made of several updates
+    Given a client streams the quote of RELIANCE from Nubra
+    When Nubra sends its price, then its volume, then the day's open, high and low
+    Then each quote carries everything known so far
+    And the previous close, which Nubra does not stream
+    But a price older than the last one changes nothing
+
+  # Source: src-tauri/src/brokers/nubra/streaming/stream.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "quote_new_day"
+  @FR-BRK-38
+  Scenario: A Nubra stream that runs past midnight
+    Given a client streams the quote of RELIANCE from Nubra
+    When the first prices of the next day arrive
+    Then yesterday's volume, open, high, low and previous close are gone from the quote
+    And the new previous close follows
+
+  # Source: src-tauri/src/brokers/nubra/streaming/market.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "book_first_after_reconnect"
+  @FR-BRK-38
+  Scenario: Nubra drops the live connection
+    Given a client streams the market depth of RELIANCE from Nubra
+    When the connection drops and OpenAlgo connects again
+    Then every symbol is asked for again
+    And nothing from before the drop is shown as current
+    And the first market depth after it has the new price
+
+  # Source: src-tauri/src/brokers/nubra/streaming/closes.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "prices_do_not_repeat_a_failed_read_of_closes"
+  # Test: src-tauri/src/brokers/nubra/streaming/closes/tests.rs "prices_do_not_end_the_wait_after_a_failed_read"
+  @FR-BRK-38
+  Scenario: Nubra does not answer for the previous close
+    Given a client streams the quote of RELIANCE from Nubra
+    And the previous close could not be read
+    When more prices arrive
+    Then they reach the client without it
+    And Nubra is not asked for it again before a minute has passed
+
+  # Source: src-tauri/src/brokers/nubra/streaming/mod.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_socket_nubra_does_not_name_is_not_opened"
+  @FR-BRK-39
+  Scenario: Nubra gives no address for its live feed
+    Given Nubra is connected
+    When Nubra's answer names no address for live prices or order updates
+    Then OpenAlgo opens no connection and sends the session token nowhere
+    And it asks Nubra for the address again later
+
+  # Source: src-tauri/src/brokers/nubra/streaming/mod.rs, src-tauri/src/brokers/nubra/streaming/market.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_refused_session_waits_for_the_next_login"
+  @FR-BRK-39
+  Scenario: Nubra ends the session of a live feed
+    Given a client streams prices from Nubra
+    When Nubra refuses the session
+    Then the feed stops and tells the trader to log in to Nubra again
+    And OpenAlgo does not connect with the refused session again
+
+  # Source: src-tauri/src/brokers/nubra/streaming/mod.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_passing_refusal_does_not_end_the_feeds"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_session_refused_every_time_waits_for_the_next_login"
+  @FR-BRK-39
+  Scenario: Nubra refuses the address of its live feed once
+    Given the live connection to Nubra has dropped
+    When Nubra refuses to name the address and gives it when asked again
+    Then OpenAlgo connects and prices go on

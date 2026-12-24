@@ -4,6 +4,8 @@
 //! subscription changes, and reconnects with capped backoff after an
 //! error, a close or a stall (see the manager's module docs).
 
+mod closing;
+
 use super::admission::{SentSet, SetAnswer};
 use super::heartbeat::{Beat, Heartbeat};
 use super::packet::{PacketOut, SessionId};
@@ -15,7 +17,7 @@ use crate::brokers::common::ratelimit::backoff_delay;
 use crate::brokers::common::redact::{url_safe_error, ws_error_kind};
 use crate::brokers::common::streaming::{
     normalize_request, BrokerFeed, ConnectGate, Ended, FeedEvent, FeedSubscription, MarketEvent,
-    Message, PrepareError, Reconnect, ReleaseAnswer, ReleaseRefusals, StopKind,
+    Message, PrepareError, ReleaseAnswer, ReleaseRefusals, StopKind,
 };
 use futures_util::{FutureExt, SinkExt, StreamExt};
 use parking_lot::Mutex;
@@ -61,13 +63,6 @@ type Later = Vec<(Vec<FeedSubscription>, ReleaseAnswer)>;
 type Sent = std::result::Result<(), SessionEnd>;
 
 const CONNECT_FAILED: SessionEnd = SessionEnd::Dropped(DropCause::ConnectFailed);
-
-/// How long a session whose write failed reads on for the broker's close
-/// frame.
-const CLOSE_AFTER_WRITE: Duration = Duration::from_millis(500);
-
-/// Longest the feed's farewell frames may take before a deliberate close.
-const FAREWELL_WAIT: Duration = Duration::from_secs(1);
 
 /// A socket that ended without a close frame (a read error, the stream's
 /// end): no code, no reason.
@@ -285,20 +280,6 @@ impl Supervisor {
         false
     }
 
-    /// How the session ends once the feed has judged how its socket ended
-    /// (audit P-12): `cause` when it asks for the usual backoff.
-    fn judged(&mut self, cause: DropCause, ended: Ended<'_>) -> SessionEnd {
-        match self.feed.on_ended(ended) {
-            Reconnect::Backoff => SessionEnd::Dropped(cause),
-            Reconnect::After(wait) => SessionEnd::DroppedFor(cause, wait),
-            Reconnect::Stop {
-                kind: StopKind::Auth,
-                message,
-            } => SessionEnd::AuthFailed(message),
-            Reconnect::Stop { kind, message } => SessionEnd::Halted(kind, message),
-        }
-    }
-
     async fn connect_once(&mut self, broker: &str) -> SessionEnd {
         // Cloned out of the lock: the gate is called with nothing held.
         let gate = self.gate.lock().clone();
@@ -387,25 +368,6 @@ impl Supervisor {
         end
     }
 
-    /// A deliberate close: the feed's farewell first (Motilal's logout),
-    /// bounded, best effort; never after an error or the broker's close.
-    async fn farewell<S>(&self, write: &mut S)
-    where
-        S: futures_util::Sink<Message, Error = WsError> + Unpin,
-    {
-        let frames = self.feed.farewell_frames();
-        if frames.is_empty() {
-            return;
-        }
-        let send = async {
-            for f in frames {
-                write.send(f).await?;
-            }
-            Ok::<(), WsError>(())
-        };
-        let _ = tokio::time::timeout(FAREWELL_WAIT, send).await;
-    }
-
     /// Send `frames` in order, all within the write timeout. An error when
     /// the socket failed or did not take them in time (TIME-02): the
     /// session then ends and the socket is replaced.
@@ -475,31 +437,45 @@ impl Supervisor {
                 .map_or((None, ""), |f| (Some(u16::from(f.code)), &*f.reason));
             return Err(self.judged(DropCause::Closed, Ended::Closed { code, reason }));
         }
-        // The message's market events also go out as one packet, sent
-        // whatever ends the message's handling.
+        let events = self.feed.parse(&msg);
+        self.publish(broker, write, events, subscribed).await
+    }
+
+    /// What one message (or `BrokerFeed::poll_aside`) said: its market
+    /// events also go out as one packet, sent whatever ends their handling.
+    async fn publish<S>(
+        &mut self,
+        broker: &str,
+        write: &mut S,
+        events: Vec<FeedEvent>,
+        subscribed: &mut bool,
+    ) -> Sent
+    where
+        S: futures_util::Sink<Message, Error = WsError> + Unpin,
+    {
         let mut packet = Vec::new();
         let handled = self
-            .handle_events(broker, write, &msg, subscribed, &mut packet)
+            .handle_events(broker, write, events, subscribed, &mut packet)
             .await;
         self.packets.send(self.session, packet);
         handled
     }
 
-    /// `msg`'s events: market events published one by one and kept for the
-    /// message's packet, replies sent, the subscriptions sent once the login
-    /// is acknowledged.
+    /// `events`: market events published one by one and kept for their
+    /// packet, replies sent, the subscriptions sent once the login is
+    /// acknowledged.
     async fn handle_events<S>(
         &mut self,
         broker: &str,
         write: &mut S,
-        msg: &Message,
+        events: Vec<FeedEvent>,
         subscribed: &mut bool,
         packet: &mut Vec<MarketEvent>,
     ) -> Sent
     where
         S: futures_util::Sink<Message, Error = WsError> + Unpin,
     {
-        for ev in self.feed.parse(msg) {
+        for ev in events {
             match ev {
                 FeedEvent::AuthFailed(m) => return Err(SessionEnd::AuthFailed(m)),
                 FeedEvent::Stop(kind, m) => return Err(SessionEnd::Halted(kind, m)),
@@ -586,35 +562,6 @@ impl Supervisor {
         }
     }
 
-    /// The broker's close frame after a failed write, read for a moment,
-    /// judged by the feed; none heard is a close with no code.
-    async fn close_after_write<R>(&mut self, read: &mut R) -> SessionEnd
-    where
-        R: futures_util::Stream<Item = std::result::Result<Message, WsError>> + Unpin,
-    {
-        let heard = tokio::time::timeout(CLOSE_AFTER_WRITE, async {
-            while let Some(Ok(msg)) = read.next().await {
-                if let Message::Close(frame) = msg {
-                    return frame;
-                }
-            }
-            None
-        })
-        .await
-        .ok()
-        .flatten();
-        match &heard {
-            Some(f) => {
-                let ended = Ended::Closed {
-                    code: Some(u16::from(f.code)),
-                    reason: &f.reason,
-                };
-                self.judged(DropCause::Closed, ended)
-            }
-            None => self.judged(DropCause::Closed, CLOSED_UNHEARD),
-        }
-    }
-
     async fn serve<S, R>(&mut self, broker: &str, write: &mut S, read: &mut R) -> SessionEnd
     where
         S: futures_util::Sink<Message, Error = WsError> + Unpin,
@@ -682,6 +629,11 @@ impl Supervisor {
                         return end;
                     }
                     subscribed = true;
+                }
+                events = std::future::poll_fn(|cx| self.feed.poll_aside(cx)) => {
+                    if let Err(end) = self.publish(broker, write, events, &mut subscribed).await {
+                        return end;
+                    }
                 }
                 refused = set_answered(&mut self.set_answer), if self.set_answer.is_some() => {
                     self.set_answer = None;

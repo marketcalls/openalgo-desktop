@@ -278,7 +278,7 @@ fn s(v: &Value, k: &str) -> String {
     }
 }
 
-fn num(v: &Value, k: &str) -> f64 {
+pub(super) fn num(v: &Value, k: &str) -> f64 {
     match v.get(k) {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
         Some(Value::String(x)) => x.trim().parse().unwrap_or(0.0),
@@ -602,7 +602,7 @@ pub fn trade_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Trade> {
         .collect()
 }
 
-fn round2(v: f64) -> f64 {
+pub(super) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 
@@ -646,7 +646,9 @@ pub fn positions(resp: &Value, symbols: &SymbolResolver) -> Vec<Position> {
         .collect()
 }
 
-/// web `map_portfolio_data` + `transform_holdings_data` (paise -> rupees).
+/// web `map_portfolio_data` + `transform_holdings_data` (paise -> rupees). The
+/// quantity is `qty` and the last price `ltp` (web openalgo#2928: they were
+/// read from names Nubra does not send, and every holding showed 0 of both).
 pub fn holdings(resp: &Value, symbols: &SymbolResolver) -> Vec<Holding> {
     let list = resp
         .get("portfolio")
@@ -661,13 +663,13 @@ pub fn holdings(resp: &Value, symbols: &SymbolResolver) -> Vec<Holding> {
                 exchange = "NSE".into();
             }
             let bs = s(h, "symbol");
-            let ltp = round2(num(h, "lastTradedPrice") / 100.0);
+            let ltp = round2(num(h, "ltp") / 100.0);
             Holding {
                 symbol: symbols.oa_symbol_or_raw(&bs, &exchange),
                 exchange,
                 product: "CNC".to_string(),
                 isin: None,
-                quantity: num(h, "quantity") as i32,
+                quantity: num(h, "qty") as i32,
                 t1_quantity: 0,
                 average_price: round2(num(h, "avgPrice") / 100.0),
                 ltp,

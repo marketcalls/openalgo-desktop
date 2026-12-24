@@ -1,0 +1,20 @@
+{
+  "broker": "nubra",
+  "data": {
+    "close": 1301.25,
+    "exchange": "NSE",
+    "high": 1306.0,
+    "last_quantity": 5,
+    "low": 1304.0,
+    "ltp": 1301.25,
+    "mode": "quote",
+    "open": 1305.0,
+    "prev_close": 1301.25,
+    "symbol": "RELIANCE",
+    "timestamp": 1797999000000
+  },
+  "exchange": "NSE",
+  "mode": 2,
+  "symbol": "RELIANCE",
+  "type": "market_data"
+}

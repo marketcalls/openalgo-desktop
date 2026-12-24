@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 885 scenarios (174 of them outlines with several
+As of 1.0.15: 28 files, 897 scenarios (174 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -38,7 +38,7 @@ examples), 9 without an automated test.
 | [analysis_tools.feature](analysis_tools.feature) | Options and analysis tools | 50 | 8 | 1 |
 | [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 34 | 6 | 0 |
 | [broker_inventory.feature](broker_inventory.feature) | The brokers OpenAlgo knows | 4 | 2 | 0 |
-| [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 40 | 5 | 0 |
+| [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 52 | 5 | 0 |
 | [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 43 | 6 | 3 |
 | [core_contract.feature](core_contract.feature) | Promises that hold across the whole app | 15 | 1 | 0 |
 | [flow.feature](flow.feature) | Flow | 38 | 12 | 0 |

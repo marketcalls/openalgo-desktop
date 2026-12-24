@@ -84,6 +84,8 @@ pub mod session;
 mod startup;
 pub mod state;
 pub mod strategy;
+#[cfg(test)]
+mod test_log;
 pub mod trading;
 #[cfg(feature = "desktop")]
 pub mod updater;

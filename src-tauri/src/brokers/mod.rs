@@ -530,6 +530,19 @@ pub trait Broker: Send + Sync {
     /// Candles for `req`, epoch seconds, oldest first, with OI.
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>>;
 
+    /// [`Self::get_history`] with the exchange's sessions at hand, for a
+    /// broker whose requests have to follow them (Nubra's 1 second candles, an
+    /// hour a request); the market calendar is not an adapter's to read. The
+    /// history service asks this one. Default: `get_history`.
+    async fn get_history_in_sessions(
+        &self,
+        auth: &AuthToken,
+        req: &HistoryRequest,
+        _session: common::history::SessionReader,
+    ) -> Result<Vec<Candle>> {
+        self.get_history(auth, req).await
+    }
+
     /// Quotes, depth and candles with sizes that are fractions of a coin
     /// (`common::sizes`), where this broker has them (CoinDCX).
     fn exact_market_data(&self) -> Option<&dyn common::sizes::ExactMarketData> {

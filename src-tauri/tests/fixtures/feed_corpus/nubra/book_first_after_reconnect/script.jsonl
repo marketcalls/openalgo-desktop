@@ -1,9 +1,16 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Depth", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[2885],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}]}
-{"step": "push", "frame": "frames/book.hex"}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[2885]}"}, {"text": "subscribe orderbook {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}]}
+{"step": "upstream_connected", "connection": 1, "path": "/?token=nubra-corpus-session", "note": "The address /userinfo names, with the session in it."}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/batch.hex"}
 {"step": "receive", "client": "a", "frame": "expected/depth.json"}
 {"step": "drop_upstream"}
-{"step": "upstream_connected", "connection": 2}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[2885],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}], "connection": 2}
-{"step": "push", "frame": "frames/book_no_ltp.hex"}
-{"step": "receive", "client": "a", "frame": "expected/depth_after_reconnect.json"}
+{"step": "upstream_connected", "connection": 2, "path": "/?token=nubra-corpus-session"}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[2885]}"}, {"text": "subscribe orderbook {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}], "connection": 2}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 2, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/book_after.hex"}
+{"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 3}, "note": "The book waits for the price of this connection."}
+{"step": "push", "frame": "frames/fast_after.hex"}
+{"step": "receive", "client": "a", "frame": "expected/depth_after.json"}

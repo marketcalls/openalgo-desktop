@@ -3,23 +3,19 @@
 //! token, then the MPIN), the same through the `/nubra/callback` routes,
 //! the unrouted TOTP path (with the leading-zero retry), V3 intent-order
 //! bodies in paise, bucketed books
-//! normalised to OpenAlgo symbols, funds, margin, quotes, depth, index
-//! snapshot over a fake market socket, history chunking, the master
-//! contract, and the order-update stream through the loopback relay.
+//! normalised to OpenAlgo symbols, funds, margin and the master contract.
+//! Quotes, depth and history are in `nubra_v2`, the live sockets in
+//! `nubra_feed`.
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
-use chrono::NaiveDate;
-use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
-use openalgo_desktop_lib::brokers::common::streaming::{FeedEvent, Message};
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
 use openalgo_desktop_lib::brokers::nubra::NubraBroker;
 use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::{Broker, BrokerCredentials};
-use openalgo_desktop_lib::websocket::handshake;
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -47,7 +43,6 @@ struct Seen {
 struct Fake {
     seen: Mutex<Vec<Seen>>,
     holdings_429: AtomicUsize,
-    order_ws: Mutex<String>,
     /// The BSE instrument list answers 500.
     bse_down: std::sync::atomic::AtomicBool,
 }
@@ -179,18 +174,8 @@ fn route(fake: &Fake, s: &Seen) -> Response {
             ok(fixture!("holdings.json"))
         }
         ("GET", "/sentinel/portfolio/user_funds_and_margin") => ok(fixture!("funds.json")),
-        ("GET", "/orderbooks/72329") => {
-            if s.query.contains("levels=5") {
-                ok(fixture!("orderbook_l5.json"))
-            } else {
-                ok(fixture!("orderbook_l1.json"))
-            }
-        }
-        ("POST", "/charts/timeseries") => ok(fixture!("timeseries.json")),
-        ("GET", "/userinfo") => ok(json!({"env_info": {
-            "user_ws_url": fake.order_ws.lock().clone(),
-            "market_ws_url": "wss://unused"
-        }})),
+        // No socket to open: the live feeds have their own tests.
+        ("GET", "/userinfo") => ok(json!({"env_info": {}})),
         ("GET", p) if p.starts_with("/refdata/refdata/") => {
             if s.query.contains("exchange=NSE") {
                 ok(fixture!("refdata_nse.json"))
@@ -240,61 +225,6 @@ async fn serve(fake: Arc<Fake>) -> String {
     format!("http://{}", addr)
 }
 
-pub(super) fn frame(name: &str) -> Vec<u8> {
-    let v: Value = serde_json::from_str(fixture!("feed_frames.json")).unwrap();
-    hex::decode(v[name].as_str().unwrap()).unwrap()
-}
-
-/// A WebSocket server that checks the session headers, records every text
-/// frame and answers the n-th with `replies[n]`, if there is one.
-pub(super) async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
-    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}", l.local_addr().unwrap());
-    tokio::spawn(async move {
-        while let Ok((tcp, _)) = l.accept().await {
-            let replies = replies.clone();
-            let texts = texts.clone();
-            tokio::spawn(async move {
-                use tokio_tungstenite::tungstenite::handshake::server::{
-                    ErrorResponse, Request, Response as WsResponse,
-                };
-                let check = handshake::check(|req: &Request, resp: WsResponse| {
-                    let auth = req
-                        .headers()
-                        .get("authorization")
-                        .and_then(|v| v.to_str().ok());
-                    let dev = req
-                        .headers()
-                        .get("x-device-id")
-                        .and_then(|v| v.to_str().ok());
-                    if auth == Some("Bearer SESS1") && dev == Some("OPENALGO") {
-                        Ok(resp)
-                    } else {
-                        let mut r = ErrorResponse::new(None);
-                        *r.status_mut() =
-                            tokio_tungstenite::tungstenite::http::StatusCode::UNAUTHORIZED;
-                        Err(Box::new(r))
-                    }
-                });
-                let Ok(mut ws) = tokio_tungstenite::accept_hdr_async(tcp, check).await else {
-                    return;
-                };
-                let mut seen = 0;
-                while let Some(Ok(m)) = ws.next().await {
-                    if let Message::Text(t) = m {
-                        texts.lock().push(t);
-                        if let Some(reply) = replies.get(seen) {
-                            let _ = ws.send(Message::Binary(reply.clone())).await;
-                        }
-                        seen += 1;
-                    }
-                }
-            });
-        }
-    });
-    url
-}
-
 fn master() -> SymbolResolver {
     let mut rows = Vec::new();
     for f in [fixture!("refdata_nse.json"), fixture!("refdata_mcx.json")] {
@@ -318,7 +248,7 @@ fn master() -> SymbolResolver {
 async fn setup() -> (NubraBroker, Arc<Fake>, AuthToken) {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
-    let b = NubraBroker::with_urls(master(), host, "ws://127.0.0.1:1").with_fast_timings();
+    let b = NubraBroker::with_base_url(master(), host).with_fast_timings();
     (b, fake, AuthToken::new("SESS1"))
 }
 
@@ -498,7 +428,7 @@ async fn a_refused_or_malformed_otp_still_uses_up_the_login() {
 async fn a_pending_otp_expires() {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
-    let b = NubraBroker::with_urls(master(), host, "ws://127.0.0.1:1")
+    let b = NubraBroker::with_base_url(master(), host)
         .with_fast_timings()
         .with_otp_ttl(std::time::Duration::from_millis(30));
     b.send_login_otp(&creds("")).await.unwrap();
@@ -568,11 +498,7 @@ async fn callback_routes_send_and_redeem_the_otp() {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
     let symbols = SymbolResolver::new();
-    let nubra = Arc::new(
-        NubraBroker::with_urls(symbols.clone(), host, "ws://127.0.0.1:1")
-            .with_fast_timings()
-            .with_order_ws_fallback("ws://127.0.0.1:1"),
-    );
+    let nubra = Arc::new(NubraBroker::with_base_url(symbols.clone(), host).with_fast_timings());
     let dir = tempfile::tempdir().unwrap();
     let ctx = AppState::open(
         dir.path(),
@@ -964,7 +890,7 @@ async fn refusals_carry_the_broker_reason() {
     });
     let s = SymbolResolver::new();
     s.load(rows);
-    let b = NubraBroker::with_urls(s.clone(), host, "ws://127.0.0.1:1").with_fast_timings();
+    let b = NubraBroker::with_base_url(s.clone(), host).with_fast_timings();
     let o = ResolvedOrder::resolve(&order_req("SBIN", "BSE", "MARKET", 0.0, 0.0), &s).unwrap();
     let e = b
         .place_order(&AuthToken::new("SESS1"), &o)
@@ -1084,125 +1010,16 @@ async fn cancel_all_and_close_all() {
 }
 
 #[tokio::test]
-async fn quotes_depth_and_index_snapshot() {
-    let fake = Arc::new(Fake::default());
-    let host = serve(fake.clone()).await;
-    let subs = Arc::new(Mutex::new(Vec::new()));
-    let market = ws_server(vec![frame("bucket"), frame("index")], subs.clone()).await;
-    let b = NubraBroker::with_urls(master(), host, market).with_fast_timings();
-    let auth = AuthToken::new("SESS1");
-
-    let q = b
-        .get_quote(&auth, &QuoteKey::new("NSE", "RELIANCE"))
-        .await
-        .unwrap();
-    assert_eq!((q.ltp, q.bid, q.ask), (1426.5, 1426.0, 1427.0));
-    assert!(fake.calls("/orderbooks/72329")[0]
-        .query
-        .contains("levels=1"));
-
-    let d = b
-        .get_market_depth(&auth, &QuoteKey::new("NSE", "RELIANCE"))
-        .await
-        .unwrap();
-    assert_eq!(d.bids.len(), 5);
-    assert_eq!(d.asks[0].price, 1427.0);
-
-    let mq = b
-        .get_multiquotes(
-            &auth,
-            &[
-                QuoteKey::new("NSE", "RELIANCE"),
-                QuoteKey::new("NSE", "NOPE"),
-            ],
-        )
-        .await
-        .unwrap();
-    assert!(mq[0].data.is_some());
-    assert!(mq[1].error.is_some());
-
-    // Index: one-shot index_bucket (the open) and index (the previous
-    // close) subscriptions on the market socket, under the short name, and
-    // both released (web openalgo#2798, #2810).
-    let n = b
-        .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(
-        (n.ltp, n.open, n.high, n.close),
-        (25012.35, 24900.0, 25100.0, 24888.0)
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while subs.lock().len() < 4 && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let sent = subs.lock().clone();
-    assert_eq!(
-        sent,
-        [
-            r#"batch_subscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
-            r#"batch_subscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
-            r#"batch_unsubscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
-            r#"batch_unsubscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
-        ]
-    );
-    // Index depth is empty, as on the web.
-    let d = b
-        .get_market_depth(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(d.ltp, 0.0);
-
-    // Unreachable socket: zeros, not an error.
-    let b2 = NubraBroker::with_urls(master(), "http://127.0.0.1:1", "ws://127.0.0.1:1")
-        .with_fast_timings();
-    let z = b2
-        .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(z.ltp, 0.0);
-}
-
-#[tokio::test]
-async fn history_is_chunked_and_paced() {
-    let (b, fake, auth) = setup().await;
-    let req = HistoryRequest {
-        key: QuoteKey::new("NSE", "RELIANCE"),
-        interval: "1m".into(),
-        start: NaiveDate::from_ymd_opt(2025, 8, 1).unwrap(),
-        end: NaiveDate::from_ymd_opt(2025, 9, 15).unwrap(),
-    };
-    let c = b.get_history(&auth, &req).await.unwrap();
-    assert_eq!(c.len(), 2);
-    assert_eq!(c[0].timestamp, 1759463100);
-    let calls = fake.calls("/charts/timeseries");
-    assert_eq!(calls.len(), 2);
-    let q0 = &calls[0].body["query"][0];
-    assert_eq!(q0["startDate"], "2025-08-01T00:00:00.000Z");
-    assert_eq!(q0["endDate"], "2025-08-30T23:59:59.000Z");
-    assert_eq!(q0["interval"], "1m");
-    assert_eq!(q0["type"], "STOCK");
-    assert_eq!(
-        calls[1].body["query"][0]["startDate"],
-        "2025-08-31T00:00:00.000Z"
-    );
-
-    let mut bad = req.clone();
-    bad.interval = "4h".into();
-    assert!(b.get_history(&auth, &bad).await.is_err());
-}
-
-#[tokio::test]
 async fn master_contract_download() {
     let fake = Arc::new(Fake::default());
     let host = serve(fake.clone()).await;
-    let b = NubraBroker::with_urls(SymbolResolver::new(), host, "ws://127.0.0.1:1");
+    let b = NubraBroker::with_base_url(SymbolResolver::new(), host);
     let rows = b
         .download_master_contract(&AuthToken::new("SESS1"))
         .await
         .unwrap();
-    // NSE 4 + BSE 2 + MCX 1 + 7 indices.
-    assert_eq!(rows.len(), 14);
+    // NSE 4 + BSE 2 + MCX 1 + 9 indices.
+    assert_eq!(rows.len(), 16);
     assert!(rows.iter().any(|r| r.exchange == "BFO"), "{:?}", rows);
     assert!(rows
         .iter()
@@ -1239,89 +1056,4 @@ async fn master_contract_download() {
         .client_message();
     assert!(msg.contains("Nubra BSE instrument list"), "{}", msg);
     assert!(msg.contains("existing symbols were kept"), "{}", msg);
-}
-
-#[tokio::test]
-async fn order_updates_flow_through_the_relay() {
-    let fake = Arc::new(Fake::default());
-    let host = serve(fake.clone()).await;
-    let texts = Arc::new(Mutex::new(Vec::new()));
-    let order_ws = ws_server(vec![frame("order")], texts.clone()).await;
-    *fake.order_ws.lock() = order_ws;
-    let b = NubraBroker::with_urls(master(), host, "ws://127.0.0.1:1");
-    let mut feed = b.order_socket(&AuthToken::new("SESS1")).unwrap();
-    assert!(feed.awaits_auth_ack());
-    let req = feed.ws_request().unwrap();
-    let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
-    let mut events = Vec::new();
-    while events.len() < 2 {
-        let m = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
-            .await
-            .unwrap()
-            .unwrap()
-            .unwrap();
-        events.extend(feed.parse(&m));
-    }
-    assert_eq!(events[0], FeedEvent::AuthOk);
-    let FeedEvent::OrderUpdate(u) = &events[1] else {
-        panic!("{:?}", events[1])
-    };
-    assert_eq!(u.orderid, "1234567890");
-    assert_eq!(
-        (u.symbol.as_str(), u.order_status.as_str()),
-        ("RELIANCE", "complete")
-    );
-    assert_eq!(
-        texts.lock()[0],
-        "subscribe SESS1 notifications notification"
-    );
-    assert_eq!(fake.calls("/userinfo")[0].authorization, "Bearer SESS1");
-
-    // A refused session stops the stream with a trader-facing reason.
-    let b = NubraBroker::with_urls(
-        master(),
-        serve(Arc::new(Fake::default())).await,
-        "ws://127.0.0.1:1",
-    );
-    let mut feed = b.order_socket(&AuthToken::new("EXPIRED")).unwrap();
-    let (mut ws, _) = tokio_tungstenite::connect_async(feed.ws_request().unwrap())
-        .await
-        .unwrap();
-    let m = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    assert!(matches!(feed.parse(&m)[..], [FeedEvent::AuthFailed(_)]));
-}
-
-#[tokio::test]
-async fn market_feed_handshake_against_a_fake_socket() {
-    let subs = Arc::new(Mutex::new(Vec::new()));
-    let market = ws_server(vec![frame("orderbook")], subs.clone()).await;
-    let b = NubraBroker::with_urls(master(), "http://127.0.0.1:1", market);
-    let mut feed = b.create_feed(&AuthToken::new("SESS1")).unwrap();
-    let (mut ws, _) = tokio_tungstenite::connect_async(feed.ws_request().unwrap())
-        .await
-        .unwrap();
-    let sub = openalgo_desktop_lib::brokers::common::streaming::FeedSubscription {
-        symbol: "RELIANCE".into(),
-        exchange: "NSE".into(),
-        token: "72329".into(),
-        brsymbol: "RELIANCE".into(),
-        brexchange: "NSE".into(),
-        mode: openalgo_desktop_lib::brokers::common::streaming::FeedMode::Depth,
-        depth: 5,
-    };
-    for f in feed.subscribe_frames(&[sub]) {
-        ws.send(f).await.unwrap();
-    }
-    let m = tokio::time::timeout(std::time::Duration::from_secs(10), ws.next())
-        .await
-        .unwrap()
-        .unwrap()
-        .unwrap();
-    let ev = feed.parse(&m);
-    assert!(matches!(ev[..], [FeedEvent::Tick(_), FeedEvent::Depth(_)]));
-    assert!(subs.lock()[0].starts_with("batch_subscribe SESS1 index "));
 }

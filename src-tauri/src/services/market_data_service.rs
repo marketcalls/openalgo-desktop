@@ -260,11 +260,19 @@ async fn broker_bars(
     h: &BrokerHandle,
     req: &HistoryRequest,
 ) -> crate::error::Result<Bars> {
-    let (mut candles, volumes) = sizes::history(&*h.broker, &h.auth, req).await?;
+    let exchange = history::session_exchange(&req.key.exchange);
+    let session = super::market_calendar_service::session_reader(ctx, exchange);
+    let (mut candles, volumes) = sizes::history(&*h.broker, &h.auth, req, session.clone()).await?;
     if let Some(bar_secs) = h.broker.history_session_bar_seconds(req) {
-        let exchange = history::session_exchange(&req.key.exchange);
         candles = history::keep_session_candles(candles, bar_secs, |day| {
-            session_window_secs(ctx, day, exchange)
+            session(day).unwrap_or_else(|e| {
+                tracing::warn!(
+                    "Market calendar for {} could not be read; history bars outside the session are kept: {}",
+                    day,
+                    e.code()
+                );
+                None
+            })
         });
     }
     if let Some(bar_minutes) = h.broker.history_pre_open_minutes(req) {
@@ -273,7 +281,6 @@ async fn broker_bars(
     if h.broker.history_on_session_grid(req) {
         candles = super::session_grid::align(ctx, h, req, candles).await?;
     }
-    let exchange = history::session_exchange(&req.key.exchange);
     if h.broker.history_folds_after_close(req) {
         candles =
             history::fold_bars_after_close(candles, |day| session_close_ms(ctx, day, exchange));
@@ -283,29 +290,6 @@ async fn broker_bars(
             history::drop_bars_after_close(candles, |day| session_close_ms(ctx, day, exchange));
     }
     Ok(Bars { candles, volumes })
-}
-
-/// `exchange`'s session on `day` as `(open, close)` epoch seconds, its
-/// earliest open and latest close (special sessions included); `None` when
-/// the calendar has no session for it that day or cannot be read, which
-/// leaves the bars as the broker sent them.
-fn session_window_secs(ctx: &AppState, day: NaiveDate, exchange: &str) -> Option<(i64, i64)> {
-    match super::market_calendar_service::timings_for(ctx, day) {
-        Ok(windows) => {
-            let mine = || windows.iter().filter(|w| w.exchange == exchange);
-            let open = mine().map(|w| w.start_time).min()?;
-            let close = mine().map(|w| w.end_time).max()?;
-            Some((open.div_euclid(1000), close.div_euclid(1000)))
-        }
-        Err(e) => {
-            tracing::warn!(
-                "Market calendar for {} could not be read; history bars outside the session are kept: {}",
-                day,
-                e.code()
-            );
-            None
-        }
-    }
 }
 
 /// The latest close of `exchange`'s sessions on `day`, epoch ms; `None`
@@ -882,6 +866,9 @@ mod tests {
         let r = history(ctx, "RELIANCE", "NSE", "1m", day, day, "api").await;
         assert_eq!(r.status, 200, "{}", r.body);
         assert_eq!(stamps(&r), vec![ist(9, 15), ist(15, 29)]);
+        // The broker is told the day's session: Nubra's 1 second candles are
+        // asked for an hour of it at a time (web openalgo#2928).
+        assert_eq!(*mock.session_told.lock(), Some((ist(9, 15), ist(15, 30))));
 
         *mock.session_bar_seconds.lock() = None;
         let r = history(ctx, "RELIANCE", "NSE", "1m", day, day, "api").await;

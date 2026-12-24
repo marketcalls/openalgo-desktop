@@ -18,17 +18,19 @@
 pub mod auth;
 mod data;
 mod funds;
+mod history_v2;
 pub mod mapping;
+mod market_data_v2;
 pub mod master_contract;
-mod option_chains;
 mod orders;
-pub mod proto;
 #[cfg(test)]
 mod qa_audit_tests;
-pub mod streaming;
+mod streaming;
 #[cfg(test)]
 mod tests;
+mod timeseries;
 
+use crate::brokers::common::history::SessionReader;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
@@ -37,6 +39,7 @@ use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
+use crate::cache::TtlCache;
 use crate::error::{AppError, Result};
 use crate::security::Secret;
 use async_trait::async_trait;
@@ -44,13 +47,9 @@ use parking_lot::Mutex;
 use reqwest::Method;
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use timeseries::Timeseries;
 
 pub const BASE_URL: &str = "https://api.nubra.io";
-/// Market-data socket (web `api/nubrawebsocket.py` `WS_URL`).
-pub const MARKET_WS_URL: &str = "wss://api.nubra.io/apibatch/ws";
-/// Order-update socket used when `/userinfo` does not name one (web
-/// `NUBRA_ORDER_WS_URL_DEFAULT`).
-pub const ORDER_WS_FALLBACK: &str = "wss://uatapi.nubra.io/ws";
 /// The device id OpenAlgo presents (web `baseurl.DEVICE_ID`).
 pub const DEVICE_ID: &str = "OPENALGO";
 /// Nubra's session-expired status (web `SESSION_EXPIRED_STATUS`).
@@ -100,20 +99,25 @@ pub(crate) struct PendingOtp {
     pub sent_at: Instant,
 }
 
-pub struct NubraBroker {
+/// Nubra's REST API as every part of the adapter calls it, the price feed
+/// included.
+#[derive(Clone)]
+pub(crate) struct Api {
     pub(crate) http: reqwest::Client,
-    pub(crate) base_url: String,
-    pub(crate) market_ws_url: String,
-    pub(crate) order_ws_fallback: String,
+    base_url: String,
+    /// 429 backoff base (1 s; tests shorten it).
+    retry_base: Duration,
+}
+
+pub struct NubraBroker {
+    pub(crate) api: Api,
     symbols: SymbolResolver,
     /// Sequential loops (cancel-all, close-all) at 10 ops/s.
     pub(crate) loop_pacer: Pacer,
-    /// Historical data: 60 requests a minute.
-    pub(crate) history_pacer: Pacer,
-    /// 429 backoff base (1 s; tests shorten it).
-    pub(crate) retry_base: Duration,
-    /// How long a one-shot feed snapshot waits (web 2 s).
-    pub(crate) snapshot_wait: Duration,
+    timeseries: Timeseries,
+    /// Open interest by `refId`, `None` for a future that was asked for and
+    /// has none.
+    pub(crate) open_interest: TtlCache<i64, Option<i64>>,
     /// The login OTP waiting to be redeemed.
     pub(crate) pending_otp: Mutex<Option<PendingOtp>>,
     /// Lifetime of `pending_otp` (`OTP_TTL`; tests shorten it).
@@ -122,36 +126,31 @@ pub struct NubraBroker {
 
 impl NubraBroker {
     pub fn new(symbols: SymbolResolver) -> Self {
-        Self::with_urls(symbols, BASE_URL, MARKET_WS_URL)
+        Self::with_base_url(symbols, BASE_URL)
     }
 
-    /// Point the adapter at other hosts (tests run local fakes).
-    pub fn with_urls(
-        symbols: SymbolResolver,
-        base_url: impl Into<String>,
-        market_ws_url: impl Into<String>,
-    ) -> Self {
+    /// Point the adapter at another host (tests run local fakes).
+    pub fn with_base_url(symbols: SymbolResolver, base_url: impl Into<String>) -> Self {
         Self {
-            http: http::client(),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
-            market_ws_url: market_ws_url.into(),
-            order_ws_fallback: ORDER_WS_FALLBACK.to_string(),
+            api: Api {
+                http: http::client(),
+                base_url: base_url.into().trim_end_matches('/').to_string(),
+                retry_base: Duration::from_secs(1),
+            },
             symbols,
             loop_pacer: Pacer::per_second(10.0),
-            history_pacer: Pacer::per_second(1.0),
-            retry_base: Duration::from_secs(1),
-            snapshot_wait: Duration::from_secs(2),
+            timeseries: Timeseries::new(),
+            open_interest: market_data_v2::open_interest_cache(),
             pending_otp: Mutex::new(None),
             otp_ttl: OTP_TTL,
         }
     }
 
-    /// Shorter waits for tests (429 backoff, history pacing, snapshots).
+    /// Shorter waits for tests (429 backoff, history pacing).
     pub fn with_fast_timings(mut self) -> Self {
-        self.retry_base = Duration::from_millis(5);
-        self.history_pacer = Pacer::per_second(1000.0);
+        self.api.retry_base = Duration::from_millis(5);
+        self.timeseries = Timeseries::unlimited();
         self.loop_pacer = Pacer::per_second(1000.0);
-        self.snapshot_wait = Duration::from_millis(400);
         self
     }
 
@@ -178,16 +177,12 @@ impl NubraBroker {
             .map_err(redact)
     }
 
-    /// Order-update socket used when `/userinfo` names none.
-    pub fn with_order_ws_fallback(mut self, url: impl Into<String>) -> Self {
-        self.order_ws_fallback = url.into();
-        self
-    }
-
     pub(crate) fn resolver(&self) -> &SymbolResolver {
         &self.symbols
     }
+}
 
+impl Api {
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
@@ -202,58 +197,71 @@ impl NubraBroker {
         auth: &AuthToken,
         body: Option<&Value>,
     ) -> Result<(u16, Value)> {
+        for attempt in 1..=MAX_ATTEMPTS {
+            let answer = self.send(method.clone(), path, auth, body).await?;
+            if answer.0 != 429 {
+                return Ok(answer);
+            }
+            if attempt < MAX_ATTEMPTS {
+                let wait = self.wait_after(attempt);
+                tracing::warn!(
+                    "Nubra is limiting requests on {}; retrying in {:?}",
+                    path.split('?').next().unwrap_or(""),
+                    wait
+                );
+                tokio::time::sleep(wait).await;
+            }
+        }
+        Err(limiting())
+    }
+
+    /// The wait after an `attempt` Nubra turned away: 1 s, then 2 s.
+    fn wait_after(&self, attempt: u32) -> Duration {
+        self.retry_base * 2u32.pow(attempt - 1)
+    }
+
+    /// [`Self::call`] without its retries: a 429 is an answer, its body unread.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        auth: &AuthToken,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value)> {
         let token = auth.raw();
         if token.trim().is_empty() {
             return Err(session_expired());
         }
-        let url = self.url(path);
-        let mut attempt = 0;
-        loop {
-            let mut req = self
-                .http
-                .request(method.clone(), &url)
-                .header("Authorization", format!("Bearer {}", token))
-                .header("Accept", "application/json")
-                .header("x-device-id", DEVICE_ID);
-            if let Some(b) = body {
-                req = req
-                    .header("Content-Type", "application/json")
-                    .body(b.to_string());
-            }
-            let resp = req.send().await?;
-            let status = resp.status().as_u16();
-            if status == 429 {
-                attempt += 1;
-                if attempt < MAX_ATTEMPTS {
-                    let delay = self.retry_base * 2u32.pow(attempt - 1);
-                    tracing::warn!(
-                        "Nubra is limiting requests on {}; retrying in {:?}",
-                        path.split('?').next().unwrap_or(""),
-                        delay
-                    );
-                    tokio::time::sleep(delay).await;
-                    continue;
-                }
-                // Turned away before processing: not placed (LOG-08).
-                return Err(crate::brokers::common::outcome::refusal(
-                    "Nubra is limiting requests right now. Wait a moment and try again.",
-                ));
-            }
-            if status == SESSION_EXPIRED_STATUS {
-                tracing::warn!(
-                    "Nubra session expired on {}",
-                    path.split('?').next().unwrap_or("")
-                );
-                return Err(by_broker(session_expired()));
-            }
-            let bytes = resp.bytes().await?;
-            let v = if bytes.is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-            };
-            return Ok((status, v));
+        let mut req = self
+            .http
+            .request(method, self.url(path))
+            .header("Authorization", format!("Bearer {}", token))
+            .header("Accept", "application/json")
+            .header("x-device-id", DEVICE_ID);
+        if let Some(b) = body {
+            req = req
+                .header("Content-Type", "application/json")
+                .body(b.to_string());
         }
+        let resp = req.send().await?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            return Ok((status, Value::Null));
+        }
+        if status == SESSION_EXPIRED_STATUS {
+            tracing::warn!(
+                "Nubra session expired on {}",
+                path.split('?').next().unwrap_or("")
+            );
+            return Err(by_broker(session_expired()));
+        }
+        let bytes = resp.bytes().await?;
+        let v = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
+        Ok((status, v))
     }
 
     /// A call whose success is a 2xx with a JSON body; anything else is a
@@ -274,6 +282,14 @@ impl NubraBroker {
 
 pub(crate) fn session_expired() -> AppError {
     AppError::Auth("Your Nubra session has expired. Log in to Nubra again.".into())
+}
+
+/// The error for a request Nubra kept turning away. None of its sends was
+/// processed: an order was not placed (LOG-08).
+fn limiting() -> AppError {
+    crate::brokers::common::outcome::refusal(
+        "Nubra is limiting requests right now. Wait a moment and try again.",
+    )
 }
 
 /// Nubra's reason (V3 `error`, else `message`).
@@ -324,6 +340,7 @@ impl Broker for NubraBroker {
 
     async fn on_logout(&self) {
         *self.pending_otp.lock() = None;
+        self.open_interest.clear();
     }
 
     fn supported_exchanges(&self) -> &'static [Exchange] {
@@ -333,12 +350,10 @@ impl Broker for NubraBroker {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             history: true,
-            multiquotes_batch: false,
+            multiquotes_batch: true,
             margin: true,
             gtt: false,
             streaming: true,
-            // The order-update stream, offered by
-            // `NubraBroker::order_socket`, served through `Broker::create_order_feed`.
             order_feed: true,
             depth_levels: &[5],
         }
@@ -455,7 +470,20 @@ impl Broker for NubraBroker {
     }
 
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
-        data::get_history(self, auth, req).await.map_err(redact)
+        history_v2::get_history(self, auth, req, None)
+            .await
+            .map_err(redact)
+    }
+
+    async fn get_history_in_sessions(
+        &self,
+        auth: &AuthToken,
+        req: &HistoryRequest,
+        session: SessionReader,
+    ) -> Result<Vec<Candle>> {
+        history_v2::get_history(self, auth, req, Some(session))
+            .await
+            .map_err(redact)
     }
 
     fn history_session_bar_seconds(&self, req: &HistoryRequest) -> Option<i64> {
@@ -469,7 +497,14 @@ impl Broker for NubraBroker {
     }
 
     fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {
-        Ok(OrderFeed::Socket(self.order_socket(auth)?))
+        if auth.raw().trim().is_empty() {
+            return Err(session_expired());
+        }
+        Ok(OrderFeed::Socket(Box::new(streaming::NubraOrderFeed::new(
+            self.api.clone(),
+            auth.clone(),
+            self.symbols.clone(),
+        ))))
     }
 
     fn create_feed(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {
@@ -477,31 +512,8 @@ impl Broker for NubraBroker {
             return Err(session_expired());
         }
         Ok(Box::new(streaming::NubraFeed::new(
-            &self.market_ws_url,
-            auth.raw(),
-            self.symbols.clone(),
-        )))
-    }
-}
-
-impl NubraBroker {
-    /// The order-update stream (web `streaming/nubra_order_adapter.py`).
-    /// Not part of the `Broker` trait yet (upstox and angel expose theirs
-    /// the same way). The socket URL comes from `GET /userinfo` on every
-    /// (re)connect, which a `BrokerFeed` cannot do synchronously, so the
-    /// feed runs behind the loopback relay (`common::relay`).
-    pub fn order_socket(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {
-        if auth.raw().trim().is_empty() {
-            return Err(session_expired());
-        }
-        Ok(Box::new(streaming::NubraOrderFeed::new(
-            streaming::OrderUpstream {
-                http: self.http.clone(),
-                base_url: self.base_url.clone(),
-                fallback_url: self.order_ws_fallback.clone(),
-                session: crate::security::Secret::new(auth.raw()),
-            },
-            self.symbols.clone(),
+            self.api.clone(),
+            auth.clone(),
         )))
     }
 }

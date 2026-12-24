@@ -2,6 +2,7 @@
 //! the admin holiday / timing routes): response shapes for
 //! `/api/v1/market/{holidays,timings}` and the admin pages.
 
+use crate::brokers::common::history::SessionReader;
 use crate::cache::TtlCache;
 use crate::db::sqlite::market_calendar::{self as cal, Holiday, OpenWindow, SessionWindow};
 use crate::error::Result;
@@ -129,6 +130,21 @@ pub fn holidays_api(ctx: &AppState, year: Option<i32>) -> Result<Value> {
 pub fn timings_for(ctx: &AppState, date: NaiveDate) -> Result<Vec<OpenWindow>> {
     let conn = ctx.sqlite.conn()?;
     cal::timings_for_date(&conn, date)
+}
+
+/// Reads `exchange`'s session on a day, its earliest open and latest close
+/// (special sessions included); `None` when the calendar has none for it.
+pub fn session_reader(ctx: &AppState, exchange: &str) -> SessionReader {
+    let db = ctx.sqlite.clone();
+    let exchange = exchange.to_string();
+    Arc::new(move |day| {
+        let conn = db.conn()?;
+        let windows = cal::timings_for_date(&conn, day)?;
+        let mine = || windows.iter().filter(|w| w.exchange == exchange);
+        let open = mine().map(|w| w.start_time.div_euclid(1000)).min();
+        let close = mine().map(|w| w.end_time.div_euclid(1000)).max();
+        Ok(open.zip(close))
+    })
 }
 
 /// The sandbox's trading days, for its dated P&L snapshot (web

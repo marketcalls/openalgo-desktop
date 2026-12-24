@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "nubra",
-  "inputs_sha256": "8364a450001720a4597c0fb70e6d2ead3b7a675699567df3a6b316b0169ed8da",
+  "inputs_sha256": "b356bd129ab96009b27bcb824955fcc7b0c0375974334fa4d4858c4868234b70",
   "instruments": [
     {
       "symbol": "RELIANCE",
@@ -37,7 +37,7 @@
       "from_adapter": true
     },
     {
-      "line": 3,
+      "line": 5,
       "frames": [
         {
           "type": "subscribe",
@@ -61,7 +61,7 @@
   ],
   "pushes": [
     {
-      "line": 4,
+      "line": 7,
       "published": [
         {
           "kind": "market",
@@ -72,14 +72,32 @@
           "data": {
             "symbol": "RELIANCE",
             "exchange": "NSE",
+            "timestamp": 1797999000000,
             "mode": "quote",
             "ltp": 1301.25,
+            "close": 1298.0,
+            "prev_close": 1298.0,
             "volume": 50000,
-            "bid": 1301.0,
-            "ask": 1301.5,
-            "timestamp": 1740729568000
+            "last_quantity": 5
           }
-        },
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "line": 10,
+      "published": [
         {
           "kind": "market",
           "topic": "NSE_RELIANCE_DEPTH",
@@ -89,12 +107,8 @@
           "data": {
             "symbol": "RELIANCE",
             "exchange": "NSE",
+            "timestamp": 1797999001000,
             "mode": "full",
-            "ltp": 1301.25,
-            "volume": 50000,
-            "timestamp": 1740729568000,
-            "total_buy_quantity": 60,
-            "total_sell_quantity": 75,
             "depth": {
               "buy": [
                 {
@@ -150,7 +164,11 @@
                   "orders": 0
                 }
               ]
-            }
+            },
+            "ltp": 1301.25,
+            "volume": 50000,
+            "total_buy_quantity": 5060,
+            "total_sell_quantity": 7075
           }
         }
       ],
@@ -159,23 +177,15 @@
           "client": "a",
           "publication": 0,
           "mode": 2,
-          "topic_mode": 2,
+          "topic_mode": 3,
           "broker": "nubra",
           "serves": [
             2
           ]
         },
         {
-          "client": "a",
-          "publication": 1,
-          "mode": 2,
-          "topic_mode": 3,
-          "broker": "nubra",
-          "serves": []
-        },
-        {
           "client": "b",
-          "publication": 1,
+          "publication": 0,
           "mode": 3,
           "topic_mode": 3,
           "broker": "nubra",
@@ -186,25 +196,8 @@
       ]
     },
     {
-      "line": 7,
+      "line": 13,
       "published": [
-        {
-          "kind": "market",
-          "topic": "NSE_RELIANCE_QUOTE",
-          "exchange": "NSE",
-          "symbol": "RELIANCE",
-          "mode": 2,
-          "data": {
-            "symbol": "RELIANCE",
-            "exchange": "NSE",
-            "mode": "quote",
-            "ltp": 1301.5,
-            "volume": 50010,
-            "bid": 0,
-            "ask": 0,
-            "timestamp": 1740729569000
-          }
-        },
         {
           "kind": "market",
           "topic": "NSE_RELIANCE_DEPTH",
@@ -214,12 +207,8 @@
           "data": {
             "symbol": "RELIANCE",
             "exchange": "NSE",
+            "timestamp": 1797999002000,
             "mode": "full",
-            "ltp": 1301.5,
-            "volume": 50010,
-            "timestamp": 1740729569000,
-            "total_buy_quantity": 0,
-            "total_sell_quantity": 0,
             "depth": {
               "buy": [
                 {
@@ -275,7 +264,129 @@
                   "orders": 0
                 }
               ]
-            }
+            },
+            "ltp": 1301.25,
+            "volume": 50000,
+            "total_buy_quantity": 0,
+            "total_sell_quantity": 0
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 3,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        },
+        {
+          "client": "b",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "nubra",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "line": 16,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_QUOTE",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 2,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999003000,
+            "mode": "quote",
+            "ltp": 1301.25,
+            "close": 1298.0,
+            "prev_close": 1298.0,
+            "volume": 50010,
+            "last_quantity": 2
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_DEPTH",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 3,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999003000,
+            "mode": "full",
+            "depth": {
+              "buy": [
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                }
+              ],
+              "sell": [
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                }
+              ]
+            },
+            "ltp": 1301.25,
+            "volume": 50010,
+            "total_buy_quantity": 0,
+            "total_sell_quantity": 0
           }
         }
       ],

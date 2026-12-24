@@ -28,7 +28,7 @@
     "broker/nubra/streaming/nubra_order_adapter.py"
   ],
   "notes": [
-    "Depth on an index is refused, as the web refuses it (Depth mode not supported for index symbols, feed::refusals).",
-    "LTP and Quote ride the index channel on the web; the desktop also subscribes the order book for instruments in every mode."
+    "Depth on an index is refused, as the web refuses it (`NIFTY is an index and has no market depth`, feed::refusals).",
+    "Each mode needs some of the channels fast, stats, candle and orderbook. The desktop holds a symbol once, at its richest mode, so Depth also asks for candle, which the web asks for only when the symbol is held at Quote too."
   ]
 }

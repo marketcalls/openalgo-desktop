@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "hdfcsky",
   "inputs_sha256": "d390219e53919d83cf10e0a07f04a8b6edf363b2adf809ac3d8c1451d0948934",
   "instruments": [

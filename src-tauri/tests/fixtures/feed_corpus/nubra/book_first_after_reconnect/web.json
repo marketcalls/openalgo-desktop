@@ -1,8 +1,8 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "nubra",
-  "inputs_sha256": "17874748fa1b30449fcf444e68d3efcf16e31c7aef88850bb625481352705b0a",
+  "inputs_sha256": "2b6a74bc01268edb434de781a88f95ef6b47e907ff172588040c413c2796cceb",
   "instruments": [
     {
       "symbol": "RELIANCE",
@@ -39,7 +39,7 @@
   ],
   "pushes": [
     {
-      "line": 3,
+      "line": 6,
       "published": [
         {
           "kind": "market",
@@ -50,12 +50,8 @@
           "data": {
             "symbol": "RELIANCE",
             "exchange": "NSE",
+            "timestamp": 1797999000000,
             "mode": "full",
-            "ltp": 1301.25,
-            "volume": 50000,
-            "timestamp": 1740729568000,
-            "total_buy_quantity": 60,
-            "total_sell_quantity": 75,
             "depth": {
               "buy": [
                 {
@@ -111,7 +107,11 @@
                   "orders": 0
                 }
               ]
-            }
+            },
+            "ltp": 1301.25,
+            "volume": 50000,
+            "total_buy_quantity": 5060,
+            "total_sell_quantity": 7075
           }
         }
       ],
@@ -129,7 +129,7 @@
       ]
     },
     {
-      "line": 8,
+      "line": 13,
       "published": [
         {
           "kind": "market",
@@ -140,12 +140,8 @@
           "data": {
             "symbol": "RELIANCE",
             "exchange": "NSE",
+            "timestamp": 1797999060000,
             "mode": "full",
-            "ltp": 0,
-            "volume": 0,
-            "timestamp": 1740729568000,
-            "total_buy_quantity": 10,
-            "total_sell_quantity": 0,
             "depth": {
               "buy": [
                 {
@@ -176,9 +172,9 @@
               ],
               "sell": [
                 {
-                  "price": 0,
-                  "quantity": 0,
-                  "orders": 0
+                  "price": 1301.5,
+                  "quantity": 15,
+                  "orders": 1
                 },
                 {
                   "price": 0,
@@ -201,7 +197,101 @@
                   "orders": 0
                 }
               ]
-            }
+            },
+            "ltp": 1301.25,
+            "volume": 50000,
+            "total_buy_quantity": 10,
+            "total_sell_quantity": 15
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 3,
+          "topic_mode": 3,
+          "broker": "nubra",
+          "serves": [
+            3
+          ]
+        }
+      ]
+    },
+    {
+      "line": 15,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_DEPTH",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 3,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999060000,
+            "mode": "full",
+            "depth": {
+              "buy": [
+                {
+                  "price": 1301.0,
+                  "quantity": 10,
+                  "orders": 1
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                }
+              ],
+              "sell": [
+                {
+                  "price": 1301.5,
+                  "quantity": 15,
+                  "orders": 1
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                },
+                {
+                  "price": 0,
+                  "quantity": 0,
+                  "orders": 0
+                }
+              ]
+            },
+            "ltp": 1301.8,
+            "volume": 50000,
+            "total_buy_quantity": 10,
+            "total_sell_quantity": 15
           }
         }
       ],

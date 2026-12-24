@@ -1,0 +1,47 @@
+{
+  "broker": "nubra",
+  "summary": "A socket that stays up past midnight: the first candle of a new day takes yesterday's open, high, low, volume and previous close off the quote, and the new previous close is read over REST.",
+  "scenarios": [
+    "partial-packet",
+    "absent-field"
+  ],
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE",
+      "brexchange": "NSE"
+    }
+  ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 2885,
+              "prevClosePrice": 129800
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+    "method": "web-script",
+    "sources": [
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
+    ],
+    "notes": []
+  },
+  "deviations": []
+}

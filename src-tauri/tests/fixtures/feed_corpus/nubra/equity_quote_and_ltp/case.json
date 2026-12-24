@@ -1,9 +1,11 @@
 {
   "broker": "nubra",
-  "summary": "RELIANCE at Quote and at LTP on the index channel (Nubra names an equity there too): the value, high, low, previous close and volume.",
+  "summary": "RELIANCE at Quote and at LTP: the price, then the volume and last quantity, then the day's open, high and low, each on its own channel and merged with what came before; the previous close, which no channel carries, read over REST; an update older than the last one is ignored; a client that joins later hears the next update.",
   "scenarios": [
     "first-full-packet",
-    "partial-packet"
+    "partial-packet",
+    "absent-field",
+    "subscription-lifecycle"
   ],
   "instruments": [
     {
@@ -14,28 +16,37 @@
       "brexchange": "NSE"
     }
   ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 2885,
+              "prevClosePrice": 129800
+            }
+          ]
+        }
+      },
+      "record": true
+    }
+  ],
   "provenance": {
-    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
     "method": "web-script",
     "sources": [
-      "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_index_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_ohlcv_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_orderbook_data"
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
     ],
     "notes": []
   },
   "deviations": [
-    {
-      "key": "open",
-      "kind": "web-defect",
-      "reason": "Before the day bucket the web sends open 0 (ohlcv.get('open', 0)); a field the stream has not sent is left out.",
-      "ref": "nubra_adapter.py:700-715",
-      "approval": "leave-out-unsent",
-      "allows": [
-        "zero-left-out"
-      ]
-    },
     {
       "key": "fan-out",
       "kind": "desktop-decision",
@@ -51,6 +62,136 @@
             "client": "b"
           },
           "<absent>"
+        ],
+        [
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "mode": 2,
+            "client": "c"
+          },
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "missing-frame",
+      "kind": "desktop-decision",
+      "reason": "The web greets a client with the values it knows; the desktop's new client, whose subscribe changes nothing at Nubra, waits for the next update.",
+      "ref": "nubra_adapter.py _send_subscriptions (_to_greet)",
+      "approval": "unchanged-effective-mode",
+      "allows": [
+        [
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "mode": 1
+          },
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "close",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          1298.0,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "prev_close",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          1298.0,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "volume",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          50000,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "last_quantity",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          5,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "open",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          1299.0,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "high",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          1310.0,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "low",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          1295.0,
+          "<absent>"
+        ]
+      ]
+    },
+    {
+      "key": "mode",
+      "kind": "desktop-decision",
+      "reason": "Nubra's adapter publishes a dict per mode, and a change of volume or of the day's prices on the Quote topic alone; the web's server hands that Quote dict to the LTP holder. The desktop sends the LTP holder its own mode's dict (the price).",
+      "ref": "nubra_adapter.py _on_updates; websocket_proxy/server.py zmq_listener",
+      "approval": "per-broker-wire-shape",
+      "allows": [
+        [
+          "quote",
+          "ltp"
         ]
       ]
     }

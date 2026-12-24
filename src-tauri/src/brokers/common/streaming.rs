@@ -81,6 +81,7 @@ use crate::error::Result;
 use async_trait::async_trait;
 use serde::Serialize;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::time::Duration;
 pub use tokio_tungstenite::tungstenite::handshake::client::Request as WsRequest;
 pub use tokio_tungstenite::tungstenite::Message;
@@ -317,6 +318,12 @@ pub struct NormalizedDepth {
     /// (`Orders`), its own LTP (`Ltp`).
     #[serde(skip_serializing_if = "AbsentFields::is_empty")]
     pub absent: AbsentFields,
+    /// The totals are the broker's for this book, sent apart from the price
+    /// (Nubra), so its frame has them also when the last tick had none. A
+    /// book that takes its totals from its tick (mStock's) leaves this out:
+    /// one the tick marks absent or cleared is then no value of the book's.
+    #[serde(skip)]
+    pub own_totals: bool,
     /// The book packet's own feed time, epoch ms, where the broker sends one
     /// (Fyers TBT `feed_time`, fyers_tbt_websocket.py:511).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -700,6 +707,15 @@ pub trait BrokerFeed: Send + Sync {
 
     /// Decode one frame.
     fn parse(&mut self, msg: &Message) -> Vec<FeedEvent>;
+
+    /// What the feed learned apart from its socket, polled while a session is
+    /// open and published like a message's events: a value the broker gives
+    /// over REST only (Nubra's previous close), a subscription to send again
+    /// after a wait. Pending keeps the context's waker, as for any future; it
+    /// must not block. Default: nothing ever comes.
+    fn poll_aside(&mut self, _cx: &mut Context<'_>) -> Poll<Vec<FeedEvent>> {
+        Poll::Pending
+    }
 
     /// Polled by the manager's stall watchdog: true when market data has
     /// stopped although the socket still answers (heartbeat replies keep

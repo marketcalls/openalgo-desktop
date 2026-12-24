@@ -3,12 +3,13 @@
 //! events go out as one packet of that session, besides one by one on the
 //! tick channel.
 
-use super::tests::{fast, server, sub};
+use super::tests::{fast, server, sub, wait_for};
 use super::*;
 use crate::brokers::common::streaming::{FeedEvent, FeedMode, Message, WsRequest};
 use crate::brokers::mock::MockFeed;
 use futures_util::StreamExt;
-use tokio::sync::{broadcast, Notify};
+use std::task::{Context, Poll};
+use tokio::sync::{broadcast, mpsc, Notify};
 
 /// `MockFeed`, reading a JSON array as one message of several events.
 struct ManyFeed(MockFeed);
@@ -104,6 +105,79 @@ async fn a_message_is_one_packet_of_its_numbered_session() {
             ev
         );
     }
+    m.disconnect().await.unwrap();
+    srv.abort();
+}
+
+/// `MockFeed`, with events of its own that no message brought.
+struct LearnsApart(MockFeed, mpsc::Receiver<Vec<FeedEvent>>);
+
+impl BrokerFeed for LearnsApart {
+    fn broker(&self) -> &'static str {
+        self.0.broker()
+    }
+
+    fn ws_request(&self) -> Result<WsRequest> {
+        self.0.ws_request()
+    }
+
+    fn subscribe_frames(&mut self, subs: &[FeedSubscription]) -> Vec<Message> {
+        self.0.subscribe_frames(subs)
+    }
+
+    fn unsubscribe_frames(&mut self, subs: &[FeedSubscription]) -> Vec<Message> {
+        self.0.unsubscribe_frames(subs)
+    }
+
+    fn parse(&mut self, msg: &Message) -> Vec<FeedEvent> {
+        self.0.parse(msg)
+    }
+
+    fn poll_aside(&mut self, cx: &mut Context<'_>) -> Poll<Vec<FeedEvent>> {
+        match self.1.poll_recv(cx) {
+            Poll::Ready(Some(events)) => Poll::Ready(events),
+            _ => Poll::Pending,
+        }
+    }
+}
+
+/// What a feed learns apart from its socket (Nubra's previous close, over
+/// REST) goes out as a message's events do, on a socket that says nothing:
+/// one packet of the open session, and a frame for the broker on the wire.
+#[tokio::test]
+async fn what_a_feed_learns_apart_goes_out_as_a_packet() {
+    let (url, seen, srv) = server(|_| (Vec::new(), false)).await;
+    let (tell, told) = mpsc::channel(4);
+    let m = WebSocketManager::with_config(fast());
+    let mut packets = m.subscribe_packets();
+    m.subscribe(vec![sbin()]).await.unwrap();
+    m.connect(Box::new(LearnsApart(MockFeed::new(url), told)))
+        .await
+        .unwrap();
+    let session = opened_on(&mut packets, 0).await;
+    let tick = |symbol: &str| {
+        FeedEvent::Tick(crate::brokers::common::streaming::NormalizedTick {
+            symbol: symbol.into(),
+            exchange: "NSE".into(),
+            mode: 2,
+            ltp: 1.5,
+            ..Default::default()
+        })
+    };
+    let again = FeedEvent::Reply(Message::Text("again".into()));
+    tell.send(vec![tick("SBIN"), again, tick("TCS")])
+        .await
+        .unwrap();
+    let packet = tokio::time::timeout(Duration::from_secs(5), packets.recv())
+        .await
+        .expect("the feed's own events are published")
+        .unwrap();
+    assert_eq!(packet.from, session);
+    let PacketKind::Events(events) = &packet.kind else {
+        panic!("{:?}", packet)
+    };
+    assert_eq!(events.len(), 2, "both ticks, one packet");
+    wait_for(|| seen.lock().iter().any(|(_, frame)| frame == "again")).await;
     m.disconnect().await.unwrap();
     srv.abort();
 }

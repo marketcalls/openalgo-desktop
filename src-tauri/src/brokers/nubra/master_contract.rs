@@ -7,7 +7,10 @@
 //! * Indices: `GET /public/indexes?format=csv` (no authentication), columns
 //!   `EXCHANGE, INDEX_SYMBOL, ZANSKAR_INDEX_SYMBOL, INDEX_NAME`.
 //!
-//! `token` is Nubra's `ref_id` (what the order API takes). NSE / BSE rows
+//! `token` is Nubra's `ref_id` (what the order API takes); an index has none,
+//! and its token is `INDEX_SYMBOL`, the one name Market Data V2 knows every
+//! index by (web openalgo#2928). A table downloaded by 1.0.14 or earlier holds
+//! `ZANSKAR_INDEX_SYMBOL` there ([`renamed_index`]). NSE / BSE rows
 //! that are not `STOCK` live under NFO / BFO. Expiry (`YYYYMMDD` int) is
 //! stored `DD-MMM-YY`; strike and tick size are paise. F&O symbols follow
 //! the OpenAlgo format `[asset][DDMMMYY]FUT` / `[asset][DDMMMYY][strike][CE|PE]`.
@@ -27,7 +30,9 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// web `nubra_to_openalgo_index`.
+/// web `nubra_to_openalgo_index`. The web lists NIFTYLOWVOL, Nubra's Nifty Low
+/// Volatility 50, as NIFTY100LOWVOL30, and leaves the real Nifty100 Low
+/// Volatility 30, NT100LOW30, without its OpenAlgo symbol.
 pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("INDIA_VIX", "INDIAVIX"),
     ("NIFTYALPHA", "NIFTYALPHA50"),
@@ -45,7 +50,8 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("NIFTYEQWGT", "NIFTY50EQLWGT"),
     ("NIFTY100WEIGHT", "NIFTY100EQLWGT"),
     ("LIQ15", "NIFTY100LIQ15"),
-    ("NIFTYLOWVOL", "NIFTY100LOWVOL30"),
+    ("NT100LOW30", "NIFTY100LOWVOL30"),
+    ("NIFTYLOWVOL", "NIFTYLOWVOL50"),
     ("NSEQ30", "NIFTY100QUALTY30"),
     ("NIFTY200QLTY30", "NIFTY200QUALTY30"),
     ("NIFTYPR1X", "NIFTY50PR1XINV"),
@@ -94,6 +100,15 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("TECK", "BSETECK"),
     ("TELCOM", "BSETELECOM"),
 ];
+
+/// Nubra's `INDEX_SYMBOL` for the OpenAlgo symbol of an index that is renamed:
+/// [`INDEX_RENAMES`] read backwards.
+pub(super) fn renamed_index(symbol: &str) -> Option<&'static str> {
+    INDEX_RENAMES
+        .iter()
+        .find(|(_, renamed)| *renamed == symbol)
+        .map(|(listed, _)| *listed)
+}
 
 /// Exchanges whose refdata is downloaded.
 pub const REFDATA_EXCHANGES: &[&str] = &["NSE", "BSE", "MCX"];
@@ -285,17 +300,17 @@ pub fn parse_indexes(csv: &str) -> Vec<SymbolData> {
             let brexchange = get(ie);
             let raw = get(is);
             let zanskar = get(iz);
-            if zanskar.is_empty() {
+            if raw.is_empty() || zanskar.is_empty() {
                 return None;
             }
             let symbol = rename(INDEX_RENAMES, &raw).unwrap_or(&raw).to_string();
             Some(SymbolData {
                 symbol,
-                brsymbol: zanskar.clone(),
+                brsymbol: zanskar,
                 name: get(iname),
                 exchange: format!("{}_INDEX", brexchange),
                 brexchange,
-                token: zanskar,
+                token: raw,
                 expiry: String::new(),
                 strike: 0.0,
                 lot_size: 0,
@@ -320,8 +335,11 @@ pub async fn download(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<SymbolDat
     let date = today_ist().format("%Y-%m-%d").to_string();
     let mut rows: Vec<Value> = Vec::new();
     for ex in REFDATA_EXCHANGES {
-        let url = b.url(&format!("/refdata/refdata/{}?exchange={}", date, ex));
+        let url = b
+            .api
+            .url(&format!("/refdata/refdata/{}?exchange={}", date, ex));
         let resp = b
+            .api
             .http
             .get(&url)
             .timeout(DOWNLOAD_TIMEOUT)
@@ -360,8 +378,9 @@ pub async fn download(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<SymbolDat
     let mut out = parse_refdata(&rows);
     drop(rows);
     let idx = b
+        .api
         .http
-        .get(b.url("/public/indexes?format=csv"))
+        .get(b.api.url("/public/indexes?format=csv"))
         .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await?;

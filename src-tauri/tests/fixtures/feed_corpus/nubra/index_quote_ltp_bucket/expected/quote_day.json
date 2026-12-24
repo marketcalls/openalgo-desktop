@@ -1,0 +1,19 @@
+{
+  "broker": "nubra",
+  "data": {
+    "close": 25200.0,
+    "exchange": "NSE_INDEX",
+    "high": 25400.0,
+    "low": 25280.5,
+    "ltp": 25377.4,
+    "mode": "quote",
+    "open": 25300.0,
+    "prev_close": 25200.0,
+    "symbol": "NIFTY",
+    "timestamp": 1797999000000
+  },
+  "exchange": "NSE_INDEX",
+  "mode": 2,
+  "symbol": "NIFTY",
+  "type": "market_data"
+}

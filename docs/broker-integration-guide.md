@@ -322,7 +322,7 @@ feeds at sign-in and tears them all down at logout.
 - Ticks carry OpenAlgo symbols and epoch-millisecond timestamps; use
   `NormalizedTick::derive_change` for change and percent change.
 - A transport that is not a broker WebSocket (IIFL Capital's MQTT) or an
-  upstream session that must be relayed (Nubra's order socket) goes through
+  upstream session that must be relayed (AliceBlue's sockets) goes through
   the loopback relay, `common/relay.rs`: implement `Upstream::open` and
   `Session`, start it with `RelayHandle::start`, and point `ws_request` at
   `RelayHandle::url()`.

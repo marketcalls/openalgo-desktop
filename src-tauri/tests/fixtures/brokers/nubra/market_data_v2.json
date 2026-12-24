@@ -1,0 +1,31 @@
+{
+  "source": "OpenAlgo web test/test_nubra_market_data_v2.py at adeb23997, whose shapes and values are Nubra's of 23 December 2026. No account data.",
+  "quotes": {
+    "71878": {
+      "ticker": "RELIANCE", "exchange": "NSE", "assetType": "STOCKS", "refId": 71878,
+      "lastTradedPrice": 122380, "prevClosePrice": 123500,
+      "dayCandle": {"openPrice": 123500, "highPrice": 123580, "lowPrice": 122340, "closePrice": 122380, "bucketVolumeQuantity": 1482226},
+      "bids": [{"price": 122380, "quantity": 997, "orders": 9}, {"price": 122370, "quantity": 5}],
+      "asks": [{"price": 122390, "quantity": 1, "orders": 1}],
+      "lastTradedQuantity": 30, "totalBuyQuantity": 473714, "totalSellQuantity": 558755
+    },
+    "101": {"refId": 101, "exchange": "NSE", "assetType": "INDEX_FO", "lastTradedPrice": 10100},
+    "102": {"refId": 102, "exchange": "NSE", "assetType": "INDEX_FO", "lastTradedPrice": 10200},
+    "103": {"refId": 103, "exchange": "NSE", "assetType": "INDEX_FO", "lastTradedPrice": 10300},
+    "104": {"refId": 104, "exchange": "NSE", "assetType": "STOCK_FO", "lastTradedPrice": 10400},
+    "105": {"refId": 105, "exchange": "NSE", "assetType": "INDEX_FO", "lastTradedPrice": 10500},
+    "NIFTY": {
+      "ticker": "NIFTY", "exchange": "NSE", "assetType": "INDEX",
+      "lastTradedPrice": 2533260, "prevClosePrice": 2546520,
+      "dayCandle": {"openPrice": 2540960, "highPrice": 2547195, "lowPrice": 2531250, "closePrice": 2533220}
+    },
+    "NIFTYMFG": {"ticker": "NIFTYMFG", "exchange": "NSE", "assetType": "INDEX", "lastTradedPrice": 1500000},
+    "NIFTYSMALL": {"ticker": "NIFTYSMALL", "exchange": "NSE", "assetType": "INDEX", "lastTradedPrice": 1700000},
+    "MCXBULLDEX": {"ticker": "MCXBULLDEX", "exchange": "MCX", "assetType": "COM_INDEX", "lastTradedPrice": 2533260}
+  },
+  "unknown": {"invalid": true},
+  "none_known": {"error": "none of the requested tickers or refIds is valid"},
+  "chain": {"strikes": [{"CE": {"refId": 101, "openInterest": 15563080}, "PE": {"refId": 102}}]},
+  "future_candles": [[1, 11896235], [2, 11697595], [3, null]],
+  "unavailable": {"error": "service unavailable", "nubra_error_code": ""}
+}

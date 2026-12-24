@@ -2,10 +2,10 @@
   "broker": "nubra",
   "data": {
     "exchange": "NSE_INDEX",
-    "ltp": 24350.5,
+    "ltp": 25377.4,
     "mode": "ltp",
     "symbol": "NIFTY",
-    "timestamp": 1740729566039
+    "timestamp": 1797999000000
   },
   "exchange": "NSE_INDEX",
   "mode": 1,

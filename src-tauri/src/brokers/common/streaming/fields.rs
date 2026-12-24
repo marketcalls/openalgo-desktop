@@ -36,7 +36,7 @@
 //! * groww: `TradedValue`, best bid and ask from the book.
 //! * hdfcsecurities, hdfcsky: circuits (full and CIRC packets), OI on derivative
 //!   quote packets, index order flow absent.
-//! * iiflcapital, nubra, samco: best bid and ask (nubra done).
+//! * iiflcapital, samco: best bid and ask.
 //! * indmoney: best bid and ask, OI in Quote; Depth without a book.
 //! * kotak: OI in Quote (`carried`, market pictures); the packet's own
 //!   change (`carried`).
@@ -44,6 +44,8 @@
 //! * mstock: exchange time, circuits.
 //! * paytm: 52-week range, OI change.
 //! * pocketful: change and OI in compact (LTP) packets, best bid and ask.
+//! * nubra: each tick says which of its channels has not answered yet
+//!   (`absent`), OI in Quote (`carried`) (done).
 //! * nuvama: circuits in Depth, OI in Quote when the packet carries it
 //!   (done).
 //! * rupeezy, tradejini: circuits; Tradejini OI in Quote.

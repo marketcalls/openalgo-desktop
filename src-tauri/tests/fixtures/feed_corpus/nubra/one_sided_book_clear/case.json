@@ -1,6 +1,6 @@
 {
   "broker": "nubra",
-  "summary": "A book that loses its asks: the Quote keeps the new best bid and drops the ask; the Depth book has bids and an empty ask side (R107-06).",
+  "summary": "A book that loses its asks: the Depth book has bids and an empty ask side.",
   "scenarios": [
     "depth-update",
     "book-clear"
@@ -14,14 +14,32 @@
       "brexchange": "NSE"
     }
   ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 2885,
+              "prevClosePrice": 129800
+            }
+          ]
+        }
+      }
+    }
+  ],
   "provenance": {
-    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
     "method": "web-script",
     "sources": [
-      "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_index_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_ohlcv_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_orderbook_data"
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
     ],
     "notes": []
   },
@@ -29,10 +47,88 @@
     {
       "key": "depth",
       "kind": "web-defect",
-      "reason": "The web pads a short side of Nubra's book to five zero levels (price 0, an integer) Nubra never sent; the desktop sends the levels Nubra sent.",
-      "ref": "nubra_adapter.py:870-875",
+      "reason": "The web fills each side of the book up to five levels with zeros Nubra never sent; the desktop sends the levels Nubra sent.",
+      "ref": "nubra_adapter.py _five",
       "approval": "book-levels-as-sent",
       "allows": [
+        [
+          {
+            "buy": [
+              {
+                "price": 1301.0,
+                "quantity": 10,
+                "orders": 1
+              },
+              {
+                "price": 1300.5,
+                "quantity": 20,
+                "orders": 2
+              },
+              {
+                "price": 1300.0,
+                "quantity": 30,
+                "orders": 3
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              }
+            ],
+            "sell": [
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              },
+              {
+                "price": 0,
+                "quantity": 0,
+                "orders": 0
+              }
+            ]
+          },
+          {
+            "buy": [
+              {
+                "price": 1301.0,
+                "quantity": 10,
+                "orders": 1
+              },
+              {
+                "price": 1300.5,
+                "quantity": 20,
+                "orders": 2
+              },
+              {
+                "price": 1300.0,
+                "quantity": 30,
+                "orders": 3
+              }
+            ],
+            "sell": []
+          }
+        ],
         [
           {
             "buy": [
@@ -93,111 +189,38 @@
           {
             "buy": [
               {
-                "orders": 1,
                 "price": 1301.0,
-                "quantity": 10
-              },
-              {
-                "orders": 2,
-                "price": 1300.5,
-                "quantity": 20
-              },
-              {
-                "orders": 3,
-                "price": 1300.0,
-                "quantity": 30
-              }
-            ],
-            "sell": [
-              {
-                "orders": 1,
-                "price": 1301.5,
-                "quantity": 15
-              },
-              {
-                "orders": 2,
-                "price": 1302.0,
-                "quantity": 25
-              },
-              {
-                "orders": 4,
-                "price": 1302.5,
-                "quantity": 35
-              }
-            ]
-          }
-        ],
-        [
-          {
-            "buy": [
-              {
-                "price": 1301.1,
-                "quantity": 12,
+                "quantity": 10,
                 "orders": 1
               },
               {
-                "price": 1300.6,
-                "quantity": 22,
+                "price": 1300.5,
+                "quantity": 20,
                 "orders": 2
               },
               {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
-              },
-              {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
-              },
-              {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
+                "price": 1300.0,
+                "quantity": 30,
+                "orders": 3
               }
             ],
             "sell": [
               {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
+                "price": 1301.5,
+                "quantity": 15,
+                "orders": 1
               },
               {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
+                "price": 1302.0,
+                "quantity": 25,
+                "orders": 2
               },
               {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
-              },
-              {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
-              },
-              {
-                "price": 0,
-                "quantity": 0,
-                "orders": 0
+                "price": 1302.5,
+                "quantity": 35,
+                "orders": 4
               }
             ]
-          },
-          {
-            "buy": [
-              {
-                "orders": 1,
-                "price": 1301.1,
-                "quantity": 12
-              },
-              {
-                "orders": 2,
-                "price": 1300.6,
-                "quantity": 22
-              }
-            ],
-            "sell": []
           }
         ]
       ]
@@ -205,14 +228,10 @@
     {
       "key": "last_quantity",
       "kind": "web-defect",
-      "reason": "Nubra's order book carries the last traded quantity; the web drops it from the frames it builds on the book, the desktop keeps it (lost data).",
-      "ref": "nubra_adapter.py:878-892",
+      "reason": "Nubra's stats channel carries the last traded quantity; the web leaves it out of its Depth frame, the desktop keeps it (lost data).",
+      "ref": "nubra_adapter.py _Stream.message",
       "approval": "lost-data-kept",
       "allows": [
-        [
-          "<absent>",
-          3
-        ],
         [
           "<absent>",
           5
@@ -220,30 +239,28 @@
       ]
     },
     {
-      "key": "ask",
-      "kind": "web-defect",
-      "reason": "The book has no asks after this message; the web sends ask 0, the desktop leaves the key out (a side the book does not have is not a price; R107-06, the review: omission is the authorized alternative to the zero).",
-      "ref": "nubra_adapter.py:878-892",
-      "approval": "leave-out-unsent",
+      "key": "close",
+      "kind": "desktop-decision",
+      "reason": "The desktop's depth frame carries the instrument's latest quote (feed::bridge::depth_update), the previous close and the day's prices included; the web's Nubra Depth dict has neither.",
+      "ref": "nubra_adapter.py _DEPTH_KEYS; feed/bridge/render.rs depth_update",
+      "approval": "per-broker-wire-shape",
       "allows": [
-        "zero-left-out"
+        [
+          "<absent>",
+          1298.0
+        ]
       ]
     },
     {
-      "key": "fan-out",
+      "key": "prev_close",
       "kind": "desktop-decision",
-      "reason": "The web's server also sends this client a richer mode's publication of the instrument, beyond the modes it holds; the desktop sends one frame per held mode.",
-      "ref": "websocket_proxy/server.py zmq_listener (for m in range(1, mode + 1))",
-      "approval": "one-frame-per-held-mode",
+      "reason": "The desktop's depth frame carries the instrument's latest quote (feed::bridge::depth_update), the previous close and the day's prices included; the web's Nubra Depth dict has neither.",
+      "ref": "nubra_adapter.py _DEPTH_KEYS; feed/bridge/render.rs depth_update",
+      "approval": "per-broker-wire-shape",
       "allows": [
         [
-          {
-            "symbol": "RELIANCE",
-            "exchange": "NSE",
-            "mode": 3,
-            "client": "a"
-          },
-          "<absent>"
+          "<absent>",
+          1298.0
         ]
       ]
     }

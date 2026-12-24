@@ -1,16 +1,16 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY", "exchange": "NSE_INDEX", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"NIFTY\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"NIFTY\"]} 1d NSE"}]}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"indexes\":[\"NIFTY\"],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"indexes\":[\"NIFTY\"]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
 {"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY", "exchange": "NSE_INDEX", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "push", "frame": "frames/index.hex"}
+{"step": "push", "frame": "frames/nifty_fast.hex"}
 {"step": "receive", "client": "a", "frame": "expected/quote.json"}
 {"step": "receive", "client": "b", "frame": "expected/ltp.json"}
-{"step": "push", "frame": "frames/bucket.hex"}
-{"step": "silence", "client": "a", "note": "The bucket gives the day's open; with index values coming it publishes nothing on its own."}
-{"step": "push", "frame": "frames/index_next.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote_with_open.json"}
-{"step": "receive", "client": "b", "frame": "expected/ltp_next.json"}
-{"step": "push", "frame": "frames/index_short_name.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote_short_name.json"}
-{"step": "receive", "client": "b", "frame": "expected/ltp_short_name.json"}
-{"step": "send", "client": "c", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "partial", "message": "Subscription processing complete", "broker": "nubra", "subscriptions": [{"symbol": "NIFTY", "exchange": "NSE_INDEX", "status": "error", "message": "Depth mode not supported for index symbols", "broker": "nubra"}]}}
-{"step": "note", "text": "Refused as the web refuses it (nubra_adapter.py:379-381), before the symbol is looked up; nothing goes to Nubra."}
+{"step": "push", "frame": "frames/nifty_candle.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_day.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp.json"}
+{"step": "send", "client": "c", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTYSMLCAP100", "exchange": "NSE_INDEX"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTYSMLCAP100", "exchange": "NSE_INDEX", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe fast {\"indexes\":[\"NIFTYSMALL\",\"NIFTYSMLCAP100\"]}"}], "note": "The web asks for the table's name and the OpenAlgo symbol. The desktop asks for the name Nubra lists the index under now (master_contract::renamed_index) in place of the table's, so it streams before the next contract download."}
+{"step": "push", "frame": "frames/smallcap_fast.hex"}
+{"step": "receive", "client": "c", "frame": "expected/ltp_smallcap.json"}
+{"step": "send", "client": "d", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY", "exchange": "NSE_INDEX"}], "mode": 3, "depth": 5}, "note": "Refused; nothing goes to Nubra.", "reply": {"type": "subscribe", "status": "partial", "subscriptions": [{"symbol": "NIFTY", "exchange": "NSE_INDEX", "status": "error", "message": "NIFTY is an index and has no market depth", "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}

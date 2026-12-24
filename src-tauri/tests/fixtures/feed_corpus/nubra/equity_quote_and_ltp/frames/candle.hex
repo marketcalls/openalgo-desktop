@@ -1,0 +1,14 @@
+# The day's candle: open, high and low.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+3225                  # candles (Candles, 37 bytes)
+0a23                  #   instruments (InstrumentCandle, 35 bytes)
+08c516                #     ref_id = 2885
+100d                  #     bucket = 13
+188080d8febf9deef918  #     bucket_timestamp = 1797984000000000000
+20ecf607              #     open_price = 129900
+28b8ff07              #     high_price = 131000
+30dcf307              #     low_price = 129500
+38cdf807              #     close_price = 130125
+40e8fe02              #     bucket_volume_quantity = 49000

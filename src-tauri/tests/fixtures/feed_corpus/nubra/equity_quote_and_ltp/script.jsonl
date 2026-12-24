@@ -1,6 +1,24 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[2885],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}]}
-{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "push", "frame": "frames/index_rel.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote.json"}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}]}
+{"step": "http_receives", "requests": [{"method": "POST", "path": "/marketdata/v2/entity/quotes?levels=1&dayCandle=true", "json": {"refIds": [2885], "tickers": []}}], "note": "The previous close, which no channel carries."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 1}, "note": "Nothing more to ask Nubra for: Quote has the price.", "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "push", "frame": "frames/fast.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_price.json"}
 {"step": "receive", "client": "b", "frame": "expected/ltp.json"}
+{"step": "push", "frame": "frames/stats.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_volume.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp_after_stats.json"}
+{"step": "push", "frame": "frames/candle.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_day.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp_after_stats.json"}
+{"step": "push", "frame": "frames/fast_older.hex"}
+{"step": "silence", "client": "a", "note": "Older than the last price: ignored."}
+{"step": "silence", "client": "b"}
+{"step": "send", "client": "c", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "silence", "client": "c", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 1}, "note": "The web tells a new client what it knows; the desktop's waits for the next update."}
+{"step": "silence", "client": "b", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 1}, "note": "The web sends the greeting to every LTP client of the symbol."}
+{"step": "push", "frame": "frames/fast_next.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_next.json"}
+{"step": "receive", "client": "b", "frame": "expected/ltp_next.json"}
+{"step": "receive", "client": "c", "frame": "expected/ltp_next.json"}

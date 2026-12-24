@@ -71,8 +71,9 @@ async fn post(
     body: &Value,
 ) -> Result<(u16, Value)> {
     let mut req = b
+        .api
         .http
-        .post(b.url(path))
+        .post(b.api.url(path))
         .header("Content-Type", "application/json");
     for (k, v) in headers {
         req = req.header(*k, v);

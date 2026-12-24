@@ -125,8 +125,9 @@ fn no_quote_yet() -> NormalizedTick {
 
 /// A depth snapshot for Depth holders, with the quote fields of the latest
 /// tick for the instrument. The book's own totals win unless the book, or
-/// the instrument's ticks (`book_lacks`), say the stream lacks them; a book
-/// without totals takes the tick's, one without order counts sends none.
+/// the instrument's ticks (`book_lacks`, which do not speak for a book with
+/// `own_totals`), say the stream lacks them; a book without totals takes the
+/// tick's, one without order counts sends none.
 pub(crate) fn depth_update(
     key: InstrumentKey,
     d: &NormalizedDepth,
@@ -140,7 +141,11 @@ pub(crate) fn depth_update(
     for (field, value) in d.broker_fields.iter() {
         q.broker_fields.set(field, value);
     }
-    let lacks = d.absent.union(book_lacks);
+    let lacks = if d.own_totals {
+        d.absent
+    } else {
+        d.absent.union(book_lacks)
+    };
     if !lacks.contains(F::TotalBuyQuantity) {
         q.total_buy_quantity = Some(d.total_buy_quantity);
         q.sizes.total_buy = d.sizes.total_buy;

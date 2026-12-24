@@ -1,0 +1,50 @@
+{
+  "broker": "nubra",
+  "summary": "An MCX future at Quote whose Nubra symbol (FUT_CRUDEOIL_20270118) is not its OpenAlgo symbol: subscribed by its ref id and published under the OpenAlgo symbol, its price, volume, open interest and day in one batch.",
+  "scenarios": [
+    "derivative-oi",
+    "first-full-packet"
+  ],
+  "instruments": [
+    {
+      "symbol": "CRUDEOIL18JAN27FUT",
+      "exchange": "MCX",
+      "token": "488291",
+      "brsymbol": "FUT_CRUDEOIL_20270118",
+      "brexchange": "MCX",
+      "expiry": "18-JAN-27",
+      "lotsize": 100,
+      "instrumenttype": "FUT"
+    }
+  ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 488291,
+              "prevClosePrice": 527800
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "provenance": {
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+    "method": "web-script",
+    "sources": [
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
+    ],
+    "notes": []
+  },
+  "deviations": []
+}

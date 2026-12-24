@@ -1,0 +1,150 @@
+{
+  "generated_by": "scripts/feed_corpus/web_expected.py",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
+  "adapter": "nubra",
+  "inputs_sha256": "dcd6b8659ae8f2631f3d151f94dc342430710d40fe23e83212b444a1be55a1e7",
+  "instruments": [
+    {
+      "symbol": "RELIANCE",
+      "exchange": "NSE",
+      "token": "2885",
+      "brsymbol": "RELIANCE",
+      "brexchange": "NSE"
+    }
+  ],
+  "uncompared": [],
+  "replies": [
+    {
+      "line": 1,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "RELIANCE",
+              "exchange": "NSE",
+              "status": "success",
+              "mode": "Quote",
+              "depth": 5,
+              "broker": "nubra"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "nubra"
+        }
+      ],
+      "from_adapter": true
+    }
+  ],
+  "pushes": [
+    {
+      "line": 5,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_QUOTE",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 2,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999000000,
+            "mode": "quote",
+            "ltp": 1301.25,
+            "open": 1299.0,
+            "high": 1310.0,
+            "low": 1295.0,
+            "close": 1298.0,
+            "prev_close": 1298.0,
+            "volume": 50000,
+            "last_quantity": 5
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    },
+    {
+      "line": 7,
+      "published": [],
+      "deliveries": []
+    },
+    {
+      "line": 8,
+      "published": [
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_QUOTE",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 2,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999000000,
+            "mode": "quote",
+            "ltp": 1301.25,
+            "open": 1305.0,
+            "high": 1306.0,
+            "low": 1304.0,
+            "last_quantity": 5
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NSE_RELIANCE_QUOTE",
+          "exchange": "NSE",
+          "symbol": "RELIANCE",
+          "mode": 2,
+          "data": {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "timestamp": 1797999000000,
+            "mode": "quote",
+            "ltp": 1301.25,
+            "open": 1305.0,
+            "high": 1306.0,
+            "low": 1304.0,
+            "close": 1301.25,
+            "prev_close": 1301.25,
+            "last_quantity": 5
+          }
+        }
+      ],
+      "deliveries": [
+        {
+          "client": "a",
+          "publication": 0,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        },
+        {
+          "client": "a",
+          "publication": 1,
+          "mode": 2,
+          "topic_mode": 2,
+          "broker": "nubra",
+          "serves": [
+            2
+          ]
+        }
+      ]
+    }
+  ]
+}

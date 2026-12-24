@@ -168,6 +168,11 @@ Notes:
   static IP registered with Samco.
 - **Angel One and Tradejini** need no API secret; Broker Configuration does
   not ask for one.
+- **Nubra** replaces its market data service on 31 December 2026. Quotes,
+  market depth, charts and live prices need OpenAlgo 1.0.15 or later from that
+  day; 1.0.14 and earlier use the old service. An index has no market depth. 1 second candles go back about five trading
+  days, 1 minute candles at least a year, and Nubra answers 60 chart requests a
+  minute, so a very long chart loads in steps while others wait their turn.
 
 ## Brokers that sign in with saved keys
 

@@ -1,0 +1,6 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "CRUDEOIL18JAN27FUT", "exchange": "MCX"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "CRUDEOIL18JAN27FUT", "exchange": "MCX", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[488291],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[488291]}"}, {"text": "subscribe stats {\"refIds\":[488291]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/batch.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote.json"}
