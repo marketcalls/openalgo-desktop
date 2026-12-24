@@ -91,6 +91,38 @@ fn a_damaged_file_is_set_aside_and_an_empty_store_opens() {
     }
 }
 
+/// No empty store could be opened either (a full disk): the damaged file and
+/// its log go back over whatever that open left, so the next start does the
+/// whole step again and the trader is told.
+#[test]
+fn a_damaged_file_goes_back_when_no_empty_store_opens() {
+    for log in [Some(b"its log"), None] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("historify.duckdb");
+        std::fs::write(&path, b"a damaged file").unwrap();
+        if let Some(log) = log {
+            std::fs::write(wal_path(&path), log).unwrap();
+        }
+        let moved = move_damaged_aside(&path, "damaged".into()).unwrap();
+        let opened = HistorifyDb::open_in_its_place(&path, moved, |p, _| {
+            std::fs::write(p, b"half an empty store").unwrap();
+            std::fs::write(wal_path(p), b"its own log").unwrap();
+            Err(AppError::Internal("the disk is full".into()))
+        });
+        assert!(opened.is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"a damaged file");
+        assert_eq!(
+            std::fs::read(wal_path(&path)).ok().as_deref(),
+            log.map(|l| &l[..])
+        );
+        let left = std::fs::read_dir(dir.path()).unwrap().count();
+        assert_eq!(left, 1 + usize::from(log.is_some()));
+
+        let db = HistorifyDb::new(&path).unwrap();
+        assert_eq!(db.recovery().map(|r| r.lost), Some(Lost::Everything));
+    }
+}
+
 /// A second damaged file on the same second gets a name of its own.
 #[test]
 fn an_earlier_damaged_file_is_never_overwritten() {
