@@ -439,6 +439,21 @@ Feature: OpenAlgo on the trader's own server
     And behind Cloudflare, where nginx does not see the visitor, the sign-in is not watched
 
   # Source: server/install/lib/common.sh
+  # Test: server/ci/test-host-rules.sh "the sign-in jail spares Cloudflare"
+  # Test: server/ci/test-host-rules.sh "the SSH jail does not"
+  # Test: server/ci/test-cloudflare.sh "the sign-in jail spares Cloudflare, and is reloaded once"
+  # Test: server/ci/test-cloudflare.sh "a network Cloudflare gave up can be banned again"
+  # Test: server/ci/test-cloudflare.sh "no answer from Cloudflare leaves the list in the jail"
+  @FR-SRV-31 @server
+  Scenario: A domain moves behind Cloudflare after fail2ban was turned on
+    Given fail2ban watches OpenAlgo's sign-in
+    When the operator puts the domain behind Cloudflare without "openalgo-ctl cloudflare on"
+    And a visitor sends wrong passwords
+    Then none of Cloudflare's addresses is banned, so the other visitors still get in
+    And update.sh keeps the list of Cloudflare's addresses up to date
+    But a guesser who does not come through Cloudflare is banned as before
+
+  # Source: server/install/lib/common.sh
   # Test: server/ci/test-installers.sh "update.sh and change-domain.sh keep to 00:30 to 08:00 IST"
   @FR-SRV-32 @server
   Scenario Outline: An update or a domain change at the wrong time

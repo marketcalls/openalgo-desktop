@@ -109,8 +109,10 @@ open `https://<your domain>/setup` and fill in the form (see
    domain goes through Cloudflare's proxy (the orange cloud) and its
    OpenAlgo site does not read the visitor's address from Cloudflare
    (`sudo openalgo-ctl cloudflare on`): nginx then
-   sees Cloudflare's addresses, and blocking one would block every
-   visitor. Answer no if any other proxy or CDN sits in front of the
+   sees Cloudflare's addresses and no visitor's. Cloudflare's addresses are
+   never blocked at the sign-in, also when you move a domain behind
+   Cloudflare later: blocking one would block every visitor. Answer no if
+   any other proxy or CDN sits in front of the
    server. The proxies a site reads the visitor from are never blocked;
    a site that trusts too wide a network as its proxy (wider than /8, or
    /16 for IPv6), or real_ip set in any nginx file other than the
@@ -401,7 +403,9 @@ requests from [Cloudflare's published
 ranges](https://www.cloudflare.com/ips/) and from no other address. The list
 comes from Cloudflare, is refused when it is not plausibly Cloudflare's, and
 is read again by every `update.sh` and by running the command again; a list
-that cannot be read leaves the one in place. The domain's other Cloudflare
+that cannot be read leaves the one in place. The same list keeps fail2ban's
+sign-in jail, if you turned that on, from blocking Cloudflare, whether or not
+this command was ever run. The domain's other Cloudflare
 settings are in the user guide
 ([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
@@ -751,7 +755,7 @@ it up so that only you can use it:
 | Security updates install by themselves every day (`unattended-upgrades`, from Ubuntu's or Debian's security archive only); no automatic reboot; `needrestart` never restarts OpenAlgo or Docker after an update | Known holes are closed without you, and an update never locks OpenAlgo in the middle of a session. Docker itself is not updated automatically |
 | Kernel network settings (`/etc/sysctl.d/90-openalgo-hardening.conf`): spoofed and source-routed packets dropped, no ICMP redirects, SYN-flood protection, kernel addresses and log hidden from other users. Forwarding, which Docker needs, is left alone | Common network tricks do not work against the server |
 | The system journal, where OpenAlgo logs, keeps at most 1 GB, unless you set your own size; nginx's logs are rotated by nginx's own logrotate | Logs cannot fill the disk |
-| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, never behind Cloudflare's proxy: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone |
+| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, and never for Cloudflare's addresses: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone |
 | SSH is not changed unless you say yes to making root key-only | You keep signing in the way you do today |
 
 **What the installer leaves to you:** sign in to SSH with a key rather than

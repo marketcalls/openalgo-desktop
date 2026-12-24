@@ -1210,7 +1210,19 @@ the website and in the guides keep working. The other files (nginx, compose,
    keeps the jail off; `unix:` and names are dropped. The question tells
    the trader to say no behind any other proxy or CDN. The sites' proxies
    join only this jail's `ignoreip`; the SSH jail exempts only loopback
-   and the installer's own address.
+   and the installer's own address. **Cloudflare's networks are always in
+   this jail's `ignoreip`** (1.0.15, maintainer 2026-12-24), because a domain
+   can move behind the orange cloud after the jail was set up, without
+   `cloudflare on`: ten wrong passwords then banned one of Cloudflare's
+   addresses, and with it every visitor behind it, for an hour. The list is
+   the one `cloudflare on` reads (`cloudflare_published`), else the copy in
+   `common.sh`; a comment above `ignoreip` names it, so that a newer list
+   takes its place and the trader's own additions stay
+   (`jail_sparing_cloudflare`). `update.sh` and `cloudflare on` bring it up to
+   date in a jail that is on, 1.0.14's included, and reload fail2ban only when
+   it changed (`signin_jail_cloudflare`). The price: a guesser who comes
+   through Cloudflare is not banned by fail2ban, only slowed by OpenAlgo's
+   own sign-in limits.
 10. SSH is not changed, except root's password sign-in when the trader
     answers yes to the question in step 1 (`sshd -t` and `sshd -T` checked,
     the file removed if another setting decides).

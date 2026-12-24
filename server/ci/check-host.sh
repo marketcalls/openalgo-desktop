@@ -238,6 +238,10 @@ check_fail2ban() {
     for jail in sshd openalgo-signin; do
         fail2ban-client status "$jail" >/dev/null 2>&1 && ok "jail ${jail} running" || bad "fail2ban's ${jail} jail is not running."
     done
+    fail2ban-client get openalgo-signin ignoreip > /tmp/f2b.txt
+    grep -qF 173.245.48.0/20 /tmp/f2b.txt && ok "Cloudflare is never banned at the sign-in" || bad "fail2ban's sign-in jail would ban Cloudflare's proxy."
+    fail2ban-client get sshd ignoreip > /tmp/f2b.txt
+    ! grep -qF 173.245.48.0/20 /tmp/f2b.txt || bad "The SSH jail spares Cloudflare too."
     line=$(grep 'POST /auth/login ' "$log" | tail -n 1)
     [ -n "$line" ] || { bad "No sign-in line in ${log}."; return; }
     echo "$line" | sed -E 's/" [0-9]{3} /" 401 /' > /tmp/signin-401.log

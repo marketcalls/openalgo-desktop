@@ -640,7 +640,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SRV-28 | `server/nginx/openalgo.conf.template` | [server_build](../bdd/server_build.feature) | 0 of 1 |
 | FR-SRV-29 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-30 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
-| FR-SRV-31 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
+| FR-SRV-31 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
 | FR-SRV-32 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-33 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
 | FR-SRV-34 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |

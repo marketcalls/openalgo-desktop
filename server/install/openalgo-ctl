@@ -157,8 +157,8 @@ cmd_setup_link() {
     run_server_command "$(instance_kind "$i")" "$i" setup-link --site "https://$(instance_domain "$i")"
 }
 
-# Off while the domain still goes through Cloudflare has nginx count, and
-# fail2ban ban, Cloudflare's addresses, so that is asked first.
+# Off while the domain still goes through Cloudflare has nginx, and OpenAlgo's
+# own limits and bans, count Cloudflare's addresses, so that is asked first.
 cmd_cloudflare() {
     local i="$2" domain
     domain=$(instance_domain "$i")

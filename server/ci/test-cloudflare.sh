@@ -157,6 +157,65 @@ if PROXIED=new.example.com run change-domain.sh main --domain new.example.com --
 else
     bad "A move to a domain behind Cloudflare says nothing of it."
 fi
+# fail2ban's sign-in jail, from an earlier version or with an older list, by
+# hand made longer: Cloudflare's networks as they are now, and nothing else
+# in the file changed. The library's own put_host_file writes it.
+export CASE="${CASE}"'
+    OPENALGO_JAIL_FILE="${T}/jail"
+    eval "$(sed -n "/^put_host_file() {/,/^}/p" "$(cat "${T}/library")")"'
+jail="${tmp}/jail" mark="# Cloudflare's proxy, never banned here (update.sh keeps it current):"
+jail_file() {
+    printf '# a note\n[sshd]\nenabled = true\nmaxretry = 4\nignoreip = 127.0.0.1/8 ::1 203.0.113.5\n\n[openalgo-signin]\nenabled = true\nbantime = 2h\n%signoreip = %s\nfindtime = 10m\n' "$1" "$2"
+}
+own="127.0.0.1/8 ::1 203.0.113.5"
+for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
+    host
+    jail_file "" "$own" > "$jail"
+    : > "${tmp}/running/fail2ban"
+    # shellcheck disable=SC2086 # the command's words
+    if run $how && jail_file "${mark} ${known}
+" "${own} ${known}" | cmp -s - "$jail" && called "reload fail2ban" \
+        && run $how && ! called "reload fail2ban"; then
+        ok "${how%% -*}: the sign-in jail spares Cloudflare, and is reloaded once"
+    else
+        bad "After ${how} the jail is: $(cat "$jail")"
+    fi
+    # shellcheck disable=SC2086 # one argument per network
+    list $changed
+    # shellcheck disable=SC2086 # the command's words
+    if run $how && [ "$(sed -n '/openalgo-signin/,$s/^ignoreip = //p' "$jail" | sorted)" = "$(sorted <<< "${own} ${changed}")" ] && called "reload fail2ban"; then
+        ok "${how%% -*}: a network Cloudflare gave up can be banned again"
+    else
+        bad "After a new list and ${how} the jail is: $(cat "$jail")"
+    fi
+    cp "$jail" "${tmp}/before"
+    rm "${tmp}/list"
+    # shellcheck disable=SC2086 # the command's words
+    if run $how && cmp -s "$jail" "${tmp}/before" && ! called "reload fail2ban"; then
+        ok "${how%% -*}: no answer from Cloudflare leaves the list in the jail"
+    else
+        bad "Without an answer from Cloudflare, after ${how} the jail is: $(cat "$jail")"
+    fi
+done
+host
+rm "${tmp}/list"
+jail_file "" "$own" > "$jail"
+if run update.sh --force && jail_file "${mark} ${known}
+" "${own} ${known}" | cmp -s - "$jail" && ! called "reload fail2ban"; then
+    ok "no answer the first time: OpenAlgo's copy; a fail2ban that is off stays off"
+else
+    bad "Without an answer from Cloudflare the first time the jail is: $(cat "$jail")"
+fi
+host
+printf '[sshd]\nignoreip = 127.0.0.1/8\n' > "$jail"
+: > "${tmp}/running/fail2ban"
+if run update.sh --force && [ "$(cat "$jail")" = "$(printf '[sshd]\nignoreip = 127.0.0.1/8')" ] && ! called "reload fail2ban" \
+    && rm "$jail" && run update.sh --force && [ ! -e "$jail" ]; then
+    ok "a server without the sign-in jail stays without it"
+else
+    bad "update.sh changed the SSH jail: $(cat "$jail")"
+fi
+
 # The user guide's file for every site, from before this command.
 host
 mkdir -p "${tmp}/nginx/conf.d"

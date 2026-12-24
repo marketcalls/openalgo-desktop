@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 870 scenarios (172 of them outlines with several
+As of 1.0.15: 28 files, 871 scenarios (172 of them outlines with several
 examples), 15 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -55,7 +55,7 @@ examples), 15 without an automated test.
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
 | [scalping.feature](scalping.feature) | The scalping terminal | 45 | 6 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
-| [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 64 | 12 | 3 |
+| [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 65 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |
 | [strategy_module_rms.feature](strategy_module_rms.feature) | Strategy module and risk management | 52 | 11 | 2 |
 | [webhooks.feature](webhooks.feature) | Webhooks and the tunnel | 28 | 14 | 1 |

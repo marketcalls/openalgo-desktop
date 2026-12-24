@@ -103,6 +103,12 @@ system is as before.
   requests from Cloudflare's own addresses only. It is off unless you turn
   it on; `update.sh` keeps the addresses up to date. The file the user guide
   had you write by hand keeps working.
+- **fail2ban never blocks Cloudflare at OpenAlgo's sign-in.** If you had it
+  watch the sign-in and later put your domain behind Cloudflare's proxy, ten
+  wrong passwords could block one of Cloudflare's addresses, and many
+  visitors with it, for an hour. `update.sh` adds Cloudflare's addresses to a
+  server where this is already on and keeps the list up to date. SSH is
+  protected as before.
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 

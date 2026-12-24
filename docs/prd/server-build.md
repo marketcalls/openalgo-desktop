@@ -65,7 +65,7 @@ trader's computer is off.
 
 - **FR-SRV-29** Security updates install every day, and never reboot the server or restart OpenAlgo or Docker. (`server/install/lib/common.sh`)
 - **FR-SRV-30** The installer tightens the kernel's network settings and caps the system journal at 1 GB; it changes SSH only when the trader says yes. (`server/install/lib/common.sh`)
-- **FR-SRV-31** fail2ban is optional; when it watches OpenAlgo's sign-in it counts only wrong passwords and codes, and stays off where a ban could fall on a proxy and so on everyone. (`server/install/lib/common.sh`)
+- **FR-SRV-31** fail2ban is optional; when it watches OpenAlgo's sign-in it counts only wrong passwords and codes, and stays off where a ban could fall on a proxy and so on everyone. It never bans Cloudflare's addresses, also when a domain moves behind Cloudflare later; the list is brought up to date by `update.sh` and `openalgo-ctl cloudflare on`. (`server/install/lib/common.sh`)
 
 ### Running it
 

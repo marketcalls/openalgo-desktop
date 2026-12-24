@@ -7,7 +7,8 @@
 # themselves (setup_security_updates), and when fail2ban may watch an OpenAlgo
 # site's sign-in and which proxies it must never ban (proxy_sources,
 # networks_cover, site_signin_sources, and real_ip_files with
-# real_ip_elsewhere for a setting outside the OpenAlgo sites).
+# real_ip_elsewhere for a setting outside the OpenAlgo sites; Cloudflare's
+# in setup_fail2ban).
 #
 #   server/ci/test-host-rules.sh
 
@@ -176,5 +177,28 @@ same "real_ip after a brace on one line" \
 same "the site reached through a link" \
     "$(ln -s "${site_dir}/own" "${site_dir}/enabled-own" && real_ip_elsewhere "${site_dir}/enabled-own" "${site_dir}/own")" ""
 same "no site to compare with" "$(real_ip_elsewhere "${site_dir}/own")" "${site_dir}/own"
+
+# Cloudflare's proxy is never banned at the sign-in, whether or not a site is
+# behind it, and SSH's jail is as it was: setup_fail2ban with a yes to both.
+apt_install() { :; }
+ssh_client_address() { echo 203.0.113.5; }
+SIGNIN_JAIL=yes
+signin_jail_wanted() { [ "$SIGNIN_JAIL" = yes ] && echo "10.1.0.0/16 "; }
+fail2ban-client() { :; }
+curl() { return 6; }
+put_host_file() { cat > "${site_dir}/$(basename "$1")"; }
+setup() { (ANSWER_FAIL2BAN=y; setup_fail2ban) > /dev/null 2>&1; }
+ignored() { sed -n "/^\[$1\]/,/^\$/s/^ignoreip = //p" "${site_dir}/openalgo.conf"; }
+SOCKET=off
+systemctl() { return 0; }
+setup
+same "the sign-in jail spares Cloudflare" "$(ignored openalgo-signin)" "127.0.0.1/8 ::1 203.0.113.5 10.1.0.0/16 ${OPENALGO_CLOUDFLARE_RANGES}"
+same "the SSH jail does not" "$(ignored sshd)" "127.0.0.1/8 ::1 203.0.113.5"
+cloudflare_published() { echo "104.16.0.0/13 2400:cb00::/32"; }
+setup
+same "with the list Cloudflare publishes now" "$(ignored openalgo-signin)" "127.0.0.1/8 ::1 203.0.113.5 10.1.0.0/16 104.16.0.0/13 2400:cb00::/32"
+SIGNIN_JAIL=no
+setup
+same "without the sign-in jail there is no such list" "$(grep -c "104.16.0.0" "${site_dir}/openalgo.conf")" 0
 
 exit "$fail"
