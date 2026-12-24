@@ -180,3 +180,61 @@ Feature: What became of an order
     When OpenAlgo is closed and opened again
     Then the exit is still unconfirmed and is not sent a second time
     And an exit that cannot be written down first is not sent at all
+
+  # ---------------------- the caller goes away, a quit, a crash
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "an_order_is_recorded_when_its_caller_leaves_before_the_broker_answers"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_start_goes_on_to_its_last_leg_when_its_page_is_closed"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_stop_sends_every_exit_when_its_page_is_closed"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "the_kill_switch_stops_the_run_it_waits_for_when_its_page_is_closed"
+  @FR-ORD-38
+  Scenario Outline: The page is closed before the broker has answered
+    Given <request> is waiting for the broker
+    When the page or program that sent it goes away
+    Then <result>
+
+    Examples:
+      | request                                | result                                        |
+      | an order of the REST API               | the order is recorded with its broker's id    |
+      | a strategy start, at its second leg    | every leg is sent and recorded                |
+      | a strategy stop, at its first exit     | every open leg is exited                      |
+      | the kill switch, on a start            | the run is stopped and its legs are exited    |
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_caller_that_leaves_while_sending_places_nothing"
+  @FR-ORD-38
+  Scenario: Half a request is never carried out
+    Given a program is still sending an order
+    When its connection breaks
+    Then no order is placed
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/src/server/run_to_end/tests.rs "live_updates_and_head_requests_end_with_their_caller"
+  # Test: src-tauri/src/server/run_to_end/tests.rs "a_streamed_answer_ends_with_its_reader"
+  @FR-ORD-38
+  Scenario: Live updates and downloads end with their reader
+    Given a page that reads live updates or a download
+    When the page is closed
+    Then OpenAlgo stops sending them
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_quit_waits_for_an_order_on_its_way"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_caller_waiting_at_a_quit_gets_its_answer"
+  # Test: src-tauri/src/server/run_to_end/tests.rs "the_wait_at_a_quit_is_bounded_and_takes_no_time_when_nothing_runs"
+  @FR-ORD-39
+  Scenario: OpenAlgo is quit while an order is on its way
+    Given an order is waiting for the broker's answer
+    When OpenAlgo is quit
+    Then it waits up to 20 seconds for the answer and records the order
+    But with no such request it quits at once
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "an_entry_on_its_way_when_openalgo_died_is_looked_for_after_the_restart"
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_live_exit_on_its_way_when_openalgo_died_is_held_for_the_trader"
+  @FR-ORD-40
+  Scenario: OpenAlgo died while a strategy order was on its way
+    Given a strategy order was sent and OpenAlgo died before the broker answered
+    When OpenAlgo is opened again
+    Then the order is unconfirmed and is looked for in the order book
+    And it is not sent again

@@ -93,6 +93,25 @@ answer (Zerodha's or Upstox's 2xx with neither marker) keeps the 500
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.
 
+## The caller goes away, a quit, a crash
+
+- **The caller goes away** (a closed page, a script that gave up, nginx passing
+  a disconnect on). axum drops a handler whose caller disconnected, at
+  whatever `await` it stood. `server::run_to_end` runs every request in a task
+  the app owns, so its orders are sent and recorded; the caller's leaving ends
+  only the wait. HEAD, OPTIONS and `/socket.io` are left out, and a streamed
+  body ends with its reader. The tunnel's server already did so
+  (`server/tunnel/serve.rs`).
+- **A quit** waits for the requests that may change something, 20 seconds at
+  most (`AppState::shutdown`), before the strategy module, the event bus and
+  the reconciler stop.
+- **A crash.** A strategy order is written as `pending` before it is sent. A
+  row that is still `pending` without a broker id at the next start may have
+  reached the broker: `StrategyModule::doubt_unanswered` marks it
+  `unconfirmed`, and the reconciler looks for it. It is never sent again and
+  never "not placed" by itself. A panic is such a crash in a released build
+  (`panic = "abort"`).
+
 ## When the book does not show it (P0-3)
 
 - **Sandbox**: absent from 4 reads over at least 20 seconds, it was not

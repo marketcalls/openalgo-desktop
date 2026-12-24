@@ -156,17 +156,22 @@ passed during sleep runs late in its own session rather than not at all.
    `X-Content-Type-Options`;
 5. the content security policy (`server/csp.rs`; `connect-src` names the
    feed's origin);
-6. **caller classification**, once: `server::source::classify` stores a
+6. **a task of its own** (`server/run_to_end.rs`): from here on the request
+   runs to its end when its caller goes away, so an order that is sent is
+   recorded too. HEAD, OPTIONS and `/socket.io` end with their caller, and a
+   streamed body ends with its reader. A quit waits for the requests that may
+   change something, 20 seconds at most;
+7. **caller classification**, once: `server::source::classify` stores a
    `Source` (this computer, a device on the network, or a tunnel). Every
    later check reads that value; nothing parses forwarding headers again;
-7. the monitor (`services::monitor`: traffic and latency records, bans);
-8. the host check (DNS rebinding);
-9. a 1 MiB body limit (raised by the few routes that take more: an OpenScript
-   save, a Historify upload);
-10. the browser session: cookie, same-origin check, and CSRF on mutating
+8. the monitor (`services::monitor`: traffic and latency records, bans);
+9. the host check (DNS rebinding);
+10. a 1 MiB body limit (raised by the few routes that take more: an OpenScript
+    save, a Historify upload);
+11. the browser session: cookie, same-origin check, and CSRF on mutating
     requests (`server/middleware.rs`);
-11. the Socket.IO layer;
-12. the routes.
+12. the Socket.IO layer;
+13. the routes.
 
 **Routes.** `server/routes/mod.rs` declares every route in one table with its
 access: `Public`, `User` (the signed-in session), `UserJson` (a page

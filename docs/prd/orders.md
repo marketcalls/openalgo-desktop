@@ -53,6 +53,12 @@ funds ([Account](account.md)), what a strategy decides to trade
 - **FR-ORD-20** After a split chunk with no definite answer the rest of that split is held, and the reply says which were not sent. (`src-tauri/src/services/batch_order_service.rs`)
 - **FR-ORD-21** No order is ever sent again on its own while its outcome is unknown: a stop that keeps being hit does not send a second exit. (`src-tauri/src/services/order_reconciler/mod.rs`)
 
+### When the caller goes away, OpenAlgo is quit or it dies
+
+- **FR-ORD-38** A request is carried out to its end when the page, program or device that sent it goes away before the answer: every order of it is sent and recorded. Only live updates, long polls and downloads end with their reader. (`src-tauri/src/server/run_to_end.rs`)
+- **FR-ORD-39** A quit waits up to 20 seconds for the requests that may change something, so an order on its way is recorded and its caller answered; with none it takes no time. (`src-tauri/src/state.rs`)
+- **FR-ORD-40** A strategy order that was on its way when OpenAlgo died is unconfirmed after the restart: it is looked for in the order book and never sent again on its own. (`src-tauri/src/strategy/reconcile.rs`)
+
 ### The reconciler
 
 - **FR-ORD-22** The reconciler settles an uncertain order from the broker's order book, by the app's own order tag where the broker reports it, else only when exactly one order fits; it never guesses between two. (`src-tauri/src/services/order_reconciler/mod.rs`)

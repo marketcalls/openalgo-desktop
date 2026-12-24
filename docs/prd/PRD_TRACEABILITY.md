@@ -158,7 +158,7 @@ scenarios that name an automated test; the others are tagged
 | FR-BRK-12 | `src-tauri/src/brokers/catalog.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-13 | `src-tauri/src/services/broker_auth_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-14 | `src/pages/BrokerSelect.tsx` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
-| FR-BRK-15 | `src-tauri/src/services/broker_auth_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
+| FR-BRK-15 | `src-tauri/src/services/broker_auth_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-16 | `src-tauri/src/services/broker_auth_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-17 | `src-tauri/src/services/broker_switch.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-18 | `src-tauri/src/services/broker_switch.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
@@ -293,7 +293,7 @@ scenarios that name an automated test; the others are tagged
 | FR-HIS-29 | `src-tauri/src/historify/jobs/processor.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-30 | `src-tauri/src/db/duckdb/recovery.rs` | [historify](../bdd/historify.feature) | 2 of 2 |
 | FR-HIS-31 | `src-tauri/src/state.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
-| FR-HIS-32 | `src-tauri/src/db/duckdb/recovery.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
+| FR-HIS-32 | `src-tauri/src/db/duckdb/recovery.rs` | [historify](../bdd/historify.feature) | 2 of 2 |
 | FR-HIS-33 | `src-tauri/src/db/duckdb/migrations.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-34 | `src-tauri/src/server/routes/historify/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 
@@ -496,6 +496,9 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-35 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-36 | `src/components/trading/PlaceOrderDialog.tsx` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-37 | `src/lib/trading/restingStops.ts` | [orders](../bdd/orders.feature) | 4 of 4 |
+| FR-ORD-38 | `src-tauri/src/server/run_to_end.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
+| FR-ORD-39 | `src-tauri/src/state.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
+| FR-ORD-40 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 
 ## [REST API](rest-api.md)
 
@@ -734,7 +737,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-29 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-30 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-31 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-32 | `src-tauri/src/strategy/engine/kill_switch.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
+| FR-RMS-32 | `src-tauri/src/strategy/engine/kill_switch.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 5 of 5 |
 | FR-RMS-33 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-34 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-35 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
@@ -746,6 +749,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-41 | `src-tauri/src/strategy/webhook/pipeline.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-42 | `src-tauri/src/strategy/store.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-43 | `src-tauri/src/strategy/store/by_mode.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
+| FR-RMS-44 | `src-tauri/src/strategy/recovery.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 
 ## [Webhooks and the tunnel](webhooks.md)
 

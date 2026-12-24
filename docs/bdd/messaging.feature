@@ -154,6 +154,7 @@ Feature: Messages on Telegram, WhatsApp, Slack and Discord
     Then the bot asks "Are you sure?" with a button to confirm and one to cancel
     And nothing is closed before they confirm
     And a second tap on the same question closes nothing again
+    And the bot answers that the question was already answered
 
   # Source: src-tauri/src/messaging/telegram/reconnect.rs
   # Test: src-tauri/tests/it/messaging.rs "telegram_keeps_trying_while_telegram_cannot_be_reached"

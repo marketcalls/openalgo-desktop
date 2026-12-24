@@ -175,11 +175,13 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
   - A damaged `historify.duckdb` is moved aside and reported, and the app opens; any other failure to open the data is shown in a window, or in the log and the exit code on a server.
   - An MCX option stays in the live expiry lists until 23:55 on its expiry day; the P&L Tracker says what it could not read; Nubra's margin carries `total_charges`; Live basket legs and splits take fractional crypto sizes.
   - CoinDCX price snapshots wait their turn, and a late one never replaces a newer live price.
+  - A request runs to its end when its caller goes away, and a quit waits for the ones that may change something ([order-outcomes](port/order-outcomes.md#the-caller-goes-away-a-quit-a-crash)).
   - Shutdown waits for the blocking work of a request. The log capture of the tests no longer depends on what another test logged first.
   - The server half of #2682 for the brokers whose code for an ended session is documented; the others wait for one ([architecture](architecture.md#a-broker-session-that-has-ended)).
 - Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
 - Left from 1.0.14 (the server build's reviews, 2026-12-20):
+  - Decide whether a released build should survive a panic. `panic = "abort"` (`src-tauri/Cargo.toml`, from the first commit) ends the whole app on one, so the `catch_unwind` around requests, background tasks and broker calls works in development builds only. `unwind` would answer the one request with an error and go on, but could leave a background task dead without a word unless each is watched.
   - #262: the Amibroker plugin reads only the first message of each network read. Writing each message by itself was measured (2026-12-24) and does not cure it: messages a few microseconds apart still arrive together (in a burst of 10 the plugin would get 26 of 100 instead of 10; with OpenAlgo web about 50). The cure is in the plugin, which should read every message it was given.
   - CSV files of the order book, trade book, positions and holdings write a negative number as text (`'-120.50`), because the guard against spreadsheet formulas takes the minus sign for one, and are named by the UTC date, so between 00:00 and 05:30 IST by the day before (the web does the same).
   - The four book pages replace the rows last shown with the error when a refresh fails; they should keep them and say when they were read, as the Health page does (PROD-PAR-01).

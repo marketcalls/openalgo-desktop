@@ -80,14 +80,31 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
 - **A strategy's daily loss limit counts Live and Analyzer runs apart.** A
   profit in sandbox mode no longer lets a Live run lose more before it is
   closed.
+- **An order is recorded even when the page that sent it is closed.** When you
+  closed or reloaded a page, or a script gave up waiting, before your broker
+  had answered, OpenAlgo stopped working on that request. The order could be
+  at your broker and missing from OpenAlgo, a strategy could stop between two
+  legs, and Stop or the kill switch could end before every position was
+  closed. Now every request is carried out to its end and recorded. If you
+  quit OpenAlgo while an order is on its way, it waits up to 20 seconds for
+  your broker's answer.
+- **After a crash, OpenAlgo looks for a strategy order that was on its way.**
+  It finds it in your broker's order book, or lists it under **Unconfirmed
+  Orders** on the Health page, and never sends it again by itself. A strategy
+  that was cut off before its first order can be started again.
+- **The strategy kill switch says when a start is still in progress**, so you
+  know to press it again. If OpenAlgo cannot read whether a strategy was
+  stopped, it sends no entry.
 - **A second tap on Telegram's "Yes, close all" does nothing**, so positions
-  the first tap is closing are not closed twice.
+  the first tap is closing are not closed twice. The bot answers that the
+  question was already answered and how to ask again.
 - **The P&L Tracker says what it could not read**, a symbol without candles or
   the positions carried from before, where it left them out silently.
 - **An MCX option stays in the expiry lists until its evening session ends**
   on the day it expires.
 - **A damaged Historify file no longer keeps the app from opening.** It is set
-  aside, never deleted, and the Health page says where it is. If the app's
+  aside, never deleted, and the Health page says where it is. If the disk is
+  too full for a new one, it goes back where it was. If the app's
   data cannot be opened for another reason, a window says which file and why.
 - **Crypto baskets and split orders take a fraction of a coin** in Live mode.
 
