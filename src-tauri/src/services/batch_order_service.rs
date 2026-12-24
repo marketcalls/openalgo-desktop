@@ -20,6 +20,7 @@ use super::order_service::{
     crypto_quantity, fractional_refusal_for, place_live, route_to_pending, sandbox_order,
     uncertain_legs, Route,
 };
+use crate::brokers::common::outcome::PlaceOutcome;
 use crate::brokers::types::QuoteKey;
 use crate::events::{Event, Mode};
 use crate::sandbox::Quote;
@@ -50,6 +51,8 @@ pub(crate) struct SplitRows {
     pub(crate) results: Vec<Value>,
     /// The chunks with no definite answer, for `uncertain_legs`.
     pub(crate) uncertain: Vec<String>,
+    /// The client tag such a chunk was sent with.
+    client_tag: Option<String>,
 }
 
 impl SplitRows {
@@ -58,7 +61,19 @@ impl SplitRows {
             chunks,
             results: Vec::with_capacity(chunks),
             uncertain: Vec::new(),
+            client_tag: None,
         }
+    }
+
+    /// What the split did when a chunk has no definite answer, with the tag
+    /// that chunk was sent with: whoever keeps the chunk finds it by that.
+    /// There is one such chunk at most, as the rest are held back.
+    pub(crate) fn placement(&self) -> Option<PlaceOutcome> {
+        let mut outcome = uncertain_legs(&self.uncertain)?;
+        if let PlaceOutcome::Uncertain { client_tag, .. } = &mut outcome {
+            client_tag.clone_from(&self.client_tag);
+        }
+        Some(outcome)
     }
 
     /// Whether chunk `order_num` is held back; if so its row says why.
@@ -77,6 +92,7 @@ impl SplitRows {
         if r.is_uncertain() {
             self.uncertain
                 .push(format!("order {} of {} ({})", order_num, self.chunks, qty));
+            self.client_tag = r.client_tag().map(str::to_string);
         }
         self.results.push(if r.is_success() {
             json!({"order_num": order_num, "quantity": qty, "status": "success",
@@ -481,7 +497,7 @@ async fn split_to_broker(
     let mut reply = Reply::ok(json!({
         "status": "success", "total_quantity": total, "split_size": size, "results": rows.results,
     }));
-    reply.placement = uncertain_legs(&rows.uncertain);
+    reply.placement = rows.placement();
     publish(ctx, split_event(Mode::Live, safe_request(req), &reply, req));
     reply
 }

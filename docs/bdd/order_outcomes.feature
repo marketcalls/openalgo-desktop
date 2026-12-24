@@ -126,6 +126,9 @@ Feature: What became of an order
   # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "the_same_order_placed_by_hand_is_not_taken_for_it"
   # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "an_equal_order_that_was_answered_is_not_taken_for_it"
   # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_rejected_row_is_not_taken_for_a_retry"
+  # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_lost_chunk_of_a_split_exit_is_found"
+  # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_lost_approved_order_is_found"
+  # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_second_lost_chunk_within_the_minute_is_found_too"
   @FR-ORD-22 @FR-ORD-25
   Scenario: An XTS broker that leaves the tag out
     Given an uncertain order at an XTS broker whose order book shows no tags
@@ -133,6 +136,7 @@ Feature: What became of an order
     Then that order is recognised, and "Not placed" is refused
     But an order the trader placed by hand is not taken for it
     And neither is an equal order of the same basket, or a rejected one
+    And one chunk of a split exit, or an order approved in the Action Center, is recognised the same way
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/api_v1_events.rs "a_lost_answer_has_the_order_book_read_at_once"
@@ -158,12 +162,26 @@ Feature: What became of an order
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "not_placed_is_refused_while_the_books_show_the_order"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_row_with_an_unreadable_time_may_be_the_order"
   @FR-ORD-25
   Scenario: "Not placed" is refused while the order is in the books
     Given an unconfirmed Live order
     And the broker's order book or trade book shows such an order
     When the trader marks it "not placed"
     Then the request is refused and the order stays held
+    And so it is when OpenAlgo cannot read the time of that order in the book
+
+  # Source: src-tauri/src/services/order_reconciler/matching.rs
+  # Test: src-tauri/tests/it/scalping.rs "an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits"
+  # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_row_without_its_tag_at_5paisa_keeps_the_order_with_the_trader"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_row_may_be_an_order_whatever_tag_it_shows_unless_the_orders_own_is_known"
+  @FR-ORD-25
+  Scenario: The tag does not say whether a book row is the order
+    Given an unconfirmed Live order at a broker whose order book shows tags
+    And either the app stopped before it kept the order's tag, or a row in the book shows no tag
+    When that row has the order's details
+    Then OpenAlgo does not take it for the order
+    And "Not placed" is refused while the row is there
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/src/services/order_reconciler/mod.rs "a_working_lookalike_in_the_book_blocks_the_automatic_release"

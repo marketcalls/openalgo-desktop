@@ -167,7 +167,7 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
                 product: &f.product,
                 action: &f.action,
                 quantity: f.quantity,
-                client_tag: unconfirmed::client_tag_of(&r).as_deref(),
+                client_tag: r.client_tag(),
             },
         );
     }
@@ -237,7 +237,7 @@ pub async fn reducing_exit(
         // The split stopped at the first chunk with no definite answer and
         // sent nothing after it: that chunk may be at the broker.
         let q = unconfirmed::uncertain_chunk(&reply).unwrap_or(quantity);
-        return unconfirmed::note(ctx, &exit(q, None));
+        return unconfirmed::note(ctx, &exit(q, reply.client_tag()));
     }
     let req = json!({
         "strategy": SCALPING_STRATEGY,
@@ -260,8 +260,7 @@ pub async fn reducing_exit(
     )
     .await;
     if r.is_uncertain() {
-        let tag = unconfirmed::client_tag_of(&r);
-        return unconfirmed::note(ctx, &exit(quantity, tag.as_deref()));
+        return unconfirmed::note(ctx, &exit(quantity, r.client_tag()));
     }
     r
 }

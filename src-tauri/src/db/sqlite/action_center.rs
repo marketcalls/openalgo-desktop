@@ -115,6 +115,16 @@ pub fn migrate_owner(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
+/// Migration `109_pending_orders_client_tag`: the client tag an approved
+/// order was sent with when the broker gave no definite answer, so the run
+/// that queued it finds it in the order book. Checks before altering.
+pub fn migrate_client_tag(conn: &Connection) -> Result<()> {
+    if !super::migrations::column_exists(conn, "pending_orders", "client_tag")? {
+        conn.execute_batch("ALTER TABLE pending_orders ADD COLUMN client_tag TEXT")?;
+    }
+    Ok(())
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct PendingOrderRow {
     pub id: i64,
@@ -137,11 +147,13 @@ pub struct PendingOrderRow {
     /// The broker and account a live-destined order was queued on (LOG-07).
     pub broker: Option<String>,
     pub broker_account: Option<String>,
+    /// The tag it was sent with, when the broker gave no definite answer.
+    pub client_tag: Option<String>,
 }
 
 const COLS: &str = "id, user_id, api_type, order_data, created_at, created_at_ist, status, \
     approved_at, approved_at_ist, approved_by, rejected_at_ist, rejected_by, rejected_reason, \
-    broker_order_id, broker_status, force_live, broker, broker_account";
+    broker_order_id, broker_status, force_live, broker, broker_account, client_tag";
 
 fn map(r: &Row) -> rusqlite::Result<PendingOrderRow> {
     Ok(PendingOrderRow {
@@ -163,6 +175,7 @@ fn map(r: &Row) -> rusqlite::Result<PendingOrderRow> {
         force_live: r.get(15)?,
         broker: r.get(16)?,
         broker_account: r.get(17)?,
+        client_tag: r.get(18)?,
     })
 }
 
@@ -318,6 +331,15 @@ pub fn update_broker_status(
     Ok(n == 1)
 }
 
+/// Keep the tag an approved order was sent with; its answer was lost.
+pub fn keep_client_tag(conn: &Connection, id: i64, client_tag: &str) -> Result<()> {
+    conn.execute(
+        "UPDATE pending_orders SET client_tag = ?2 WHERE id = ?1",
+        params![id, client_tag],
+    )?;
+    Ok(())
+}
+
 pub fn pending_count(conn: &Connection, user_id: &str) -> Result<i64> {
     Ok(conn.query_row(
         "SELECT COUNT(*) FROM pending_orders WHERE user_id = ?1 AND status = 'pending'",
@@ -338,6 +360,7 @@ mod tests {
         migrate(&c).unwrap();
         migrate_force_live(&c).unwrap();
         migrate_owner(&c).unwrap();
+        migrate_client_tag(&c).unwrap();
         c
     }
 
@@ -392,6 +415,7 @@ mod tests {
         migrate(&c).unwrap();
         migrate_force_live(&c).unwrap();
         migrate_owner(&c).unwrap();
+        migrate_client_tag(&c).unwrap();
         let rows = list(&c, "trader", None).unwrap();
         assert_eq!(rows.len(), 1);
         let data: serde_json::Value = serde_json::from_str(&rows[0].order_data).unwrap();

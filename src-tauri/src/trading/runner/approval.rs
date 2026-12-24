@@ -192,6 +192,8 @@ impl Runner {
 
     /// A held order that may be at the broker with no number: unconfirmed,
     /// for the order book to settle (LOG-08). Nothing new is sent meanwhile.
+    /// The tag it was sent with comes from its Action Center record once the
+    /// approval is done (`store::adopt_client_tags`).
     fn unconfirm_held(
         &self,
         entry: &RunEntry,
@@ -264,6 +266,7 @@ mod tests {
             force_live: true,
             broker: Some("zerodha".into()),
             broker_account: Some("AB1234".into()),
+            client_tag: None,
         }
     }
 

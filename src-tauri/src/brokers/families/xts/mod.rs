@@ -776,6 +776,11 @@ impl Broker for XtsBroker {
         orders::get_order_book_tagged(self, auth).await
     }
 
+    fn lost_order_found(&self, client_tag: &str, order_id: &str) {
+        self.sent_orders
+            .found(client_tag, order_id, chrono::Utc::now());
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await
     }

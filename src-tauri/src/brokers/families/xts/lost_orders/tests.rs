@@ -77,17 +77,54 @@ fn a_row_with_the_orders_own_tag_is_the_order_whatever_else_it_says() {
     }
 }
 
+/// The reconciler found the order, and an equal one is lost within the
+/// minute: the first row and the first order are no longer in doubt, so the
+/// second order is found too.
+#[test]
+fn an_order_found_later_leaves_the_next_equal_one_findable() {
+    let sent = one_lost();
+    sent.sending(SIBLING, &payload(), at(10));
+    let book = json!([row(1, json!({})), row(2, json!({}))]);
+    let unclear = [(None, Standing::Unclear), (None, Standing::Unclear)];
+    assert_eq!(sent.judge(&book, false, at(12)), unclear);
+    sent.found(TAG, "1", at(5));
+    let named = |tag: &str| (Some(tag.to_string()), DETAILS);
+    let judged = sent.judge(&book, false, at(12));
+    assert_eq!(judged, [named(TAG), named(SIBLING)]);
+
+    // Found again as it is, should the owner fail to keep the number; a tag
+    // nobody waits for says nothing.
+    let sent = one_lost();
+    sent.found(SIBLING, "1", at(5));
+    sent.found(TAG, "1", at(5));
+    let only = json!([row(1, json!({}))]);
+    assert_eq!(sent.judge(&only, false, at(6)), [named(TAG)]);
+}
+
 /// A book with a tag OpenAlgo sends is from a member that returns them, so
-/// a row without the order's own is another program's.
+/// a row without the order's own is never taken for it. It may still be the
+/// order, with its tag dropped or changed on the way.
 #[test]
 fn a_member_that_returns_tags_is_asked_for_the_tag_alone() {
     for shown in [SIBLING, "openalgo"] {
         let earlier = json!({"OrderUniqueIdentifier": shown, "OrderQuantity": 1});
         let judged = judged(&one_lost(), &[row(1, earlier), row(2, json!({}))]);
-        assert_eq!(judged[1], Standing::Another, "{shown}");
+        assert_eq!(judged[1], Standing::Unclear, "{shown}");
     }
-    let shown_to = one_lost().judge(&json!([row(1, json!({}))]), true, at(2));
-    assert_eq!(shown_to, [(None, Standing::Another)], "5paisa XTS");
+    let at_5paisa = |changes: Value| {
+        let book = json!([row(1, changes)]);
+        one_lost().judge(&book, true, at(2))[0].1
+    };
+    for unnamed in ["", "openalgo", "454845", "oa0123456789ab"] {
+        let shown = json!({"OrderUniqueIdentifier": unnamed});
+        assert_eq!(at_5paisa(shown), Standing::Unclear, "{unnamed}");
+    }
+    for another in [
+        json!({"GeneratedBy": "Web"}),
+        json!({"OrderStatus": "Rejected"}),
+    ] {
+        assert_eq!(at_5paisa(another.clone()), Standing::Another, "{another}");
+    }
     // Another program's own tag says nothing about ours.
     let other = json!({"OrderUniqueIdentifier": "454845", "OrderQuantity": 1});
     let judged = judged(&one_lost(), &[row(1, other), row(2, json!({}))]);

@@ -131,6 +131,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
     ),
     ("107_sign_in_proofs", super::sign_in_proofs::migrate),
     ("108_broker_order_markets", super::order_markets::migrate),
+    (
+        "109_pending_orders_client_tag",
+        super::action_center::migrate_client_tag,
+    ),
 ];
 
 /// Run all database migrations

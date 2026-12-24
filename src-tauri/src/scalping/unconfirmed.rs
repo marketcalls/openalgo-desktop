@@ -23,7 +23,6 @@
 //! restart.
 
 use super::store::{MODE_ANALYZE, MODE_LIVE};
-use crate::brokers::common::outcome::PlaceOutcome;
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::core::Reply;
@@ -103,14 +102,6 @@ pub(crate) fn uncertain_chunk(r: &Reply) -> Option<i64> {
         })?
         .get("quantity")?
         .as_i64()
-}
-
-/// The client tag an uncertain placement was sent with.
-pub(crate) fn client_tag_of(r: &Reply) -> Option<String> {
-    match &r.placement {
-        Some(PlaceOutcome::Uncertain { client_tag, .. }) => client_tag.clone(),
-        _ => None,
-    }
 }
 
 /// Migration `085_scalping_unconfirmed`.

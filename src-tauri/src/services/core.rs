@@ -47,6 +47,15 @@ impl Reply {
             .is_some_and(PlaceOutcome::is_uncertain)
     }
 
+    /// The client tag of the one order that has no definite answer, for
+    /// whoever keeps it until the order book settles it.
+    pub fn client_tag(&self) -> Option<&str> {
+        match &self.placement {
+            Some(PlaceOutcome::Uncertain { client_tag, .. }) => client_tag.as_deref(),
+            _ => None,
+        }
+    }
+
     pub fn ok(body: Value) -> Self {
         Self::new(200, body)
     }

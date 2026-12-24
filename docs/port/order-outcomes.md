@@ -67,6 +67,27 @@ It looks the order up in the broker's order book (`find_placed`, P1-4):
   and no more than 60 seconds before the placement. A row whose time cannot
   be read is never taken. Several candidates are never guessed between.
 
+Whoever keeps an uncertain order keeps its tag with it: a strategy, the
+scalping page and its stops, and an OpenScript run. That holds too for the
+chunk of a split exit the scalping page keeps (`SplitRows::placement`; the
+rest is held back, so there is one at most), and for a run's order approved in
+the Action Center: its record keeps the tag
+(`pending_orders.client_tag`, migration `109_pending_orders_client_tag`) and
+the run takes it from there at the next pass (`store::adopt_client_tags`).
+Everyone else (baskets, options orders, close position, close-all, Flow, the
+bots, the agent, MCP and API clients) reports the uncertain answer and keeps
+no order to look for.
+
+**Known limit: the app stopped between sending an order and keeping its
+tag.** The adapter makes the tag while it sends, so an order that was on its
+way when the app stopped or crashed has none. At a broker whose book shows
+tags (Zerodha, Angel, Kotak, an XTS member that returns them) its row carries a
+tag nobody knows, and an order a program sent through the API looks the same.
+It is not taken by its details: it stays unconfirmed, and "Not placed" is
+refused while the book shows it. At a broker without tags it is found by its
+details as before; at an XTS member without tags it is not, as the adapter
+only knows the orders of this run of the app.
+
 Multi-order replies (close-all, basket, split, and an options order's split
 and legs) carry "some order has no definite answer" beside the web's wire
 shape (P1-5). Every close-all override runs each exit inside
@@ -107,10 +128,10 @@ and the check behind "Not placed" all read its verdict (`Standing`):
 1. **A row with the order's own tag is the order**, whatever else it says.
 2. **A book that shows a tag OpenAlgo sends returns tags**: one of its own (the
    whole form, `oa` and 16 hex digits) or the text `openalgo`, which OpenAlgo
-   web and this app up to 1.0.14 send with every order. Then the tag alone
-   decides, and a row without the order's own is another order. Only a row
-   with the text `openalgo` may still be an order 1.0.14 lost: it is never
-   taken, but "Not placed" is refused while it is there.
+   web and this app up to 1.0.14 send with every order. Then an order is
+   found by its tag alone. A row without a tag, or with one OpenAlgo does not
+   make, is never taken for it, but may be it: the member may have dropped or
+   changed the tag, and the text `openalgo` may be an order 1.0.14 lost.
 3. **Otherwise the order is found by its details**: segment, instrument, side,
    product, quantity, price type and prices, when it is the only row the
    order could be and the order the only unanswered one the row could be. The
@@ -119,10 +140,13 @@ and the check behind "Not placed" all read its verdict (`Standing`):
    and have come after the first minute of this run of the app; and the order
    must have been sent at least a second ago.
 
-A row that is certainly not the order is `Another`: a different tag, an order
-the app already has the number of, one placed by hand, one that ended without
-a fill. A row that may be it is `Unclear`: it is never taken, and "Not placed"
-is refused while it is there. What each condition is for:
+A row with another of OpenAlgo's own tags is that other order. A row that is
+certainly not the order is `Another`: an order the app already has the number
+of, one placed by hand, one that ended without a fill. A row that may be it is
+`Unclear`: it is never taken, and "Not placed" is refused while its details
+fit. An order the reconciler found by its details is no longer looked for, and
+its row stays its own (`Broker::lost_order_found`), so an equal order lost
+within the same minute can be found too. What each condition is for:
 
 | Case | Without it | Verdict |
 | --- | --- | --- |
@@ -155,8 +179,12 @@ its details, as the book shows no tag").
   not placed there (`POST /health/api/held-orders/not-placed`, which calls
   `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
   reading the order book and the trade book once more: an order or a trade
-  that matches it, or a book that cannot be read, keeps it held; an XTS row
-  judged to be another order does not), or
+  that matches it, or a book that cannot be read, keeps it held. An order
+  whose tag is known is told from the others by it; when its tag is not known,
+  a row that fits keeps it held whatever tag the row has. A row whose time
+  cannot be read may be from any time, so it keeps the order held too, though
+  it is never taken for it. An XTS row judged to be another order never
+  does), or
   automatically only with corroboration: absent for 10 minutes, no working
   order of the same instrument and side that nobody owns, no matching trade
   in the trade book, and the net position exactly what the owner had before

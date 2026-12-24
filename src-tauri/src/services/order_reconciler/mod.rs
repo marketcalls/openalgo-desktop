@@ -1111,6 +1111,35 @@ mod tests {
         );
     }
 
+    /// "Not placed" is refused while the book may show the order. The tag of
+    /// an order that kept none is not known, so a row's tag proves nothing;
+    /// one that kept its tag is told from every other by it.
+    #[test]
+    fn a_row_may_be_an_order_whatever_tag_it_shows_unless_the_orders_own_is_known() {
+        let shown = |tag| row("1", "NIFTY24500CE", "BUY", 75, tag, "2026-10-07 10:00:02");
+        let free = |_: &str| false;
+        for tag in [None, Some("oamine")] {
+            let book = [shown(tag)];
+            assert!(may_be_placed(&book, &u(None), &free), "{tag:?}");
+            assert!(may_be_placed(&book, &u(Some("oamine")), &free), "{tag:?}");
+            let owned = |id: &str| id == "1";
+            assert!(!may_be_placed(&book, &u(None), &owned), "another owner's");
+        }
+        let other = [shown(Some("oaother"))];
+        assert!(may_be_placed(&other, &u(None), &free));
+        assert!(!may_be_placed(&other, &u(Some("oamine")), &free));
+
+        // Changed at the broker, or placed before this order, by its details.
+        let mut changed = shown(Some("oamine"));
+        changed.quantity = 150;
+        let changed = [changed];
+        assert!(!may_be_placed(&changed, &u(None), &free));
+        assert!(may_be_placed(&changed, &u(Some("oamine")), &free));
+        let mut earlier = shown(Some("oaother"));
+        earlier.row = json!({"timestamp": "2026-10-07 09:58:30"});
+        assert!(!may_be_placed(&[earlier], &u(None), &free));
+    }
+
     /// P1-4: a row whose time cannot be read could be any earlier order of
     /// the same fields; it is never bound to an unconfirmed placement.
     #[test]
@@ -1123,6 +1152,22 @@ mod tests {
                 "timestamp {:?}",
                 ts
             );
+        }
+    }
+
+    /// Never taken for the order, such a row may still be it, so the trader's
+    /// "Not placed" is refused while it is there.
+    #[test]
+    fn a_row_with_an_unreadable_time_may_be_the_order() {
+        let free = |_: &str| false;
+        let owned = |id: &str| id == "1";
+        for ts in ["", "10:00:03", "not a time"] {
+            let shown = |tag| [row("1", "NIFTY24500CE", "BUY", 75, tag, ts)];
+            assert!(may_be_placed(&shown(None), &u(None), &free), "{ts:?}");
+            assert!(!may_be_placed(&shown(None), &u(None), &owned), "{ts:?}");
+            let other = shown(Some("oaother"));
+            assert!(may_be_placed(&other, &u(None), &free), "{ts:?}");
+            assert!(!may_be_placed(&other, &u(Some("oamine")), &free), "{ts:?}");
         }
     }
 

@@ -4,7 +4,8 @@
 //! the broker order it placed, rejected, or unconfirmed (LOG-08).
 //! Migration `088_openscript_pending_link` adds the link.
 
-use super::UNCONFIRMED;
+use super::{OrderRow, UNCONFIRMED};
+use crate::db::sqlite::action_center;
 use crate::error::Result;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection};
@@ -39,6 +40,27 @@ pub fn held_for_approval(
             updated_at = ?4 WHERE id = ?1",
         params![id, pending_order_id, AWAITING_APPROVAL, now.to_rfc3339()],
     )?;
+    Ok(())
+}
+
+/// Give `rows`, unconfirmed, the client tag their approved order was sent
+/// with. A run may mark its row while the order is still on the way to the
+/// broker, before the tag is known, and may have ended since.
+pub fn adopt_client_tags(conn: &Connection, rows: &mut [OrderRow]) -> Result<()> {
+    for o in rows.iter_mut().filter(|o| o.client_tag.is_none()) {
+        let Some(pending) = o.pending_order_id else {
+            continue;
+        };
+        let sent = action_center::get(conn, pending)?;
+        let Some(tag) = sent.and_then(|p| p.client_tag) else {
+            continue;
+        };
+        conn.execute(
+            "UPDATE openscript_orders SET client_tag = ?2 WHERE id = ?1 AND client_tag IS NULL",
+            params![o.id, tag],
+        )?;
+        o.client_tag = Some(tag);
+    }
     Ok(())
 }
 
