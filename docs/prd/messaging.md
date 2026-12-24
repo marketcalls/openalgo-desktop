@@ -30,7 +30,7 @@ their positions or closes them from the phone. Slack and Discord only receive.
 - **FR-MSG-07** The bot answers account commands only to a linked user in a private chat; in groups it says nothing. (`src-tauri/src/messaging/telegram/bot.rs`)
 - **FR-MSG-08** A user is linked by sending the trader's API key; an address given with it is never called, and guesses are limited. (`src-tauri/src/messaging/telegram/bot.rs`)
 - **FR-MSG-09** A link ends when the API key is replaced: the bot then answers with nothing but a request to link again. (`src-tauri/src/messaging/telegram/bot.rs`)
-- **FR-MSG-10** Closing all positions from Telegram asks for a confirmation first. (`src-tauri/src/messaging/telegram/bot.rs`)
+- **FR-MSG-10** Closing all positions from Telegram asks for a confirmation first, and each question is answered once. (`src-tauri/src/messaging/telegram/bot/closeall.rs`)
 - **FR-MSG-11** The bot keeps trying while Telegram cannot be reached, waits as long as Telegram asks for, and shows the next attempt on its page. (`src-tauri/src/messaging/telegram/reconnect.rs`)
 - **FR-MSG-12** A token that Telegram refuses ends the attempts, and the page says why. (`src-tauri/src/messaging/telegram/reconnect.rs`)
 - **FR-MSG-13** After a sign-in the bot runs again if the trader had left it on, and stays off if they had stopped it. (`src-tauri/src/messaging/telegram/mod.rs`)
@@ -90,6 +90,9 @@ their positions or closes them from the phone. Slack and Discord only receive.
   link to: this one.
 - `/stoppython` and its buttons do not exist, because the Python Strategy Host
   is not in the app.
+- A second tap on "Yes, close all" does nothing. On the web it closes
+  everything again, and at a broker whose position book lags that opens
+  positions the other way.
 
 ## Related
 

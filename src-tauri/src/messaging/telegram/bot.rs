@@ -10,6 +10,8 @@
 //!   strategy pickers and the "Close all + Stop strategies" choice of
 //!   `/closeall` are left out.
 //! * The web's two `ℹ` characters are dropped (no emojis anywhere).
+//! * A `/closeall` question is answered once (`closeall`); the web closes on
+//!   every press of its button.
 //!
 //! The reply texts themselves are `texts`.
 
@@ -27,6 +29,8 @@ use crate::state::AppState;
 use chrono::Duration;
 use serde_json::{json, Value};
 use std::sync::Arc;
+
+mod closeall;
 
 const LINK_FIRST: &str = "Please link your account first using /link";
 
@@ -161,11 +165,16 @@ pub fn gate(req: Request<'_>, linked: bool, chat_id: i64, from_id: i64) -> Gate 
 /// The handlers of one polling run.
 pub struct Bot {
     api: BotApi,
+    /// The `/closeall` questions already answered.
+    answered: closeall::Answered,
 }
 
 impl Bot {
     pub fn new(api: BotApi) -> Self {
-        Self { api }
+        Self {
+            api,
+            answered: closeall::Answered::default(),
+        }
     }
 
     /// Send, retrying as plain text when Telegram cannot parse the Markdown.
@@ -379,23 +388,6 @@ impl Bot {
             Some(menu_keyboard()),
         )
         .await;
-    }
-
-    /// `/closeall`: ask to confirm closing every open position.
-    async fn cmd_closeall(&self, ctx: &Arc<AppState>, chat: i64, from: &From) {
-        if Self::user(ctx, from.id).is_none() {
-            self.send(chat, LINK_FIRST, false, None).await;
-            return;
-        }
-        let kb = json!({"inline_keyboard": [
-            [{"text": "Yes, close all", "callback_data": "confirm_closeall"}],
-            [{"text": "Cancel", "callback_data": "cancel_action"}],
-        ]});
-        let text = format!(
-            "*Close All Positions*\n{RULE}\n\nThis will close ALL open positions across all strategies.\n\nAre you sure?"
-        );
-        Self::log(ctx, from.id, "closeall", chat);
-        self.send(chat, &text, true, Some(kb)).await;
     }
 
     /// `/mode`: the trading mode, with a button to switch it.
@@ -847,9 +839,15 @@ impl Bot {
 
         match data.as_str() {
             "cancel_action" => {
-                self.edit(chat, mid, "Action cancelled.", false, None).await;
+                if self.answered.first(chat, mid) {
+                    self.edit(chat, mid, "Action cancelled.", false, None).await;
+                }
             }
-            "confirm_closeall" => self.on_confirm_closeall(ctx, chat, mid, &from, &data).await,
+            "confirm_closeall" => {
+                if self.answered.first(chat, mid) {
+                    self.on_confirm_closeall(ctx, chat, mid, &from, &data).await;
+                }
+            }
             "mode_live" | "mode_analyze" => self.on_mode_button(ctx, chat, mid, &from, &data).await,
             "menu" => {
                 let ts = crate::messaging::alerts::local_time(ctx);
@@ -866,57 +864,6 @@ impl Bot {
                 .await;
             }
             other => self.on_book_button(ctx, chat, &from, other).await,
-        }
-    }
-
-    /// The "Yes, close all" button: close every position and say how it
-    /// went.
-    async fn on_confirm_closeall(
-        &self,
-        ctx: &Arc<AppState>,
-        chat: i64,
-        mid: i64,
-        from: &From,
-        data: &str,
-    ) {
-        if Self::user(ctx, from.id).is_none() {
-            self.edit(chat, mid, LINK_FIRST, false, None).await;
-            return;
-        }
-        let Some(client) = Self::client(ctx, from.id) else {
-            self.edit(chat, mid, "Failed to connect to OpenAlgo", false, None)
-                .await;
-            return;
-        };
-        self.edit(chat, mid, "Closing all positions...", false, None)
-            .await;
-        let resp = client.closeposition().await;
-        Self::log(ctx, from.id, data, chat);
-        let message = |r: &Option<Value>, d: &str| {
-            r.as_ref()
-                .and_then(|v| v.get("message"))
-                .map(crate::messaging::format::py_str)
-                .unwrap_or_else(|| d.into())
-        };
-        if is_success(&resp) {
-            let text = format!(
-                "*Positions Closed*\n{RULE}\n\n{}",
-                message(&resp, "All positions closed")
-            );
-            self.send(chat, &text, true, None).await;
-        } else {
-            let err = if resp.is_some() {
-                message(&resp, "Unknown error")
-            } else {
-                "No response".into()
-            };
-            self.send(
-                chat,
-                &format!("*Failed to close positions*\n\n{}", err),
-                true,
-                None,
-            )
-            .await;
         }
     }
 
