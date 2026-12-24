@@ -16,11 +16,12 @@ use openalgo_desktop_lib::brokers::types::{AuthToken, Candle, HistoryRequest, Qu
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::clock::{Clock, ManualClock};
 use openalgo_desktop_lib::db::duckdb::HistorifyDb;
+use openalgo_desktop_lib::error::AppError;
 use openalgo_desktop_lib::historify::export::{self, ExportSpec};
 use openalgo_desktop_lib::historify::import::{self, FileKind};
 use openalgo_desktop_lib::historify::jobs::{CreateJob, EngineConfig, RETRY_BUSY_MESSAGE};
 use openalgo_desktop_lib::historify::scheduler::AddSchedule;
-use openalgo_desktop_lib::historify::source::{HistorySource, Notifier};
+use openalgo_desktop_lib::historify::source::{FetchError, HistorySource, Notifier};
 use openalgo_desktop_lib::historify::{db, Historify};
 use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
 use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
@@ -195,7 +196,12 @@ struct MockSource {
     max_in_flight: AtomicUsize,
     started: AtomicUsize,
     ready: Mutex<Result<(), String>>,
+    /// Ranges that end before this day are not held by the plan.
+    held_from: Mutex<Option<NaiveDate>>,
 }
+
+/// What the broker says of days its plan does not hold.
+const NOT_HELD: &str = "Fyers did not return the history for those days.";
 
 impl MockSource {
     fn new(broker: Arc<MockBroker>, gated: bool) -> Arc<Self> {
@@ -206,6 +212,7 @@ impl MockSource {
             max_in_flight: AtomicUsize::new(0),
             started: AtomicUsize::new(0),
             ready: Mutex::new(Ok(())),
+            held_from: Mutex::new(None),
         })
     }
 
@@ -249,7 +256,7 @@ impl HistorySource for MockSource {
         interval: &str,
         start: NaiveDate,
         end: NaiveDate,
-    ) -> Result<Vec<Candle>, String> {
+    ) -> Result<Vec<Candle>, FetchError> {
         let now = self.in_flight.fetch_add(1, Ordering::SeqCst) + 1;
         let _g = InFlight(&self.in_flight);
         self.max_in_flight.fetch_max(now, Ordering::SeqCst);
@@ -257,7 +264,9 @@ impl HistorySource for MockSource {
         if let Some(g) = &self.gate {
             g.acquire().await.map_err(|e| e.to_string())?.forget();
         }
-        self.broker
+        let refused = self.held_from.lock().is_some_and(|first| end < first);
+        let read = self
+            .broker
             .get_history(
                 &AuthToken::new("mock"),
                 &HistoryRequest {
@@ -267,8 +276,11 @@ impl HistorySource for MockSource {
                     end,
                 },
             )
-            .await
-            .map_err(|e| e.client_message())
+            .await;
+        if refused {
+            return Err(AppError::NotFound(NOT_HELD.into()).into());
+        }
+        read.map_err(FetchError::from)
     }
 }
 
@@ -933,23 +945,119 @@ async fn incremental_downloads_only_what_is_missing() {
         .unwrap()
         .to_string();
     wait_status(&e, &id3, "completed").await;
-    let ranges: Vec<(NaiveDate, NaiveDate)> = e
-        .mock
-        .calls()
-        .iter()
-        .filter_map(|c| match c {
-            MockCall::History(r) => Some((r.start, r.end)),
-            _ => None,
-        })
-        .collect();
     let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
     assert_eq!(
-        &ranges[1..],
+        &ranges(&e)[1..],
         &[
             (d(2023, 12, 25), d(2023, 12, 31)),
             (d(2024, 1, 11), d(2024, 1, 15)),
         ]
     );
+    wait_idle(&e).await;
+}
+
+/// Create and start `j`: its id.
+async fn started(e: &Engine, j: CreateJob) -> String {
+    let made = e.h.jobs.create_and_start(j).await;
+    made.body["job_id"].as_str().unwrap().to_string()
+}
+
+/// The ranges asked of the broker, in order.
+fn ranges(e: &Engine) -> Vec<(NaiveDate, NaiveDate)> {
+    let asked = |c: &MockCall| match c {
+        MockCall::History(r) => Some((r.start, r.end)),
+        _ => None,
+    };
+    e.mock.calls().iter().filter_map(asked).collect()
+}
+
+/// A plan that holds the days from 2024 only: an incremental download from
+/// 2015 fetches the new days every time, and says why the older ones are not
+/// there. The web's job stops at the refused days and never reaches the new
+/// ones.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn days_the_plan_does_not_hold_do_not_keep_the_new_days_out() {
+    let e = engine(false);
+    *e.mock.history.lock() = Some(Ok(daily_bars(10)));
+    let stored = started(&e, job(&["SBIN", "INFY", "TCS"])).await;
+    wait_status(&e, &stored, "completed").await;
+    wait_idle(&e).await;
+
+    let d = |y, m, day| NaiveDate::from_ymd_opt(y, m, day).unwrap();
+    *e.src.held_from.lock() = Some(d(2024, 1, 1));
+    let mut wider = job(&["SBIN", "INFY", "TCS"]);
+    wider.incremental = true;
+    wider.start_date = Some("2015-01-01".into());
+    wider.end_date = Some("2024-01-15".into());
+    let id = started(&e, wider.clone()).await;
+    let row = wait_status(&e, &id, "completed").await;
+    assert_eq!(
+        &ranges(&e)[3..5],
+        &[
+            (d(2015, 1, 1), d(2023, 12, 31)),
+            (d(2024, 1, 11), d(2024, 1, 15)),
+        ]
+    );
+    assert_eq!(row["failed_symbols"], 0);
+    let note = format!("The new days were downloaded, the older ones were not. {NOT_HELD}");
+    assert_eq!(
+        row["error_message"],
+        format!("SBIN: {note} The same goes for 2 more symbols.")
+    );
+    let items = e.h.jobs.status(&id).await.body["items"].clone();
+    for item in items.as_array().unwrap() {
+        assert_eq!(item["status"], "success", "{item}");
+        assert_eq!(item["error_message"], note.as_str());
+        assert!(item["records_downloaded"].as_i64().unwrap() > 0, "{item}");
+    }
+    wait_idle(&e).await;
+
+    // Nothing but days the plan does not hold: that is what was asked for, so
+    // it fails and says why.
+    let mut older = wider.clone();
+    older.end_date = Some("2024-01-10".into());
+    let id = started(&e, older).await;
+    wait_status(&e, &id, "completed_with_errors").await;
+    let items = e.h.jobs.status(&id).await.body["items"].clone();
+    assert_eq!(items[0]["status"], "error");
+    assert_eq!(items[0]["error_message"], NOT_HELD);
+    wait_idle(&e).await;
+
+    // Any other failure of the older days still ends the symbol, as on the
+    // web: a retry asks for both again.
+    *e.src.held_from.lock() = None;
+    *e.mock.history.lock() = Some(Err("Fyers could not be reached.".into()));
+    let before = ranges(&e).len();
+    let id = started(&e, wider).await;
+    wait_status(&e, &id, "completed_with_errors").await;
+    assert_eq!(ranges(&e).len(), before + 3, "one range a symbol");
+    wait_idle(&e).await;
+}
+
+/// A schedule's run history shows the same note.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_scheduled_run_says_which_days_the_plan_does_not_hold() {
+    let e = engine(false);
+    add_watch(&e, &["SBIN"]).await;
+    // The day before the run, 2026-10-06 00:00 IST.
+    let mut bar = daily_bars(1);
+    bar[0].timestamp = ist(2026, 10, 6, 0, 0).timestamp();
+    *e.mock.history.lock() = Some(Ok(bar));
+    let id = started(&e, job(&["SBIN"])).await;
+    wait_status(&e, &id, "completed").await;
+    wait_idle(&e).await;
+
+    *e.src.held_from.lock() = NaiveDate::from_ymd_opt(2026, 10, 6);
+    e.h.scheduler.add("sched001", daily("15:45")).await.unwrap();
+    e.h.scheduler.trigger("sched001").await.unwrap();
+    e.rec
+        .wait("historify_schedule_execution_complete", |_| true)
+        .await;
+    let execs = e.h.db.read(|c| db::executions(c, "sched001", 10)).unwrap();
+    assert_eq!(execs[0]["status"], "completed", "{execs:?}");
+    assert_eq!(execs[0]["symbols_failed"], 0);
+    let message = execs[0]["error_message"].as_str().unwrap_or_default();
+    assert!(message.starts_with("SBIN: The new days were"), "{execs:?}");
     wait_idle(&e).await;
 }
 

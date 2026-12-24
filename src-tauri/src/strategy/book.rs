@@ -17,7 +17,7 @@
 //! table grows without bound. Tagging and booking share one lock, so the two
 //! orderings are the only possible ones and both are handled.
 
-use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SymbolRename};
+use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SavedNames, SymbolRename};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::events::{Event, Lane, Subscriber, Topic};
@@ -180,6 +180,18 @@ impl StrategyBook {
         tally.add(rename_rows(&tx, "strategy_order_tags", renames)?);
         tx.commit()?;
         Ok(tally)
+    }
+
+    /// The names AliceBlue's master gave BSE contracts that legs and order
+    /// tags are still saved under (`db::sqlite::symbol_renames`, #273). A leg
+    /// has only the time of its last fill.
+    pub(crate) fn ordinal_date_names(&self) -> Result<SavedNames> {
+        let tables = [
+            ("strategy_positions", "updated_at"),
+            ("strategy_order_tags", "created_at"),
+        ];
+        let conn = self.db.conn()?;
+        Ok(SavedNames::read(&conn, &tables)?)
     }
 
     /// Drop tags past retention and buffered fills past their TTL.

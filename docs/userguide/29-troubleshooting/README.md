@@ -156,7 +156,10 @@ and shows:
 - **Unconfirmed Orders**: orders your broker neither confirmed nor shows. They
   are never sent again. Check the broker's order book and trade book; if an
   order is not there, choose **Not placed**, then **Confirm not placed**, to
-  release what was waiting on it.
+  release what was waiting on it. If it is there and stays in this list,
+  OpenAlgo cannot tell that it is the same order: manage it and its position
+  at the broker yourself. **Not placed** is refused while the broker's books
+  show it, so choose it once they do not, usually the next trading day.
 - **Active Alerts**: problems OpenAlgo found, such as the market data port in
   use, the master contract unavailable, records that could not be saved,
   orders whose outcome is not known, or Historify data that could not be

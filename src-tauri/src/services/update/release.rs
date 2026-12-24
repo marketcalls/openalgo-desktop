@@ -18,6 +18,10 @@ pub fn is_newer(current: &semver::Version, offered: &semver::Version) -> bool {
         && (offered.pre.is_empty() || !current.pre.is_empty())
 }
 
+/// How a server is updated (server/README.md, "Updating"): native and Docker
+/// alike, never from the release page. The command comes last, to be copied.
+pub(super) const SERVER_UPDATE: &str = "OpenAlgo on a server is updated from its terminal, not from this page. Between 00:30 and 08:00 IST, sign in to the server over SSH and run: wget -O update.sh https://raw.githubusercontent.com/marketcalls/openalgo-desktop/master/server/install/update.sh && chmod +x update.sh && sudo ./update.sh";
+
 /// How this copy was installed, which decides whether it can update itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -60,6 +64,7 @@ impl Package {
             Package::Development => Some(
                 "This copy of OpenAlgo was built from source, so it does not update itself. Build the new version, or install it from the release page.",
             ),
+            Package::Unknown if crate::edition::SERVER => Some(SERVER_UPDATE),
             Package::Unknown => Some(
                 "OpenAlgo cannot tell how this copy was installed, so it does not update itself. Download the new version from the release page and install it over this one. Your data and settings are kept.",
             ),

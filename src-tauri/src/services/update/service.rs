@@ -2,7 +2,7 @@
 //! download waiting for the restart, and the decisions to go ahead.
 
 use super::activity::{activity, broker_name, Activity};
-use super::release::{Offer, Package, ProgressFn, UpdateBackend, UpdateFailure};
+use super::release::{Offer, Package, ProgressFn, UpdateBackend, UpdateFailure, SERVER_UPDATE};
 use super::warning::Warning;
 use super::{CHECK_TIMEOUT, RELEASES_URL, STATUS_EVENT};
 use crate::events::subscribers::UiEmitter;
@@ -189,11 +189,16 @@ impl UpdateService {
     /// answers with the state as it is.
     pub async fn check(&self, ctx: &AppState) -> UpdateStatus {
         let Some(backend) = self.backend() else {
+            let message = if crate::edition::SERVER {
+                SERVER_UPDATE
+            } else {
+                "This copy of OpenAlgo cannot check for updates. Download the newest version from the release page."
+            };
             {
                 let mut inner = self.inner.lock();
                 if !inner.phase.busy() {
                     inner.phase = Phase::Failed {
-                        message: "This copy of OpenAlgo cannot check for updates. Download the newest version from the release page.".into(),
+                        message: message.into(),
                     };
                 }
             }

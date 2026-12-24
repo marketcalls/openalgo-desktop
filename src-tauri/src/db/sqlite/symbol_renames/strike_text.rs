@@ -16,11 +16,10 @@
 //! has the old text as its symbol, and no other row would have had the same
 //! old text.
 
-use super::SymbolRename;
+use super::{Claims, SymbolRename};
 use crate::brokers::common::master_contract::format_strike;
 use crate::error::Result;
 use rusqlite::Connection;
-use std::collections::BTreeMap;
 
 /// The strike text Angel's master wrote until openalgo#2515: Python's
 /// `str(float)` (shortest round trip, a whole number as `N.0`, which Rust's
@@ -52,32 +51,14 @@ pub fn strike_text_renames(conn: &Connection) -> Result<Vec<SymbolRename>> {
             r.get::<_, f64>(2)?,
         ))
     })?;
-    // `None` marks an old text two current symbols would claim.
-    let mut to_by_old: BTreeMap<(String, String), Option<String>> = BTreeMap::new();
+    let mut claims = Claims::default();
     for row in rows {
         let (symbol, exchange, strike) = row?;
-        let Some(old) = old_symbol(&symbol, strike) else {
-            continue;
-        };
-        to_by_old
-            .entry((exchange, old))
-            .and_modify(|to| {
-                if to.as_deref() != Some(symbol.as_str()) {
-                    *to = None;
-                }
-            })
-            .or_insert(Some(symbol));
-    }
-    let mut listed =
-        conn.prepare("SELECT EXISTS (SELECT 1 FROM symtoken WHERE symbol = ?1 AND exchange = ?2)")?;
-    let mut renames = Vec::new();
-    for ((exchange, from), to) in to_by_old {
-        let Some(to) = to else { continue };
-        if !listed.query_row([&from, &exchange], |r| r.get::<_, bool>(0))? {
-            renames.push(SymbolRename { exchange, from, to });
+        if let Some(old) = old_symbol(&symbol, strike) {
+            claims.add(exchange, old, symbol);
         }
     }
-    Ok(renames)
+    claims.renames(conn)
 }
 
 /// The symbol the old text gave `symbol`, when it differs: `symbol` must

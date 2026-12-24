@@ -188,7 +188,7 @@ open and reserved for you to reconcile by hand.
 | `order_unconfirmed` | critical | An order was sent but the broker gave no definite answer. It may have been placed, so it is not sent again; OpenAlgo checks the broker's order book and keeps the position managed meanwhile. `payload` carries `version`, `order_id`, `run_id`, `leg_id`, `client_tag`, `detail` and `status_recorded` |
 | `order_unconfirmed_resolved` | info | The unconfirmed order was found in the broker's order book and is managed from there |
 | `order_unconfirmed_absent` | warn | The unconfirmed order was not placed; the leg is managed again |
-| `order_unconfirmed_held` | critical | A Live unconfirmed order is not in the order book, but it may still be at the broker, so nothing is sent again. Check the broker's order book and trade book; if the order is not there, mark it as not placed on the Health page to resume |
+| `order_unconfirmed_held` | critical | A Live unconfirmed order was not found in the order book, but it may still be at the broker, so nothing is sent again. Check the broker's order book and trade book; if the order is not there, mark it as not placed on the Health page to resume; if it is there, manage it and its position at the broker |
 | `order_unconfirmed_ambiguous` | critical | Several orders in the broker's order book match the unconfirmed order and nothing tells them apart. Check the order book; the leg is not sent again automatically |
 | `schedule_missed` | warn | A scheduled start or square-off was missed because OpenAlgo was not running then (the computer was asleep). `payload` carries `trigger_source: "scheduler"` and the job id |
 

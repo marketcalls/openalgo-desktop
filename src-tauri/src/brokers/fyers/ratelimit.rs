@@ -142,6 +142,18 @@ pub fn limits(plan: FyersPlan, category: Category) -> Limits {
     }
 }
 
+/// The part of `limits` a history may use: four fifths of each minute (40 of
+/// Standard's 50). A chart of many years takes about 62 requests, and without
+/// this it left no quote for up to a minute.
+fn history_share(mut limits: Limits) -> Limits {
+    for w in &mut limits.windows {
+        if w.span >= Duration::from_secs(60) {
+            w.max -= w.max / 5;
+        }
+    }
+    limits
+}
+
 /// The app-wide ceiling every send also passes.
 pub fn app_ceiling() -> Limits {
     Limits {
@@ -154,6 +166,9 @@ pub fn app_ceiling() -> Limits {
 /// (web `BROKER_MAX_QUEUE_WAIT_SECONDS`): a quote or an order sent long
 /// after it was asked for is worse than a refusal the trader can retry.
 pub const MAX_QUEUE_WAIT: Duration = Duration::from_secs(10);
+/// Time one history request may take, all chunks, waits and retries
+/// together (BRL-04).
+pub const HISTORY_DEADLINE: Duration = Duration::from_secs(120);
 /// Throttle answers retried within one logical request (web
 /// `MAX_RETRIES`), shared by every send of that request.
 pub const MAX_RETRIES: u32 = 3;
@@ -165,19 +180,26 @@ pub const MAX_RETRIES: u32 = 3;
 pub struct Op {
     pub deadline: Instant,
     pub retries_left: u32,
+    /// Held to `history_share`.
+    history: bool,
 }
 
 impl Op {
     /// A single request: [`MAX_QUEUE_WAIT`] and [`MAX_RETRIES`].
     pub fn single() -> Self {
-        Self::within(MAX_QUEUE_WAIT)
+        Self {
+            deadline: Instant::now() + MAX_QUEUE_WAIT,
+            retries_left: MAX_RETRIES,
+            history: false,
+        }
     }
 
-    /// A request of several sends (a history in chunks) given `total` time.
-    pub fn within(total: Duration) -> Self {
+    /// A history in chunks, given [`HISTORY_DEADLINE`].
+    pub fn history() -> Self {
         Self {
-            deadline: Instant::now() + total,
-            retries_left: MAX_RETRIES,
+            deadline: Instant::now() + HISTORY_DEADLINE,
+            history: true,
+            ..Self::single()
         }
     }
 }
@@ -262,9 +284,13 @@ impl FyersLimiter {
     /// before anything is sent (a refusal inside an order placement: the
     /// order was not sent).
     pub async fn acquire(&self, c: Category, op: &Op) -> Result<(), AppError> {
-        match self
-            .budget(c)
-            .acquire_with(Some(&self.app), op.deadline)
+        let budget = self.budget(c);
+        let mut limits = budget.limits();
+        if op.history {
+            limits = history_share(limits);
+        }
+        match budget
+            .acquire_under(&limits, Some(&self.app), op.deadline)
             .await
         {
             Ok(()) => Ok(()),
@@ -450,6 +476,36 @@ mod tests {
             Denied::Wait(Duration::from_secs(42))
         )
         .contains("about 42 seconds"));
+    }
+
+    /// The longest history (5-minute candles from 2017, 62 requests) never
+    /// takes the whole minute: a quote goes at once whenever it is asked for,
+    /// and the history still ends well inside its deadline.
+    #[tokio::test(start_paused = true)]
+    async fn a_long_history_leaves_the_minute_room_for_quotes() {
+        let limiter = std::sync::Arc::new(FyersLimiter::new(FyersPlan::Standard));
+        let start = Instant::now();
+        let chart = tokio::spawn({
+            let limiter = limiter.clone();
+            async move {
+                let op = Op::history();
+                for _ in 0..62 {
+                    limiter.acquire(Category::Data, &op).await.unwrap();
+                }
+            }
+        });
+        for second in [15, 30, 45] {
+            tokio::time::sleep_until(start + Duration::from_secs(second)).await;
+            assert!(!chart.is_finished());
+            let asked = Instant::now();
+            limiter
+                .acquire(Category::Data, &Op::single())
+                .await
+                .unwrap();
+            assert_eq!(asked.elapsed(), Duration::ZERO, "at {second} s");
+        }
+        chart.await.unwrap();
+        assert!(start.elapsed() < Duration::from_secs(70));
     }
 
     /// A broker-requested wait is read in full, never capped (BRL-03).

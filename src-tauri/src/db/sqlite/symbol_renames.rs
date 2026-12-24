@@ -19,16 +19,20 @@
 //! pass (an order in flight across the download) moves at the next.
 //!
 //! Option symbols whose strike text changed are renamed the same way
-//! ([`strike_text_renames`], web openalgo#2515).
+//! ([`strike_text_renames`], web openalgo#2515), and so are the BSE futures
+//! and options AliceBlue's master named by the day with its ordinal
+//! ([`ordinal_date_renames`], #273).
 
+mod ordinal_date;
 mod strike_text;
 
+pub use ordinal_date::{ordinal_date_renames, SavedNames};
 pub use strike_text::strike_text_renames;
 
 use crate::brokers::common::master_contract::series_base;
 use crate::error::Result;
 use rusqlite::{params, Connection};
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 
 /// One instrument's move: rows saved under `from` on `exchange` belong to
 /// `to` now.
@@ -54,6 +58,41 @@ impl RenameTally {
     pub fn add(&mut self, other: RenameTally) {
         self.moved += other.moved;
         self.kept.extend(other.kept);
+    }
+}
+
+/// Old names by exchange, each with the current symbol that had it. `None`
+/// marks a name two current symbols would claim: it is neither's.
+#[derive(Default)]
+struct Claims(BTreeMap<(String, String), Option<String>>);
+
+impl Claims {
+    /// `symbol` on `exchange` was named `old`.
+    fn add(&mut self, exchange: String, old: String, symbol: String) {
+        self.0
+            .entry((exchange, old))
+            .and_modify(|to| {
+                if to.as_deref() != Some(symbol.as_str()) {
+                    *to = None;
+                }
+            })
+            .or_insert(Some(symbol));
+    }
+
+    /// The renames, by exchange and old name: each old name one symbol
+    /// claims and the stored master does not list.
+    fn renames(self, conn: &Connection) -> Result<Vec<SymbolRename>> {
+        let mut listed = conn.prepare(
+            "SELECT EXISTS (SELECT 1 FROM symtoken WHERE symbol = ?1 AND exchange = ?2)",
+        )?;
+        let mut renames = Vec::new();
+        for ((exchange, from), to) in self.0 {
+            let Some(to) = to else { continue };
+            if !listed.query_row([&from, &exchange], |r| r.get::<_, bool>(0))? {
+                renames.push(SymbolRename { exchange, from, to });
+            }
+        }
+        Ok(renames)
     }
 }
 

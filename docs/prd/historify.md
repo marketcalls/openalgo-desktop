@@ -37,7 +37,7 @@ reads this store ([options-and-analysis-tools.md](options-and-analysis-tools.md)
 - **FR-HIS-08** Pause lets the symbol in progress finish and starts no other until the trader resumes. (`src-tauri/src/historify/jobs/processor.rs`)
 - **FR-HIS-09** Cancel ends a waiting, running or paused job; the symbol it interrupted is not marked as downloaded. (`src-tauri/src/historify/jobs/mod.rs`)
 - **FR-HIS-10** At most 5 jobs download at the same time, the others wait, and history requests of all jobs together start at least 350 ms apart. (`src-tauri/src/historify/jobs/mod.rs`)
-- **FR-HIS-11** An incremental download asks the broker only for the days before the first and after the last stored candle, and skips a symbol whose range is already covered. (`src-tauri/src/historify/jobs/processor.rs`)
+- **FR-HIS-11** An incremental download asks the broker only for the days before the first and after the last stored candle, and skips a symbol whose range is already covered. When the broker's plan does not hold the days before, the days after are downloaded all the same, and the job says which days are missing. (`src-tauri/src/historify/jobs/processor.rs`)
 - **FR-HIS-12** Candles downloaded twice are stored once, and the newer value stands. (`src-tauri/src/historify/db/mod.rs`)
 
 ### Schedules

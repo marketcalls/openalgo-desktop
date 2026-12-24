@@ -117,8 +117,8 @@ fn master() -> SymbolResolver {
     r
 }
 
-/// The adapter over a fake that answers `answers` by path and query, and
-/// refuses the rest as Nubra does.
+/// The adapter over a fake that answers `answers` by path and query (a number
+/// is a bare HTTP status), and refuses the rest as Nubra does.
 async fn nubra(answers: Value, feed: &str) -> Nubra {
     let calls = Arc::new(Mutex::new(Vec::new()));
     let seen = calls.clone();
@@ -127,7 +127,12 @@ async fn nubra(answers: Value, feed: &str) -> Nubra {
         let answer = answers.get(uri.to_string()).cloned();
         async move {
             match answer {
-                Some(v) if v == "expired" => StatusCode::from_u16(440).unwrap().into_response(),
+                Some(Value::Number(status)) => {
+                    let status = status.as_u64().and_then(|s| u16::try_from(s).ok());
+                    StatusCode::from_u16(status.unwrap())
+                        .unwrap()
+                        .into_response()
+                }
                 Some(v) => v.to_string().into_response(),
                 None => {
                     let refusal = json!({"error": "Invalid asset name"}).to_string();
@@ -276,7 +281,7 @@ async fn a_leg_without_a_reading_is_missing_and_never_a_zero() {
 async fn an_expired_session_is_raised_and_not_answered_as_zero() {
     let mut expired = answers();
     for answer in expired.as_object_mut().unwrap().values_mut() {
-        *answer = json!("expired");
+        *answer = json!(440);
     }
     let n = nubra(expired, NO_FEED).await;
     let nifty = QuoteKey::new("NSE_INDEX", "NIFTY");
@@ -288,11 +293,62 @@ async fn an_expired_session_is_raised_and_not_answered_as_zero() {
 
     // The chain alone refusing the session is raised too.
     let mut only_chain = answers();
-    only_chain[CHAIN] = json!("expired");
+    only_chain[CHAIN] = json!(440);
     let n = nubra(only_chain, NO_FEED).await;
     let option = n
         .broker
         .get_quote(&auth(), &QuoteKey::new("NFO", CALL))
         .await;
     assert!(matches!(option, Err(AppError::Auth(_))), "{option:?}");
+}
+
+/// A chain refused to a session that has just read the order book leaves the
+/// quote and the depth as they are, and says the open interest is missing (web:
+/// only 440 ends a quote). It is asked once for a whole expiry.
+#[tokio::test]
+async fn a_refused_chain_keeps_the_price_and_leaves_the_open_interest_missing() {
+    for status in [401, 403] {
+        let mut refused = answers();
+        refused[CHAIN] = json!(status);
+        let n = nubra(refused, NO_FEED).await;
+
+        let q = n.quote("NFO", CALL).await;
+        assert_eq!((q.ltp, q.volume, q.oi), (146.05, 900, 0), "{status}");
+        let depth = n
+            .broker
+            .get_market_depth(&auth(), &QuoteKey::new("NFO", CALL))
+            .await
+            .unwrap();
+        assert_eq!(depth.ltp, 146.05, "{status}");
+
+        let asked = n.times_asked(CHAIN);
+        let req = ChainQuoteRequest {
+            underlying: QuoteKey::new("NSE_INDEX", "NIFTY"),
+            expiry: NaiveDate::from_ymd_opt(2026, 12, 29).unwrap(),
+            keys: nfo_keys(&[("NFO", CALL), ("NFO", PUT)]),
+            strikes_each_side: None,
+        };
+        let got = n.broker.get_chain_quotes(&auth(), &req).await.unwrap();
+        assert_eq!(got.quotes[0].data.as_ref().unwrap().ltp, 146.05);
+        assert_eq!(got.oi_missing.len(), 2, "{:?}", got.oi_missing);
+        assert_eq!(n.times_asked(CHAIN), asked + 1, "not once for each leg");
+    }
+}
+
+/// The same for an index: the feed's own value stays when its previous close
+/// is refused; with no value from either, a refusal is raised, never zeros.
+#[tokio::test]
+async fn a_refused_index_price_keeps_the_feeds_value() {
+    let mut refused = answers();
+    refused["/optionchains/NIFTY/price?exchange=NSE"] = json!(403);
+    let candles_only = ws_server(vec![frame("bucket")], Arc::default()).await;
+    let n = nubra(refused.clone(), &candles_only).await;
+    let q = n.quote("NSE_INDEX", "NIFTY").await;
+    assert!(q.ltp > 0.0, "{q:?}");
+    assert_eq!(q.close, 0.0);
+
+    let n = nubra(refused, NO_FEED).await;
+    let nifty = QuoteKey::new("NSE_INDEX", "NIFTY");
+    let none = n.broker.get_quote(&auth(), &nifty).await;
+    assert!(matches!(none, Err(AppError::Auth(_))), "{none:?}");
 }

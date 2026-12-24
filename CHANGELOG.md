@@ -78,12 +78,17 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **The installers use only released files.** A script downloaded with
   `wget` took one of its files from the development branch; it now takes it
   from the release it installs. The documented commands are the same.
+- **Check for Updates on a server names the update commands** instead of the
+  release page.
 - **Behind Cloudflare's proxy, one command counts your visitors.**
   `sudo openalgo-ctl cloudflare on` has nginx take the visitor's address
   from Cloudflare, for request limits, sign-in attempts and bans, on
   requests from Cloudflare's own addresses only. It is off unless you turn
-  it on; `update.sh` keeps the addresses up to date. The file the user guide
-  had you write by hand keeps working.
+  it on; `update.sh` keeps the addresses up to date. It is refused while the
+  record is DNS only: a stranger could then choose the address OpenAlgo
+  counts for them. The same goes for `cloudflare-real-ip.conf`, the file the
+  user guide had you write by hand: **delete it if a domain on that server is
+  DNS only** (docs/user/own-server.md).
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 
@@ -98,6 +103,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   (openalgo#2902), so the option tools work in the evening.
 - **Fyers: a long chart opens where your plan's history starts** instead of
   showing only an error (#261), and `TCS:50` streams 50 levels.
+- **Historify: an incremental download gets the new days also when it starts
+  before your Fyers plan's history.** The refused older days ended it every
+  time. A schedule's run history names the days your plan does not hold.
+- **An unconfirmed order that is in your broker's book after all**: the Health
+  page says to manage it at the broker, and when it can be marked as not
+  placed. It used to say that OpenAlgo picks the order up.
+- **Fyers: quotes are read while a chart of many years loads.** The chart uses
+  at most 40 of the Standard plan's 50 market data requests a minute.
 - **Zebu: SENSEX and BANKEX are listed** (#271).
 - **Option chain: a price no longer drops to 0.00** when a depth update
   arrives before the first quote (#267, thanks to Kalaiviswa).
@@ -108,8 +121,25 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their
   price and chart** (#273). AliceBlue's list writes a contract's date in its
   own way ("14th JAN27"), and OpenAlgo stored these contracts under names
-  nothing could find. The names are right after the next contract
-  download; remove the old entries from your watchlist and add them again.
+  nothing could find. After the next contract download SENSEX14JAN2775800CE
+  is found, and SENSEX14thJAN2775800CE names nothing.
+  - OpenAlgo moves these to the new name for you, right after that download:
+    in sandbox mode your positions, open orders, trades and GTT orders, and
+    the positions and orders each strategy's book holds, so you can still
+    close them. A EURUSD option such as 1.05, stored as
+    EURUSD29DEC2615CE, moves to EURUSD29DEC261.05CE the same way. Where you
+    hold a contract under both names, the old row stays as it is and the app
+    log says so.
+  - A sandbox position in a BSE contract that expired before you updated
+    cannot be moved or closed, and its margin stays blocked until you reset
+    the sandbox.
+  - Change these yourself: symbols in the `/trading` watchlists, chart
+    alerts, Flow workflow nodes and Chartink mappings; scalping stops and the
+    scalping list (set the stop again); Strategy module strategies and
+    OpenScript deployments (close a position a run holds under the old name
+    from the Positions page); Action Center orders waiting under the old name
+    (reject them and place them again); and Historify, where the stored
+    candles stay under the old name (add the new one and download again).
 
 ## 1.0.14
 

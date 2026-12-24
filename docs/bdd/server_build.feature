@@ -535,6 +535,17 @@ Feature: OpenAlgo on the trader's own server
     Then nginx believes the addresses in it and no others
     And an answer that is not such a list, or none, leaves the one in place
 
+  # Source: server/install/lib/common.sh
+  # Test: server/ci/test-cloudflare.sh "on is refused while the domain is DNS only"
+  # Test: server/ci/test-cloudflare.sh "openalgo-ctl status says that on is not safe once the domain is DNS only"
+  # Test: server/ci/test-cloudflare.sh "update.sh says that on is not safe once the domain is DNS only"
+  @FR-SRV-46 @server
+  Scenario: Cloudflare without its proxy is not safe
+    Given a domain whose record is DNS only
+    When the operator turns Cloudflare on
+    Then it is refused, and nothing changes
+    But where it was on before, "openalgo-ctl status" and "update.sh" say it is not safe and how to turn it off
+
   # Source: server/install/openalgo-ctl
   # Test: server/ci/test-cloudflare.sh "off again leaves nothing behind"
   # Test: server/ci/test-cloudflare.sh "off is refused without an answer while the domain goes through Cloudflare"

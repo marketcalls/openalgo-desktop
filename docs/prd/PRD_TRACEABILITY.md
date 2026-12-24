@@ -268,7 +268,7 @@ scenarios that name an automated test; the others are tagged
 | FR-HIS-08 | `src-tauri/src/historify/jobs/processor.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-09 | `src-tauri/src/historify/jobs/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-10 | `src-tauri/src/historify/jobs/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
-| FR-HIS-11 | `src-tauri/src/historify/jobs/processor.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
+| FR-HIS-11 | `src-tauri/src/historify/jobs/processor.rs` | [historify](../bdd/historify.feature) | 2 of 2 |
 | FR-HIS-12 | `src-tauri/src/historify/db/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-13 | `src-tauri/src/historify/scheduler.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-14 | `src-tauri/src/historify/scheduler.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
@@ -652,7 +652,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SRV-43 | `src/components/auth/StartFreshCard.tsx` | [server_build](../bdd/server_build.feature) | 1 of 2 |
 | FR-SRV-44 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 3 of 3 |
 | FR-SRV-45 | `server/install/install.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
-| FR-SRV-46 | `server/install/openalgo-ctl` | [server_build](../bdd/server_build.feature) | 3 of 3 |
+| FR-SRV-46 | `server/install/openalgo-ctl` | [server_build](../bdd/server_build.feature) | 4 of 4 |
 
 ## [Sign-in and security](sign-in-and-security.md)
 

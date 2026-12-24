@@ -768,7 +768,17 @@ async fn days_older_than_the_plan_holds_do_not_fail_the_history() {
     // chart.
     let only_older = history("D", days_ago(3650), days_ago(3000));
     let e = b.get_history(&auth(), &only_older).await.unwrap_err();
-    assert!(e.client_message().contains("Invalid input"), "{e:?}");
+    assert_eq!(
+        e.client_message(),
+        format!(
+            "Fyers did not return the history for {} to {} (Invalid input). Your Fyers plan does not seem to go back that far: the Standard plan holds 5 years of daily candles and 1 year of intraday ones.",
+            days_ago(3650).format("%d %b %Y"),
+            days_ago(3000).format("%d %b %Y")
+        )
+    );
+    // What Historify reads as "these days are not held", and of any other
+    // refusal does not.
+    assert_eq!(e.code(), "NOT_FOUND");
 
     // Older days that are held (Prime) are all read, and joined in order.
     let fake = Fake::default();
@@ -795,6 +805,8 @@ async fn days_older_than_the_plan_holds_do_not_fail_the_history() {
         fake.on("GET", "/data/history", &body.to_string());
         let b = broker(&fake.serve().await);
         let e = b.get_history(&auth(), &ten_years).await.unwrap_err();
+        assert_eq!(e.code(), code, "{body}");
+        let e = b.get_history(&auth(), &only_older).await.unwrap_err();
         assert_eq!(e.code(), code, "{body}");
     }
 }
