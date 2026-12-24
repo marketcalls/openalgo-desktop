@@ -7,7 +7,10 @@
 //! * Indices: `GET /public/indexes?format=csv` (no authentication), columns
 //!   `EXCHANGE, INDEX_SYMBOL, ZANSKAR_INDEX_SYMBOL, INDEX_NAME`.
 //!
-//! `token` is Nubra's `ref_id` (what the order API takes). NSE / BSE rows
+//! `token` is Nubra's `ref_id` (what the order API takes); an index has none,
+//! and its token is `INDEX_SYMBOL`, the one name Market Data V2 knows every
+//! index by (web openalgo#2928). A table downloaded by 1.0.14 or earlier holds
+//! `ZANSKAR_INDEX_SYMBOL` there ([`index_symbol`]). NSE / BSE rows
 //! that are not `STOCK` live under NFO / BFO. Expiry (`YYYYMMDD` int) is
 //! stored `DD-MMM-YY`; strike and tick size are paise. F&O symbols follow
 //! the OpenAlgo format `[asset][DDMMMYY]FUT` / `[asset][DDMMMYY][strike][CE|PE]`.
@@ -94,6 +97,16 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("TECK", "BSETECK"),
     ("TELCOM", "BSETELECOM"),
 ];
+
+/// Nubra's `INDEX_SYMBOL` for an index's OpenAlgo symbol: [`INDEX_RENAMES`]
+/// read backwards. It finds an index whose stored row is from before its token
+/// was that name.
+pub(super) fn index_symbol(symbol: &str) -> &str {
+    INDEX_RENAMES
+        .iter()
+        .find(|(_, renamed)| *renamed == symbol)
+        .map_or(symbol, |(listed, _)| *listed)
+}
 
 /// Exchanges whose refdata is downloaded.
 pub const REFDATA_EXCHANGES: &[&str] = &["NSE", "BSE", "MCX"];
@@ -285,17 +298,17 @@ pub fn parse_indexes(csv: &str) -> Vec<SymbolData> {
             let brexchange = get(ie);
             let raw = get(is);
             let zanskar = get(iz);
-            if zanskar.is_empty() {
+            if raw.is_empty() || zanskar.is_empty() {
                 return None;
             }
             let symbol = rename(INDEX_RENAMES, &raw).unwrap_or(&raw).to_string();
             Some(SymbolData {
                 symbol,
-                brsymbol: zanskar.clone(),
+                brsymbol: zanskar,
                 name: get(iname),
                 exchange: format!("{}_INDEX", brexchange),
                 brexchange,
-                token: zanskar,
+                token: raw,
                 expiry: String::new(),
                 strike: 0.0,
                 lot_size: 0,

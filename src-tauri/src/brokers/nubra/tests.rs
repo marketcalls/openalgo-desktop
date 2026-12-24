@@ -297,10 +297,12 @@ fn positions_use_live_and_documented_names() {
     assert_eq!(p[2].quantity, 0);
 }
 
+/// The second row is the web's own (`test_nubra_holdings.py`): the quantity
+/// and the last price come from `qty` and `ltp`, the names Nubra sends.
 #[test]
 fn holdings_are_in_rupees() {
     let h = holdings(&j(fixture!("holdings.json")), &symbols());
-    assert_eq!(h.len(), 1);
+    assert_eq!(h.len(), 2);
     assert_eq!(
         (h[0].symbol.as_str(), h[0].exchange.as_str()),
         ("RELIANCE", "NSE")
@@ -312,6 +314,16 @@ fn holdings_are_in_rupees() {
     );
     assert_eq!((h[0].pnl, h[0].pnl_percentage), (1132.5, 18.88));
     assert_eq!(h[0].close_price, 1430.1);
+
+    let idea = &h[1];
+    assert_eq!(
+        (idea.quantity, idea.average_price, idea.ltp),
+        (14, 13.76, 11.78)
+    );
+    assert_eq!(
+        (idea.current_value, idea.pnl, idea.pnl_percentage),
+        (164.92, -27.72, -14.39)
+    );
     assert!(holdings(&json!({"portfolio": {}}), &symbols()).is_empty());
 }
 
@@ -526,11 +538,29 @@ fn index_csv_is_renamed() {
         ("EQ", 0.05, 0)
     );
     assert_eq!(find("INDIAVIX").brsymbol, "INDIA_VIX");
-    assert_eq!(find("NIFTYMIDCAP100").name, "Nifty Midcap 100");
+    // The token is the name Nubra lists, not the renamed symbol nor the feed
+    // name (web openalgo#2928).
+    let midcap = find("NIFTYMIDCAP100");
+    assert_eq!(
+        (midcap.token.as_str(), midcap.brsymbol.as_str()),
+        ("NIFTYMIDCAP", "NIFTY MIDCAP 100")
+    );
+    assert_eq!(midcap.name, "Nifty Midcap 100");
     assert_eq!(find("BSESENSEXNEXT50").exchange, "BSE_INDEX");
     assert_eq!(find("BSECAPITALGOODS").name, "BSE Capital Goods, Index");
     assert!(parse_indexes("A,B\n1,2\n").is_empty());
     assert!(parse_indexes("").is_empty());
+}
+
+/// `index_symbol` finds Nubra's name for every renamed index, so a stored row
+/// from before the token held it can still be quoted.
+#[test]
+fn an_index_symbol_is_read_back_from_its_openalgo_symbol() {
+    use super::master_contract::{index_symbol, INDEX_RENAMES};
+    for (listed, symbol) in INDEX_RENAMES {
+        assert_eq!(index_symbol(symbol), *listed);
+    }
+    assert_eq!(index_symbol("NIFTY"), "NIFTY");
 }
 
 // ---------------------------------------------------------------------------

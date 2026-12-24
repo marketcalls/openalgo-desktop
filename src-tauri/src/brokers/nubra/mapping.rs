@@ -646,7 +646,9 @@ pub fn positions(resp: &Value, symbols: &SymbolResolver) -> Vec<Position> {
         .collect()
 }
 
-/// web `map_portfolio_data` + `transform_holdings_data` (paise -> rupees).
+/// web `map_portfolio_data` + `transform_holdings_data` (paise -> rupees). The
+/// quantity is `qty` and the last price `ltp` (web openalgo#2928: they were
+/// read from names Nubra does not send, and every holding showed 0 of both).
 pub fn holdings(resp: &Value, symbols: &SymbolResolver) -> Vec<Holding> {
     let list = resp
         .get("portfolio")
@@ -661,13 +663,13 @@ pub fn holdings(resp: &Value, symbols: &SymbolResolver) -> Vec<Holding> {
                 exchange = "NSE".into();
             }
             let bs = s(h, "symbol");
-            let ltp = round2(num(h, "lastTradedPrice") / 100.0);
+            let ltp = round2(num(h, "ltp") / 100.0);
             Holding {
                 symbol: symbols.oa_symbol_or_raw(&bs, &exchange),
                 exchange,
                 product: "CNC".to_string(),
                 isin: None,
-                quantity: num(h, "quantity") as i32,
+                quantity: num(h, "qty") as i32,
                 t1_quantity: 0,
                 average_price: round2(num(h, "avgPrice") / 100.0),
                 ltp,
