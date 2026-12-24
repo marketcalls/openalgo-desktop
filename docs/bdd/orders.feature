@@ -225,6 +225,16 @@ Feature: Placing, changing and cancelling orders
     And the books show 0.0005
     And closing the position sells its exact size
 
+  # Source: src-tauri/src/services/batch_order_service.rs
+  # Test: src-tauri/src/services/batch_order_service.rs "a_crypto_split_keeps_its_fraction"
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_basket_legs_and_splits_carry_a_fraction_of_a_coin"
+  @FR-ORD-16
+  Scenario: A basket leg and a split order trade a fraction exactly
+    Given the trader is logged in to a crypto broker in Live mode
+    When a client sends a split order of 2.5 coins in orders of 1
+    Then the exchange receives orders of 1, 1 and 0.5
+    And a basket leg of 0.0005 BTC reaches the exchange as 0.0005
+
   # Source: src-tauri/src/services/order_service.rs
   # Test: src-tauri/tests/it/broker_deltaexchange.rs "api_keeps_every_other_exchange_whole_and_the_sandbox_whole"
   # Test: src-tauri/tests/it/broker_deltaexchange.rs "sandbox_smart_order_refuses_a_fractional_crypto_target"

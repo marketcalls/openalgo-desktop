@@ -88,7 +88,7 @@ SBIN, 10 shares in orders of 3:
 | symbol | OpenAlgo symbol | Mandatory | - |
 | exchange | NSE, NFO, CDS, BSE, BFO, BCD, MCX, NCDEX, NCO, NSE_INDEX, BSE_INDEX, MCX_INDEX, GLOBAL_INDEX or CRYPTO | Mandatory | - |
 | action | BUY or SELL (lowercase is accepted) | Mandatory | - |
-| quantity | Total quantity to split, a positive whole number | Mandatory | - |
+| quantity | Total quantity to split, a positive number. Whole numbers only, except live on CRYPTO | Mandatory | - |
 | splitsize | Size of each order, a positive whole number | Mandatory | - |
 | pricetype | MARKET, LIMIT, SL or SL-M | Optional | MARKET |
 | product | MIS, CNC or NRML | Optional | MIS |
@@ -158,7 +158,7 @@ Validation errors carry `message` as a string that spells out a Python dictionar
 | 400 | `{'quantity': ['Total quantity must be a positive number.']}` | `quantity` is 0 or negative |
 | 400 | `{'quantity': ['Quantity is larger than any exchange accepts.']}` | `quantity` above 2147483647 |
 | 400 | `Total number of orders would exceed maximum limit of 100` | `quantity` / `splitsize` needs more than 100 orders (in analyzer mode with `"mode": "analyze"`) |
-| 400 | `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity |
+| 400 | `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity in analyzer mode |
 
 Order-level messages in `results` include:
 
@@ -186,7 +186,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, when one order of a live split is sent and no definite answer comes back, the rest are not sent; each is reported with the `Not sent: ...` message so you can check the order book first. The web keeps sending the rest.
-- In the desktop, a fractional CRYPTO quantity is refused; the web truncates it to a whole number.
+- In the desktop, a live split of a fractional CRYPTO quantity sends all of it, the fraction in the last order: 2.5 in orders of 1 is sent as 1, 1 and 0.5. The web truncates the total and sends 1 and 1. In analyzer mode a fraction is refused.
 - In the desktop, a total quantity above 2147483647 is refused before anything is sent; the web passed it on.
 
 ---

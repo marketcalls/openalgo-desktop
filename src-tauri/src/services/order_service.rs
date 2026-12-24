@@ -120,8 +120,9 @@ pub fn fractional_refusal(req: &Value) -> Option<Reply> {
 // -- Crypto quantities --------------------------------------------------------
 // The one exception to whole units: a CRYPTO order to the live broker
 // carries its exact size (`CryptoQuantity`, parsed from the request text)
-// through `Broker::place_order_exact` / `modify_order_exact`. Every other
-// exchange, and every sandbox order, stays whole-unit and is refused above.
+// through `Broker::place_order_exact` / `modify_order_exact`, a basket leg
+// and the orders of a split included. Every other exchange, and every
+// sandbox order, stays whole-unit and is refused above.
 
 fn is_crypto(req: &Value) -> bool {
     s(req, "exchange") == Exchange::Crypto.as_str()
@@ -136,7 +137,7 @@ pub fn fractional_refusal_for(req: &Value, analyze: bool) -> Option<Reply> {
 }
 
 /// The exact size of a CRYPTO request.
-fn crypto_quantity(req: &Value) -> crate::error::Result<CryptoQuantity> {
+pub(crate) fn crypto_quantity(req: &Value) -> crate::error::Result<CryptoQuantity> {
     CryptoQuantity::parse(
         Exchange::Crypto,
         req.get("quantity").unwrap_or(&Value::Null),

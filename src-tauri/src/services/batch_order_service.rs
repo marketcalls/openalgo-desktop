@@ -5,19 +5,27 @@
 //! each result carries its own status. Basket legs go BUY first, then SELL
 //! (margin benefit), live in batches of ten; split chunks go one after
 //! another with the order-rate spacing.
+//!
+//! A live CRYPTO order trades its exact size here too. The web sends a
+//! fractional basket leg as it is, but cuts a split's total to whole units
+//! first and so trades 2 when asked for 2.5; here the fraction goes with the
+//! last order of the split.
 
+use super::account_service::crypto_size;
 use super::core::{
     analyzer_error, analyzer_request, broker_handle, i, meta, order_failed, publish, s,
     safe_request, BrokerHandle, Reply,
 };
 use super::order_service::{
-    fractional_refusal, place_live, route_to_pending, sandbox_order, uncertain_legs, Route,
-    FRACTIONAL_REFUSED,
+    crypto_quantity, fractional_refusal_for, place_live, route_to_pending, sandbox_order,
+    uncertain_legs, Route,
 };
 use crate::brokers::types::QuoteKey;
 use crate::events::{Event, Mode};
 use crate::sandbox::Quote;
 use crate::state::AppState;
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
@@ -54,7 +62,7 @@ impl SplitRows {
     }
 
     /// Whether chunk `order_num` is held back; if so its row says why.
-    pub(crate) fn hold(&mut self, order_num: usize, qty: i64) -> bool {
+    pub(crate) fn hold(&mut self, order_num: usize, qty: &Value) -> bool {
         if self.uncertain.is_empty() {
             return false;
         }
@@ -65,7 +73,7 @@ impl SplitRows {
     }
 
     /// The row for a chunk that was sent.
-    pub(crate) fn record(&mut self, order_num: usize, qty: i64, r: &Reply) {
+    pub(crate) fn record(&mut self, order_num: usize, qty: &Value, r: &Reply) {
         if r.is_uncertain() {
             self.uncertain
                 .push(format!("order {} of {} ({})", order_num, self.chunks, qty));
@@ -114,6 +122,33 @@ pub fn split_chunks(total: i64, size: i64) -> Option<Vec<i64>> {
     Some(chunks)
 }
 
+/// The total and the orders of a split, as the replies and the orders carry
+/// them. `None` when [`split_chunks`] refuses it.
+fn split_sizes(req: &Value, size: i64) -> Option<(Value, Vec<Value>)> {
+    let total = i(req, "quantity");
+    let fraction = crypto_quantity(req)
+        .ok()
+        .map(|q| (q.as_decimal(), q.as_decimal().fract()))
+        .filter(|(_, fraction)| !fraction.is_zero());
+    let Some((total, fraction)) = fraction else {
+        return Some((json!(total), values(&split_chunks(total, size)?)));
+    };
+    let mut whole = split_chunks(total.trunc().to_i64()?, size)?;
+    // The fraction joins the remainder, or is one more order after full ones.
+    let rest = match whole.last() {
+        Some(last) if *last < size => whole.pop().unwrap_or(0),
+        _ => 0,
+    };
+    let mut sizes = values(&whole);
+    sizes.push(crypto_size(Decimal::from(rest) + fraction));
+    let within = i64::try_from(sizes.len()).is_ok_and(|n| n <= MAX_SPLIT_ORDERS);
+    within.then(|| (crypto_size(total), sizes))
+}
+
+fn values(chunks: &[i64]) -> Vec<Value> {
+    chunks.iter().map(|c| json!(c)).collect()
+}
+
 /// The web's answer to a split of more than [`MAX_SPLIT_ORDERS`] orders.
 pub(crate) fn too_many_orders() -> String {
     format!(
@@ -158,8 +193,8 @@ async fn sandbox_place(
     leg: &Value,
     quote: Option<Quote>,
 ) -> Result<String, String> {
-    if fractional_refusal(leg).is_some() {
-        return Err(FRACTIONAL_REFUSED.to_string());
+    if let Some(refused) = fractional_refusal_for(leg, true) {
+        return Err(refused.message());
     }
     let r = match quote {
         Some(q) => {
@@ -259,7 +294,7 @@ pub async fn basket_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
 /// One live basket leg: its result row, and its label when the broker gave
 /// no definite answer (it may have been placed).
 async fn live_leg(h: &BrokerHandle, ctx: &AppState, leg: &Value) -> (Value, Option<String>) {
-    let r = match fractional_refusal(leg) {
+    let r = match fractional_refusal_for(leg, false) {
         Some(r) => r,
         None => place_live(h, ctx, leg).await,
     };
@@ -335,13 +370,12 @@ pub async fn split_order_decided(
     route: Route,
     analyze: bool,
 ) -> Reply {
-    if let Some(r) =
-        route_to_pending(ctx, "splitorder", req, route).or_else(|| fractional_refusal(req))
+    if let Some(r) = route_to_pending(ctx, "splitorder", req, route)
+        .or_else(|| fractional_refusal_for(req, analyze))
     {
         return r;
     }
     let size = i(req, "splitsize");
-    let total = i(req, "quantity");
     let fail = |msg: &str| {
         if analyze {
             analyzer_error(ctx, "splitorder", req, msg, 400)
@@ -361,21 +395,21 @@ pub async fn split_order_decided(
     if size <= 0 {
         return fail("Split size must be greater than 0");
     }
-    let Some(chunks) = split_chunks(total, size) else {
+    let Some((total, chunks)) = split_sizes(req, size) else {
         return fail(&too_many_orders());
     };
     if analyze {
-        split_to_sandbox(ctx, req, &chunks, total, size).await
+        split_to_sandbox(ctx, req, &chunks, &total, size).await
     } else {
-        split_to_broker(ctx, req, &chunks, total, size).await
+        split_to_broker(ctx, req, &chunks, &total, size).await
     }
 }
 
 /// `req` with its quantity replaced: one chunk of a split.
-fn chunk_order(req: &Value, qty: i64) -> Value {
+fn chunk_order(req: &Value, qty: &Value) -> Value {
     let mut o = req.clone();
     if let Some(m) = o.as_object_mut() {
-        m.insert("quantity".into(), json!(qty));
+        m.insert("quantity".into(), qty.clone());
     }
     o
 }
@@ -384,8 +418,8 @@ fn chunk_order(req: &Value, qty: i64) -> Value {
 async fn split_to_sandbox(
     ctx: &AppState,
     req: &Value,
-    chunks: &[i64],
-    total: i64,
+    chunks: &[Value],
+    total: &Value,
     size: i64,
 ) -> Reply {
     let quote = prefetch(ctx, &[(s(req, "symbol"), s(req, "exchange"))])
@@ -394,7 +428,7 @@ async fn split_to_sandbox(
         .next();
     let mut results = Vec::with_capacity(chunks.len());
     for (k, qty) in chunks.iter().enumerate() {
-        match sandbox_place(ctx, &chunk_order(req, *qty), quote).await {
+        match sandbox_place(ctx, &chunk_order(req, qty), quote).await {
             Ok(id) => results.push(
                 json!({"order_num": k + 1, "quantity": qty, "status": "success", "orderid": id}),
             ),
@@ -423,8 +457,8 @@ async fn split_to_sandbox(
 async fn split_to_broker(
     ctx: &AppState,
     req: &Value,
-    chunks: &[i64],
-    total: i64,
+    chunks: &[Value],
+    total: &Value,
     size: i64,
 ) -> Reply {
     let h = match broker_handle(ctx) {
@@ -435,14 +469,14 @@ async fn split_to_broker(
     for (k, qty) in chunks.iter().enumerate() {
         // The remainder chunk is numbered total_orders, as on the web.
         let order_num = k + 1;
-        if rows.hold(order_num, *qty) {
+        if rows.hold(order_num, qty) {
             continue;
         }
         if k > 0 {
             tokio::time::sleep(SPLIT_PAUSE).await;
         }
-        let r = place_live(&h, ctx, &chunk_order(req, *qty)).await;
-        rows.record(order_num, *qty, &r);
+        let r = place_live(&h, ctx, &chunk_order(req, qty)).await;
+        rows.record(order_num, qty, &r);
     }
     let mut reply = Reply::ok(json!({
         "status": "success", "total_quantity": total, "split_size": size, "results": rows.results,
@@ -466,6 +500,36 @@ mod tests {
         assert_eq!(split_chunks(1000, 10).map(|c| c.len()), Some(100));
         assert_eq!(split_chunks(1001, 10), None);
         assert_eq!(split_chunks(i64::MAX, 1), None);
+    }
+
+    /// A live crypto split trades exactly what was asked: the fraction goes
+    /// with the last order, or is one more after full ones, and the limit
+    /// counts it. Whole sizes, crypto or not, read as before.
+    #[test]
+    fn a_crypto_split_keeps_its_fraction() {
+        let sizes = |ex: &str, q: Value, size: i64| {
+            split_sizes(&json!({"exchange": ex, "quantity": q}), size)
+        };
+        let ok = |total: Value, chunks: Value| {
+            Some((total, serde_json::from_value::<Vec<Value>>(chunks).unwrap()))
+        };
+        assert_eq!(
+            sizes("CRYPTO", json!(2.5), 1),
+            ok(json!(2.5), json!([1, 1, 0.5]))
+        );
+        assert_eq!(
+            sizes("CRYPTO", json!(3.3), 2),
+            ok(json!(3.3), json!([2, 1.3]))
+        );
+        assert_eq!(
+            sizes("CRYPTO", json!(0.0005), 1),
+            ok(json!(0.0005), json!([0.0005]))
+        );
+        assert_eq!(sizes("CRYPTO", json!(3.0), 2), ok(json!(3), json!([2, 1])));
+        assert_eq!(sizes("NSE", json!(10), 4), ok(json!(10), json!([4, 4, 2])));
+        assert_eq!(sizes("CRYPTO", json!(99.5), 1).unwrap().1.len(), 100);
+        assert_eq!(sizes("CRYPTO", json!(100.5), 1), None);
+        assert_eq!(sizes("CRYPTO", json!(2.5), 0), None);
     }
 
     #[test]

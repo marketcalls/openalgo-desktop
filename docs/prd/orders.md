@@ -42,7 +42,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 
 - **FR-ORD-14** An order with a missing field, a field the order endpoint does not know, an unknown exchange, action, product or price type, or a negative price is refused before it is sent. (`src-tauri/src/services/schemas.rs`)
 - **FR-ORD-15** A size is never cut or rounded to make it fit: a fraction where whole units are traded, or more than 2,147,483,647, is refused, in live and in sandbox mode. (`src-tauri/src/services/order_service.rs`)
-- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly; basket legs, split orders, GTT and sandbox mode take whole units only. (`src-tauri/src/services/order_service.rs`)
+- **FR-ORD-16** A live crypto order can carry a fractional size, such as 0.0005 BTC, and it reaches the exchange and the books exactly, as a basket leg and as the last order of a split too; GTT and sandbox mode take whole units only. (`src-tauri/src/services/order_service.rs`)
 
 ### The outcome of a placement
 
@@ -99,7 +99,8 @@ The order tag is read back from Zerodha, Angel One and Kotak Securities.
 
 - A lost answer is reported as "may have been placed" (502) and never as a
   failure, so no trader or strategy places the same order twice.
-- A size is refused where the web would cut it to whole units.
+- A size is refused where the web would cut it to whole units. A live crypto
+  split of 2.5 in orders of 1 sends 1, 1 and 0.5; the web sends 1 and 1.
 - A split stops after a chunk with no definite answer.
 - A strategy's or script's orders are bound to the broker account they were
   opened on, because the desktop keeps several brokers' keys.

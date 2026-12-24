@@ -1299,6 +1299,58 @@ async fn api_places_a_fractional_crypto_order_with_the_saved_leverage() {
     app.shutdown().await;
 }
 
+/// A basket leg and the orders of a split carry a fraction of a coin
+/// exactly, live; the sandbox, which trades whole units, refuses both.
+#[tokio::test]
+async fn api_basket_legs_and_splits_carry_a_fraction_of_a_coin() {
+    let m = Mock::default();
+    m.on(
+        "POST",
+        "/v2/orders",
+        200,
+        r#"{"success":true,"result":{"id":7400,"product_id":1600}}"#,
+    );
+    let s = serve(&m).await;
+    let app = app::App::new(&s).await;
+    let sent = |from: usize| -> Vec<Value> {
+        let calls = m.calls("POST", "/v2/orders");
+        calls[from..]
+            .iter()
+            .map(|c| c.json()["size"].clone())
+            .collect()
+    };
+    let mut leg = place_body("BTCINR", json!(0.0005));
+    leg.as_object_mut().unwrap().remove("strategy");
+    let basket = json!({"strategy": "crypto-test", "orders": [leg]});
+    let (status, body) = app.post("/api/v1/basketorder", basket.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{}", body);
+    assert_eq!(body["results"][0]["status"], "success", "{}", body);
+    assert_eq!(sent(0), [json!(0.0005)]);
+
+    let mut split = place_body("BTCINR", json!(2.5));
+    split["splitsize"] = json!(1);
+    let (status, body) = app.post("/api/v1/splitorder", split.clone()).await;
+    assert_eq!(status, StatusCode::OK, "{}", body);
+    assert_eq!(body["total_quantity"], 2.5);
+    let rows = body["results"].as_array().unwrap();
+    let shown: Vec<&Value> = rows.iter().map(|r| &r["quantity"]).collect();
+    assert_eq!(shown, [&json!(1), &json!(1), &json!(0.5)], "{}", body);
+    // All of it is traded: the web sends the two whole ones and stops.
+    assert_eq!(sent(1), [json!(1.0), json!(1.0), json!(0.5)]);
+
+    app.ctx.sqlite.set_analyze_mode(true).unwrap();
+    let (_, body) = app.post("/api/v1/basketorder", basket).await;
+    assert_eq!(body["results"][0]["status"], "error", "{}", body);
+    let (status, body) = app.post("/api/v1/splitorder", split).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{}", body);
+    assert_eq!(
+        m.calls("POST", "/v2/orders").len(),
+        4,
+        "nothing more is sent"
+    );
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn api_books_report_exact_crypto_sizes_like_the_web() {
     let m = books_mock();

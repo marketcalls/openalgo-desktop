@@ -195,7 +195,7 @@ Leg-level messages in `results` include:
 | `OpenAlgo is pacing requests to stay within your broker's rate limit, and this one would have had to wait too long for its turn. Try again in a few seconds.` | The leg would have waited more than 10 seconds for its turn at the broker; it was not sent |
 | `The connection to the broker dropped after the order was sent, so it may have been placed. Check the order book before placing it again.` | The leg was sent and the broker's answer was lost (a dropped connection or a timeout after sending) |
 | `Failed to place order due to internal error` | The leg was sent and the broker's answer could not be read |
-| `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity |
+| `Fractional quantities are not supported in OpenAlgo Desktop yet. Use a whole-number quantity.` | A fractional CRYPTO quantity in analyzer mode |
 
 Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wrong method, rate limit) are listed in the [API overview](../README.md#errors-common-to-every-endpoint).
 
@@ -240,7 +240,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 
 ## In the desktop
 
-- In the desktop, a leg with a fractional CRYPTO quantity is refused, live and in analyzer mode; basket legs carry whole units only.
+- In the desktop, a leg with a fractional CRYPTO quantity is refused in analyzer mode; the web's sandbox truncates it to a whole number. Live it goes to the exchange as it is, as on the web.
 - In the desktop, a leg's quantity above 2147483647 stops the basket at validation; the web passed it on.
 
 ---
