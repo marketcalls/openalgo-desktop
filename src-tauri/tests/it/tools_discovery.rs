@@ -389,14 +389,15 @@ async fn fyers_master_fills_the_option_chain_expiry_dropdown() {
         app.listed("NFO", "NIFTY", "options").await,
         ok(&["20-OCT-26", "27-OCT-26", "03-NOV-26"])
     );
-    // MCX lists its option until 23:30 on the 15th.
-    app.clock.set(ist(2026, 10, 15, 23, 29));
+    // MCX lists its option on the 15th until the evening session ends,
+    // which in some months is 23:55.
+    app.clock.set(ist(2026, 10, 15, 23, 54));
     app.sign_in_again();
     assert_eq!(
         app.listed("MCX", "CRUDEOIL", "options").await,
         ok(&["15-OCT-26"])
     );
-    app.clock.set(ist(2026, 10, 15, 23, 30));
+    app.clock.set(ist(2026, 10, 15, 23, 55));
     assert_eq!(app.listed("MCX", "CRUDEOIL", "options").await, ok(&[]));
 }
 

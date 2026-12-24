@@ -255,7 +255,8 @@ pub fn api_search_with(
 /// (`CE`/`PE`) or futures (`FUT`) as the symbol says, so MCX's separate
 /// option and future calendars stay apart, and a date is listed until the
 /// venue's expiry cut-off on that day (a stock contract on NFO or BFO until
-/// the 15:45 close, a crypto option until `broker`'s settlement:
+/// the 15:45 close, a commodity contract until the evening session ends, a
+/// crypto option until `broker`'s settlement:
 /// `options_service::listed_live_at`). Expired and unreadable dates are never
 /// listed: the page selects the first date. The web reads `name` and keeps
 /// expired dates on the typed path (CLAUDE.md, known pitfalls).
@@ -677,7 +678,8 @@ mod tests {
 
     /// TOOLS-03/T04: expired and unreadable dates are never listed; a
     /// contract expiring today stays until its venue's cut-off (NFO 15:30,
-    /// CDS 12:30, MCX 23:30, crypto 17:30 IST), and the next day's first
+    /// CDS 12:30, crypto 17:30 IST; MCX and NCO until the evening session
+    /// ends, 23:55 in the months it runs latest), and the next day's first
     /// request no longer lists it without any restart.
     #[test]
     fn live_discovery_drops_expired_and_unreadable_dates_at_the_venue_cutoff() {
@@ -755,6 +757,7 @@ mod tests {
                 1.0,
                 "CE",
             ),
+            row("GOLD13OCT26120000CE", "NCO", "GOLD", "13-OCT-26", 1.0, "CE"),
             row(
                 "BTC13OCT26100000CE",
                 "CRYPTO",
@@ -790,10 +793,16 @@ mod tests {
         );
         assert_eq!(at("CDS", "USDINR", ist(13, 12, 30)), ["27-OCT-26"]);
         assert_eq!(
-            at("MCX", "CRUDEOIL", ist(13, 23, 29)),
+            at("MCX", "CRUDEOIL", ist(13, 23, 30)),
             ["13-OCT-26", "16-NOV-26"]
         );
-        assert_eq!(at("MCX", "CRUDEOIL", ist(13, 23, 30)), ["16-NOV-26"]);
+        assert_eq!(
+            at("MCX", "CRUDEOIL", ist(13, 23, 54)),
+            ["13-OCT-26", "16-NOV-26"]
+        );
+        assert_eq!(at("MCX", "CRUDEOIL", ist(13, 23, 55)), ["16-NOV-26"]);
+        assert_eq!(at("NCO", "GOLD", ist(13, 23, 54)), ["13-OCT-26"]);
+        assert!(at("NCO", "GOLD", ist(13, 23, 55)).is_empty());
         assert_eq!(
             at("CRYPTO", "BTC", ist(13, 17, 29)),
             ["13-OCT-26", "14-OCT-26"]

@@ -120,7 +120,7 @@ Feature: Symbols, prices and the market calendar
       | contract                     | time  |
       | NIFTY option on NFO          | 15:30 |
       | stock option on NFO          | 15:45 |
-      | crude oil option on MCX      | 23:30 |
+      | crude oil option on MCX      | 23:55 |
       | BTC option at CoinDCX        | 13:30 |
       | BTC option at Delta Exchange | 17:30 |
 
