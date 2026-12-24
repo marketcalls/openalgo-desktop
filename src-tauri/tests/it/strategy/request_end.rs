@@ -73,20 +73,20 @@ async fn answer(mut c: TcpStream) -> String {
 }
 
 /// Hold every order at the broker from now on.
-fn hold_orders(a: &App) -> Arc<PlaceGate> {
+pub(super) fn hold_orders(a: &App) -> Arc<PlaceGate> {
     let gate = Arc::new(PlaceGate::default());
     *a.mock.place_gate.lock() = Some(gate.clone());
     gate
 }
 
-async fn at_the_broker(gate: &PlaceGate) {
+pub(super) async fn at_the_broker(gate: &PlaceGate) {
     tokio::time::timeout(Duration::from_secs(20), gate.entered.notified())
         .await
         .expect("no order reached the broker");
 }
 
 /// The broker answers the order it holds, and every later one at once.
-fn let_go(a: &App, gate: &PlaceGate) {
+pub(super) fn let_go(a: &App, gate: &PlaceGate) {
     *a.mock.place_gate.lock() = None;
     gate.release.notify_one();
 }
@@ -124,7 +124,7 @@ fn recorded(a: &App) -> usize {
 }
 
 /// Every order of the run has the broker's id and is working there.
-fn all_answered(orders: &[OrderRow]) -> bool {
+pub(super) fn all_answered(orders: &[OrderRow]) -> bool {
     orders
         .iter()
         .all(|o| o.broker_order_id.is_some() && o.status == "open")
@@ -313,7 +313,8 @@ async fn a_quit_waits_for_an_order_on_its_way() {
     assert_eq!(recorded(&a), 1, "the order was not recorded");
 }
 
-/// A caller still there when the app is quitting gets the broker's answer.
+/// A caller still there when the app is quitting gets the broker's answer,
+/// also when it comes after the five seconds the server itself waits.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_caller_waiting_at_a_quit_gets_its_answer() {
     let a = app();
@@ -326,7 +327,7 @@ async fn a_caller_waiting_at_a_quit_gets_its_answer() {
         s.stop().await;
         ctx.shutdown().await;
     });
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio::time::sleep(Duration::from_secs(6)).await;
     let_go(&a, &gate);
     let r = answer(caller).await;
     assert!(r.starts_with("HTTP/1.1 200"), "{r}");
