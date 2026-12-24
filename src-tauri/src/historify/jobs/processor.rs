@@ -5,6 +5,7 @@
 use super::{jitter, until_cancel, Ctl, Finished, Interrupted, JobEngine, SAVE_FAILED};
 use crate::historify::db::{self, Item};
 use crate::historify::interval;
+use crate::historify::source::FetchError;
 use crate::historify::time::{ist_day, parse_date};
 use chrono::{Duration as CDuration, NaiveDate, NaiveDateTime};
 use serde_json::{json, Value};
@@ -27,6 +28,7 @@ impl JobEngine {
             total: 0,
             completed: 0,
             failed: 0,
+            notes: Default::default(),
         };
         let r = self.run(&job_id, gen, rx, &st, &mut fin).await;
         if let Err(e) = r {
@@ -230,7 +232,7 @@ impl JobEngine {
                     } else {
                         "completed_with_errors"
                     };
-                    self.write_status(job_id, status, None).await;
+                    self.write_status(job_id, status, fin.notes.text()).await;
                     self.release(job_id, gen);
                     drop(g);
                     fin.status = status.into();
@@ -311,9 +313,12 @@ impl JobEngine {
                     return Ok(());
                 }
                 Ok(ItemOutcome::Skipped(msg)) => ("skipped", 0, Some(msg)),
-                Ok(ItemOutcome::Done(Ok(n))) => {
+                Ok(ItemOutcome::Done(Ok((n, note)))) => {
                     completed += 1;
-                    ("success", n, None)
+                    if let Some(note) = &note {
+                        fin.notes.add(&item.symbol, note);
+                    }
+                    ("success", n, note)
                 }
                 Ok(ItemOutcome::Done(Err((n, msg)))) => {
                     failed += 1;
@@ -374,13 +379,14 @@ impl JobEngine {
         interval: &str,
         start: NaiveDate,
         end: NaiveDate,
-    ) -> Result<Result<i64, String>, Interrupted> {
+    ) -> Result<Result<i64, FetchError>, Interrupted> {
         if !interval::is_storage(interval) {
             return Ok(Err(format!(
                 "Only {} intervals can be downloaded. Other timeframes ({}) are computed from 1m data.",
                 interval::sorted(interval::STORAGE_INTERVALS).join(", "),
                 interval::sorted(interval::COMPUTED_INTERVALS).join(", ")
-            )));
+            )
+            .into()));
         }
         let fetch = async {
             self.inner.pacer.acquire_unbounded().await;
@@ -395,7 +401,7 @@ impl JobEngine {
         };
         let candles = match candles {
             Ok(c) => c,
-            Err(m) => return Ok(Err(m)),
+            Err(e) => return Ok(Err(e)),
         };
         if candles.is_empty() {
             return Ok(Ok(0));
@@ -421,7 +427,7 @@ impl JobEngine {
                     interval,
                     err
                 );
-                Ok(Err(SAVE_FAILED.to_string()))
+                Ok(Err(SAVE_FAILED.to_string().into()))
             }
         }
     }
@@ -463,60 +469,64 @@ impl JobEngine {
             if let Some((Some(first_ts), Some(last_ts), _)) =
                 range.filter(|r| r.0.is_some_and(|v| v != 0) && r.1.is_some_and(|v| v != 0))
             {
-                let (first, last) = (ist_day(first_ts), ist_day(last_ts));
-                let minute = interval == "1m";
-                let need_before = start < first;
-                let need_after = if minute { end >= last } else { end > last };
-                if !need_before && !need_after {
-                    return Ok(ItemOutcome::Skipped(
-                        "Data already covers requested range".into(),
-                    ));
-                }
-                let mut records = 0i64;
-                let mut error: Option<String> = None;
-                if need_before {
-                    let before_end = if minute {
-                        first
-                    } else {
-                        first - CDuration::days(1)
-                    };
-                    if start <= before_end {
-                        match self
-                            .download_range(rx, sym, exch, interval, start, before_end)
-                            .await?
-                        {
-                            Ok(n) => records += n,
-                            Err(m) => error = Some(m),
-                        }
-                    }
-                }
-                if need_after && error.is_none() {
-                    let after_start = if minute {
-                        last
-                    } else {
-                        last + CDuration::days(1)
-                    };
-                    if after_start <= end {
-                        match self
-                            .download_range(rx, sym, exch, interval, after_start, end)
-                            .await?
-                        {
-                            Ok(n) => records += n,
-                            Err(m) => error = Some(m),
-                        }
-                    }
-                }
-                return Ok(ItemOutcome::Done(match error {
-                    Some(m) => Err((records, m)),
-                    None => Ok(records),
-                }));
+                let stored = (ist_day(first_ts), ist_day(last_ts));
+                return self
+                    .download_missing(rx, item, interval, (start, end), stored)
+                    .await;
             }
         }
         Ok(ItemOutcome::Done(
             self.download_range(rx, sym, exch, interval, start, end)
                 .await?
-                .map_err(|m| (0, m)),
+                .map(|n| (n, None))
+                .map_err(|e| (0, e.message)),
         ))
+    }
+
+    /// The days of `start..=end` before and after those stored (web item
+    /// processing, incremental).
+    async fn download_missing(
+        &self,
+        rx: &watch::Receiver<Ctl>,
+        item: &Item,
+        interval: &str,
+        (start, end): (NaiveDate, NaiveDate),
+        (first, last): (NaiveDate, NaiveDate),
+    ) -> Result<ItemOutcome, Interrupted> {
+        // The first and last stored day may hold only part of its minutes.
+        let day = CDuration::days(if interval == "1m" { 0 } else { 1 });
+        let (before_end, after_start) = (first - day, last + day);
+        let (need_before, need_after) = (start < first, after_start <= end);
+        if !need_before && !need_after {
+            return Ok(ItemOutcome::Skipped(
+                "Data already covers requested range".into(),
+            ));
+        }
+        let (sym, exch) = (item.symbol.as_str(), item.exchange.as_str());
+        let mut records = 0i64;
+        let mut note = None;
+        if need_before {
+            match self
+                .download_range(rx, sym, exch, interval, start, before_end)
+                .await?
+            {
+                Ok(n) => records += n,
+                // No later run gets these days either, so they must not keep
+                // the new ones out for good. The web's job leaves both out.
+                Err(e) if e.not_held && need_after => note = Some(older_days_note(&e.message)),
+                Err(e) => return Ok(ItemOutcome::Done(Err((records, e.message)))),
+            }
+        }
+        if need_after {
+            match self
+                .download_range(rx, sym, exch, interval, after_start, end)
+                .await?
+            {
+                Ok(n) => records += n,
+                Err(e) => return Ok(ItemOutcome::Done(Err((records, e.message)))),
+            }
+        }
+        Ok(ItemOutcome::Done(Ok((records, note))))
     }
 
     /// Web `download_data` for one symbol, outside any job (`/api/download`).
@@ -533,7 +543,7 @@ impl JobEngine {
             .download_range(&rx, symbol, exchange, interval, start, end)
             .await
         {
-            Ok(r) => r,
+            Ok(r) => r.map_err(|e| e.message),
             Err(Interrupted::Cancelled) => Err("The download was stopped.".into()),
         }
     }
@@ -567,5 +577,12 @@ fn job_range(job: &Value, config: &Value) -> (String, Option<NaiveDate>, Option<
 
 enum ItemOutcome {
     Skipped(String),
-    Done(Result<i64, (i64, String)>),
+    /// The records saved, with a note for the trader, or with why it failed.
+    Done(Result<(i64, Option<String>), (i64, String)>),
+}
+
+/// What a symbol says when its new days were saved and `reason` kept the days
+/// before the stored ones out.
+fn older_days_note(reason: &str) -> String {
+    format!("The new days were downloaded, the older ones were not. {reason}")
 }

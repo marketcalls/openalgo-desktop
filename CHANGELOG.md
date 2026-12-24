@@ -72,6 +72,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   (openalgo#2902), so the option tools work in the evening.
 - **Fyers: a long chart opens where your plan's history starts** instead of
   showing only an error (#261), and `TCS:50` streams 50 levels.
+- **Historify: an incremental download gets the new days also when it starts
+  before your Fyers plan's history.** The refused older days ended it every
+  time. A schedule's run history names the days your plan does not hold.
 - **Zebu: SENSEX and BANKEX are listed** (#271).
 - **Option chain: a price no longer drops to 0.00** when a depth update
   arrives before the first quote (#267, thanks to Kalaiviswa).

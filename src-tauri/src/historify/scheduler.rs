@@ -885,6 +885,7 @@ impl JobHook for Inner {
                             symbols_success: Some(f.completed),
                             symbols_failed: Some(f.failed),
                             records_downloaded: Some(records),
+                            error_message: f.notes.text(),
                             ..Default::default()
                         },
                     )?;

@@ -119,6 +119,15 @@ Feature: Historify
     When an incremental download asks for 25 December to 15 January
     Then the broker is asked for 25 to 31 December and for 11 to 15 January
 
+  # Source: src-tauri/src/historify/jobs/processor.rs
+  # Test: src-tauri/tests/it/historify.rs "days_the_plan_does_not_hold_do_not_keep_the_new_days_out"
+  @FR-HIS-11
+  Scenario: The plan does not hold the days before those stored
+    Given SBIN is stored from 1 to 10 January 2024 and the broker's plan starts on 1 January 2024
+    When an incremental download asks for 1 January 2015 to 15 January 2024
+    Then the days from 11 to 15 January are downloaded
+    And the job says that the older days were not, and why
+
   # Source: src-tauri/src/historify/db/mod.rs
   # Test: src-tauri/src/historify/db/mod.rs "upsert_keeps_last_duplicate_and_refreshes_catalog"
   @FR-HIS-12

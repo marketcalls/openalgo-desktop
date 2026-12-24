@@ -471,6 +471,20 @@ fn chunk_error(from: NaiveDate, to: NaiveDate, e: AppError) -> AppError {
     }
 }
 
+/// The days `from..=to`, all older than every plan holds, were refused.
+/// `NotFound` tells Historify that asking again gives the same answer, so
+/// that newer days are still downloaded.
+fn not_held(from: NaiveDate, to: NaiveDate, e: AppError) -> AppError {
+    let reason = e.client_message();
+    tracing::warn!("Fyers holds no history {}..{}: {}", from, to, reason);
+    AppError::NotFound(format!(
+        "Fyers did not return the history for {} to {} ({}). Your Fyers plan does not seem to go back that far: the Standard plan holds 5 years of daily candles and 1 year of intraday ones.",
+        from.format("%d %b %Y"),
+        to.format("%d %b %Y"),
+        reason.trim_end_matches('.')
+    ))
+}
+
 /// Today in IST (Fyers dates are exchange dates).
 fn today_ist() -> NaiveDate {
     (chrono::Utc::now() + chrono::Duration::seconds(crate::clock::IST_OFFSET_SECS)).date_naive()
@@ -520,7 +534,7 @@ pub async fn get_history(
         match reader.read(from, to).await? {
             Chunk::Candles(candles) => out.extend(candles),
             // Not one day of it is held: why, rather than an empty chart.
-            Chunk::Refused(e) if out.is_empty() => return Err(chunk_error(from, to, e)),
+            Chunk::Refused(e) if out.is_empty() => return Err(not_held(range.0, to, e)),
             Chunk::Refused(e) => {
                 tracing::info!(
                     "Fyers holds no {} history up to {} on this plan ({}); the chart starts after it",
