@@ -66,7 +66,7 @@ async fn read_one(
     levels: usize,
 ) -> Result<(Value, i64)> {
     let instrument = [resolve(b, key).ok_or_else(|| not_in_master(key))?];
-    let mut items = read_items(b, auth, &instrument, levels).await?;
+    let mut items = read_items(&b.api, auth, &instrument, levels).await?;
     let open_interest = read_open_interest(b, auth, &instrument, &items).await?;
     let item = items.remove(key).ok_or_else(|| not_known(key))?;
     Ok((item, open_interest.get(key).copied().unwrap_or(0)))
@@ -102,7 +102,7 @@ pub async fn get_chain_quotes(
     keys: &[QuoteKey],
 ) -> Result<ChainQuotes> {
     let instruments: Vec<Instrument> = keys.iter().filter_map(|key| resolve(b, key)).collect();
-    let items = read_items(b, auth, &instruments, 1).await?;
+    let items = read_items(&b.api, auth, &instruments, 1).await?;
     let open_interest = read_open_interest(b, auth, &instruments, &items).await?;
     let mut out = ChainQuotes::default();
     for key in keys {

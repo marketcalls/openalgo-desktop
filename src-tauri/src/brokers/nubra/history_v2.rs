@@ -266,7 +266,7 @@ impl History<'_> {
         }
         turn(&self.b.history_budget, self.sent).await?;
         self.sent += 1;
-        match read(self.b, self.auth, TIMESERIES, &body).await? {
+        match read(&self.b.api, self.auth, TIMESERIES, &body).await? {
             Answer::Body(v) => self.own_rows(v),
             Answer::Invalid(reason) => Err(self.no_history(&reason)),
             Answer::Denied => Err(session_expired()),

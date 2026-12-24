@@ -102,9 +102,18 @@ pub(crate) struct PendingOtp {
     pub sent_at: Instant,
 }
 
-pub struct NubraBroker {
+/// Nubra's REST API as every part of the adapter calls it, the price feed
+/// included.
+#[derive(Clone)]
+pub(crate) struct Api {
     pub(crate) http: reqwest::Client,
-    pub(crate) base_url: String,
+    base_url: String,
+    /// 429 backoff base (1 s; tests shorten it).
+    retry_base: Duration,
+}
+
+pub struct NubraBroker {
+    pub(crate) api: Api,
     pub(crate) market_ws_url: String,
     pub(crate) order_ws_fallback: String,
     symbols: SymbolResolver,
@@ -115,8 +124,6 @@ pub struct NubraBroker {
     pub(crate) history_budget: Budget,
     /// Open interest by `refId`.
     pub(crate) open_interest: TtlCache<i64, i64>,
-    /// 429 backoff base (1 s; tests shorten it).
-    pub(crate) retry_base: Duration,
     /// The login OTP waiting to be redeemed.
     pub(crate) pending_otp: Mutex<Option<PendingOtp>>,
     /// Lifetime of `pending_otp` (`OTP_TTL`; tests shorten it).
@@ -135,15 +142,17 @@ impl NubraBroker {
         market_ws_url: impl Into<String>,
     ) -> Self {
         Self {
-            http: http::client(),
-            base_url: base_url.into().trim_end_matches('/').to_string(),
+            api: Api {
+                http: http::client(),
+                base_url: base_url.into().trim_end_matches('/').to_string(),
+                retry_base: Duration::from_secs(1),
+            },
             market_ws_url: market_ws_url.into(),
             order_ws_fallback: ORDER_WS_FALLBACK.to_string(),
             symbols,
             loop_pacer: Pacer::per_second(10.0),
             history_budget: history_v2::request_budget(),
             open_interest: market_data_v2::open_interest_cache(),
-            retry_base: Duration::from_secs(1),
             pending_otp: Mutex::new(None),
             otp_ttl: OTP_TTL,
         }
@@ -151,7 +160,7 @@ impl NubraBroker {
 
     /// Shorter waits for tests (429 backoff, history pacing).
     pub fn with_fast_timings(mut self) -> Self {
-        self.retry_base = Duration::from_millis(5);
+        self.api.retry_base = Duration::from_millis(5);
         self.history_budget = Budget::new(Limits {
             windows: vec![Rolling::per_minute(100_000)],
             per_day: None,
@@ -192,7 +201,9 @@ impl NubraBroker {
     pub(crate) fn resolver(&self) -> &SymbolResolver {
         &self.symbols
     }
+}
 
+impl Api {
     pub(crate) fn url(&self, path: &str) -> String {
         format!("{}{}", self.base_url, path)
     }
@@ -515,8 +526,8 @@ impl NubraBroker {
         }
         Ok(Box::new(streaming::NubraOrderFeed::new(
             streaming::OrderUpstream {
-                http: self.http.clone(),
-                base_url: self.base_url.clone(),
+                http: self.api.http.clone(),
+                base_url: self.api.base_url.clone(),
                 fallback_url: self.order_ws_fallback.clone(),
                 session: crate::security::Secret::new(auth.raw()),
             },

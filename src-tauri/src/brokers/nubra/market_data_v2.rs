@@ -20,7 +20,7 @@
 //! (440) is raised.
 
 use super::mapping::{num, round2};
-use super::{mapping, master_contract, refused, session_expired, NubraBroker};
+use super::{mapping, master_contract, refused, session_expired, Api, NubraBroker};
 use crate::brokers::common::book_read::whole;
 use crate::brokers::common::master_contract::parse_oa_expiry;
 use crate::brokers::common::outcome;
@@ -156,17 +156,12 @@ pub(super) enum Answer {
 /// back (web `_post_read`). The shared client repeats a lost GET but never a
 /// POST, which can be an order. Nubra reads its market data by POST, and
 /// nothing that places an order comes through here.
-pub(super) async fn read(
-    b: &NubraBroker,
-    auth: &AuthToken,
-    path: &str,
-    body: &Value,
-) -> Result<Answer> {
-    let sent = b.call(Method::POST, path, auth, Some(body)).await;
+pub(super) async fn read(api: &Api, auth: &AuthToken, path: &str, body: &Value) -> Result<Answer> {
+    let sent = api.call(Method::POST, path, auth, Some(body)).await;
     let (status, v) = match sent {
         Err(AppError::Http(e)) if !e.is_timeout() && outcome::after_send(&e) => {
             tracing::warn!("Nubra's answer to a market data read was lost; asking again");
-            b.call(Method::POST, path, auth, Some(body)).await?
+            api.call(Method::POST, path, auth, Some(body)).await?
         }
         other => other?,
     };
@@ -217,7 +212,7 @@ fn batches(instruments: &[Instrument]) -> Vec<Vec<&Instrument>> {
 
 /// The raw V2 quote of each instrument; one Nubra does not know is left out.
 pub(super) async fn read_items(
-    b: &NubraBroker,
+    api: &Api,
     auth: &AuthToken,
     instruments: &[Instrument],
     levels: usize,
@@ -225,7 +220,7 @@ pub(super) async fn read_items(
     let path = format!("{}?levels={}&dayCandle=true", QUOTES, levels);
     let mut found = HashMap::new();
     for batch in batches(instruments) {
-        let answer = match read(b, auth, &path, &quotes_body(&batch)).await? {
+        let answer = match read(api, auth, &path, &quotes_body(&batch)).await? {
             Answer::Body(v) => v,
             Answer::Denied => return Err(session_expired()),
             // Nubra refuses a well-formed quotes request only when it knows
@@ -364,7 +359,7 @@ async fn open_interest_answer(
     path: &str,
     body: &Value,
 ) -> Result<Option<Value>> {
-    let why = match read(b, auth, path, body).await {
+    let why = match read(&b.api, auth, path, body).await {
         Ok(Answer::Body(v)) => return Ok(Some(v)),
         Ok(Answer::Denied) => "refused to this session".to_string(),
         Ok(Answer::Invalid(reason)) => reason,

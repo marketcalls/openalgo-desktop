@@ -56,6 +56,7 @@ pub async fn place_order(
     }
     let body = json!({"orders": [mapping::place_item(o, ref_id)]});
     let (status, v) = b
+        .api
         .call(Method::POST, "/sentinel/orders/create", auth, Some(&body))
         .await?;
     match intent_id(&v) {
@@ -91,6 +92,7 @@ pub async fn modify_order(
     let id = numeric_order_id(&m.order_id)?;
     let body = json!({"orders": [mapping::modify_item(m, id)]});
     let (status, v) = b
+        .api
         .call(Method::POST, "/sentinel/orders/modify", auth, Some(&body))
         .await?;
     if matches!(status, 200 | 201) {
@@ -111,6 +113,7 @@ pub async fn cancel_order(
     let id = numeric_order_id(order_id)?;
     let body = json!({"orders": [{"orderId": id}]});
     let (status, v) = b
+        .api
         .call(Method::POST, "/sentinel/orders/cancel", auth, Some(&body))
         .await?;
     if matches!(status, 200 | 201 | 204) {
@@ -126,7 +129,7 @@ pub async fn cancel_order(
 /// Raw bucketed order response. BR-03: without its `orders` buckets it is
 /// a book that was not read, never an empty one.
 async fn raw_orders(b: &NubraBroker, auth: &AuthToken) -> Result<Value> {
-    let resp = b.get_ok("/sentinel/orders", auth).await?;
+    let resp = b.api.get_ok("/sentinel/orders", auth).await?;
     if resp.get("orders").is_some_and(Value::is_object) {
         Ok(resp)
     } else {
@@ -168,7 +171,7 @@ async fn raw_positions(
     auth: &AuthToken,
     unread: impl Fn() -> AppError,
 ) -> Result<Value> {
-    let resp = b.get_ok("/sentinel/portfolio/positions", auth).await?;
+    let resp = b.api.get_ok("/sentinel/portfolio/positions", auth).await?;
     let rows = resp
         .as_array()
         .or_else(|| resp.get("portfolio")?.get("positions")?.as_array())
@@ -265,7 +268,7 @@ pub async fn get_positions(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<Posi
 }
 
 pub async fn get_holdings(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<Holding>> {
-    let resp = b.get_ok("/sentinel/portfolio/holdings", auth).await?;
+    let resp = b.api.get_ok("/sentinel/portfolio/holdings", auth).await?;
     // BR-03: without its holdings list the answer is not a book.
     if !resp
         .get("portfolio")

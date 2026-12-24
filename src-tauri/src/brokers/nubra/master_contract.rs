@@ -333,8 +333,11 @@ pub async fn download(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<SymbolDat
     let date = today_ist().format("%Y-%m-%d").to_string();
     let mut rows: Vec<Value> = Vec::new();
     for ex in REFDATA_EXCHANGES {
-        let url = b.url(&format!("/refdata/refdata/{}?exchange={}", date, ex));
+        let url = b
+            .api
+            .url(&format!("/refdata/refdata/{}?exchange={}", date, ex));
         let resp = b
+            .api
             .http
             .get(&url)
             .timeout(DOWNLOAD_TIMEOUT)
@@ -373,8 +376,9 @@ pub async fn download(b: &NubraBroker, auth: &AuthToken) -> Result<Vec<SymbolDat
     let mut out = parse_refdata(&rows);
     drop(rows);
     let idx = b
+        .api
         .http
-        .get(b.url("/public/indexes?format=csv"))
+        .get(b.api.url("/public/indexes?format=csv"))
         .timeout(DOWNLOAD_TIMEOUT)
         .send()
         .await?;
