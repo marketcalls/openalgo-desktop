@@ -41,9 +41,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 ### Brokers
 
 - **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their
-  price and chart again** (#273). AliceBlue changed how its list writes a
-  contract's date ("14th JAN27"), so OpenAlgo stored these contracts under
-  names nothing could find. The names are right after the next contract
+  price and chart** (#273). AliceBlue's list writes a contract's date in its
+  own way ("14th JAN27"), and OpenAlgo stored these contracts under names
+  nothing could find. The names are right after the next contract
   download; remove the old entries from your watchlist and add them again.
 
 ## 1.0.14
