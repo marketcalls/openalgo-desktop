@@ -199,12 +199,12 @@ server installed without `--setup-link`, the same command locks the form
 at any time before the account exists and prints a link.
 
 **Two-factor sign-in is off** until you turn it on, as on OpenAlgo web and
-the desktop app. For a server on the internet it is recommended: on
-**Profile**, **TOTP** tab, enter your password, scan the QR code with an
+the desktop app. For a server on the internet it is recommended: in
+**System**, **Profile**, the **TOTP** tab, enter your password, scan the QR code with an
 authenticator app (Google Authenticator, Microsoft Authenticator, Authy or
 similar) and type the code it shows. From then on every sign-in asks for a
 code from the app. Lost your phone? See
-[Two-factor sign-in](#two-factor-sign-in).
+[Your login](#your-login-setup-two-factor-sign-in-and-a-forgotten-password).
 
 Each run writes a log to `/var/log/openalgo-install/`. Running the installer
 again changes nothing that is already in place and says "Nothing changed:
@@ -671,7 +671,7 @@ finds your domain can reset your password from a browser.
   two-factor sign-in (default no). On an account without two-factor
   sign-in, it offers to turn it on.
 - **Two-factor sign-in** is off unless you turn it on; it is recommended
-  for a server on the internet. Turn it on on **Profile**, **TOTP** tab:
+  for a server on the internet. Turn it on in **System**, **Profile**, **TOTP** tab:
   enter your password, scan the QR code with an authenticator app and type
   the code it shows. The key is shown once, only after your password; a
   new one each time you start. To turn it off there, enter your password

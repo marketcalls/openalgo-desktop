@@ -139,7 +139,7 @@ See [chapter 15](../15-analyzer-mode/README.md).
 
 ### 11. Order mode and the Action Center
 
-Set on the **API Key** page:
+Set in **System**, **API Key**:
 
 - **Auto**: orders from the API and webhooks are placed at once.
 - **Semi-Auto**: they wait in the **Action Center** until you approve them.

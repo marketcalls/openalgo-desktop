@@ -260,7 +260,7 @@ See [chapter 16](../16-tradingview-integration/README.md).
 | Page | Where you meet it |
 | --- | --- |
 | Select Broker (`/broker`) | After sign-in when no broker is logged in |
-| Broker Configuration (`/broker/config`) | From Select Broker, or **Profile**, **Broker** tab |
+| Broker Configuration (`/broker/config`) | From Select Broker, or **System**, **Profile**, **Broker** tab |
 | Port page | At start, when port 5000 is held by another program |
 | Update window | From the upward arrow in the top bar, or **Check for Updates** |
 
@@ -271,7 +271,7 @@ Until a broker is logged in, every page leads to Select Broker except
 
 | Element | Meaning |
 | --- | --- |
-| Toasts (small messages at a corner) | Order placed, filled, rejected; errors. Position, count and duration are set in **Profile**, **Alerts** tab |
+| Toasts (small messages at a corner) | Order placed, filled, rejected; errors. Position, count and duration are set in **System**, **Profile**, **Alerts** tab |
 | Green / red figures | Profit / loss |
 | `--` in place of a figure | OpenAlgo does not have that figure. It is not zero |
 | **Live** / **Paused** badge on Positions and Holdings | Prices are streaming / streaming is paused while the page is hidden |

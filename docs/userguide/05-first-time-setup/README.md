@@ -44,8 +44,8 @@ What happens when you create the account:
 
 - The account exists **only on this computer**. There is one account per
   installation.
-- **Your API key is created at the same time.** Find it later on the **API
-  Key** page.
+- **Your API key is created at the same time.** Find it later in **System**,
+  **API Key**.
 - The keys that encrypt your data are created and locked with your password.
 - The account can be created only from the OpenAlgo Desktop window or a
   browser on the same computer, never from another device.
@@ -99,7 +99,7 @@ and history. Because the old password locked them, you then:
 
 - enter your broker keys again on **Broker Configuration** and log in to your
   broker;
-- copy the new API key from the **API Key** page into every tool that uses it;
+- copy the new API key from **System**, **API Key** into every tool that uses it;
 - set up two-factor sign-in again, if you used it;
 - add your Telegram bot again and pair WhatsApp again, if you used them;
 - open each Flow workflow's **Webhook** settings to give it a new secret,

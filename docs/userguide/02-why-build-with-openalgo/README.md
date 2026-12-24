@@ -109,8 +109,8 @@ Raspberry Pi, use [OpenAlgo web](https://github.com/marketcalls/openalgo).
 | --- | --- |
 | Encrypted secrets | Broker keys, tokens, the API key and the two-factor secret are encrypted; the key that opens them is locked with your password |
 | Locked until you sign in | After the app starts, the API, the market data feed, webhooks and AI clients stay off until you sign in |
-| This computer only | The app listens on `127.0.0.1` unless you allow other devices in **Server Settings** |
-| Two-factor sign-in | Optional authenticator code at sign-in (**Profile**, **TOTP** tab) |
+| This computer only | The app listens on `127.0.0.1` unless you allow other devices in **System**, **Server Settings** |
+| Two-factor sign-in | Optional authenticator code at sign-in (**System**, **Profile**, **TOTP** tab) |
 | Rate limits and lockouts | API rate limits as on the web; repeated failed sign-ins slow down |
 | Signed updates | An update is installed only if its signature matches the key built into the app |
 
