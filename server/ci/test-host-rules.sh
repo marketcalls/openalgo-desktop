@@ -197,6 +197,11 @@ same "the SSH jail does not" "$(ignored sshd)" "127.0.0.1/8 ::1 203.0.113.5"
 cloudflare_published() { echo "104.16.0.0/13 2400:cb00::/32"; }
 setup
 same "with the list Cloudflare publishes now" "$(ignored openalgo-signin)" "127.0.0.1/8 ::1 203.0.113.5 10.1.0.0/16 104.16.0.0/13 2400:cb00::/32"
+# Run again while Cloudflare does not answer: the jail keeps the list it has.
+OPENALGO_JAIL_FILE="${site_dir}/openalgo.conf"
+cloudflare_published() { :; }
+setup
+same "without an answer, the list the jail has" "$(ignored openalgo-signin)" "127.0.0.1/8 ::1 203.0.113.5 10.1.0.0/16 104.16.0.0/13 2400:cb00::/32"
 SIGNIN_JAIL=no
 setup
 same "without the sign-in jail there is no such list" "$(grep -c "104.16.0.0" "${site_dir}/openalgo.conf")" 0

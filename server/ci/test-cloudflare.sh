@@ -162,6 +162,12 @@ fi
 # in the file changed. The library's own put_host_file writes it.
 export CASE="${CASE}"'
     OPENALGO_JAIL_FILE="${T}/jail"
+    fail2ban-client() {
+        case "$*" in
+            "status openalgo-signin") printf "Status for the jail: openalgo-signin\n|- Filter\n|  \`- Total failed:     12\n\`- Actions\n   |- Currently banned: 4\n   \`- Banned IP list:   %s\n" "${BANNED:-}" ;;
+            "set openalgo-signin unbanip "*) call "unban $2 $4" ;;
+        esac
+    }
     eval "$(sed -n "/^put_host_file() {/,/^}/p" "$(cat "${T}/library")")"'
 jail="${tmp}/jail" mark="# Cloudflare's proxy, never banned here (update.sh keeps it current):"
 jail_file() {
@@ -197,6 +203,33 @@ for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
         bad "Without an answer from Cloudflare, after ${how} the jail is: $(cat "$jail")"
     fi
 done
+# The jail knows a newer list than the one OpenAlgo ships, and this instance
+# has none yet: without an answer the shipped one must not take its place.
+host
+# shellcheck disable=SC2086 # one argument per network
+list $changed
+jail_file "" "$own" > "$jail"
+run update.sh --force || bad "update.sh failed."
+cp "$jail" "${tmp}/before"
+rm "${tmp}/list"
+if [ ! -e "$file" ] && on && [ "$(trusted)" = "$known " ] && cmp -s "$jail" "${tmp}/before" && grep -q "198.41.0.0/17" "$jail"; then
+    ok "cloudflare on for the first time, without an answer: a newer list in the jail stays"
+else
+    bad "The first cloudflare on without an answer left the jail as: $(cat "$jail")"
+fi
+# fail2ban keeps a ban when the address becomes one it ignores: the visitors
+# behind that Cloudflare address would stay locked out for the rest of it.
+host
+jail_file "" "$own" > "$jail"
+: > "${tmp}/running/fail2ban"
+if BANNED="198.51.100.7 104.21.32.1 2606:4700::6810:1 2001:db8::9" run update.sh --force \
+    && [ "$(grep '^unban ' "${tmp}/calls" | tr '\n' ';')" = "unban openalgo-signin 104.21.32.1;unban openalgo-signin 2606:4700::6810:1;" ] \
+    && [ "$(grep -n '^reload fail2ban' "${tmp}/calls" | cut -d: -f1)" -lt "$(grep -n '^unban ' "${tmp}/calls" | sed -n '1s/:.*//p')" ] \
+    && said "104.21.32.1" && ! said "198.51.100.7"; then
+    ok "a Cloudflare address banned before is let in again, and no other"
+else
+    bad "With Cloudflare's addresses banned, update.sh did not lift just those."
+fi
 host
 rm "${tmp}/list"
 jail_file "" "$own" > "$jail"

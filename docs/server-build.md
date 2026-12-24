@@ -1220,9 +1220,15 @@ the website and in the guides keep working. The other files (nginx, compose,
    takes its place and the trader's own additions stay
    (`jail_sparing_cloudflare`). `update.sh` and `cloudflare on` bring it up to
    date in a jail that is on, 1.0.14's included, and reload fail2ban only when
-   it changed (`signin_jail_cloudflare`). The price: a guesser who comes
-   through Cloudflare is not banned by fail2ban, only slowed by OpenAlgo's
-   own sign-in limits.
+   it changed (`signin_jail_cloudflare`). While Cloudflare's list cannot be
+   read, the one in the jail stays, also when the installer runs again. A
+   reload keeps the bans there are, so those on Cloudflare's addresses are
+   lifted after it (`unban_cloudflare`). **The price:** guesses that come from
+   Cloudflare's network are not banned by fail2ban, only slowed by OpenAlgo's
+   own sign-in limits (5 a minute for an address, 20 a minute and 100 an hour
+   for the account). That holds for a site that is not behind Cloudflare too:
+   anyone can send requests from that network, for example with a Worker. In
+   1.0.14 such a site's jail banned them.
 10. SSH is not changed, except root's password sign-in when the trader
     answers yes to the question in step 1 (`sshd -t` and `sshd -T` checked,
     the file removed if another setting decides).

@@ -111,7 +111,10 @@ open `https://<your domain>/setup` and fill in the form (see
    (`sudo openalgo-ctl cloudflare on`): nginx then
    sees Cloudflare's addresses and no visitor's. Cloudflare's addresses are
    never blocked at the sign-in, also when you move a domain behind
-   Cloudflare later: blocking one would block every visitor. Answer no if
+   Cloudflare later: blocking one would block every visitor. So fail2ban does
+   not stop guesses sent through Cloudflare's network, also where your domain
+   does not use Cloudflare; OpenAlgo's own sign-in limits slow them down.
+   Answer no if
    any other proxy or CDN sits in front of the
    server. The proxies a site reads the visitor from are never blocked;
    a site that trusts too wide a network as its proxy (wider than /8, or
@@ -744,7 +747,7 @@ it up so that only you can use it:
 | nginx lets go of a client that sends its request too slowly (15 s for the headers, 60 s of silence) and refuses paths that start with a dot (`/.env`, `/.git`) | A flood of slow connections cannot tie up the server, and scanners find nothing |
 | Webhook addresses, which carry their secret, are never written to nginx's logs, and no address is logged with its query string (where the SDK sends the API key) | A log file does not give away a webhook or an API key |
 | OpenAlgo takes the visitor's address only from nginx (one header, from the one trusted address), so limits, sign-in attempts and bans count per visitor | One bad client cannot use up everyone's sign-in attempts or get you banned |
-| At most 20 failed sign-ins a minute and 100 an hour at the account from the whole internet; an address or browser that signed in in the last 30 days is not held by that limit, only by its own | Guessing your password from many addresses stays slow, and the guessers cannot lock you out, also after a restart. While they keep at it, a browser that never signed in here, on an address that never did, has to wait: use one that did, or block the attackers (the fail2ban sign-in jail, or your firewall) |
+| At most 20 failed sign-ins a minute and 100 an hour at the account from the whole internet; an address or browser that signed in in the last 30 days is not held by that limit, only by its own | Guessing your password from many addresses stays slow, and the guessers cannot lock you out, also after a restart. While they keep at it, a browser that never signed in here, on an address that never did, has to wait: use one that did, or block the attackers: the fail2ban sign-in jail does, except for guesses that come from Cloudflare's network, which it never blocks, also when your domain is not behind Cloudflare. If it is not, your firewall can block that network |
 | The account is created on the site's setup form by whoever opens it first, as on OpenAlgo web, then the form is closed for good; with `--setup-link`, only with the one-time link the installer printed; reset only over SSH | Open your site right after the install. With `--setup-link` a fresh server cannot be claimed by whoever finds it first |
 | Two-factor sign-in (TOTP) is off by default, as on OpenAlgo web, and recommended: Profile shows its key only after your password, once, and turns it on only after a code from the app | With it on, a leaked password alone does not open your broker account |
 | Locked after every restart | Your broker keys and API key are encrypted with your password, never kept in a file or the environment. A copied disk or backup does not give them away |
@@ -755,7 +758,7 @@ it up so that only you can use it:
 | Security updates install by themselves every day (`unattended-upgrades`, from Ubuntu's or Debian's security archive only); no automatic reboot; `needrestart` never restarts OpenAlgo or Docker after an update | Known holes are closed without you, and an update never locks OpenAlgo in the middle of a session. Docker itself is not updated automatically |
 | Kernel network settings (`/etc/sysctl.d/90-openalgo-hardening.conf`): spoofed and source-routed packets dropped, no ICMP redirects, SYN-flood protection, kernel addresses and log hidden from other users. Forwarding, which Docker needs, is left alone | Common network tricks do not work against the server |
 | The system journal, where OpenAlgo logs, keeps at most 1 GB, unless you set your own size; nginx's logs are rotated by nginx's own logrotate | Logs cannot fill the disk |
-| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, and never for Cloudflare's addresses: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone |
+| fail2ban for SSH, if you chose it; for OpenAlgo's sign-in too only if you also chose that, and never for Cloudflare's addresses: only wrong passwords and codes count, never a request another site's page makes your browser send, and a ban closes only HTTP and HTTPS | Password-guessing is slowed down, nobody can get you banned, and a proxy in front is never banned for everyone. Guesses sent through Cloudflare's network are held by OpenAlgo's own limits alone |
 | SSH is not changed unless you say yes to making root key-only | You keep signing in the way you do today |
 
 **What the installer leaves to you:** sign in to SSH with a key rather than

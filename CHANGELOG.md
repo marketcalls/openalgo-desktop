@@ -110,8 +110,10 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   watch the sign-in and later put your domain behind Cloudflare's proxy, ten
   wrong passwords could block one of Cloudflare's addresses, and many
   visitors with it, for an hour. `update.sh` adds Cloudflare's addresses to a
-  server where this is already on and keeps the list up to date. SSH is
-  protected as before.
+  server where this is already on, lifts such a block if there is one, and
+  keeps the list up to date. Password guesses sent through Cloudflare's network
+  are then held by OpenAlgo's own sign-in limits only, also where your domain
+  does not use Cloudflare. SSH is protected as before.
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 

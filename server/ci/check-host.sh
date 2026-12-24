@@ -222,6 +222,26 @@ check_nginx() {
     [ "$cross" = 0 ] && ok "cross-site sign-in requests are not counted" || bad "${cross} cross-site sign-in requests met nginx's limit."
 }
 
+# A server as 1.0.14 left it, without Cloudflare's addresses in the jail, that
+# has banned one of them: what update.sh does there lifts that ban alone.
+check_unban() {
+    # shellcheck disable=SC2016 # expanded by that bash
+    bash -c 'set -euo pipefail
+        . "$1"
+        before=$(jail_sparing_cloudflare "" < "$OPENALGO_JAIL_FILE" | grep -vF "$JAIL_CLOUDFLARE")
+        printf "%s\n" "$before" > "$OPENALGO_JAIL_FILE"
+        systemctl reload fail2ban
+        fail2ban-client set openalgo-signin banip 104.21.32.1
+        fail2ban-client set openalgo-signin banip 198.51.100.7
+        fail2ban-client status openalgo-signin
+        signin_jail_cloudflare' check_unban "${here}/../install/lib/common.sh" > /tmp/f2b.txt || bad "Cloudflare's addresses did not come into the jail: $(cat /tmp/f2b.txt)"
+    grep -Eq 'Banned IP list:.*104\.21\.32\.1' /tmp/f2b.txt || bad "The test did not ban Cloudflare's address: $(cat /tmp/f2b.txt)"
+    fail2ban-client status openalgo-signin | sed -n 's/.*Banned IP list:[[:space:]]*//p' > /tmp/f2b.txt
+    ! grep -qwF 104.21.32.1 /tmp/f2b.txt && grep -qwF 198.51.100.7 /tmp/f2b.txt \
+        && ok "a Cloudflare address banned before is let in again, and no other" || bad "After the list of Cloudflare's addresses came, the jail bans: $(cat /tmp/f2b.txt)"
+    fail2ban-client set openalgo-signin unbanip 198.51.100.7 > /dev/null || true
+}
+
 check_fail2ban() {
     local domain="$1" log line
     step "fail2ban, as a trader answering yes"
@@ -242,6 +262,7 @@ check_fail2ban() {
     grep -qF 173.245.48.0/20 /tmp/f2b.txt && ok "Cloudflare is never banned at the sign-in" || bad "fail2ban's sign-in jail would ban Cloudflare's proxy."
     fail2ban-client get sshd ignoreip > /tmp/f2b.txt
     ! grep -qF 173.245.48.0/20 /tmp/f2b.txt || bad "The SSH jail spares Cloudflare too."
+    check_unban
     line=$(grep 'POST /auth/login ' "$log" | tail -n 1)
     [ -n "$line" ] || { bad "No sign-in line in ${log}."; return; }
     echo "$line" | sed -E 's/" [0-9]{3} /" 401 /' > /tmp/signin-401.log
