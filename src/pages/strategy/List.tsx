@@ -274,7 +274,7 @@ export default function StrategyList() {
         {error ? (
           <div className="p-3 xl:p-4">
             <Note tone="loss" as="p">
-              Failed to load strategies. Check the backend logs.
+              Failed to load strategies. This page tries again every 30 seconds.
             </Note>
           </div>
         ) : isLoading ? (

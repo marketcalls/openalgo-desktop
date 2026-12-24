@@ -256,3 +256,15 @@ describe('BrokerTOTP after a login', () => {
     expect(screen.queryByText('dashboard')).not.toBeInTheDocument()
   })
 })
+
+describe('BrokerTOTP notes', () => {
+  // Keys are saved in the app: there is no .env file to put them in.
+  it('sends an IndMoney trader to Broker Configuration for the Client ID', () => {
+    renderAt('/broker/indmoney/totp')
+    const note = screen.getByText(/Set up TOTP once at indstocks\.com/)
+    expect(note).toHaveTextContent(
+      'save the Client ID shown there on the Broker Configuration page'
+    )
+    expect(note).not.toHaveTextContent('BROKER_API_KEY')
+  })
+})

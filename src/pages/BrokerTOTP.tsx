@@ -148,7 +148,7 @@ const brokerFields: Record<string, BrokerConfig> = {
     ],
     callbackUrl: '/indmoney/callback',
     warning:
-      'Set up TOTP once at indstocks.com > API Trading > Access Tokens, and put the Client ID shown there in BROKER_API_KEY. Token generation is limited to 1 request per 60 seconds, and 5 wrong codes in 15 minutes locks it for 15 minutes.',
+      'Set up TOTP once at indstocks.com > API Trading > Access Tokens, and save the Client ID shown there on the Broker Configuration page. Token generation is limited to 1 request per 60 seconds, and 5 wrong codes in 15 minutes locks it for 15 minutes.',
   },
   kotak: {
     fields: [

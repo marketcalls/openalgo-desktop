@@ -116,3 +116,25 @@ describe('strategy list P&L', () => {
     expect(row).not.toHaveTextContent('-19.50')
   })
 })
+
+describe('strategy list that could not be read', () => {
+  it('says it tries again every 30 seconds, and does', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      rest.get.mockRejectedValue(new Error('offline'))
+      renderList()
+      expect(await screen.findByText(/This page tries again every 30 seconds/)).toBeInTheDocument()
+
+      rest.get.mockImplementation((url: string) =>
+        Promise.resolve({
+          data: { data: url === '/strategy/api/strategies' ? [stoppedStrategy] : [] },
+        })
+      )
+      await vi.advanceTimersByTimeAsync(30_000)
+      expect(await screen.findByRole('link', { name: 'test stat' })).toBeInTheDocument()
+      expect(screen.queryByText(/Failed to load strategies/)).not.toBeInTheDocument()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})

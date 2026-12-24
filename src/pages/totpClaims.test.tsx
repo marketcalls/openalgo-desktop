@@ -57,6 +57,26 @@ describe('TOTP claims', () => {
     expect(text).toContain('the codes OpenAlgo asks for when two-factor sign-in is on')
   })
 
+  // One person uses the desktop: there is no administrator to ask.
+  it('says what to do when the TOTP setup could not be loaded', async () => {
+    const answer = client.get.getMockImplementation()
+    client.get.mockImplementation(async (url: string) =>
+      url === '/auth/profile-data'
+        ? {
+            data: {
+              status: 'success',
+              data: { username: 'trader', qr_code: null, totp_secret: null },
+            },
+          }
+        : answer?.(url)
+    )
+    window.history.pushState({}, '', '/profile?tab=totp')
+    render(<Profile />)
+    const alert = (await screen.findByText('TOTP Not Available')).parentElement
+    expect(alert).toHaveTextContent('Log out, sign in again and open this tab.')
+    expect(alert).not.toHaveTextContent('administrator')
+  })
+
   it('the setup page offers two-factor sign-in, not TOTP password resets', () => {
     render(<Setup />)
     const text = document.body.textContent ?? ''

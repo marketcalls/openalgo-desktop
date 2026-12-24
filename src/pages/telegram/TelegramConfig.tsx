@@ -268,7 +268,7 @@ function SetupGuide() {
               Telegram
             </li>
             <li>Paste the token above and click "Save Configuration"</li>
-            <li>Start the bot from the dashboard</li>
+            <li>Go back to the Telegram Bot page and choose "Start Bot"</li>
             <li>
               Open your bot in Telegram and send <code className={CODE}>/start</code>
             </li>
