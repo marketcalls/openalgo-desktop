@@ -420,6 +420,7 @@ const SQL_FORMATS: &[(&str, usize, &str)] = &[
     ("db/sqlite/strategy_portfolio.rs", 2, "constant column list"),
     ("db/sqlite/symbol.rs", 3, "the master's column list and column expressions"),
     ("db/sqlite/symbol_renames.rs", 3, "the tables a rename updates"),
+    ("db/sqlite/symbol_renames/ordinal_date.rs", 1, "the tables with saved symbols and their date columns"),
     ("db/sqlite/user.rs", 2, "constant column list"),
     ("db/sqlite/webui.rs", 1, "migration table and column names"),
     ("device_auth/store/grants.rs", 3, "constant column list"),

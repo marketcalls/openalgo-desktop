@@ -1211,5 +1211,6 @@ async fn registry_lists_dhan_and_dhan_sandbox() {
     assert!(ids.contains(&"dhan_sandbox".to_string()));
     let b = reg.get("dhan").unwrap();
     assert_eq!(b.login_kind(), LoginKind::Redirect { param: "tokenId" });
-    assert_eq!(b.capabilities().depth_levels, &[5, 20]);
+    // 200 needs the Data APIs Pro plan (web 4412057c8).
+    assert_eq!(b.capabilities().depth_levels, &[5, 20, 200]);
 }

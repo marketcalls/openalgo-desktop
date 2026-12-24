@@ -392,7 +392,16 @@ fn a_command_that_fails_shows_the_cause() {
     std::fs::write(data.join("openalgo.db"), "not a database, ".repeat(512)).unwrap();
     let (status, said) = run_with_input(&["config", "--data", arg, "show"], "");
     assert!(!status.success(), "{}", said);
-    assert!(said.contains("could not open its data folder"), "{}", said);
+    assert!(
+        said.contains("OpenAlgo could not open your data in "),
+        "{}",
+        said
+    );
+    assert!(
+        said.contains("openalgo.db is damaged. Nothing was deleted."),
+        "{}",
+        said
+    );
     assert!(
         said.contains("ERROR Could not open the data folder"),
         "{}",

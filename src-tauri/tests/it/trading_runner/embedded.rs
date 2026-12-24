@@ -191,6 +191,11 @@ async fn ended_at_once(t: &T, host: &EmbeddedHost, run: &str) -> String {
     })
     .await;
     until(AT_ONCE, "its thread to end", || host.open_count() == 0).await;
+    // The run leaves the list first, then its log gets the reason.
+    until(AT_ONCE, "its reason in the log", || {
+        log_of(t, run).contains("=== Stopped: ")
+    })
+    .await;
     let said = log_of(t, run);
     assert_eq!(said.matches("=== Stopped: ").count(), 1, "{}", said);
     said
