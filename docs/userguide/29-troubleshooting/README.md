@@ -11,6 +11,7 @@ the two places in the app that tell you what is wrong: **Diagnostics** and the
 - [Broker sign-in fails](../../user/troubleshooting.md#broker-sign-in-fails)
 - [Master contract errors](../../user/troubleshooting.md#master-contract-errors)
 - [Historify says some changes could not be recovered](../../user/troubleshooting.md#historify-says-some-changes-could-not-be-recovered)
+- [A Historify download left some days out](../../user/troubleshooting.md#a-historify-download-left-some-days-out)
 - [Quitting OpenAlgo, and when the computer sleeps](../../user/troubleshooting.md#quitting-openalgo-and-when-the-computer-sleeps)
 - [Another device, a firewall, or a tunnel](../../user/troubleshooting.md#another-device-a-firewall-or-a-tunnel)
 - [Your API client says the API key is invalid](../../user/troubleshooting.md#your-api-client-says-the-api-key-is-invalid)

@@ -7,6 +7,7 @@
 - [Broker sign-in fails](#broker-sign-in-fails)
 - [Master contract errors](#master-contract-errors)
 - [Historify says some changes could not be recovered](#historify-says-some-changes-could-not-be-recovered)
+- [A Historify download left some days out](#a-historify-download-left-some-days-out)
 - [Another device, a firewall, or a tunnel](#another-device-a-firewall-or-a-tunnel)
 - [Your API client says the API key is invalid](#your-api-client-says-the-api-key-is-invalid)
 - [OpenAlgo could not open your data](#openalgo-could-not-open-your-data)
@@ -197,6 +198,28 @@ changes are kept, not deleted, in a file named
 `historify.duckdb.wal.unreplayable-<date and time>` in your data folder; you
 can delete it once you are satisfied nothing is missing. Then choose
 **Resolve** on the alert to clear it from the Health Monitor page.
+
+## A Historify download left some days out
+
+Open **Data**, **Historify**, then the **Download Jobs** tab. From 1.0.15 a job
+says in its own row what it could not download, or why it failed. **A job marked
+completed can still have left days out**: read the line under it before you
+backtest on that data.
+
+- **"Fyers did not return the history for ... to ... Your Fyers plan does not
+  seem to go back that far"**: Fyers holds 5 years of daily candles and 1 year of
+  intraday ones on its Standard plan. The older days cannot be downloaded on that
+  plan, and trying again gives the same answer. With **Incremental Download** on,
+  the new days are still downloaded. (Before 1.0.15 they were not: download that
+  symbol once more if its data stops too early.)
+- **"The same goes for 2 more symbols"**: the line names the first symbol only;
+  others in the job have the same gap.
+- **A job that failed, or completed with errors**: read its reason, then choose
+  **Retry**. It downloads the failed symbols again.
+
+For a scheduled download, open the **Scheduler** tab and choose **View history**
+(the chart button in the schedule's row): **Recent Executions** says the same
+about each run.
 
 ## Quitting OpenAlgo, and when the computer sleeps
 
