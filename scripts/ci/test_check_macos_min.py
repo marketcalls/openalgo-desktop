@@ -27,15 +27,19 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import check_macos_min as check  # noqa: E402
 
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..")
-# The first macOS that can show the page: macOS 12's web engine (Safari 15)
-# cannot read the script it starts with.
-FIRST_WITH_A_PAGE = "13"
-# Pages a trader reads before installing.
+# The first macOS that can show the page. The script it starts with has a class
+# static block, which the web engine reads from Safari 16.4 on: macOS 13.0 to
+# 13.2 stay blank as macOS 12 does.
+FIRST_WITH_A_PAGE = "13.3"
+# Pages a trader reads to learn whether this Mac can run the app.
 SYSTEM_PAGES = (
     "README.md",
+    "docs/user/troubleshooting.md",
+    "docs/user/updating.md",
     "docs/userguide/03-system-requirements/README.md",
     "docs/userguide/04-installation/README.md",
     "docs/userguide/30-faqs/README.md",
+    "src/pages/Faq.tsx",
 )
 
 
@@ -49,12 +53,12 @@ class TheClaim(unittest.TestCase):
         self.assertGreaterEqual(check.version(check.claim()), check.version(FIRST_WITH_A_PAGE))
 
     def test_the_pages_a_trader_reads_name_the_claim(self):
-        major = check.version(check.claim())[0]
+        claim = check.version(check.claim())
         for page in SYSTEM_PAGES:
             with self.subTest(page):
-                named = [int(n) for n in re.findall(r"macOS (\d+)(?:\.\d+)?(?: \(\w+\))? or later", read(page))]
+                named = re.findall(r"macOS (\d+(?:\.\d+)*)(?: \(\w+\))? or later", read(page))
                 self.assertTrue(named, "no 'macOS <version> or later'")
-                self.assertEqual(set(named), {major})
+                self.assertEqual({check.version(n) for n in named}, {claim})
 
 
 class TheApps(unittest.TestCase):

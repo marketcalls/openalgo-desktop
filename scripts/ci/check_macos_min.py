@@ -4,8 +4,8 @@
     python3 scripts/ci/check_macos_min.py <OpenAlgo Desktop.app> [...]
 
 The claim is bundle.macOS.minimumSystemVersion in src-tauri/tauri.conf.json,
-which README "Supported systems" states (macOS 13: the page that fills the
-window needs a newer Safari engine than macOS 12 has, issue #260). For each
+which README "Supported systems" states (macOS 13.3: the page that fills the
+window needs the Safari 16.4 engine that came with it, issue #260). For each
 app:
 
 - Info.plist's LSMinimumSystemVersion equals the claim, so the Finder and

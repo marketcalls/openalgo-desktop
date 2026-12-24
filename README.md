@@ -151,7 +151,7 @@ desktop, and it trades only while it is open.
 | Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed. |
 | Windows Server Core, Nano Server | Not supported | No desktop to show the app in. |
 | 32-bit Windows, Windows 8.1 and older | Not supported | No installer is built for them. |
-| macOS 13 (Ventura) or later, Apple Silicon or Intel | Supported | Pick the `.dmg` for your chip. On macOS 13, first install macOS's own updates (13.3 or newer): the app's window needs the web engine that came with them. |
+| macOS 13.3 (Ventura) or later, Apple Silicon or Intel | Supported | Pick the `.dmg` for your chip. On macOS 13.0 to 13.2, first install macOS's own updates: the app's window needs the web engine that came with 13.3. |
 | macOS 12 (Monterey) and older | Not supported from 1.0.15 | macOS does not open the app: [what you can do](docs/user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app). |
 | Ubuntu 22.04 or later, Debian 12 or later, Linux Mint 21 or later, 64-bit (x64) | Supported | WebKitGTK 4.1 and GTK 3: `sudo apt install ./<file>.deb` installs them. The AppImage needs them and FUSE 2 installed. |
 | Ubuntu 22.04 or later, Debian 12 or later, 64-bit ARM (ARM64), for example an ARM laptop or virtual machine | Supported | As for x64 Linux above. |

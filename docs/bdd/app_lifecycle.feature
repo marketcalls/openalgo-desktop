@@ -33,7 +33,7 @@ Feature: Starting, quitting, sleeping and updating
   # Test: scripts/ci/test_check_macos_min.py "test_an_info_plist_that_lets_an_older_macos_in_is_refused"
   @FR-APP-36 @desktop
   Scenario: A Mac that cannot show OpenAlgo's pages
-    Given a Mac with macOS 12
+    Given a Mac with macOS 12, or with 13.0 to 13.2
     When the trader opens OpenAlgo Desktop
     Then macOS says that the app needs a newer version, in place of a blank window
 

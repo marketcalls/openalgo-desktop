@@ -120,10 +120,10 @@ never a release marked as a pre-release. So:
 
 ## A release that needs a newer system
 
-1.0.15 needs macOS 13 (`bundle.macOS.minimumSystemVersion`). **Nothing in the
+1.0.15 needs macOS 13.3 (`bundle.macOS.minimumSystemVersion`). **Nothing in the
 update chain knows that.** `latest.json` names no system version, the update
 plugin (2.14.1) reads none from it, and the app compares version numbers
-only, so a 1.0.14 on macOS 10.15 to 12 is told about 1.0.15. What then
+only, so a 1.0.14 on macOS 10.15 to 13.2 is told about 1.0.15. What then
 happens, read from the code and not seen on such a Mac:
 
 - The trader cannot install it from inside the app. Only the app's window has
@@ -137,7 +137,9 @@ happens, read from the code and not seen on such a Mac:
   the data folder, which 1.0.14 no longer opens.
 - The release notes are the one thing such a trader reads, in the update
   dialog in a browser and on the release page. A release that raises the
-  minimum says so in the first lines of its `CHANGELOG.md` section.
+  minimum says so in the first lines of its `CHANGELOG.md` section, and tells
+  the trader who works in a browser to keep the version they have. After
+  publishing, check that `notes` in `latest.json` starts with those lines.
 
 A small and safe way for later releases, not built (it adds a field to the
 update manifest, which is the maintainer's to decide): `updater_manifest.py`

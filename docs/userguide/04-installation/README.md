@@ -64,10 +64,9 @@ Installer" first, then run the OpenAlgo setup.
 
 ### macOS
 
-OpenAlgo Desktop needs macOS 13 (Ventura) or later. **About This Mac** in the
-Apple menu shows yours. On macOS 13, install macOS's own updates first (13.3
-or newer), or the window stays blank. On macOS 12 and older the app does not
-open: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app).
+OpenAlgo Desktop needs macOS 13.3 (Ventura) or later. **About This Mac** in the
+Apple menu shows yours. On macOS 13.0 to 13.2, install macOS's own updates
+first. On an older macOS the app does not open: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app).
 
 1. Open the `.dmg` file.
 2. Drag **OpenAlgo Desktop** to **Applications**.
@@ -269,7 +268,7 @@ the data folder above (back it up first if you may come back).
 | Windows: "Windows protected your PC" | **More info**, then **Run anyway** |
 | Windows: "This app can't run on your PC" after installing | The ARM64 app was installed on an x64 PC. Run the `_x64-setup.exe`; if it offers to uninstall the old copy first, leave **Delete the application data** unticked. Your account and data stay |
 | macOS: "cannot be opened" or "unidentified developer" | Right-click, **Open**, or **Privacy & Security**, **Open Anyway** |
-| macOS 12 or older: macOS says the app needs a newer version | OpenAlgo Desktop needs macOS 13 or later: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app) |
+| macOS says the app needs a newer version of macOS | OpenAlgo Desktop needs macOS 13.3 or later: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app) |
 | macOS: "is damaged and can't be opened" | `xattr -dr com.apple.quarantine "/Applications/OpenAlgo Desktop.app"` |
 | Linux AppImage: FUSE missing | `sudo apt install libfuse2` (`libfuse2t64` on Ubuntu 24.04), or use the `.deb` |
 | Linux: WebKitGTK 4.1 not found | Install the `.deb` with `apt`, which pulls it in; Ubuntu 20.04 and Debian 11 are too old |

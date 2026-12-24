@@ -41,9 +41,11 @@ Choose **Update** in the update window. OpenAlgo then:
 | Linux AppImage (x64 or ARM64) | Replaces the `.AppImage` file you started, then starts it again. |
 | Linux `.deb` | Not updated in place; see below. |
 
-**On a Mac, 1.0.15 and later need macOS 13 or later.** The check does not look
-at your macOS version, so a Mac with macOS 12 or older is told about them too.
-Do not install them there: macOS does not open the app
+**On a Mac, 1.0.15 and later need macOS 13.3 or later.** The check in 1.0.14
+does not look at your macOS version, so an older Mac is told about them too.
+Do not install them there: macOS does not open the app. If you use 1.0.14 in
+Chrome because its window is blank, choose **Later**, and leave out the advice
+to open OpenAlgo Desktop to install the update
 ([what you can do](troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app)).
 
 Your account, settings, broker keys, strategies, sandbox data and Historify
