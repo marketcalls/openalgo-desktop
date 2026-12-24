@@ -17,12 +17,12 @@ crate-type = ["lib"]
 # Desktop only: the server build (feature `server`) generates no Tauri
 # context and runs no Tauri build step.
 [build-dependencies]
-tauri-build = { version = "2", features = [], optional = true }
+tauri-build = { version = "2.8", features = [], optional = true }
 
 [dependencies]
 # Tauri framework: the desktop build only (feature `desktop`). The server
 # build links no Tauri, GTK or WebKit (docs/server-build.md, W1).
-tauri = { version = "2", features = [], optional = true }
+tauri = { version = "2.13", features = [], optional = true }
 tauri-plugin-shell = { version = "2", optional = true }
 # Native confirmation for account reset (called from Rust only; no JS permission)
 tauri-plugin-dialog = { version = "2.8", optional = true }
@@ -208,12 +208,11 @@ memmap2 = "0.9.11"
 # malloc_trim: freed heap pages given back once a minute (services::heap).
 libc = "0.2"
 # The main window's WebKitGTK settings for voice (microphone and WebRTC):
-# the version wry pins, already built for the window. The pin also holds
-# tauri on 2.12: tauri 2.13 (wry 0.58) moves to webkit2gtk 3 and gtk 0.19.
-# Moving it is the tauri 2.13 change, with @tauri-apps/api and cli in
-# package.json and their hold in .github/dependabot.yml.
+# the major version wry uses (0.58: webkit2gtk 3), already built for the
+# window. The types cross into tauri's, so a tauri that moves to another
+# major version moves this too.
 # Desktop only (feature `desktop`).
-webkit2gtk = { version = "=2.0.2", features = ["v2_38"], optional = true }
+webkit2gtk = { version = "3", features = ["v2_38"], optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # Thread count for the health monitor (proc_pidinfo).
