@@ -3,7 +3,6 @@
 //! account data.
 
 use super::auth::{mask_phone, normalize_totp, totp_candidates};
-use super::data::{self, chunk_days, history_body, history_query_target};
 use super::mapping::{self, *};
 use super::master_contract::{parse_indexes, parse_refdata};
 use super::proto;
@@ -16,7 +15,6 @@ use crate::brokers::common::streaming::{
 };
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use serde_json::{json, Value};
-use std::collections::BTreeMap;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -363,120 +361,6 @@ fn timestamps_format_like_the_web() {
     );
     assert_eq!(format_timestamp(&json!("garbage")), "garbage");
     assert_eq!(format_timestamp(&Value::Null), "");
-}
-
-// ---------------------------------------------------------------------------
-// Market data
-// ---------------------------------------------------------------------------
-
-#[test]
-fn quote_and_depth_from_order_books() {
-    let key = QuoteKey::new("NSE", "RELIANCE");
-    let q = data::quote_from_orderbook(&key, &j(fixture!("orderbook_l1.json"))).unwrap();
-    assert_eq!(
-        (q.ltp, q.bid, q.ask, q.close),
-        (1426.5, 1426.0, 1427.0, 1430.1)
-    );
-    assert_eq!((q.bid_qty, q.ask_qty, q.volume), (100, 200, 1234567));
-    assert_eq!((q.open, q.high, q.low, q.oi), (0.0, 0.0, 0.0, 0));
-    assert_eq!(q.change, -3.6);
-    assert!(data::quote_from_orderbook(&key, &json!({})).is_none());
-
-    let d = data::depth_from_orderbook(&key, &j(fixture!("orderbook_l5.json"))).unwrap();
-    assert_eq!(d.bids.len(), 5);
-    assert_eq!(d.asks.len(), 5);
-    assert_eq!(d.bids[0].price, 1426.0);
-    assert_eq!(d.bids[3], DepthLevel::default());
-    assert_eq!(d.asks[4].price, 1427.2);
-    // The web totals every level it was sent (six asks here).
-    assert_eq!((d.total_buy_qty, d.total_sell_qty), (303, 1215));
-    assert_eq!(
-        (d.open, d.high, d.low, d.prev_close),
-        (1420.0, 1430.0, 1410.0, 1430.1)
-    );
-}
-
-#[test]
-fn history_query_and_chunks() {
-    assert_eq!(chunk_days("1s"), 1);
-    assert_eq!(chunk_days("1m"), 30);
-    assert_eq!(chunk_days("5m"), 60);
-    assert_eq!(chunk_days("1h"), 90);
-    assert_eq!(chunk_days("D"), 3650);
-    assert_eq!(chunk_days("W"), 1000);
-    assert_eq!(chunk_days("M"), 1500);
-    assert_eq!(
-        history_query_target("NIFTY", "NSE_INDEX"),
-        Some(("NSE", "INDEX"))
-    );
-    assert_eq!(
-        history_query_target("NIFTY27OCT2625000CE", "NFO"),
-        Some(("NSE", "OPT"))
-    );
-    assert_eq!(
-        history_query_target("NIFTY27OCT26FUT", "NFO"),
-        Some(("NSE", "FUT"))
-    );
-    assert_eq!(
-        history_query_target("SENSEX30OCT2682000PE", "BFO"),
-        Some(("BSE", "OPT"))
-    );
-    assert_eq!(
-        history_query_target("CRUDEOIL19OCT26FUT", "MCX"),
-        Some(("MCX", "FUT"))
-    );
-    assert_eq!(history_query_target("SBIN", "BSE"), Some(("BSE", "STOCK")));
-    assert_eq!(history_query_target("X", "CDS"), None);
-
-    let b = history_body("NSE", "STOCK", "RELIANCE", "a", "b", "1m");
-    assert_eq!(
-        b,
-        json!({"query": [{"exchange": "NSE", "type": "STOCK", "values": ["RELIANCE"],
-            "fields": ["open", "high", "low", "close", "tick_volume"],
-            "startDate": "a", "endDate": "b", "interval": "1m",
-            "intraDay": false, "realTime": false}]})
-    );
-    let idx = history_body("NSE", "INDEX", "NIFTY", "a", "b", "1d");
-    assert_eq!(
-        idx["query"][0]["fields"],
-        json!(["open", "high", "low", "close"])
-    );
-}
-
-#[test]
-fn history_candles_are_merged_from_field_series() {
-    let mut c = BTreeMap::new();
-    data::merge_chart(&j(fixture!("timeseries.json")), "RELIANCE", &mut c).unwrap();
-    let out = data::finish_candles(c.clone(), "1m");
-    assert_eq!(out.len(), 2);
-    assert_eq!(out[0].timestamp, 1759463100);
-    assert_eq!(
-        (
-            out[0].open,
-            out[0].high,
-            out[0].low,
-            out[0].close,
-            out[0].volume
-        ),
-        (1420.0, 1422.0, 1419.0, 1421.0, 5000)
-    );
-    assert_eq!(out[1].volume, 3200);
-    // Daily candles land on midnight UTC and collapse.
-    let daily = data::finish_candles(c, "D");
-    assert_eq!(daily.len(), 1);
-    assert_eq!(daily[0].timestamp, 1759449600);
-
-    let mut none = BTreeMap::new();
-    assert_eq!(
-        data::merge_chart(
-            &json!({"error": "invalid field tick_volume"}),
-            "X",
-            &mut none
-        ),
-        Err("invalid field tick_volume".to_string())
-    );
-    data::merge_chart(&json!({"message": "charts", "result": []}), "X", &mut none).unwrap();
-    assert!(none.is_empty());
 }
 
 // ---------------------------------------------------------------------------

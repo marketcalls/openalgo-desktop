@@ -3,15 +3,14 @@
 //! token, then the MPIN), the same through the `/nubra/callback` routes,
 //! the unrouted TOTP path (with the leading-zero retry), V3 intent-order
 //! bodies in paise, bucketed books
-//! normalised to OpenAlgo symbols, funds, margin, quotes, depth, index
-//! snapshot over a fake market socket, history chunking, the master
-//! contract, and the order-update stream through the loopback relay.
+//! normalised to OpenAlgo symbols, funds, margin, the master contract, and
+//! the order-update stream through the loopback relay. Quotes, depth and
+//! history are in `nubra_v2`.
 
 use axum::body::Bytes;
 use axum::http::{HeaderMap, Method, StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
-use chrono::NaiveDate;
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::mapping::{Exchange, Product};
 use openalgo_desktop_lib::brokers::common::streaming::{FeedEvent, Message};
@@ -179,14 +178,6 @@ fn route(fake: &Fake, s: &Seen) -> Response {
             ok(fixture!("holdings.json"))
         }
         ("GET", "/sentinel/portfolio/user_funds_and_margin") => ok(fixture!("funds.json")),
-        ("GET", "/orderbooks/72329") => {
-            if s.query.contains("levels=5") {
-                ok(fixture!("orderbook_l5.json"))
-            } else {
-                ok(fixture!("orderbook_l1.json"))
-            }
-        }
-        ("POST", "/charts/timeseries") => ok(fixture!("timeseries.json")),
         ("GET", "/userinfo") => ok(json!({"env_info": {
             "user_ws_url": fake.order_ws.lock().clone(),
             "market_ws_url": "wss://unused"
@@ -240,14 +231,14 @@ async fn serve(fake: Arc<Fake>) -> String {
     format!("http://{}", addr)
 }
 
-pub(super) fn frame(name: &str) -> Vec<u8> {
+fn frame(name: &str) -> Vec<u8> {
     let v: Value = serde_json::from_str(fixture!("feed_frames.json")).unwrap();
     hex::decode(v[name].as_str().unwrap()).unwrap()
 }
 
 /// A WebSocket server that checks the session headers, records every text
 /// frame and answers the n-th with `replies[n]`, if there is one.
-pub(super) async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
+async fn ws_server(replies: Vec<Vec<u8>>, texts: Arc<Mutex<Vec<String>>>) -> String {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("ws://{}", l.local_addr().unwrap());
     tokio::spawn(async move {
@@ -1081,115 +1072,6 @@ async fn cancel_all_and_close_all() {
         ),
         (json!(99999), json!("BUY"), json!(75))
     );
-}
-
-#[tokio::test]
-async fn quotes_depth_and_index_snapshot() {
-    let fake = Arc::new(Fake::default());
-    let host = serve(fake.clone()).await;
-    let subs = Arc::new(Mutex::new(Vec::new()));
-    let market = ws_server(vec![frame("bucket"), frame("index")], subs.clone()).await;
-    let b = NubraBroker::with_urls(master(), host, market).with_fast_timings();
-    let auth = AuthToken::new("SESS1");
-
-    let q = b
-        .get_quote(&auth, &QuoteKey::new("NSE", "RELIANCE"))
-        .await
-        .unwrap();
-    assert_eq!((q.ltp, q.bid, q.ask), (1426.5, 1426.0, 1427.0));
-    assert!(fake.calls("/orderbooks/72329")[0]
-        .query
-        .contains("levels=1"));
-
-    let d = b
-        .get_market_depth(&auth, &QuoteKey::new("NSE", "RELIANCE"))
-        .await
-        .unwrap();
-    assert_eq!(d.bids.len(), 5);
-    assert_eq!(d.asks[0].price, 1427.0);
-
-    let mq = b
-        .get_multiquotes(
-            &auth,
-            &[
-                QuoteKey::new("NSE", "RELIANCE"),
-                QuoteKey::new("NSE", "NOPE"),
-            ],
-        )
-        .await
-        .unwrap();
-    assert!(mq[0].data.is_some());
-    assert!(mq[1].error.is_some());
-
-    // Index: one-shot index_bucket (the open) and index (the previous
-    // close) subscriptions on the market socket, under the short name, and
-    // both released (web openalgo#2798, #2810).
-    let n = b
-        .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(
-        (n.ltp, n.open, n.high, n.close),
-        (25012.35, 24900.0, 25100.0, 24888.0)
-    );
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while subs.lock().len() < 4 && std::time::Instant::now() < deadline {
-        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
-    }
-    let sent = subs.lock().clone();
-    assert_eq!(
-        sent,
-        [
-            r#"batch_subscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
-            r#"batch_subscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
-            r#"batch_unsubscribe SESS1 index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
-            r#"batch_unsubscribe SESS1 index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
-        ]
-    );
-    // Index depth is empty, as on the web.
-    let d = b
-        .get_market_depth(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(d.ltp, 0.0);
-
-    // Unreachable socket: zeros, not an error.
-    let b2 = NubraBroker::with_urls(master(), "http://127.0.0.1:1", "ws://127.0.0.1:1")
-        .with_fast_timings();
-    let z = b2
-        .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(z.ltp, 0.0);
-}
-
-#[tokio::test]
-async fn history_is_chunked_and_paced() {
-    let (b, fake, auth) = setup().await;
-    let req = HistoryRequest {
-        key: QuoteKey::new("NSE", "RELIANCE"),
-        interval: "1m".into(),
-        start: NaiveDate::from_ymd_opt(2025, 8, 1).unwrap(),
-        end: NaiveDate::from_ymd_opt(2025, 9, 15).unwrap(),
-    };
-    let c = b.get_history(&auth, &req).await.unwrap();
-    assert_eq!(c.len(), 2);
-    assert_eq!(c[0].timestamp, 1759463100);
-    let calls = fake.calls("/charts/timeseries");
-    assert_eq!(calls.len(), 2);
-    let q0 = &calls[0].body["query"][0];
-    assert_eq!(q0["startDate"], "2025-08-01T00:00:00.000Z");
-    assert_eq!(q0["endDate"], "2025-08-30T23:59:59.000Z");
-    assert_eq!(q0["interval"], "1m");
-    assert_eq!(q0["type"], "STOCK");
-    assert_eq!(
-        calls[1].body["query"][0]["startDate"],
-        "2025-08-31T00:00:00.000Z"
-    );
-
-    let mut bad = req.clone();
-    bad.interval = "4h".into();
-    assert!(b.get_history(&auth, &bad).await.is_err());
 }
 
 #[tokio::test]

@@ -18,9 +18,10 @@
 pub mod auth;
 mod data;
 mod funds;
+mod history_v2;
 pub mod mapping;
+mod market_data_v2;
 pub mod master_contract;
-mod option_chains;
 mod orders;
 pub mod proto;
 #[cfg(test)]
@@ -29,13 +30,15 @@ pub mod streaming;
 #[cfg(test)]
 mod tests;
 
+use crate::brokers::common::history::SessionReader;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::brokers::common::ratelimit::Pacer;
+use crate::brokers::common::ratelimit::{Budget, Limits, Pacer, Rolling};
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use crate::brokers::{AuthResponse, Broker, BrokerCredentials};
+use crate::cache::TtlCache;
 use crate::error::{AppError, Result};
 use crate::security::Secret;
 use async_trait::async_trait;
@@ -107,12 +110,13 @@ pub struct NubraBroker {
     symbols: SymbolResolver,
     /// Sequential loops (cancel-all, close-all) at 10 ops/s.
     pub(crate) loop_pacer: Pacer,
-    /// Historical data: 60 requests a minute.
-    pub(crate) history_pacer: Pacer,
+    /// The history requests of a minute, the open interest of futures
+    /// included.
+    pub(crate) history_budget: Budget,
+    /// Open interest by `refId`.
+    pub(crate) open_interest: TtlCache<i64, i64>,
     /// 429 backoff base (1 s; tests shorten it).
     pub(crate) retry_base: Duration,
-    /// How long a one-shot feed snapshot waits (web 2 s).
-    pub(crate) snapshot_wait: Duration,
     /// The login OTP waiting to be redeemed.
     pub(crate) pending_otp: Mutex<Option<PendingOtp>>,
     /// Lifetime of `pending_otp` (`OTP_TTL`; tests shorten it).
@@ -137,20 +141,22 @@ impl NubraBroker {
             order_ws_fallback: ORDER_WS_FALLBACK.to_string(),
             symbols,
             loop_pacer: Pacer::per_second(10.0),
-            history_pacer: Pacer::per_second(1.0),
+            history_budget: history_v2::request_budget(),
+            open_interest: market_data_v2::open_interest_cache(),
             retry_base: Duration::from_secs(1),
-            snapshot_wait: Duration::from_secs(2),
             pending_otp: Mutex::new(None),
             otp_ttl: OTP_TTL,
         }
     }
 
-    /// Shorter waits for tests (429 backoff, history pacing, snapshots).
+    /// Shorter waits for tests (429 backoff, history pacing).
     pub fn with_fast_timings(mut self) -> Self {
         self.retry_base = Duration::from_millis(5);
-        self.history_pacer = Pacer::per_second(1000.0);
+        self.history_budget = Budget::new(Limits {
+            windows: vec![Rolling::per_minute(100_000)],
+            per_day: None,
+        });
         self.loop_pacer = Pacer::per_second(1000.0);
-        self.snapshot_wait = Duration::from_millis(400);
         self
     }
 
@@ -323,6 +329,7 @@ impl Broker for NubraBroker {
 
     async fn on_logout(&self) {
         *self.pending_otp.lock() = None;
+        self.open_interest.clear();
     }
 
     fn supported_exchanges(&self) -> &'static [Exchange] {
@@ -332,7 +339,7 @@ impl Broker for NubraBroker {
     fn capabilities(&self) -> Capabilities {
         Capabilities {
             history: true,
-            multiquotes_batch: false,
+            multiquotes_batch: true,
             margin: true,
             gtt: false,
             streaming: true,
@@ -454,7 +461,20 @@ impl Broker for NubraBroker {
     }
 
     async fn get_history(&self, auth: &AuthToken, req: &HistoryRequest) -> Result<Vec<Candle>> {
-        data::get_history(self, auth, req).await.map_err(redact)
+        history_v2::get_history(self, auth, req, None)
+            .await
+            .map_err(redact)
+    }
+
+    async fn get_history_in_sessions(
+        &self,
+        auth: &AuthToken,
+        req: &HistoryRequest,
+        session: SessionReader,
+    ) -> Result<Vec<Candle>> {
+        history_v2::get_history(self, auth, req, Some(session))
+            .await
+            .map_err(redact)
     }
 
     fn history_session_bar_seconds(&self, req: &HistoryRequest) -> Option<i64> {

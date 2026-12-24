@@ -10,6 +10,6 @@ mod fivepaisa;
 mod iiflcapital;
 mod indmoney;
 mod nubra;
-mod nubra_after_close;
+mod nubra_v2;
 mod secrets;
 mod tradejini;

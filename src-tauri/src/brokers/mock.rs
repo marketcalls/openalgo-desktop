@@ -4,6 +4,7 @@
 //! records the call, so a test can assert what a service sent. Available to
 //! other test crates through the `test-support` feature.
 
+use super::common::history::SessionReader;
 use super::common::mapping::{Exchange, Product};
 use super::common::streaming::{
     BrokerFeed, FeedEvent, FeedSubscription, Message, OrderFeed, OrderUpdate, WsRequest,
@@ -189,6 +190,10 @@ pub struct MockBroker {
     /// `history_session_bar_seconds` answers this (Nubra's bars outside
     /// the session).
     pub session_bar_seconds: Mutex<Option<i64>>,
+    /// The session of the first day of a history, as the history service
+    /// told it (`get_history_in_sessions`); read with `session_bar_seconds`
+    /// set.
+    pub session_told: Mutex<Option<(i64, i64)>>,
     /// History answers by interval, ahead of `history` (the session grid
     /// asks for a finer interval than the caller).
     pub history_by_interval: Mutex<HashMap<String, Vec<Candle>>>,
@@ -297,6 +302,7 @@ impl MockBroker {
             trims_after_close: Mutex::new(false),
             session_grid: Mutex::new(false),
             session_bar_seconds: Mutex::new(None),
+            session_told: Mutex::new(None),
             history_by_interval: Mutex::new(HashMap::new()),
             history_by_symbol: Mutex::new(HashMap::new()),
             gtt: Mutex::new(None),
@@ -752,6 +758,18 @@ impl Broker for MockBroker {
             return Ok(bars.clone());
         }
         out(&self.history, Vec::new)
+    }
+
+    async fn get_history_in_sessions(
+        &self,
+        auth: &AuthToken,
+        req: &HistoryRequest,
+        session: SessionReader,
+    ) -> Result<Vec<Candle>> {
+        if self.session_bar_seconds.lock().is_some() {
+            *self.session_told.lock() = session(req.start)?;
+        }
+        self.get_history(auth, req).await
     }
 
     fn history_trims_after_close(&self, _: &HistoryRequest) -> bool {

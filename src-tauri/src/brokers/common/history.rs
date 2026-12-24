@@ -7,8 +7,15 @@
 
 use crate::brokers::types::Candle;
 use crate::clock::IST_OFFSET_SECS;
+use crate::error::Result;
 use chrono::{NaiveDate, NaiveTime};
 use std::collections::HashMap;
+use std::sync::Arc;
+
+/// Reads an exchange's session on a day from the market calendar, as `(open,
+/// close)` epoch seconds, `None` when it has none. It reads the database: an
+/// adapter calls it on the blocking pool.
+pub type SessionReader = Arc<dyn Fn(NaiveDate) -> Result<Option<(i64, i64)>> + Send + Sync>;
 
 /// Inclusive date ranges of at most `max_days` days covering `[start, end]`.
 pub fn chunks(start: NaiveDate, end: NaiveDate, max_days: i64) -> Vec<(NaiveDate, NaiveDate)> {

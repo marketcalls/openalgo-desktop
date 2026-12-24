@@ -278,7 +278,7 @@ fn s(v: &Value, k: &str) -> String {
     }
 }
 
-fn num(v: &Value, k: &str) -> f64 {
+pub(super) fn num(v: &Value, k: &str) -> f64 {
     match v.get(k) {
         Some(Value::Number(n)) => n.as_f64().unwrap_or(0.0),
         Some(Value::String(x)) => x.trim().parse().unwrap_or(0.0),
@@ -602,7 +602,7 @@ pub fn trade_book(resp: &Value, symbols: &SymbolResolver) -> Vec<Trade> {
         .collect()
 }
 
-fn round2(v: f64) -> f64 {
+pub(super) fn round2(v: f64) -> f64 {
     (v * 100.0).round() / 100.0
 }
 

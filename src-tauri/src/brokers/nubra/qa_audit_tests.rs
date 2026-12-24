@@ -1,13 +1,12 @@
 //! Ports of the web's Nubra QA-audit tests (openalgo#2798, #2810):
-//! `test_nubra_master_contract.py`, `test_nubra_history.py`,
-//! `test_nubra_quotes_prev_close.py`, `test_nubra_websocket_subscriptions.py`
-//! and `test_nubra_margin.py`, their inputs as JSON fixtures under
+//! `test_nubra_master_contract.py`, the session cases of
+//! `test_nubra_history.py`, `test_nubra_websocket_subscriptions.py` and
+//! `test_nubra_margin.py`, their inputs as JSON fixtures under
 //! `tests/fixtures/brokers/nubra/qa_audit/`. Feed frames are built here with
 //! nanosecond timestamps and broker names.
 
-use super::data::{self, IndexSnapshot};
 use super::master_contract::{missing_segments, newest_listing_wins, parse_indexes, parse_refdata};
-use super::proto::{self, MarketFrame};
+use super::proto;
 use super::streaming::{self, NubraFeed};
 use super::{mapping, NubraBroker};
 use crate::brokers::common::history::{keep_session_candles, session_exchange};
@@ -19,8 +18,7 @@ use crate::brokers::types::{Candle, HistoryRequest, QuoteKey, SymbolData};
 use crate::brokers::Broker;
 use chrono::{NaiveDate, NaiveTime};
 use prost::Message as _;
-use serde_json::{json, Value};
-use std::collections::BTreeMap;
+use serde_json::Value;
 
 macro_rules! fixture {
     ($name:literal) => {
@@ -233,84 +231,6 @@ fn a_candle_moved_to_the_open_merges_with_one_already_there() {
     assert_eq!(out, [bar("09:15", 10.0, 13.0, 9.0, 12.0, 12, 2)]);
 }
 
-#[test]
-fn a_future_history_asks_for_and_carries_its_open_interest() {
-    let v = j(fixture!("timeseries.json"));
-    let fut = data::history_body("NSE", "FUT", "NIFTY26DECFUT", "a", "b", "1m");
-    assert_eq!(
-        fut["query"][0]["fields"],
-        json!([
-            "open",
-            "high",
-            "low",
-            "close",
-            "tick_volume",
-            "cumulative_oi"
-        ])
-    );
-    let opt = data::history_body("MCX", "OPT", "X", "a", "b", "1m");
-    assert!(opt["query"][0]["fields"]
-        .as_array()
-        .unwrap()
-        .contains(&json!("cumulative_oi")));
-    for kind in ["STOCK", "INDEX"] {
-        let body = data::history_body("NSE", kind, "X", "a", "b", "1m");
-        assert!(
-            !body["query"][0]["fields"]
-                .as_array()
-                .unwrap()
-                .contains(&json!("cumulative_oi")),
-            "{kind}"
-        );
-    }
-    let mut c = BTreeMap::new();
-    data::merge_chart(&v["future_with_oi"], "NIFTY26DECFUT", &mut c).unwrap();
-    let out = data::finish_candles(c, "1m");
-    let got: Vec<(i64, f64, i64, i64)> = out
-        .iter()
-        .map(|c| (c.timestamp, c.close, c.volume, c.oi))
-        .collect();
-    assert_eq!(got, [(1_796_960_700, 26050.0, 150, 11_561_160)]);
-}
-
-#[test]
-fn a_window_before_the_contract_listed_is_empty_not_an_error() {
-    let v = j(fixture!("timeseries.json"));
-    let mut c = BTreeMap::new();
-    assert_eq!(
-        data::merge_chart(&v["no_candles"], "NIFTY26DECFUT", &mut c),
-        Ok(())
-    );
-    assert!(c.is_empty());
-    // An empty early window does not hide a later one's candles.
-    data::merge_chart(&v["future_with_oi"], "NIFTY26DECFUT", &mut c).unwrap();
-    assert_eq!(c.len(), 1);
-    // Any other rejection is still reported.
-    assert_eq!(
-        data::merge_chart(&v["other_rejection"], "NIFTY26DECFUT", &mut BTreeMap::new()),
-        Err("invalid field cumulative_oi".to_string())
-    );
-}
-
-#[test]
-fn a_negative_tick_volume_is_zero_with_its_prices() {
-    let v = j(fixture!("timeseries.json"));
-    let mut c = BTreeMap::new();
-    data::merge_chart(&v["negative_volume"], "NIFTY26DECFUT", &mut c).unwrap();
-    let out = data::finish_candles(c, "5m");
-    let got: Vec<(i64, f64, i64)> = out
-        .iter()
-        .map(|c| (c.timestamp, c.close, c.volume))
-        .collect();
-    assert_eq!(got, [(1_797_005_700, 26050.0, 0)]);
-}
-
-#[test]
-fn second_and_daily_history_are_fetched_in_nubras_largest_windows() {
-    assert_eq!(data::chunk_days("1s"), 1);
-    assert_eq!(data::chunk_days("D"), 3650);
-}
-
 // ---------------------------------------------------------------------------
 // Margin (test_nubra_margin.py)
 // ---------------------------------------------------------------------------
@@ -338,7 +258,7 @@ fn margin_amounts_are_converted_from_paise_to_rupees() {
 }
 
 // ---------------------------------------------------------------------------
-// Index quote (test_nubra_quotes_prev_close.py)
+// Feed (test_nubra_websocket_subscriptions.py)
 // ---------------------------------------------------------------------------
 
 fn index_entry(name: &str, value: i64, prev_close: i64, ts: i64) -> proto::WebSocketMsgIndex {
@@ -362,93 +282,6 @@ fn index_frame(entries: Vec<proto::WebSocketMsgIndex>) -> Vec<u8> {
     };
     proto::wrap("BatchWebSocketIndexMessage", m.encode_to_vec())
 }
-
-fn bucket_frame(name: &str, open: i64, close: i64) -> Vec<u8> {
-    let m = proto::BatchWebSocketIndexBucketMessage {
-        timestamp: 0,
-        indexes: vec![proto::WebSocketMsgIndexBucket {
-            indexname: name.into(),
-            exchange: "NSE".into(),
-            open,
-            high: close + 100,
-            low: open - 100,
-            close,
-            cumulative_volume: 5,
-            ..Default::default()
-        }],
-        instruments: Vec::new(),
-    };
-    proto::wrap("BatchWebSocketIndexBucketMessage", m.encode_to_vec())
-}
-
-fn decoded(raw: &[u8]) -> MarketFrame {
-    proto::decode_market(raw).unwrap()
-}
-
-#[test]
-fn an_index_quote_carries_the_index_channels_previous_close() {
-    let wanted = [data::feed_name("NIFTY")];
-    let mut snap = IndexSnapshot::default();
-    // The candle channel alone has the open but no previous close: the
-    // quote was always 0 before (QA QT-05).
-    snap.apply(
-        &decoded(&bucket_frame("Nifty 50", 2_585_525, 2_595_230)),
-        &wanted,
-    );
-    assert!(snap.complete(false));
-    assert!(!snap.complete(true));
-    assert_eq!(snap.quote().unwrap().close, 0.0);
-
-    snap.apply(
-        &decoded(&index_frame(vec![index_entry(
-            "NIFTY", 2_595_230, 2_592_180, 0,
-        )])),
-        &wanted,
-    );
-    assert!(snap.complete(true));
-    let q = snap.quote().unwrap();
-    assert_eq!((q.ltp, q.open, q.close), (25952.3, 25855.25, 25921.8));
-    assert_eq!((q.high, q.low), (25957.3, 25947.3));
-    assert_eq!(q.change, 30.5);
-    // Once the index channel has spoken the candle only moves the open.
-    snap.apply(
-        &decoded(&bucket_frame("NIFTY", 2_585_000, 2_600_000)),
-        &wanted,
-    );
-    let q = snap.quote().unwrap();
-    assert_eq!((q.ltp, q.open), (25952.3, 25850.0));
-}
-
-#[test]
-fn an_index_snapshot_holds_both_channels_under_the_short_name() {
-    let subs = data::index_snapshot_frames("batch_subscribe", "TOK", "NIFTY", "NSE");
-    assert_eq!(
-        subs,
-        [
-            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["NIFTY"]} 1m NSE"#,
-            r#"batch_subscribe TOK index {"instruments":[],"indexes":["NIFTY"]} NSE"#,
-        ]
-    );
-    let unsubs = data::index_snapshot_frames("batch_unsubscribe", "TOK", "SENSEX", "BSE");
-    assert!(unsubs[0].starts_with("batch_unsubscribe TOK index_bucket "));
-    assert!(unsubs[1].starts_with("batch_unsubscribe TOK index "));
-}
-
-#[test]
-fn nothing_for_another_index_reaches_a_snapshot() {
-    let mut snap = IndexSnapshot::default();
-    snap.apply(
-        &decoded(&index_frame(vec![index_entry(
-            "SENSEX", 8_000_000, 7_990_000, 0,
-        )])),
-        &[data::feed_name("NIFTY")],
-    );
-    assert!(snap.quote().is_none());
-}
-
-// ---------------------------------------------------------------------------
-// Feed (test_nubra_websocket_subscriptions.py)
-// ---------------------------------------------------------------------------
 
 fn listed() -> Vec<FeedSubscription> {
     let v = j(fixture!("feed.json"));
@@ -638,11 +471,10 @@ impl std::io::Write for LogBuf {
     }
 }
 
-/// Every subscribe, unsubscribe and index snapshot frame carries the
-/// session token; none of it is logged, at any level this crate logs at.
+/// Every subscribe and unsubscribe frame carries the session token, and every
+/// request its header; none of it is logged, at any level this crate logs at.
 #[tokio::test]
 async fn no_session_token_reaches_the_log() {
-    use futures_util::StreamExt;
     const TOKEN: &str = "SENTINELSESSION9f3a";
     let buf = LogBuf::default();
     let writer = buf.clone();
@@ -669,28 +501,24 @@ async fn no_session_token_reaches_the_log() {
     f.unsubscribe_frames(&listed());
     f.parse(&Message::Text("Invalid Token".into()));
 
-    // An index quote over a market socket that answers nothing.
-    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let url = format!("ws://{}", l.local_addr().unwrap());
-    let server = tokio::spawn(async move {
-        while let Ok((tcp, _)) = l.accept().await {
-            if let Ok(mut ws) = tokio_tungstenite::accept_async(tcp).await {
-                while let Some(Ok(_)) = ws.next().await {}
-            }
-        }
-    });
+    // A quote and a history whose requests fail.
     let symbols = SymbolResolver::new();
     symbols.load(parse_indexes(
         "EXCHANGE,INDEX_SYMBOL,ZANSKAR_INDEX_SYMBOL,INDEX_NAME\nNSE,NIFTY,NIFTY,Nifty 50\n",
     ));
-    let b = NubraBroker::with_urls(symbols, "http://127.0.0.1:1", url).with_fast_timings();
+    let b = NubraBroker::with_urls(symbols, "http://127.0.0.1:1", "ws://127.0.0.1:1")
+        .with_fast_timings();
     let auth = crate::brokers::types::AuthToken::new(TOKEN);
-    let q = b
-        .get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
-        .await
-        .unwrap();
-    assert_eq!(q.ltp, 0.0);
-    server.abort();
+    let key = QuoteKey::new("NSE_INDEX", "NIFTY");
+    assert!(b.get_quote(&auth, &key).await.is_err());
+    let day = NaiveDate::from_ymd_opt(2026, 12, 11).unwrap();
+    let req = HistoryRequest {
+        key,
+        interval: "1m".into(),
+        start: day,
+        end: day,
+    };
+    assert!(b.get_history(&auth, &req).await.is_err());
 
     let out = String::from_utf8_lossy(&buf.0.lock()).to_string();
     assert!(

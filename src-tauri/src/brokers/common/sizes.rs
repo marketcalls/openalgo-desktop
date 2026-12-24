@@ -7,6 +7,7 @@
 //! frame made from the row then carries them, as doubles, as the web does.
 //! A broker that gives none (every other one) keeps the numbers it had.
 
+use crate::brokers::common::history::SessionReader;
 use crate::brokers::common::streaming::Number;
 use crate::brokers::types::{
     AuthToken, Candle, HistoryRequest, MarketDepth, Quote, QuoteKey, QuoteResult,
@@ -193,14 +194,20 @@ pub async fn depth(
 }
 
 /// `broker`'s candles for `req`, with their exact volumes where it has them.
+/// `session` reads the market calendar for a broker that asks session by
+/// session.
 pub async fn history(
     broker: &dyn Broker,
     auth: &AuthToken,
     req: &HistoryRequest,
+    session: SessionReader,
 ) -> Result<(Vec<Candle>, Volumes)> {
     match broker.exact_market_data() {
         Some(exact) => exact.exact_history(auth, req).await,
-        None => Ok((broker.get_history(auth, req).await?, Volumes::new())),
+        None => {
+            let candles = broker.get_history_in_sessions(auth, req, session).await?;
+            Ok((candles, Volumes::new()))
+        }
     }
 }
 
