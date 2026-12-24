@@ -612,4 +612,12 @@ fn a_text_frame_is_loggable() {
         r#""bad token <redacted>\nretry""#
     );
     assert_eq!(loggable(&"x".repeat(9000), &auth).len(), LOGGED_TEXT + 2);
+
+    // An address holds it encoded.
+    let auth = AuthToken::new("s3/cr+et=");
+    let echoed = "no such feed: /ws?token=s3%2Fcr%2Bet%3D (s3/cr+et=)";
+    assert_eq!(
+        loggable(echoed, &auth),
+        r#""no such feed: /ws?token=<redacted> (<redacted>)""#
+    );
 }

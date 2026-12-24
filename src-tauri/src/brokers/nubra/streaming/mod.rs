@@ -69,10 +69,12 @@ async fn socket_address(
         tracing::warn!("Nubra gave no {} for this session", name);
         return Err(PrepareError::Unavailable);
     };
-    let token = url::form_urlencoded::Serializer::new(String::new())
-        .append_pair("token", auth.raw())
-        .finish();
-    Ok(Secret::new(format!("{}?{}", address, token)))
+    Ok(Secret::new(format!("{}?token={}", address, in_address(auth))))
+}
+
+/// The session token as an address holds it.
+fn in_address(auth: &AuthToken) -> String {
+    url::form_urlencoded::byte_serialize(auth.raw().as_bytes()).collect()
 }
 
 /// The handshake for the address [`socket_address`] read. No header goes with
@@ -84,9 +86,11 @@ fn handshake(address: Option<&Secret>) -> Result<WsRequest> {
 }
 
 /// What a text frame says, as it may be logged: shortened, control characters
-/// escaped, and without the session token.
+/// escaped, and without the session token, also as our address held it: Nubra
+/// may name the address it refuses.
 fn loggable(text: &str, auth: &AuthToken) -> String {
     let start: String = text
+        .replace(&in_address(auth), REDACTED)
         .replace(auth.raw(), REDACTED)
         .chars()
         .take(LOGGED_TEXT)
