@@ -164,7 +164,7 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 - **The v3 look** (OpenAlgo web 701f3032f, with aa42fcee4, eeb62c7a5 and 93e2b1fb2): the side rail, the status strip, the Live light, Live dark and Analyzer looks, the bundled fonts, and the phone and tablet layouts. Signing in to several brokers keeps the desktop's own flow, and desktop-only screens take the new look too. The Agent's pages get the new frame and colours, and their new layout with the rest of the Agent in 1.0.16.
 - **Web changes after e82472bb4:** Nubra after the close, 30-level depth for Upstox Plus, 200-level depth for Dhan Data APIs Pro and long Fyers history, in [web-sync/sync-2026-12-23.md](web-sync/sync-2026-12-23.md).
-- **Desktop issues:** #271 (Zebu SENSEX and BANKEX), #261 (Fyers charts), #260 (a blank window on macOS 12: macOS 13 is the minimum from 1.0.15), #262 (Amibroker live data), #253 (a resting stop after its position closes), #250, #251 and #252 (XTS and Noren).
+- **Desktop issues:** #271 (Zebu SENSEX and BANKEX), #261 (Fyers charts), #260 (a blank window on macOS 12: macOS 13 is the minimum from 1.0.15), #262 (Amibroker live data), #253 (a stop order left after its position closes: the app tells of it and cancels nothing), #250, #251 and #252 (XTS and Noren).
 - **Desktop pull requests to review:** #267, #243 and #229.
 - **Open web pull requests** are carried once they are merged on the web.
 
