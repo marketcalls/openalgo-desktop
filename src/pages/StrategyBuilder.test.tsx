@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, configure, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -6,6 +6,11 @@ import type { PortfolioEntry } from '@/api/strategy-portfolio'
 import { useBrokerStore } from '@/stores/brokerStore'
 import type { OptionChainResponse, OptionData } from '@/types/option-chain'
 import StrategyBuilder from './StrategyBuilder'
+
+// The whole page is drawn for each test, up to 3 seconds on an idle machine.
+// The usual limits (5 seconds a test, 1 second a find) fail on a busy one.
+vi.setConfig({ testTimeout: 20_000 })
+configure({ asyncUtilTimeout: 5_000 })
 
 const mocks = vi.hoisted(() => ({
   apiPost: vi.fn(),
