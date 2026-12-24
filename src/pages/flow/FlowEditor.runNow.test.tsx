@@ -234,6 +234,18 @@ describe('Run Now and a mode that is not what the page shows', () => {
     const question = await screen.findByRole('dialog', { name: 'Run Opening range breakout?' })
     expect(question).toHaveTextContent('could not check')
     expect(question).toHaveTextContent('can place real orders with your broker')
+    expect(question).not.toHaveTextContent('has run yet')
+    expect(api.executeWorkflow).not.toHaveBeenCalled()
+  })
+
+  it('says that nothing has run when the mode cannot be read after the answer', async () => {
+    const user = await openEditor()
+    await pressRunNow(user)
+    const run = await screen.findByRole('button', { name: 'Run in Live mode' })
+    mode = null
+    await user.click(run)
+    const again = await screen.findByRole('dialog', { name: 'Run Opening range breakout?' })
+    expect(again).toHaveTextContent('Nothing has run yet. OpenAlgo could not check')
     expect(api.executeWorkflow).not.toHaveBeenCalled()
   })
 })

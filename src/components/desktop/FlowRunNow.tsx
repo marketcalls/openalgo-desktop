@@ -48,7 +48,7 @@ const WHERE = {
   },
   unknown: {
     title: '',
-    switched: '',
+    switched: 'Nothing has run yet. ',
     orders:
       'OpenAlgo could not check whether it is in Live or Analyzer mode. In Live mode the workflow can place real orders with your broker.',
     run: 'Run workflow',

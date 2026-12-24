@@ -144,6 +144,7 @@ Feature: Flow
   # Source: src/components/desktop/FlowRunNow.tsx
   # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks again when Live became Analyzer before the answer"
   # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks when Analyzer became Live while the canvas was being saved"
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "says that nothing has run when the mode cannot be read after the answer"
   @FR-FLOW-31
   Scenario: The mode is switched before the run starts
     Given the trader clicked "Run Now" in one mode

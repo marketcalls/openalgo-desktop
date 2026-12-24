@@ -357,6 +357,9 @@ rejected, cancelled, open, trigger pending or any. The run can read
   starts, it asks again. A schedule, a price, an order update or a webhook
   starts an active workflow without asking. The **Execution Log** below the
   canvas shows every node's line: what it read, what it sent, what came back.
+- **A run follows the mode OpenAlgo is in at each step**, not the one it was
+  started in. If you switch to Live while a run waits (Delay, Wait Until), the
+  orders after the wait are real, and no question comes first.
 - **Deactivate** stops the trigger and gives back the workflow's market data
   subscriptions. While a run is going it answers "This workflow is still
   running. Try again when it finishes."
