@@ -55,6 +55,7 @@ use std::sync::{Arc, Weak};
 use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 
 mod matching;
 mod owners;
@@ -480,6 +481,8 @@ pub struct OrderReconciler {
     task: Mutex<Option<JoinHandle<()>>>,
     /// Stopped for good (shutdown).
     stopped: std::sync::atomic::AtomicBool,
+    /// OpenAlgo is closing: a book still being read is not waited for.
+    closing: CancellationToken,
     /// One pass at a time.
     pass_lock: tokio::sync::Mutex<()>,
     pub stats: ReconcileStats,
@@ -512,6 +515,7 @@ impl OrderReconciler {
             wake: Notify::new(),
             task: Mutex::new(None),
             stopped: std::sync::atomic::AtomicBool::new(false),
+            closing: CancellationToken::new(),
             pass_lock: tokio::sync::Mutex::new(()),
             stats: ReconcileStats::default(),
             feeds: Mutex::new(Vec::new()),
@@ -727,7 +731,12 @@ impl OrderReconciler {
                 self.stats.book_reads.fetch_add(1, Ordering::Relaxed);
                 let tags = self.gateway.reports_order_tags(mode);
                 let session = self.session_of(mode);
-                match self.gateway.order_book_rows(mode).await {
+                let read = tokio::select! {
+                    biased;
+                    _ = self.closing.cancelled() => Err("OpenAlgo is closing".into()),
+                    rows = self.gateway.order_book_rows(mode) => rows,
+                };
+                match read {
                     // The session changed during the read: whose book it is
                     // is not known, so nothing is settled from it.
                     Ok(_) if self.session_changed(mode, &session) => false,
@@ -882,6 +891,23 @@ impl OrderReconciler {
                 drop(me);
             }
         }));
+    }
+
+    /// A quit: no pass begins any more, and what the one running now found
+    /// in a book is acted on, until `deadline`: it can be sending the exits
+    /// of a pending stop.
+    pub(crate) async fn finish(&self, deadline: tokio::time::Instant) {
+        self.stopped.store(true, Ordering::SeqCst);
+        self.closing.cancel();
+        // The lock is fair: it comes after the running pass and before any
+        // later one, which the abort then ends while it waits for it.
+        let idle = tokio::time::timeout_at(deadline, self.pass_lock.lock()).await;
+        if idle.is_err() {
+            tracing::warn!(
+                "The check of the broker's order book did not finish in time at shutdown"
+            );
+        }
+        self.abort();
     }
 
     /// Abort the owned task for good (shutdown). A session change already on
@@ -1235,6 +1261,8 @@ mod tests {
     #[derive(Default)]
     struct Gw {
         reads: AtomicU64,
+        /// Never answers a read.
+        hangs: AtomicBool,
     }
 
     #[async_trait::async_trait]
@@ -1256,6 +1284,9 @@ mod tests {
         }
         async fn book(&self, _: RunMode, _: Book) -> Result<Value, Value> {
             self.reads.fetch_add(1, Ordering::SeqCst);
+            if self.hangs.load(Ordering::SeqCst) {
+                std::future::pending::<()>().await;
+            }
             Ok(json!({"status": "success", "data": {"orders": []}}))
         }
         async fn ltp(&self, _: &str, _: &str) -> Result<f64, String> {
@@ -1299,6 +1330,28 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(5)).await;
         }
         false
+    }
+
+    /// A quit waits for what a pass does with a book, not for a broker that
+    /// does not answer the read; and no pass begins after it.
+    #[tokio::test]
+    async fn a_quit_does_not_wait_for_a_book_still_being_read() {
+        let gw = Arc::new(Gw::default());
+        gw.hangs.store(true, Ordering::SeqCst);
+        let clock =
+            crate::clock::ManualClock::new(Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap());
+        let r = OrderReconciler::new(gw.clone(), clock, None);
+        let a = Arc::new(Holder::default());
+        a.holds.store(true, Ordering::SeqCst);
+        r.register(a.clone());
+        r.start();
+        assert!(until(|| gw.reads.load(Ordering::SeqCst) == 1).await);
+        let quit = r.finish(tokio::time::Instant::now() + Duration::from_secs(60));
+        let waited = tokio::time::timeout(Duration::from_secs(5), quit).await;
+        assert!(waited.is_ok(), "the quit waits for the read");
+        r.start();
+        assert!(!r.is_running(), "started again");
+        assert_eq!(a.folds.load(Ordering::SeqCst), 0);
     }
 
     /// ARCH-01: an order feed that reconnects may have missed fills: the

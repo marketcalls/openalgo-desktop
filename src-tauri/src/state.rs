@@ -18,6 +18,7 @@ use crate::security::keystore::KeyStore;
 use crate::security::{Secret, SecurityManager};
 use crate::server::ratelimit::RateLimiter;
 use crate::services::apikey_service::ApiKeyCache;
+use crate::services::lifecycle::drain;
 use crate::session::web::WebSessionStore;
 use crate::websocket::WebSocketManager;
 use chrono::{DateTime, Utc};
@@ -683,9 +684,17 @@ impl AppState {
     pub async fn shutdown(&self) {
         self.shutdown.cancel();
         self.agent.stop_all();
-        // An order on its way is answered and recorded while the strategies,
-        // the reconciler and the bus still run.
-        self.requests.finish().await;
+        // Nothing new is begun from here on, and what sends orders finishes
+        // what it has begun while the bus and the sandbox still run: a
+        // request is answered and recorded, a square-off sends every exit.
+        let deadline = tokio::time::Instant::now() + drain::FINISH_WITHIN;
+        tokio::join!(
+            self.requests.finish(deadline),
+            self.strategy.finish(deadline),
+            self.reconciler.finish(deadline),
+            self.trading.runner.finish(deadline),
+            self.chartink.finish(deadline),
+        );
         // The scheduler, the monitors and their runs (which ends the runs).
         self.flow.triggers().stop().await;
         self.flow.stop_all(crate::flow::STOP_GRACE).await;

@@ -124,6 +124,12 @@ impl TriggerSide {
         self.app.upgrade()
     }
 
+    /// Whether OpenAlgo is closing (or gone). A quit waits for the orders on
+    /// their way before Flow is stopped; no trigger fires meanwhile.
+    fn closing(&self) -> bool {
+        self.app().is_none_or(|a| a.shutdown.is_cancelled())
+    }
+
     /// Run `fut` as a task this side owns (ended at app exit).
     pub fn spawn<F>(&self, fut: F)
     where

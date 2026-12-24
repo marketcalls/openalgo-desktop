@@ -10,6 +10,7 @@
 use super::cli::ServeArgs;
 use super::refuse;
 use crate::db::upgrade::{DataFolderLock, OpenError, Refusal};
+use crate::services::lifecycle::drain::FINISH_WITHIN;
 use crate::startup::{self, Started};
 use crate::state::{AppState, ServerStatus};
 use crate::trading::runner::embedded::EmbeddedHost;
@@ -22,6 +23,10 @@ use std::time::Duration;
 /// stop takes 40 s at most, which leaves 5 s of Docker's 45 s grace period
 /// (`stop_grace_period`; systemd's stop timeout is 50 s) before a kill.
 const STOP_WITHIN: Duration = Duration::from_secs(35);
+/// The other steps of a stop at their limits (`services::lifecycle::drain`):
+/// the market data feed 5 s, the server 5 s, Flow 4 s, the bus 2 s.
+const OTHER_STEPS: u64 = 5 + 5 + 4 + 2;
+const _: () = assert!(FINISH_WITHIN.as_secs() + OTHER_STEPS < STOP_WITHIN.as_secs());
 /// How long the runtime waits for blocking work still running after the
 /// services stopped.
 const RUNTIME_DRAIN: Duration = Duration::from_secs(5);

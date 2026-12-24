@@ -259,11 +259,16 @@ pub fn start(module: &Arc<StrategyModule>) {
 pub(crate) async fn keep_renewed(source: Arc<dyn PriceSource>, stop: CancellationToken) {
     let mut every = tokio::time::interval(POLL_EVERY);
     every.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    loop {
-        tokio::select! {
-            _ = stop.cancelled() => break,
-            _ = every.tick() => source.renew().await,
+    // Only prices: a quit, which waits for this task, cuts a renewal short.
+    let renewing = async {
+        loop {
+            every.tick().await;
+            source.renew().await;
         }
+    };
+    tokio::select! {
+        _ = stop.cancelled() => {}
+        _ = renewing => {}
     }
 }
 
@@ -321,7 +326,11 @@ fn spawn_evaluator(module: &Arc<StrategyModule>, source: Arc<dyn PriceSource>) {
                     if stale.is_empty() {
                         continue;
                     }
-                    for ((symbol, exchange), ltp) in source.poll(&stale).await {
+                    let prices = tokio::select! {
+                        _ = token.cancelled() => break,
+                        prices = source.poll(&stale) => prices,
+                    };
+                    for ((symbol, exchange), ltp) in prices {
                         if ltp.is_finite() && ltp > 0.0 {
                             m.process_tick(&symbol, &exchange, ltp).await;
                         }

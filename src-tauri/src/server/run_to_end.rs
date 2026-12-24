@@ -32,17 +32,9 @@ use axum::{
 use futures_util::FutureExt;
 use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
-use std::time::Duration;
+use tokio::time::Instant;
 use tokio_util::task::{task_tracker::TaskTrackerToken, TaskTracker};
 use tracing::Instrument;
-
-/// The longest a quit waits for requests on their way: a turn at the
-/// broker's pacer (10 s) and a slow answer after it, as for OpenScript's
-/// batches (`trading::runner::batches`). With the server's own 5 s before
-/// it and the services' stop after it, a server's stop stays inside the
-/// 35 s it has (`headless::serve::STOP_WITHIN`). An order still unanswered
-/// then is looked for at the next start (`strategy::recovery`).
-const FINISH_WITHIN: Duration = Duration::from_secs(20);
 
 /// What a caller is told when its request failed half-way or was ended by
 /// a quit: it may have reached the broker, so it is never told to simply
@@ -63,18 +55,17 @@ impl Requests {
         self.0.token()
     }
 
-    /// Wait for them, at most [`FINISH_WITHIN`]; at once when there are
-    /// none.
-    pub(crate) async fn finish(&self) {
+    /// Wait for them until `deadline` (`services::lifecycle::drain`); at
+    /// once when there are none.
+    pub(crate) async fn finish(&self, deadline: Instant) {
         self.0.close();
-        if tokio::time::timeout(FINISH_WITHIN, self.0.wait())
+        if tokio::time::timeout_at(deadline, self.0.wait())
             .await
             .is_err()
         {
             tracing::warn!(
-                "{} request(s) still running after {:?} at shutdown; they are ended",
-                self.0.len(),
-                FINISH_WITHIN
+                "{} request(s) did not finish in time at shutdown; they are ended",
+                self.0.len()
             );
         }
         self.0.reopen();

@@ -49,10 +49,15 @@ pub(super) fn live_orders(a: &App) -> Vec<String> {
 /// A Live straddle whose two entries the broker has filled at 100. Answers
 /// the strategy, its webhook token and the run.
 pub(super) async fn live_straddle(a: &App) -> (i64, String, i64) {
+    live_straddle_with(a, json!({})).await
+}
+
+/// The same with these settings of the strategy.
+pub(super) async fn live_straddle_with(a: &App, settings: Value) -> (i64, String, i64) {
     let m = &a.ctx.strategy;
     let (row, token) = m
         .store
-        .create_strategy(USER, &config("Live straddle", straddle(), json!({})))
+        .create_strategy(USER, &config("Live straddle", straddle(), settings))
         .unwrap();
     m.store.set_live_enabled(row.id, USER, true).unwrap();
     a.ctx.sqlite.set_analyze_mode(false).unwrap();

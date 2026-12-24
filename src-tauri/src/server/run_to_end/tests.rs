@@ -8,6 +8,7 @@ use crate::state::testing::{build, TestCtx};
 use axum::{body::Body, routing::any, Router};
 use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
+use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
 use tokio::sync::Notify;
@@ -178,13 +179,14 @@ async fn a_quit_waits_for_requests_that_may_change_something() {
 #[tokio::test(start_paused = true)]
 async fn the_wait_at_a_quit_is_bounded_and_takes_no_time_when_nothing_runs() {
     let r = Requests::default();
+    let limit = Duration::from_secs(9);
     let start = tokio::time::Instant::now();
-    r.finish().await;
+    r.finish(start + limit).await;
     assert_eq!(start.elapsed(), Duration::ZERO);
 
     let one = r.count();
-    r.finish().await;
-    assert_eq!(start.elapsed().as_secs(), FINISH_WITHIN.as_secs());
+    r.finish(start + limit).await;
+    assert_eq!(start.elapsed(), limit);
 
     // Its end ends the wait; and a later quit counts again.
     let start = tokio::time::Instant::now();
@@ -192,7 +194,7 @@ async fn the_wait_at_a_quit_is_bounded_and_takes_no_time_when_nothing_runs() {
         tokio::time::sleep(Duration::from_secs(3)).await;
         drop(one);
     });
-    r.finish().await;
+    r.finish(start + limit).await;
     assert_eq!(start.elapsed().as_secs(), 3);
 }
 

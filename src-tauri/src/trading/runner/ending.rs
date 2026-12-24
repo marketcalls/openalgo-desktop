@@ -10,6 +10,7 @@ use super::{
     BUSY_DELETE_REFUSAL, CLOSE_PENDING_TAIL, CLOSE_TIMEOUT_MESSAGE, CLOSING_MESSAGE,
     NOTHING_CLOSED, RUNNING_DELETE_REFUSAL,
 };
+use crate::services::lifecycle::drain::FINISH_WITHIN;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::Value;
 use std::sync::atomic::Ordering;
@@ -627,6 +628,13 @@ impl Runner {
         done
     }
 
+    /// A quit: no run is started any more, and the orders at the broker are
+    /// answered and saved, until `deadline`.
+    pub(crate) async fn finish(&self, deadline: tokio::time::Instant) {
+        self.shutting_down.store(true, Ordering::SeqCst);
+        self.drain_batches(deadline).await;
+    }
+
     /// Refuse new starts, pause every run, stop the scheduler.
     pub async fn shutdown(&self) {
         self.shutting_down.store(true, Ordering::SeqCst);
@@ -635,8 +643,10 @@ impl Runner {
         if !paused.is_empty() {
             tracing::info!("Paused {} OpenScript run(s) on the way out", paused.len());
         }
-        // An order at the broker finishes and its answer is saved.
-        self.drain_batches().await;
+        // An order at the broker finishes and its answer is saved (after a
+        // quit's `finish`, none is left).
+        self.drain_batches(tokio::time::Instant::now() + FINISH_WITHIN)
+            .await;
         let handle = self.scheduler.lock().take();
         if let Some(h) = handle {
             h.abort();

@@ -66,12 +66,14 @@ pub mod webhook;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::clock::Clock;
 use crate::db::sqlite::SqliteDb;
+use crate::services::lifecycle::drain;
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 pub use dispatch::{OrderGateway, RunMode};
 pub use engine::StartResult;
@@ -128,6 +130,9 @@ pub struct StrategyModule {
     day_run_locks: Mutex<HashMap<i64, Arc<tokio::sync::Mutex<()>>>>,
     tasks: Mutex<JoinSet<()>>,
     shutdown: CancellationToken,
+    /// The exits being sent, whoever sends them: the scheduler, a tick, the
+    /// order reconciler, a fill on the bus. A quit waits for them.
+    exiting: TaskTracker,
     /// The starts a previous run of OpenAlgo was cut off in, read before
     /// this one can start anything and released by [`Self::start`]: a claim
     /// made since is a start at work.
@@ -179,6 +184,7 @@ impl StrategyModule {
             day_run_locks: Mutex::new(HashMap::new()),
             tasks: Mutex::new(JoinSet::new()),
             shutdown: CancellationToken::new(),
+            exiting: TaskTracker::new(),
             reconcile_absence: crate::services::order_reconciler::AbsenceTracker::new(),
             reconcile_ambiguous: Mutex::new(HashSet::new()),
             entry_gate: std::sync::OnceLock::new(),
@@ -298,6 +304,25 @@ impl StrategyModule {
             "checkpoint": true,
             "scheduler": true,
         })
+    }
+
+    /// A quit: the scheduler and the ticks take nothing new, and what they
+    /// have begun goes on until `deadline`: a square-off sends the exit of
+    /// every leg and records each answer.
+    pub(crate) async fn finish(&self, deadline: tokio::time::Instant) {
+        self.shutdown.cancel();
+        let mut tasks = std::mem::take(&mut *self.tasks.lock());
+        self.exiting.close();
+        let (left, exits) = tokio::join!(
+            drain::finish_tasks(&mut tasks, deadline),
+            tokio::time::timeout_at(deadline, self.exiting.wait()),
+        );
+        self.exiting.reopen();
+        if left > 0 || exits.is_err() {
+            tracing::error!(
+                "OpenAlgo closed while a strategy was still sending its orders. Check each strategy's positions with your broker."
+            );
+        }
     }
 
     /// Stop every background task this module owns and release its price

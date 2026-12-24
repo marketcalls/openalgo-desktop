@@ -26,8 +26,10 @@ impl TriggerSide {
     /// The scheduler's driver: fire what is due, sleep until the next fire
     /// (at most a minute, so a clock change is noticed).
     pub async fn drive_schedules(self: Arc<Self>) {
-        // Ends with the app too (a context dropped without its shutdown).
-        while self.app().is_some() {
+        // Ends with the app too (a context dropped without its shutdown),
+        // and as soon as it is closing: a schedule due then is not taken,
+        // so its next start still knows of it.
+        while !self.closing() {
             let now = self.now();
             for due in self.scheduler.tick(now) {
                 // The run and the save of the next run each on a task of
@@ -176,7 +178,7 @@ impl TriggerSide {
     pub async fn poll_prices(self: Arc<Self>) {
         let mut paused = false;
         let mut watching = false;
-        while self.app().is_some() {
+        while !self.closing() {
             if self.alerts.is_empty() {
                 watching = monitoring_stopped(watching);
                 tokio::select! {
@@ -300,6 +302,9 @@ impl TriggerSide {
 
     async fn run_price_alert(&self, alert: &Alert, price: f64) -> Fired {
         let id = alert.workflow_id;
+        if self.closing() {
+            return Fired::Skipped;
+        }
         if !self.alerts.is_current(id, alert.gen) {
             tracing::info!(
                 "Dropping queued price-alert run for workflow {}: the alert was removed or replaced before this run claimed it.",
@@ -327,6 +332,9 @@ impl TriggerSide {
     /// An order update from the bus: claim every matching watch and queue
     /// its run (`_on_order_update`); never blocks the bus.
     pub fn on_order_update(self: &Arc<Self>, update: &OrderUpdate) {
+        if self.closing() {
+            return;
+        }
         for (id, gen) in self.watches.claim(update) {
             tracing::info!(
                 "Order-update trigger fired for workflow {}: orderid={} status={}",
@@ -363,6 +371,9 @@ impl TriggerSide {
     }
 
     async fn run_order_update(&self, id: i64, gen: u64, u: &OrderUpdate) -> Fired {
+        if self.closing() {
+            return Fired::Skipped;
+        }
         if !self.watches.is_current(id, gen) {
             tracing::info!(
                 "Dropping queued order-update run for workflow {}: the watch was removed or replaced before this run claimed it.",

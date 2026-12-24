@@ -23,6 +23,7 @@ pub mod store;
 pub mod webhook;
 
 use crate::clock::{ist_slots_between, Clock};
+use crate::services::lifecycle::drain;
 use crate::services::order_service::Route;
 use crate::state::AppState;
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
@@ -141,6 +142,17 @@ impl Chartink {
                 }
             }
         });
+    }
+
+    /// A quit: the order at the broker is answered, until `deadline`, and
+    /// the queued ones are dropped.
+    pub(crate) async fn finish(&self, deadline: tokio::time::Instant) {
+        self.shutdown.cancel();
+        self.queues.lock().take();
+        let mut tasks = std::mem::take(&mut *self.tasks.lock());
+        if drain::finish_tasks(&mut tasks, deadline).await > 0 {
+            tracing::warn!("A Chartink order did not finish in time at shutdown");
+        }
     }
 
     /// Stop the worker and the scheduler; queued orders are dropped.
