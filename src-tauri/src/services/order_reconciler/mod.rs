@@ -1013,11 +1013,12 @@ mod tests {
         assert!(!may_be_placed(&[earlier], &u(None), &free));
     }
 
-    /// A row that was refused or taken back before any of it filled is no
-    /// reason to refuse "Not placed", unless its tag says that it is the
-    /// order. One that filled in part is.
+    /// A row with a tag that was refused or taken back before any of it
+    /// filled is no reason to refuse "Not placed", unless its tag says that
+    /// it is the order. One that filled in part is, and so is one without a
+    /// tag: not every broker says "rejected" only of an order that ended.
     #[test]
-    fn a_row_that_ended_without_a_fill_does_not_keep_an_order_held() {
+    fn a_tagged_row_that_ended_without_a_fill_does_not_keep_an_order_held() {
         let free = |_: &str| false;
         let shown = |status: &str, filled, tag| {
             let mut r = row("1", "NIFTY24500CE", "BUY", 75, tag, "2026-10-07 10:00:02");
@@ -1026,16 +1027,18 @@ mod tests {
             [r]
         };
         for status in ["rejected", "cancelled", "canceled", "expired"] {
-            for tag in [None, Some("oaother")] {
-                assert!(!may_be_placed(&shown(status, 0, tag), &u(None), &free));
-                assert!(may_be_placed(&shown(status, 25, tag), &u(None), &free));
+            let other = Some("oaother");
+            assert!(!may_be_placed(&shown(status, 0, other), &u(None), &free));
+            assert!(may_be_placed(&shown(status, 25, other), &u(None), &free));
+            for tag in [None, Some("")] {
+                assert!(may_be_placed(&shown(status, 0, tag), &u(None), &free));
             }
             // As an XTS adapter reports a row with one of OpenAlgo's tags.
             let mut tied = shown(status, 0, Some("oaother"));
             tied[0].standing = Standing::Tied(TiedBy::Tag);
             assert!(!may_be_placed(&tied, &u(None), &free), "{status}");
             let mine = u(Some("oamine"));
-            assert!(!may_be_placed(&shown(status, 0, None), &mine, &free));
+            assert!(may_be_placed(&shown(status, 0, None), &mine, &free));
             assert!(may_be_placed(
                 &shown(status, 0, mine.client_tag),
                 &mine,
@@ -1043,8 +1046,32 @@ mod tests {
             ));
         }
         for status in ["open", "trigger pending", "complete"] {
-            assert!(may_be_placed(&shown(status, 0, None), &u(None), &free));
+            assert!(may_be_placed(
+                &shown(status, 0, Some("oaother")),
+                &u(None),
+                &free
+            ));
         }
+    }
+
+    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
+    /// web, but the order works on: it may be the one, so it stays held.
+    #[test]
+    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+        use crate::brokers::common::symbols::SymbolResolver;
+        use crate::brokers::types::TaggedOrder;
+        let shown = json!({
+            "oms_order_id": "1", "order_status": "CANCEL_REJECTED", "exchange": "NFO",
+            "trading_symbol": "NIFTY24500CE", "order_side": "BUY", "order_type": "MARKET",
+            "product": "NRML", "quantity": 75, "filled_quantity": 0, "pending_quantity": 75,
+        });
+        let order = crate::brokers::hdfcsky::mapping::map_order(&shown, &SymbolResolver::new());
+        assert_eq!(
+            (order.status.as_str(), order.filled_quantity),
+            ("rejected", 0)
+        );
+        let book = [BookOrder::from_tagged(TaggedOrder::unjudged(order, None), &[]).unwrap()];
+        assert!(may_be_placed(&book, &u(None), &|_| false));
     }
 
     /// P1-4: a row whose time cannot be read could be any earlier order of

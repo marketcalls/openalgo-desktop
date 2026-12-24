@@ -162,7 +162,12 @@ pub fn find_placed<'a>(
     )
 }
 
-/// Whether a row was refused or taken back: it works no longer.
+/// Whether a row reads as refused or taken back. That is no proof that the
+/// order has ended: at HDFC Sky, HDFC Securities, 5paisa and Nuvama a refused
+/// cancel or change reads as rejected while the order works on
+/// (`hdfcsky/mapping.rs` `known_status`, `hdfcsecurities/mapping.rs`
+/// `STATUS_MAP`, `fivepaisa/mapping.rs` and `nuvama/mapping.rs`
+/// `normalize_status`).
 fn withdrawn(r: &BookOrder) -> bool {
     matches!(
         r.status.trim(),
@@ -191,11 +196,17 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// counts. A row with the order's own tag counts whatever its details say
 /// now.
 ///
-/// By its details, a row that was rejected, cancelled or expired before any
-/// of it filled does not count: nothing of it works, whichever order it is.
-/// A fill that the broker's order book leaves out reads as 0 too; the trade
-/// book, which the caller reads next, still shows it
-/// (`Corroboration::trade_seen`).
+/// By its details, a row with a tag that was rejected, cancelled or expired
+/// before any of it filled does not count: nothing of it works, whichever
+/// order it is. Only a row with a tag, because the word is not that certain
+/// everywhere (see `withdrawn`). The brokers whose rows show a tag give it to
+/// nothing else: Zerodha (`map_status`, `zerodha/mapping.rs:122`), Kotak
+/// (`map_status`, `kotak/mapping.rs:116`), the XTS members and 5paisa XTS
+/// (`oa_status`, `families/xts/mapping.rs:114`), and Angel One, whose own
+/// word is passed on (`map_orders`, `angel/mapping.rs:350`; its help pages
+/// name executed, rejected and cancelled as the final states). A fill that
+/// the order book leaves out reads as 0 too; the trade book, which the caller
+/// reads next, still shows it (`Corroboration::trade_seen`).
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
@@ -206,7 +217,9 @@ pub fn may_be_placed(
         !bound(&r.order_id)
             && same_order(u, r)
             && late_enough(u, r) != Some(false)
-            && !(withdrawn(r) && r.filled_quantity == 0)
+            && !(withdrawn(r)
+                && r.filled_quantity == 0
+                && tag_of(r.client_tag.as_deref()).is_some())
     };
     book.iter().any(|r| match r.standing {
         Standing::Another => false,
