@@ -514,6 +514,11 @@ const CACHES: &[(&str, usize, &str)] = &[
     ),
     ("brokers/coindcx/data.rs", 2, "coindcx::data::Market"),
     (
+        "brokers/nubra/market_data_v2.rs",
+        1,
+        "NubraBroker::open_interest",
+    ),
+    (
         "brokers/families/noren/data/index_eod_name.rs",
         1,
         "NorenBroker::index_eod_names",
