@@ -5,6 +5,29 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ## 1.0.15
 
+### A new look, the same as OpenAlgo web's
+
+- **Every page has OpenAlgo web's new design** (openalgo#2864 and its
+  follow-ups): a side rail or a top menu, whichever you choose, a status
+  strip, new colours and type, and a bottom bar on a phone. There are three
+  looks: Live light, Live dark and Analyzer. The desktop's own screens, such
+  as Server Settings, the update dialog and the tunnel's approval page, have
+  it too. The AI Agent's pages have the new frame and colours; their own new
+  layout comes with the Agent work in 1.0.16.
+- **Pages work from the keyboard and with a screen reader**: controls have
+  names, wide tables scroll from the keyboard, and symbol search results can
+  be picked without a mouse. Some small text is a step darker or lighter than
+  the web's, so that it can be read.
+
+### Your positions and orders
+
+- **A failed refresh no longer empties the page.** The order book, trade
+  book, positions and holdings keep the rows last read and say when that was.
+- **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,
+  and the file is named by the date in India.
+- **Each running strategy shows the side it was started on**, Live or
+  Analyzer, whatever mode the app is in now.
+
 ### OpenAlgo on your own server
 
 - **Automatic security updates are no longer reported as off when they are
@@ -40,6 +63,22 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ### Brokers
 
+- **Upstox Plus: 30 levels of market depth** on NSE and NFO (openalgo#2898).
+  An account without the plan keeps 5 levels.
+- **Dhan Data APIs Pro: 200 levels of market depth** on NSE and NFO, for up
+  to three symbols at a time (openalgo#2899). Beyond that, or without the
+  plan, the book steps down to 20 levels and then to 5.
+- **Nubra: the index price and the options' open interest stay after 15:30**
+  (openalgo#2902), so the option tools work in the evening.
+- **Fyers: a long chart opens where your plan's history starts** instead of
+  showing only an error (#261), and `TCS:50` streams 50 levels.
+- **Zebu: SENSEX and BANKEX are listed** (#271).
+- **Option chain: a price no longer drops to 0.00** when a depth update
+  arrives before the first quote (#267, thanks to Kalaiviswa).
+- **XTS brokers: every order carries its own tag** (#250), so an order whose
+  reply was lost is found in the order book. It is never sent twice.
+- **XTS brokers: a contract list with an exchange missing is refused**
+  (#251), and the symbols you already have stay.
 - **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their
   price and chart** (#273). AliceBlue's list writes a contract's date in its
   own way ("14th JAN27"), and OpenAlgo stored these contracts under names
