@@ -17,6 +17,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::BrokerFeed;
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -205,7 +206,7 @@ pub(crate) fn session_expired() -> AppError {
 /// Kite error envelope -> trader-facing error.
 pub(crate) fn kite_error(error_type: &str, message: &str) -> AppError {
     match error_type {
-        "TokenException" => session_expired(),
+        "TokenException" => by_broker(session_expired()),
         "PermissionException" => AppError::Broker(
             "Your Kite Connect app does not have permission for this. Check the app's subscription on the Kite developer console."
                 .into(),

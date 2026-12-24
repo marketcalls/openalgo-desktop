@@ -38,6 +38,7 @@ pub mod streaming;
 mod tests;
 
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::common::{http, outcome};
@@ -318,7 +319,7 @@ pub(crate) fn error_for(status: StatusCode, body: &Value, path: &str) -> AppErro
     }
     AppError::Broker(match code {
         "IP_NOT_ALLOWED" => "Sahi refused the order because it did not come from your registered static IP. Check the IP in Sahi web, Profile, API Dashboard, and that OpenAlgo runs on that computer.".into(),
-        "UNAUTHORIZED" => return session_expired(),
+        "UNAUTHORIZED" => return by_broker(session_expired()),
         _ if status == StatusCode::UNAUTHORIZED => return session_expired(),
         "FORBIDDEN" => "Your Sahi API key does not have permission for this. Create a key with Full access in the Sahi API Dashboard and save it on the Broker Configuration page.".into(),
         "RATE_LIMITED" => "Sahi is limiting requests right now. Wait a few seconds and try again.".into(),

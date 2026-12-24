@@ -27,6 +27,7 @@ mod thirty_levels;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, DeepRoom, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -322,7 +323,10 @@ pub(crate) fn session_expired() -> AppError {
 /// Upstox error body -> trader-facing error.
 pub(crate) fn upstox_error(status: StatusCode, body: &Value) -> AppError {
     let code = mapping::error_code(body).unwrap_or_default();
-    if status == StatusCode::UNAUTHORIZED || code == "UDAPI100050" {
+    if code == "UDAPI100050" {
+        return by_broker(session_expired());
+    }
+    if status == StatusCode::UNAUTHORIZED {
         return session_expired();
     }
     if status == StatusCode::TOO_MANY_REQUESTS || code == pacing::RATE_LIMIT_CODE {

@@ -388,6 +388,37 @@ the password.
 The whole design, the lock and unlock table, the migration of earlier builds
 and the cache table are in [No OS keychain](port/no-keychain.md).
 
+### A broker session that has ended
+
+After a sign-in to OpenAlgo the stored broker session is checked with one
+funds call (`services/broker_auth_service/resume.rs`). Its row is revoked only
+when the broker says that the session is over. An adapter says so by wrapping
+its error in `session_refusal::by_broker` (`brokers/common/session_refusal.rs`)
+at the place that reads the code its broker documents for it. A timeout, an
+HTTP 429, a 5xx and every error without the mark leave the row for the next
+sign-in, which asks the broker again.
+
+| Marks an ended session | On |
+| --- | --- |
+| Zerodha | `TokenException` |
+| Angel One | `AG8001`, `AG8002`, `AB1010` |
+| Upstox | `UDAPI100050` |
+| Dhan and its sandbox | `Invalid_Authentication`, `DH-901`, `807`, `808`, `809` |
+| Fyers | `-8`, `-15`, `-16`, `-17`, HTTP 401 |
+| Motilal Oswal | `MO8001`, `MO8002`, `MO1001` |
+| Nubra | HTTP 440 |
+| Nuvama | `EGN0011` |
+| Sahi | `UNAUTHORIZED` |
+| Noren brokers (Flattrade, Shoonya, TradeSmart, Zebu) | `Session Expired`, `Invalid Session` |
+| XTS brokers | `Invalid Token` and the like (`mapping::is_token_error`) |
+
+The other adapters know an ended session only by an HTTP status or by words
+that can mean something else, so they mark nothing: Alice Blue, Arrow,
+CoinDCX, Definedge, Delta Exchange, Firstock, 5paisa, Groww, HDFC Securities,
+HDFC Sky, IIFL Capital, INDmoney, Kotak, mStock, Paytm, Pocketful, Rupeezy,
+Samco and Tradejini. A new mark needs the broker's documented code or a
+recorded answer.
+
 ## The order reconciler
 
 Order updates are events, and events can be lost: a placement whose answer

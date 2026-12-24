@@ -50,6 +50,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -518,7 +519,10 @@ impl XtsBroker {
             path.split('?').next().unwrap_or(""),
             description
         );
-        if matches!(status.as_u16(), 401 | 403) || mapping::is_token_error(&description) {
+        if mapping::is_token_error(&description) {
+            return Err(by_broker(self.session_expired()));
+        }
+        if matches!(status.as_u16(), 401 | 403) {
             return Err(self.session_expired());
         }
         // Only XTS's explicit failure (`type: error`) is a refusal inside a

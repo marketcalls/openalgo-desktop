@@ -28,6 +28,7 @@ use crate::brokers::common::de::string_lenient;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::{backoff_delay, Pacer};
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
@@ -331,11 +332,12 @@ pub(crate) fn session_expired() -> AppError {
 /// SmartAPI error code / message -> trader-facing error.
 pub(crate) fn angel_error(code: &str, message: &str) -> AppError {
     match code {
-        // Invalid / expired / missing token, session expired, and the GTT
-        // engine's invalid client id / session id.
-        "AG8001" | "AG8002" | "AG8003" | "AB1010" | "AB8050" | "AB8051" | "AB9003" | "AB9005" => {
-            session_expired()
-        }
+        // Invalid / expired token, session expired.
+        "AG8001" | "AG8002" | "AB1010" => by_broker(session_expired()),
+        // A missing token, a refresh token's codes, and the GTT engine's
+        // invalid client id / session id: a new login too, but not the
+        // broker's word on the access token sent.
+        "AG8003" | "AB8050" | "AB8051" | "AB9003" | "AB9005" => session_expired(),
         _ if message.trim().is_empty() => AppError::Broker("Angel One refused the request.".into()),
         _ => AppError::Broker(message.trim().to_string()),
     }

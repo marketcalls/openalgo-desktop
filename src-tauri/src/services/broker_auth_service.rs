@@ -18,7 +18,8 @@
 //! * After a password sign-in, `try_resume` brings back the stored session
 //!   if it was issued after the last 03:00 IST boundary (any time for a
 //!   crypto session, `catalog::has_daily_boundary`) and the broker
-//!   still accepts it (validated with a funds call, like the web).
+//!   still accepts it (validated with a funds call, like the web); one the
+//!   broker says has ended is revoked (`resume`).
 //! * Logout, a broker switch and account reset call `revoke`, which ends
 //!   the session in memory before it writes the stored row, and retries
 //!   that write while it fails. The daily boundary calls `expire_before`,
@@ -38,10 +39,10 @@ use crate::security::Secret;
 use crate::session::web::random_token;
 use crate::state::{AppState, BrokerSession};
 use std::collections::HashMap;
-use std::time::Duration;
 
 mod daily_boundary;
 mod pending_revoke;
+mod resume;
 
 pub use pending_revoke::PendingRevoke;
 
@@ -50,7 +51,6 @@ pub const OAUTH_STATE_TTL_MINUTES: i64 = 10;
 /// to be revoked, so a restart before the retry does not resume it
 /// (SEC-05b). It holds what is still to be revoked (`PendingRevoke`).
 pub const REVOKE_MARKER: &str = "broker-revoke.pending";
-const RESUME_CHECK_TIMEOUT: Duration = Duration::from_secs(15);
 
 pub struct BrokerAuthService;
 
@@ -671,137 +671,6 @@ impl BrokerAuthService {
         });
         tracing::info!("Broker session started for {}", s.broker_id);
         Ok(())
-    }
-
-    /// Resume the stored session after a password sign-in. `Ok(None)` when
-    /// there is nothing to resume or the broker no longer accepts it.
-    pub async fn try_resume(state: &AppState) -> Result<Option<BrokerSession>> {
-        if let Some(s) = state.get_broker_session() {
-            return Ok(Some(s));
-        }
-        // A session the trader ended whose row could not be revoked yet is
-        // never brought back: the pending revoke is written first, and
-        // while it cannot be, nothing is resumed. Once written, only what
-        // it spared can come back (a crypto session the boundary kept).
-        if Self::revoke_is_pending(state) {
-            if let Err(e) = Self::retry_pending_revoke(state) {
-                tracing::warn!("The ended broker session is still to be revoked: {}", e);
-                return Ok(None);
-            }
-        }
-        let Some(stored) = Self::resumable_stored_session(state)? else {
-            return Ok(None);
-        };
-        if !Self::broker_accepts(state, &stored).await? {
-            return Ok(None);
-        }
-        Self::install_resumed(state, stored).await
-    }
-
-    /// The latest stored session, if it may still be resumed. One from
-    /// before the daily boundary is revoked instead; a continuous (crypto)
-    /// session has no daily boundary (SES-01), and the broker checks its
-    /// token either way.
-    fn resumable_stored_session(state: &AppState) -> Result<Option<auth::StoredBrokerSession>> {
-        let stored = {
-            let conn = state.sqlite.conn()?;
-            match auth::latest_active(&conn, &state.security) {
-                Ok(s) => s,
-                Err(AppError::Locked) => None,
-                Err(e) => return Err(e),
-            }
-        };
-        let Some(stored) = stored else {
-            return Ok(None);
-        };
-        let cfg = state.server_config();
-        if catalog::has_daily_boundary(&stored.broker_id)
-            && !crate::session::boundary::is_fresh(
-                stored.authenticated_at,
-                state.now(),
-                cfg.session_expiry_hour,
-                cfg.session_expiry_minute,
-            )
-        {
-            let conn = state.sqlite.conn()?;
-            auth::revoke(&conn, &stored.broker_id)?;
-            return Ok(None);
-        }
-        Ok(Some(stored))
-    }
-
-    /// Whether the broker still accepts the stored token. Like the web, a
-    /// cheap funds call proves it; per-login state the token does not carry
-    /// (Kotak's UCC) comes back from the stored broker credentials first.
-    /// The token is checked with the account it was stored with, as the
-    /// resumed session will use it (Pocketful's calls all name it).
-    async fn broker_accepts(state: &AppState, stored: &auth::StoredBrokerSession) -> Result<bool> {
-        let Some(broker) = state.brokers.get(&stored.broker_id) else {
-            return Ok(false);
-        };
-        let stored_creds = {
-            let conn = state.sqlite.conn()?;
-            credentials::load(&conn, &state.security, &stored.broker_id)?
-        };
-        if let Some(c) = &stored_creds {
-            broker.restore_session(&Self::stored_input(c));
-        }
-        let mut token = crate::brokers::types::AuthToken::new(stored.auth_token.expose());
-        if let Some(user_id) = stored.user_id.as_deref().filter(|u| !u.is_empty()) {
-            token = token.with_user_id(user_id);
-        }
-        match tokio::time::timeout(RESUME_CHECK_TIMEOUT, broker.get_funds(&token)).await {
-            Ok(Ok(_)) => Ok(true),
-            Ok(Err(e)) => {
-                tracing::info!("Stored broker session not accepted by broker: {}", e.code());
-                Ok(false)
-            }
-            Err(_) => {
-                tracing::info!("Broker did not answer the session check in time");
-                Ok(false)
-            }
-        }
-    }
-
-    /// Install the resumed session. A sign-in or a sign-out may have
-    /// finished during the broker's check: under the session lock, the
-    /// stored session comes back only if nothing changed meanwhile.
-    async fn install_resumed(
-        state: &AppState,
-        stored: auth::StoredBrokerSession,
-    ) -> Result<Option<BrokerSession>> {
-        let session = BrokerSession {
-            broker_id: stored.broker_id,
-            auth_token: stored.auth_token,
-            feed_token: stored.feed_token,
-            user_id: stored.user_id.unwrap_or_default(),
-            user_name: stored.user_name,
-            authenticated_at: stored.authenticated_at,
-        };
-        let _held = Self::session_lock(state).await;
-        if let Some(s) = state.get_broker_session() {
-            return Ok(Some(s));
-        }
-        if Self::revoke_is_pending(state) {
-            return Ok(None);
-        }
-        let still_stored = {
-            let conn = state.sqlite.conn()?;
-            auth::latest_active(&conn, &state.security)?.is_some_and(|s| {
-                s.broker_id == session.broker_id && s.authenticated_at == session.authenticated_at
-            })
-        };
-        if !still_stored {
-            return Ok(None);
-        }
-        state.set_broker_session(Some(session.clone()));
-        state.bus.publish(Event::BrokerConnected {
-            broker: session.broker_id.clone(),
-            user_id: Some(session.user_id.clone()),
-        });
-        tracing::info!("Resumed broker session for {}", session.broker_id);
-        Self::activate(state, &session).await;
-        Ok(Some(session))
     }
 
     /// End the broker session everywhere. Memory goes first and the stored

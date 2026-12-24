@@ -5,6 +5,7 @@ use super::{Dialect, NorenBroker, NorenConfig, Window};
 use crate::brokers::common::http;
 use crate::brokers::common::outcome;
 use crate::brokers::common::ratelimit::{Budget, Limits, Rolling, BUSY_MESSAGE, MAX_QUEUE_WAIT};
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::types::AuthToken;
 use crate::error::{AppError, Result};
 use serde_json::Value;
@@ -19,6 +20,11 @@ pub const SESSION_ERROR_MARKERS: &[&str] = &[
     "not logged in",
     "invalid input : uid",
 ];
+
+/// The markers that are the server's answer to a session that has ended
+/// (`Session Expired :  Invalid Session Key`); the others can also mean a
+/// request it could not read.
+const ENDED_MARKERS: &[&str] = &["session expired", "invalid session"];
 
 /// `emsg` fragments that mean an empty answer, not a failure.
 pub const NO_DATA_MARKERS: &[&str] = &["no data"];
@@ -58,6 +64,9 @@ pub fn is_empty_book(emsg: &str) -> bool {
 /// A trader-facing error for a Noren `emsg`.
 pub fn noren_error(name: &str, emsg: &str) -> AppError {
     let lower = emsg.to_ascii_lowercase();
+    if ENDED_MARKERS.iter().any(|m| lower.contains(m)) {
+        return by_broker(session_expired(name));
+    }
     if is_session_error(emsg) {
         return session_expired(name);
     }

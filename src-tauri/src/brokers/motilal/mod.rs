@@ -36,6 +36,7 @@ mod wire_keys;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::redact;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, FeedHeld, FeedLetGo, OrderFeed, Presubscribe};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -401,9 +402,11 @@ pub fn motilal_error(status: StatusCode, v: &Value, fallback: &str) -> AppError 
         msg
     );
     let lower = msg.to_ascii_lowercase();
+    if matches!(code.as_str(), "MO8001" | "MO8002" | "MO1001") {
+        return by_broker(session_expired());
+    }
     if status == StatusCode::UNAUTHORIZED
         || status == StatusCode::FORBIDDEN
-        || matches!(code.as_str(), "MO8001" | "MO8002" | "MO1001")
         || lower.contains("invalid token")
         || lower.contains("token expired")
         || lower.contains("session expired")
