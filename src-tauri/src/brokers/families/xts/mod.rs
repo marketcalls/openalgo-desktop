@@ -334,6 +334,9 @@ pub struct XtsBroker {
     /// RMoney's margin calculator answers 429 inside about a second of the
     /// previous call (web #2849 `MARGIN_MIN_INTERVAL`).
     margin_pacer: Pacer,
+    /// The lost-answer lookups' reads of the order book
+    /// (`orders::ORDER_BOOK_READS_PER_SECOND`).
+    lookup_pacer: Pacer,
     recovery_window: Duration,
     socket_base: Option<String>,
 }
@@ -358,6 +361,7 @@ impl XtsBroker {
             market_session: Arc::default(),
             order_pacer: Pacer::per_second(10.0),
             margin_pacer: Pacer::with_interval(funds::MARGIN_MIN_INTERVAL),
+            lookup_pacer: Pacer::per_second(orders::ORDER_BOOK_READS_PER_SECOND),
             recovery_window: orders::RECOVERY_WINDOW,
             socket_base: None,
         }
