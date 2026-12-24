@@ -7,6 +7,7 @@ use crate::mcp_support::{assert_initialize_discloses_limits, LOCAL, M};
 use axum::http::{header, Method, StatusCode};
 use openalgo_desktop_lib::brokers::mock::MockCall;
 use openalgo_desktop_lib::mcp::store::TokenScope;
+use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
 
@@ -227,6 +228,35 @@ async fn order_tools_follow_analyzer_mode_like_the_api() {
         .iter()
         .all(|e| e.outcome == "success" && e.client_id == "test client"));
     assert!(calls.iter().all(|e| e.request_ip == "127.0.0.1"));
+    m.h.shutdown().await;
+}
+
+/// In Semi-Auto mode an AI program's order waits for the trader, and the
+/// approval sends it once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_order_in_semi_auto_waits_for_the_traders_approval() {
+    let m = M::new().await;
+    m.h.analyze(false);
+    ApiKeyService::set_order_mode(&m.h.ctx, "semi_auto").unwrap();
+    let t = m.token(TokenScope::ReadWrite);
+    let out = m.output(&t, "place_order", order()).await;
+    assert_eq!(out["data"]["mode"], "semi_auto", "{}", out);
+    assert_eq!(
+        out["data"]["message"],
+        "Order queued for approval in Action Center"
+    );
+    let pending = out["data"]["pending_order_id"].as_i64().unwrap();
+    assert_eq!(place_calls(&m), 0, "nothing reaches the broker yet");
+
+    let approve = format!("/action-center/approve/{}", pending);
+    let (s, v) = m
+        .session_json(Method::POST, &approve, Some(json!({})))
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(place_calls(&m), 1, "the approval sends it");
+    m.session_json(Method::POST, &approve, Some(json!({})))
+        .await;
+    assert_eq!(place_calls(&m), 1, "and only once");
     m.h.shutdown().await;
 }
 

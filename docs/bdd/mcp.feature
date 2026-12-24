@@ -65,8 +65,8 @@ Feature: AI programs over MCP
       | analyzer mode | the sandbox |
 
   # Source: src-tauri/src/mcp/dispatch.rs
-  # Test: none
-  @FR-AI-36 @no-automated-test
+  # Test: src-tauri/tests/it/mcp_http.rs "an_order_in_semi_auto_waits_for_the_traders_approval"
+  @FR-AI-36
   Scenario: An MCP order in Semi-Auto
     Given the trader has chosen Semi-Auto
     When an AI program with a trading token places an order
