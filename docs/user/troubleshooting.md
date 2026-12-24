@@ -383,8 +383,9 @@ OpenAlgo password. Nothing is kept in your computer's keychain.
   Then, for each of these you used:
   - **The built-in ngrok tunnel**: paste your ngrok authtoken again in
     **System**, **Profile**, **Broker** tab, **Server Configuration**, and choose
-    **Save Ngrok Settings**. Until then no TradingView, GoCharting, Chartink or
-    Flow alert reaches you from the internet. Your domain is kept.
+    **Save authtoken and domain**. Until then no TradingView, GoCharting,
+    Chartink or Flow alert reaches you from the internet. Your domain and the
+    **Enable Ngrok Tunnel** switch are kept.
   - **Flow webhooks**: each workflow's webhook lost its secret and is switched
     off, so its alerts are refused. For each one open the menu at the end of its
     row on the Flow page, choose **Webhook**, turn on **Enable Webhook**, and
