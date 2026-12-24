@@ -9,6 +9,14 @@ desktop does. Where the desktop differs from the web, the chapter says so in
 plain words; a feature the desktop does not have gets a short page that says
 so and points to OpenAlgo web.
 
+**How the guide names a place.** "Open **Books**, **Orderbook**" means the
+**Orderbook** entry under the **Books** heading of the side menu at the left.
+On a phone, tap **Menu** at the bottom first: it lists the same pages under the
+same headings. "The account menu" is the list that opens from your initial at
+the top right. [Chapter 08](./08-understanding-interface/README.md) is the full
+map, and says [where things moved](./08-understanding-interface/README.md#where-things-moved)
+in 1.0.15.
+
 ## Getting started (chapters 01-05)
 
 - [01 - What is OpenAlgo Desktop](./01-what-is-openalgo/README.md)
@@ -22,7 +30,7 @@ so and points to OpenAlgo web.
 
 - [06 - Broker connection](./06-broker-connection/README.md): keys per broker, redirect URL, one broker at a time, the daily 03:00 IST login
 - [07 - Dashboard overview](./07-dashboard-overview/README.md)
-- [08 - Understanding the interface](./08-understanding-interface/README.md)
+- [08 - Understanding the interface](./08-understanding-interface/README.md): the map: side menu, top bar, account menu, and the phone layout
 - [09 - API key management](./09-api-key-management/README.md): the API key, Auto and Semi-Auto, tokens for AI clients
 - [10 - Placing your first order](./10-placing-first-order/README.md)
 
@@ -81,6 +89,7 @@ so and points to OpenAlgo web.
 | Move over from OpenAlgo web | [Moving from OpenAlgo web](../user/moving-from-openalgo-web.md) |
 | Install it | [Chapter 04](./04-installation/README.md) |
 | Fix "port 5000 is already used" | [Chapter 04](./04-installation/README.md#if-port-5000-is-already-in-use) |
+| Find a page or a button that moved | [Chapter 08](./08-understanding-interface/README.md#where-things-moved) |
 | Understand why tools say "Sign in to OpenAlgo" | [Chapter 05](./05-first-time-setup/README.md#what-your-password-protects) |
 | Connect my broker | [Chapter 06](./06-broker-connection/README.md) |
 | Place my first order | [Chapter 10](./10-placing-first-order/README.md) |
@@ -104,6 +113,9 @@ chapters link to them where they matter.
 - [Connecting Claude Desktop and Claude Code (MCP)](../user/mcp.md)
 - [Updating OpenAlgo Desktop](../user/updating.md)
 - [Troubleshooting](../user/troubleshooting.md)
+- [Running OpenAlgo on your own server](../user/own-server.md)
+- [Signing in a phone or TV with a code](../user/device-sign-in.md)
+- [Scalping terminal](../scalping.md)
 
 ## More
 

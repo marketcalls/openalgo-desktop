@@ -94,8 +94,8 @@ Tradejini, for example, check it at sign-in or on every call.
 
 | What | Default | Changed in |
 | --- | --- | --- |
-| App, API and broker redirects | `127.0.0.1:5000` | Profile menu, **Server Settings**, **App port** |
-| Market data WebSocket | `127.0.0.1:8765` | Profile menu, **Server Settings**, **Market data port** |
+| App, API and broker redirects | `127.0.0.1:5000` | **System**, **Server Settings**, **App port** |
+| Market data WebSocket | `127.0.0.1:8765` | **System**, **Server Settings**, **Market data port** |
 
 - By default the app accepts connections **from this computer only**.
   Another device on your network can reach it only after you turn on **Allow
@@ -122,9 +122,9 @@ scripts, Amibroker and Excel on the same computer need nothing extra. See
 | Learn OpenAlgo and test strategies | OpenAlgo Desktop on your laptop, in analyzer mode |
 | Trade from your own Python scripts, Amibroker or Excel | OpenAlgo Desktop on the computer that runs them |
 | Trade TradingView or Chartink alerts while you are at your desk | OpenAlgo Desktop plus a tunnel |
-| Run automation all day without a computer left on | [OpenAlgo web](https://github.com/marketcalls/openalgo) on a server |
+| Run automation all day without a computer left on | OpenAlgo [on your own server](../../user/own-server.md) |
 | Run on a Raspberry Pi | OpenAlgo web |
-| Several users, or several accounts at one broker at once | Several OpenAlgo web instances. OpenAlgo Desktop is one user, one broker logged in at a time |
+| Several users, or several accounts at one broker at once | Several instances on a server. OpenAlgo Desktop is one user, one broker logged in at a time |
 
 ## Before you install
 
@@ -141,7 +141,7 @@ scripts, Amibroker and Excel on the same computer need nothing extra. See
 | | OpenAlgo Desktop |
 | --- | --- |
 | Systems | Windows 10/11 x64, Windows 11 on ARM64, macOS 13.3 or later (Apple Silicon or Intel), Linux x64 and ARM64 |
-| Not for | Raspberry Pi, headless servers, Docker, background services |
+| Not for | Raspberry Pi. For headless servers and Docker there is the [server build](../../user/own-server.md) |
 | Extra software | None (WebView2 on Windows 10 if missing; WebKitGTK on Linux) |
 | Ports | 5000 and 8765 on `127.0.0.1`, changeable in Server Settings |
 | Runs | While the window is open, the computer awake and you signed in |

@@ -13,19 +13,18 @@ generate: the keys that protect your data are created with your account.
 
 | Step | Where | Time |
 | --- | --- | --- |
-| 1. Create your account | Sign-in card, **First time? Set up your account** | 2 minutes |
-| 2. Sign in | Sign-in card | 1 minute |
+| 1. Create your account | **Initial Setup** page, from **Login** on the home page | 2 minutes |
+| 2. Sign in | Sign-in page | 1 minute |
 | 3. Add your broker's keys | **Broker Configuration** | 5 minutes |
 | 4. Log in to your broker | **Select Broker** | 2 minutes |
-| 5. Find your API key | Profile menu, **API Key** | 1 minute |
-| 6. Turn on two-factor sign-in (optional) | Profile menu, **Profile**, **TOTP** tab | 3 minutes |
-| 7. Test in analyzer mode | Mode switch in the top bar | 5 minutes |
+| 5. Find your API key | Side menu, **System**, **API Key** | 1 minute |
+| 6. Turn on two-factor sign-in (optional) | Side menu, **System**, **Profile**, **TOTP** tab | 3 minutes |
+| 7. Test in analyzer mode | The mode switch at the top right | 5 minutes |
 
 ## Step 1: Create your account
 
 The first time you open the app, choose **Login** on the home page. Until an
-account exists, the sign-in card shows **First time? Set up your account**.
-Choose it. The **Initial Setup** page asks for:
+account exists, this opens the **Initial Setup** page. It asks for:
 
 | Field | What to enter |
 | --- | --- |
@@ -39,7 +38,7 @@ lowercase letter (a-z), a number (0-9) and a special character from
 `!@#$%^&*`. The page ticks each rule as you type and shows the strength.
 
 Choose **Create Account**. You see "Account created successfully" and the
-sign-in card.
+sign-in page.
 
 What happens when you create the account:
 
@@ -54,7 +53,7 @@ What happens when you create the account:
 ## Step 2: Sign in
 
 Enter your **Username** and **Password** and choose **Sign in**. If you have
-turned on two-factor sign-in (step 6), the card then asks for the 6-digit
+turned on two-factor sign-in (step 6), the page then asks for the 6-digit
 **Authentication code** from your authenticator app; choose **Verify code**.
 
 After you sign in, OpenAlgo tries to resume your broker session from the same
@@ -90,10 +89,10 @@ A copy of your data folder is useless to anyone without your password.
 
 ### If you forget your password
 
-The password cannot be recovered. On the sign-in card choose **Forgot
-password?**, then **Set a new password**. This works only in the OpenAlgo
-Desktop window on this computer, after a confirmation from your operating
-system.
+The password cannot be recovered. On the sign-in page choose **Forgot
+password?**. Under **Set a new password**, type the new password twice and
+choose **Set new password**. This works only in the OpenAlgo Desktop window on
+this computer, after a confirmation from your operating system.
 
 Setting a new password keeps your account, settings, strategies, watchlists
 and history. Because the old password locked them, you then:
@@ -118,8 +117,8 @@ authenticator code: OpenAlgo web's email reset is not part of the desktop.
 
 ### Changing your password
 
-**Profile**, **Account** tab, **Change Password**: enter the current password
-and the new one twice. Your saved broker keys, API key and two-factor setup
+Open **System**, **Profile**, the **Account** tab. Under **Change Password**,
+enter the current password and the new one twice. Your saved broker keys, API key and two-factor setup
 stay as they are.
 
 ## Step 3: Add your broker's keys
@@ -155,9 +154,9 @@ with the number of symbols.
 
 ## Step 5: Find your API key
 
-Open the profile menu (your initial, top right) and choose **API Key**. The
-key was created with your account: choose the eye button to show it and
-**Copy** to copy it. Use it in TradingView alerts, Amibroker, Excel and the
+In the side menu, under **System**, choose **API Key**. (On a phone, tap
+**Menu** first.) The key was created with your account: choose the eye button
+to show it and **Copy** to copy it. Use it in TradingView alerts, Amibroker, Excel and the
 Python SDK. See [chapter 09](../09-api-key-management/README.md).
 
 ## Step 6: Turn on two-factor sign-in (optional)
@@ -166,7 +165,7 @@ Two-factor sign-in asks for a 6-digit code from your phone after your
 password. Turn it on, especially if you allow other devices on your network or
 use a tunnel.
 
-1. Open the profile menu, **Profile**, then the **TOTP** tab.
+1. Open **System**, **Profile** in the side menu, then the **TOTP** tab.
 2. Scan the QR code with an authenticator app (Google Authenticator, Authy or
    similar), or type the secret shown under **Manual Entry**.
 3. In the **2FA Enforcement** card, turn on **Enable 2FA**, then **Dashboard
@@ -182,10 +181,11 @@ there are no backup codes.
 
 ## Step 7: Test in analyzer mode
 
-Before any live order, switch to analyzer mode with the mode switch in the
-top bar. The badge changes from **Live Mode** to **Analyze Mode**, the
-interface turns violet, and every order goes to the sandbox with 1 crore of
-simulated capital. Then place a test order as in
+Before any live order, switch to analyzer mode with the mode switch, beside
+the **Live** badge at the top right. (On a phone: **Menu**, **Switch to
+Analyze mode**.) The badge changes to **Analyze**, the window turns petrol blue
+with a striped tape along the top, and every order goes to the sandbox with 1
+crore of simulated capital. Then place a test order as in
 [chapter 10](../10-placing-first-order/README.md).
 
 ## Setup checklist
@@ -203,7 +203,7 @@ simulated capital. Then place a test order as in
 
 | Problem | Fix |
 | --- | --- |
-| No **First time? Set up your account** link | An account already exists on this computer. Sign in, or use **Forgot password?** |
+| **Login** opens the sign-in page, not **Initial Setup** | An account already exists on this computer. Sign in, or use **Forgot password?** |
 | "Create your account on the computer where OpenAlgo Desktop is installed." | You opened setup from another device. Use the app window on the computer itself |
 | Sign-in slows down after mistakes | After five wrong passwords or codes from one place, OpenAlgo waits 30 seconds, then twice as long after each further mistake, up to 5 minutes |
 | "Invalid credentials" in a browser although the password is right | Sign in in the OpenAlgo Desktop window, which says what is wrong. See [Troubleshooting](../../user/troubleshooting.md#signing-in-and-a-forgotten-password) |

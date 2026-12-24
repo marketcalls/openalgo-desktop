@@ -78,6 +78,7 @@ With OpenAlgo Desktop:
 | Feature | What it does |
 | --- | --- |
 | Telegram and WhatsApp | Trade alerts and bot commands |
+| Slack and Discord | Trade alerts in your channel |
 | MCP server | Let Claude Desktop, Claude Code and other AI clients read your account and, if you allow it, place orders ([guide](../../user/mcp.md)) |
 
 ## How it fits together
@@ -133,9 +134,10 @@ a time**. See [chapter 06](../06-broker-connection/README.md).
   of capital that fills orders from your broker's live prices. Nothing reaches
   your broker.
 
-The switch is in the top bar, and the badge beside it reads **Live Mode** or
-**Analyze Mode**. It applies to everything at once: the app, the API, webhooks
-and AI clients. Test in analyzer mode first.
+The switch is in the bar over the page, at the right, and the badge beside it
+reads **Live** or **Analyze** (on a phone, the switch is in **Menu**). It
+applies to everything at once: the app, the API, webhooks and AI clients. Test
+in analyzer mode first.
 
 ## Your data stays on your computer
 

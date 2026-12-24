@@ -28,12 +28,12 @@ setting is inside the app.
    API, webhooks, AI clients and the market data feed stay off until you sign
    in.
 2. Is your **broker logged in** today? Broker sessions end around 03:00 IST.
-3. **Live Mode** or **Analyze Mode**? In analyzer mode nothing reaches your
-   broker.
+3. Does the badge at the top right read **Live** or **Analyze**? In analyzer
+   mode nothing reaches your broker.
 4. **Semi-Auto** on the API Key page? Then orders from your tools wait in the
    [Action Center](../22-action-center/README.md).
 5. Is the computer **awake** and online? OpenAlgo trades only while it runs.
-6. What did OpenAlgo answer? Check **Logs**, **Live Logs**, and the
+6. What did OpenAlgo answer? Check **System**, **Logs**, **Live Logs**, and the
    [Traffic Monitor](../26-traffic-logs/README.md).
 
 ## Port 5000 is already in use
@@ -52,10 +52,10 @@ could not start because port 5000 is already used by another program", with a
   and the `--url` of your AI client's MCP setup.
 
 If port **8765** (market data) is taken, the app still opens but the feed for
-your SDK and platforms waits for the port; **Server Settings** shows "Live
-market data is not running" and the Health Monitor raises an alert. Close the
-other program or choose another **Market data port** in Server Settings, save
-and restart.
+your SDK and platforms waits for the port; **System**, **Server Settings**
+shows "Live market data is not running" and the Health Monitor raises an
+alert. Close the other program, or choose another **Market data port** there
+and **Save**: the feed moves within a few seconds, without a restart.
 
 ## "Sign in to OpenAlgo to use the API"
 
@@ -102,7 +102,7 @@ Details: [Broker sign-in](../../user/brokers.md#signing-in-to-openalgo-and-the-d
 
 ### Diagnostics: Run checks
 
-Open **Admin**, then **Diagnostics** (`/admin/diagnostics`). The page shows
+Open **System**, **Admin**, then **Diagnostics** (`/admin/diagnostics`). The page shows
 the trading mode, this computer, the app's build, its databases (size and
 last change) and recent errors. In **Latency & Connectivity Probes**, choose
 **Run checks**:
@@ -144,8 +144,8 @@ when you ask for help. It never contains secrets or tokens.
 
 ### Health Monitor
 
-Open **Logs**, then **Health Monitor** (`/health`). It samples OpenAlgo itself
-and shows:
+Open **System**, **Logs**, then **Health Monitor** (`/health`). It samples
+OpenAlgo itself and shows:
 
 - **System Status**: PASS, WARN or FAIL, with the time of the last sample. A
   missing or old sample shows UNKNOWN, never the last PASS.
@@ -175,8 +175,11 @@ the data folder's free disk space if Historify or the logs grow quickly.
 
 | Problem | Where to look |
 | --- | --- |
+| A button this guide names is not where it says | The pages moved in 1.0.15: [Where things moved](../08-understanding-interface/README.md#where-things-moved) |
+| `--` in place of a price, an amount or open interest | OpenAlgo does not have that figure: the broker did not send it, or the read failed. It is not zero. Refresh the page; if it stays, check the broker's session and the Health Monitor |
+| A note says rows were "As read at ..." and that a refresh failed | The page keeps the last rows it could read. Choose **Refresh**; do not act on the old rows until it succeeds |
 | Broker login fails | [Broker sign-in fails](../../user/troubleshooting.md#broker-sign-in-fails) |
-| Symbols missing, option chain empty | [Master contract errors](../../user/troubleshooting.md#master-contract-errors); the **Master Contract** page |
+| Symbols missing, option chain empty | [Master contract errors](../../user/troubleshooting.md#master-contract-errors); the **Master Contract** page (**Data** in the side menu) |
 | A TradingView, GoCharting or Chartink alert did nothing | The [Traffic Monitor](../26-traffic-logs/README.md): no line means it never arrived (tunnel, address); an error line tells you why |
 | An order is in the Action Center | Semi-Auto is on. See [22 - Action Center](../22-action-center/README.md) |
 | An option tool says open interest did not come back | Your broker answered without OI for some options; see [31 - Tools](../31-tools/README.md#when-open-interest-is-missing) |

@@ -31,7 +31,7 @@ logged in, so a script written for one broker runs against another.
                      |
               OpenAlgo unified API
                      |
-   Zerodha | Angel One | Dhan | Fyers | Upstox | 32 more
+   Zerodha | Angel One | Dhan | Fyers | Upstox | 35 more
 ```
 
 In OpenAlgo Desktop you save keys for each broker you use and switch between
@@ -82,8 +82,8 @@ script or webhook can be tested unchanged. See
 | Latency Monitor | How long orders took |
 | Traffic Monitor | Requests, status and duration |
 | Health Monitor | Feed health, held orders and alerts |
-| P&L Tracker | Your intraday P&L curve |
-| Telegram and WhatsApp | Alerts on your phone |
+| PnL Tracker | Your intraday P&L curve |
+| Telegram, WhatsApp, Slack and Discord | Alerts on your phone or in your channel |
 
 ---
 
@@ -97,9 +97,9 @@ script or webhook can be tested unchanged. See
 | In-app updates | The app tells you when a new version is out and installs it when you choose ([guide](../../user/updating.md)) |
 
 The trade-off: OpenAlgo Desktop trades only while it is open and your
-computer is awake, and webhooks from the internet need a tunnel. For a
-server that runs around the clock, or a Raspberry Pi, use
-[OpenAlgo web](https://github.com/marketcalls/openalgo).
+computer is awake, and webhooks from the internet need a tunnel. To run around
+the clock, put OpenAlgo [on your own server](../../user/own-server.md). For a
+Raspberry Pi, use [OpenAlgo web](https://github.com/marketcalls/openalgo).
 
 ---
 
@@ -110,7 +110,7 @@ server that runs around the clock, or a Raspberry Pi, use
 | Encrypted secrets | Broker keys, tokens, the API key and the two-factor secret are encrypted; the key that opens them is locked with your password |
 | Locked until you sign in | After the app starts, the API, the market data feed, webhooks and AI clients stay off until you sign in |
 | This computer only | The app listens on `127.0.0.1` unless you allow other devices in **Server Settings** |
-| Two-factor sign-in | Optional authenticator code at sign-in (Profile, **TOTP** tab) |
+| Two-factor sign-in | Optional authenticator code at sign-in (**Profile**, **TOTP** tab) |
 | Rate limits and lockouts | API rate limits as on the web; repeated failed sign-ins slow down |
 | Signed updates | An update is installed only if its signature matches the key built into the app |
 
@@ -126,7 +126,7 @@ server that runs around the clock, or a Raspberry Pi, use
 | Order logs | Live Logs, Sandbox Logs, traffic and latency monitors |
 | Support for more than one broker | 40 brokers behind one API |
 | Webhook receivers | TradingView, Chartink, GoCharting and strategy webhooks |
-| Alerts | Telegram and WhatsApp |
+| Alerts | Telegram, WhatsApp, Slack and Discord |
 | Risk rules | Stops, targets and trailing rules in the strategy module and scalping |
 
 ---

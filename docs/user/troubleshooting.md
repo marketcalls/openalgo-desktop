@@ -108,12 +108,17 @@ broker's developer portal and your tools as above.
 **Port 8765 (market data).** If another program holds it, the app still opens
 but the market data WebSocket for your SDK and trading platforms does not start
 until the port is free; OpenAlgo keeps trying in the background. Close the
-other program, or choose another **Market data port** in **Server Settings**
-(profile menu), save, restart the app, and update `ws_url` in your scripts.
+other program, or open **System**, **Server Settings**, choose another
+**Market data port** and **Save**. The feed moves within a few seconds, without
+a restart. Then update `ws_url` in your scripts.
 
 To run OpenAlgo web and OpenAlgo Desktop on the same computer, give one of them
 different ports. In the desktop, change **App port** and **Market data port**
-in Server Settings and restart.
+in **System**, **Server Settings**, and restart for the app port.
+
+Server Settings is in the side menu. Before your first broker login there is no
+side menu yet: open `http://127.0.0.1:5000/settings/server` (with your app port)
+in a browser on the same computer and sign in there.
 
 ## Broker sign-in fails
 
@@ -153,9 +158,8 @@ Check these in order:
    the login but the page could not read the session that carries your API
    key. Reload the page to finish; you stay signed in with the broker.
 
-If it still fails, open **Logs** and look at **Live Logs** while you try
-again; it shows where the sign-in stopped, which helps when you ask for help
-on Discord or GitHub.
+If it still fails, ask on Discord or GitHub, and include the full reason the
+broker's card shows. Never send your keys.
 
 ## Master contract errors
 
@@ -163,13 +167,14 @@ The master contract is your broker's list of tradable symbols. It downloads
 after you connect to the broker. Until it has loaded, symbol search, option
 chains and orders by symbol do not work.
 
-- Open the **Master Contract** page (profile menu) to see its status, the
+- Open **Data**, **Master Contract** in the side menu to see its status, the
   number of symbols per exchange and when it was last downloaded.
 - "The master contract is downloading right now" means a download is already
   running. Wait for it to finish.
 - If the status shows an error, or symbols are missing, choose **Force
-  Download**. If it keeps failing, connect to the broker again from the Broker
-  page (an expired broker session is the usual cause) and download again.
+  Download**. If it keeps failing, log in to the broker again (an expired
+  broker session is the usual cause) and download again: open **System**,
+  **Profile**, the **Broker** tab, and choose **Select Broker**.
 - **Reload Cache** reloads the symbols already downloaded into memory, without
   downloading again.
 - Normally OpenAlgo downloads once a day. If a download is skipped, the page
@@ -179,7 +184,7 @@ chains and orders by symbol do not work.
 
 If OpenAlgo Desktop was closed suddenly (a crash, a forced quit, a power cut)
 while Historify was saving data, you may see this alert on the **Health
-Monitor** page (**Logs**, then **Health Monitor**):
+Monitor** page (**System**, **Logs**, then **Health Monitor**):
 
 > OpenAlgo did not close cleanly last time, and some unsaved Historify changes
 > from that session could not be recovered. Historify has been reopened with
@@ -227,8 +232,8 @@ can delete it once you are satisfied nothing is missing. Then choose
 
 **Using OpenAlgo from another device on your network.**
 
-1. In **Server Settings**, turn on **Allow access from other devices**, save,
-   and restart the app.
+1. In **System**, **Server Settings**, turn on **Allow access from other
+   devices**, choose **Save**, and restart the app.
 2. On the other device, open `http://<this computer's IP address>:5000`, for
    example `http://192.168.1.20:5000`. Use the IP address, not the computer's
    name: names other than `localhost` are refused.
@@ -242,16 +247,16 @@ can delete it once you are satisfied nothing is missing. Then choose
      (and port 8765 for market data), using your own network's range.
 
 Anyone on your network can then reach the login page, so use a strong
-password and turn on two-factor login (**Profile**, **TOTP** tab, **Enable
-2FA**). Leave this off on public or shared networks.
+password and turn on two-factor login (**System**, **Profile**, **TOTP** tab,
+**Enable 2FA**). Leave this off on public or shared networks.
 
 Broker sign-in still has to be done on the computer running OpenAlgo: the
 broker sends you back to `127.0.0.1`, which on another device means that
 device, not this computer.
 
 **The built-in ngrok tunnel for TradingView, Chartink or GoCharting
-alerts.** Its status is shown under **Server Configuration** on the Broker
-tab in Profile:
+alerts.** Its status is shown under **Server Configuration** in **System**,
+**Profile**, the **Broker** tab:
 
 - **Add your ngrok authtoken to start the tunnel**: paste it from **Your
   Authtoken** in the ngrok dashboard and choose **Save authtoken and
@@ -276,7 +281,7 @@ computer.
 
 **Using your own tunnel (Cloudflare Tunnel, ngrok you run yourself).** Enter
 the tunnel's public address as **Host Server URL** under **Server
-Configuration** on the Broker tab in Profile. Requests that arrive through a
+Configuration** in **System**, **Profile**, the **Broker** tab. Requests that arrive through a
 tunnel whose address is not entered there are refused. When you stop using
 the tunnel, choose **Use automatic address** under the field (or clear it)
 and save, so OpenAlgo goes back to its own address on this computer,
@@ -311,7 +316,7 @@ on this computer. Sign in with the right password once the wait is over.
 
 ## Your API client says the API key is invalid
 
-- Use the key from the **API Key** page of OpenAlgo Desktop. A key from
+- Use the key from **System**, **API Key** in OpenAlgo Desktop. A key from
   OpenAlgo web does not work here.
 - If you regenerated the key, update every tool that uses it.
 - If the answer is "Sign in to OpenAlgo to use the API", the key is not the
@@ -338,14 +343,16 @@ OpenAlgo password. Nothing is kept in your computer's keychain.
   switched on start again. Logging out (or quitting OpenAlgo) turns them off
   again and wipes the unlocked key from memory.
 - **Forgot your password?** Choose **Forgot password?** on the sign-in page,
-  in the OpenAlgo Desktop window on this computer. Without the old password
-  nothing it locked can be opened, so setting a new password keeps your
+  in the OpenAlgo Desktop window on this computer. Under **Set a new
+  password**, type the new password twice and choose **Set new password**.
+  Without the old password nothing it locked can be opened, so this keeps your
   account, settings, strategies, watchlists and history, and then you:
   - enter your broker keys again on **Broker Configuration** and sign in to
     your broker;
   - copy the new API key from the **API Key** page into every tool that uses
     it (TradingView, Amibroker, Python scripts, Excel);
-  - set up two-factor login again (**Profile**, **TOTP** tab), if you used it;
+  - set up two-factor login again (**System**, **Profile**, **TOTP** tab), if
+    you used it;
   - add your Telegram bot again and pair WhatsApp again, if you used them.
 
   Your AI client tokens, webhook addresses and Chartink addresses keep
@@ -476,8 +483,8 @@ the phone is lost or reset:
 - Over SSH, run `sudo openalgo-ctl two-factor off main`. It asks for the
   account's password and turns two-factor sign-in off (it stops OpenAlgo
   while it runs and starts it again).
-- Sign in with the password, then turn two-factor sign-in on again on
-  **Profile**, **TOTP** tab, with the new phone. Remove the old OpenAlgo
+- Sign in with the password, then turn two-factor sign-in on again in
+  **System**, **Profile**, the **TOTP** tab, with the new phone. Remove the old OpenAlgo
   entry from the old app if you still have it.
 - Forgot the password too? `sudo openalgo-ctl reset main` starts fresh with
   a new password and asks whether to turn on two-factor sign-in.
