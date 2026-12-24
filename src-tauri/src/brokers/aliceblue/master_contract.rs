@@ -208,6 +208,17 @@ fn lot_of(s: &str) -> i32 {
     f64_of(s).map(|x| x as i32).unwrap_or(0)
 }
 
+/// Whether `file` calls a future `itype`.
+fn is_future(file: &str, itype: &str) -> bool {
+    match file {
+        "NFO" => matches!(itype, "FUTSTK" | "FUTIDX"),
+        "CDS" | "BCD" => itype == "FUTCUR",
+        "MCX" => matches!(itype, "FUTCOM" | "FUTIDX"),
+        "BFO" => matches!(itype, "SF" | "IF"),
+        _ => false,
+    }
+}
+
 /// Parse one exchange CSV (`file` is the CSV name, e.g. `NFO`).
 pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
     let mut lines = csv.lines();
@@ -250,14 +261,7 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                 }
                 let itype = get(&f, c.inst_type);
                 let mut opt = get(&f, c.opt_type).to_string();
-                let fut_types: &[&str] = match file {
-                    "NFO" => &["FUTSTK", "FUTIDX"],
-                    "CDS" | "BCD" => &["FUTCUR"],
-                    "MCX" => &["FUTCOM", "FUTIDX"],
-                    "BFO" => &["SF", "IF"],
-                    _ => &[],
-                };
-                if fut_types.contains(&itype) {
+                if is_future(file, itype) {
                     opt = "XX".into();
                 }
                 let mut strike = f64_of(get(&f, c.strike));
