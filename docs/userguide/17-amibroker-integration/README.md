@@ -142,9 +142,15 @@ A successful answer looks like this:
 ## Position-sized orders (smart orders)
 
 `placesmartorder` takes a target position instead of a fresh quantity:
-OpenAlgo compares `position_size` with the open position for that symbol and
-strategy and sends only the difference. This is the usual choice for a
-reversal system.
+OpenAlgo compares `position_size` with your account's net position in that
+symbol, exchange and product, and sends only the difference. This is the usual
+choice for a reversal system.
+
+**The position is the account's, not the strategy's.** The `strategy` name is
+only a label for the logs. Two AFLs that trade the same symbol, exchange and
+product see and change each other's position, and so does an order you place by
+hand. See
+[chapter 12](../12-smart-orders/README.md#the-position-is-the-accounts-not-the-strategys).
 
 ```afl
 function SmartOrder(action, targetSize)

@@ -405,7 +405,7 @@ Order approval for manual control:
 
 A drag-and-drop canvas for automations, native in the desktop (no Python):
 
-- 61 node types: schedules, webhooks, price alerts and order updates as
+- 63 node types: schedules, webhooks, price alerts and order updates as
   triggers; quotes, history, 116 indicators, books and option data;
   conditions and AND/OR/NOT gates; orders, options strategies, baskets,
   alerts and HTTP calls
@@ -461,7 +461,7 @@ A built-in agent, on its own page and as the Assistant panel beside the
 
 Connect AI clients to your account and market data:
 
-- Native MCP server with the web's 49 tools
+- Native MCP server with the web's 51 tools
 - Over stdio for Claude Desktop and Claude Code, and over HTTP at `/mcp`;
   clients on another computer need Remote MCP turned on, and place orders
   only once Allow order placement through Remote MCP is on too
@@ -509,9 +509,13 @@ and send commands.
   checks, CSRF protection, developer tools off in release builds
 - **Clean logs**: API keys, tokens, OAuth codes, passwords and TOTP secrets
   are never written to a log
-- **No data collection**: the app sends no usage data. It talks to your
-  broker, to Telegram and WhatsApp when you turn them on, and to GitHub to
-  check for updates
+- **No data collection**: the app sends no usage data. By itself it talks to
+  your broker, and to GitHub, to check for updates and to refresh the Agent's
+  list of models when it starts. Only when you turn them on or set them up, it
+  also talks to ngrok (the built-in tunnel), to Telegram, WhatsApp, Slack and
+  Discord (your alerts), and to the Agent's model, voice, web search and MCP
+  services; what the Agent reads, your account's figures included, goes to the
+  model you choose. A Flow **HTTP Request** node calls the address you give it
 
 ### Modern React Interface
 
@@ -988,7 +992,7 @@ Each system also needs the native libraries the app window is built on:
    `x86_64-pc-windows-msvc`, or `aarch64-pc-windows-msvc` on an ARM PC.
 5. Use PowerShell or the Developer Command Prompt for the commands below.
 
-**macOS (Apple Silicon or Intel, 13 or later)**
+**macOS (Apple Silicon or Intel, 13.3 or later)**
 
 ```bash
 xcode-select --install                                           # Apple's command line tools

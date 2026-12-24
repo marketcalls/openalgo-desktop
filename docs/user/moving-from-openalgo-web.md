@@ -90,7 +90,8 @@ desktop:
 - Chartink strategies and their webhook URLs
 - Flow workflows: export each from the web's editor and import it here (see
   [Flow workflows](#flow-workflows)); each gets a new webhook URL and secret
-- Telegram bot token, WhatsApp pairing, SMTP settings
+- Telegram bot token, WhatsApp pairing, Slack and Discord webhooks (there are no
+  SMTP settings: OpenAlgo Desktop sends no email)
 - Sandbox capital and settings (the sandbox starts fresh at 1 crore)
 - Historify data (download it again from the Historify page)
 

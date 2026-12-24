@@ -105,11 +105,13 @@ open `https://<your domain>/setup` and fill in the form (see
    no. If you say yes, it then asks **whether fail2ban should also watch
    OpenAlgo's sign-in** (10 wrong passwords or authenticator codes in 10
    minutes block the address from HTTP and HTTPS for an hour; SSH stays
-   open to it). The default is no, and the question is not asked when your
-   domain goes through Cloudflare's proxy (the orange cloud) and its
-   OpenAlgo site does not read the visitor's address from Cloudflare
-   (`sudo openalgo-ctl cloudflare on`): nginx then
-   sees Cloudflare's addresses and no visitor's. Cloudflare's addresses are
+   open to it). The default is no. A yes is not applied when your domain goes
+   through Cloudflare's proxy (the orange cloud) and its OpenAlgo site does
+   not read the visitor's address from Cloudflare
+   (`sudo openalgo-ctl cloudflare on`): nginx then sees Cloudflare's addresses
+   and no visitor's. The installer looks at this later, when it sets up
+   fail2ban, and then says "fail2ban does not watch OpenAlgo's sign-in: ..."
+   and why; SSH logins are still watched. Cloudflare's addresses are
    never blocked at the sign-in, also when you move a domain behind
    Cloudflare later: blocking one would block every visitor. So fail2ban does
    not stop guesses sent through Cloudflare's network, also where your domain

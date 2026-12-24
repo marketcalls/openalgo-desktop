@@ -134,7 +134,9 @@ and open it again.
 
 - **Only one copy runs at a time.** Both copies would need the same ports.
 - **Quitting asks first** when something is running (strategies, OpenScript
-  runs, scalping stops, open orders): **Quit** or **Keep OpenAlgo Open**.
+  runs, scalping stops, open orders) or waiting for an alert or a schedule
+  (webhook strategies, Chartink, active Flow workflows): **Quit** or **Keep
+  OpenAlgo Open**.
   Quitting from the Dock, shutting down or a forced quit cannot ask.
 - **The dashboard also opens in a browser** on the same computer, at
   `http://127.0.0.1:5000`, while the app runs.

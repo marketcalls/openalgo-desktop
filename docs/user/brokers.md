@@ -124,8 +124,11 @@ If the client ID is missing, the sign-in stops and names the field to fill in
 on the Broker Configuration page. If you log in to the broker with a
 different account, OpenAlgo refuses it and changes nothing: "This sign-in is
 for a different account than the one set up in OpenAlgo". To switch to
-another account at the same broker, log out of the broker, save the broker's
-keys again with the new account's details, then log in.
+another account at the same broker, open **Broker Configuration**, save the new
+account's keys and client ID in place of the old ones, then log in to the
+broker. If that broker is logged in, OpenAlgo asks first: choose **End session
+and save**. There is no need to log out: **Logout** ends your whole OpenAlgo
+session and turns the API off until you sign in again.
 
 ## Brokers that sign in with a form in the app
 
@@ -278,8 +281,10 @@ through it. OpenAlgo enforces all of this itself, not only on this page: a
 sign-in that completes always ends any other broker's session, even if two
 sign-ins finish at the same moment, and it is refused while X still has
 any of the items refused above. The same rule applies to forgetting X and
-to saving new keys for X. The only ways to end a broker session yourself
-are logging out of OpenAlgo and **Forget this broker**.
+to saving new keys for X. Without a switch, you can end a broker session
+yourself in three ways: log out of OpenAlgo, choose **Forget this broker**, or
+save new keys for the broker that is logged in and confirm **End session and
+save**.
 
 A second check sits where orders are sent. A Live strategy, an OpenScript
 run, scalping protection and an order a Live run queued in the Action Center

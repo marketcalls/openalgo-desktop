@@ -5,8 +5,11 @@
 The **Tools** page (**Tools** in the side menu, `/tools`) holds OpenAlgo
 Desktop's options and market analysis tools. Each card opens one tool. They
 read your broker's option chains, quotes, history and live feed, so a broker
-must be logged in, and a tool shows data only for the exchanges, expiries and
-fields your broker supplies. Sector Rotation can also read Historify, with no
+must be logged in: without one the page sends you to Select Broker. A tool
+shows data only for the exchanges, expiries and fields your broker supplies.
+Sector Rotation can also read the history you saved in Historify. Its page
+still needs a broker logged in; only a program that asks the
+[API](../../api/analytics-services/sectorrotation.md) can use Historify with no
 broker logged in.
 
 OpenAlgo Desktop has 17 tools. OpenAlgo web also has the Portfolio

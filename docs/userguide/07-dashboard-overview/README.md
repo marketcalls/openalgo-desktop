@@ -55,9 +55,11 @@ analyzer mode):
 | **Realized P&L** | Booked P&L | Profit or loss from positions closed today |
 | **Utilised Margin** | Used Margin | Margin your broker reports as in use |
 
-P&L figures are green when positive and red when negative. Amounts use the
-Indian grouping (1,00,000). `--` means OpenAlgo could not read that figure; it
-is not zero.
+P&L figures are green when positive and red when negative. An amount of one lakh
+or more is shown in lakh (`1.00L` is 1,00,000) and one of one crore or more in
+crore (`1.00Cr` is 1,00,00,000), rounded to two decimals; a smaller amount is
+shown in full, without commas (`99999.00`). `--` means OpenAlgo could not read
+that figure; it is not zero.
 
 The cards show what your broker's funds call returns, the same figures as the
 API's `/api/v1/funds`. Brokers differ in what they fill in: a broker that

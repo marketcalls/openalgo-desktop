@@ -47,8 +47,9 @@ address** under the field and save.
 While no public address is set, the Chartink page says **Webhook URL not
 accessible!**. More on tunnels and what they expose:
 [Troubleshooting: another device, a firewall, or a tunnel](../../user/troubleshooting.md#another-device-a-firewall-or-a-tunnel).
-A tunnel makes the OpenAlgo sign-in page reachable from the internet: use a
-strong password and turn on two-factor sign-in
+A tunnel you run yourself makes the OpenAlgo sign-in page reachable from the
+internet (the built-in one does not): use a strong password and turn on
+two-factor sign-in
 ([28 - Two-Factor Authentication](../28-two-factor-auth/README.md)).
 
 ## Step 1: Create a Chartink strategy
