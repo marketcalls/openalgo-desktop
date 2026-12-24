@@ -58,7 +58,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 - **FR-ORD-22** The reconciler settles an uncertain order from the broker's order book, by the app's own order tag where the broker reports it, else only when exactly one order fits; it never guesses between two. At an XTS broker the order book itself shows whether tags are reported, and an order placed by hand is never taken. (`src-tauri/src/services/order_reconciler/mod.rs`)
 - **FR-ORD-23** A lost answer has the order book read at once, and while order updates may have been missed, new automated entries wait and exits still go. (`src-tauri/src/services/order_reconciler/mod.rs`)
 - **FR-ORD-24** An uncertain live order that the books do not show stays held, with one critical alert and an entry on the Health page; in sandbox mode it is released after 4 reads over at least 20 seconds. (`src-tauri/src/services/order_reconciler/mod.rs`)
-- **FR-ORD-25** The trader can release a held order as not placed, and is refused while the order book or trade book shows an order that may be it or cannot be read. (`src-tauri/src/services/order_reconciler/mod.rs`)
+- **FR-ORD-25** The trader can release a held order as not placed, and is refused while the broker's answer to it is awaited, or the order book or trade book shows an order that may be it or cannot be read. (`src-tauri/src/services/order_reconciler/held.rs`)
 - **FR-ORD-26** The claim on an uncertain exit survives a restart, and an exit that cannot be written down first is not sent. (`src-tauri/src/services/order_reconciler/mod.rs`)
 
 ### Semi-Auto and the Action Center

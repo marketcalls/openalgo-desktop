@@ -162,6 +162,19 @@ pub fn find_placed<'a>(
     )
 }
 
+/// Whether a row reads as refused or taken back. That is no proof that the
+/// order has ended: at HDFC Sky, HDFC Securities, 5paisa and Nuvama a refused
+/// cancel or change reads as rejected while the order works on
+/// (`hdfcsky/mapping.rs` `known_status`, `hdfcsecurities/mapping.rs`
+/// `STATUS_MAP`, `fivepaisa/mapping.rs` and `nuvama/mapping.rs`
+/// `normalize_status`).
+fn withdrawn(r: &BookOrder) -> bool {
+    matches!(
+        r.status.trim(),
+        "rejected" | "cancelled" | "canceled" | "expired"
+    )
+}
+
 /// How `r` was found to be the unconfirmed order `u`.
 pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
     match r.standing {
@@ -177,17 +190,37 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// not placed. A row nobody owns counts when it has the order's details,
 /// unless it is known to be another order: its adapter says so, or its tag
 /// is another than the order's own. When the order's own tag is not known
-/// (the app stopped before it was kept), a row's tag proves nothing. A row
-/// whose time cannot be read may be from any time, so it counts. A row with
-/// the order's own tag counts whatever its details say now.
+/// (the app stopped before it was kept, or a stop's exit was accepted and
+/// then left the book: an accepted answer keeps no tag), a row's tag proves
+/// nothing. A row whose time cannot be read may be from any time, so it
+/// counts. A row with the order's own tag counts whatever its details say
+/// now.
+///
+/// By its details, a row with a tag that was rejected, cancelled or expired
+/// before any of it filled does not count: nothing of it works, whichever
+/// order it is. Only a row with a tag, because the word is not that certain
+/// everywhere (see `withdrawn`). The brokers whose rows show a tag give it to
+/// nothing else: Zerodha (`map_status`, `zerodha/mapping.rs:122`), Kotak
+/// (`map_status`, `kotak/mapping.rs:116`), the XTS members and 5paisa XTS
+/// (`oa_status`, `families/xts/mapping.rs:114`), and Angel One, whose own
+/// word is passed on (`map_orders`, `angel/mapping.rs:350`; its help pages
+/// name executed, rejected and cancelled as the final states). A fill that
+/// the order book leaves out reads as 0 too; the trade book, which the caller
+/// reads next, still shows it (`Corroboration::trade_seen`).
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
-    let looks_like_it =
-        |r: &BookOrder| !bound(&r.order_id) && same_order(u, r) && late_enough(u, r) != Some(false);
+    let looks_like_it = |r: &BookOrder| {
+        !bound(&r.order_id)
+            && same_order(u, r)
+            && late_enough(u, r) != Some(false)
+            && !(withdrawn(r)
+                && r.filled_quantity == 0
+                && tag_of(r.client_tag.as_deref()).is_some())
+    };
     book.iter().any(|r| match r.standing {
         Standing::Another => false,
         Standing::Unclear => looks_like_it(r),
@@ -271,16 +304,8 @@ impl AbsenceTracker {
             r.symbol.trim().eq_ignore_ascii_case(u.symbol.trim())
                 && r.exchange.trim().eq_ignore_ascii_case(u.exchange.trim())
                 && r.action.trim().eq_ignore_ascii_case(u.action.trim())
-                && !matches!(
-                    r.status.trim(),
-                    "complete"
-                        | "completed"
-                        | "filled"
-                        | "rejected"
-                        | "cancelled"
-                        | "canceled"
-                        | "expired"
-                )
+                && !matches!(r.status.trim(), "complete" | "completed" | "filled")
+                && !withdrawn(r)
                 && !book.owned(&r.order_id)
         });
         if long && !lookalike && u.net_before.is_some() {
@@ -306,23 +331,29 @@ impl AbsenceTracker {
         let Some(e) = m.get_mut(key) else {
             return Absence::Wait;
         };
-        let alert = e.held.is_none();
-        if alert {
-            e.held = Some(HeldOrder {
-                owner: String::new(),
-                id: id.to_string(),
-                symbol: u.symbol.to_string(),
-                exchange: u.exchange.to_string(),
-                action: u.action.to_string(),
-                quantity: u.quantity,
-                since: e.since,
-                message: String::new(),
-                product: u.product.map(str::to_string),
-                client_tag: u.client_tag.map(str::to_string),
-                placed_at: u.placed_at,
-            });
+        let tag = tag_of(u.client_tag).map(str::to_string);
+        if let Some(held) = &mut e.held {
+            // Held before its request was answered: the tag came with the
+            // answer.
+            if tag.is_some() {
+                held.client_tag = tag;
+            }
+            return Absence::Hold { alert: false };
         }
-        Absence::Hold { alert }
+        e.held = Some(HeldOrder {
+            owner: String::new(),
+            id: id.to_string(),
+            symbol: u.symbol.to_string(),
+            exchange: u.exchange.to_string(),
+            action: u.action.to_string(),
+            quantity: u.quantity,
+            since: e.since,
+            message: String::new(),
+            product: u.product.map(str::to_string),
+            client_tag: tag,
+            placed_at: u.placed_at,
+        });
+        Absence::Hold { alert: true }
     }
 
     /// Describe a held order (after the owner raised its alert).

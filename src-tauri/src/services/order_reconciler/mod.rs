@@ -56,10 +56,12 @@ use std::time::Duration;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
+mod held;
 mod matching;
 mod owners;
 mod session;
 
+pub use held::{held_message, HeldOrder, STILL_ON_ITS_WAY};
 pub use matching::*;
 
 /// How often open orders are checked against the broker's order book.
@@ -360,58 +362,17 @@ pub trait OrderOwner: Send + Sync {
     fn held_orders(&self) -> Vec<HeldOrder> {
         Vec::new()
     }
+    /// Why the held order `id` cannot be marked as not placed yet, whatever
+    /// the broker's books show: its request is still on its way, or the
+    /// broker accepted it meanwhile.
+    fn not_placed_refusal(&self, _id: &str) -> Option<String> {
+        None
+    }
     /// The trader says the held order `id` was not placed: release its
     /// claim and manage the position again. `Ok(false)` when `id` is not
     /// one of this owner's held orders; `Err` is a trader-facing refusal.
     async fn confirm_not_placed(&self, _id: &str) -> Result<bool, String> {
         Ok(false)
-    }
-}
-
-/// A Live unconfirmed order whose absence from the broker's book is
-/// confirmed but not proven: its claim is held until the trader decides
-/// or corroboration releases it (P0-3).
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct HeldOrder {
-    /// The owner's name (filled in by the reconciler).
-    pub owner: String,
-    /// The owner's id for the order, passed back to `confirm_not_placed`.
-    pub id: String,
-    pub symbol: String,
-    pub exchange: String,
-    pub action: String,
-    pub quantity: i64,
-    /// When its first read missed it.
-    pub since: DateTime<Utc>,
-    /// Trader-facing description.
-    pub message: String,
-    /// The rest of the order, for re-checking the broker's books before
-    /// the trader's "not placed" is accepted (review P1-3). Not shown.
-    #[serde(skip)]
-    pub product: Option<String>,
-    #[serde(skip)]
-    pub client_tag: Option<String>,
-    #[serde(skip)]
-    pub placed_at: Option<DateTime<Utc>>,
-}
-
-impl HeldOrder {
-    /// The order as the matcher reads it.
-    pub fn unconfirmed(&self) -> Unconfirmed<'_> {
-        Unconfirmed {
-            symbol: &self.symbol,
-            exchange: &self.exchange,
-            action: &self.action,
-            quantity: self.quantity,
-            product: self.product.as_deref(),
-            client_tag: self.client_tag.as_deref(),
-            placed_at: self.placed_at,
-            net_before: None,
-            // Not kept: any shape matches, so the re-check is the stricter.
-            pricetype: None,
-            price: None,
-            trigger_price: None,
-        }
     }
 }
 
@@ -425,14 +386,6 @@ pub enum Absence {
     /// Live: keep the claim. `alert` is true the first time, when the owner
     /// raises its critical alert.
     Hold { alert: bool },
-}
-
-/// The trader-facing text of a held order.
-pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
-    format!(
-        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
-        what, u.action, u.quantity, u.symbol, u.exchange
-    )
 }
 
 /// Who may open new exposure right now.
@@ -540,81 +493,6 @@ impl OrderReconciler {
                 s(FactAlert::Held(message));
             }
         })
-    }
-
-    /// Every Live unconfirmed order held for the trader, across owners.
-    pub fn held_orders(&self) -> Vec<HeldOrder> {
-        let mut out = Vec::new();
-        for o in self.owners() {
-            for mut h in o.held_orders() {
-                h.owner = o.name().to_string();
-                out.push(h);
-            }
-        }
-        out
-    }
-
-    /// The trader confirms that a held order was not placed (checked in the
-    /// broker's order book and trade book): its owner releases the claim and
-    /// manages the position again. Then a pass runs at once.
-    pub async fn confirm_not_placed(&self, owner: &str, id: &str) -> Result<(), String> {
-        let Some(o) = self.owners().into_iter().find(|o| o.name() == owner) else {
-            return Err("That order is no longer held. Refresh the page.".into());
-        };
-        // Under the pass lock: no pass binds the order while it is released.
-        let decided = {
-            let _one = self.pass_lock.lock().await;
-            let Some(held) = o.held_orders().into_iter().find(|h| h.id == id) else {
-                return Err("That order is no longer held. Refresh the page.".into());
-            };
-            // The trader's word is checked against the broker's books once
-            // more: an order or a trade that has turned up since keeps it
-            // held (review P1-3).
-            self.recheck_not_placed(&held).await?;
-            o.confirm_not_placed(id).await
-        };
-        match decided {
-            Ok(true) => {
-                tracing::warn!("Trader confirmed held {} order {} as not placed", owner, id);
-                self.wake.notify_one();
-                Ok(())
-            }
-            Ok(false) => Err("That order is no longer held. Refresh the page.".into()),
-            Err(e) => Err(e),
-        }
-    }
-
-    /// Read the order book and the trade book once, and refuse "not placed"
-    /// when either shows the held order (a matching order, several, or a
-    /// matching trade) or cannot be read.
-    async fn recheck_not_placed(&self, held: &HeldOrder) -> Result<(), String> {
-        let u = held.unconfirmed();
-        let rows = self
-            .gateway
-            .order_book_rows(RunMode::Live)
-            .await
-            .map_err(|e| {
-                tracing::warn!("Order book unreadable while checking a held order: {}", e);
-                "OpenAlgo could not read the broker's order book to check this order. Nothing was changed. Try again.".to_string()
-            })?;
-        let ids = rows.iter().map(|r| r.order_id.clone()).collect();
-        let owned = owners::owned(&self.owners(), ids).await;
-        let bound = |oid: &str| owned.contains(oid);
-        if may_be_placed(&rows, &u, &bound) {
-            // An order that cannot be told from another one stays held.
-            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed.".into());
-        }
-        let trades = self
-            .gateway
-            .book(RunMode::Live, crate::strategy::dispatch::Book::Trades)
-            .await
-            .map_err(|_| {
-                "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.".to_string()
-            })?;
-        if Corroboration::from_books(&trades, &Value::Null).trade_seen(&u) {
-            return Err("The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.".into());
-        }
-        Ok(())
     }
 
     /// Send fact-loss alerts here (set once, by the app).
@@ -991,6 +869,7 @@ pub fn register(bus: &EventBus, reconciler: &Arc<OrderReconciler>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brokers::types::{Standing, TiedBy};
     use chrono::TimeZone;
     use std::collections::HashSet;
 
@@ -1138,6 +1017,67 @@ mod tests {
         let mut earlier = shown(Some("oaother"));
         earlier.row = json!({"timestamp": "2026-10-07 09:58:30"});
         assert!(!may_be_placed(&[earlier], &u(None), &free));
+    }
+
+    /// A row with a tag that was refused or taken back before any of it
+    /// filled is no reason to refuse "Not placed", unless its tag says that
+    /// it is the order. One that filled in part is, and so is one without a
+    /// tag: not every broker says "rejected" only of an order that ended.
+    #[test]
+    fn a_tagged_row_that_ended_without_a_fill_does_not_keep_an_order_held() {
+        let free = |_: &str| false;
+        let shown = |status: &str, filled, tag| {
+            let mut r = row("1", "NIFTY24500CE", "BUY", 75, tag, "2026-10-07 10:00:02");
+            r.status = status.into();
+            r.filled_quantity = filled;
+            [r]
+        };
+        for status in ["rejected", "cancelled", "canceled", "expired"] {
+            let other = Some("oaother");
+            assert!(!may_be_placed(&shown(status, 0, other), &u(None), &free));
+            assert!(may_be_placed(&shown(status, 25, other), &u(None), &free));
+            for tag in [None, Some("")] {
+                assert!(may_be_placed(&shown(status, 0, tag), &u(None), &free));
+            }
+            // As an XTS adapter reports a row with one of OpenAlgo's tags.
+            let mut tied = shown(status, 0, Some("oaother"));
+            tied[0].standing = Standing::Tied(TiedBy::Tag);
+            assert!(!may_be_placed(&tied, &u(None), &free), "{status}");
+            let mine = u(Some("oamine"));
+            assert!(may_be_placed(&shown(status, 0, None), &mine, &free));
+            assert!(may_be_placed(
+                &shown(status, 0, mine.client_tag),
+                &mine,
+                &free
+            ));
+        }
+        for status in ["open", "trigger pending", "complete"] {
+            assert!(may_be_placed(
+                &shown(status, 0, Some("oaother")),
+                &u(None),
+                &free
+            ));
+        }
+    }
+
+    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
+    /// web, but the order works on: it may be the one, so it stays held.
+    #[test]
+    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+        use crate::brokers::common::symbols::SymbolResolver;
+        use crate::brokers::types::TaggedOrder;
+        let shown = json!({
+            "oms_order_id": "1", "order_status": "CANCEL_REJECTED", "exchange": "NFO",
+            "trading_symbol": "NIFTY24500CE", "order_side": "BUY", "order_type": "MARKET",
+            "product": "NRML", "quantity": 75, "filled_quantity": 0, "pending_quantity": 75,
+        });
+        let order = crate::brokers::hdfcsky::mapping::map_order(&shown, &SymbolResolver::new());
+        assert_eq!(
+            (order.status.as_str(), order.filled_quantity),
+            ("rejected", 0)
+        );
+        let book = [BookOrder::from_tagged(TaggedOrder::unjudged(order, None), &[]).unwrap()];
+        assert!(may_be_placed(&book, &u(None), &|_| false));
     }
 
     /// P1-4: a row whose time cannot be read could be any earlier order of
@@ -1531,6 +1471,44 @@ mod tests {
         assert!(sandbox.held().is_empty());
         live.forget("l");
         assert!(live.held().is_empty());
+    }
+
+    /// An order is held after 20 seconds while its request may take 30, and
+    /// its tag comes with the answer. From then on "Not placed" tells it from
+    /// the others by the tag, and a later read without it changes nothing.
+    #[tokio::test]
+    async fn a_held_order_takes_the_tag_that_came_after_it_was_held() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let live = AbsenceTracker::new();
+        let free = |_: &str| false;
+        let other = [row(
+            "1",
+            "NIFTY24500CE",
+            "BUY",
+            75,
+            Some("oaother"),
+            "2026-10-07 10:00:02",
+        )];
+        let mut changed = other.clone();
+        changed[0].client_tag = Some("oamine".into());
+        changed[0].quantity = 150;
+        let mut may_be = Vec::new();
+        for (i, tag) in [None, None, None, None, Some("oamine"), None]
+            .into_iter()
+            .enumerate()
+        {
+            let at = t0 + chrono::Duration::seconds(i as i64 * ABSENT_SPAN_SECS);
+            let book = BookSnapshot::new(vec![], at);
+            live.judge("l", "7", RunMode::Live, &book, &u(tag)).await;
+            if let Some(held) = live.held().first() {
+                let held = held.unconfirmed();
+                may_be.push((
+                    may_be_placed(&other, &held, &free),
+                    may_be_placed(&changed, &held, &free),
+                ));
+            }
+        }
+        assert_eq!(may_be, [(true, false), (false, true), (false, true)]);
     }
 
     /// Review: a working order of the same instrument and side that the

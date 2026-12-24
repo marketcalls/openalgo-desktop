@@ -4,12 +4,13 @@
 //! and clearing a leg once its exits ended and the position is flat.
 
 use super::{
-    flatness, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Flatness,
-    Gen, RiskMonitor, BOOK_LAG_GRACE_MS,
+    child_key, flatness, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild,
+    Flatness, Gen, RiskMonitor, BOOK_LAG_GRACE_MS,
 };
 use crate::scalping::store::{SlState, MODE_LIVE};
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    STILL_ON_ITS_WAY,
 };
 use crate::strategy::dispatch::{Book, RunMode};
 use chrono::{DateTime, Utc};
@@ -138,6 +139,14 @@ impl RiskMonitor {
                 fold_child(child, b);
                 f.changed = true;
             }
+            // A sandbox order waits for a price before it is recorded: until
+            // it is answered its absence says nothing. A Live one is held
+            // all the same, so that the trader is told of an exit without
+            // an answer; it is never released this early.
+            Found::Absent if p.mode == RunMode::Sandbox && self.on_its_way(akey) => {
+                self.absence.forget(akey);
+                f.unresolved += 1;
+            }
             Found::Absent => {
                 match self.absence.judge(akey, akey, p.mode, p.book, &u).await {
                     Absence::NotPlaced => {
@@ -249,7 +258,7 @@ impl RiskMonitor {
                 if child.terminal() {
                     continue;
                 }
-                let akey = format!("{}#{}#{}", key, a.id, i);
+                let akey = child_key(&key, &a.id, i);
                 let f = match (child.state, child.order_id.clone()) {
                     (ChildState::Working, Some(id)) => {
                         self.follow_accepted(&p, &akey, &id, child, &mut live).await
@@ -276,6 +285,11 @@ impl RiskMonitor {
         );
         self.absence.retain_scope(&scope, &live);
         unresolved
+    }
+
+    /// Whether the exit order `child` was sent and is not answered yet.
+    fn on_its_way(&self, child: &str) -> bool {
+        self.inner.lock().on_their_way.contains(child)
     }
 
     /// Live exit orders held for the trader (P0-3).
@@ -415,6 +429,11 @@ impl OrderOwner for ScalpingOrders {
             .upgrade()
             .map(|m| m.held_orders())
             .unwrap_or_default()
+    }
+
+    fn not_placed_refusal(&self, id: &str) -> Option<String> {
+        let sending = self.0.upgrade().is_some_and(|m| m.on_its_way(id));
+        sending.then(|| STILL_ON_ITS_WAY.to_string())
     }
 
     async fn confirm_not_placed(&self, id: &str) -> Result<bool, String> {

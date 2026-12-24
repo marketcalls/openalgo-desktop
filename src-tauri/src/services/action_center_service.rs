@@ -26,6 +26,10 @@ use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
+mod on_its_way;
+
+pub use on_its_way::ApprovalsOnTheirWay;
+
 pub const ALREADY_HANDLED_MESSAGE: &str =
     "This order was already approved or rejected. Check the Action Center.";
 pub const ALREADY_SUBMITTING_STATUS: u16 = 409;
@@ -463,6 +467,8 @@ pub async fn execute_approved(ctx: &AppState, id: i64) -> Execution {
         Ok(row) => row,
         Err(ex) => return ex,
     };
+    // Until the answer is recorded, "Not placed" is refused for it.
+    let _on_its_way = ctx.approvals_on_their_way.send(id);
     let data: Value = match serde_json::from_str(&row.order_data) {
         Ok(v @ Value::Object(_)) => v,
         _ => {

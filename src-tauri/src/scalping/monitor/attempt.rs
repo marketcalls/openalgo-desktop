@@ -149,6 +149,12 @@ impl ExitChild {
     }
 }
 
+/// What the reconciler knows an exit order by: its leg's key, its attempt's
+/// id and its place among the attempt's orders.
+pub(super) fn child_key(leg: &str, attempt: &str, idx: usize) -> String {
+    format!("{}#{}#{}", leg, attempt, idx)
+}
+
 /// The exit of one leg: every order sent to flatten it, since the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExitAttempt {

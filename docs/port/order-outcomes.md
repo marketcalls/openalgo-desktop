@@ -171,20 +171,13 @@ its details, as the book shows no tag").
 ## When the book does not show it (P0-3)
 
 - **Sandbox**: absent from 4 reads over at least 20 seconds, it was not
-  placed; the claim is released.
+  placed; the claim is released. For a stop's exit the reads count from its
+  answer on, because a sandbox order is recorded only once it has a price.
 - **Live**: never released on absence alone. The claim is held, a critical
   alert is raised once (Health page, and a strategy event), and the order is
   listed under Unconfirmed Orders on the Health page
   (`GET /health/api/held-orders`). It is released when the trader marks it
-  not placed there (`POST /health/api/held-orders/not-placed`, which calls
-  `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
-  reading the order book and the trade book once more: an order or a trade
-  that matches it, or a book that cannot be read, keeps it held. An order
-  whose tag is known is told from the others by it; when its tag is not known,
-  a row that fits keeps it held whatever tag the row has. A row whose time
-  cannot be read may be from any time, so it keeps the order held too, though
-  it is never taken for it. An XTS row judged to be another order never
-  does), or
+  not placed there ([below](#what-not-placed-is-checked-against)), or
   automatically only with corroboration: absent for 10 minutes, no working
   order of the same instrument and side that nobody owns, no matching trade
   in the trade book, and the net position exactly what the owner had before
@@ -194,6 +187,45 @@ its details, as the book shows no tag").
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are
   ended when the monitor starts.
+
+### What "Not placed" is checked against
+
+`POST /health/api/held-orders/not-placed` calls
+`OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
+reading the order book and the trade book once more. An order that may be it
+(`may_be_placed`), a trade that fits, or a book that cannot be read keeps the
+order held.
+
+Before the books are read, it is refused while the order's request has not
+been answered (`OrderOwner::not_placed_refusal`): an order is held after 20
+seconds and a request may take 30, so the order could arrive after the
+trader's word and a second one be sent beside it. Two owners know an order
+before its answer: a stop's exit (`Inner::on_their_way` in `scalping/monitor`)
+and an OpenScript order approved in the Action Center
+(`AppState::approvals_on_their_way`; its record says `submitting` also when
+there was no definite answer, so the record alone does not tell). The others
+mark an order unconfirmed only once it is answered. Neither mark outlives its
+task or the app. "Not placed" is refused as well for an approved order that
+the broker accepted and that its run has not taken over yet.
+
+In the order book:
+
+- **The order's tag is known**: a row that shows a tag is told by it, whatever
+  its details say. A tag that came with an answer after the order was held
+  counts too.
+- **The order's tag is not known**: a row nobody owns that has the order's
+  details may be it, whatever tag the row has. The tag is not known when the
+  app stopped before it was kept, and for a stop's exit that the broker
+  accepted and that later left the book (an accepted answer keeps no tag).
+- **A row whose time cannot be read** may be from any time, so it counts,
+  though it is never taken for the order.
+- **A row with a tag that was rejected, cancelled or expired** before any of it
+  filled does not count by its details: nothing of it works, whichever order it
+  is. One that filled in part counts, and so does one with the order's own tag.
+  A fill that the order book leaves out is seen in the trade book. Such a row
+  without a tag counts, because at HDFC Sky, HDFC Securities, 5paisa and Nuvama
+  a refused cancel reads as rejected (the web's word) while the order works on.
+- **An XTS row judged to be another order** never counts.
 
 ## Per adapter
 

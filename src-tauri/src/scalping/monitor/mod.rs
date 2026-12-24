@@ -231,6 +231,9 @@ struct Inner {
     /// Exit workers running. Only a worker removes its own marker: a sync
     /// that drops or replaces the stop never frees it.
     inflight: HashSet<String>,
+    /// Exit orders sent and not answered yet (`child_key`), each kept by its
+    /// `OnItsWay`.
+    on_their_way: HashSet<String>,
     /// The exit attempt each leg has in flight.
     attempts: HashMap<String, ExitAttempt>,
     last_exit: HashMap<String, DateTime<Utc>>,
@@ -563,6 +566,7 @@ impl RiskMonitor {
         let i = self.inner.lock();
         i.states.len()
             + i.inflight.len()
+            + i.on_their_way.len()
             + i.attempts.len()
             + i.last_exit.len()
             + i.last_persist.len()

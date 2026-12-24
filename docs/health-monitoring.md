@@ -133,7 +133,8 @@ What to do:
    placed**. OpenAlgo reads the order book and trade book once more first,
    and keeps the order held if either shows one that may be it (or cannot be
    read), usually until the next trading day. Then: "Marked as not placed. The
-   position is managed again."
+   position is managed again." While the broker has not answered the order yet,
+   it may still arrive, so OpenAlgo refuses: try again in a minute.
 
 If the page cannot read this list, it never shows it as empty: orders it
 listed before stay, marked with when they were read, and a list it has not

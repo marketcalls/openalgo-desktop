@@ -160,9 +160,11 @@ Feature: What became of an order
     When the trader checks with the broker and marks it "not placed"
     Then the strategy can exit that leg again
 
-  # Source: src-tauri/src/services/order_reconciler/mod.rs
+  # Source: src-tauri/src/services/order_reconciler/held.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "not_placed_is_refused_while_the_books_show_the_order"
   # Test: src-tauri/src/services/order_reconciler/mod.rs "a_row_with_an_unreadable_time_may_be_the_order"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_tagged_row_that_ended_without_a_fill_does_not_keep_an_order_held"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "an_order_whose_cancel_was_refused_keeps_an_order_held"
   @FR-ORD-25
   Scenario: "Not placed" is refused while the order is in the books
     Given an unconfirmed Live order
@@ -170,11 +172,25 @@ Feature: What became of an order
     When the trader marks it "not placed"
     Then the request is refused and the order stays held
     And so it is when OpenAlgo cannot read the time of that order in the book
+    But a similar order that shows a tag and was rejected, cancelled or expired before any of it filled is no reason to refuse
+
+  # Source: src-tauri/src/services/order_reconciler/held.rs
+  # Test: src-tauri/tests/it/scalping.rs "not_placed_is_refused_until_the_exit_is_answered"
+  # Test: src-tauri/tests/it/scalping.rs "an_exit_whose_task_ended_can_be_marked_as_not_placed"
+  # Test: src-tauri/tests/it/trading_runner/on_its_way.rs "not_placed_is_refused_until_the_approved_order_is_answered"
+  @FR-ORD-25
+  Scenario: "Not placed" is refused while the broker's answer is awaited
+    Given a Live order that has been held for the trader because no order book shows it
+    And the broker has not answered its request yet
+    When the trader marks it "not placed"
+    Then the request is refused and the order stays held, as it may still be placed
+    And the trader can mark it once the request has ended without a definite answer
 
   # Source: src-tauri/src/services/order_reconciler/matching.rs
   # Test: src-tauri/tests/it/scalping.rs "an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits"
   # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_row_without_its_tag_at_5paisa_keeps_the_order_with_the_trader"
   # Test: src-tauri/src/services/order_reconciler/mod.rs "a_row_may_be_an_order_whatever_tag_it_shows_unless_the_orders_own_is_known"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_held_order_takes_the_tag_that_came_after_it_was_held"
   @FR-ORD-25
   Scenario: The tag does not say whether a book row is the order
     Given an unconfirmed Live order at a broker whose order book shows tags
@@ -182,6 +198,7 @@ Feature: What became of an order
     When that row has the order's details
     Then OpenAlgo does not take it for the order
     And "Not placed" is refused while the row is there
+    But an order whose tag came with a late answer is told from the others by it
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/src/services/order_reconciler/mod.rs "a_working_lookalike_in_the_book_blocks_the_automatic_release"
@@ -196,6 +213,7 @@ Feature: What became of an order
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_sandbox_uncertain_exit_absent_from_repeated_reads_frees_the_leg_to_exit_again"
   # Test: src-tauri/src/services/order_reconciler/mod.rs "absence_needs_several_reads_over_time"
+  # Test: src-tauri/tests/it/scalping.rs "a_sandbox_exit_without_an_answer_is_not_taken_for_not_placed"
   @FR-ORD-24
   Scenario: Sandbox mode knows its own orders
     Given an uncertain exit in sandbox mode
