@@ -167,6 +167,31 @@ changes are kept, not deleted, in a file named
 can delete it once you are satisfied nothing is missing. Then choose
 **Resolve** on the alert to clear it from the Health Monitor page.
 
+## Historify says its database was damaged
+
+A disk fault or another program can damage the file Historify keeps its
+candles in. OpenAlgo then opens with an empty Historify, and the **Health
+Monitor** page says so. Your account, brokers, strategies and orders are in
+other files and are not affected.
+
+The damaged file is kept, not deleted, as
+`historify.duckdb.damaged-<date and time>` in your data folder. If you have
+your own copy of `historify.duckdb`, quit OpenAlgo and put that copy in the
+data folder in place of the new file. Otherwise add your symbols to the
+Historify watchlist again, set up its schedules and download the data you
+need. Delete the damaged file when you no longer want it; it takes as much
+disk space as before.
+
+## OpenAlgo could not open your data
+
+A window with this title says which file could not be opened and what to
+check. (An OpenAlgo server prints the same text and stops with an error.)
+OpenAlgo changes and deletes nothing in that case. A full disk, a data folder
+that is read-only, and another program that has the file open are the usual
+causes. If it says that `openalgo.db` is damaged, put back `openalgo.db` from
+your own copy of the data folder; without a copy, ask for help before you
+change anything, because that file holds your account and settings.
+
 ## Quitting OpenAlgo, and when the computer sleeps
 
 - **Quitting asks first.** When you close the OpenAlgo window, or choose

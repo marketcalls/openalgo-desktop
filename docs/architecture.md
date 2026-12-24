@@ -91,8 +91,10 @@ plugins, and runs `setup`:
    anything. `AppState::open_upgrading` (`state.rs`, `db::upgrade`) refuses a
    folder a newer version wrote, backs up every store before an older folder
    is migrated, opens and migrates the stores, and puts the backup back if
-   the open fails ([Data-folder upgrades](port/data-upgrades.md)). A refusal
-   opens the start-up page with the reason instead of the app.
+   the open fails ([Data-folder upgrades](port/data-upgrades.md)). A refusal,
+   or any other failure to open, opens the start-up page with the reason
+   instead of the app. Only a damaged `historify.duckdb` is set aside and the
+   app opened without it (`db::duckdb::recovery`).
 2. **Start the services** (`start_services`), in order: the session expiry
    task, the monitor (traffic, latency, bans), the health sampler, wake
    detection, the HTTP server, the strategy module, the trading module

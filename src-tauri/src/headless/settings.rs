@@ -9,7 +9,7 @@ use super::account::check_owner;
 use super::cli::{ConfigChange, PublicAddress};
 use super::{refuse, say};
 use crate::config::{self, ServerConfig, ServerConfigUpdate};
-use crate::db::upgrade::{DataFolderLock, OpenError, Refusal};
+use crate::db::upgrade::{DataFolderLock, Refusal};
 use crate::error::AppError;
 use crate::state::AppState;
 use std::path::Path;
@@ -68,15 +68,9 @@ pub(super) fn open(data: &Path) -> Result<std::sync::Arc<AppState>, String> {
         crate::startup::server_open_options(),
         env!("CARGO_PKG_VERSION"),
     )
-    .map_err(|e| match e {
-        OpenError::Refused(r) => r.message(),
-        OpenError::Open(e) => {
-            tracing::error!("Could not open the data folder: {}", e);
-            format!(
-                "OpenAlgo could not open its data folder {}. Check that this user may write to it.",
-                data.display()
-            )
-        }
+    .map_err(|e| {
+        tracing::error!("Could not open the data folder: {}", e.detail());
+        e.message(data)
     })
 }
 

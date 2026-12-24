@@ -21,6 +21,14 @@ pub enum AppError {
     #[error("DuckDB error: {0}")]
     DuckDb(Box<duckdb::Error>),
 
+    /// A database of the data folder did not open; the start-up page or the
+    /// server names it (`db::upgrade::OpenError::message`).
+    #[error("{file} did not open: {cause}")]
+    Store {
+        file: &'static str,
+        cause: Box<AppError>,
+    },
+
     #[error("Serialization error: {0}")]
     Serialization(#[from] serde_json::Error),
 
@@ -134,6 +142,14 @@ pub struct UncertainOrder {
 }
 
 impl AppError {
+    /// `cause` as the failure to open the data folder's database `file`.
+    pub fn of_store(file: &'static str, cause: AppError) -> Self {
+        AppError::Store {
+            file,
+            cause: Box::new(cause),
+        }
+    }
+
     /// An order whose outcome is unknown, with the trader-facing text.
     pub fn uncertain(message: impl Into<String>, client_tag: Option<String>) -> Self {
         AppError::Uncertain(Box::new(UncertainOrder {
@@ -177,7 +193,7 @@ impl AppError {
     /// Stable machine-readable code for the frontend.
     pub fn code(&self) -> &'static str {
         match self {
-            AppError::Database(_) | AppError::Pool(_) => "DATABASE_ERROR",
+            AppError::Database(_) | AppError::Pool(_) | AppError::Store { .. } => "DATABASE_ERROR",
             AppError::DuckDb(_) => "DUCKDB_ERROR",
             AppError::Serialization(_) => "SERIALIZATION_ERROR",
             AppError::Http(_) => "HTTP_ERROR",

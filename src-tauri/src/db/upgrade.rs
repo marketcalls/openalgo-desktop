@@ -265,12 +265,79 @@ pub enum OpenError {
     Open(AppError),
 }
 
-/// The cause of a failed open, in a few words a trader can read.
+impl OpenError {
+    /// What the trader is told: in the window (desktop), or where the
+    /// server was started. `dir` is the data folder.
+    pub fn message(&self, dir: &Path) -> String {
+        match self {
+            OpenError::Refused(r) => r.message(),
+            OpenError::Open(e) => could_not_open(e, dir),
+        }
+    }
+
+    /// The technical reason, for the log.
+    pub fn detail(&self) -> String {
+        match self {
+            OpenError::Refused(r) => r.detail(),
+            OpenError::Open(e) => e.to_string(),
+        }
+    }
+}
+
+/// Why the data did not open and what to do, for a failure no upgrade
+/// caused. Nothing was moved or deleted: a damaged `historify.duckdb` is
+/// the only store set aside (`db::duckdb::recovery`), and then the app
+/// opens; the account's own data is never replaced by an empty file.
+fn could_not_open(e: &AppError, dir: &Path) -> String {
+    let store = match e {
+        AppError::Store { file, cause } => Some((*file, damaged_sqlite(cause))),
+        _ => None,
+    };
+    let (problem, next) = match store {
+        Some((file, true)) => (
+            format!("{} is damaged", file),
+            format!(
+                "If you keep a copy of the data folder, put that copy's {} in its place and \
+                 start OpenAlgo again; otherwise ask for help before you change anything.",
+                file
+            ),
+        ),
+        Some((file, false)) => (format!("{} could not be opened", file), CHECK_FOLDER.into()),
+        None => (
+            "a file it needs could not be read or written".into(),
+            CHECK_FOLDER.into(),
+        ),
+    };
+    format!(
+        "OpenAlgo could not open your data in {}: {}. Nothing was deleted. {}",
+        dir.display(),
+        problem,
+        next
+    )
+}
+
+const CHECK_FOLDER: &str = "Check that the disk has free space, that the folder and the files in \
+it belong to the user OpenAlgo runs as and are not read-only, and that no other program has them \
+open. Then start OpenAlgo again.";
+
+/// Whether SQLite says the file's content is wrong.
+fn damaged_sqlite(e: &AppError) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    match e {
+        AppError::Database(e) => {
+            matches!(e.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
+        }
+        _ => false,
+    }
+}
+
+/// The cause of a failed upgraded open, in a few words a trader can read.
 fn cause_of(e: &AppError) -> String {
     match e {
-        AppError::Database(_) | AppError::Pool(_) | AppError::DuckDb(_) => {
-            "its databases could not be updated to this version".into()
-        }
+        AppError::Database(_)
+        | AppError::Pool(_)
+        | AppError::DuckDb(_)
+        | AppError::Store { .. } => "its databases could not be updated to this version".into(),
         other => other.to_string(),
     }
 }

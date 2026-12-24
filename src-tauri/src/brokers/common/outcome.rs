@@ -329,7 +329,8 @@ pub fn uncertain_cause(e: &AppError) -> Option<Option<String>> {
         | AppError::Encryption(_)
         | AppError::Database(_)
         | AppError::Pool(_)
-        | AppError::DuckDb(_) => None,
+        | AppError::DuckDb(_)
+        | AppError::Store { .. } => None,
     }
 }
 

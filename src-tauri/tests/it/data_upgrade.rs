@@ -320,3 +320,85 @@ async fn a_folder_written_by_a_newer_version_is_refused_before_anything_opens() 
     assert_eq!(files(dir.path()), before, "nothing was opened or written");
     assert_eq!(recorded(dir.path()), "1.2.0");
 }
+
+fn alerts(ctx: &AppState) -> Vec<(String, String)> {
+    let c = ctx.logs.conn().unwrap();
+    openalgo_desktop_lib::db::sqlite::monitor::active_alerts(&c)
+        .unwrap()
+        .into_iter()
+        .map(|a| (a.alert_type, a.message))
+        .collect()
+}
+
+/// A damaged Historify file costs its downloads, not the app: the app opens
+/// with an empty Historify, on the same version and during an update, the
+/// damaged file is kept, and the Health page says so.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_historify_file_does_not_stop_the_app() {
+    for version in ["1.0.0", "1.1.0"] {
+        let keys = Arc::new(MemoryKeyStore::new());
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = AppState::open_upgrading(dir.path(), opts(&keys), "1.0.0").unwrap();
+        assert!(alerts(&ctx).is_empty(), "{:?}", alerts(&ctx));
+        close(ctx).await;
+        closed_and_checkpointed(dir.path()).await;
+        let damaged = b"half a page of something else".to_vec();
+        std::fs::write(dir.path().join("historify.duckdb"), &damaged).unwrap();
+
+        let ctx = AppState::open_upgrading(dir.path(), opts(&keys), version)
+            .unwrap_or_else(|e| panic!("{}: {}", version, e.detail()));
+        let kept: Vec<PathBuf> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.to_string_lossy().contains("historify.duckdb.damaged-"))
+            .collect();
+        assert_eq!(kept.len(), 1, "{}: {:?}", version, kept);
+        assert_eq!(std::fs::read(&kept[0]).unwrap(), damaged, "{}", version);
+        let said = alerts(&ctx);
+        assert_eq!(said.len(), 1, "{}: {:?}", version, said);
+        assert_eq!(said[0].0, "historify_damaged");
+        let name = kept[0].file_name().unwrap().to_string_lossy().into_owned();
+        assert!(said[0].1.contains(&name), "{}", said[0].1);
+        close(ctx).await;
+        assert_eq!(recorded(dir.path()), version);
+    }
+}
+
+/// The account's own database is never set aside or replaced: the app does
+/// not open, says which file is damaged, and leaves it as it was.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_damaged_openalgo_db_is_named_and_left_as_it_is() {
+    let keys = Arc::new(MemoryKeyStore::new());
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = AppState::open_upgrading(dir.path(), opts(&keys), "1.0.0").unwrap();
+    close(ctx).await;
+    closed_and_checkpointed(dir.path()).await;
+    let main = dir.path().join("openalgo.db");
+    let damaged = b"not the account database any more".repeat(400);
+    std::fs::write(&main, &damaged).unwrap();
+    let names = |d: &Path| {
+        let mut v: Vec<_> = std::fs::read_dir(d)
+            .unwrap()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        v.sort();
+        v
+    };
+    let before = names(dir.path());
+
+    let why = match AppState::open_upgrading(dir.path(), opts(&keys), "1.0.0") {
+        Err(why) => why,
+        Ok(_) => panic!("a damaged openalgo.db opened"),
+    };
+    assert!(matches!(why, OpenError::Open(_)), "{:?}", why);
+    let said = why.message(dir.path());
+    assert!(said.contains("openalgo.db is damaged"), "{}", said);
+    assert!(said.contains("Nothing was deleted"), "{}", said);
+    assert!(said.contains(&dir.path().display().to_string()), "{}", said);
+    assert!(!said.contains("rror"), "{}", said);
+    assert!(why.detail().starts_with("openalgo.db did not open: "));
+    assert_eq!(std::fs::read(&main).unwrap(), damaged);
+    assert_eq!(names(dir.path()), before);
+}
