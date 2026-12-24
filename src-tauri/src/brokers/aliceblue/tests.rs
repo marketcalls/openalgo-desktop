@@ -575,7 +575,7 @@ fn master_all_files_in_web_order() {
         })
         .collect();
     let rows = parse_all(&files);
-    assert_eq!(rows.len(), 4 + 1 + 3 + 2 + 2 + 2 + 1 + 8);
+    assert_eq!(rows.len(), 4 + 1 + 3 + 3 + 2 + 6 + 1 + 8);
     assert!(rows
         .iter()
         .all(|r| r.expiry.is_empty() || r.expiry.len() == 9));

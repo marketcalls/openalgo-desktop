@@ -175,6 +175,22 @@ fn printed_strike(formatted: &str, side: &str) -> Option<f64> {
     words.next().and_then(f64_of).filter(|s| *s > 0.0)
 }
 
+/// `XX` for a futures row of `file`, else the row's own `Option Type`.
+fn option_type<'a>(file: &str, itype: &str, column: &'a str) -> &'a str {
+    let futures: &[&str] = match file {
+        "NFO" => &["FUTSTK", "FUTIDX"],
+        "CDS" | "BCD" => &["FUTCUR"],
+        "MCX" => &["FUTCOM", "FUTIDX"],
+        "BFO" => &["SF", "IF"],
+        _ => &[],
+    };
+    if futures.contains(&itype) {
+        "XX"
+    } else {
+        column
+    }
+}
+
 /// The columns every row made from one CSV line shares.
 struct Line<'a> {
     brsymbol: &'a str,
@@ -249,23 +265,13 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                     continue;
                 }
                 let itype = get(&f, c.inst_type);
-                let mut opt = get(&f, c.opt_type).to_string();
-                let fut_types: &[&str] = match file {
-                    "NFO" => &["FUTSTK", "FUTIDX"],
-                    "CDS" | "BCD" => &["FUTCUR"],
-                    "MCX" => &["FUTCOM", "FUTIDX"],
-                    "BFO" => &["SF", "IF"],
-                    _ => &[],
-                };
-                if fut_types.contains(&itype) {
-                    opt = "XX".into();
-                }
+                let opt = option_type(file, itype, get(&f, c.opt_type));
                 let mut strike = f64_of(get(&f, c.strike));
                 if file == "BCD" && itype == "FUTCUR" {
                     strike = Some(1.0);
                 }
-                if matches!(opt.as_str(), "CE" | "PE") {
-                    match printed_strike(get(&f, c.formatted), &opt) {
+                if matches!(opt, "CE" | "PE") {
+                    match printed_strike(get(&f, c.formatted), opt) {
                         Some(s) => strike = Some(s),
                         // Two BFO contracts could share the name the column
                         // gives, and an exit would sell the other one: a
@@ -288,7 +294,7 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                         kind
                     )
                 };
-                let symbol = match (file, opt.as_str()) {
+                let symbol = match (file, opt) {
                     ("BFO", "XX") => format!("{base}{compact}FUT"),
                     ("MCX", "XX") => format!("{}FUT", trading),
                     (_, "XX") => format!("{}UT", trading),
@@ -296,7 +302,7 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                     (_, "PE") => option_sym("PE"),
                     _ => continue,
                 };
-                let itype_oa = match opt.as_str() {
+                let itype_oa = match opt {
                     "XX" => "FUT",
                     "CE" => "CE",
                     _ => "PE",
