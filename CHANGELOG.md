@@ -113,6 +113,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   - **Holdings show their quantity and last price.** Both read 0.
   - You need not download the master contract again: every index is found with
     the list you have.
+  - **NIFTY100LOWVOL30 shows its own prices.** It showed those of the Nifty Low
+    Volatility 50, which is NIFTYLOWVOL50 from the next master contract
+    download on. Check alerts and strategies you set on it.
   - Live market depth has Nubra's own buy and sell totals, of the whole book
     and not of the levels shown, and the day's open, high, low and previous
     close. **A live quote no longer has the best bid and ask** (`bid`, `ask`):

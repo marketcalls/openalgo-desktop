@@ -266,7 +266,10 @@ page.
   the [Quote](./quote.md#data-object-equities-futures-and-options) page. A
   book that arrives before the symbol's first quote (a 50-level Fyers or a
   20 or 200-level Dhan book can) carries `ltp`, `timestamp`, the totals and the
-  levels only; the next one carries the quote.
+  levels only; the next one carries the quote. **`ltp` 0 means that no price is
+  known yet**, not a price of 0. For most brokers it is gone with the first
+  quote. Nubra sends the book and the price apart, so a contract that has not
+  traded says `ltp` 0 in every frame until its first trade.
 - With the market closed, the levels are `{"price": 0.0, "quantity": 0,
   "orders": 0}`.
 - `data.mode` is `full` for every broker, as OpenAlgo web's Zerodha frames

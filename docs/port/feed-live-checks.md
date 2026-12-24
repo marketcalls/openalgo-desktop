@@ -49,8 +49,11 @@ broker, symbol, time and the frame text.
   open interest and the day's prices arrive after the price; the previous
   close is there from the first quote or shortly after; the time a daily
   candle carries is the start of its day and changes only then; Nubra sends the
-  current values when a channel is subscribed; Depth leaves the `candle`
-  channel it also asks for unharmed. **An order update has not been seen on
+  current values when a channel is subscribed (after a reconnect the first
+  Depth message has a price; before the session, whether a candle comes with
+  the subscription, and that a close shown then is right after 09:15 too);
+  Depth leaves the `candle` channel it also asks for unharmed; NIFTY100LOWVOL30
+  and NIFTYLOWVOL50 show their own index. **An order update has not been seen on
   the current order socket by the web or the desktop:** place, change and
   cancel a small order and watch for three updates.
 - **Kotak:** a subscribe made during login is sent once; the order socket's
