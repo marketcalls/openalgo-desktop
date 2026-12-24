@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 882 scenarios (174 of them outlines with several
+As of 1.0.15: 28 files, 883 scenarios (174 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
