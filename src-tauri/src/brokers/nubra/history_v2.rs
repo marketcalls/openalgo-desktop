@@ -18,14 +18,11 @@
 //!   service (`Broker::history_session_bar_seconds`).
 
 use super::market_data_v2::{
-    not_in_master, read, resolve, stated_error, unreadable, Answer, Instrument, InstrumentId,
-    TIMESERIES,
+    not_in_master, resolve, stated_error, unreadable, Answer, Instrument, InstrumentId,
 };
 use super::{session_expired, NubraBroker, TIMEFRAME_MAP};
 use crate::brokers::common::book_read::whole;
 use crate::brokers::common::history::SessionReader;
-use crate::brokers::common::outcome;
-use crate::brokers::common::ratelimit::{Budget, Limits, Rolling, BUSY_MESSAGE};
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
@@ -38,47 +35,11 @@ type Window = (DateTime<Utc>, DateTime<Utc>);
 
 const PRICES: [&str; 4] = ["openPrice", "highPrice", "lowPrice", "closePrice"];
 
-/// History requests Nubra takes a minute, a future's open interest included.
-const REQUESTS_PER_MINUTE: u32 = 60;
-/// Requests after which a history counts as long.
-const LONG_HISTORY: u32 = 25;
-/// How long one request of a history waits for its turn at most. A full
-/// minute has room again after that.
-const TURN_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
-
 /// Sessions in a row without a candle after which a 1 second history stops:
 /// Nubra keeps about five, and a year of them would be over 1,700 requests.
 const EMPTY_SESSIONS_BEFORE_STOP: usize = 5;
 /// Days whose sessions are read from the market calendar at a time.
 const CALENDAR_DAYS: usize = 31;
-
-/// The history requests of a minute, shared by every chart and by the open
-/// interest of futures.
-pub(super) fn request_budget() -> Budget {
-    Budget::new(Limits {
-        windows: vec![Rolling::per_minute(REQUESTS_PER_MINUTE)],
-        per_day: None,
-    })
-}
-
-/// Wait for a history's next request, `sent` having gone before it. A history
-/// leaves room for the open interest of quotes (55 of the 60 a minute are its
-/// at most), and a long one for other charts too (45).
-async fn turn(budget: &Budget, sent: u32) -> Result<()> {
-    let mut limits = budget.limits();
-    let left_free = if sent < LONG_HISTORY { 12 } else { 4 };
-    for w in &mut limits.windows {
-        w.max -= w.max / left_free;
-    }
-    let deadline = tokio::time::Instant::now() + TURN_WAIT;
-    budget
-        .acquire_under(&limits, None, deadline)
-        .await
-        .map_err(|denied| {
-            tracing::warn!("A Nubra history request found no turn: {:?}", denied);
-            outcome::busy(BUSY_MESSAGE)
-        })
-}
 
 /// Days of candles asked for in one request. Daily and longer ones fit in one.
 fn window_days(interval: &str) -> i64 {
@@ -264,9 +225,11 @@ impl History<'_> {
                 body["tickers"] = json!(names);
             }
         }
-        turn(&self.b.history_budget, self.sent).await?;
-        self.sent += 1;
-        match read(&self.b.api, self.auth, TIMESERIES, &body).await? {
+        let NubraBroker {
+            timeseries, api, ..
+        } = self.b;
+        let answer = timeseries.history(api, self.auth, &body, &mut self.sent);
+        match answer.await? {
             Answer::Body(v) => self.own_rows(v),
             Answer::Invalid(reason) => Err(self.no_history(&reason)),
             Answer::Denied => Err(session_expired()),

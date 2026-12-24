@@ -34,7 +34,6 @@ use std::time::Duration;
 
 const QUOTES: &str = "/marketdata/v2/entity/quotes";
 const OPTION_CHAIN: &str = "/marketdata/v2/entity/optionchain";
-pub(super) const TIMESERIES: &str = "/marketdata/v2/charts/timeseries";
 
 /// Instruments and index names one quotes request may hold.
 const QUOTES_MAX_ENTRIES: usize = 500;
@@ -47,8 +46,9 @@ pub(super) const DEPTH_LEVELS: usize = 5;
 const OPEN_INTEREST_LOOKBACK_DAYS: i64 = 10;
 
 /// Open interest by `refId`, held briefly: a future's counts towards the 60
-/// history requests a minute the charts need, and quotes are polled.
-pub(super) fn open_interest_cache() -> TtlCache<i64, i64> {
+/// history requests a minute the charts need, and quotes are polled. So does
+/// the answer that a future has none.
+pub(super) fn open_interest_cache() -> TtlCache<i64, Option<i64>> {
     TtlCache::new(20_000, Duration::from_secs(30))
 }
 
@@ -156,15 +156,27 @@ pub(super) enum Answer {
 /// back (web `_post_read`). The shared client repeats a lost GET but never a
 /// POST, which can be an order. Nubra reads its market data by POST, and
 /// nothing that places an order comes through here.
-pub(super) async fn read(api: &Api, auth: &AuthToken, path: &str, body: &Value) -> Result<Answer> {
-    let sent = api.call(Method::POST, path, auth, Some(body)).await;
-    let (status, v) = match sent {
-        Err(AppError::Http(e)) if !e.is_timeout() && outcome::after_send(&e) => {
-            tracing::warn!("Nubra's answer to a market data read was lost; asking again");
-            api.call(Method::POST, path, auth, Some(body)).await?
-        }
-        other => other?,
-    };
+async fn read(api: &Api, auth: &AuthToken, path: &str, body: &Value) -> Result<Answer> {
+    let mut answer = api.call(Method::POST, path, auth, Some(body)).await;
+    if is_lost(&answer) {
+        answer = api.call(Method::POST, path, auth, Some(body)).await;
+    }
+    let (status, v) = answer?;
+    answer_to(status, v)
+}
+
+/// Whether the answer to a read was lost on the way back.
+pub(super) fn is_lost(answer: &Result<(u16, Value)>) -> bool {
+    let lost =
+        matches!(answer, Err(AppError::Http(e)) if !e.is_timeout() && outcome::after_send(e));
+    if lost {
+        tracing::warn!("Nubra's answer to a market data read was lost; asking again");
+    }
+    lost
+}
+
+/// What the status and body of an answer say.
+pub(super) fn answer_to(status: u16, v: Value) -> Result<Answer> {
     let reason = stated_error(&v);
     match status {
         401 | 403 => Ok(Answer::Denied),
@@ -306,7 +318,7 @@ pub(super) async fn read_open_interest(
         }
         contracts.push((&i.key, *id));
         if let Some(held) = b.open_interest.get(id, now) {
-            known.insert(*id, held);
+            known.extend(held.map(|value| (*id, value)));
         } else if let Some(chain) = option_chain_path(b, &i.key, item) {
             if !chains.contains(&chain) {
                 chains.push(chain);
@@ -316,9 +328,10 @@ pub(super) async fn read_open_interest(
         }
     }
 
-    let mut fresh: HashMap<i64, i64> = HashMap::new();
+    let mut fresh: HashMap<i64, Option<i64>> = HashMap::new();
     for chain in &chains {
-        fresh.extend(chain_open_interest(b, auth, chain).await?);
+        let read = chain_open_interest(b, auth, chain).await?;
+        fresh.extend(read.into_iter().map(|(id, value)| (id, Some(value))));
     }
     for some in futures.chunks(TIMESERIES_MAX_ENTRIES) {
         fresh.extend(candle_open_interest(b, auth, some).await?);
@@ -326,7 +339,7 @@ pub(super) async fn read_open_interest(
     let now = std::time::Instant::now();
     for (id, value) in fresh {
         b.open_interest.fill(id, value, generation, now);
-        known.insert(id, value);
+        known.extend(value.map(|value| (id, value)));
     }
     Ok(contracts
         .into_iter()
@@ -351,15 +364,10 @@ fn option_chain_path(b: &NubraBroker, key: &QuoteKey, item: &Value) -> Option<St
     ))
 }
 
-/// One open interest read, `None` when it gave nothing. Only an expired
+/// What an open interest read gave, `None` for nothing. Only an expired
 /// session is an error (module doc).
-async fn open_interest_answer(
-    b: &NubraBroker,
-    auth: &AuthToken,
-    path: &str,
-    body: &Value,
-) -> Result<Option<Value>> {
-    let why = match read(&b.api, auth, path, body).await {
+fn given(answer: Result<Answer>) -> Result<Option<Value>> {
+    let why = match answer {
         Ok(Answer::Body(v)) => return Ok(Some(v)),
         Ok(Answer::Denied) => "refused to this session".to_string(),
         Ok(Answer::Invalid(reason)) => reason,
@@ -377,7 +385,7 @@ async fn chain_open_interest(
     path: &str,
 ) -> Result<HashMap<i64, i64>> {
     let body = json!({"strikeFields": ["openInterest"]});
-    let chain = open_interest_answer(b, auth, path, &body).await?;
+    let chain = given(read(&b.api, auth, path, &body).await)?;
     Ok(chain
         .iter()
         .filter_map(|v| v.get("strikes")?.as_array())
@@ -395,18 +403,13 @@ async fn chain_open_interest(
 }
 
 /// The latest open interest of up to ten contracts, by `refId`, from their
-/// daily candles. It takes one of the history requests a minute or none: a
-/// quote never waits for one.
+/// daily candles, `None` for one that has none. Nothing is known of any of them
+/// when no history request was left for it.
 async fn candle_open_interest(
     b: &NubraBroker,
     auth: &AuthToken,
     ref_ids: &[i64],
-) -> Result<HashMap<i64, i64>> {
-    let turn = b.history_budget.acquire(tokio::time::Instant::now()).await;
-    if turn.is_err() {
-        tracing::info!("Nubra open interest left out: this minute's history requests are used");
-        return Ok(HashMap::new());
-    }
+) -> Result<HashMap<i64, Option<i64>>> {
     let now = chrono::Utc::now().with_timezone(&crate::clock::ist_offset());
     let time = |days: i64| {
         (now + chrono::Duration::days(days))
@@ -420,8 +423,14 @@ async fn candle_open_interest(
         "startTime": time(-OPEN_INTEREST_LOOKBACK_DAYS),
         "endTime": time(1),
     });
-    let candles = open_interest_answer(b, auth, TIMESERIES, &body).await?;
-    Ok(candles
+    let answer = b.timeseries.open_interest(&b.api, auth, &body).await;
+    let Some(answer) = answer.transpose() else {
+        tracing::info!("Nubra open interest left out: this minute's history requests are used");
+        return Ok(HashMap::new());
+    };
+    let candles = given(answer)?;
+    let mut latest: HashMap<i64, Option<i64>> = ref_ids.iter().map(|id| (*id, None)).collect();
+    let read = candles
         .iter()
         .filter_map(|v| v.get("series")?.as_array())
         .flatten()
@@ -432,9 +441,10 @@ async fn candle_open_interest(
                 .iter()
                 .filter_map(|row| row.get(1).filter(|v| !v.is_null()))
                 .next_back()?;
-            Some((whole(series.get("refId")?)?, whole(latest)?))
-        })
-        .collect())
+            Some((whole(series.get("refId")?)?, Some(whole(latest)?)))
+        });
+    latest.extend(read);
+    Ok(latest)
 }
 
 fn rupees(v: &Value, k: &str) -> f64 {

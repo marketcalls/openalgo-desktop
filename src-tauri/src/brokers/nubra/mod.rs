@@ -28,11 +28,12 @@ mod qa_audit_tests;
 mod streaming;
 #[cfg(test)]
 mod tests;
+mod timeseries;
 
 use crate::brokers::common::history::SessionReader;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
-use crate::brokers::common::ratelimit::{Budget, Limits, Pacer, Rolling};
+use crate::brokers::common::ratelimit::Pacer;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -45,6 +46,7 @@ use parking_lot::Mutex;
 use reqwest::Method;
 use serde_json::Value;
 use std::time::{Duration, Instant};
+use timeseries::Timeseries;
 
 pub const BASE_URL: &str = "https://api.nubra.io";
 /// The device id OpenAlgo presents (web `baseurl.DEVICE_ID`).
@@ -111,11 +113,10 @@ pub struct NubraBroker {
     symbols: SymbolResolver,
     /// Sequential loops (cancel-all, close-all) at 10 ops/s.
     pub(crate) loop_pacer: Pacer,
-    /// The history requests of a minute, the open interest of futures
-    /// included.
-    pub(crate) history_budget: Budget,
-    /// Open interest by `refId`.
-    pub(crate) open_interest: TtlCache<i64, i64>,
+    timeseries: Timeseries,
+    /// Open interest by `refId`, `None` for a future that was asked for and
+    /// has none.
+    pub(crate) open_interest: TtlCache<i64, Option<i64>>,
     /// The login OTP waiting to be redeemed.
     pub(crate) pending_otp: Mutex<Option<PendingOtp>>,
     /// Lifetime of `pending_otp` (`OTP_TTL`; tests shorten it).
@@ -137,7 +138,7 @@ impl NubraBroker {
             },
             symbols,
             loop_pacer: Pacer::per_second(10.0),
-            history_budget: history_v2::request_budget(),
+            timeseries: Timeseries::new(),
             open_interest: market_data_v2::open_interest_cache(),
             pending_otp: Mutex::new(None),
             otp_ttl: OTP_TTL,
@@ -147,10 +148,7 @@ impl NubraBroker {
     /// Shorter waits for tests (429 backoff, history pacing).
     pub fn with_fast_timings(mut self) -> Self {
         self.api.retry_base = Duration::from_millis(5);
-        self.history_budget = Budget::new(Limits {
-            windows: vec![Rolling::per_minute(100_000)],
-            per_day: None,
-        });
+        self.timeseries = Timeseries::unlimited();
         self.loop_pacer = Pacer::per_second(1000.0);
         self
     }
@@ -198,58 +196,71 @@ impl Api {
         auth: &AuthToken,
         body: Option<&Value>,
     ) -> Result<(u16, Value)> {
+        for attempt in 1..=MAX_ATTEMPTS {
+            let answer = self.send(method.clone(), path, auth, body).await?;
+            if answer.0 != 429 {
+                return Ok(answer);
+            }
+            if attempt < MAX_ATTEMPTS {
+                let wait = self.wait_after(attempt);
+                tracing::warn!(
+                    "Nubra is limiting requests on {}; retrying in {:?}",
+                    path.split('?').next().unwrap_or(""),
+                    wait
+                );
+                tokio::time::sleep(wait).await;
+            }
+        }
+        Err(limiting())
+    }
+
+    /// The wait after an `attempt` Nubra turned away: 1 s, then 2 s.
+    fn wait_after(&self, attempt: u32) -> Duration {
+        self.retry_base * 2u32.pow(attempt - 1)
+    }
+
+    /// [`Self::call`] without its retries: a 429 is an answer, its body unread.
+    async fn send(
+        &self,
+        method: Method,
+        path: &str,
+        auth: &AuthToken,
+        body: Option<&Value>,
+    ) -> Result<(u16, Value)> {
         let token = auth.raw();
         if token.trim().is_empty() {
             return Err(session_expired());
         }
-        let url = self.url(path);
-        let mut attempt = 0;
-        loop {
-            let mut req = self
-                .http
-                .request(method.clone(), &url)
-                .header("Authorization", format!("Bearer {}", token))
-                .header("Accept", "application/json")
-                .header("x-device-id", DEVICE_ID);
-            if let Some(b) = body {
-                req = req
-                    .header("Content-Type", "application/json")
-                    .body(b.to_string());
-            }
-            let resp = req.send().await?;
-            let status = resp.status().as_u16();
-            if status == 429 {
-                attempt += 1;
-                if attempt < MAX_ATTEMPTS {
-                    let delay = self.retry_base * 2u32.pow(attempt - 1);
-                    tracing::warn!(
-                        "Nubra is limiting requests on {}; retrying in {:?}",
-                        path.split('?').next().unwrap_or(""),
-                        delay
-                    );
-                    tokio::time::sleep(delay).await;
-                    continue;
-                }
-                // Turned away before processing: not placed (LOG-08).
-                return Err(crate::brokers::common::outcome::refusal(
-                    "Nubra is limiting requests right now. Wait a moment and try again.",
-                ));
-            }
-            if status == SESSION_EXPIRED_STATUS {
-                tracing::warn!(
-                    "Nubra session expired on {}",
-                    path.split('?').next().unwrap_or("")
-                );
-                return Err(session_expired());
-            }
-            let bytes = resp.bytes().await?;
-            let v = if bytes.is_empty() {
-                Value::Null
-            } else {
-                serde_json::from_slice(&bytes).unwrap_or(Value::Null)
-            };
-            return Ok((status, v));
+        let mut req = self
+            .http
+            .request(method, self.url(path))
+            .header("Authorization", format!("Bearer {}", token))
+            .header("Accept", "application/json")
+            .header("x-device-id", DEVICE_ID);
+        if let Some(b) = body {
+            req = req
+                .header("Content-Type", "application/json")
+                .body(b.to_string());
         }
+        let resp = req.send().await?;
+        let status = resp.status().as_u16();
+        if status == 429 {
+            return Ok((status, Value::Null));
+        }
+        if status == SESSION_EXPIRED_STATUS {
+            tracing::warn!(
+                "Nubra session expired on {}",
+                path.split('?').next().unwrap_or("")
+            );
+            return Err(session_expired());
+        }
+        let bytes = resp.bytes().await?;
+        let v = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap_or(Value::Null)
+        };
+        Ok((status, v))
     }
 
     /// A call whose success is a 2xx with a JSON body; anything else is a
@@ -270,6 +281,14 @@ impl Api {
 
 pub(crate) fn session_expired() -> AppError {
     AppError::Auth("Your Nubra session has expired. Log in to Nubra again.".into())
+}
+
+/// The error for a request Nubra kept turning away. None of its sends was
+/// processed: an order was not placed (LOG-08).
+fn limiting() -> AppError {
+    crate::brokers::common::outcome::refusal(
+        "Nubra is limiting requests right now. Wait a moment and try again.",
+    )
 }
 
 /// Nubra's reason (V3 `error`, else `message`).

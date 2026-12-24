@@ -288,6 +288,23 @@ async fn open_interest_is_not_read_again_while_it_is_fresh() {
     assert_eq!(n.times_asked(CHAIN), 2);
 }
 
+/// A future that has no open interest, or whose read failed, is not asked for
+/// again with every quote either: the charts need the requests.
+#[tokio::test]
+async fn a_future_without_open_interest_is_not_asked_for_with_every_quote() {
+    let empty = json!({"series": [{"refId": 103, "values": []}]});
+    let refused = json!({"error": "invalid refId"});
+    for (status, body) in [(200, empty), (400, refused), (500, Value::Null)] {
+        let n = except(TIMESERIES, status, body).await;
+        for _ in 0..3 {
+            let got = chain_quotes(&n, &[FUTURE]).await;
+            assert_eq!(got.quotes[0].data.as_ref().unwrap().ltp, 103.0);
+            assert_eq!(missing(&got), [FUTURE], "{status}: missing, never a zero");
+        }
+        assert_eq!(n.times_asked(TIMESERIES), 1, "{status}");
+    }
+}
+
 /// Web test_an_asset_name_is_escaped_in_the_address.
 #[tokio::test]
 async fn an_asset_name_is_escaped_in_the_address() {
