@@ -183,8 +183,12 @@ pub async fn run_as(
         .fallback(crate::server::api_v1::api_not_found)
         .with_state(ctx.clone());
     let (tx, rx) = tokio::sync::oneshot::channel();
+    // A quit waits for it as for a request of its own (`run_to_end`): the
+    // Agent's order goes on when its run is stopped.
+    let counted = ctx.requests.count();
     ctx.spawn(async move {
         use futures_util::FutureExt;
+        let _counted = counted;
         // From here the request is in the handlers' hands: whatever goes
         // wrong may come after an order reached the broker (MCP-01).
         let out = match std::panic::AssertUnwindSafe(router.oneshot(req))

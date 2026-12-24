@@ -15,20 +15,20 @@ use std::time::Duration;
 const PE: &str = "NIFTY13OCT2624500PE";
 
 /// A short straddle: two legs, both sold.
-fn straddle() -> Value {
+pub(super) fn straddle() -> Value {
     let mut put = short_call_leg();
     put["id"] = json!(2);
     put["option_type"] = json!("PE");
     json!([short_call_leg(), put])
 }
 
-fn kill(sid: i64) -> String {
+pub(super) fn kill(sid: i64) -> String {
     format!("/strategy/api/strategies/{}/kill_switch", sid)
 }
 
 /// The orders the live broker was sent: side, symbol, quantity, type and
 /// product.
-fn live_orders(a: &App) -> Vec<String> {
+pub(super) fn live_orders(a: &App) -> Vec<String> {
     a.mock
         .calls()
         .into_iter()
@@ -48,7 +48,7 @@ fn live_orders(a: &App) -> Vec<String> {
 
 /// A Live straddle whose two entries the broker has filled at 100. Answers
 /// the strategy, its webhook token and the run.
-async fn live_straddle(a: &App) -> (i64, String, i64) {
+pub(super) async fn live_straddle(a: &App) -> (i64, String, i64) {
     let m = &a.ctx.strategy;
     let (row, token) = m
         .store

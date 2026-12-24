@@ -20,6 +20,9 @@ const MACHINE_PREFIX: &str = "/oauth/device/";
 pub const UNREADABLE: &str =
     "The app sent a request this server cannot read. Update the app and try again.";
 
+/// A request the server failed to finish.
+pub(super) const COULD_NOT_FINISH: &str = "The server could not finish the sign-in. Try again.";
+
 /// `Cache-Control: no-store` and `Pragma: no-cache`: tokens and codes are
 /// never kept by a cache on the way.
 pub fn no_store(resp: &mut Response) {
@@ -68,8 +71,8 @@ pub fn flow_refusal(e: &DeviceFlowError) -> Response {
 }
 
 /// The OAuth form of an outer layer's refusal of a machine endpoint
-/// (`host_check`'s 400, the resource guard's 429), or `None` for any other
-/// path or status, which keeps the layer's own answer.
+/// (`host_check`'s 400, the resource guard's 429, `run_to_end`'s 500), or
+/// `None` for any other path or status, which keeps the layer's own answer.
 pub(crate) fn machine_refusal(path: &str, status: StatusCode) -> Option<Response> {
     if !path.starts_with(MACHINE_PREFIX) {
         return None;
@@ -77,6 +80,7 @@ pub(crate) fn machine_refusal(path: &str, status: StatusCode) -> Option<Response
     let (error, description) = match status {
         StatusCode::BAD_REQUEST => ("invalid_request", BAD_HOST),
         StatusCode::TOO_MANY_REQUESTS => ("temporarily_unavailable", TOO_MANY_REQUESTS),
+        StatusCode::INTERNAL_SERVER_ERROR => ("server_error", COULD_NOT_FINISH),
         _ => return None,
     };
     Some(oauth_refusal(status, error, description))

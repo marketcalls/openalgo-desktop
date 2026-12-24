@@ -126,7 +126,65 @@ fn read_run(s: &Store, run: &RunRow) -> Result<RunRead> {
     })
 }
 
+/// Recorded, and never answered: the row as it is written before the broker
+/// is called. In a run that is not live (after a restart) nothing is still
+/// waiting for that answer.
+fn unanswered(o: &OrderRow) -> bool {
+    !has_broker_id(o) && o.status.eq_ignore_ascii_case("pending")
+}
+
 impl StrategyModule {
+    /// Recovery: OpenAlgo died while these orders were on their way, before
+    /// or after they were sent. Each becomes `unconfirmed`, as when an
+    /// answer is lost, so it is looked for in the order book; the trader is
+    /// told, and nothing is sent. A row that cannot be written stays as it
+    /// is and is tried at the next start.
+    pub(super) async fn doubt_unanswered(
+        &self,
+        run: &RunRow,
+        user_id: &str,
+        mut orders: Vec<OrderRow>,
+    ) -> Vec<OrderRow> {
+        for o in orders.iter_mut().filter(|o| unanswered(o)) {
+            match self.store.update_order(o.id, Some(UNCONFIRMED), None, None) {
+                Ok(true) => o.status = UNCONFIRMED.into(),
+                other => {
+                    tracing::error!(
+                        "Strategy order row {} has no answer and could not be marked: {:?}",
+                        o.id,
+                        other.err()
+                    );
+                    continue;
+                }
+            }
+            self.emit(
+                run.strategy_id,
+                user_id,
+                ORDER_UNCONFIRMED,
+                &format!(
+                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again; OpenAlgo is checking the order book and keeps the position managed meanwhile.",
+                    o.action, o.qty, o.symbol, o.leg_id
+                ),
+                EventFields {
+                    run_id: Some(run.id),
+                    leg_id: Some(o.leg_id),
+                    severity: Some("critical"),
+                    payload: Some(json!({
+                        "version": 1,
+                        "order_id": o.id,
+                        "run_id": run.id,
+                        "leg_id": o.leg_id,
+                        "client_tag": null,
+                        "detail": "OpenAlgo stopped before the answer arrived",
+                        "status_recorded": true,
+                    })),
+                },
+            )
+            .await;
+        }
+        orders
+    }
+
     /// The open runs of `mode`, each as a pass reads it (or why it could
     /// not be), all read at once on the blocking pool: the order reconciler
     /// asks every few seconds while a strategy order works, from an async

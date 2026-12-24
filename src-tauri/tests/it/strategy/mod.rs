@@ -23,6 +23,7 @@ mod kill_switch;
 mod live_mode;
 mod obligations;
 mod order_facts;
+mod request_end;
 mod risk_vectors;
 mod strategy_book;
 mod strategy_module_api;

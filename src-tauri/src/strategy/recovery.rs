@@ -11,6 +11,11 @@
 //! status reads as WORKING: reading an unknown exit as dead would let a
 //! second exit be placed, and a second exit opens the opposite position.
 //!
+//! An order recorded but never answered (OpenAlgo died while it was on its
+//! way) may be at the broker: it becomes `unconfirmed`, so the order
+//! reconciler looks for it in the order book. It is never sent again, and
+//! never taken for "not placed" here.
+//!
 //! When durable rows prove ambiguous exposure (more than two held owners on
 //! one leg, a working exit with no confirmed owner) the run is not installed
 //! and not finalised: it stays open and reserved with a critical
@@ -271,6 +276,7 @@ async fn recover_inner(
         .store
         .list_orders(run_id)
         .map_err(|e| RecoveryError::Other(e.to_string()))?;
+    let orders = module.doubt_unanswered(run, &user_id, orders).await;
 
     if orders.is_empty() {
         if let Some(released) = release_unlinked(module, run_id, strategy) {

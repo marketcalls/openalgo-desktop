@@ -146,6 +146,9 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub shutdown: CancellationToken,
     tasks: Mutex<JoinSet<()>>,
+    /// The requests on their way that may change something, which
+    /// `shutdown` waits for (`server::run_to_end`).
+    pub(crate) requests: crate::server::run_to_end::Requests,
     /// Work on the blocking pool (`blocking`), each piece holding the app
     /// until it ends. Aborting the task that awaits one does not end it, so
     /// `shutdown` waits for them.
@@ -525,6 +528,7 @@ impl AppState {
             http,
             shutdown: CancellationToken::new(),
             tasks: Mutex::new(JoinSet::new()),
+            requests: Default::default(),
             blocking_work: TaskTracker::new(),
             data_dir: data_dir.to_path_buf(),
             monitor: crate::services::monitor::Monitor::new(),
@@ -679,6 +683,9 @@ impl AppState {
     pub async fn shutdown(&self) {
         self.shutdown.cancel();
         self.agent.stop_all();
+        // An order on its way is answered and recorded while the strategies,
+        // the reconciler and the bus still run.
+        self.requests.finish().await;
         // The scheduler, the monitors and their runs (which ends the runs).
         self.flow.triggers().stop().await;
         self.flow.stop_all(crate::flow::STOP_GRACE).await;

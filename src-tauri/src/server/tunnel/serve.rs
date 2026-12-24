@@ -116,7 +116,8 @@ pub(super) async fn answer_within(
     });
     match tokio::time::timeout(limit, rx).await {
         Ok(Ok(answer)) => answer,
-        Ok(Err(_)) => stopping(),
+        // The work was ended by a quit: it may have been sent.
+        Ok(Err(_)) => crate::server::run_to_end::ended(),
         Err(_) => {
             tracing::warn!(
                 "A request through the tunnel is still running; the caller was answered"
