@@ -629,9 +629,8 @@ impl AuthService {
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
-        let c = ctx.clone();
         let (n, f) = (new.to_string(), confirm.to_string());
-        tokio::task::spawn_blocking(move || Self::start_fresh(&c, &n, &f))
+        ctx.off_runtime(move |ctx| Self::start_fresh(ctx, &n, &f))
             .await
             .map_err(|e| AppError::Internal(format!("fresh start task: {}", e)))??;
         Self::forget_adapter_state(ctx).await;
@@ -844,8 +843,7 @@ impl AuthService {
         ctx.tunnel
             .stop(crate::services::tunnel::Off::SignedOut)
             .await;
-        let c = ctx.clone();
-        tokio::task::spawn_blocking(move || Self::reset_account(&c))
+        ctx.off_runtime(Self::reset_account)
             .await
             .map_err(|e| AppError::Internal(format!("account reset task: {}", e)))??;
         Self::forget_adapter_state(ctx).await;

@@ -128,8 +128,7 @@ pub async fn check(State(ctx): Ctx) -> Response {
 /// `sample_age_s`; a stale sample reports `overall_status` "unknown" with a
 /// `reason`, its own readings unchanged.
 pub async fn current(State(ctx): Ctx) -> Response {
-    let c = ctx.clone();
-    let r = tokio::task::spawn_blocking(move || health::current_sample(&c)).await;
+    let r = ctx.off_runtime(health::current_sample).await;
     match r {
         Ok(Ok((m, growth))) => {
             let o = health::overall_of(&m, ctx.now());

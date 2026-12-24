@@ -541,8 +541,7 @@ fn payload(ctx: &AppState) -> Value {
 
 /// GET /admin/api/system
 pub async fn system(State(ctx): Ctx) -> Response {
-    let c = ctx.clone();
-    match tokio::task::spawn_blocking(move || payload(&c)).await {
+    match ctx.off_runtime(payload).await {
         Ok(v) => no_store(ok(json!({"status": "success", "data": v}))),
         Err(e) => failed("System info", e, "Failed to build system info"),
     }
@@ -550,8 +549,7 @@ pub async fn system(State(ctx): Ctx) -> Response {
 
 /// POST /admin/api/system/diagnostics
 pub async fn diagnostics(State(ctx): Ctx) -> Response {
-    let c = ctx.clone();
-    match tokio::task::spawn_blocking(move || system_info::diagnostics(&c)).await {
+    match ctx.off_runtime(system_info::diagnostics).await {
         Ok(v) => no_store(ok(v)),
         Err(e) => failed("Diagnostics", e, "Failed to run diagnostics"),
     }
@@ -565,12 +563,9 @@ pub async fn report(State(ctx): Ctx, Query(q): Q) -> Response {
             .as_deref(),
         Some("txt")
     );
-    let c = ctx.clone();
-    let built = tokio::task::spawn_blocking(move || {
-        let p = payload(&c);
-        system_info::render_report(&c, &p, md)
-    })
-    .await;
+    let built = ctx
+        .off_runtime(move |ctx| system_info::render_report(ctx, &payload(ctx), md))
+        .await;
     match built {
         Ok(Ok(body)) => {
             let stamp = ctx.now().with_timezone(&Kolkata).format("%Y%m%d-%H%M%S");
