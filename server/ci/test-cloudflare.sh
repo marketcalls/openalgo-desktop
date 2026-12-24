@@ -218,14 +218,16 @@ jail_file() {
     printf '# a note\n[sshd]\nenabled = true\nmaxretry = 4\nignoreip = 127.0.0.1/8 ::1 203.0.113.5\n\n[openalgo-signin]\nenabled = true\nbantime = 2h\n%signoreip = %s\nfindtime = 10m\n' "$1" "$2"
 }
 own="127.0.0.1/8 ::1 203.0.113.5"
+# The domain goes through the proxy here: "on" is refused where it does not.
+through_proxy() { PROXIED=algo.example.com run "$@"; }
 for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
     host
     jail_file "" "$own" > "$jail"
     : > "${tmp}/running/fail2ban"
     # shellcheck disable=SC2086 # the command's words
-    if run $how && jail_file "${mark} ${known}
+    if through_proxy $how && jail_file "${mark} ${known}
 " "${own} ${known}" | cmp -s - "$jail" && called "reload fail2ban" \
-        && run $how && ! called "reload fail2ban"; then
+        && through_proxy $how && ! called "reload fail2ban"; then
         ok "${how%% -*}: the sign-in jail spares Cloudflare, and is reloaded once"
     else
         bad "After ${how} the jail is: $(cat "$jail")"
@@ -233,7 +235,7 @@ for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
     # shellcheck disable=SC2086 # one argument per network
     list $changed
     # shellcheck disable=SC2086 # the command's words
-    if run $how && [ "$(sed -n '/openalgo-signin/,$s/^ignoreip = //p' "$jail" | sorted)" = "$(sorted <<< "${own} ${changed}")" ] && called "reload fail2ban"; then
+    if through_proxy $how && [ "$(sed -n '/openalgo-signin/,$s/^ignoreip = //p' "$jail" | sorted)" = "$(sorted <<< "${own} ${changed}")" ] && called "reload fail2ban"; then
         ok "${how%% -*}: a network Cloudflare gave up can be banned again"
     else
         bad "After a new list and ${how} the jail is: $(cat "$jail")"
@@ -241,7 +243,7 @@ for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
     cp "$jail" "${tmp}/before"
     rm "${tmp}/list"
     # shellcheck disable=SC2086 # the command's words
-    if run $how && cmp -s "$jail" "${tmp}/before" && ! called "reload fail2ban"; then
+    if through_proxy $how && cmp -s "$jail" "${tmp}/before" && ! called "reload fail2ban"; then
         ok "${how%% -*}: no answer from Cloudflare leaves the list in the jail"
     else
         bad "Without an answer from Cloudflare, after ${how} the jail is: $(cat "$jail")"

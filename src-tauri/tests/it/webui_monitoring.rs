@@ -609,27 +609,27 @@ async fn security_data_that_could_not_be_read_is_an_error_never_the_defaults() {
     let save = req(Method::POST, "/security/settings", Some(own));
     assert_eq!(h.json(with(save, &c, Some(&t))).await.0, StatusCode::OK);
 
-    let logs = |sql: &str| h.ctx.logs.conn().unwrap().execute_batch(sql).unwrap();
-    let main = |sql: &str| h.ctx.sqlite.conn().unwrap().execute_batch(sql).unwrap();
-    let hidden: [(&dyn Fn(&str), &str, &str); 2] = [
-        // The lists: the settings could be read, but the answer is one.
+    // The lists (in the logs database), then the settings: either could be
+    // read alone, but the answer is one.
+    let (logs, main) = (h.ctx.logs.conn().unwrap(), h.ctx.sqlite.conn().unwrap());
+    let hidden = [
         (
-            &logs,
+            logs,
             "ALTER TABLE ip_bans RENAME TO kept",
             "ALTER TABLE kept RENAME TO ip_bans",
         ),
         (
-            &main,
+            main,
             "ALTER TABLE settings RENAME COLUMN security_404_threshold TO kept",
             "ALTER TABLE settings RENAME COLUMN kept TO security_404_threshold",
         ),
     ];
-    for (run, hide, restore) in hidden {
-        run(hide);
+    for (db, hide, restore) in &hidden {
+        db.execute_batch(hide).unwrap();
         let (s, v) = h.json(with(get("/security/api/data"), &c, None)).await;
         assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}: {}", hide, v);
         assert_eq!(v, json!({"error": "Something went wrong. Try again."}));
-        run(restore);
+        db.execute_batch(restore).unwrap();
         let (s, v) = h.json(with(get("/security/api/data"), &c, None)).await;
         assert_eq!(s, StatusCode::OK, "{}", v);
         assert_eq!(v["security_settings"]["404_threshold"], 37, "{}", v);

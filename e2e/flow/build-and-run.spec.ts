@@ -61,17 +61,19 @@ test('1. build a workflow in the editor, save it, reload it unchanged', async ({
   future = await session.niftyFuture()
   workflowId = await createWorkflow(page, name)
 
-  // The palette, dragged onto the canvas, top to bottom.
+  // The palette, dragged onto the canvas, top to bottom. A node with its
+  // settings filled in is up to 130 pixels high: less room than that, and the
+  // next one covers the handle at its foot. The view centres on the first.
   const start = await dropNode(page, 'Trigger', 'Schedule', 'start', { x: 300, y: 30 })
-  const quote = await dropNode(page, 'Data', 'Get Quote', 'getQuote', { x: 300, y: 150 })
-  const variable = await dropNode(page, 'Util', 'Variable', 'variable', { x: 300, y: 270 })
+  const quote = await dropNode(page, 'Data', 'Get Quote', 'getQuote', { x: 300, y: 20 })
+  const variable = await dropNode(page, 'Util', 'Variable', 'variable', { x: 300, y: 160 })
   const condition = await dropNode(page, 'Logic', 'Var Condition', 'varCondition', {
     x: 300,
-    y: 390,
+    y: 300,
   })
-  const order = await dropNode(page, 'Action', 'Place Order', 'placeOrder', { x: 120, y: 540 })
+  const order = await dropNode(page, 'Action', 'Place Order', 'placeOrder', { x: 120, y: 450 })
   const skipped = await dropNode(page, 'Util', 'Log', 'log', { x: 520, y: 540 })
-  const placed = await dropNode(page, 'Util', 'Log', 'log', { x: 120, y: 690 })
+  const placed = await dropNode(page, 'Util', 'Log', 'log', { x: 120, y: 640 })
   await expect(canvasNodes(page)).toHaveCount(7)
 
   // Each node's settings in its panel.
