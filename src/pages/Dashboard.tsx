@@ -19,6 +19,7 @@ import { Button } from '@/components/ui/button'
 import { Skeleton } from '@/components/ui/skeleton'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
+import { useRequestGeneration } from '@/hooks/useRequestGeneration'
 import { LG_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { onModeChange } from '@/stores/themeStore'
@@ -163,9 +164,11 @@ export default function Dashboard() {
   // (daily token rollover). Routes the user to /broker, not /login (#1400).
   const [brokerExpired, setBrokerExpired] = useState(false)
   const wide = useMediaQuery(WIDE)
+  const requests = useRequestGeneration()
 
   // Fetch dashboard funds data
   const fetchFundsData = useCallback(async () => {
+    const token = requests.begin()
     try {
       setIsLoading(true)
       const response = await fetch('/auth/dashboard-data', {
@@ -174,6 +177,7 @@ export default function Dashboard() {
 
       if (response.status === 401) {
         const body = await response.json().catch(() => null)
+        if (!requests.isCurrent(token)) return
         if (body?.code === 'BROKER_SESSION_EXPIRED') {
           setBrokerExpired(true)
         } else {
@@ -184,6 +188,7 @@ export default function Dashboard() {
       }
 
       const data = await response.json()
+      if (!requests.isCurrent(token)) return
 
       if (data.status === 'success' && data.data) {
         setMarginData(data.data)
@@ -192,11 +197,12 @@ export default function Dashboard() {
         setError(data.message || 'Failed to fetch margin data')
       }
     } catch (_err) {
-      setError('Failed to fetch margin data')
+      if (requests.isCurrent(token)) setError('Failed to fetch margin data')
     } finally {
-      setIsLoading(false)
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, which clears it
+      if (requests.isCurrent(token)) setIsLoading(false)
     }
-  }, [])
+  }, [requests])
 
   useEffect(() => {
     fetchFundsData()
@@ -210,7 +216,10 @@ export default function Dashboard() {
   // Listen for mode changes and refresh data
   useEffect(() => {
     const unsubscribe = onModeChange(() => {
-      // Refresh funds data when mode changes
+      // Desktop: the other mode's money is never shown as this one's, not even
+      // when the read below fails.
+      setMarginData(null)
+      setError(null)
       fetchFundsData()
     })
     return () => unsubscribe()

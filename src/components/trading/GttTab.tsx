@@ -26,6 +26,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { Label } from '@/components/ui/label'
 import { Spinner } from '@/components/ui/page-loader'
+import { useRequestGeneration } from '@/hooks/useRequestGeneration'
 import { csvFileName } from '@/lib/csvFileName'
 import { ChromeIcon } from '@/lib/trading/glyphs'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
@@ -122,6 +123,7 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const requests = useRequestGeneration()
   const [cancellingId, setCancellingId] = useState<string | null>(null)
 
   // Modify dialog state
@@ -145,10 +147,12 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
         return
       }
       if (showRefresh) setIsRefreshing(true)
+      const token = requests.begin()
       try {
         // History included: a fired or cancelled trigger stays visible with
         // its status badge instead of vanishing from the tab.
         const response = await tradingApi.getGttOrderbook(apiKey, 'all')
+        if (!requests.isCurrent(token)) return
         if (response.status === 'success') {
           const rows = (response.data as GttOrder[]) ?? []
           setGtts(rows)
@@ -161,6 +165,7 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
           onRowsRef.current?.(null)
         }
       } catch (e) {
+        if (!requests.isCurrent(token)) return
         const axiosError = e as { response?: { data?: { message?: string }; status?: number } }
         const status = axiosError.response?.status
         const msg =
@@ -172,11 +177,15 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
         setError(msg)
         onRowsRef.current?.(null)
       } finally {
-        setIsLoading(false)
-        setIsRefreshing(false)
+        if (requests.isCurrent(token)) {
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, which clears it
+          setIsLoading(false)
+          // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- as the line above
+          setIsRefreshing(false)
+        }
       }
     },
-    [apiKey]
+    [apiKey, requests]
   )
 
   useEffect(() => {
@@ -184,7 +193,14 @@ export default function GttTab({ refuse, onRows }: GttTabProps = {}) {
   }, [fetchGtts])
 
   useEffect(() => {
-    const unsubscribe = onModeChange(() => fetchGtts())
+    const unsubscribe = onModeChange(() => {
+      // Desktop: the other mode's triggers are never shown, counted or acted on as this one's.
+      setGtts([])
+      setError(null)
+      setIsLoading(true)
+      onRowsRef.current?.(null)
+      fetchGtts()
+    })
     return () => unsubscribe()
   }, [fetchGtts])
 

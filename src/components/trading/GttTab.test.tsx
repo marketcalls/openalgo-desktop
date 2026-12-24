@@ -7,7 +7,8 @@
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { tradingApi } from '@/api/trading'
-import { render, screen, userEvent, waitFor } from '@/test/test-utils'
+import { useThemeStore } from '@/stores/themeStore'
+import { act, render, screen, userEvent, waitFor } from '@/test/test-utils'
 import type { GttOrder } from '@/types/trading'
 import GttTab from './GttTab'
 
@@ -78,6 +79,54 @@ describe('GttTab under a refusing host', () => {
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel GTT T1' }))
     await userEvent.click(await screen.findByRole('button', { name: 'Cancel GTT' }))
     await waitFor(() => expect(cancelGttOrder).toHaveBeenCalledWith('T1'))
+  })
+})
+
+describe('GttTab across a switch between Live and Analyzer', () => {
+  beforeEach(() => {
+    getGttOrderbook.mockReset()
+    useThemeStore.setState({ appMode: 'live' })
+  })
+
+  it("never keeps one mode's triggers as the other's while the new book is read", async () => {
+    let answer: (value: unknown) => void = () => {}
+    getGttOrderbook
+      .mockResolvedValueOnce({ status: 'success', data: [gtt] } as never)
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          answer = resolve
+        }) as never
+      )
+    const onRows = vi.fn()
+    render(<GttTab onRows={onRows} />)
+    await screen.findByRole('button', { name: 'Cancel GTT T1' })
+
+    act(() => useThemeStore.getState().setAppMode('analyzer'))
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Cancel GTT T1' })).not.toBeInTheDocument()
+    expect(onRows).toHaveBeenLastCalledWith(null)
+
+    await act(async () => answer({ status: 'success', data: [{ ...gtt, symbol: 'INFY' }] }))
+    expect(await screen.findByText('INFY')).toBeInTheDocument()
+    expect(onRows).toHaveBeenLastCalledWith(1)
+  })
+
+  it('drops a book that was on its way when the mode changed', async () => {
+    let late: (value: unknown) => void = () => {}
+    getGttOrderbook
+      .mockReturnValueOnce(
+        new Promise((resolve) => {
+          late = resolve
+        }) as never
+      )
+      .mockResolvedValueOnce({ status: 'success', data: [] } as never)
+    render(<GttTab />)
+    await waitFor(() => expect(getGttOrderbook).toHaveBeenCalledTimes(1))
+
+    act(() => useThemeStore.getState().setAppMode('analyzer'))
+    await screen.findByText('No GTT orders')
+    await act(async () => late({ status: 'success', data: [gtt] }))
+    expect(screen.queryByText('SBIN')).not.toBeInTheDocument()
   })
 })
 

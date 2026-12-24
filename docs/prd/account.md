@@ -44,6 +44,7 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 - **FR-ACC-13** A squared-off position stays listed with its P&L and cannot be closed again. (`src/pages/Positions.tsx`)
 - **FR-ACC-14** Cancel All asks before it sends anything. (`src/pages/OrderBook.tsx`)
 - **FR-ACC-15** When a book cannot be read, its page says so in place of the table, never that there are no orders, trades or positions. (`src/pages/OrderBook.tsx`)
+- **FR-ACC-20** After a switch between Live and analyzer mode, the books, the GTT tab, the Dashboard and the PnL Tracker drop the other mode's rows and figures at once and read again; when that read fails they show `--` or the reason, never the other mode's money. (`src/hooks/useRequestGeneration.ts`)
 
 ### P&L Tracker
 

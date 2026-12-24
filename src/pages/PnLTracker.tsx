@@ -30,10 +30,11 @@ import { BAND_BUTTON, MISSING, RULE, signTone } from '@/components/books-a/bookS
 import { type CapitalBasis, MtmPercentOfCapital } from '@/components/desktop/MtmPercentOfCapital'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
+import { useRequestGeneration } from '@/hooks/useRequestGeneration'
 import { buildChartTheme } from '@/lib/trading/chartTheme'
 import { cn, makeFormatCurrency } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { type AppMode, type ThemeMode, useThemeStore } from '@/stores/themeStore'
+import { type AppMode, onModeChange, type ThemeMode, useThemeStore } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 
 // PnL and drawdown are plotted in separate panes rather than sharing one price
@@ -138,6 +139,7 @@ export default function PnLTracker() {
   // Null until a read succeeds, so a failed read reads -- and never a zero;
   // a Refresh that fails keeps the figures of the last read that worked.
   const [metrics, setMetrics] = useState<PnLMetrics | null>(null)
+  const requests = useRequestGeneration()
 
   // Refs
   const chartContainerRef = useRef<HTMLDivElement>(null)
@@ -240,6 +242,7 @@ export default function PnLTracker() {
 
   // Load PnL data
   const loadPnLData = useCallback(async () => {
+    const token = requests.begin()
     setIsLoading(true)
     try {
       const csrfToken = await fetchCSRFToken()
@@ -256,6 +259,7 @@ export default function PnLTracker() {
       if (!response.ok) throw new Error('Failed to fetch PnL data')
 
       const result = await response.json()
+      if (!requests.isCurrent(token)) return
 
       if (result.status === 'success') {
         const data: PnLData = result.data
@@ -326,11 +330,13 @@ export default function PnLTracker() {
         showToast.error(result.message || 'Failed to load PnL data', 'positions')
       }
     } catch (_error) {
+      if (!requests.isCurrent(token)) return
       showToast.error('Failed to load PnL data. Please try again.', 'positions')
     } finally {
-      setIsLoading(false)
+      // react-doctor-disable-next-line react-doctor/no-loading-flag-reset-outside-finally -- in finally for the current read; one that a newer read superseded leaves the flag to that one, which clears it
+      if (requests.isCurrent(token)) setIsLoading(false)
     }
-  }, [applyLook])
+  }, [applyLook, requests])
 
   // Take screenshot - html2canvas-pro supports oklch colors natively
   const takeScreenshot = async () => {
@@ -430,6 +436,22 @@ export default function PnLTracker() {
   // Load the day once the chart above exists to take it.
   useEffect(() => {
     loadPnLData()
+  }, [loadPnLData])
+
+  // Desktop: after a switch between Live and Analyzer the other mode's figures
+  // and curve go at once and the day is read again, so a read that fails
+  // leaves -- and an empty chart, never the other mode's money.
+  useEffect(() => {
+    const unsubscribe = onModeChange(() => {
+      setMetrics(null)
+      pnlSeriesRef.current?.setData([])
+      drawdownSeriesRef.current?.setData([])
+      if (drawdownLineRef.current) chartRef.current?.removePrimitive(drawdownLineRef.current)
+      drawdownLineRef.current = null
+      lastPnlRef.current = null
+      loadPnLData()
+    })
+    return () => unsubscribe()
   }, [loadPnLData])
 
   const figure = (value: number | undefined) =>

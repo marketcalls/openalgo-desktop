@@ -17,7 +17,13 @@ const toast = vi.hoisted(() => ({ error: vi.fn(), success: vi.fn() }))
 
 vi.mock('@/api/scalping', () => ({ scalpingApi: api }))
 vi.mock('@/utils/toast', () => ({ showToast: toast }))
-vi.mock('./useOrderEventRefresh', () => ({ useOrderEventRefresh: () => {} }))
+// The books' own refresh, as an order event triggers it.
+const events = vi.hoisted(() => ({ refresh: () => {} }))
+vi.mock('./useOrderEventRefresh', () => ({
+  useOrderEventRefresh: (refresh: () => void) => {
+    events.refresh = refresh
+  },
+}))
 
 const stop: SLState = {
   symbol: 'NIFTY28OCT2625000CE',
@@ -136,25 +142,54 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
 
   it('a list that could not be read keeps the stops shown and marks them out of date (NEW-TR-07)', async () => {
     api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
-    const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
-      initialProps: { mode: 'live' },
-    })
+    const { result } = renderHook(() => useTrailingSL('live'))
     await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
     expect(result.current.slUnavailable).toBe(false)
 
     api.getSLStates.mockRejectedValue(new Error('Request failed with status code 500'))
-    rerender({ mode: 'reload' })
+    act(() => events.refresh())
     await waitFor(() => expect(result.current.slUnavailable).toBe(true))
     expect(result.current.slMap[key]).toBeDefined()
 
     api.getSLStates.mockResolvedValue({ status: 'error', message: 'unavailable' })
-    rerender({ mode: 'reload again' })
+    act(() => events.refresh())
     await waitFor(() => expect(api.getSLStates).toHaveBeenCalledTimes(3))
     expect(result.current.slUnavailable).toBe(true)
     expect(result.current.slMap[key]).toBeDefined()
 
     api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
-    rerender({ mode: 'readable' })
+    act(() => events.refresh())
     await waitFor(() => expect(result.current.slUnavailable).toBe(false))
+  })
+
+  it("never shows one mode's stops in the other, not even when the read after the switch fails", async () => {
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
+    const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
+      initialProps: { mode: 'analyzer' },
+    })
+    await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
+
+    api.getSLStates.mockRejectedValue(new Error('Request failed with status code 500'))
+    rerender({ mode: 'live' })
+    expect(result.current.slMap).toEqual({})
+    await waitFor(() => expect(result.current.slUnavailable).toBe(true))
+    expect(result.current.slMap).toEqual({})
+  })
+
+  it('drops a list that was on its way when the mode changed', async () => {
+    let late: (value: unknown) => void = () => {}
+    api.getSLStates.mockReturnValueOnce(
+      new Promise((resolve) => {
+        late = resolve
+      })
+    )
+    const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
+      initialProps: { mode: 'analyzer' },
+    })
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+    rerender({ mode: 'live' })
+    await waitFor(() => expect(api.getSLStates).toHaveBeenCalledTimes(2))
+    await act(async () => late({ status: 'success', data: [savedRow] }))
+    expect(result.current.slMap).toEqual({})
   })
 })

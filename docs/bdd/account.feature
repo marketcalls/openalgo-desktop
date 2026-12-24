@@ -215,6 +215,31 @@ Feature: Books, funds, margin and P&L
       | positions | Failed to fetch positions |
       | holdings  | Failed to fetch holdings  |
 
+  # Source: src/hooks/useBookRead.ts
+  # Test: src/pages/bookReads.test.tsx "never keeps one mode's rows as the other's"
+  # Test: src/pages/bookReads.test.tsx "drops an answer that was on its way when the mode changed"
+  @FR-ACC-20
+  Scenario: A book after a switch between Live and analyzer mode
+    Given a book shows the rows of one mode
+    When the trader switches to the other mode and the new book cannot be read
+    Then the page says why, and none of the earlier rows is left
+
+  # Source: src/pages/Dashboard.tsx
+  # Source: src/pages/PnLTracker.tsx
+  # Test: src/pages/Dashboard.test.tsx "reads -- when the new mode's funds cannot be read"
+  # Test: src/pages/PnLTracker.test.tsx "clears the figures and the curve, and keeps them clear when the new mode's read fails"
+  @FR-ACC-20
+  Scenario Outline: Money after a switch between Live and analyzer mode
+    Given the <page> shows the figures of Live mode
+    When the trader switches to analyzer mode and its figures cannot be read
+    Then every figure reads --
+    And no figure of Live mode is left on the page
+
+    Examples:
+      | page        |
+      | Dashboard   |
+      | PnL Tracker |
+
   # ---------------------------------------------------------- P&L Tracker
 
   # Source: src-tauri/src/services/pnl_tracker_service.rs

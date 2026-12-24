@@ -74,7 +74,7 @@ that brings the prices ([market-data.md](market-data.md)).
 
 - **FR-SCL-33** An entry or exit whose answer was lost is not sent again: orders for that contract are refused until the order book settles it, also after a restart. (`src-tauri/src/scalping/unconfirmed.rs`)
 - **FR-SCL-34** A Live order the broker's book never shows is held on the Health page until the trader marks it not placed; time alone never releases it. (`src-tauri/src/scalping/unconfirmed.rs`)
-- **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
+- **FR-SCL-35** When the saved stops cannot be read, the page keeps the last ones of the mode it is in and says they may be out of date, and the monitor goes on enforcing those it holds. (`src/components/scalping/StopsUnavailable.tsx`)
 - **FR-SCL-36** Each protection problem is told to the trader once, not on every price. (`src-tauri/src/scalping/monitor/mod.rs`)
 - **FR-SCL-37** Switching to another broker is refused while Live positions are under scalping protection, and the message names them. (`src-tauri/src/services/broker_switch.rs`)
 - **FR-SCL-38** Closing OpenAlgo with protected Live positions warns first that stops and targets are not checked until it opens again. (`src-tauri/src/services/update/warning.rs`)

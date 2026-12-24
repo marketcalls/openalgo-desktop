@@ -41,6 +41,7 @@ interface ChartStub {
   priceLines: PriceLineStub[]
   weights: Map<number, number>
   setTheme: ReturnType<typeof vi.fn>
+  removePrimitive: ReturnType<typeof vi.fn>
   fitContent: ReturnType<typeof vi.fn>
   takeScreenshot: ReturnType<typeof vi.fn>
   destroyed: number
@@ -61,6 +62,7 @@ const harness = vi.hoisted(() => {
       priceLines: [],
       weights: new Map(),
       setTheme: vi.fn(),
+      removePrimitive: vi.fn(),
       fitContent: vi.fn(),
       takeScreenshot: vi.fn(() => ({ toDataURL: () => 'data:image/png;base64,Q0hBUlQ=' })),
       destroyed: 0,
@@ -345,6 +347,70 @@ describe('PnLTracker', () => {
     )
     await waitFor(() => expect(screen.getByRole('button', { name: 'Refresh' })).toBeEnabled())
     expect(cellText('Current MTM')).toContain('400.00')
+  })
+
+  describe('after a switch between Live and Analyzer', () => {
+    /** The P&L reads in turn; the token before each answers at once. */
+    function answerReads(...replies: Array<() => Promise<unknown>>) {
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (input: RequestInfo | URL) => {
+          const csrf = String(input).includes('/auth/csrf-token')
+          const body = csrf ? { csrf_token: 'token' } : await replies.shift()?.()
+          return { ok: true, json: async () => body } as Response
+        })
+      )
+    }
+    const switchMode = () => act(() => useThemeStore.getState().setAppMode('analyzer'))
+    const cellText = (label: string) => screen.getByText(label).parentElement?.textContent ?? ''
+
+    it("clears the figures and the curve, and keeps them clear when the new mode's read fails", async () => {
+      const live = nextResponse
+      answerReads(
+        async () => live,
+        async () => ({ status: 'error', message: 'Sandbox P&L could not be read' })
+      )
+      render(<PnLTracker />)
+      await waitFor(() => expect(chart().priceLines).toHaveLength(1))
+      await waitFor(() => expect(cellText('Current MTM')).toContain('400.00'))
+
+      switchMode()
+      expect(cellText('Current MTM')).toContain('--')
+      expect(pnlSeries().setData).toHaveBeenLastCalledWith([])
+      expect(drawdownSeries().setData).toHaveBeenLastCalledWith([])
+      expect(chart().removePrimitive).toHaveBeenCalledWith(chart().priceLines[0])
+
+      await waitFor(() =>
+        expect(showToast.error).toHaveBeenLastCalledWith(
+          'Sandbox P&L could not be read',
+          'positions'
+        )
+      )
+      for (const label of ['Current MTM', 'Max MTM', 'Min MTM', 'Max Drawdown']) {
+        expect(cellText(label)).toContain('--')
+        expect(cellText(label)).not.toMatch(/\d/)
+      }
+      expect(pnlSeries().setData).toHaveBeenLastCalledWith([])
+    })
+
+    it('reads the new mode, and drops an answer that was on its way before', async () => {
+      const live = nextResponse
+      let late: (value: unknown) => void = () => {}
+      answerReads(
+        () =>
+          new Promise((resolve) => {
+            late = resolve
+          }),
+        async () => pnlResponse([[T0, 75]], [[T0, 0]])
+      )
+      render(<PnLTracker />)
+      switchMode()
+      await waitFor(() => expect(cellText('Current MTM')).toContain('75.00'))
+
+      await act(async () => late(live))
+      expect(cellText('Current MTM')).toContain('75.00')
+      expect(pnlSeries().setData).toHaveBeenLastCalledWith([{ time: T0, value: 75 }])
+    })
   })
 
   it('destroys the chart and empties its host on unmount', () => {

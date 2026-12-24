@@ -92,3 +92,13 @@ Feature: GTT orders
     Given the trading page does not allow a cancel right now
     When the trader presses Cancel on a GTT
     Then the GTT is not cancelled
+
+  # Source: src/components/trading/GttTab.tsx
+  # Test: src/components/trading/GttTab.test.tsx "never keeps one mode's triggers as the other's while the new book is read"
+  # Test: src/components/trading/GttTab.test.tsx "drops a book that was on its way when the mode changed"
+  @FR-ACC-20
+  Scenario: The GTT tab after a switch between Live and analyzer mode
+    Given the GTT tab lists the triggers of Live mode
+    When the trader switches to analyzer mode
+    Then they go at once, with their Cancel and Modify buttons
+    And the triggers of analyzer mode take their place once they are read

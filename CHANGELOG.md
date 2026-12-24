@@ -28,6 +28,10 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   Left for Back. Now only an arrow pressed alone, with nothing open that uses
   it, is an order. F6 (close all) and F7 (cancel all) work everywhere, as
   before.
+- **A switch between Live and Analyzer never leaves the other mode's money on
+  screen.** The Dashboard and the P&L Tracker clear their figures at once and
+  read again; when that read fails they show `--`. The GTT tab and the stops on
+  the scalping page follow the same rule.
 - **A failed refresh no longer empties the page.** The order book, trade
   book, positions and holdings keep the rows last read and say when that was.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,

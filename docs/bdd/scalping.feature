@@ -448,6 +448,15 @@ Feature: The scalping terminal
     Then the page says the stops shown may be out of date
     And OpenAlgo goes on enforcing the stop
 
+  # Source: src/hooks/useTrailingSL.ts
+  # Test: src/hooks/useTrailingSL.ack.test.ts "never shows one mode's stops in the other, not even when the read after the switch fails"
+  @FR-SCL-35
+  Scenario: A sandbox stop is never shown on a Live position
+    Given a position in analyzer mode has a stop
+    When the trader switches to Live mode and the saved stops cannot be read
+    Then the page shows no stop from analyzer mode
+    And it says the saved stops could not be read
+
   # Source: src-tauri/src/scalping/monitor/consumer.rs
   # Test: src-tauri/tests/it/scalping.rs "a_sync_that_cannot_read_the_stops_tries_again_and_tells_the_trader"
   @FR-SCL-35 @FR-SCL-36

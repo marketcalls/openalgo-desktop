@@ -20,6 +20,7 @@ import { scalpingApi } from '@/api/scalping'
 import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
+import { useRequestGeneration } from './useRequestGeneration'
 
 const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
 const SL_NOT_SAVED = 'Stop-loss not saved. This position is not protected. Try again.'
@@ -150,13 +151,16 @@ export function useTrailingSL(reloadSignal?: unknown) {
   const [slUnavailable, setSlUnavailable] = useState(false)
 
   const warnedRef = useRef(false)
+  const requests = useRequestGeneration()
   // Load active SL states for display. Fully event-driven — refreshed when the
   // server-side risk monitor pushes a 'scalping_sl_update' (trail/clear) or on
   // any order event (e.g. the monitor's auto-exit). No polling interval.
   const loadStates = useCallback(() => {
+    const token = requests.begin()
     scalpingApi
       .getSLStates()
       .then((resp) => {
+        if (!requests.isCurrent(token)) return
         if (resp.status !== 'success') {
           setSlUnavailable(true)
           return
@@ -169,18 +173,22 @@ export function useTrailingSL(reloadSignal?: unknown) {
         setSlUnavailable(false)
       })
       .catch(() => {
+        if (!requests.isCurrent(token)) return
         setSlUnavailable(true)
         if (!warnedRef.current) {
           warnedRef.current = true
           showToast.error('Failed to load active stop-losses — verify manually', 'orders')
         }
       })
-  }, [])
+  }, [requests])
 
   // Reload on mount and whenever the reload signal (trading mode) changes.
   // reloadSignal is a deliberate re-run trigger (not used inside the effect).
   // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSignal is an intentional refresh trigger
   useEffect(() => {
+    // Desktop: the other mode's stops go first. Kept while the read below
+    // fails, a sandbox stop would show on a live position nothing protects.
+    setSlMap({})
     loadStates()
   }, [loadStates, reloadSignal])
 
