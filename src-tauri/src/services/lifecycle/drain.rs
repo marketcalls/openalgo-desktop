@@ -4,9 +4,10 @@
 //! finished: a request at the broker is answered and recorded, a square-off
 //! sends the exit of every leg, a pass over the order book ends. Each owner
 //! of such work has a `finish(deadline)`, and `AppState::shutdown` waits for
-//! all of them at once, with one deadline between them. What is still
-//! running then is ended; an order without an answer is looked for at the
-//! next start (`strategy::recovery`).
+//! all of them at once, with one deadline between them; only the scalping
+//! stops go on protecting until the others are done (`RiskMonitor::finish`).
+//! What is still running at the deadline is ended; an order without an
+//! answer is looked for at the next start (`strategy::recovery`).
 
 use std::time::Duration;
 use tokio::task::JoinSet;

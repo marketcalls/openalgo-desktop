@@ -185,8 +185,11 @@ its details, as the book shows no tag").
   order at the broker. They share one deadline of 18 seconds, while the bus
   and the sandbox still run; what is left then is ended. Meanwhile no
   strategy, schedule or Flow trigger starts anything, and a trigger is not
-  spent; a square-off already due is still sent. Prices and a book still
-  being read are not waited for. 18 seconds, because a server's stop has 35:
+  spent; a square-off already due is still sent. The scalping stops protect
+  until the others are done: a stop reached meanwhile sends its exit. Then no
+  exit begins, and one on its way sends every order of a split and records
+  each answer (`RiskMonitor::finish`). Prices and a book still being read are
+  not waited for. 18 seconds, because a server's stop has 35:
   the market data feed (5) and the server (5) before it, and Flow (4) and the
   bus (2) after it, have limits of their own.
 - **A crash.** A strategy order is written as `pending` before it is sent. A
