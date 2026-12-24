@@ -26,7 +26,7 @@ that brings the prices ([market-data.md](market-data.md)).
 ### Keys, buttons and entries
 
 - **FR-SCL-01** One-Click is off until the trader turns it on, and the page remembers the choice; while it is off, no arrow key or order button sends an entry. (`src/pages/Scalping.tsx`)
-- **FR-SCL-02** In the Options segment, Up buys the call, Down sells the call, Right buys the put and Left sells the put; in Equity and Futures, Up and Right buy, Down and Left sell. (`src/pages/Scalping.tsx`)
+- **FR-SCL-02** In the Options segment, Up buys the call, Down sells the call, Right buys the put and Left sells the put; in Equity and Futures, Up and Right buy, Down and Left sell. An arrow is an order only when it is pressed alone and nothing else uses it: not with Alt, Ctrl, Cmd or Shift, not while a list, menu or dialog is open, and not on a tab or a scrolling table. (`src/pages/Scalping.tsx`)
 - **FR-SCL-03** A held key sends one order, arrow keys typed into a field send none, and entries less than 120 ms apart count as one. (`src/pages/Scalping.tsx`)
 - **FR-SCL-04** F6 closes the scalping positions and F7 cancels open orders whether One-Click is on or off, also while the trader types in a field. (`src/pages/Scalping.tsx`)
 - **FR-SCL-05** Every entry is a MARKET order of whole lots, at most 20 lots a click on NFO, BFO, MCX and CDS, with product MIS or NRML there and MIS or CNC on NSE and BSE. (`src-tauri/src/scalping/service/orders.rs`)
@@ -101,6 +101,9 @@ that brings the prices ([market-data.md](market-data.md)).
 
 ## Different from OpenAlgo web
 
+- An arrow key that moves a list, a tab or a table is not an order, nor is one
+  pressed with Alt, Ctrl, Cmd or Shift. On the web choosing a strike with the
+  arrow keys can also send a market order.
 - A stop is cleared when the position is flat. The web clears it when the
   broker accepts the exit, so a rejected exit left no protection.
 - A position book that cannot be read refuses the exit and keeps the stop. The

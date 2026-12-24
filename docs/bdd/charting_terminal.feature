@@ -215,15 +215,15 @@ Feature: The charting terminal
     And a 51st list is refused
 
   # Source: src/components/trading/WatchlistPanel.tsx
-  # Test: src/components/trading/WatchlistPanel.test.tsx "shows a dash, not a green +0.00%, when there is no previous close"
-  # Test: src/components/trading/WatchlistPanel.test.tsx "shows a dash rather than a zero for an instrument with no quote"
+  # Test: src/components/trading/WatchlistPanel.test.tsx "shows --, not a green +0.00%, when there is no previous close"
+  # Test: src/components/trading/WatchlistPanel.test.tsx "shows -- rather than a zero for an instrument with no quote"
   # Test: src/components/trading/WatchlistPanel.test.tsx "reports a failed load as an error with a retry, not as an empty list"
   @FR-CHT-15
   Scenario: An unknown move is not shown as no move
     Given RELIANCE has a last price and no known previous close
     When the watchlist shows it
     Then its last price is shown
-    And its change is a dash
+    And its change reads --
     When the watchlists cannot be loaded at all
     Then an error with Retry is shown, not an empty list
 

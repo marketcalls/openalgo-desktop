@@ -43,6 +43,24 @@ Feature: The scalping terminal
     Then the highlight moves to the next strike
     And no order goes out
 
+  # Source: src/lib/trading/orderKeys.ts
+  # Test: src/pages/Scalping.arrowKeys.test.tsx "only change the tab while a book tab has the focus"
+  # Test: src/pages/Scalping.arrowKeys.test.tsx "are no orders with Alt, Ctrl, Cmd or Shift: Alt and Left is Back"
+  # Test: src/lib/trading/orderKeys.test.ts "leaves an arrow that scrolls a focused table"
+  # Test: src/lib/trading/orderKeys.test.ts "leaves every arrow while a dialog is open, wherever the focus is"
+  @FR-SCL-02
+  Scenario Outline: An arrow key with another use is not an order
+    Given One-Click is on
+    When the trader presses an arrow key <where>
+    Then no order goes out
+
+    Examples:
+      | where                                 |
+      | with a book's tab in focus            |
+      | with a scrolling table in focus       |
+      | while the stop dialog is open         |
+      | together with Alt, Ctrl, Cmd or Shift |
+
   # Source: src/pages/Scalping.tsx
   # Test: src/pages/Scalping.arrowKeys.test.tsx "close all and cancel all with One-Click off, from a field and from an open list"
   @FR-SCL-04

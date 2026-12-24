@@ -54,7 +54,7 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 
 ### Exports
 
-- **FR-ACC-19** Order Book, Trade Book, Positions and Holdings export the rows on the page as a CSV file named with the UTC date, and no cell can run as a formula in a spreadsheet. (`src/lib/utils.ts`)
+- **FR-ACC-19** Order Book, Trade Book, Positions and Holdings export the rows on the page as a CSV file named with the date in India, a loss is a number in it, and no cell can run as a formula in a spreadsheet. (`src/lib/utils.ts`)
 
 ## Limits and defaults
 

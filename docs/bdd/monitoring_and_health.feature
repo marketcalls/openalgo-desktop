@@ -207,16 +207,16 @@ Feature: Health, diagnostics and logs
 
   # Source: src/config/navigation.ts
   # Test: src/config/navigation.test.ts "contains the expected main navigation items"
-  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Tradebook, Positions"
-  # Test: src/config/navigation.test.ts "excludes items already in bottomNavItems"
+  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Trading"
+  # Test: src/config/navigation.test.ts "lists every navbar and profile menu entry, and Docs, exactly once"
   @FR-APP-34
   Scenario: The menu on a computer and on a phone
     Given a signed-in trader
     When they open OpenAlgo on a computer
     Then the menu has nine pages
     When they open it on a phone
-    Then Dashboard, Orderbook, Tradebook and Positions are at the bottom
-    And the other pages are in the menu, none of them twice
+    Then Dashboard, Orderbook, Positions and Trading are at the bottom
+    And every page is in the menu beside them, none of them twice
 
   # Source: src/stores/themeStore.ts
   # Test: src/stores/themeStore.darkVariant.test.ts "covers Analyzer mode, whose palette is always dark"

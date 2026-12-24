@@ -53,8 +53,10 @@ Every entry is a **MARKET** order.
 | F7 | Cancel All Orders | Cancel All Orders |
 
 - **One-Click** must be on for the arrow keys and the order buttons to place
-  orders; it is remembered across reloads. Arrow keys are ignored while you
-  type in a field, and a held key does not repeat orders.
+  orders; it is remembered across reloads. An arrow key is an order only when
+  you press it alone and nothing else uses it: not while you type in a field,
+  while a list or a dialog is open, on a tab or a scrolling table, or together
+  with Alt, Ctrl, Cmd or Shift. A held key does not repeat orders.
 - **F6 and F7 always work**, even while you type and with One-Click off. On a
   Mac the function keys may control the screen or the sound instead; press Fn
   with them, or use the on-screen buttons, which always work.

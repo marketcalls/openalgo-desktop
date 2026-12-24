@@ -44,7 +44,8 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-16 | `src-tauri/src/services/pnl_tracker_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-17 | `src-tauri/src/services/pnl_tracker_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-18 | `src-tauri/src/services/pnl_capital.rs` | [account](../bdd/account.feature) | 1 of 1 |
-| FR-ACC-19 | `src/lib/utils.ts` | [account](../bdd/account.feature) | 0 of 1 |
+| FR-ACC-19 | `src/lib/utils.ts` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-20 | `src/hooks/useRequestGeneration.ts` | [account](../bdd/account.feature), [gtt_orders](../bdd/gtt_orders.feature) | 3 of 3 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)
 
@@ -118,7 +119,7 @@ scenarios that name an automated test; the others are tagged
 | FR-APP-16 | `src-tauri/src/db/upgrade.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
 | FR-APP-17 | `src-tauri/src/db/upgrade.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 2 of 2 |
 | FR-APP-18 | `src-tauri/src/db/upgrade.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
-| FR-APP-19 | `src-tauri/src/services/update/service.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
+| FR-APP-19 | `src-tauri/src/services/update/service.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 2 of 2 |
 | FR-APP-20 | `src-tauri/src/updater.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 2 of 2 |
 | FR-APP-21 | `src-tauri/src/services/update/release.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
 | FR-APP-22 | `src-tauri/src/services/update/service.rs` | [app_lifecycle](../bdd/app_lifecycle.feature) | 2 of 2 |
@@ -448,6 +449,7 @@ scenarios that name an automated test; the others are tagged
 | FR-TOOL-38 | `src/components/trading/ExecuteBasketDialog.tsx` | [analysis_tools](../bdd/analysis_tools.feature) | 1 of 1 |
 | FR-TOOL-39 | `src/lib/strategyMath.ts` | [analysis_tools](../bdd/analysis_tools.feature) | 1 of 1 |
 | FR-TOOL-40 | `src-tauri/src/services/strategy_portfolio_service.rs` | [analysis_tools](../bdd/analysis_tools.feature) | 2 of 2 |
+| FR-TOOL-41 | `src/components/option-chain/chainFormat.ts` | [analysis_tools](../bdd/analysis_tools.feature) | 2 of 2 |
 
 ## [Orders](orders.md)
 
@@ -488,6 +490,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-33 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 3 of 3 |
 | FR-ORD-34 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-35 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
+| FR-ORD-36 | `src/components/trading/PlaceOrderDialog.tsx` | [orders](../bdd/orders.feature) | 1 of 1 |
 
 ## [REST API](rest-api.md)
 
@@ -562,9 +565,9 @@ scenarios that name an automated test; the others are tagged
 | Requirement | Owned by | Scenarios | Tested |
 | --- | --- | --- | --- |
 | FR-SCL-01 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-02 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 1 of 2 |
-| FR-SCL-03 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 0 of 1 |
-| FR-SCL-04 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 0 of 1 |
+| FR-SCL-02 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 4 of 4 |
+| FR-SCL-03 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-04 | `src/pages/Scalping.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-05 | `src-tauri/src/scalping/service/orders.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-06 | `src-tauri/src/scalping/service/mod.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-07 | `src-tauri/src/scalping/service/orders.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
@@ -595,7 +598,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-32 | `src-tauri/src/scalping/monitor/exits.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-33 | `src-tauri/src/scalping/unconfirmed.rs` | [scalping](../bdd/scalping.feature) | 2 of 2 |
 | FR-SCL-34 | `src-tauri/src/scalping/unconfirmed.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
-| FR-SCL-35 | `src/components/scalping/StopsUnavailable.tsx` | [scalping](../bdd/scalping.feature) | 2 of 2 |
+| FR-SCL-35 | `src/components/scalping/StopsUnavailable.tsx` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-36 | `src-tauri/src/scalping/monitor/mod.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
 | FR-SCL-37 | `src-tauri/src/services/broker_switch.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-38 | `src-tauri/src/services/update/warning.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
@@ -689,6 +692,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SEC-32 | `src-tauri/src/device_auth/guard.rs` | [security_and_access](../bdd/security_and_access.feature) | 3 of 3 |
 | FR-SEC-33 | `src-tauri/src/device_auth/service/refresh.rs` | [security_and_access](../bdd/security_and_access.feature) | 2 of 2 |
 | FR-SEC-34 | `src-tauri/src/device_auth/service/sign_out.rs` | [security_and_access](../bdd/security_and_access.feature), [sign_in](../bdd/sign_in.feature) | 4 of 4 |
+| FR-SEC-35 | `src/pages/monitoring/SecurityDashboard.tsx` | [security_and_access](../bdd/security_and_access.feature) | 2 of 2 |
 
 ## [Strategy module and risk management](strategy-module-rms.md)
 

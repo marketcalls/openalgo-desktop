@@ -276,19 +276,23 @@ Feature: Books, funds, margin and P&L
 
   # -------------------------------------------------------------- exports
 
+  # Source: src/lib/csvFileName.ts
   # Source: src/lib/utils.ts
-  # Source: src/pages/OrderBook.tsx
-  # Test: none
-  @FR-ACC-19 @no-automated-test
+  # Test: src/pages/bookReads.test.tsx "exports by the day in India, with a loss as a number"
+  # Test: src/lib/utils.csv.test.ts "guards the text %j"
+  @FR-ACC-19
   Scenario Outline: A book is saved as a CSV file
     Given the <page> page has rows
     When the trader presses Export
-    Then a file named <file> with the UTC date is saved
-    And a cell that starts with =, +, - or @ gets a quote mark in front
+    Then a file named <file> with the date in India is saved
+    And a loss is a number in it
+    But a text that starts with =, +, - or @ gets a quote mark in front
 
     Examples:
       | page       | file      |
       | Order Book | orderbook |
       | Trade Book | tradebook |
+      | Positions  | positions |
+      | Holdings   | holdings  |
       | Positions  | positions |
       | Holdings   | holdings  |

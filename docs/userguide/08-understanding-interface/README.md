@@ -36,8 +36,8 @@ The same pages also open in a browser on the same computer at
 
 On a narrower window the last items move under **More** at the end of the
 bar; the current page is underlined. On a very narrow window the bar becomes
-a menu button, with Dashboard, Orderbook, Tradebook and Positions along the
-bottom.
+a menu button, with Dashboard, Orderbook, Positions, Trading and Menu along
+the bottom.
 
 ### Right: account controls
 

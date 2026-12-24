@@ -78,7 +78,7 @@ is healthy.
 
 ### Navigation and theme
 
-- **FR-APP-34** The main menu has nine pages; on a phone Dashboard, Orderbook, Tradebook and Positions sit at the bottom of the screen and the others in the menu. (`src/config/navigation.ts`)
+- **FR-APP-34** The main menu has nine pages; on a phone Dashboard, Orderbook, Positions and Trading sit at the bottom of the screen, with a Menu button that opens every page. (`src/config/navigation.ts`)
 - **FR-APP-35** Analyzer mode always looks different from Live: its dark palette is used whatever theme the trader chose. (`src/stores/themeStore.ts`)
 
 ## Limits and defaults
