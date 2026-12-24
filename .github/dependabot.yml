@@ -77,16 +77,6 @@ updates:
       # come through.
       - dependency-name: "@openuidev/*"
         update-types: ["version-update:semver-minor"]
-      # tauri 2.13 needs webkit2gtk 3 and gtk 0.19 on Linux, and Cargo.toml
-      # pins webkit2gtk =2.0.2 (the window's voice settings), so the tauri
-      # crate stays on 2.12 and these may not move to 2.13 without it (the
-      # npm groups of 2026-12-06 failed every tauri-build job that way).
-      # Remove with the tauri 2.13 change (planned for 1.0.15), together with
-      # the "~2.12" ranges of both in package.json.
-      - dependency-name: "@tauri-apps/api"
-        versions: [">=2.13"]
-      - dependency-name: "@tauri-apps/cli"
-        versions: [">=2.13"]
     groups:
       tauri:
         patterns: ["@tauri-apps/*"]
