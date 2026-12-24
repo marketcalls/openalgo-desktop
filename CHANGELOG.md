@@ -75,6 +75,8 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **Historify: an incremental download gets the new days also when it starts
   before your Fyers plan's history.** The refused older days ended it every
   time. A schedule's run history names the days your plan does not hold.
+- **Fyers: quotes are read while a chart of many years loads.** The chart uses
+  at most 40 of the Standard plan's 50 market data requests a minute.
 - **Zebu: SENSEX and BANKEX are listed** (#271).
 - **Option chain: a price no longer drops to 0.00** when a depth update
   arrives before the first quote (#267, thanks to Kalaiviswa).

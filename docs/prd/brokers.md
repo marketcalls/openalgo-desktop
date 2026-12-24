@@ -76,7 +76,7 @@ certified for is in
 
 - **FR-BRK-31** A request to a broker waits at most 10 seconds for its turn; one that would wait longer is refused at once, before it is sent, so an order is never left in doubt by the queue. (`src-tauri/src/brokers/common/ratelimit.rs`)
 - **FR-BRK-32** Where a broker publishes no order limit, orders have a queue of their own at 10 a second, so quotes and history never hold back an exit. (`src-tauri/src/brokers/common/ratelimit.rs`)
-- **FR-BRK-33** Fyers' limits are kept per second, minute and day, for the API plan the trader chose; when the day's data requests are used up, data is refused and orders still go. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
+- **FR-BRK-33** Fyers' limits are kept per second, minute and day, for the API plan the trader chose; when the day's data requests are used up, data is refused and orders still go. A chart's history uses at most four fifths of a minute's data requests, so quotes are still read while it loads. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
 - **FR-BRK-34** The day's count of Fyers requests survives a restart. (`src-tauri/src/services/request_budget_service.rs`)
 - **FR-BRK-35** When Fyers says to slow down, the app waits the full time it names or refuses the request; it never sends early, and an order it turned away is not reported as uncertain. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
 

@@ -20,9 +20,6 @@ use std::collections::HashMap;
 pub const QUOTE_BATCH: usize = 50;
 /// web `OI_THRESHOLD`: above this many symbols no per-symbol OI is fetched.
 pub const OI_THRESHOLD: usize = 100;
-/// Time one history request may take, all chunks, waits and retries
-/// together (BRL-04).
-pub const HISTORY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -521,7 +518,7 @@ pub async fn get_history(
         // failing chunk can no longer cost four sends per attempt times
         // four attempts, and a chunk that still fails fails the history
         // rather than leaving a silent gap.
-        op: super::ratelimit::Op::within(HISTORY_DEADLINE),
+        op: super::ratelimit::Op::history(),
     };
     let mut out = Vec::new();
     for (from, to) in asked.served {
