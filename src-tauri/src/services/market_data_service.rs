@@ -593,6 +593,20 @@ pub fn validate_margin(positions: &[Value]) -> Result<Vec<MarginLeg>, String> {
 /// (`services/margin_service.py`, web ee123273b).
 const NO_WEB_MARGIN_MODULE: &[&str] = &["hdfcsecurities", "nuvama", "rupeezy"];
 
+/// The web's `data` of a margin reply: the charges only from a broker that
+/// states them.
+fn margin_data(m: &crate::brokers::types::MarginResult) -> Value {
+    let mut data = json!({
+        "total_margin_required": num(m.total_margin_required),
+        "span_margin": num(m.span_margin),
+        "exposure_margin": num(m.exposure_margin),
+    });
+    if let Some(charges) = m.total_charges {
+        data["total_charges"] = num(charges);
+    }
+    data
+}
+
 /// `margin` (always the live broker, as on the web).
 pub async fn margin(ctx: &AppState, positions: &[Value]) -> Reply {
     let legs = match validate_margin(positions) {
@@ -629,11 +643,7 @@ pub async fn margin(ctx: &AppState, positions: &[Value]) -> Reply {
         );
     }
     match h.broker.calculate_margin(&h.auth, &legs).await {
-        Ok(m) => Reply::ok(json!({"status": "success", "data": {
-            "total_margin_required": num(m.total_margin_required),
-            "span_margin": num(m.span_margin),
-            "exposure_margin": num(m.exposure_margin),
-        }})),
+        Ok(m) => Reply::ok(json!({"status": "success", "data": margin_data(&m)})),
         Err(AppError::Unsupported(_)) => Reply::error(
             501,
             format!("Margin calculation not implemented for broker: {}", h.id),
@@ -650,6 +660,21 @@ pub async fn margin(ctx: &AppState, positions: &[Value]) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Nubra and Arrow state the order's charges and the web's reply carries
+    /// them; a broker that does not leaves the field out, as on the web.
+    #[test]
+    fn a_margin_reply_carries_the_charges_the_broker_states() {
+        let mut m = crate::brokers::types::MarginResult {
+            total_margin_required: 191662.35,
+            span_margin: 191578.14,
+            exposure_margin: 0.0,
+            total_charges: Some(84.22),
+        };
+        assert_eq!(margin_data(&m)["total_charges"], 84.22);
+        m.total_charges = None;
+        assert_eq!(margin_data(&m).as_object().unwrap().len(), 3);
+    }
 
     #[test]
     fn intervals_bucket_like_the_web() {

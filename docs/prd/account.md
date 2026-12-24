@@ -33,7 +33,7 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 
 ### Margin and charges
 
-- **FR-ACC-08** The margin of a set of orders is the broker's own figure for all of them together; an order whose symbol is unknown refuses the whole request by name. (`src-tauri/src/services/market_data_service.rs`)
+- **FR-ACC-08** The margin of a set of orders is the broker's own figure for all of them together; an order whose symbol is unknown refuses the whole request by name. Where the broker states the charges, the reply carries them as `total_charges` (Arrow and Nubra). (`src-tauri/src/services/market_data_service.rs`)
 - **FR-ACC-09** The charges of a trade can be asked for before it is placed, line by line, in either mode and without a broker, under the brokerage plan the trader saved. (`src-tauri/src/services/charges_service.rs`)
 
 ### The pages

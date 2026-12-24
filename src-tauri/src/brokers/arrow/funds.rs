@@ -99,20 +99,24 @@ pub fn parse_order_margins(data: &[Value]) -> MarginResult {
         total_margin_required: round2(data.iter().map(|d| f(d.get("requiredMargin"))).sum()),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: Some(total_charges(data)),
     }
 }
 
 /// Basket `final_margin` (after cross-leg benefit, `parse_basket_margin_response`).
 pub fn parse_basket_margin(data: &Value) -> MarginResult {
+    let orders = data.get("orders").and_then(Value::as_array);
+    let orders = orders.map(Vec::as_slice).unwrap_or_default();
     MarginResult {
         total_margin_required: round2(f(data.get("final_margin"))),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: Some(total_charges(orders)),
     }
 }
 
 /// Total transaction charges reported with a margin answer (web
-/// `total_charges`; the shared `MarginResult` has no field for it yet).
+/// `total_charges`).
 pub fn total_charges(orders: &[Value]) -> f64 {
     round2(
         orders
@@ -171,14 +175,7 @@ pub async fn calculate_margin(
     }
     let basket = json!({"orders": bodies, "includePositions": true});
     match post(b, auth, "/margin/basket", &basket).await {
-        Ok(d) => {
-            let orders = d.get("orders").and_then(Value::as_array);
-            tracing::debug!(
-                "Arrow basket charges: {}",
-                orders.map(|o| total_charges(o)).unwrap_or(0.0)
-            );
-            Ok(parse_basket_margin(&d))
-        }
+        Ok(d) => Ok(parse_basket_margin(&d)),
         Err(AppError::Auth(m)) => Err(AppError::Auth(m)),
         Err(e) => {
             tracing::warn!(

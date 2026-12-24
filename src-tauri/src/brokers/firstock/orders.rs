@@ -337,5 +337,6 @@ pub async fn calculate_margin(
         total_margin_required: f(&d, "TradedMargin"),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: None,
     })
 }

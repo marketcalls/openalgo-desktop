@@ -180,6 +180,7 @@ pub fn parse_margin(v: &Value) -> MarginResult {
         total_margin_required: f("margin_new_order"),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: None,
     }
 }
 

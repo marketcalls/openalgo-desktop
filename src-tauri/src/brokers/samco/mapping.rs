@@ -550,11 +550,13 @@ pub fn parse_margin(v: &Value) -> std::result::Result<MarginResult, String> {
             total_margin_required: or(num(s.get("totalMargin")), num(s.get("totalRequirement"))),
             span_margin: or(num(s.get("marginRequired")), num(s.get("spanRequirement"))),
             exposure_margin: num(s.get("exposureMargin")),
+            total_charges: None,
         }),
         None => Ok(MarginResult {
             total_margin_required: or(num(v.get("totalMargin")), num(v.get("marginRequired"))),
             span_margin: num(v.get("marginRequired")),
             exposure_margin: num(v.get("exposureMargin")),
+            total_charges: None,
         }),
     }
 }

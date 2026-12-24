@@ -101,6 +101,7 @@ All values are strings, as in the example. A JSON number is refused with `Not a 
 | total_margin_required | number | Margin the whole basket needs, after any hedge benefit your broker gives |
 | span_margin | number | SPAN part, where your broker reports it (0 otherwise) |
 | exposure_margin | number | Exposure part, where your broker reports it (0 otherwise) |
+| total_charges | number | Arrow and Nubra only: the charges your broker states for the basket. Not in the answer of the other brokers |
 
 ## Analyzer Mode
 
@@ -142,7 +143,7 @@ Errors common to every endpoint (missing or invalid API key, OpenAlgo locked, wr
 ## In the desktop
 
 - In the desktop, a basket with a position whose symbol is not in the master contract is refused as a whole, naming the position. The web's broker adapters drop that position and total the rest, so a web "success" can leave a leg out.
-- In the desktop, the answer always has the three fields above. On the web, IIFL Capital also returns `margin_benefit` (always 0.0); the web docs list `margin_benefit`, but its other brokers do not return it.
+- In the desktop, the answer always has the first three fields above. On the web, IIFL Capital also returns `margin_benefit` (always 0.0); the web docs list `margin_benefit`, but its other brokers do not return it.
 
 ---
 

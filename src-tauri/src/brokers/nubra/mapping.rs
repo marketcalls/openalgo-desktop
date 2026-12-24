@@ -705,6 +705,9 @@ pub fn margin(resp: &Value) -> Result<MarginResult, String> {
     };
     let total_margin = num(info, "totalMargin") / 100.0;
     let funds_required = num(resp, "totalFundsRequired") / 100.0;
+    let charges = resp
+        .get("brokerageInfo")
+        .map_or(0.0, |b| num(b, "totalChargesFloat") / 100.0);
     Ok(MarginResult {
         total_margin_required: if funds_required != 0.0 {
             funds_required
@@ -713,5 +716,6 @@ pub fn margin(resp: &Value) -> Result<MarginResult, String> {
         },
         span_margin: total_margin,
         exposure_margin: 0.0,
+        total_charges: Some(round2(charges)),
     })
 }

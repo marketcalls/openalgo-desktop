@@ -226,6 +226,7 @@ pub fn parse_margin(data: &Value) -> MarginResult {
             total_margin_required: f(fin, "total"),
             span_margin: f(fin, "span"),
             exposure_margin: f(fin, "exposure"),
+            total_charges: None,
         }
     } else if let Some(arr) = data.as_array() {
         let mut r = MarginResult::default();

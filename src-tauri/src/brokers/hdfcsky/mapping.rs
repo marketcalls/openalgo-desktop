@@ -446,6 +446,7 @@ pub fn parse_margin(result: &Value) -> MarginResult {
         total_margin_required: round2(total),
         span_margin: round2(span),
         exposure_margin: round2(exposure),
+        total_charges: None,
     }
 }
 

@@ -315,6 +315,7 @@ fn parse_margin(payload: Option<&Value>) -> Option<MarginResult> {
         total_margin_required: py_round(total, 2),
         span_margin: py_round(span, 2),
         exposure_margin: py_round(exposure, 2),
+        total_charges: None,
     })
 }
 

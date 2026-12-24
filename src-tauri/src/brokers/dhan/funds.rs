@@ -143,6 +143,7 @@ pub fn parse_single_margin(v: &Value) -> Result<MarginResult> {
         total_margin_required: num(v.get("totalMargin")),
         span_margin: num(v.get("spanMargin")),
         exposure_margin: num(v.get("exposureMargin")),
+        total_charges: None,
     })
 }
 
@@ -175,6 +176,7 @@ pub fn parse_basket_margin(v: &Value) -> Result<MarginResult> {
         total_margin_required: pick_float(v, &["total_margin", "totalMargin"]),
         span_margin: pick_float(v, &["span_margin", "spanMargin"]),
         exposure_margin: pick_float(v, &["exposure_margin", "exposureMargin", "exposure"]),
+        total_charges: None,
     })
 }
 

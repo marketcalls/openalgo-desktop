@@ -398,6 +398,7 @@ fn script(h: &H, rel: &str, f: &Value) {
             total_margin_required: f("total_margin_required"),
             span_margin: f("span_margin"),
             exposure_margin: f("exposure_margin"),
+            total_charges: None,
         }));
     }
 }

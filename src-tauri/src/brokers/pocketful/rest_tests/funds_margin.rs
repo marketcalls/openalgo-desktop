@@ -452,6 +452,7 @@ async fn a_basket_goes_in_one_request_shaped_as_the_docs() {
             total_margin_required: 125000.0,
             span_margin: 100000.0,
             exposure_margin: 20000.0,
+            total_charges: None,
         }
     );
     assert_eq!(fake.seen().len(), 1, "one request for the whole basket");
@@ -573,6 +574,7 @@ async fn an_empty_combined_block_falls_back_to_the_legs() {
             total_margin_required: 850.0,
             span_margin: 700.0,
             exposure_margin: 150.0,
+            total_charges: None,
         }
     );
 }
