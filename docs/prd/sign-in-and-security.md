@@ -71,6 +71,7 @@ Risks accepted on purpose are in
 - **FR-SEC-25** Each request is this computer, a device on the network, a tunnel caller or a visitor through the server's own nginx, decided once; a forwarding header is never believed from anyone else. (`src-tauri/src/server/source.rs`)
 - **FR-SEC-26** A ban holds on every surface and for every spelling of the address, and an automatic ban always expires. (`src-tauri/src/services/monitor.rs`)
 - **FR-SEC-27** This computer, the tunnel's shared identity and the machine's own addresses are never banned, by hand or automatically. (`src-tauri/src/db/sqlite/monitor/bans.rs`)
+- **FR-SEC-35** When a request of the Security page fails, the page says that part is not known, or from when its rows are; the thresholds can be changed and saved only once the trader's own were read. (`src/pages/monitoring/SecurityDashboard.tsx`)
 
 ### Other sites and open routes
 

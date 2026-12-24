@@ -17,12 +17,14 @@ interface Reads {
 const NOTHING_READ: Reads = { readAt: null, failure: null }
 
 /**
- * The reads of a book (Order Book, Trade Book, Positions, Investor Summary).
+ * The reads of a book (Order Book, Trade Book, Positions, Investor Summary) or
+ * of any other list a page shows.
  *
  * Desktop: a refresh that fails takes nothing off the screen. The rows last
  * read stay, and `stale` says when that was; `error` is set only while there
  * are no rows to keep. The web replaces the whole book with the error, so one
- * dropped request hides a trader's open positions.
+ * dropped request hides a trader's open positions. `known` is false until a
+ * read succeeded: until then an empty list means nothing.
  *
  * `forget()` is for a change of mode. Live rows are never kept as Analyzer's,
  * nor the reverse, and an answer still on its way from before is dropped.
@@ -51,5 +53,5 @@ export function useBookRead(what: string) {
   const stale: StaleBook | null =
     failure && readAt !== null ? { readAt, failedAt: failure.at, reason: failure.reason } : null
   const error = failure && !stale ? (failure.reason ?? `Failed to fetch ${what}`) : null
-  return { error, stale, read }
+  return { known: readAt !== null, error, stale, read }
 }

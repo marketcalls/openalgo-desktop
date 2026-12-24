@@ -18,6 +18,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   terminal, the Flow editor, the Playground and Historify included, by an
   arrow beside your account. The notice that floated over the bottom-right
   corner is gone.
+- **The Security page says when it could not read something.** It showed no
+  bans and the built-in thresholds, which Save would have stored over your
+  own. Now it says that part is not known and offers Try again.
 - **Pages work from the keyboard and with a screen reader**: controls have
   names, wide tables scroll from the keyboard, and symbol search results can
   be picked without a mouse. Some small text is a step darker or lighter than

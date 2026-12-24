@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react'
 import { webClient } from '@/api/client'
+import { ReadNote } from '@/components/desktop/ReadNote'
 import { LIST_ROWS, Missing, PageBand, StatCell } from '@/components/log-pages/parts'
 import {
   AlertDialog,
@@ -60,8 +61,10 @@ import {
   TableRow,
 } from '@/components/ui/table'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
+import { useBookRead } from '@/hooks/useBookRead'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { MICRO, RULE } from '@/lib/classes'
+import { emptyListText, listCountText } from '@/lib/readState'
 import { cn } from '@/lib/utils'
 import { showToast } from '@/utils/toast'
 
@@ -424,6 +427,12 @@ function loginAttemptKeys(attempts: LoginAttemptEntry[]): Map<LoginAttemptEntry,
 
 export default function SecurityDashboard() {
   const [isLoading, setIsLoading] = useState(true)
+  // Desktop: a read that failed says so. The web shows it as no bans, no
+  // sign-ins and its built-in thresholds, which Save would then store.
+  const threats = useBookRead('threats')
+  const counts = useBookRead('counts')
+  const logins = useBookRead('logins')
+  const sessions = useBookRead('sessions')
   const [settings, setSettings] = useState<SecuritySettings>({
     auto_ban_enabled: false,
     '404_threshold': 100,
@@ -432,13 +441,7 @@ export default function SecurityDashboard() {
     api_ban_duration: 0,
     repeat_offender_limit: 2,
   })
-  const [stats, setStats] = useState<SecurityStats>({
-    total_bans: 0,
-    permanent_bans: 0,
-    temporary_bans: 0,
-    suspicious_ips: 0,
-    near_threshold: 0,
-  })
+  const [stats, setStats] = useState<SecurityStats | null>(null)
   const [bannedIPs, setBannedIPs] = useState<BannedIP[]>([])
   const [suspiciousIPs, setSuspiciousIPs] = useState<SuspiciousIP[]>([])
   const [apiAbuseIPs, setAPIAbuseIPs] = useState<APIAbuseIP[]>([])
@@ -602,17 +605,18 @@ export default function SecurityDashboard() {
         security_settings: SecuritySettings
       }>('/security/api/data')
 
-      setBannedIPs(Array.isArray(response.data.banned_ips) ? response.data.banned_ips : [])
-      setSuspiciousIPs(
-        Array.isArray(response.data.suspicious_ips) ? response.data.suspicious_ips : []
-      )
-      setAPIAbuseIPs(Array.isArray(response.data.api_abuse_ips) ? response.data.api_abuse_ips : [])
-
-      if (response.data.security_settings) {
-        setSettings(response.data.security_settings)
-        setFormSettings(response.data.security_settings)
+      const { banned_ips, suspicious_ips, api_abuse_ips, security_settings } = response.data
+      if (![banned_ips, suspicious_ips, api_abuse_ips].every(Array.isArray) || !security_settings) {
+        throw new Error('The answer is incomplete')
       }
+      setBannedIPs(banned_ips)
+      setSuspiciousIPs(suspicious_ips)
+      setAPIAbuseIPs(api_abuse_ips)
+      setSettings(security_settings)
+      setFormSettings(security_settings)
+      threats.read.succeeded()
     } catch (_error) {
+      threats.read.failed()
       showToast.error('Failed to load security data', 'monitoring')
     } finally {
       setIsLoading(false)
@@ -623,7 +627,10 @@ export default function SecurityDashboard() {
     try {
       const response = await webClient.get<SecurityStats>('/security/stats')
       setStats(response.data)
-    } catch (_error) {}
+      counts.read.succeeded()
+    } catch (_error) {
+      counts.read.failed()
+    }
   }
 
   const fetchLoginActivity = async () => {
@@ -633,7 +640,10 @@ export default function SecurityDashboard() {
         attempts: LoginAttemptEntry[]
       }>('/security/api/login-activity')
       setLoginAttempts(Array.isArray(response.data.attempts) ? response.data.attempts : [])
-    } catch (_error) {}
+      logins.read.succeeded()
+    } catch (_error) {
+      logins.read.failed()
+    }
   }
 
   const fetchActiveSessions = async () => {
@@ -645,7 +655,10 @@ export default function SecurityDashboard() {
       }>('/security/api/active-sessions')
       setActiveSessions(Array.isArray(response.data.sessions) ? response.data.sessions : [])
       setCurrentSessionId(response.data.current_session_id || null)
-    } catch (_error) {}
+      sessions.read.succeeded()
+    } catch (_error) {
+      sessions.read.failed()
+    }
   }
 
   const handleClearLoginHistory = async () => {
@@ -925,13 +938,35 @@ export default function SecurityDashboard() {
           </TabsList>
 
           <TabsContent value="threats" className="flex flex-col">
+            <ReadNote what="The counts" read={counts} onRetry={fetchStats} />
+            <ReadNote
+              what="The lists and the settings"
+              read={threats}
+              onRetry={fetchDashboardData}
+            />
             {/* Counts */}
             <div className="overflow-hidden">
               <div className="-mr-px grid grid-cols-2 md:grid-cols-4">
-                <StatCell label="Total Bans" value={stats.total_bans} loading={isLoading} />
-                <StatCell label="Permanent Bans" value={stats.permanent_bans} loading={isLoading} />
-                <StatCell label="Suspicious IPs" value={stats.suspicious_ips} loading={isLoading} />
-                <StatCell label="Near Threshold" value={stats.near_threshold} loading={isLoading} />
+                <StatCell
+                  label="Total Bans"
+                  value={stats?.total_bans ?? <Missing />}
+                  loading={isLoading}
+                />
+                <StatCell
+                  label="Permanent Bans"
+                  value={stats?.permanent_bans ?? <Missing />}
+                  loading={isLoading}
+                />
+                <StatCell
+                  label="Suspicious IPs"
+                  value={stats?.suspicious_ips ?? <Missing />}
+                  loading={isLoading}
+                />
+                <StatCell
+                  label="Near Threshold"
+                  value={stats?.near_threshold ?? <Missing />}
+                  loading={isLoading}
+                />
               </div>
             </div>
 
@@ -1032,7 +1067,7 @@ export default function SecurityDashboard() {
             {/* Banned IPs */}
             <Panel
               title="Banned IPs"
-              meta={isLoading ? undefined : `${bannedIPs.length} IPs currently banned`}
+              meta={listCountText(threats, `${bannedIPs.length} IPs currently banned`)}
             >
               {listRows ? (
                 <>
@@ -1045,7 +1080,7 @@ export default function SecurityDashboard() {
                   {isLoading ? (
                     listLoading(3)
                   ) : sortedBannedIPs.length === 0 ? (
-                    listEmpty('No banned IPs')
+                    listEmpty(emptyListText(threats, 'No banned IPs'))
                   ) : (
                     <ul>
                       {sortedBannedIPs.map((ban) => (
@@ -1143,7 +1178,7 @@ export default function SecurityDashboard() {
                     {isLoading ? (
                       <SkeletonRows rows={3} columns={7} />
                     ) : sortedBannedIPs.length === 0 ? (
-                      <EmptyRow colSpan={7}>No banned IPs</EmptyRow>
+                      <EmptyRow colSpan={7}>{emptyListText(threats, 'No banned IPs')}</EmptyRow>
                     ) : (
                       sortedBannedIPs.map((ban) => (
                         <TableRow key={ban.ip_address}>
@@ -1192,7 +1227,7 @@ export default function SecurityDashboard() {
             {/* Invalid API Key Attempts */}
             <Panel
               title="Invalid API Key Attempts"
-              meta={isLoading ? undefined : `${apiAbuseIPs.length} IPs with invalid API attempts`}
+              meta={listCountText(threats, `${apiAbuseIPs.length} IPs with invalid API attempts`)}
             >
               {listRows ? (
                 <>
@@ -1205,7 +1240,7 @@ export default function SecurityDashboard() {
                   {isLoading ? (
                     listLoading(2)
                   ) : sortedAPIAbuseIPs.length === 0 ? (
-                    listEmpty('No invalid API key attempts detected')
+                    listEmpty(emptyListText(threats, 'No invalid API key attempts detected'))
                   ) : (
                     <ul>
                       {sortedAPIAbuseIPs.map((tracker) => (
@@ -1292,7 +1327,9 @@ export default function SecurityDashboard() {
                     {isLoading ? (
                       <SkeletonRows rows={2} columns={6} />
                     ) : sortedAPIAbuseIPs.length === 0 ? (
-                      <EmptyRow colSpan={6}>No invalid API key attempts detected</EmptyRow>
+                      <EmptyRow colSpan={6}>
+                        {emptyListText(threats, 'No invalid API key attempts detected')}
+                      </EmptyRow>
                     ) : (
                       sortedAPIAbuseIPs.map((tracker) => (
                         <TableRow
@@ -1341,7 +1378,7 @@ export default function SecurityDashboard() {
             {/* Suspicious IPs (404 Tracker) */}
             <Panel
               title="Suspicious IPs (404 Tracker)"
-              meta={isLoading ? undefined : `${suspiciousIPs.length} IPs with 404 errors tracked`}
+              meta={listCountText(threats, `${suspiciousIPs.length} IPs with 404 errors tracked`)}
             >
               {listRows ? (
                 <>
@@ -1354,7 +1391,7 @@ export default function SecurityDashboard() {
                   {isLoading ? (
                     listLoading(4)
                   ) : sortedSuspiciousIPs.length === 0 ? (
-                    listEmpty('No suspicious IPs detected')
+                    listEmpty(emptyListText(threats, 'No suspicious IPs detected'))
                   ) : (
                     <ul>
                       {sortedSuspiciousIPs.map((tracker) => (
@@ -1452,7 +1489,9 @@ export default function SecurityDashboard() {
                     {isLoading ? (
                       <SkeletonRows rows={4} columns={6} />
                     ) : sortedSuspiciousIPs.length === 0 ? (
-                      <EmptyRow colSpan={6}>No suspicious IPs detected</EmptyRow>
+                      <EmptyRow colSpan={6}>
+                        {emptyListText(threats, 'No suspicious IPs detected')}
+                      </EmptyRow>
                     ) : (
                       sortedSuspiciousIPs.map((tracker) => (
                         <TableRow
@@ -1513,7 +1552,9 @@ export default function SecurityDashboard() {
               title="Security Threshold Settings"
               meta="Configure auto-ban thresholds and durations"
             >
-              <div className="flex flex-col gap-4 p-3 xl:p-4">
+              {/* Only the trader's own settings are shown, changed and saved. */}
+              {!threats.known && listEmpty(emptyListText(threats, ''))}
+              <div hidden={!threats.known} className="flex flex-col gap-4 p-3 xl:p-4">
                 <div className="flex items-center justify-between gap-4 rounded-md bg-raised p-3">
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <Label className="text-sm leading-5 font-semibold text-foreground">
@@ -1676,7 +1717,7 @@ export default function SecurityDashboard() {
                 <div className="flex flex-col gap-3 md:flex-row md:items-center md:gap-5">
                   <Button
                     onClick={handleSaveSettings}
-                    disabled={isSavingSettings}
+                    disabled={isSavingSettings || !threats.known}
                     className={cn('md:self-center', touch)}
                   >
                     <Save />
@@ -1704,9 +1745,10 @@ export default function SecurityDashboard() {
 
           {/* Login Activity Tab */}
           <TabsContent value="login-activity">
+            <ReadNote what="The login attempts" read={logins} onRetry={fetchLoginActivity} />
             <Panel
               title="Login Activity"
-              meta={`${loginAttempts.length} login attempts recorded`}
+              meta={listCountText(logins, `${loginAttempts.length} login attempts recorded`)}
               actions={
                 <div className="grid w-full grid-cols-[minmax(0,1fr)_auto_auto] items-center gap-2 md:flex md:w-auto">
                   <Select value={loginFilter} onValueChange={(v) => setLoginFilter(v)}>
@@ -1749,7 +1791,7 @@ export default function SecurityDashboard() {
             >
               {listRows ? (
                 shownAttempts.length === 0 ? (
-                  listEmpty('No login attempts recorded')
+                  listEmpty(emptyListText(logins, 'No login attempts recorded'))
                 ) : (
                   <ul>
                     {shownAttempts.map((attempt) => (
@@ -1809,7 +1851,9 @@ export default function SecurityDashboard() {
                   </TableHeader>
                   <TableBody>
                     {shownAttempts.length === 0 ? (
-                      <EmptyRow colSpan={8}>No login attempts recorded</EmptyRow>
+                      <EmptyRow colSpan={8}>
+                        {emptyListText(logins, 'No login attempts recorded')}
+                      </EmptyRow>
                     ) : (
                       shownAttempts.map((attempt) => (
                         <TableRow key={attemptKeys.get(attempt)}>
@@ -1855,9 +1899,13 @@ export default function SecurityDashboard() {
 
           {/* Active Sessions Tab */}
           <TabsContent value="active-sessions">
+            <ReadNote what="The active sessions" read={sessions} onRetry={fetchActiveSessions} />
             <Panel
               title="Active Sessions"
-              meta={`${activeSessions.length} device${activeSessions.length !== 1 ? 's' : ''} currently logged in`}
+              meta={listCountText(
+                sessions,
+                `${activeSessions.length} device${activeSessions.length !== 1 ? 's' : ''} currently logged in`
+              )}
               actions={
                 <Button variant="outline" size="sm" className={touch} onClick={fetchActiveSessions}>
                   <RefreshCw />
@@ -1867,7 +1915,7 @@ export default function SecurityDashboard() {
             >
               {listRows ? (
                 activeSessions.length === 0 ? (
-                  listEmpty('No active sessions')
+                  listEmpty(emptyListText(sessions, 'No active sessions'))
                 ) : (
                   <ul>
                     {activeSessions.map((s) => (
@@ -1911,7 +1959,9 @@ export default function SecurityDashboard() {
                   </TableHeader>
                   <TableBody>
                     {activeSessions.length === 0 ? (
-                      <EmptyRow colSpan={6}>No active sessions</EmptyRow>
+                      <EmptyRow colSpan={6}>
+                        {emptyListText(sessions, 'No active sessions')}
+                      </EmptyRow>
                     ) : (
                       activeSessions.map((s) => (
                         <TableRow key={s.session_id}>

@@ -117,6 +117,28 @@ Feature: Who may reach OpenAlgo
     Then neither is banned
     And the trader's programs with the right key are still served
 
+  # Source: src/pages/monitoring/SecurityDashboard.tsx
+  # Test: src/pages/monitoring/SecurityDashboard.test.tsx "says the bans and the settings are not known, and offers no Save, until they are read"
+  # Test: src/pages/monitoring/SecurityDashboard.test.tsx "takes an answer without the settings for a read that failed"
+  @FR-SEC-35
+  Scenario: The bans and the thresholds could not be read
+    Given the request for the bans and the thresholds fails
+    When the trader opens the Security page
+    Then the page says they are not known, not that no address is banned
+    And no thresholds are shown and Save Settings is not offered
+    When the trader chooses Try again and the request succeeds
+    Then their own thresholds are shown and can be saved
+
+  # Source: src/pages/monitoring/SecurityDashboard.tsx
+  # Test: src/pages/monitoring/SecurityDashboard.test.tsx "shows -- for counts it could not read"
+  # Test: src/pages/monitoring/SecurityDashboard.test.tsx "never shows sign-ins and sessions it could not read as none"
+  @FR-SEC-35
+  Scenario: Another part of the Security page could not be read
+    Given the requests for the counts, the sign-in history and the sessions fail
+    When the trader opens the Security page
+    Then the counts read -- and the lists say they are not known
+    And rows read earlier stay, with the time they were read
+
   # Source: src-tauri/src/services/monitor.rs
   # Test: src-tauri/src/server/tests/auto_ban.rs "another_sites_page_never_gets_the_visitor_banned"
   # Test: src-tauri/src/server/tests/auto_ban.rs "a_signed_in_session_is_no_scanner"
