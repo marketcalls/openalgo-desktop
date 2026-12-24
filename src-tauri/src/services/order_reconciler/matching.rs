@@ -177,9 +177,11 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// not placed. A row nobody owns counts when it has the order's details,
 /// unless it is known to be another order: its adapter says so, or its tag
 /// is another than the order's own. When the order's own tag is not known
-/// (the app stopped before it was kept), a row's tag proves nothing. A row
-/// whose time cannot be read may be from any time, so it counts. A row with
-/// the order's own tag counts whatever its details say now.
+/// (the app stopped before it was kept, or a stop's exit was accepted and
+/// then left the book: an accepted answer keeps no tag), a row's tag proves
+/// nothing. A row whose time cannot be read may be from any time, so it
+/// counts. A row with the order's own tag counts whatever its details say
+/// now.
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
@@ -306,23 +308,29 @@ impl AbsenceTracker {
         let Some(e) = m.get_mut(key) else {
             return Absence::Wait;
         };
-        let alert = e.held.is_none();
-        if alert {
-            e.held = Some(HeldOrder {
-                owner: String::new(),
-                id: id.to_string(),
-                symbol: u.symbol.to_string(),
-                exchange: u.exchange.to_string(),
-                action: u.action.to_string(),
-                quantity: u.quantity,
-                since: e.since,
-                message: String::new(),
-                product: u.product.map(str::to_string),
-                client_tag: u.client_tag.map(str::to_string),
-                placed_at: u.placed_at,
-            });
+        let tag = tag_of(u.client_tag).map(str::to_string);
+        if let Some(held) = &mut e.held {
+            // Held before its request was answered: the tag came with the
+            // answer.
+            if tag.is_some() {
+                held.client_tag = tag;
+            }
+            return Absence::Hold { alert: false };
         }
-        Absence::Hold { alert }
+        e.held = Some(HeldOrder {
+            owner: String::new(),
+            id: id.to_string(),
+            symbol: u.symbol.to_string(),
+            exchange: u.exchange.to_string(),
+            action: u.action.to_string(),
+            quantity: u.quantity,
+            since: e.since,
+            message: String::new(),
+            product: u.product.map(str::to_string),
+            client_tag: tag,
+            placed_at: u.placed_at,
+        });
+        Absence::Hold { alert: true }
     }
 
     /// Describe a held order (after the owner raised its alert).

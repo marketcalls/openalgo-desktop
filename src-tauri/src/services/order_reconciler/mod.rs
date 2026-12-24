@@ -1533,6 +1533,44 @@ mod tests {
         assert!(live.held().is_empty());
     }
 
+    /// An order is held after 20 seconds while its request may take 30, and
+    /// its tag comes with the answer. From then on "Not placed" tells it from
+    /// the others by the tag, and a later read without it changes nothing.
+    #[tokio::test]
+    async fn a_held_order_takes_the_tag_that_came_after_it_was_held() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let live = AbsenceTracker::new();
+        let free = |_: &str| false;
+        let other = [row(
+            "1",
+            "NIFTY24500CE",
+            "BUY",
+            75,
+            Some("oaother"),
+            "2026-10-07 10:00:02",
+        )];
+        let mut changed = other.clone();
+        changed[0].client_tag = Some("oamine".into());
+        changed[0].quantity = 150;
+        let mut may_be = Vec::new();
+        for (i, tag) in [None, None, None, None, Some("oamine"), None]
+            .into_iter()
+            .enumerate()
+        {
+            let at = t0 + chrono::Duration::seconds(i as i64 * ABSENT_SPAN_SECS);
+            let book = BookSnapshot::new(vec![], at);
+            live.judge("l", "7", RunMode::Live, &book, &u(tag)).await;
+            if let Some(held) = live.held().first() {
+                let held = held.unconfirmed();
+                may_be.push((
+                    may_be_placed(&other, &held, &free),
+                    may_be_placed(&changed, &held, &free),
+                ));
+            }
+        }
+        assert_eq!(may_be, [(true, false), (false, true), (false, true)]);
+    }
+
     /// Review: a working order of the same instrument and side that the
     /// matcher did not take (its time cannot be read) blocks the automatic
     /// release, even with no trade and an unchanged position.
