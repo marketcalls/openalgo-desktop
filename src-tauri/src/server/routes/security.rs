@@ -175,7 +175,9 @@ pub async fn clear_404(State(ctx): Ctx, body: JsonBody) -> Response {
     }
 }
 
-/// GET /security/api/data, read on the blocking pool.
+/// GET /security/api/data, read on the blocking pool. A read that failed is
+/// an error (the web answers 200 with empty lists): the page then shows
+/// nothing as the trader's own that Save could store over it.
 pub async fn data(State(ctx): Ctx) -> Response {
     let read = ctx.blocking(|c| {
         c.monitor.drain_now(c);
@@ -183,13 +185,7 @@ pub async fn data(State(ctx): Ctx) -> Response {
     });
     match read.await {
         Ok(v) => ok(v),
-        Err(e) => {
-            tracing::error!("Security data failed: {}", e);
-            ok(json!({
-                "banned_ips": [], "suspicious_ips": [], "api_abuse_ips": [],
-                "security_settings": SecuritySettings::default(),
-            }))
-        }
+        Err(e) => internal("Security data", e),
     }
 }
 
