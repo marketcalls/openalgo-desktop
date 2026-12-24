@@ -337,6 +337,35 @@ async fn a_run_opened_as_the_switch_is_used_is_stopped_too() {
     );
 }
 
+/// The kill switch is used just before a start sends its entries, and the
+/// read that would show it fails: nothing is sent behind it.
+#[tokio::test]
+async fn a_start_that_cannot_tell_whether_it_was_stopped_sends_nothing() {
+    let t = t();
+    let sid = t.default_strategy();
+    // The stop is recorded as the run is linked, in a row that cannot be
+    // read until it is repaired.
+    let sql = |sql: &str| t.db.conn().unwrap().execute_batch(sql).unwrap();
+    sql(
+        "CREATE TRIGGER stopped_unseen AFTER UPDATE OF current_run_id ON sm_strategy
+         WHEN NEW.current_run_id IS NOT NULL BEGIN
+           UPDATE sm_strategy_run SET stop_requested_reason = 'manual',
+             stop_requested_at = '2026-10-07 04:30:00.000000', pnl_peak = 'unreadable'
+           WHERE id = NEW.current_run_id;
+         END;",
+    );
+    let r = t.start(sid).await;
+    assert!(!r.ok, "{:?}", r);
+    assert!(t.gw.actions().is_empty(), "sent behind the kill switch");
+
+    // Readable again, the pending stop ends the run.
+    sql("UPDATE sm_strategy_run SET pnl_peak = 0");
+    t.m.reconcile_pending_stops().await;
+    let run = t.run(r.run_id.unwrap());
+    assert!(run.stopped_at.is_some(), "{:?}", run);
+    assert_eq!(t.row(sid).status, "stopped");
+}
+
 /// A start that is held up for longer than the switch waits: the answer says
 /// that a start is still in progress and what to do, and the next press
 /// stops the run it opened meanwhile.
