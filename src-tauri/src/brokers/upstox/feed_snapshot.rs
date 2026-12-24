@@ -186,6 +186,7 @@ impl Snapshot {
             // Upstox's book levels carry no order count (web
             // `upstox_adapter.py`: levels are price and quantity).
             absent: AbsentFields::of(&[QuoteField::Orders]),
+            own_totals: false,
             feed_time_ms: None,
             broker_fields: Default::default(),
             sizes: Default::default(),

@@ -407,6 +407,35 @@ fn a_book_names_its_own_broker_fields() {
     );
 }
 
+/// After a tick with no totals to show, a book has the totals the broker sent
+/// with it (Nubra), a 0 included; one that took them from that tick has none
+/// (mStock's index, whose packet fills them with 0).
+#[test]
+fn a_book_has_its_own_totals_and_never_those_its_tick_cleared() {
+    use crate::feed::bridge::snapshot::merge;
+    let mut tick = full_tick("NIFTY", "NSE_INDEX");
+    tick.mark_cleared(QuoteField::TotalBuyQuantity);
+    tick.mark_cleared(QuoteField::TotalSellQuantity);
+    let s = merge(None, &tick, session(1));
+    let totals = |own_totals, absent| {
+        let d = NormalizedDepth {
+            total_buy_quantity: 5060,
+            own_totals,
+            absent,
+            ..Default::default()
+        };
+        let key = InstrumentKey::new("NIFTY", "NSE_INDEX");
+        let q = depth_update(key, &d, Some(s.tick()), s.book_lacks()).quote;
+        let q = q.expect("a depth update has its quote");
+        (q.total_buy_quantity, q.total_sell_quantity)
+    };
+    let none = AbsentFields::default();
+    assert_eq!(totals(true, none), (Some(5060), Some(0)));
+    assert_eq!(totals(false, none), (None, None));
+    let sell = AbsentFields::of(&[QuoteField::TotalSellQuantity]);
+    assert_eq!(totals(true, sell), (Some(5060), None));
+}
+
 /// Once a book has come in a connection, a full tick carries it to Depth
 /// holders (lead decision 2026-11-09, the Samco ruling), also where the
 /// broker's Depth holder waits for a book (Definedge); before the first

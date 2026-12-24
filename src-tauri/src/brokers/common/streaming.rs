@@ -318,6 +318,12 @@ pub struct NormalizedDepth {
     /// (`Orders`), its own LTP (`Ltp`).
     #[serde(skip_serializing_if = "AbsentFields::is_empty")]
     pub absent: AbsentFields,
+    /// The totals are the broker's for this book, sent apart from the price
+    /// (Nubra), so its frame has them also when the last tick had none. A
+    /// book that takes its totals from its tick (mStock's) leaves this out:
+    /// one the tick marks absent or cleared is then no value of the book's.
+    #[serde(skip)]
+    pub own_totals: bool,
     /// The book packet's own feed time, epoch ms, where the broker sends one
     /// (Fyers TBT `feed_time`, fyers_tbt_websocket.py:511).
     #[serde(skip_serializing_if = "Option::is_none")]
