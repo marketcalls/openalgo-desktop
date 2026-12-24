@@ -174,7 +174,8 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
 - **Zerodha, Angel One and Kotak: an order whose reply was lost could stay
   under Unconfirmed Orders although it was in the order book**: one part of a
   large exit from the scalping page, or an OpenScript order you approved in
-  the Action Center. Both are found now.
+  the Action Center. Both are found now. And **Not placed** is refused while
+  the book has an order that may be the one; it could be accepted for these.
 - **Fyers: quotes are read while a chart of many years loads.** The chart uses
   at most 40 of the Standard plan's 50 market data requests a minute.
 - **Zebu: SENSEX and BANKEX are listed** (#271).

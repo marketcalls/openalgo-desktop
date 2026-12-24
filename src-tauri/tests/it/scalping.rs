@@ -2331,6 +2331,60 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 2);
 }
 
+/// The app stopped before it kept the tag of an order it had sent, at a
+/// broker that shows the tags: the book's row carries ours, but nothing says
+/// that it is this order's. It is not taken for it (an API program's order
+/// looks the same), and "Not placed" is refused while the row works.
+#[tokio::test]
+async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
+    use openalgo_desktop_lib::brokers::mock::AfterSend;
+    use openalgo_desktop_lib::scalping::unconfirmed::pending;
+    use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
+    let h = H::new().await;
+    *h.mock.tags_orders.lock() = true;
+    h.ctx.reconciler.stop();
+    let (cookie, csrf) = session(&h);
+    let post = |path: &str, body: Value| {
+        let (cookie, csrf) = (Some(cookie.as_str()), Some(csrf.as_str()));
+        call(&h, req(Method::POST, path, Some(body), cookie, csrf))
+    };
+    let lost = (AfterSend::Dropped, "open");
+    h.mock.after_send.lock().push_back(lost);
+    *h.mock.after_send_time.lock() = "2026-10-03 09:42:05".into();
+    let (s, b) = post("/scalping/api/order", page_entry()).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+    let sent = pending(&h.ctx.sqlite, "live").unwrap();
+    let shown = h.mock.order_book.lock().clone().unwrap().unwrap();
+    assert!(sent[0].client_tag.is_some());
+    assert_eq!(sent[0].client_tag, shown[0].order_tag);
+    let forget = "UPDATE scalping_unconfirmed SET client_tag = NULL";
+    let conn = h.ctx.sqlite.conn().unwrap();
+    assert_eq!(conn.execute(forget, []).unwrap(), 1);
+    drop(conn);
+
+    for _ in 0..=ABSENT_READS {
+        h.clock.advance(chrono::Duration::seconds(ABSENT_SPAN_SECS));
+        h.ctx.reconciler.pass().await;
+    }
+    let held = h.ctx.reconciler.held_orders();
+    assert_eq!(held.len(), 1, "not taken by its details: {held:?}");
+    let not_placed = || {
+        let confirm = json!({"owner": "scalping-page", "id": held[0].id});
+        post("/health/api/held-orders/not-placed", confirm)
+    };
+    let (s, b) = not_placed().await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(b["message"].as_str().unwrap().contains("order book"), "{b}");
+    let (s, _) = post("/scalping/api/order", page_entry()).await;
+    assert_eq!(s, StatusCode::CONFLICT);
+    assert_eq!(placed(&h).len(), 1, "nothing is sent again");
+
+    // The book shows no order that could be it.
+    *h.mock.order_book.lock() = Some(Ok(Vec::new()));
+    let (s, b) = not_placed().await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+}
+
 /// LOG-08 with a freeze-split exit from the scalping page: the first
 /// chunk's answer is lost. The split sends nothing after it, the
 /// chunk is recorded as unconfirmed with its own quantity, and the order

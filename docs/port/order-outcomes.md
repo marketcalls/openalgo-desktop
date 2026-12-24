@@ -78,6 +78,16 @@ Everyone else (baskets, options orders, close position, close-all, Flow, the
 bots, the agent, MCP and API clients) reports the uncertain answer and keeps
 no order to look for.
 
+**Known limit: the app stopped between sending an order and keeping its
+tag.** The adapter makes the tag while it sends, so an order that was on its
+way when the app stopped or crashed has none. At a broker whose book shows
+tags (Zerodha, Angel, Kotak, an XTS member that returns them) its row carries a
+tag nobody knows, and an order a program sent through the API looks the same.
+It is not taken by its details: it stays unconfirmed, and "Not placed" is
+refused while the book shows it. At a broker without tags it is found by its
+details as before; at an XTS member without tags it is not, as the adapter
+only knows the orders of this run of the app.
+
 Multi-order replies (close-all, basket, split, and an options order's split
 and legs) carry "some order has no definite answer" beside the web's wire
 shape (P1-5). Every close-all override runs each exit inside
@@ -167,8 +177,10 @@ its details, as the book shows no tag").
   not placed there (`POST /health/api/held-orders/not-placed`, which calls
   `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
   reading the order book and the trade book once more: an order or a trade
-  that matches it, or a book that cannot be read, keeps it held; an XTS row
-  judged to be another order does not), or
+  that matches it, or a book that cannot be read, keeps it held. An order
+  whose tag is known is told from the others by it; when its tag is not known,
+  a row that fits keeps it held whatever tag the row has. An XTS row judged to
+  be another order never does), or
   automatically only with corroboration: absent for 10 minutes, no working
   order of the same instrument and side that nobody owns, no matching trade
   in the trade book, and the net position exactly what the owner had before

@@ -174,25 +174,32 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 }
 
 /// Whether the order may be in the book, for the trader who says that it was
-/// not placed. Tags are not relied on for a broker whose rows are not judged:
-/// any row of the same order counts. A row its adapter judged counts when it
-/// is this order, and when that cannot be told.
+/// not placed. A row nobody owns counts when it has the order's details,
+/// unless it is known to be another order: its adapter says so, or its tag
+/// is another than the order's own. When the order's own tag is not known
+/// (the app stopped before it was kept), a row's tag proves nothing. A row
+/// with the order's own tag counts whatever its details say now.
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
-    let looks_like_it =
-        |r: &BookOrder| !bound(&r.order_id) && same_order(u, r) && late_enough(u, r) != Some(false);
+    let looks_like_it = |r: &BookOrder| {
+        // A row whose time cannot be read is only counted where its adapter
+        // says that it may be the order.
+        let late = late_enough(u, r);
+        let in_time = late == Some(true) || (late.is_none() && r.standing != Standing::Unjudged);
+        !bound(&r.order_id) && same_order(u, r) && in_time
+    };
     book.iter().any(|r| match r.standing {
-        Standing::Unjudged | Standing::Another => false,
-        Standing::Tied(_) => match tag {
-            Some(tag) => tag_of(r.client_tag.as_deref()) == Some(tag),
-            None => looks_like_it(r),
-        },
+        Standing::Another => false,
         Standing::Unclear => looks_like_it(r),
-    }) || !matches!(find_placed(book, u, bound, false), Found::Absent)
+        Standing::Unjudged | Standing::Tied(_) => match (tag, tag_of(r.client_tag.as_deref())) {
+            (Some(own), Some(shown)) => own == shown,
+            _ => looks_like_it(r),
+        },
+    })
 }
 
 /// One unconfirmed placement the book has not shown.
