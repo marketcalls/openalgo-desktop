@@ -809,8 +809,15 @@ async fn telegram_closeall_asks_first_and_closes_once_when_confirmed() {
     answered(&h, &fake).await;
     assert!(sent_orders(&h).is_empty(), "closed before the answer");
 
-    // Nor does Cancel, a late Yes on the cancelled question, a stranger's
-    // press or the linked user's in a group.
+    // Nor does Cancel, a late Yes on the cancelled question (which is told
+    // so: its buttons stay when Telegram could not take them away), a
+    // stranger's press or the linked user's in a group.
+    let told = |f: &Fake| {
+        f.texts()
+            .iter()
+            .filter(|t| t.contains("already answered") && t.contains("/closeall"))
+            .count()
+    };
     fake.push(button_of(70, 42, 42, "cancel_action"));
     fake.push(button_of(70, 42, 42, "confirm_closeall"));
     fake.push(button_of(71, 7, 7, "confirm_closeall"));
@@ -819,6 +826,7 @@ async fn telegram_closeall_asks_first_and_closes_once_when_confirmed() {
     answered(&h, &fake).await;
     assert!(fake.texts().iter().any(|t| t == "Action cancelled."));
     assert!(sent_orders(&h).is_empty(), "{:?}", sent_orders(&h));
+    assert_eq!(told(&fake), 1, "a press without an answer");
 
     // Yes closes each position on its other side; the second tap of an
     // impatient finger finds the question answered, though the broker's
@@ -830,6 +838,7 @@ async fn telegram_closeall_asks_first_and_closes_once_when_confirmed() {
         sent_orders(&h),
         vec!["SELL SBIN 10 MARKET MIS", "BUY INFY 5 MARKET MIS"]
     );
+    assert_eq!(told(&fake), 2, "a press without an answer");
     assert!(fake
         .texts()
         .iter()
