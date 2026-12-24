@@ -256,8 +256,9 @@ Bars Back** on the node (1 is the last closed bar) and read
 **Check Start and End before you activate.** On a new Schedule node **Only during
 market hours** is on, from 09:15 to 15:15, with the NSE calendar. A run at 15:20
 is therefore skipped, and so is every evening run on MCX. Choosing another
-**Calendar** does not move the two times: for MCX or crypto set **End** yourself,
-or switch **Only during market hours** off.
+**Calendar** does not move the two times: for MCX or crypto choose the exchange
+in **Calendar** and set **Start** and **End** yourself. With **Only during
+market hours** off, the schedule also runs at night, on weekends and on holidays.
 
 Every time is India time (IST), whatever time zone your computer uses.
 Schedules run only while OpenAlgo Desktop is open: a run that falls due while
