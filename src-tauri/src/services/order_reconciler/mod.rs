@@ -1155,6 +1155,22 @@ mod tests {
         }
     }
 
+    /// Never taken for the order, such a row may still be it, so the trader's
+    /// "Not placed" is refused while it is there.
+    #[test]
+    fn a_row_with_an_unreadable_time_may_be_the_order() {
+        let free = |_: &str| false;
+        let owned = |id: &str| id == "1";
+        for ts in ["", "10:00:03", "not a time"] {
+            let shown = |tag| [row("1", "NIFTY24500CE", "BUY", 75, tag, ts)];
+            assert!(may_be_placed(&shown(None), &u(None), &free), "{ts:?}");
+            assert!(!may_be_placed(&shown(None), &u(None), &owned), "{ts:?}");
+            let other = shown(Some("oaother"));
+            assert!(may_be_placed(&other, &u(None), &free), "{ts:?}");
+            assert!(!may_be_placed(&other, &u(Some("oamine")), &free), "{ts:?}");
+        }
+    }
+
     /// P1-4: a row more than TIMESTAMP_SLACK_SECS before the placement is
     /// an earlier order (the slack was 120 s).
     #[test]

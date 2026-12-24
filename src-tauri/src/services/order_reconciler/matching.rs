@@ -178,20 +178,16 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// unless it is known to be another order: its adapter says so, or its tag
 /// is another than the order's own. When the order's own tag is not known
 /// (the app stopped before it was kept), a row's tag proves nothing. A row
-/// with the order's own tag counts whatever its details say now.
+/// whose time cannot be read may be from any time, so it counts. A row with
+/// the order's own tag counts whatever its details say now.
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
-    let looks_like_it = |r: &BookOrder| {
-        // A row whose time cannot be read is only counted where its adapter
-        // says that it may be the order.
-        let late = late_enough(u, r);
-        let in_time = late == Some(true) || (late.is_none() && r.standing != Standing::Unjudged);
-        !bound(&r.order_id) && same_order(u, r) && in_time
-    };
+    let looks_like_it =
+        |r: &BookOrder| !bound(&r.order_id) && same_order(u, r) && late_enough(u, r) != Some(false);
     book.iter().any(|r| match r.standing {
         Standing::Another => false,
         Standing::Unclear => looks_like_it(r),

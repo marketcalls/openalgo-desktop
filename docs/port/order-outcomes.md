@@ -181,8 +181,10 @@ its details, as the book shows no tag").
   reading the order book and the trade book once more: an order or a trade
   that matches it, or a book that cannot be read, keeps it held. An order
   whose tag is known is told from the others by it; when its tag is not known,
-  a row that fits keeps it held whatever tag the row has. An XTS row judged to
-  be another order never does), or
+  a row that fits keeps it held whatever tag the row has. A row whose time
+  cannot be read may be from any time, so it keeps the order held too, though
+  it is never taken for it. An XTS row judged to be another order never
+  does), or
   automatically only with corroboration: absent for 10 minutes, no working
   order of the same instrument and side that nobody owns, no matching trade
   in the trade book, and the net position exactly what the owner had before

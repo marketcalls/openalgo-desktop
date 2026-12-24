@@ -162,12 +162,14 @@ Feature: What became of an order
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "not_placed_is_refused_while_the_books_show_the_order"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_row_with_an_unreadable_time_may_be_the_order"
   @FR-ORD-25
   Scenario: "Not placed" is refused while the order is in the books
     Given an unconfirmed Live order
     And the broker's order book or trade book shows such an order
     When the trader marks it "not placed"
     Then the request is refused and the order stays held
+    And so it is when OpenAlgo cannot read the time of that order in the book
 
   # Source: src-tauri/src/services/order_reconciler/matching.rs
   # Test: src-tauri/tests/it/scalping.rs "an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits"
