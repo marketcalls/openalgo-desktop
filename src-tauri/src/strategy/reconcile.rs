@@ -15,7 +15,8 @@
 //!   does (P0-3): the claim is held, a critical event and a Health alert
 //!   are raised once, and the row is released when the trader marks it
 //!   not placed (Health page, [`StrategyModule::confirm_not_placed`]) or
-//!   when corroboration does. Several matching orders are never guessed
+//!   when corroboration does, which it cannot for an entry of an earlier
+//!   session (`net_before`). Several matching orders are never guessed
 //!   between: the trader is told and the claim stays.
 //!
 //! [`AbsenceTracker::judge`]: crate::services::order_reconciler::AbsenceTracker::judge
@@ -25,18 +26,24 @@
 
 use super::dispatch::RunMode;
 use super::engine::{ORDER_UNCONFIRMED, UNCONFIRMED};
+use super::session::session_started_at;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::Result;
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
 };
+use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Weak;
 
 /// Never placed: what an unconfirmed row reads once the book has settled it.
 pub const NOT_PLACED: &str = "The broker has no record of this order: it was not placed";
+
+/// Said of a held entry of an earlier session: the books [`held_message`]
+/// sends the trader to are empty then, whether or not it filled.
+const LOOK_AT_THE_POSITION: &str = "It was sent before today's session, so today's order book and trade book do not show it even if it was filled. Look for it in your positions and holdings at the broker before you mark it as not placed.";
 
 fn working(status: &str) -> bool {
     status.eq_ignore_ascii_case(UNCONFIRMED) || super::recovery::order_is_working(status)
@@ -56,23 +63,51 @@ fn unconfirmed(o: &OrderRow) -> bool {
 /// entry; before an exit, the position it closes (a BUY exit closes a
 /// short). The broker's net must still show exactly this for a Live
 /// absence to be released without the trader (review P1-2).
-fn net_before(o: &OrderRow) -> i64 {
+///
+/// `None`, which never releases, for an entry sent before `session_start`
+/// or at a time that cannot be read. The next day the order book and the
+/// trade book are empty and shares bought for delivery are in the holdings,
+/// so a flat net is also what an entry that filled looks like. An exit's
+/// net is proof on any day: the position is still there.
+fn net_before(o: &OrderRow, session_start: DateTime<Utc>) -> Option<i64> {
     if o.kind == "entry" {
-        0
+        placed_at(o).filter(|t| *t >= session_start).map(|_| 0)
     } else if o.action.eq_ignore_ascii_case("BUY") {
-        -o.qty
+        Some(-o.qty)
     } else {
-        o.qty
+        Some(o.qty)
     }
 }
 
-fn placed_at(o: &OrderRow) -> Option<chrono::DateTime<chrono::Utc>> {
+fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
     for f in ["%Y-%m-%d %H:%M:%S%.f", "%Y-%m-%d %H:%M:%S"] {
-        if let Ok(n) = chrono::NaiveDateTime::parse_from_str(&o.placed_at, f) {
+        if let Ok(n) = NaiveDateTime::parse_from_str(&o.placed_at, f) {
             return Some(n.and_utc());
         }
     }
     None
+}
+
+/// An unconfirmed order as the book is searched for it; `tag`, what it was
+/// sent with.
+fn sought<'a>(
+    o: &'a OrderRow,
+    tag: Option<&'a String>,
+    session_start: DateTime<Utc>,
+) -> Unconfirmed<'a> {
+    Unconfirmed {
+        symbol: &o.symbol,
+        exchange: &o.exchange,
+        action: &o.action,
+        quantity: o.qty,
+        product: o.product.as_deref(),
+        client_tag: tag.map(String::as_str),
+        placed_at: placed_at(o),
+        net_before: net_before(o, session_start),
+        pricetype: Some(&o.pricetype),
+        price: Some(o.price),
+        trigger_price: Some(o.trigger_price),
+    }
 }
 
 /// The open runs of `mode`.
@@ -278,10 +313,14 @@ impl StrategyModule {
             Absence::Hold { alert } => {
                 // Live: never released on absence alone (P0-3). The claim
                 // stays; the trader decides, or corroboration releases it.
+                let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
+                let mut msg = held_message(&what, u);
+                if u.net_before.is_none() {
+                    msg = format!("{} {}", msg, LOOK_AT_THE_POSITION);
+                }
+                // On every pass: a new session changes what to look at.
+                self.reconcile_absence.describe(key, &msg);
                 if alert {
-                    let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
-                    let msg = held_message(&what, u);
-                    self.reconcile_absence.describe(key, &msg);
                     book.alert_held(msg.clone());
                     self.emit(
                         strategy.id,
@@ -333,6 +372,7 @@ impl StrategyModule {
         let mut unresolved = 0;
         let mut live_keys = HashSet::new();
         let mut unread = None;
+        let session_start = session_started_at(self.clock.now(), self.session.0, self.session.1);
         for run in self.open_runs_read(mode).await? {
             let run = match run {
                 Ok(r) => r,
@@ -361,19 +401,7 @@ impl StrategyModule {
             for o in run.orders.iter().filter(|o| unconfirmed(o)) {
                 let key = format!("{}:{}", mode.as_str(), o.id);
                 live_keys.insert(key.clone());
-                let u = Unconfirmed {
-                    symbol: &o.symbol,
-                    exchange: &o.exchange,
-                    action: &o.action,
-                    quantity: o.qty,
-                    product: o.product.as_deref(),
-                    client_tag: run.tags.get(&o.id).map(String::as_str),
-                    placed_at: placed_at(o),
-                    net_before: Some(net_before(o)),
-                    pricetype: Some(&o.pricetype),
-                    price: Some(o.price),
-                    trigger_price: Some(o.trigger_price),
-                };
+                let u = sought(o, run.tags.get(&o.id), session_start);
                 match book.find(&u, &|id: &str| book.owned(id)) {
                     Found::Order(b) => {
                         self.reconcile_absence.forget(&key);

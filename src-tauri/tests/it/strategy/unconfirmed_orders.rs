@@ -6,7 +6,7 @@ use super::*;
 use openalgo_desktop_lib::brokers::mock::{AfterSend, MockCall};
 use openalgo_desktop_lib::clock::Clock;
 use openalgo_desktop_lib::services::order_reconciler::{
-    BookSnapshot, ABSENT_READS, ABSENT_SPAN_SECS,
+    BookSnapshot, Corroboration, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
 };
 use openalgo_desktop_lib::strategy::dispatch::{BookOrder, RunMode};
 use openalgo_desktop_lib::strategy::recovery::recover_run;
@@ -202,7 +202,6 @@ async fn a_live_uncertain_exit_absent_from_the_book_is_held_until_the_trader_mar
 /// position unchanged since the absence was confirmed.
 #[tokio::test]
 async fn a_live_absence_is_released_only_with_corroboration() {
-    use openalgo_desktop_lib::services::order_reconciler::{Corroboration, LIVE_RELEASE_SECS};
     let t = t();
     let run = live_run_with_unconfirmed_exit(&t).await;
     let start = t.clock.now();
@@ -260,6 +259,93 @@ async fn a_live_absence_is_released_only_with_corroboration() {
     );
     assert_eq!(exits(&t, run)[0].status, "rejected");
     assert!(t.leg(run, 1).exit_order_id.is_none());
+}
+
+/// A Live entry of shares for delivery whose answer was lost.
+async fn live_delivery_with_lost_entry(t: &T) -> i64 {
+    let legs = json!([signal_leg(1, "RELIANCE", "both")]);
+    let sid = t.make(signal_config(legs, json!({"product": "CNC"})));
+    t.m.store.set_live_enabled(sid, USER, true).unwrap();
+    t.gw.uncertain_next(None);
+    let s = t.row(sid);
+    t.m.handle_signal(&s, "long_entry", Some(&json!(1)), None, None)
+        .await;
+    let run = t.row(sid).current_run_id.unwrap();
+    assert_eq!(t.orders(run)[0].status, "unconfirmed");
+    run
+}
+
+/// The order book, the trade book and the positions, all empty: nothing
+/// was sent, or a new day has begun and the shares are in the holdings.
+fn empty_books(at: chrono::DateTime<chrono::Utc>) -> BookSnapshot {
+    let none = json!({"status": "success", "data": []});
+    book(vec![], at).with_corroboration(Corroboration::from_books(&none, &none))
+}
+
+/// Empty books read from `from` on for more than the ten minutes a Live
+/// absence takes; how many orders the last read left unresolved.
+async fn read_empty_books(t: &T, from: chrono::DateTime<chrono::Utc>) -> usize {
+    let mut left = 0;
+    for i in 0..=(LIVE_RELEASE_SECS / ABSENT_SPAN_SECS + 1) {
+        let at = from + chrono::Duration::seconds(i * ABSENT_SPAN_SECS);
+        t.clock.set(at);
+        let books = empty_books(at);
+        left = t.m.reconcile_book(RunMode::Live, &books).await.unwrap();
+    }
+    left
+}
+
+/// An entry of an earlier day may have filled though nothing shows it: the
+/// day's books are empty and its shares are in the holdings. It is held for
+/// the trader, never taken for one that was not placed. The day it was
+/// sent, the same reads say that it was not.
+#[tokio::test]
+async fn a_live_entry_of_an_earlier_day_is_never_released_by_itself() {
+    let next_day = ist(2026, 10, 8, 9, 20);
+    let t = t();
+    let run = live_delivery_with_lost_entry(&t).await;
+    assert_eq!(read_empty_books(&t, next_day).await, 1, "released");
+    assert_eq!(t.orders(run)[0].status, "unconfirmed");
+    let held = t.m.held_orders();
+    assert_eq!(held.len(), 1, "the trader is not told");
+    let says = &held[0].message;
+    assert!(says.contains("positions and holdings"), "{says}");
+    // The trader still can say that it was not placed.
+    assert_eq!(t.m.confirm_not_placed(&held[0].id).await, Ok(true));
+    assert_eq!(t.orders(run)[0].status, "rejected");
+
+    // OpenAlgo stayed open: the first read that missed it was the evening
+    // before.
+    let t = self::t();
+    let run = live_delivery_with_lost_entry(&t).await;
+    let evening = ist(2026, 10, 7, 15, 25);
+    for i in 0..=i64::from(ABSENT_READS) {
+        let at = evening + chrono::Duration::seconds(i * ABSENT_SPAN_SECS);
+        t.clock.set(at);
+        let books = empty_books(at);
+        t.m.reconcile_book(RunMode::Live, &books).await.unwrap();
+    }
+    let today = t.m.held_orders().remove(0).message;
+    assert!(!today.contains("holdings"), "{today}");
+    assert_eq!(read_empty_books(&t, next_day).await, 1, "released");
+    assert_eq!(t.orders(run)[0].status, "unconfirmed");
+    let says = t.m.held_orders().remove(0).message;
+    assert!(says.contains("positions and holdings"), "{says}");
+
+    // When it was sent cannot be read: it may be of an earlier day.
+    let t = self::t();
+    let run = live_delivery_with_lost_entry(&t).await;
+    let id = t.orders(run)[0].id;
+    let unread = format!("UPDATE sm_strategy_order SET placed_at = 'soon' WHERE id = {id}");
+    t.m.store.execute_raw(&unread).unwrap();
+    let today = t.clock.now();
+    assert_eq!(read_empty_books(&t, today).await, 1, "released");
+
+    let t = self::t();
+    let run = live_delivery_with_lost_entry(&t).await;
+    let today = t.clock.now();
+    assert_eq!(read_empty_books(&t, today).await, 0, "still held");
+    assert_eq!(t.orders(run)[0].status, "rejected");
 }
 
 /// P2-6: an exit whose order row cannot be written is not sent: if its
