@@ -238,7 +238,8 @@ text as written, which shows up in the log.
 
 The Indicator node's latest bar is usually the one still forming; use
 `{{name.previous.*}}` for the last closed bar. For an older bar, set **Value N
-Bars Back** on the node and read `{{name.at_offset.value}}`.
+Bars Back** on the node (1 is the last closed bar) and read
+`{{name.at_offset.value}}`.
 
 ## Triggers in detail
 

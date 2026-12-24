@@ -26,9 +26,17 @@ describe('bars back on the Indicator node, as the docs say it (IND-083)', () => 
   })
 
   it('the user guide tells the trader to read the previous bar for a closed one', () => {
-    expect(read('docs/userguide/21-flow-visual-builder/README.md')).toContain(
-      "The Indicator node's latest bar is usually the one still forming; use `{{name.previous.*}}` (or **Offset Bars** 1) for the last closed bar."
+    const guide = read('docs/userguide/21-flow-visual-builder/README.md')
+    expect(guide).toContain(
+      "The Indicator node's latest bar is usually the one still forming; use `{{name.previous.*}}` for the last closed bar."
     )
+    // The field by the name the panel gives it, and the output that carries it.
+    expect(guide).toContain(
+      'set **Value N Bars Back** on the node (1 is the last closed bar) and read `{{name.at_offset.value}}`'
+    )
+    const panel = read('src/components/flow/panels/ConfigPanel.tsx')
+    expect(panel).toContain('>Value N Bars Back<')
+    expect(panel).toContain('{{name.at_offset.value}}')
   })
 
   it('no longer says the web\'s "latest closed bar"', () => {
