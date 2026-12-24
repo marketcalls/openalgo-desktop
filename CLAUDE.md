@@ -74,7 +74,7 @@ a drop-in replacement for them.
   number types, date and timestamp formats.
 - **The WebSocket feed on `ws://127.0.0.1:8765`** speaks the web protocol:
   `authenticate`, `subscribe` / `unsubscribe` / `unsubscribe_all`, modes 1/2/3,
-  depth 5/20/30/50, `market_data` frames, the order-update stream, `ping`, the
+  depth 5/20/30/50/200, `market_data` frames, the order-update stream, `ping`, the
   error frame and the 4401 auth-timeout close.
 - **The UI** looks and behaves like the web. The frontend is carried over from
   the web nearly verbatim; it is not a redesign.
@@ -83,7 +83,7 @@ a drop-in replacement for them.
     brokers as the trader likes, edited on Broker Configuration
     (`/broker/config`, `pages/BrokerConfig.tsx`); Select Broker (`/broker`)
     is a card grid with an Active / Configured / Not Configured badge; the
-    sign-in page is one card that goes to `/dashboard` when the broker
+    sign-in page goes to `/dashboard` when the broker
     session resumes and to `/broker` otherwise; each form broker logs in on
     a small card (`/broker/<broker>/totp`); the Profile Broker tab is a
     summary. **One broker is logged in at a time**: logging in to another
