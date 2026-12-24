@@ -233,3 +233,12 @@ Feature: Placing, changing and cancelling orders
     Given the app is in analyzer mode
     When a client sends a crypto order with a fractional size
     Then it is refused and nothing is placed
+
+  # Source: src/components/trading/PlaceOrderDialog.tsx
+  # Test: src/components/trading/PlaceOrderDialog.test.tsx "shows the product a crypto order is sent with, and sends the one picked"
+  @FR-ORD-36
+  Scenario: The product of a crypto order is on the ticket
+    Given the trader opens a ticket to sell BTCUSDFUT
+    Then it shows the product NRML
+    When the trader picks MIS and places the order
+    Then the order is sent as MIS

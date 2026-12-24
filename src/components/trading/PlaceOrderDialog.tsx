@@ -595,8 +595,11 @@ export function PlaceOrderDialog({
   // Determine if we're still loading initial data
   const isLoading = isLoadingQuotes && !mergedData.ltp && !isConnected
 
-  // Crypto venues have no product types, so the ticket shows no Product
-  // picker there; the order carries the product it was opened with.
+  // Desktop: the ticket shows Product for crypto too, as 1.0.14 did; the web
+  // hides it and still sends one. The sandbox keeps a position for each
+  // product, so a SELL under another product opens a second position instead of
+  // closing the first. Crypto has no square-off, so the code stands without
+  // its word there.
   const isCrypto = exchange_ === 'CRYPTO'
   const unit = quantityUnit(exchange_, symbol, lotSize, usesLots, quantityMode)
   const currency = currencySign(exchange_, symbol)
@@ -867,7 +870,7 @@ export function PlaceOrderDialog({
           {/* Price Type and Product in row */}
           {/* Side by side from the small breakpoint; a phone stacks them, or
               "NRML · Overnight" loses its word to the chevron. */}
-          <div className={cn('grid grid-cols-1 gap-3', !isCrypto && 'sm:grid-cols-2')}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
             <Field label="Price Type" htmlFor={ids.priceType}>
               <Select
                 value={formPriceType}
@@ -885,27 +888,29 @@ export function PlaceOrderDialog({
                 </SelectContent>
               </Select>
             </Field>
-            {!isCrypto && (
-              <Field label="Product" htmlFor={ids.product}>
-                <Select
-                  value={formProduct}
-                  onValueChange={(v) => setFormProduct(v as typeof formProduct)}
-                >
-                  <SelectTrigger id={ids.product} className={SELECT_HEIGHT}>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {productTypes.map((pt) => (
-                      <SelectItem key={pt.value} value={pt.value} className={OPTION}>
-                        <span className="font-mono font-medium">{pt.label}</span>
-                        <span className="text-text-3">·</span>
-                        <span className="text-text-2">{pt.word}</span>
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </Field>
-            )}
+            <Field label="Product" htmlFor={ids.product}>
+              <Select
+                value={formProduct}
+                onValueChange={(v) => setFormProduct(v as typeof formProduct)}
+              >
+                <SelectTrigger id={ids.product} className={SELECT_HEIGHT}>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  {productTypes.map((pt) => (
+                    <SelectItem key={pt.value} value={pt.value} className={OPTION}>
+                      <span className="font-mono font-medium">{pt.label}</span>
+                      {!isCrypto && (
+                        <>
+                          <span className="text-text-3">·</span>
+                          <span className="text-text-2">{pt.word}</span>
+                        </>
+                      )}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
           </div>
 
           {/* Price and trigger: side by side when the order takes both */}

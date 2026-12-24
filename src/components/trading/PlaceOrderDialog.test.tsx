@@ -215,6 +215,33 @@ describe('PlaceOrderDialog', () => {
     )
   })
 
+  it('shows the product a crypto order is sent with, and sends the one picked', async () => {
+    const place = vi.fn(async () => ({ orderId: 'ORD-6' }))
+    render(
+      <PlaceOrderDialog
+        {...nifty}
+        symbol="BTCUSDFUT"
+        exchange="CRYPTO"
+        action="SELL"
+        quantity={1}
+        lotSize={1}
+        product="NRML"
+        place={place}
+      />
+    )
+    const user = userEvent.setup()
+    const product = screen.getByRole('combobox', { name: 'Product' })
+    expect(product).toHaveTextContent('NRML')
+    await user.click(product)
+    // Nothing squares a crypto position off, so MIS is not called Intraday here.
+    expect(screen.queryByText('Intraday')).not.toBeInTheDocument()
+    await user.click(await screen.findByRole('option', { name: 'MIS' }))
+    await user.click(screen.getByRole('button', { name: 'Place SELL Order' }))
+    await waitFor(() =>
+      expect(place).toHaveBeenCalledWith(expect.objectContaining({ product: 'MIS' }))
+    )
+  })
+
   it('renders inside the container it is given', () => {
     const host = document.createElement('div')
     host.id = 'fullscreen-pane'

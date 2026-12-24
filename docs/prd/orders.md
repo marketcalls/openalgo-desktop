@@ -36,6 +36,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 - **FR-ORD-11** An order can be modified or cancelled by its id, and the Modify form starts from the exact price the order was placed at. (`src-tauri/src/services/order_service.rs`)
 - **FR-ORD-12** Cancel all cancels every open and trigger-pending order, and names those that could not be cancelled. (`src-tauri/src/services/order_service.rs`)
 - **FR-ORD-13** Close position squares off every open position, and an answer of success means none was left out. (`src-tauri/src/services/order_service.rs`)
+- **FR-ORD-36** The order ticket shows the product its order is sent with, for crypto too, where it can be changed between NRML and MIS. (`src/components/trading/PlaceOrderDialog.tsx`)
 
 ### Validation and size
 
