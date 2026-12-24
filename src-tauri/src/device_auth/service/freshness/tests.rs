@@ -33,7 +33,7 @@ fn confirm(
             username: USER,
             source,
             address: "127.0.0.1",
-            password,
+            password: Some(password),
             totp_code: code,
         },
     )
@@ -276,7 +276,7 @@ async fn parallel_wrong_confirmations_check_at_most_five_passwords() {
                         username: USER,
                         source: Source::Local,
                         address: "127.0.0.1",
-                        password: "nope",
+                        password: Some("nope"),
                         totp_code: None,
                     },
                 )

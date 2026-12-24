@@ -132,8 +132,9 @@ fn failed(what: &str, e: &crate::error::AppError) -> Reply {
     refuse("failed")
 }
 
-fn text<'a>(body: &'a Map<String, Value>, key: &str) -> &'a str {
-    body.get(key).and_then(Value::as_str).unwrap_or("")
+/// The code typed on the page; none sent matches no request.
+fn user_code(body: &Map<String, Value>) -> &str {
+    body.get("user_code").and_then(Value::as_str).unwrap_or("")
 }
 
 /// One permission as the pages list it.
@@ -216,7 +217,7 @@ fn refusal(r: Refusal) -> Reply {
 
 /// `POST /devices/api/request/lookup` (`{user_code}`).
 pub fn lookup(ctx: &AppState, body: &Map<String, Value>, username: &str, peer: &Peer) -> Reply {
-    match approval::lookup_request(ctx, text(body, "user_code"), username, peer) {
+    match approval::lookup_request(ctx, user_code(body), username, peer) {
         Ok(Ok(page)) => success(json!({ "request": page })),
         Ok(Err(r)) => refusal(r),
         Err(e) => failed("lookup", &e),
@@ -238,7 +239,7 @@ pub fn confirm(ctx: &AppState, body: &Map<String, Value>, who: &Confirming<'_>) 
         username: who.username,
         source: who.peer.source,
         address: &who.peer.address,
-        password: text(body, "password"),
+        password: body.get("password").and_then(Value::as_str),
         totp_code: body.get("totp_code").and_then(Value::as_str),
     };
     match freshness::confirm_password(ctx, &c) {
@@ -269,7 +270,7 @@ pub struct Approving<'a> {
 /// `POST /devices/api/request/approve` (`{user_code, scopes, typed_code?}`).
 pub fn approve(ctx: &AppState, body: &Map<String, Value>, who: &Approving<'_>) -> Reply {
     let a = Approve {
-        user_code: text(body, "user_code"),
+        user_code: user_code(body),
         scopes: body.get("scopes").unwrap_or(&Value::Null),
         typed_code: body.get("typed_code").and_then(Value::as_str),
         username: who.username,
@@ -286,7 +287,7 @@ pub fn approve(ctx: &AppState, body: &Map<String, Value>, who: &Approving<'_>) -
 /// `POST /devices/api/request/deny` (`{user_code}`): works whatever the
 /// switch says.
 pub fn deny(ctx: &AppState, body: &Map<String, Value>, peer: &Peer) -> Reply {
-    match approval::deny_request(ctx, text(body, "user_code"), peer) {
+    match approval::deny_request(ctx, user_code(body), peer) {
         Ok(true) => success(json!({ "message": DENIED })),
         Ok(false) => refuse("gone"),
         Err(e) => failed("deny", &e),
