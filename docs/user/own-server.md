@@ -127,7 +127,8 @@ the account exists, on a server installed without `--setup-link`.
 **Two-factor sign-in (TOTP) is off** until you turn it on, as on OpenAlgo
 web and the desktop app. On a server that anyone on the internet can reach,
 turning it on is recommended: with it, a leaked password alone does not
-open your broker account. To turn it on, open **Profile**, **TOTP** tab:
+open your broker account. To turn it on, open **System**, **Profile**, the
+**TOTP** tab:
 
 1. Enter your current password and choose **Turn on two-factor sign-in**.
 2. Scan the QR code with an authenticator app (Google Authenticator,
@@ -227,8 +228,8 @@ change the redirect URL at your broker too.
 | The market data WebSocket | `wss://algo.example.com/ws` |
 
 These are the addresses OpenAlgo web's server install uses, so tools set up
-for a web server on this domain only need the new API key from the **API
-Key** page.
+for a web server on this domain only need the new API key from **System**,
+**API Key**.
 
 Python SDK:
 
@@ -256,12 +257,12 @@ Copy each address from its page in OpenAlgo, so it is exact:
 
 | Service | Where to copy it | It looks like |
 | --- | --- | --- |
-| TradingView, strategy alerts | **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placesmartorder` |
-| TradingView, line alerts | **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placeorder` |
-| GoCharting | **Platforms**, **GoCharting** | `https://algo.example.com/api/v1/placeorder` |
-| Chartink | **Platforms**, **Chartink**, the Chartink strategy | `https://algo.example.com/chartink/webhook/<secret>` |
-| A strategy | **Strategies**, the strategy's page | `https://algo.example.com/strategy/webhook/<secret>` |
-| A Flow workflow | The workflow's webhook trigger | `https://algo.example.com/flow/webhook/<token>` |
+| TradingView, strategy alerts | **Automate**, **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placesmartorder` |
+| TradingView, line alerts | **Automate**, **Platforms**, **TradingView** | `https://algo.example.com/api/v1/placeorder` |
+| GoCharting | **Automate**, **Platforms**, **GoCharting** | `https://algo.example.com/api/v1/placeorder` |
+| Chartink | **Automate**, **Platforms**, **Chartink**, the Chartink strategy | `https://algo.example.com/chartink/webhook/<secret>` |
+| A strategy | Shown once when you create the strategy, or after **Rotate token** on its **Webhook** tab (**Automate**, **Strategies**) | `https://algo.example.com/strategy/webhook/<secret>` |
+| A Flow workflow | **Automate**, **Flow Editor**, the menu at the end of the workflow's row, **Webhook** | `https://algo.example.com/flow/webhook/<token>` |
 
 Remember that the server must be signed in for an alert to be placed (see
 above).
@@ -272,8 +273,8 @@ On a server every AI client is remote, even one running on the server
 itself or connecting straight to the app's own port, so the desktop's
 "this computer" exception never applies.
 
-- Turn on **Remote MCP** in **Admin**, **Remote MCP** (it is off by
-  default), and create a token on the **API Key** page.
+- Turn on **Remote MCP enabled** in **System**, **Admin**, **Remote MCP** (it
+  is off by default), and create a token in **System**, **API Key**.
 - The client connects to `https://algo.example.com/mcp`.
 - It can only read (quotes, holdings, positions, funds) until you also turn
   on **Allow order placement through Remote MCP** on the same page.
@@ -294,7 +295,9 @@ Leave Remote MCP off if you do not use an AI client. More in
   (`openalgo-ctl reset`). Two-factor sign-in is optional, as on the
   desktop, but Profile shows its key only after your password, once.
 - **No update notice in the app.** Update with `update.sh` outside market
-  hours ([Updating](../../server/README.md#updating)).
+  hours ([Updating](../../server/README.md#updating)). **Check for Updates** in
+  the account menu (your initial, top right) only shows you that command; it
+  installs nothing.
 - **OpenScript live runs** use the same engine as the chart and the
   backtest, run inside the server with no browser. Each run has limits: if
   it needs more memory than one strategy may use (256 MB), if loading it

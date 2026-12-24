@@ -4,7 +4,8 @@ OpenAlgo Desktop keeps **one set of keys per broker**, for as many brokers as
 you like, and **one broker is logged in at a time**. Two pages handle it:
 
 - **Broker Configuration** (`/broker/config`) is where keys are saved. Open it
-  from the Select Broker page, or from the **Broker** tab in Profile.
+  from the Select Broker page, or, while a broker is logged in, from **System**,
+  **Profile**, the **Broker** tab.
 - **Select Broker** (`/broker`) shows a card per broker, with a badge
   (**Active** for the broker logged in now, **Configured** for one with saved
   keys, **Not Configured** otherwise) and the exchanges it trades. Brokers
@@ -310,5 +311,34 @@ keys is not managed with the new ones.
 
 Your keys for the broker you leave stay saved, so switching back needs only a
 login, not your keys again. No restart is needed.
+
+## Market depth levels
+
+The order book has 5 levels on each side with most brokers (IndMoney sends only
+the best bid and ask). Three brokers send more, on NSE and NFO only:
+
+| Broker | Levels | What your account needs | Symbols at once |
+| --- | --- | --- | --- |
+| Dhan | 20 | Dhan's Data APIs plan | 50 |
+| Dhan | 200 | Dhan's Data APIs Pro plan | 3 |
+| Upstox | 30 | An Upstox Plus account | 50 |
+| Fyers | 50 | Any Fyers API plan | 1 on Standard, 5 on Prime |
+
+Upstox's 30 levels and Dhan's 200 are new in 1.0.15. You do not switch them on:
+a program gets them by asking the market data feed for that depth. To look at
+them in OpenAlgo, open **System**, **API Key**, **Open Playground**, choose
+**WebSocket** and send **Depth 30 Levels** or **Depth 200 Levels**.
+
+- **You may get fewer levels than you asked for**, often without an error: on
+  another exchange, on an account without the plan, or past the number of
+  symbols. Dhan then sends 20 instead of 200, or 5 instead of 20; Upstox and
+  Fyers send 5. Count the levels before a program relies on them.
+- **Dhan allows five feed connections for one login** and drops the oldest when
+  a sixth opens. OpenAlgo uses up to five itself while three 200-level books
+  are open, so close other programs that stream from the same Dhan login.
+- What Upstox does on an account without Plus has not been checked on such an
+  account. OpenAlgo expects no 30-level book there and falls back to 5.
+
+For programmers: [Depth](../api/websocket-streaming/depth.md#depth-levels-5-20-30-50-and-200).
 
 Sign-in failing? See [Troubleshooting](troubleshooting.md#broker-sign-in-fails).

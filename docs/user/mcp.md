@@ -10,7 +10,7 @@ in sandbox mode first.
 
 ## 1. Create a token
 
-1. In OpenAlgo Desktop open the **API Key** page (profile menu).
+1. In OpenAlgo Desktop open **System**, **API Key** in the side menu.
 2. In the **AI clients (MCP)** card, enter a **Client name** (for example
    "Claude Desktop") and choose the **Access**:
    - **Read only**: account, books and market data, no orders.
@@ -89,7 +89,8 @@ process passes the client's requests to the running OpenAlgo Desktop over
 - **OpenAlgo Desktop must be open and signed in**, and connected to your
   broker for market data and orders. If the app is closed, the AI client gets
   "OpenAlgo Desktop is not running, so this request could not be sent".
-- If you changed the app port in Server Settings, change `--url` to match.
+- If you changed the **App port** in **System**, **Server Settings**, change
+  `--url` to match.
 - `--url` may name another computer only with `https://` (for example a
   tunnel). Plain `http://` is accepted only for this computer
   (`127.0.0.1`, `localhost`), because the token would otherwise cross the
@@ -98,8 +99,8 @@ process passes the client's requests to the running OpenAlgo Desktop over
 ## Managing tokens
 
 The **Active tokens** list on the API Key page shows each token, its access
-level and when it was last used. Revoke a token there to disconnect the AI
-client using it at once.
+level and when it was last used. Choose **Revoke** beside a token to disconnect
+the AI client using it at once.
 
 If an AI client reports "OpenAlgo did not accept this AI client's token", the
 token was revoked or copied incorrectly. Create a new one and update the
@@ -123,9 +124,10 @@ refused with a message saying so, before any data is fetched.
 ## AI clients on another computer
 
 Clients on this computer always work. Clients on another computer, or hosted
-AI services, connect over HTTP to `/mcp` and need **Remote MCP** turned on in
-**Admin**, **Remote MCP**, as well as access from other devices in Server
-Settings or a tunnel. Leave Remote MCP off unless you need it.
+AI services, connect over HTTP to `/mcp` and need **Remote MCP enabled** turned
+on in **System**, **Admin**, **Remote MCP**, as well as **Allow access from
+other devices** in **System**, **Server Settings** or a tunnel. Leave Remote MCP
+off unless you need it.
 
 A client on another computer can only read (quotes, holdings, positions,
 funds) until you turn on **Allow order placement through Remote MCP** on the

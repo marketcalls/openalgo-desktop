@@ -5,7 +5,7 @@ equity, with stop-loss, target and trailing protection that OpenAlgo watches
 for you. It is the web's Scalping Terminal, carried over; the protection
 rules are stricter in the desktop, as described below.
 
-Open it from the profile menu, **Scalping** (`/scalping`).
+Open it from the side menu: **Terminals**, **Scalping** (`/scalping`).
 
 - [Choosing what to trade](#choosing-what-to-trade)
 - [Placing orders](#placing-orders)

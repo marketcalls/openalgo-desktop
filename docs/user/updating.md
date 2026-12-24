@@ -12,11 +12,12 @@
 ## How you hear about a new version
 
 Each time OpenAlgo Desktop starts, it asks GitHub whether a newer version has
-been published. You can also ask at any time: open the profile menu (your
-initial, top right) and choose **Check for Updates**.
+been published. You can also ask at any time: choose your initial at the top
+right, then **Check for Updates**. (The Playground and Historify pages have a
+shorter menu without it; go to any other page first.)
 
-When there is a newer version, a button with an upward arrow appears in the
-header of every page, beside your account; on a wide window it names the
+When there is a newer version, a button with an upward arrow appears at the top
+right of every page, beside your initial; on a wide window it names the
 version. It opens the update window, which shows the release notes. **Later**
 there hides the button until OpenAlgo starts again.
 
