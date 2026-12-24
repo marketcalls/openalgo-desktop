@@ -25,7 +25,11 @@ impl Member {
     /// Takes the order with this body; answers its number.
     fn take(&self, body: &str) -> usize {
         let sent: Value = serde_json::from_str(body).unwrap();
-        let tag = Some(sent["orderUniqueIdentifier"].clone()).filter(|_| self.shows_tags);
+        let tag = if self.shows_tags {
+            sent["orderUniqueIdentifier"].clone()
+        } else {
+            json!("")
+        };
         let ist = chrono::Utc::now().with_timezone(&chrono_tz::Asia::Kolkata);
         let now = ist.format("%d-%m-%Y %H:%M:%S").to_string();
         let mut book = self.book.lock();
@@ -37,7 +41,7 @@ impl Member {
             "OrderSide": sent["orderSide"], "OrderType": sent["orderType"],
             "ProductType": sent["productType"], "OrderQuantity": sent["orderQuantity"],
             "CumulativeQuantity": sent["orderQuantity"], "OrderAverageTradedPrice": 100.0,
-            "OrderUniqueIdentifier": tag.unwrap_or(json!("")),
+            "OrderUniqueIdentifier": tag,
             "OrderGeneratedDateTime": now, "LastUpdateDateTime": now,
         }));
         id
