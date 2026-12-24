@@ -388,27 +388,24 @@ pub trait Broker: Send + Sync {
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>>;
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>>;
 
-    /// The order book with the client tag each order was sent with, for
-    /// adapters that tag their orders and read the tag back; `None` tags
-    /// elsewhere. The order reconciler reads this once per pass to find an
-    /// order whose placement had no definite answer (LOG-08).
     /// Whether this adapter tags every order with its own client tag and
-    /// reads it back in `get_order_book_tagged`. Only then is a tag the way
-    /// to find an unconfirmed order (LOG-08 P1-4); rows' contents never
-    /// decide it.
+    /// says in `get_order_book_tagged` which row has it. Only then is a tag
+    /// the way to find an unconfirmed order (LOG-08 P1-4); the reader never
+    /// decides it from the rows.
     fn reports_order_tags(&self) -> bool {
         false
     }
 
+    /// The order book with the client tag each order was sent with, for
+    /// adapters that tag their orders and read the tag back; `None` tags
+    /// elsewhere. The order reconciler reads this once per pass to find an
+    /// order whose placement had no definite answer (LOG-08).
     async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
         Ok(self
             .get_order_book(auth)
             .await?
             .into_iter()
-            .map(|order| TaggedOrder {
-                order,
-                client_tag: None,
-            })
+            .map(|order| TaggedOrder::unjudged(order, None))
             .collect())
     }
 

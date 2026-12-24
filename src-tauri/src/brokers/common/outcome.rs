@@ -52,6 +52,7 @@ use crate::error::{AppError, Result, UncertainOrder};
 use std::cell::Cell;
 use std::future::Future;
 
+pub mod compare;
 mod recover;
 pub(crate) use recover::recover_by_tag;
 
@@ -428,7 +429,19 @@ pub fn with_client_tag(result: Result<OrderResponse>, client_tag: &str) -> Resul
 /// Dhan 25, Angel 20, Upstox 40).
 pub fn new_client_tag() -> String {
     let hex = uuid::Uuid::new_v4().simple().to_string();
-    format!("oa{}", &hex[..16])
+    format!("{CLIENT_TAG_START}{}", &hex[..CLIENT_TAG_DIGITS])
+}
+
+const CLIENT_TAG_START: &str = "oa";
+const CLIENT_TAG_DIGITS: usize = 16;
+
+/// Whether `text` is a tag [`new_client_tag`] makes, in this run of the app
+/// or another: the whole form, not its first letters.
+pub fn is_client_tag(text: &str) -> bool {
+    text.strip_prefix(CLIENT_TAG_START).is_some_and(|rest| {
+        rest.len() == CLIENT_TAG_DIGITS
+            && rest.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+    })
 }
 
 #[cfg(test)]
@@ -769,6 +782,10 @@ mod tests {
             other => panic!("{:?}", other),
         }
         let t = new_client_tag();
+        assert!(is_client_tag(&t), "{t}");
+        for other in ["openalgo", "oa", "454845", &t[..17], &t.to_uppercase()] {
+            assert!(!is_client_tag(other), "{other}");
+        }
         assert_eq!(t.len(), 18);
         assert!(t.chars().all(|c| c.is_ascii_alphanumeric()));
     }

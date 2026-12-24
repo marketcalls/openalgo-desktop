@@ -59,7 +59,6 @@ use tokio::task::JoinHandle;
 mod matching;
 mod owners;
 mod session;
-mod shape;
 
 pub use matching::*;
 
@@ -73,11 +72,8 @@ pub const ABSENT_SPAN_SECS: i64 = 20;
 /// Live: an absent unconfirmed order may be released without the trader
 /// only after this long, and only with corroboration (P0-3).
 pub const LIVE_RELEASE_SECS: i64 = 600;
-/// A book row timestamped this long before the placement cannot be it.
-/// A book row timestamped more than this before the placement cannot be it
-/// (clock skew between the broker and this computer; P1-4 tightened it from
-/// 120 s).
-pub const TIMESTAMP_SLACK_SECS: i64 = 60;
+/// A book row timestamped more than this before the placement cannot be it.
+pub const TIMESTAMP_SLACK_SECS: i64 = crate::brokers::common::outcome::compare::CLOCK_SLACK_SECS;
 
 /// What a trader reads when a new entry waits for a reconcile.
 pub const ENTRIES_PAUSED: &str = "New entries are paused for a moment while OpenAlgo re-checks \
@@ -260,7 +256,18 @@ impl BookSnapshot {
 
     /// Find an unconfirmed placement in this read ([`find_placed`]).
     pub fn find<'a>(&'a self, u: &Unconfirmed<'_>, bound: &dyn Fn(&str) -> bool) -> Found<'a> {
-        find_placed(&self.rows, u, bound, self.tags_reported)
+        let found = find_placed(&self.rows, u, bound, self.tags_reported);
+        if let Found::Order(r) = &found {
+            tracing::info!(
+                "The unconfirmed {} {} {} on {} is in the order book, found by {}",
+                u.action,
+                u.quantity,
+                u.symbol,
+                u.exchange,
+                matching::tied_by(r, u)
+            );
+        }
+        found
     }
 
     /// A read whose trade book and positions are already known (tests).
@@ -593,9 +600,8 @@ impl OrderReconciler {
         let ids = rows.iter().map(|r| r.order_id.clone()).collect();
         let owned = owners::owned(&self.owners(), ids).await;
         let bound = |oid: &str| owned.contains(oid);
-        // Tags are not relied on here: any row of the same order counts.
-        if !matches!(find_placed(&rows, &u, &bound, false), Found::Absent) {
-            // A broker whose book does not return the tag leaves it held.
+        if may_be_placed(&rows, &u, &bound) {
+            // An order that cannot be told from another one stays held.
             return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed.".into());
         }
         let trades = self

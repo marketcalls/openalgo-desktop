@@ -223,7 +223,7 @@ pub async fn get_order_book_tagged(b: &KotakBroker, auth: &AuthToken) -> Result<
                 .map(str::trim)
                 .filter(|t| !t.is_empty())
                 .map(str::to_string);
-            TaggedOrder { order, client_tag }
+            TaggedOrder::unjudged(order, client_tag)
         })
         .collect())
 }

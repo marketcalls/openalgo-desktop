@@ -296,8 +296,9 @@ fn traded_average_price(p: &Value, net_qty: f64) -> f64 {
         .unwrap_or(0.0)
 }
 
-/// The identifier the web sends with every order (`transform_data.py:29`).
-const SHARED_TAG: &str = "openalgo";
+/// The identifier the web and earlier versions of this app send with every
+/// order (`transform_data.py:29`). It tells no order from another.
+pub(super) const SHARED_TAG: &str = "openalgo";
 
 /// Place payload (`transform_data.py:18-30`), with the type and limit the
 /// order goes out with (`protection::price`). Numbers are typed, as in the
@@ -395,27 +396,15 @@ fn list(v: &Value) -> &[Value] {
     v.as_array().map(Vec::as_slice).unwrap_or(&[])
 }
 
-/// The client tag of each order row, in `orders`' order: none where the
-/// broker holds none, or the constant OpenAlgo web and earlier versions of
-/// this app send with every order, which tells no order from another.
-pub(crate) fn order_tags(result: &Value) -> Vec<Option<String>> {
-    list(result)
-        .iter()
-        .filter(|o| o.is_object())
-        .map(|o| {
-            let tag = s(o, "OrderUniqueIdentifier");
-            let tag = tag.trim();
-            (!tag.is_empty() && tag != SHARED_TAG).then(|| tag.to_string())
-        })
-        .collect()
+/// The rows of an order or trade book.
+pub(crate) fn rows(result: &Value) -> impl Iterator<Item = &Value> {
+    list(result).iter().filter(|o| o.is_object())
 }
 
 /// `transform_order_data` over `GET /orders` `result`, with the member's
 /// status map (`member_status`).
 pub fn orders(result: &Value, symbols: &SymbolResolver, hooks: &XtsHooks) -> Vec<Order> {
-    list(result)
-        .iter()
-        .filter(|o| o.is_object())
+    rows(result)
         .map(|o| {
             let exchange = oa_exchange(&s(o, "ExchangeSegment"));
             let token = s(o, "ExchangeInstrumentID");
@@ -502,9 +491,7 @@ fn trade_fill(t: &Value, hooks: &XtsHooks) -> (i32, f64, String) {
 /// (`order_data.py:231-245`; tolerant numbers like wisdom's guards), each
 /// row read as the member reads it (`trade_fill`).
 pub fn trades(result: &Value, symbols: &SymbolResolver, hooks: &XtsHooks) -> Vec<Trade> {
-    list(result)
-        .iter()
-        .filter(|t| t.is_object())
+    rows(result)
         .map(|t| {
             let exchange = oa_exchange(&s(t, "ExchangeSegment"));
             let token = s(t, "ExchangeInstrumentID");

@@ -57,7 +57,9 @@ It looks the order up in the broker's order book (`find_placed`, P1-4):
 
 - by client tag only, when the broker reports every order's tag
   (`Broker::reports_order_tags`, today Zerodha, Angel, Kotak and the XTS
-  family: a capability, never guessed from the rows) and the placement carried one;
+  family: a capability, never guessed from the rows) and the placement carried one.
+  For the XTS family the adapter says which row has the tag, also where the
+  member leaves it out ([XTS](#xts-a-member-that-may-not-return-the-tag));
 - otherwise by symbol, exchange, side, quantity, product and shape (price
   type, where a MARKET order may show as LIMIT and an SL-M as SL after
   market price protection; limit and trigger prices) among orders nobody
@@ -93,6 +95,55 @@ answer (Zerodha's or Upstox's 2xx with neither marker) keeps the 500
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.
 
+## XTS: a member that may not return the tag
+
+Every XTS order goes out with its own tag, and Symphony's documents say the
+order book echoes it. 5paisa XTS is taken to
+(`XtsHooks::returns_order_tags`); for the other six members the book just read
+tells. One function judges every row (`families/xts/lost_orders.rs`,
+`SentOrders::judge`), and the look-up right after the order, the reconciler
+and the check behind "Not placed" all read its verdict (`Standing`):
+
+1. **A row with the order's own tag is the order**, whatever else it says.
+2. **A book that shows a tag OpenAlgo sends returns tags**: one of its own (the
+   whole form, `oa` and 16 hex digits) or the text `openalgo`, which OpenAlgo
+   web and this app up to 1.0.14 send with every order. Then the tag alone
+   decides, and a row without the order's own is another order. Only a row
+   with the text `openalgo` may still be an order 1.0.14 lost: it is never
+   taken, but "Not placed" is refused while it is there.
+3. **Otherwise the order is found by its details**: segment, instrument, side,
+   product, quantity, price type and prices, when it is the only row the
+   order could be and the order the only unanswered one the row could be. The
+   row must also carry no tag, name an API as its source (`GeneratedBy`),
+   have been placed (`OrderGeneratedDateTime`) within a minute of the order,
+   and have come after the first minute of this run of the app; and the order
+   must have been sent at least a second ago.
+
+A row that is certainly not the order is `Another`: a different tag, an order
+the app already has the number of, one placed by hand, one that ended without
+a fill. A row that may be it is `Unclear`: it is never taken, and "Not placed"
+is refused while it is there. What each condition is for:
+
+| Case | Without it | Verdict |
+| --- | --- | --- |
+| The trader places the same order by hand in the member's terminal, website or app | The exit is tied to the trader's own order | Not it, by `GeneratedBy` (Symphony's `OrderSource`). A row that does not say its source: unconfirmed |
+| Equal orders in a basket, a split order's equal children | The second one gets the first one's number, and half a position reads as closed | Not it once the first has its number; while neither has, unconfirmed |
+| A retry after a refused try that left a rejected row | The exit reads as failed and is sent again while the lost one may be working | Never found by a rejected row, or one cancelled without a fill |
+| An order of 1.0.14's, or any older one, that changes now | Its last update, which is the book's timestamp, is as new as the lost order's | Not taken, by when it was placed |
+| An order 1.0.14 or an earlier run of the app lost | Which rows were answered then is not known | Unconfirmed |
+| A part fill | | Found |
+| A book read that was refused | | Says nothing; read again |
+
+Two cases cannot be told from the book. Both need a book that shows no tag of
+OpenAlgo's, and a lost order that never arrived, ended without a fill, or came
+into the book more than a second after it was sent:
+another program placed the same order through the API, without a tag, within
+the same minute; or the trader placed it by hand and the member reports its own
+app's orders as an API's.
+
+The log says which way an order was found ("by the tag it was sent with", "by
+its details, as the book shows no tag").
+
 ## When the book does not show it (P0-3)
 
 - **Sandbox**: absent from 4 reads over at least 20 seconds, it was not
@@ -104,7 +155,8 @@ could not be found again if its answer were lost.
   not placed there (`POST /health/api/held-orders/not-placed`, which calls
   `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
   reading the order book and the trade book once more: an order or a trade
-  that matches it, or a book that cannot be read, keeps it held), or
+  that matches it, or a book that cannot be read, keeps it held; an XTS row
+  judged to be another order does not), or
   automatically only with corroboration: absent for 10 minutes, no working
   order of the same instrument and side that nobody owns, no matching trade
   in the trade book, and the net position exactly what the owner had before
@@ -150,7 +202,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | tradejini | `s` not ok on a non-5xx | `s: ok` without an id (tested) | none |
 | upstox | error envelope on a non-5xx, 429 | non-JSON on a 2xx, 5xx | constant |
 | noren family | `stat` not Ok on a non-5xx; MPP quote is `before_send` | Ok without `norenordno` | constant |
-| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | per order `orderUniqueIdentifier`, read back (`OrderUniqueIdentifier`; the constant the web sends counts as none); a lost reply looked up by it for 2 s, one read a second for all lookups together, Symphony's documented rate for the order book (`tests/it/broker_xts_recovery.rs`) |
+| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | per order `orderUniqueIdentifier`, read back (`OrderUniqueIdentifier`; the constant the web sends counts as none) or, where the member leaves it out, [told by the order's details](#xts-a-member-that-may-not-return-the-tag); a lost reply looked up for 2 s, one read a second for all lookups together, Symphony's documented rate for the order book (`tests/it/broker_xts_recovery.rs`, `tests/it/broker_xts_lost_orders.rs`) |
 
 Next: per-order tags read back for Upstox, Dhan (`correlationId`), Fyers,
 Groww and HDFC Sky.

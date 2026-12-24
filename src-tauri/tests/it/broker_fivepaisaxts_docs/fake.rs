@@ -100,6 +100,11 @@ fn master_rows(segment: &str) -> &'static str {
             "NSEFO|49229|1|NIFTY|NIFTY26JANFUT|FUTIDX|NIFTY-FUTIDX|2602700049229|28369.8|23211.8|1801|0.1|65|1|-1|Nifty 50|2026-01-27T14:30:00|NIFTY 27JAN2026|2|1|NIFTY26JANFUT\n",
             "NSEFO|60000|4|NIFTY|NIFTYSPD|FUTIDX|NIFTY-FUTIDX|1|1|1|1|0.1|65|1|-1|Nifty 50|2026-01-27T14:30:00|NIFTY SPD|1|1|NIFTYSPD\n",
         ),
+        // The other segments 5paisa is asked for: a master with one of them
+        // empty is refused.
+        "NSECM" => include_str!("../../fixtures/brokers/fivepaisaxts/NSECM.txt"),
+        "BSECM" => include_str!("../../fixtures/brokers/fivepaisaxts/BSECM.txt"),
+        "BSEFO" => "BSEFO|1001|1|SENSEX|SENSEX24APRFUT|IF|SENSEX-IF|1|1|1|1|0.05|10|1|1|SENSEX|2024-04-26T14:30:00|SENSEX 26APR FUT|1|1|SENSEX24APRFUT\n",
         _ => "",
     }
 }

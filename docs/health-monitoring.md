@@ -113,7 +113,8 @@ definite answer: the connection dropped after sending, the broker answered
 with a server error, or it said "success" without an order id. OpenAlgo
 never places such an order again, so it cannot be placed twice. It keeps
 looking for it in the broker's order book, by tag where the broker reports
-one, otherwise by symbol, side, quantity and type.
+one, otherwise by symbol, side, quantity and type, and only when a single
+order fits.
 
 In Live mode an order that never shows up is not released on its absence
 alone: the position it belongs to (a strategy, a scalping stop, an
@@ -125,12 +126,14 @@ What to do:
 
 1. Check your broker's order book and trade book (in the broker's own app or
    website) for that order.
-2. If the broker has it, wait: OpenAlgo finds it on its next look and the row
-   goes away.
+2. If the broker has it, wait a few seconds. If OpenAlgo can tell that it is
+   this order, it follows it and the row goes away. If the row stays, it cannot:
+   manage that order and its position at the broker yourself.
 3. If the broker does not have it, choose **Not placed**, then **Confirm not
    placed**. OpenAlgo reads the order book and trade book once more first,
-   and keeps the order held if either shows it (or cannot be read). Then:
-   "Marked as not placed. The position is managed again."
+   and keeps the order held if either shows one that may be it (or cannot be
+   read), usually until the next trading day. Then: "Marked as not placed. The
+   position is managed again."
 
 If the page cannot read this list, it never shows it as empty: orders it
 listed before stay, marked with when they were read, and a list it has not
