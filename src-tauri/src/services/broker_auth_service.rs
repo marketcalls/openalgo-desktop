@@ -631,8 +631,10 @@ impl BrokerAuthService {
         {
             // A revoke still pending is written first, in the same
             // transaction and under the same hold, so a later retry never
-            // revokes this new session's row. The row and the active broker
-            // change together or not at all.
+            // revokes this new session's row. The row, the active broker and
+            // the end of what another broker left stored (a session kept
+            // because its broker did not answer, which would be resumed once
+            // this one has ended) change together or not at all.
             let mut pending = state.revoke_pending.lock();
             let was_pending = Self::pending_locked(state, &pending);
             let mut conn = state.sqlite.conn()?;
@@ -640,6 +642,7 @@ impl BrokerAuthService {
             if let Some(what) = was_pending {
                 what.write(&tx)?;
             }
+            auth::revoke_others(&tx, &s.broker_id)?;
             auth::upsert(
                 &tx,
                 &state.security,
