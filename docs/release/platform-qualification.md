@@ -18,7 +18,7 @@ required by `ci-ok`, and by the release gate on the tagged commit):
 | Each Windows app is built for its setup's processor (Windows on ARM would run an x64 app under emulation) and needs no DLL that Windows does not ship | Windows Server 2022 and 2025 (x64), Windows 11 ARM64 | `install-smoke` (`check_windows_dlls.py --machine`) |
 | AppImage starts (FUSE absent: extract-and-run) | Ubuntu 22.04 x64 and ARM64 | `install-smoke` |
 | `.deb` depends on everything the binary links | Ubuntu 22.04 x64 and ARM64 | `install-smoke` (`check_deb.sh`) |
-| Both Mac apps ask for no newer macOS than claimed (10.15; Apple Silicon from 11.0) | Apple Silicon and Intel apps, checked on the Apple Silicon runner | `install-smoke` (`check_macos_min.py`) |
+| Both Mac apps ask for no newer macOS than claimed (13.0) | Apple Silicon and Intel apps, checked on the Apple Silicon runner | `install-smoke` (`check_macos_min.py`) |
 | The data folder and every file in it are closed to Everyone, Users and the other broad groups | Windows Server 2022 and 2025, Windows 11 ARM64 | `install-smoke` (`check_windows_acl.ps1`) |
 | Packaged `mcp` subcommand over piped stdio, alone and against the running app | every installed app above | `install-smoke` (`mcp_stdio_smoke.py`) |
 | The installed app driven through its window: account, wrong password, sign-in, signed-in shell, sign-out | `.deb` on Ubuntu 22.04 x64 (WebKitGTK) | `native-e2e` |
@@ -81,7 +81,8 @@ against its `SHA256SUMS.txt`), in sandbox mode, never placing a live order:
 | Windows Server 2019 with Desktop Experience | Stays "Not tested" until one full run of this checklist |
 | macOS on Apple Silicon | Opening the unsigned app the first time (README "Opening the app the first time"); dragged to Applications, not run from the `.dmg` |
 | macOS on Intel | The Intel `.dmg` on an Intel Mac (CI builds and checks it but no Intel Mac runs it) |
-| macOS 10.15 | One first run on 10.15, or raise `minimumSystemVersion` and the README to the oldest macOS that was run |
+| macOS 13 | One first run on 13.0 to 13.2, where the window is expected to stay blank (the page needs the Safari 16.4 engine of macOS 13.3), and one on 13.3 or newer. If it is blank there, raise `minimumSystemVersion` and the pages `test_check_macos_min.py` names to 13.3 |
+| macOS 12 | 1.0.15 is refused by macOS with its own message (Finder and `open`); 1.0.14 beside Chrome, as in `docs/user/troubleshooting.md` |
 | Ubuntu 22.04 / 24.04, Debian 12, Linux Mint 21 (x64) | `.deb` with `sudo apt install ./<file>.deb`; the AppImage with FUSE 2 installed and without (README); an X11 and a Wayland session |
 | Ubuntu or Debian on ARM64 | As x64, on an ARM laptop, desktop or virtual machine (not a Raspberry Pi: out of scope) |
 

@@ -28,6 +28,15 @@ Feature: Starting, quitting, sleeping and updating
     When each is checked before the release
     Then neither needs a newer macOS than the README says
 
+  # Source: src-tauri/tauri.conf.json
+  # Test: scripts/ci/test_check_macos_min.py "test_no_macos_that_shows_a_blank_window_is_claimed"
+  # Test: scripts/ci/test_check_macos_min.py "test_an_info_plist_that_lets_an_older_macos_in_is_refused"
+  @FR-APP-36 @desktop
+  Scenario: A Mac that cannot show OpenAlgo's pages
+    Given a Mac with macOS 12
+    When the trader opens OpenAlgo Desktop
+    Then macOS says that the app needs a newer version, in place of a blank window
+
   # Source: src-tauri/src/config.rs
   # Test: src/pages/settings/ServerSettings.test.tsx "accepts the shipped defaults"
   # Test: src-tauri/tests/it/webui_settings.rs "server_settings_read_save_and_refuse"

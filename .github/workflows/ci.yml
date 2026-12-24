@@ -528,6 +528,10 @@ jobs:
         # Windows binaries need no DLL that Windows does not ship), and the
         # static C runtime kept in every Windows build that sets RUSTFLAGS.
         run: python3 scripts/ci/test_check_windows_dlls.py
+      - name: Minimum macOS check tests
+        # scripts/ci/check_macos_min.py, and the README and user guide naming
+        # the macOS that tauri.conf.json asks for.
+        run: python3 scripts/ci/test_check_macos_min.py
       - name: Native E2E order book check tests
         # scripts/ci/native_e2e_sandbox.py, the sandbox order's check in
         # native-e2e-test-build.yml.

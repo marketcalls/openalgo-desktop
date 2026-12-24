@@ -118,6 +118,36 @@ never a release marked as a pre-release. So:
   log one info line, not an error; nothing else happens. Any other failing
   answer is still reported as a failed check.
 
+## A release that needs a newer system
+
+1.0.15 needs macOS 13 (`bundle.macOS.minimumSystemVersion`). **Nothing in the
+update chain knows that.** `latest.json` names no system version, the update
+plugin (2.14.1) reads none from it, and the app compares version numbers
+only, so a 1.0.14 on macOS 10.15 to 12 is told about 1.0.15. What then
+happens, read from the code and not seen on such a Mac:
+
+- The trader cannot install it from inside the app. Only the app's window has
+  the Update button, and there the window is blank (#260). In a browser the
+  same dialog says "Open OpenAlgo Desktop on this computer to install it."
+- If it were installed, by hand or otherwise, macOS refuses to open the app
+  from then on. Checked on macOS 14 with an app that asks for 15: `open`
+  fails with -10825, "The app cannot run on the current OS version". The
+  restart after an in-app update would still start it once, because Tauri
+  runs the program itself when `open` fails, and 1.0.15 would then upgrade
+  the data folder, which 1.0.14 no longer opens.
+- The release notes are the one thing such a trader reads, in the update
+  dialog in a browser and on the release page. A release that raises the
+  minimum says so in the first lines of its `CHANGELOG.md` section.
+
+A small and safe way for later releases, not built (it adds a field to the
+update manifest, which is the maintainer's to decide): `updater_manifest.py`
+writes the minimum from `tauri.conf.json` as one more top-level field. Copies
+that do not know the field ignore it, since the plugin's reader skips unknown
+ones. The app reads it from the plugin's `Update::raw_json` in
+`PluginBackend::check` and, on an older macOS, shows the offer without the
+Update button and with the reason, as it does for a `.deb`. It protects
+copies from the first release that has it, never 1.0.14.
+
 ## The signing key
 
 - The public key is in `src-tauri/tauri.conf.json` (`plugins.updater.pubkey`)

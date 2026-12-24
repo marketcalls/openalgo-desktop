@@ -5,6 +5,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ## 1.0.15
 
+**On a Mac, this version needs macOS 13 (Ventura) or later.** On macOS 12 and
+older OpenAlgo's window stayed blank (#260), because the web engine in those
+versions cannot read its pages. macOS now refuses to open the app there
+instead, so do not install 1.0.15 on such a Mac: 1.0.14 is its last version.
+On macOS 13, install macOS's own updates first (13.3 or newer). Every other
+system is as before.
+
 ### A new look, the same as OpenAlgo web's
 
 - **Every page has OpenAlgo web's new design** (openalgo#2864 and its

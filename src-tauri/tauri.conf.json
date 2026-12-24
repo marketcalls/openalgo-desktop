@@ -47,7 +47,7 @@
       "frameworks": [],
       "providerShortName": null,
       "signingIdentity": null,
-      "minimumSystemVersion": "10.15"
+      "minimumSystemVersion": "13.0"
     },
     "windows": {
       "certificateThumbprint": null,

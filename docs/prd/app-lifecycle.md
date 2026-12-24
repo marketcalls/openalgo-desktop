@@ -22,6 +22,7 @@ is healthy.
 ### Where it runs
 
 - **FR-APP-01** The Windows (x64 and ARM64), Apple Silicon and `.deb` (x64 and ARM64) installers are installed, started and signed in to on their own system before a release; the AppImages are started, and the Intel Mac app is built and checked against the oldest macOS it claims. (`.github/workflows/install-smoke.yml`)
+- **FR-APP-36** The Mac app asks for macOS 13 or later, so an older macOS refuses it with its own message; up to 1.0.14 it opened there with a blank window. On macOS 13.0 to 13.2 the window still needs macOS's own updates (13.3). (`src-tauri/tauri.conf.json`)
 
 ### Addresses and ports
 

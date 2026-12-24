@@ -2,6 +2,7 @@
 
 - [Windows: "MSVCP140.dll was not found"](#windows-msvcp140dll-was-not-found)
 - [Windows: "This app can't run on your PC"](#windows-this-app-cant-run-on-your-pc)
+- [Mac: the window stays blank, or macOS does not open the app](#mac-the-window-stays-blank-or-macos-does-not-open-the-app)
 - [The app says a port is already in use](#the-app-says-a-port-is-already-in-use)
 - [Broker sign-in fails](#broker-sign-in-fails)
 - [Master contract errors](#master-contract-errors)
@@ -40,6 +41,31 @@ Intel or AMD (x64) processor, which cannot run it. **Settings**, **System**,
   [release page](https://github.com/marketcalls/openalgo-desktop/releases/latest)
   and run it. If it offers to uninstall the old copy first, leave **Delete
   the application data** unticked. Your account, settings and data stay.
+
+## Mac: the window stays blank, or macOS does not open the app
+
+OpenAlgo Desktop needs macOS 13 (Ventura) or later. Its window is drawn by
+the web engine that is part of macOS, and the engine of macOS 12 and older
+cannot read OpenAlgo's pages. The Apple menu, **About This Mac**, shows your
+version.
+
+- **On macOS 13, a blank window** means macOS's own updates are missing: the
+  engine OpenAlgo needs came with macOS 13.3. Open **System Settings**,
+  **General**, **Software Update**, install them and start OpenAlgo again.
+- **On macOS 12 or older, macOS does not open OpenAlgo 1.0.15** or later, and
+  while the app is not running it cannot be opened in Chrome either. Update
+  the Mac to macOS 13 or later, if it can run it, or use
+  [OpenAlgo web](https://github.com/marketcalls/openalgo).
+- **OpenAlgo 1.0.14 opens on macOS 12, with a blank window.** A trader on
+  macOS 12.7.6 reported that it then works in Chrome on the same Mac, at
+  `http://127.0.0.1:5000`, while the blank window stays open. We have not
+  tested this ourselves, and 1.0.14 gets no more fixes.
+- **Do not install 1.0.15 over 1.0.14 on macOS 12 or older.** OpenAlgo still
+  tells you there about newer versions, because its check does not look at
+  your macOS version. If you have done it, download 1.0.14 from the
+  [releases page](https://github.com/marketcalls/openalgo-desktop/releases/tag/v1.0.14)
+  and install it over the new one. Your data is as 1.0.14 left it, as long as
+  1.0.15 never opened it.
 
 ## The app says a port is already in use
 

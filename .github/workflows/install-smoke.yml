@@ -292,9 +292,9 @@ jobs:
           name: bundles-macos-x86_64
           path: bundles-x64
       - name: Both apps start on the oldest macOS they claim
-        # PLATFORM-03: README "Supported systems" says macOS 10.15
-        # (tauri.conf.json minimumSystemVersion); Apple Silicon starts at
-        # 11.0. The Intel app is checked here though no Intel Mac runs it.
+        # PLATFORM-03: README "Supported systems" says macOS 13
+        # (tauri.conf.json minimumSystemVersion). The Intel app is checked
+        # here though no Intel Mac runs it.
         run: |
           set -euo pipefail
           shopt -s nullglob
