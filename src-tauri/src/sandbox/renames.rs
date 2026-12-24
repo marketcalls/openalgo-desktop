@@ -7,25 +7,32 @@
 use super::core::EngineCmd;
 use super::types::SbResult;
 use super::Sandbox;
-use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SymbolRename};
+use crate::db::sqlite::symbol_renames::{rename_rows, RenameTally, SavedNames, SymbolRename};
 
-/// Every sandbox table that names an instrument by symbol and exchange.
-const TABLES: [&str; 5] = [
-    "sandbox_orders",
-    "sandbox_trades",
-    "sandbox_positions",
-    "sandbox_holdings",
-    "sandbox_gtt",
+/// Every sandbox table that names an instrument by symbol and exchange, with
+/// the column that says when a row was saved.
+const TABLES: [(&str, &str); 5] = [
+    ("sandbox_orders", "order_timestamp"),
+    ("sandbox_trades", "trade_timestamp"),
+    ("sandbox_positions", "created_at"),
+    ("sandbox_holdings", "created_at"),
+    ("sandbox_gtt", "created_at"),
 ];
 
 impl Sandbox {
+    /// The names AliceBlue's master gave BSE contracts that rows are still
+    /// saved under (`db::sqlite::symbol_renames`, #273).
+    pub(crate) fn ordinal_date_names(&self) -> SbResult<SavedNames> {
+        Ok(self.core().db.with_conn(|c| SavedNames::read(c, &TABLES))?)
+    }
+
     /// Move every table's rows in one transaction, so an engine decision
     /// sees an instrument under one name; then the engine watches the
     /// instruments under their current names.
     pub(crate) fn rename_symbols(&self, renames: &[SymbolRename]) -> SbResult<RenameTally> {
         let tally = self.core().db.with_tx(|tx| -> rusqlite::Result<_> {
             let mut tally = RenameTally::default();
-            for table in TABLES {
+            for (table, _) in TABLES {
                 tally.add(rename_rows(tx, table, renames)?);
             }
             Ok(tally)

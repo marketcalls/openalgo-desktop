@@ -19,10 +19,14 @@
 //! pass (an order in flight across the download) moves at the next.
 //!
 //! Option symbols whose strike text changed are renamed the same way
-//! ([`strike_text_renames`], web openalgo#2515).
+//! ([`strike_text_renames`], web openalgo#2515), and so are the BSE futures
+//! and options AliceBlue's master named by the day with its ordinal
+//! ([`ordinal_date_renames`], #273).
 
+mod ordinal_date;
 mod strike_text;
 
+pub use ordinal_date::{ordinal_date_renames, SavedNames};
 pub use strike_text::strike_text_renames;
 
 use crate::brokers::common::master_contract::series_base;

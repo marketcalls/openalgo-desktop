@@ -82,8 +82,25 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their
   price and chart** (#273). AliceBlue's list writes a contract's date in its
   own way ("14th JAN27"), and OpenAlgo stored these contracts under names
-  nothing could find. The names are right after the next contract
-  download; remove the old entries from your watchlist and add them again.
+  nothing could find. After the next contract download SENSEX14JAN2775800CE
+  is found, and SENSEX14thJAN2775800CE names nothing.
+  - OpenAlgo moves these to the new name for you, right after that download:
+    in sandbox mode your positions, open orders, trades and GTT orders, and
+    the positions and orders each strategy's book holds, so you can still
+    close them. A EURUSD option such as 1.05, stored as
+    EURUSD29DEC2615CE, moves to EURUSD29DEC261.05CE the same way. Where you
+    hold a contract under both names, the old row stays as it is and the app
+    log says so.
+  - A sandbox position in a BSE contract that expired before you updated
+    cannot be moved or closed, and its margin stays blocked until you reset
+    the sandbox.
+  - Change these yourself: symbols in the `/trading` watchlists, chart
+    alerts, Flow workflow nodes and Chartink mappings; scalping stops and the
+    scalping list (set the stop again); Strategy module strategies and
+    OpenScript deployments (close a position a run holds under the old name
+    from the Positions page); Action Center orders waiting under the old name
+    (reject them and place them again); and Historify, where the stored
+    candles stay under the old name (add the new one and download again).
 
 ## 1.0.14
 

@@ -1,8 +1,9 @@
 //! After a master is installed, rows saved under a symbol it renamed move to
 //! the current symbol (`db::sqlite::symbol_renames`): Zerodha's master
-//! stores HFCL-BE as HFCL now (web openalgo#2463), and Angel's carries an
-//! option strike as written, EURUSD29DEC261.05CE where it wrote
-//! EURUSD29DEC2615CE (web openalgo#2515).
+//! stores HFCL-BE as HFCL now (web openalgo#2463), Angel's and AliceBlue's
+//! carry an option strike as written, EURUSD29DEC261.05CE where they wrote
+//! EURUSD29DEC2615CE (web openalgo#2515), and AliceBlue's has
+//! SENSEX14JAN2775800CE for SENSEX14thJAN2775800CE (#273).
 //!
 //! Moved: what holds a quantity no running owner keeps in memory, so the
 //! position can still be closed and netted: the sandbox's orders, trades,
@@ -19,7 +20,8 @@
 //! download.
 
 use crate::db::sqlite::symbol_renames::{
-    series_renames, strike_text_renames, RenameTally, SymbolRename,
+    ordinal_date_renames, series_renames, strike_text_renames, RenameTally, SavedNames,
+    SymbolRename,
 };
 use crate::error::{AppError, Result};
 use crate::state::AppState;
@@ -36,7 +38,7 @@ pub(super) async fn carry_over(ctx: &Arc<AppState>) {
 }
 
 fn move_saved_rows(ctx: &AppState) {
-    let renames = match ctx.sqlite.conn().and_then(|c| master_renames(&c)) {
+    let renames = match master_renames(ctx) {
         Ok(r) if r.is_empty() => return,
         Ok(r) => r,
         Err(e) => {
@@ -53,10 +55,30 @@ fn move_saved_rows(ctx: &AppState) {
 }
 
 /// Every rename the stored master implies.
-fn master_renames(conn: &rusqlite::Connection) -> Result<Vec<SymbolRename>> {
-    let mut renames = series_renames(conn)?;
-    renames.extend(strike_text_renames(conn)?);
+fn master_renames(ctx: &AppState) -> Result<Vec<SymbolRename>> {
+    // Read before a connection is held: the strategy book takes its own from
+    // the same pool.
+    let old_dates = ordinal_date_names(ctx).unwrap_or_else(|e| {
+        tracing::warn!(
+            "Rows saved under AliceBlue's old BSE names could not be looked for: {}",
+            e
+        );
+        SavedNames::default()
+    });
+    let conn = ctx.sqlite.conn()?;
+    let mut renames = series_renames(&conn)?;
+    renames.extend(strike_text_renames(&conn)?);
+    renames.extend(ordinal_date_renames(&conn, &old_dates)?);
     Ok(renames)
+}
+
+/// The names AliceBlue's master gave BSE contracts, in either store. Both or
+/// none: the year a name was first saved in decides whether it moves.
+fn ordinal_date_names(ctx: &AppState) -> Result<SavedNames> {
+    let mut names = ctx.strategy.book.ordinal_date_names()?;
+    let sandbox = ctx.sandbox.ordinal_date_names();
+    names.extend(sandbox.map_err(|e| AppError::Internal(e.message))?);
+    Ok(names)
 }
 
 fn report(store: &str, moved: Result<RenameTally>) {
