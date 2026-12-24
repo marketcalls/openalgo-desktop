@@ -2338,6 +2338,7 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
 #[tokio::test]
 async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
     use openalgo_desktop_lib::brokers::mock::AfterSend;
+    use openalgo_desktop_lib::brokers::types::Trade;
     use openalgo_desktop_lib::scalping::unconfirmed::pending;
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let h = H::new().await;
@@ -2379,8 +2380,30 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(placed(&h).len(), 1, "nothing is sent again");
 
-    // The book shows no order that could be it.
-    *h.mock.order_book.lock() = Some(Ok(Vec::new()));
+    // It is cancelled. The order book shows no fill of it, the trade book
+    // does.
+    let mut ended = shown;
+    ended[0].status = "cancelled".into();
+    *h.mock.order_book.lock() = Some(Ok(ended));
+    *h.mock.trade_book.lock() = Some(Ok(vec![Trade {
+        order_id: "MOCK-1".into(),
+        trade_id: "T1".into(),
+        symbol: OPT.into(),
+        exchange: "NFO".into(),
+        product: "NRML".into(),
+        side: "BUY".into(),
+        quantity: 65,
+        average_price: 100.0,
+        trade_value: 6500.0,
+        timestamp: "2026-10-03 09:42:06".into(),
+        order_tag: None,
+    }]));
+    let (s, b) = not_placed().await;
+    assert_eq!(s, StatusCode::BAD_REQUEST, "{b}");
+    assert!(b["message"].as_str().unwrap().contains("trade book"), "{b}");
+
+    // Nothing of it filled, so nothing of it can still work.
+    *h.mock.trade_book.lock() = Some(Ok(Vec::new()));
     let (s, b) = not_placed().await;
     assert_eq!(s, StatusCode::OK, "{b}");
 }

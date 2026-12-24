@@ -162,6 +162,14 @@ pub fn find_placed<'a>(
     )
 }
 
+/// Whether a row was refused or taken back: it works no longer.
+fn withdrawn(r: &BookOrder) -> bool {
+    matches!(
+        r.status.trim(),
+        "rejected" | "cancelled" | "canceled" | "expired"
+    )
+}
+
 /// How `r` was found to be the unconfirmed order `u`.
 pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
     match r.standing {
@@ -182,14 +190,24 @@ pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
 /// nothing. A row whose time cannot be read may be from any time, so it
 /// counts. A row with the order's own tag counts whatever its details say
 /// now.
+///
+/// By its details, a row that was rejected, cancelled or expired before any
+/// of it filled does not count: nothing of it works, whichever order it is.
+/// A fill that the broker's order book leaves out reads as 0 too; the trade
+/// book, which the caller reads next, still shows it
+/// (`Corroboration::trade_seen`).
 pub fn may_be_placed(
     book: &[BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
 ) -> bool {
     let tag = tag_of(u.client_tag);
-    let looks_like_it =
-        |r: &BookOrder| !bound(&r.order_id) && same_order(u, r) && late_enough(u, r) != Some(false);
+    let looks_like_it = |r: &BookOrder| {
+        !bound(&r.order_id)
+            && same_order(u, r)
+            && late_enough(u, r) != Some(false)
+            && !(withdrawn(r) && r.filled_quantity == 0)
+    };
     book.iter().any(|r| match r.standing {
         Standing::Another => false,
         Standing::Unclear => looks_like_it(r),
@@ -273,16 +291,8 @@ impl AbsenceTracker {
             r.symbol.trim().eq_ignore_ascii_case(u.symbol.trim())
                 && r.exchange.trim().eq_ignore_ascii_case(u.exchange.trim())
                 && r.action.trim().eq_ignore_ascii_case(u.action.trim())
-                && !matches!(
-                    r.status.trim(),
-                    "complete"
-                        | "completed"
-                        | "filled"
-                        | "rejected"
-                        | "cancelled"
-                        | "canceled"
-                        | "expired"
-                )
+                && !matches!(r.status.trim(), "complete" | "completed" | "filled")
+                && !withdrawn(r)
                 && !book.owned(&r.order_id)
         });
         if long && !lookalike && u.net_before.is_some() {

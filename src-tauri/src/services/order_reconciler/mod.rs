@@ -991,6 +991,7 @@ pub fn register(bus: &EventBus, reconciler: &Arc<OrderReconciler>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::brokers::types::{Standing, TiedBy};
     use chrono::TimeZone;
     use std::collections::HashSet;
 
@@ -1138,6 +1139,40 @@ mod tests {
         let mut earlier = shown(Some("oaother"));
         earlier.row = json!({"timestamp": "2026-10-07 09:58:30"});
         assert!(!may_be_placed(&[earlier], &u(None), &free));
+    }
+
+    /// A row that was refused or taken back before any of it filled is no
+    /// reason to refuse "Not placed", unless its tag says that it is the
+    /// order. One that filled in part is.
+    #[test]
+    fn a_row_that_ended_without_a_fill_does_not_keep_an_order_held() {
+        let free = |_: &str| false;
+        let shown = |status: &str, filled, tag| {
+            let mut r = row("1", "NIFTY24500CE", "BUY", 75, tag, "2026-10-07 10:00:02");
+            r.status = status.into();
+            r.filled_quantity = filled;
+            [r]
+        };
+        for status in ["rejected", "cancelled", "canceled", "expired"] {
+            for tag in [None, Some("oaother")] {
+                assert!(!may_be_placed(&shown(status, 0, tag), &u(None), &free));
+                assert!(may_be_placed(&shown(status, 25, tag), &u(None), &free));
+            }
+            // As an XTS adapter reports a row with one of OpenAlgo's tags.
+            let mut tied = shown(status, 0, Some("oaother"));
+            tied[0].standing = Standing::Tied(TiedBy::Tag);
+            assert!(!may_be_placed(&tied, &u(None), &free), "{status}");
+            let mine = u(Some("oamine"));
+            assert!(!may_be_placed(&shown(status, 0, None), &mine, &free));
+            assert!(may_be_placed(
+                &shown(status, 0, mine.client_tag),
+                &mine,
+                &free
+            ));
+        }
+        for status in ["open", "trigger pending", "complete"] {
+            assert!(may_be_placed(&shown(status, 0, None), &u(None), &free));
+        }
     }
 
     /// P1-4: a row whose time cannot be read could be any earlier order of

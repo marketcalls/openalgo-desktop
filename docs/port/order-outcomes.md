@@ -204,6 +204,10 @@ order held. In the order book:
   accepted and that later left the book (an accepted answer keeps no tag).
 - **A row whose time cannot be read** may be from any time, so it counts,
   though it is never taken for the order.
+- **A row that was rejected, cancelled or expired** before any of it filled
+  does not count by its details: nothing of it works, whichever order it is.
+  One that filled in part counts, and so does one with the order's own tag. A
+  fill that the order book leaves out is seen in the trade book.
 - **An XTS row judged to be another order** never counts.
 
 ## Per adapter
