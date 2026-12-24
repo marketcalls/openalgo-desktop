@@ -32,6 +32,14 @@ fn flip(bytes: &mut [u8], at: usize, len: usize) {
     }
 }
 
+fn duckdb_says(text: &str) -> AppError {
+    let failed = duckdb::ffi::Error::new(1);
+    AppError::DuckDb(Box::new(duckdb::Error::DuckDBFailure(
+        failed,
+        Some(text.to_string()),
+    )))
+}
+
 /// However the file was damaged, the app gets an empty store, the damaged
 /// file is kept byte for byte with its log beside it, and it is said.
 #[test]
@@ -125,12 +133,7 @@ fn a_file_that_is_not_damaged_is_never_moved() {
     assert_eq!(std::fs::read(path.join("inside")).unwrap(), b"kept");
     assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
 
-    let says = |text: &str| {
-        is_damaged(&AppError::DuckDb(Box::new(duckdb::Error::DuckDBFailure(
-            duckdb::ffi::Error::new(1),
-            Some(text.to_string()),
-        ))))
-    };
+    let says = |text: &str| is_damaged(&duckdb_says(text), &path);
     for other in [
         "IO Error: Could not set lock on file \"/d/historify.duckdb\": Conflicting lock is held",
         "IO Error: Cannot open file \"/d/historify.duckdb\": Permission denied",
@@ -146,9 +149,44 @@ fn a_file_that_is_not_damaged_is_never_moved() {
     assert!(says(
         "IO Error: Corrupt database file: computed checksum 1 does not match stored checksum 2"
     ));
-    assert!(!is_damaged(&AppError::Internal(
-        "not a valid DuckDB database file".into()
-    )));
+    let not_duckdb = AppError::Internal("not a valid DuckDB database file".into());
+    assert!(!is_damaged(&not_duckdb, &path));
+}
+
+/// Windows refuses a read that starts at the end of a file that was cut
+/// short, and says why in the language of the computer. The same sentence
+/// about a place inside the file is a file in use or a failing disk, and the
+/// file stays where it is.
+#[test]
+fn a_file_cut_short_is_told_by_where_windows_could_not_read_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("historify.duckdb");
+    std::fs::write(&path, [0u8; 4096]).unwrap();
+    let refused = |at: &str, why: &str| {
+        let text = format!(
+            "IO Error: Could not read file \"C:\\d\\historify.duckdb\" (error in \
+             ReadFile(location: {}, nr_bytes: 4096)): {}\r\n",
+            at, why
+        );
+        duckdb_says(&text)
+    };
+    let (english, german) = (
+        "Reached the end of the file.",
+        "Das Ende der Datei ist erreicht.",
+    );
+    for why in [english, german, ""] {
+        for at in ["4096", "8192"] {
+            assert!(is_damaged(&refused(at, why), &path), "{} {}", at, why);
+        }
+    }
+    for at in ["0", "4095", "", "far"] {
+        let in_use = "The process cannot access the file.";
+        assert!(!is_damaged(&refused(at, in_use), &path), "{}", at);
+    }
+    let gone = dir.path().join("gone.duckdb");
+    for not_a_file in [gone.as_path(), dir.path()] {
+        assert!(!is_damaged(&refused("1048576", english), not_a_file));
+    }
 }
 
 #[test]

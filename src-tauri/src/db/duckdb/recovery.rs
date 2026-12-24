@@ -11,7 +11,8 @@
 //!   log with it, and an empty store opens.
 //!
 //! Damage is read from DuckDB's own words for a file whose content is wrong
-//! ([`DAMAGED`]). Everything else is left to the caller with the file where
+//! ([`DAMAGED`]), and on Windows also from where in the file it could not read
+//! ([`read_past_the_end`]). Everything else is left to the caller with the file where
 //! it was: a file in use, one this user may not read, a full disk, a file
 //! from a newer DuckDB, or an error DuckDB calls internal.
 
@@ -90,13 +91,29 @@ pub(super) fn is_wal_replay_error(e: &duckdb::Error) -> bool {
     e.to_string().contains(WAL_REPLAY_ERROR)
 }
 
-/// Whether opening failed because the file itself is damaged.
-pub(super) fn is_damaged(e: &AppError) -> bool {
+/// Whether opening the file at `path` failed because it is damaged.
+pub(super) fn is_damaged(e: &AppError, path: &Path) -> bool {
     let AppError::DuckDb(e) = e else {
         return false;
     };
     let text = e.to_string();
-    !text.contains(WAL_REPLAY_ERROR) && DAMAGED.iter().any(|d| text.contains(d))
+    !text.contains(WAL_REPLAY_ERROR)
+        && (DAMAGED.iter().any(|d| text.contains(d)) || read_past_the_end(&text, path))
+}
+
+/// Whether DuckDB on Windows was refused a read that starts at or after the
+/// end of the file, which is then shorter than it says it is. The reason it
+/// gives is Windows' own, in the language of the computer, and the same words
+/// stand for a file in use or a failing disk; only the place tells them apart.
+fn read_past_the_end(text: &str, path: &Path) -> bool {
+    let asked = text
+        .split_once("(error in ReadFile(location: ")
+        .and_then(|(_, rest)| rest.split_once(','))
+        .and_then(|(at, _)| at.trim().parse::<u64>().ok());
+    match (asked, std::fs::metadata(path)) {
+        (Some(at), Ok(file)) => file.is_file() && at >= file.len(),
+        _ => false,
+    }
 }
 
 /// Move the WAL of `path` aside, so the last checkpointed state can open.

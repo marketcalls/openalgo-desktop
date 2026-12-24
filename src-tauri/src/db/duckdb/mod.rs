@@ -101,7 +101,7 @@ impl HistorifyDb {
     /// with the files where they were.
     pub fn new(path: &Path) -> Result<Self> {
         match Self::open_migrated(path, None) {
-            Err(e) if recovery::is_damaged(&e) => {
+            Err(e) if recovery::is_damaged(&e, path) => {
                 let moved = recovery::move_damaged_aside(path, e.to_string())?;
                 Self::open_migrated(path, Some(moved))
             }
