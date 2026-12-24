@@ -18,6 +18,7 @@
 //!   state; when it is missing the order is refused and reported.
 
 use crate::brokers::common::outcome::PlaceOutcome;
+use crate::brokers::types::{TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, Reply};
@@ -276,6 +277,25 @@ impl BookOrder {
             trigger_price: n("trigger_price"),
             client_tag: None,
             row: row.clone(),
+        })
+    }
+
+    /// A Live row with its exact prices and fills. A complete order the book
+    /// reports without a price takes it from the trade book.
+    pub fn from_tagged(t: TaggedOrder, trades: &[Trade]) -> Option<Self> {
+        let o = &t.order;
+        let mut average_price = o.average_price;
+        if average_price <= 0.0 && o.status.eq_ignore_ascii_case("complete") {
+            if let Some(p) = traded_average_price(o, trades) {
+                average_price = p;
+            }
+        }
+        let mut row = crate::services::account_service::unrounded_order_row(o);
+        row["average_price"] = json!(average_price);
+        row["filled_quantity"] = json!(o.filled_quantity);
+        Some(Self {
+            client_tag: t.client_tag,
+            ..Self::from_row(&row)?
         })
     }
 }
@@ -690,21 +710,7 @@ impl OrderGateway for AppGateway {
         };
         Ok(tagged
             .into_iter()
-            .filter_map(|t| {
-                let o = &t.order;
-                let mut average_price = o.average_price;
-                if average_price <= 0.0 && o.status.eq_ignore_ascii_case("complete") {
-                    if let Some(p) = traded_average_price(o, &trades) {
-                        average_price = p;
-                    }
-                }
-                let mut row = crate::services::account_service::unrounded_order_row(o);
-                row["average_price"] = json!(average_price);
-                row["filled_quantity"] = json!(o.filled_quantity);
-                let mut b = BookOrder::from_row(&row)?;
-                b.client_tag = t.client_tag;
-                Some(b)
-            })
+            .filter_map(|t| BookOrder::from_tagged(t, &trades))
             .collect())
     }
 

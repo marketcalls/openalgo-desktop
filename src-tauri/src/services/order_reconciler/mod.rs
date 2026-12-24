@@ -59,7 +59,6 @@ use tokio::task::JoinHandle;
 mod matching;
 mod owners;
 mod session;
-mod shape;
 
 pub use matching::*;
 
@@ -73,11 +72,8 @@ pub const ABSENT_SPAN_SECS: i64 = 20;
 /// Live: an absent unconfirmed order may be released without the trader
 /// only after this long, and only with corroboration (P0-3).
 pub const LIVE_RELEASE_SECS: i64 = 600;
-/// A book row timestamped this long before the placement cannot be it.
-/// A book row timestamped more than this before the placement cannot be it
-/// (clock skew between the broker and this computer; P1-4 tightened it from
-/// 120 s).
-pub const TIMESTAMP_SLACK_SECS: i64 = 60;
+/// A book row timestamped more than this before the placement cannot be it.
+pub const TIMESTAMP_SLACK_SECS: i64 = crate::brokers::common::outcome::compare::CLOCK_SLACK_SECS;
 
 /// What a trader reads when a new entry waits for a reconcile.
 pub const ENTRIES_PAUSED: &str = "New entries are paused for a moment while OpenAlgo re-checks \

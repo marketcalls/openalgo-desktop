@@ -6,9 +6,10 @@ use super::{
     Absence, BookSnapshot, HeldOrder, ABSENT_READS, ABSENT_SPAN_SECS, LIVE_RELEASE_SECS,
     TIMESTAMP_SLACK_SECS,
 };
+use crate::brokers::common::outcome::compare::{row_time, same_shape, Shape};
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{BookOrder, RunMode};
-use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
+use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
@@ -41,6 +42,24 @@ pub struct Unconfirmed<'a> {
     pub trigger_price: Option<f64>,
 }
 
+impl Unconfirmed<'_> {
+    fn shape(&self) -> Shape<'_> {
+        Shape {
+            pricetype: self.pricetype.unwrap_or_default(),
+            price: self.price,
+            trigger_price: self.trigger_price,
+        }
+    }
+}
+
+fn shape_of(r: &BookOrder) -> Shape<'_> {
+    Shape {
+        pricetype: &r.pricetype,
+        price: Some(r.price),
+        trigger_price: Some(r.trigger_price),
+    }
+}
+
 /// What the book says about an unconfirmed placement.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Found<'a> {
@@ -51,32 +70,9 @@ pub enum Found<'a> {
     Ambiguous(usize),
 }
 
-/// A book row's own timestamp, read as IST (the brokers' local time).
+/// A book row's own timestamp ([`row_time`]).
 pub fn book_time(row: &Value) -> Option<DateTime<Utc>> {
-    let text = row.get("timestamp").and_then(Value::as_str)?.trim();
-    if text.is_empty() {
-        return None;
-    }
-    if let Ok(t) = DateTime::parse_from_rfc3339(text) {
-        return Some(t.with_timezone(&Utc));
-    }
-    for f in [
-        "%Y-%m-%d %H:%M:%S",
-        "%Y-%m-%d %H:%M:%S%.f",
-        "%d-%m-%Y %H:%M:%S",
-        "%d-%b-%Y %H:%M:%S",
-        "%d/%m/%Y %H:%M:%S",
-        "%H:%M:%S %d-%m-%Y",
-        "%Y-%m-%dT%H:%M:%S",
-    ] {
-        if let Ok(n) = NaiveDateTime::parse_from_str(text, f) {
-            return chrono_tz::Asia::Kolkata
-                .from_local_datetime(&n)
-                .single()
-                .map(|t| t.with_timezone(&Utc));
-        }
-    }
-    None
+    row_time(row.get("timestamp").and_then(Value::as_str)?)
 }
 
 /// Whether a book row's product says what the order was sent with. A crypto
@@ -118,7 +114,7 @@ pub fn find_placed<'a>(
                 }
                 _ => true,
             }
-            && super::shape::same_shape(u, r)
+            && same_shape(&u.shape(), &shape_of(r))
     };
     let tag = u.client_tag.map(str::trim).filter(|t| !t.is_empty());
     let count = |hits: Vec<&'a BookOrder>| match hits.len() {

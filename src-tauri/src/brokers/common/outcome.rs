@@ -52,6 +52,7 @@ use crate::error::{AppError, Result, UncertainOrder};
 use std::cell::Cell;
 use std::future::Future;
 
+pub mod compare;
 mod recover;
 pub(crate) use recover::recover_by_tag;
 
