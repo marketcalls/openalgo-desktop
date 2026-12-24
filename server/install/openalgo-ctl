@@ -160,8 +160,8 @@ cmd_setup_link() {
 }
 
 # On only while the domain goes through Cloudflare's proxy
-# (require_cloudflare_proxy). Off while it still does has nginx count, and
-# fail2ban ban, Cloudflare's addresses, so that is asked first.
+# (require_cloudflare_proxy). Off while it still does has nginx, and OpenAlgo's
+# own limits and bans, count Cloudflare's addresses, so that is asked first.
 cmd_cloudflare() {
     local i="$2" domain
     domain=$(instance_domain "$i")

@@ -95,6 +95,7 @@ function IndicatorIcon({ className }: { className?: string }) {
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
+import { tellOversizedStops } from '@/lib/trading/restingStops'
 import {
   type AlertFire,
   type AlertsHandle,
@@ -950,7 +951,7 @@ export function ChartPane({
       return
     }
     try {
-      await terminal.placeTicket({
+      const { orderId } = await terminal.placeTicket({
         symbol: p.symbol,
         exchange: p.exchange,
         action: row.side,
@@ -958,6 +959,8 @@ export function ChartPane({
         pricetype: 'MARKET',
         product: p.product as 'MIS' | 'NRML' | 'CNC',
       })
+      // Desktop (#253). Without an id the order waits in Action Center: nothing is closed yet.
+      if (orderId) void tellOversizedStops(p, row.half, actions.appMode)
     } catch (e) {
       showToast.error(e instanceof Error ? e.message : 'The order could not be placed')
     }

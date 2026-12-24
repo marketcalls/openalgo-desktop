@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 864 scenarios (171 of them outlines with several
+As of 1.0.15: 28 files, 872 scenarios (172 of them outlines with several
 examples), 15 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -36,12 +36,12 @@ examples), 15 without an automated test.
 | [action_center.feature](action_center.feature) | Semi-Auto and the Action Center | 10 | 1 | 0 |
 | [agent.feature](agent.feature) | The Agent and the chart Assistant | 39 | 20 | 0 |
 | [analysis_tools.feature](analysis_tools.feature) | Options and analysis tools | 50 | 8 | 1 |
-| [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 33 | 6 | 0 |
+| [app_lifecycle.feature](app_lifecycle.feature) | Starting, quitting, sleeping and updating | 34 | 6 | 0 |
 | [broker_inventory.feature](broker_inventory.feature) | The brokers OpenAlgo knows | 4 | 2 | 0 |
 | [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 39 | 4 | 0 |
 | [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 43 | 6 | 3 |
 | [core_contract.feature](core_contract.feature) | Promises that hold across the whole app | 15 | 1 | 0 |
-| [flow.feature](flow.feature) | Flow | 36 | 11 | 0 |
+| [flow.feature](flow.feature) | Flow | 38 | 12 | 0 |
 | [gtt_orders.feature](gtt_orders.feature) | GTT orders | 9 | 2 | 0 |
 | [historify.feature](historify.feature) | Historify | 33 | 7 | 0 |
 | [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 21 | 6 | 0 |
@@ -50,12 +50,12 @@ examples), 15 without an automated test.
 | [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 23 | 2 | 0 |
 | [openscript_live_runs.feature](openscript_live_runs.feature) | OpenScript live runs | 35 | 6 | 2 |
 | [order_outcomes.feature](order_outcomes.feature) | What became of an order | 17 | 1 | 0 |
-| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 22 | 2 | 0 |
+| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 26 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
 | [scalping.feature](scalping.feature) | The scalping terminal | 45 | 6 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
-| [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 64 | 12 | 3 |
+| [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 65 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |
 | [strategy_module_rms.feature](strategy_module_rms.feature) | Strategy module and risk management | 52 | 11 | 2 |
 | [webhooks.feature](webhooks.feature) | Webhooks and the tunnel | 28 | 14 | 1 |

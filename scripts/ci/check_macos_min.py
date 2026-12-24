@@ -4,19 +4,20 @@
     python3 scripts/ci/check_macos_min.py <OpenAlgo Desktop.app> [...]
 
 The claim is bundle.macOS.minimumSystemVersion in src-tauri/tauri.conf.json,
-which README "Supported systems" states (macOS 10.15). For each app:
+which README "Supported systems" states (macOS 13.3: the page that fills the
+window needs the Safari 16.4 engine that came with it, issue #260). For each
+app:
 
 - Info.plist's LSMinimumSystemVersion equals the claim, so the Finder and
   the installer tell a trader on an older macOS before anything starts;
 - every architecture slice of the executable asks for no newer macOS than
   the claim (LC_BUILD_VERSION minos, or LC_VERSION_MIN_MACOSX on older
-  linkers), or than 11.0 for Apple Silicon, the first macOS that runs
-  there. A native library built for a newer macOS raises the slice's
-  minimum, and the app would then refuse to start on the claimed one.
+  linkers). A native library built for a newer macOS raises the slice's
+  minimum, and the app might then not start on the claimed one.
 
 Needs macOS (otool, lipo). install-smoke.yml runs it on the Apple Silicon
 and the Intel app of the run's .dmg files: the Intel app is checked here
-though no Intel Mac runs it in CI.
+though no Intel Mac runs it in CI. Tests: scripts/ci/test_check_macos_min.py.
 """
 
 from __future__ import annotations
@@ -29,12 +30,12 @@ import subprocess
 import sys
 
 CONF = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src-tauri", "tauri.conf.json")
-# The first macOS each architecture runs on, where that is newer than any claim.
-ARCH_FLOOR = {"arm64": (11, 0)}
 
 
 def version(text: str) -> tuple[int, ...]:
-    return tuple(int(p) for p in text.strip().split("."))
+    """The version's three numbers, so that 13 and 13.0 are the same."""
+    parts = [int(p) for p in text.strip().split(".")]
+    return tuple(parts + [0] * (3 - len(parts)))
 
 
 def claim() -> str:
@@ -66,14 +67,11 @@ def check(app: str, wanted: str) -> list[str]:
         problems.append(f"{binary}: no architecture found")
     for arch in archs:
         found = minos(binary, arch)
-        allowed = max(version(wanted), ARCH_FLOOR.get(arch, (0,)))
-        print(f"  {arch}: needs macOS {found} (allowed up to {'.'.join(map(str, allowed))})")
+        print(f"  {arch}: needs macOS {found} (allowed up to {wanted})")
         if found is None:
             problems.append(f"{binary} ({arch}): no minimum macOS in its load commands")
-        elif version(found) > allowed:
-            problems.append(
-                f"{binary} ({arch}) needs macOS {found}, newer than the {'.'.join(map(str, allowed))} it may ask for"
-            )
+        elif version(found) > version(wanted):
+            problems.append(f"{binary} ({arch}) needs macOS {found}, newer than the {wanted} it may ask for")
     return problems
 
 
@@ -86,7 +84,7 @@ def main(argv: list[str]) -> int:
     for p in problems:
         print(f"::error title=Minimum macOS::{p}")
     if not problems:
-        print(f"OK: every app and architecture starts on macOS {wanted} or its architecture's first macOS.")
+        print(f"OK: every app and architecture asks for macOS {wanted} or older.")
     return 1 if problems else 0
 
 

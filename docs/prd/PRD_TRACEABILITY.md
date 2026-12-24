@@ -136,6 +136,7 @@ scenarios that name an automated test; the others are tagged
 | FR-APP-33 | `src-tauri/src/db/sqlite/monitor/mod.rs` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 2 of 2 |
 | FR-APP-34 | `src/config/navigation.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-35 | `src/stores/themeStore.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
+| FR-APP-36 | `src-tauri/tauri.conf.json` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
 
 ## [Brokers and their sessions](brokers.md)
 
@@ -253,6 +254,7 @@ scenarios that name an automated test; the others are tagged
 | FR-FLOW-28 | `src-tauri/src/flow/service/transfer.rs` | [flow](../bdd/flow.feature) | 2 of 2 |
 | FR-FLOW-29 | `src-tauri/src/flow/service/transfer.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-30 | `src-tauri/src/flow/store/workflows.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
+| FR-FLOW-31 | `src/components/desktop/FlowRunNow.tsx` | [flow](../bdd/flow.feature) | 2 of 2 |
 
 ## [Historify](historify.md)
 
@@ -491,6 +493,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-34 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-35 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-36 | `src/components/trading/PlaceOrderDialog.tsx` | [orders](../bdd/orders.feature) | 1 of 1 |
+| FR-ORD-37 | `src/lib/trading/restingStops.ts` | [orders](../bdd/orders.feature) | 4 of 4 |
 
 ## [REST API](rest-api.md)
 
@@ -637,7 +640,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SRV-28 | `server/nginx/openalgo.conf.template` | [server_build](../bdd/server_build.feature) | 0 of 1 |
 | FR-SRV-29 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-30 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
-| FR-SRV-31 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
+| FR-SRV-31 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
 | FR-SRV-32 | `server/install/lib/common.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |
 | FR-SRV-33 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 2 of 2 |
 | FR-SRV-34 | `server/install/update.sh` | [server_build](../bdd/server_build.feature) | 1 of 1 |

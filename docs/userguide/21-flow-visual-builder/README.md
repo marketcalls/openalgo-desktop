@@ -97,8 +97,9 @@ workflow file (below).
 - **The header** is the app's own: the analyzer mode switch, the theme and the
   profile menu, so you can see at a glance whether orders go to the sandbox.
 
-The **...** menu has **Run Now**, **Show Logs** / **Hide Logs**, **Export
-Workflow**, **Replace from JSON** and **Keyboard Shortcuts**.
+**Run Now** is a button beside **Save**. The **...** menu has **Show Logs** /
+**Hide Logs**, **Export Workflow**, **Replace from JSON** and **Keyboard
+Shortcuts**.
 
 ## The nodes
 
@@ -350,8 +351,15 @@ rejected, cancelled, open, trigger pending or any. The run can read
   with an input left unwired), the message names it and the workflow stays
   inactive. Then the trigger starts watching.
 - **Run Now** saves the workflow and runs it once, now, whether it is active
-  or not and outside market hours too. The **Execution Log** on the right
-  shows every node's line: what it read, what it sent, what came back.
+  or not and outside market hours too. In Live mode it asks first, since the
+  run can place real orders with your broker; **Cancel** is the default. In
+  analyzer mode it runs at once. If the mode is switched before the run
+  starts, it asks again. A schedule, a price, an order update or a webhook
+  starts an active workflow without asking. The **Execution Log** below the
+  canvas shows every node's line: what it read, what it sent, what came back.
+- **A run follows the mode OpenAlgo is in at each step**, not the one it was
+  started in. If you switch to Live while a run waits (Delay, Wait Until), the
+  orders after the wait are real, and no question comes first.
 - **Deactivate** stops the trigger and gives back the workflow's market data
   subscriptions. While a run is going it answers "This workflow is still
   running. Try again when it finishes."
@@ -516,6 +524,8 @@ Positions (no symbol: everything), Telegram "Squared off at {{time}}".
 - The API key is never stored with a workflow or written into an export.
 - Delete and Regenerate ask first; leaving the editor with unsaved changes
   asks first.
+- Run Now asks first in Live mode. On the web one press sends the workflow's
+  real orders.
 - OpenAlgo web's operator scripts (`update_flow_workflow.py`,
   `flow_diagnose.py`) are not part of the desktop: use **Replace from JSON**,
   **Run Now** and the Execution Log.

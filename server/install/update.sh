@@ -312,6 +312,8 @@ prepare_instances() {
         # goes wrong leaves the ones in place, and stops no update.
         [ ! -f "$(cloudflare_file "$i")" ] || (cloudflare_on "$i") || true
     done
+    # And in the sign-in jail, whether or not a site is behind Cloudflare.
+    (signin_jail_cloudflare) || true
     nginx -t >> "$LOG_FILE" 2>&1 || die "nginx refused its configuration (nginx -t), so nothing was updated. See ${LOG_FILE}."
     systemctl reload nginx || check_status "nginx did not reload."
 }

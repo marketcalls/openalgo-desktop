@@ -5,6 +5,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ## 1.0.15
 
+**On a Mac, this version needs macOS 13.3 or later. Do not install it on an
+older one: it will not open there.** If you use OpenAlgo in Chrome because its
+own window stays blank, that is your Mac's older macOS (#260). Choose Later in
+the update window and keep the version you have. It goes on working in Chrome
+as it does now, with the blank window left open, but it gets no more fixes. To
+use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
+13.2, macOS's own free updates are enough. Every other system is as before.
+
 ### A new look, the same as OpenAlgo web's
 
 - **Every page has OpenAlgo web's new design** (openalgo#2864 and its
@@ -40,6 +48,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   position again for a few seconds, and its close button would have sent a
   real order for a sandbox position. The old position is no longer drawn, and
   its close button sends nothing.
+- **Closing a position tells you which stop orders are still open on it**
+  (#253). A stop order you placed stays when its position is closed, and can
+  open a new position the other way when it triggers later. Now a message names
+  each one after a close on the Positions page, the chart, the terminal's dock
+  or the scalping terminal, after Close All and F6 too, in Live and in Analyzer
+  mode. After Close half on the chart it names a stop that is larger than what
+  you have left. Nothing is cancelled for you. If the order book cannot be
+  read, the message says so.
 - **A switch between Live and Analyzer never leaves the other mode's money on
   screen.** The Dashboard and the P&L Tracker clear their figures at once and
   read again; when that read fails they show `--`. The GTT tab and the stops on
@@ -49,6 +65,12 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **Option Chain: a figure that did not come reads `--`**, not 0.00 or 0:
   price, bid, ask, spread, quantities, open interest, volume and Greeks. An
   open interest or a volume of 0 that the broker sent still reads 0.
+- **Flow: Run Now asks first in Live mode.** One press used to run the
+  workflow at once, with real orders. Now it names the workflow, says that it
+  can place real orders with your broker, and waits for your answer. In
+  Analyzer mode it still runs at once. If you switch to Live while such a run
+  waits, its next orders are real, as before. Schedules, price alerts, order
+  updates and webhooks start a workflow as before, without a question.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,
   and the file is named by the date in India.
 - **Each running strategy shows the side it was started on**, Live or
@@ -89,6 +111,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   counts for them. The same goes for `cloudflare-real-ip.conf`, the file the
   user guide had you write by hand: **delete it if a domain on that server is
   DNS only** (docs/user/own-server.md).
+- **fail2ban never blocks Cloudflare at OpenAlgo's sign-in.** If you had it
+  watch the sign-in and later put your domain behind Cloudflare's proxy, ten
+  wrong passwords could block one of Cloudflare's addresses, and many
+  visitors with it, for an hour. `update.sh` adds Cloudflare's addresses to a
+  server where this is already on, lifts such a block if there is one, and
+  keeps the list up to date. Password guesses sent through Cloudflare's network
+  are then held by OpenAlgo's own sign-in limits only, also where your domain
+  does not use Cloudflare. SSH is protected as before.
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 

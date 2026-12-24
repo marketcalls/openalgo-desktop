@@ -64,7 +64,7 @@ const shortcutSections: ShortcutSection[] = [
     title: 'Workflow Controls',
     shortcuts: [
       { keys: ['Ctrl', 'S'], description: 'Save changes' },
-      { keys: ['Run Now'], description: 'Execute workflow immediately' },
+      { keys: ['Run Now'], description: 'Run the workflow once, now; Live mode asks first' },
     ],
   },
 ]

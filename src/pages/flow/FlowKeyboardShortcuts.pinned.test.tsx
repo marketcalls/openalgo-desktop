@@ -55,7 +55,7 @@ const SECTIONS: Array<[string, Array<[string[], string]>]> = [
     'Workflow Controls',
     [
       [['Ctrl', 'S'], 'Save changes'],
-      [['Run Now'], 'Execute workflow immediately'],
+      [['Run Now'], 'Run the workflow once, now; Live mode asks first'],
     ],
   ],
 ]

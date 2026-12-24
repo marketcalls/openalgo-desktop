@@ -164,7 +164,7 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 - **The v3 look** (OpenAlgo web 701f3032f, with aa42fcee4, eeb62c7a5 and 93e2b1fb2): the side rail, the status strip, the Live light, Live dark and Analyzer looks, the bundled fonts, and the phone and tablet layouts. Signing in to several brokers keeps the desktop's own flow, and desktop-only screens take the new look too. The Agent's pages get the new frame and colours, and their new layout with the rest of the Agent in 1.0.16.
 - **Web changes after e82472bb4:** Nubra after the close, 30-level depth for Upstox Plus, 200-level depth for Dhan Data APIs Pro and long Fyers history, in [web-sync/sync-2026-12-23.md](web-sync/sync-2026-12-23.md).
-- **Desktop issues:** #271 (Zebu SENSEX and BANKEX), #261 (Fyers charts), #260 (a blank window on macOS 12), #262 (Amibroker live data), #253 (a resting stop after its position closes), #250, #251 and #252 (XTS and Noren).
+- **Desktop issues:** #271 (Zebu SENSEX and BANKEX), #261 (Fyers charts), #260 (a blank window on macOS 12: macOS 13.3 is the minimum from 1.0.15), #262 (Amibroker live data), #253 (a stop order left after its position closes: the app tells of it and cancels nothing), #250, #251 and #252 (XTS and Noren).
 - **Desktop pull requests to review:** #267, #243 and #229.
 - **Open web pull requests** are carried once they are merged on the web.
 
@@ -193,6 +193,11 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
   - A web write-up: OpenAlgo web sends the order book's rounded price back from Modify Order, and rounds the order ticket's price to two decimals, whatever the tick.
   - Proven sign-in sources (an address or browser that signed in in the last 30 days) are kept in memory; whether to keep them across a restart.
 - Tauri 2.13, moved from 1.0.13 (maintainer, 2026-12-16) and with the rest of the old 1.0.14 plan to 1.0.15 (2026-12-17). The server build's Cargo features (1.0.14) are written against the Tauri now pinned; the upgrade then touches only the `desktop` feature. It is a library upgrade with no change a trader sees. It needs the Linux voice settings moved off the pinned `webkit2gtk` 2.0.2 and proven on Linux CI, and it rebuilds every Tauri crate, which costs hours on the build Mac while other work builds.
+
+### Left for a later release
+
+- **A workflow run keeps no mode.** Run Now asks before a run in Live mode, but each order goes where OpenAlgo's mode says at that moment. A run started in Analyzer sends real orders if the mode is switched to Live while it waits (Delay, Wait Until), as on the web. Later: the page sends the mode the trader agreed to with the run, and the server refuses a step in the other one. The user guide says so until then.
+- **The update check does not know which macOS a release needs** (#260). A minimum in `latest.json`, checked before the update is offered, protects copies from the first release that has it: [release/updates.md](release/updates.md#a-release-that-needs-a-newer-system).
 
 ## 1.0.16: the AI Agent
 

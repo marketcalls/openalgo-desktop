@@ -2,6 +2,7 @@
 
 - [Windows: "MSVCP140.dll was not found"](#windows-msvcp140dll-was-not-found)
 - [Windows: "This app can't run on your PC"](#windows-this-app-cant-run-on-your-pc)
+- [Mac: the window stays blank, or macOS does not open the app](#mac-the-window-stays-blank-or-macos-does-not-open-the-app)
 - [The app says a port is already in use](#the-app-says-a-port-is-already-in-use)
 - [Broker sign-in fails](#broker-sign-in-fails)
 - [Master contract errors](#master-contract-errors)
@@ -40,6 +41,31 @@ Intel or AMD (x64) processor, which cannot run it. **Settings**, **System**,
   [release page](https://github.com/marketcalls/openalgo-desktop/releases/latest)
   and run it. If it offers to uninstall the old copy first, leave **Delete
   the application data** unticked. Your account, settings and data stay.
+
+## Mac: the window stays blank, or macOS does not open the app
+
+OpenAlgo Desktop needs macOS 13.3 (Ventura) or later. Its window is drawn by
+the web engine that is part of macOS, and an older engine cannot read
+OpenAlgo's pages. The Apple menu, **About This Mac**, shows your version.
+
+- **On macOS 13.0 to 13.2**, install macOS's own updates: **System Settings**,
+  **General**, **Software Update**. Then start OpenAlgo again.
+- **On macOS 12 or older, macOS does not open OpenAlgo 1.0.15** or later, and
+  while the app is not running it cannot be opened in Chrome either. Update
+  the Mac to macOS 13.3 or later, if it can run it, or use
+  [OpenAlgo web](https://github.com/marketcalls/openalgo).
+- **OpenAlgo 1.0.14 opens there, with a blank window.** Leave that window open
+  and open `http://127.0.0.1:5000` in Chrome on the same Mac: OpenAlgo itself
+  runs without its window. A trader on macOS 12.7.6 reported that this works.
+  We have not tested it ourselves, and 1.0.14 gets no more fixes.
+- **Stay on 1.0.14 there.** It still tells you about newer versions, because
+  its check does not look at your macOS version. Choose **Later**. "Open
+  OpenAlgo Desktop on this computer to install it" is not for you: 1.0.14 goes
+  on working in Chrome without the update.
+- **If you have installed 1.0.15 over it**, download 1.0.14 from the
+  [releases page](https://github.com/marketcalls/openalgo-desktop/releases/tag/v1.0.14)
+  and install it over the new one. Your data is as 1.0.14 left it, as long as
+  1.0.15 never opened it.
 
 ## The app says a port is already in use
 

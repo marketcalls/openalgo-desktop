@@ -59,6 +59,7 @@ OPENALGO_PACKAGE_CTL=/usr/bin/openalgo-ctl
 OPENALGO_TOOLS=/usr/local/share/openalgo-server
 OPENALGO_TOOLS_CTL=/usr/local/bin/openalgo-ctl
 OPENALGO_LOG_DIR=/var/log/openalgo-install
+OPENALGO_JAIL_FILE=/etc/fail2ban/jail.d/openalgo.conf
 OPENALGO_BIN=/usr/bin/openalgo-server
 OPENALGO_USER=openalgo
 OPENALGO_FIRST_HTTP_PORT=5000
@@ -1896,16 +1897,25 @@ for n in nets:
 print(*nets)' $OPENALGO_CLOUDFLARE_RANGES 2>> "$LOG_FILE"
 }
 
+# Cloudflare's networks as it publishes them now, on one line. Nothing when
+# its list cannot be read or is not one (cloudflare_networks).
+cloudflare_published() {
+    local networks
+    networks=$(curl -fsS -m 20 --retry 2 --proto '=https' https://api.cloudflare.com/client/v4/ips 2>> "$LOG_FILE" | cloudflare_networks) || return 0
+    printf '%s' "$networks"
+}
+
 # Has <instance>'s nginx site take the visitor's address from Cloudflare
 # (CF-Connecting-IP) on a request from one of Cloudflare's addresses, which
 # it publishes; from any other address the header is ignored. Run again it
-# brings those addresses up to date. A list that cannot be read, or is not
-# one (cloudflare_networks), changes nothing where one is in place; the
-# first time, OpenAlgo's own copy of the list is used.
+# brings those addresses up to date, in the sign-in jail too. A list that
+# cannot be read, or is not one (cloudflare_networks), changes nothing where
+# one is in place; the first time, OpenAlgo's own copy of the list is used.
 cloudflare_on() {
-    local instance="$1" file networks="" out rc=0 n
+    local instance="$1" file published networks out rc=0 n
     file=$(cloudflare_file "$instance")
-    networks=$(curl -fsS -m 20 --retry 2 --proto '=https' https://api.cloudflare.com/client/v4/ips 2>> "$LOG_FILE" | cloudflare_networks) || networks=""
+    published=$(cloudflare_published)
+    networks="$published"
     if [ -z "$networks" ]; then
         if [ -f "$file" ]; then
             log_message "${instance}: Cloudflare's list of its addresses could not be read, so the one in place stays." "$YELLOW"
@@ -1929,6 +1939,8 @@ cloudflare_on() {
     rm -f "$out" "$file".bak.*
     [ "$rc" -ne 0 ] || CHANGED=1
     log_message "${instance}: the visitor's address comes from Cloudflare, on requests from its $(wc -w <<< "$networks") networks only." "$GREEN"
+    # OpenAlgo's own copy never takes the place of a list the jail has.
+    signin_jail_cloudflare "$published"
 }
 
 # <instance> no longer behind Cloudflare's proxy: nginx counts whoever
@@ -2067,7 +2079,7 @@ site_signin_sources() {
         # shellcheck disable=SC2086 # one argument per network
         if ! grep -Eiq '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${files[@]}" \
             || ! networks_cover $sources -- $OPENALGO_CLOUDFLARE_RANGES; then
-            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (sudo openalgo-ctl cloudflare on), so nginx sees Cloudflare's addresses and a ban would block everyone. OpenAlgo's own sign-in limits still apply." "$YELLOW"
+            log_message "fail2ban does not watch OpenAlgo's sign-in: ${domain} goes through Cloudflare's proxy, and its site (${site}) does not read the visitor's address from Cloudflare (sudo openalgo-ctl cloudflare on), so nginx sees Cloudflare's addresses, which are never banned, and no visitor's. OpenAlgo's own sign-in limits still apply." "$YELLOW"
             return 1
         fi
     fi
@@ -2159,16 +2171,92 @@ fail2ban_jails() {
     printf 'logpath = /var/log/nginx/*_access.log\nbackend = auto\nmaxretry = 10\nfindtime = 10m\nbantime = 1h\nignoreip = %s\n' "${ignore}${signin_ignore:+ ${signin_ignore}}"
 }
 
+# What the line above the sign-in jail's ignoreip starts with: it names the
+# networks in ignoreip that are there as Cloudflare's, so that a later list
+# takes the place of an earlier one.
+JAIL_CLOUDFLARE="# Cloudflare's proxy, never banned here (update.sh keeps it current):"
+
+# The jail file on standard input with Cloudflare's <networks> in the
+# ignoreip of the sign-in jail, in place of the ones put there before. Its
+# other addresses, the other jails and every other line stay as they are.
+jail_sparing_cloudflare() {
+    awk -v mark="$JAIL_CLOUDFLARE" -v networks="$*" '
+        /^\[/ { signin = ($1 == "[openalgo-signin]") }
+        signin && index($0, mark) == 1 {
+            n = split(substr($0, length(mark) + 1), words, " ")
+            for (i = 1; i <= n; i++) drop[words[i]] = 1
+            next
+        }
+        signin && /^ignoreip[ \t]*=/ {
+            sub(/^ignoreip[ \t]*=/, "")
+            gsub(/,/, " ")
+            n = split(networks, words, " ")
+            for (i = 1; i <= n; i++) drop[words[i]] = 1
+            line = "ignoreip ="
+            n = split($0, words, " ")
+            for (i = 1; i <= n; i++) if (!(words[i] in drop)) line = line " " words[i]
+            print mark " " networks
+            print line " " networks
+            next
+        }
+        { print }'
+}
+
+# Lifts the sign-in jail's bans on addresses in Cloudflare's <networks>. A
+# reload keeps every ban there is, also on an address that is ignored from
+# then on, so the visitors behind it would stay locked out until it ends.
+unban_cloudflare() {
+    local networks="$1" address
+    for address in $(fail2ban-client status openalgo-signin 2>/dev/null | sed -n 's/.*Banned IP list:[[:space:]]*//p'); do
+        # shellcheck disable=SC2086 # one argument per network
+        address_in_ranges "$address" $networks || continue
+        if fail2ban-client set openalgo-signin unbanip "$address" >> "$LOG_FILE" 2>&1; then
+            log_message "fail2ban had banned ${address}, which is Cloudflare's; visitors who come through it are let in again." "$GREEN"
+        else
+            log_message "fail2ban still bans ${address}, which is Cloudflare's, for up to an hour. To let it in now: sudo fail2ban-client set openalgo-signin unbanip ${address}" "$YELLOW"
+        fi
+    done
+}
+
+# Cloudflare's networks in the sign-in jail as they are now: <networks> (empty
+# when its list could not be read), or read here without one. A domain can
+# move behind Cloudflare's proxy at any time, and until `openalgo-ctl
+# cloudflare on` nginx then logs Cloudflare's addresses: ten wrong passwords
+# would ban one, and with it every visitor behind it. Nothing where that jail
+# is off. A list that cannot be read changes nothing where one is in place; a
+# jail without one gets OpenAlgo's own copy.
+signin_jail_cloudflare() {
+    local networks="${1:-}" jails
+    grep -qs '^\[openalgo-signin\]' "$OPENALGO_JAIL_FILE" || return 0
+    [ $# -gt 0 ] || networks=$(cloudflare_published)
+    if [ -z "$networks" ]; then
+        ! grep -qF "$JAIL_CLOUDFLARE" "$OPENALGO_JAIL_FILE" || return 0
+        networks="$OPENALGO_CLOUDFLARE_RANGES"
+    fi
+    jails=$(jail_sparing_cloudflare "$networks" < "$OPENALGO_JAIL_FILE") || return 0
+    printf '%s\n' "$jails" | put_host_file "$OPENALGO_JAIL_FILE" 0644 || return 0
+    CHANGED=1
+    # One that is off reads the file when it starts.
+    systemctl is-active --quiet fail2ban || return 0
+    if systemctl reload fail2ban || systemctl restart fail2ban; then
+        log_message "fail2ban never bans Cloudflare's addresses at OpenAlgo's sign-in; its list of them is up to date." "$GREEN"
+        unban_cloudflare "$networks"
+    else
+        log_message "fail2ban did not take Cloudflare's addresses (see: sudo journalctl -u fail2ban). The rest continues." "$YELLOW"
+    fi
+}
+
 # fail2ban, asked (default no), as the web's installers: SSH, and beyond the
 # web, asked again (default no, signin_jail_wanted), the sign-in of every
 # OpenAlgo site on this server. The web leaves nginx jails off because its
 # rate limit also covers webhooks, so a burst of alerts would ban their
 # sender; this jail reads only the sign-in's wrong answers. The address
-# running this installer and this server are never banned. Nothing here
-# stops the installation.
+# running this installer and this server are never banned, nor is
+# Cloudflare's proxy by the sign-in jail. Nothing here stops the
+# installation.
 FAIL2BAN_QUESTION="Set up fail2ban to block addresses that keep failing SSH logins?"
 setup_fail2ban() {
-    local ip ignore="127.0.0.1/8 ::1" jail=/etc/fail2ban/jail.d/openalgo.conf changed=0 signin=0 tries=0 proxies=""
+    local ip ignore="127.0.0.1/8 ::1" changed=0 signin=0 tries=0 proxies="" networks=""
     answered_or_ask "$ANSWER_FAIL2BAN" "$FAIL2BAN_QUESTION" n || return 0
     log_message "\nfail2ban..." "$BLUE"
     if ! (apt_install fail2ban); then
@@ -2181,8 +2269,12 @@ setup_fail2ban() {
     if proxies=$(signin_jail_wanted); then
         signin=1
         if signin_filter | put_host_file /etc/fail2ban/filter.d/openalgo-signin.conf 0644; then changed=1; fi
+        networks=$(cloudflare_published)
+        # Without an answer: the list the jail has from before, else OpenAlgo's copy.
+        [ -n "$networks" ] || networks=$(sed -n "s|^${JAIL_CLOUDFLARE} ||p" "$OPENALGO_JAIL_FILE" 2>/dev/null) || true
     fi
-    if fail2ban_jails "$ignore" "$signin" "${proxies% }" | put_host_file "$jail" 0644; then changed=1; fi
+    if fail2ban_jails "$ignore" "$signin" "${proxies% }" | jail_sparing_cloudflare "${networks:-$OPENALGO_CLOUDFLARE_RANGES}" \
+        | put_host_file "$OPENALGO_JAIL_FILE" 0644; then changed=1; fi
     if [ "$changed" -eq 1 ] || ! systemctl is-active --quiet fail2ban; then
         CHANGED=1
         if ! { systemctl enable fail2ban >/dev/null 2>&1 && systemctl restart fail2ban; }; then
@@ -2206,7 +2298,7 @@ setup_fail2ban() {
     if [ -n "$ip" ]; then
         log_message "The address you are installing from (${ip}) and this server itself are never banned." "$NC"
     else
-        log_message "Your SSH address could not be found, so it is not exempt; only this server itself is. To exempt it, add it to the ignoreip lines in ${jail} and run: sudo systemctl restart fail2ban" "$YELLOW"
+        log_message "Your SSH address could not be found, so it is not exempt; only this server itself is. To exempt it, add it to the ignoreip lines in ${OPENALGO_JAIL_FILE} and run: sudo systemctl restart fail2ban" "$YELLOW"
     fi
     log_message "To unban an address: sudo fail2ban-client set sshd unbanip <ip> (or openalgo-signin)" "$NC"
     if [ "$signin" -eq 1 ]; then

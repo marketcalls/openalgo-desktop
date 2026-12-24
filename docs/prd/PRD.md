@@ -56,7 +56,7 @@ trader's keys, orders and data stay on the trader's machine.
 
 | | Desktop app | Server build (`openalgo-server`) |
 | --- | --- | --- |
-| Runs on | Windows 10 and 11 (x64), Windows 11 on ARM64, macOS (Intel and Apple Silicon), Linux with a desktop (x64 and ARM64) | Ubuntu 22.04 or newer and Debian 12 or newer (x64 and ARM64), or Docker |
+| Runs on | Windows 10 and 11 (x64), Windows 11 on ARM64, macOS 13.3 or later (Intel and Apple Silicon), Linux with a desktop (x64 and ARM64) | Ubuntu 22.04 or newer and Debian 12 or newer (x64 and ARM64), or Docker |
 | Opened in | Its own window, or a browser on the same computer | A browser at the trader's own domain, over HTTPS |
 | Reached at | `127.0.0.1:5000` (app, API, broker callbacks, MCP) and `127.0.0.1:8765` (feed) | nginx on ports 80 and 443; the app itself listens on `127.0.0.1` only |
 | Trades while | The app is open and the computer is awake | The server is up and the trader has signed in since its last start |

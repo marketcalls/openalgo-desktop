@@ -35,6 +35,9 @@ vi.mock('@/api/flow', async (importOriginal) => {
   return { ...actual, ...api }
 })
 
+// Analyzer, where Run Now runs at once; FlowEditor.runNow.test.tsx has Live's question.
+vi.mock('@/lib/serverMode', () => ({ readServerMode: async () => 'analyzer' }))
+
 vi.mock('@/hooks/useProfileMenuItems', () => ({
   useProfileMenuItems: () => [{ href: '/positions', label: 'Positions', icon: () => null }],
 }))

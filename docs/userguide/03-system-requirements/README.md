@@ -17,7 +17,8 @@ when OpenAlgo web is the better choice.
 | Windows 10 on ARM | Not tested | Only the `_arm64-setup.exe` can run there (Windows 10 on ARM does not run x64 apps), and it needs WebView2 installed |
 | Windows Server 2022 or 2025 with Desktop Experience | Supported | A user signed in at the desktop or over Remote Desktop. Trading stops when that user signs out |
 | Windows Server 2019 with Desktop Experience | Not tested | May work as on 2022 |
-| macOS 10.15 (Catalina) or later, Apple Silicon or Intel | Supported | The `.dmg` for your chip |
+| macOS 13.3 (Ventura) or later, Apple Silicon or Intel | Supported | The `.dmg` for your chip. On macOS 13.0 to 13.2, install macOS's own updates first: the app's window needs the web engine that came with 13.3 |
+| macOS 12 (Monterey) and older | Not supported from 1.0.15 | macOS does not open the app: [what you can do](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app) |
 | Ubuntu 22.04+, Debian 12+, Linux Mint 21+, 64-bit (x64) | Supported | WebKitGTK 4.1 and GTK 3 (the `.deb` installs them); FUSE 2 for the AppImage |
 | Ubuntu 22.04+, Debian 12+, 64-bit ARM (ARM64), for example an ARM laptop or virtual machine | Supported | As for x64 Linux |
 | Other 64-bit Linux distributions (x64 or ARM64) | Not tested | The AppImage may run where WebKitGTK 4.1, GTK 3 and glibc 2.35 or newer are installed |
@@ -139,7 +140,7 @@ scripts, Amibroker and Excel on the same computer need nothing extra. See
 
 | | OpenAlgo Desktop |
 | --- | --- |
-| Systems | Windows 10/11 x64, Windows 11 on ARM64, macOS 10.15+ (Apple Silicon or Intel), Linux x64 and ARM64 |
+| Systems | Windows 10/11 x64, Windows 11 on ARM64, macOS 13.3 or later (Apple Silicon or Intel), Linux x64 and ARM64 |
 | Not for | Raspberry Pi, headless servers, Docker, background services |
 | Extra software | None (WebView2 on Windows 10 if missing; WebKitGTK on Linux) |
 | Ports | 5000 and 8765 on `127.0.0.1`, changeable in Server Settings |

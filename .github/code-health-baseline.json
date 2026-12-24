@@ -19,8 +19,10 @@
     "src/pages/OrderBook.tsx": "web",
     "src/pages/Profile.tsx": "web",
     "src/pages/Scalping.tsx": "web",
+    "src/pages/SectorRotation.tsx": "web",
     "src/pages/StrategyBuilder.tsx": "web",
     "src/pages/Trading.tsx": "web",
+    "src/pages/monitoring/LatencyDashboard.tsx": "web",
     "src/pages/monitoring/SecurityDashboard.tsx": "web",
     "src/pages/strategy/Wizard.tsx": "web",
     "src/types/strategy_module.ts": "web"
