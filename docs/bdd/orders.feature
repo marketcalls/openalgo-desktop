@@ -173,6 +173,42 @@ Feature: Placing, changing and cancelling orders
     And the reply is "All Open Positions Squared Off"
     But if the broker refuses one of them, the reply is an error that names it
 
+  # Source: src/lib/trading/restingStops.ts
+  # Test: src/lib/trading/restingStops.test.ts "names the stop, what it can do and where to cancel it"
+  # Test: src/pages/Positions.test.tsx "tells of a stop order still open after Close and after Close All"
+  # Test: src/components/trading/dock/orderActions.test.ts "close and close all tell of a stop order left on the symbol"
+  # Test: src/lib/trading/terminalModeSwitch.test.ts "closes a position in the mode it was read in"
+  # Test: src/pages/Scalping.restingStops.test.tsx "a position's Close tells of the stops on its symbol"
+  @FR-ORD-37
+  Scenario: Closing a position with a stop order left on its symbol
+    Given a long position in SBIN and a SELL SL-M order for it that has not triggered
+    When the trader closes the position on a page of the app
+    Then the exit is sent and the stop order stays as it is
+    And a message names the stop, and says that it can open a new position
+    But with no stop order left on SBIN there is no such message
+
+  # Source: src/lib/trading/restingStops.ts
+  # Test: src/lib/trading/restingStops.test.ts "tells once for a close all, naming five and counting the rest"
+  # Test: src/lib/trading/restingStops.test.ts "leaves out the stops of positions a close all could not close"
+  # Test: src/pages/Scalping.restingStops.test.tsx "F6 tells of the stops on what it closed, and of no other symbol"
+  @FR-ORD-37
+  Scenario: Closing every position with stop orders left
+    Given positions in several symbols, each with a stop order
+    When the trader presses Close All, or F6 on the scalping terminal
+    Then one message names the stop orders still open
+    But the stop of a position that could not be closed is not among them
+
+  # Source: src/lib/trading/restingStops.ts
+  # Test: src/lib/trading/restingStops.test.ts "is said when the read %s"
+  # Test: src/lib/trading/restingStops.test.ts "is said when no answer comes, and never holds the close up"
+  # Test: src/lib/trading/restingStops.test.ts "is said when the mode was switched before the read, either way"
+  @FR-ORD-37
+  Scenario: The order book cannot be read after a close
+    Given the broker does not answer for the order book
+    When the trader closes a position
+    Then the position is closed as always
+    And a message says that open stop orders could not be checked
+
   # -------------------------------------------------- validation and size
 
   # Source: src-tauri/src/services/schemas.rs

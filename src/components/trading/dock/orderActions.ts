@@ -12,9 +12,13 @@
  * Toasts follow the scalping terminal's split. In analyzer mode the
  * analyzer_update event toasts every outcome globally, so these only speak
  * when that handler will not: live mode, or a transport error.
+ *
+ * A close that was accepted also tells of the stop orders still open on the
+ * symbol, in both modes (desktop, lib/trading/restingStops).
  */
 
 import { tradingApi } from '@/api/trading'
+import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
 import type { AppMode } from '@/stores/themeStore'
 import { showToast } from '@/utils/toast'
 import type { DockOrder, DockPosition } from './blotter'
@@ -76,7 +80,7 @@ export async function closeDockPosition(
   if (ctx.refuse()) return false
   let ok = false
   try {
-    const res = await tradingApi.closePosition(p.symbol, p.exchange, p.product)
+    const res = await closePositionAndTell(p)
     ok = res.status === 'success'
     if (!ok && ctx.appMode === 'live') {
       showToast.error(res.message || 'Close failed', 'orders')
@@ -104,7 +108,7 @@ export async function cancelAllDockOrders(ctx: OrderActionContext): Promise<void
 export async function closeAllDockPositions(ctx: OrderActionContext): Promise<void> {
   if (ctx.refuse()) return
   try {
-    const res = await tradingApi.closeAllPositions()
+    const res = await closeAllPositionsAndTell()
     if (res.status !== 'success' && ctx.appMode === 'live') {
       showToast.error(res.message || 'Close all failed', 'orders')
     }

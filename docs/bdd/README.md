@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 867 scenarios (172 of them outlines with several
+As of 1.0.15: 28 files, 870 scenarios (172 of them outlines with several
 examples), 15 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -50,7 +50,7 @@ examples), 15 without an automated test.
 | [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 23 | 2 | 0 |
 | [openscript_live_runs.feature](openscript_live_runs.feature) | OpenScript live runs | 35 | 6 | 2 |
 | [order_outcomes.feature](order_outcomes.feature) | What became of an order | 17 | 1 | 0 |
-| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 22 | 2 | 0 |
+| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 25 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
 | [scalping.feature](scalping.feature) | The scalping terminal | 45 | 6 | 0 |

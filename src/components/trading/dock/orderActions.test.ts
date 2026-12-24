@@ -1,13 +1,26 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DockOrder, DockPosition } from './blotter'
-import { cancelDockOrder, closeDockPosition, type OrderActionContext } from './orderActions'
+import {
+  cancelDockOrder,
+  closeAllDockPositions,
+  closeDockPosition,
+  type OrderActionContext,
+} from './orderActions'
 
 const fake = vi.hoisted(() => ({
-  api: { cancelOrder: vi.fn(), closePosition: vi.fn() },
-  toast: { success: vi.fn(), error: vi.fn() },
+  api: {
+    cancelOrder: vi.fn(),
+    closePosition: vi.fn(),
+    closeAllPositions: vi.fn(),
+    getOrders: vi.fn(),
+  },
+  toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
 vi.mock('@/utils/toast', () => ({ showToast: fake.toast }))
+vi.mock('@/stores/authStore', () => ({
+  useAuthStore: { getState: () => ({ apiKey: 'test-key' }) },
+}))
 
 const order = { orderid: '42', symbol: 'SBIN', exchange: 'NSE' } as DockOrder
 const position = { symbol: 'SBIN', exchange: 'NSE', product: 'MIS', quantity: 10 } as DockPosition
@@ -22,6 +35,8 @@ beforeEach(() => {
   vi.clearAllMocks()
   fake.api.cancelOrder.mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockResolvedValue({ status: 'success' })
+  fake.api.closeAllPositions.mockResolvedValue({ status: 'success' })
+  fake.api.getOrders.mockResolvedValue({ status: 'success', data: { orders: [] } })
 })
 
 describe('the dock order actions', () => {
@@ -51,5 +66,17 @@ describe('the dock order actions', () => {
     expect(fake.toast.error).not.toHaveBeenCalled()
     expect(await closeDockPosition(position, ctx({ appMode: 'live' }))).toBe(false)
     expect(fake.toast.error).toHaveBeenCalledWith('No position', 'orders')
+  })
+
+  // The dock's Close and the chart menu's Close and Reverse are this function.
+  it('close and close all tell of a stop order left on the symbol', async () => {
+    const stop = { ...order, pricetype: 'SL-M', order_status: 'trigger pending' }
+    fake.api.getOrders.mockResolvedValue({ status: 'success', data: { orders: [stop] } })
+    await closeDockPosition(position, ctx())
+    await vi.waitFor(() => expect(fake.toast.warning).toHaveBeenCalledTimes(1))
+    expect(fake.toast.warning.mock.calls[0][0]).toBe('A stop order is still open on SBIN.')
+    await closeAllDockPositions(ctx())
+    await vi.waitFor(() => expect(fake.toast.warning).toHaveBeenCalledTimes(2))
+    expect(fake.api.cancelOrder).not.toHaveBeenCalled()
   })
 })

@@ -24,13 +24,14 @@ const fake = vi.hoisted(() => ({
     historyPress: ReturnType<typeof vi.fn>
   }[],
   toast: vi.fn(),
+  warning: vi.fn(),
   api: {
     cancelOrder: vi.fn(),
     closePosition: vi.fn(),
   },
 }))
 vi.mock('@/utils/toast', () => ({
-  showToast: { success: fake.toast, error: fake.toast, info: fake.toast },
+  showToast: { success: fake.toast, error: fake.toast, info: fake.toast, warning: fake.warning },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
 // The ticket itself is tested on its own; here only what it was opened with.
@@ -164,6 +165,7 @@ async function mount(bridge: ChartOrderBridge | null, appMode: 'live' | 'analyze
 beforeEach(() => {
   fake.owners.length = 0
   fake.toast.mockClear()
+  fake.warning.mockClear()
   fake.api.cancelOrder.mockReset().mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockReset().mockResolvedValue({ status: 'success' })
 })
@@ -214,6 +216,9 @@ describe('order rows in the chart menu', () => {
     )
     expect(fake.api.closePosition).toHaveBeenCalledTimes(1)
     expect(bridge.actions.refresh).toHaveBeenCalled()
+    // Desktop (#253): the open stops are looked up, here with no order book to read.
+    await waitFor(() => expect(fake.warning).toHaveBeenCalledTimes(1))
+    expect(fake.warning.mock.calls[0][0]).toBe('Open stop orders could not be checked.')
   })
 
   it('says sandbox in analyzer mode and leaves the destination to the server', async () => {

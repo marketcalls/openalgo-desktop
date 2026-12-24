@@ -109,7 +109,9 @@ resize it.
 
 From a row you can cancel or modify a working order, close one position (that
 row only), or click the row to chart its symbol. **Cancel all** and **Close
-all** sit in the header behind a confirmation. Rows update from your broker's
+all** sit in the header behind a confirmation. A close leaves your stop orders
+as they are and tells you which are still open on the symbol
+([chapter 14](../14-positions-holdings/README.md#closing-a-position)). Rows update from your broker's
 order stream and are checked against the order book shortly after.
 
 The dock's cancel, modify and close are the app acting for you, so Semi-Auto

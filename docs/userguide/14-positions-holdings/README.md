@@ -61,6 +61,24 @@ then says the position was closed, or why not.
 **All positions**: choose **Close All**, then confirm: "This will close all N
 open positions at market price. This action cannot be undone."
 
+**Stop orders stay.** Closing a position does not cancel the SL and SL-M
+orders you have on that symbol. One left behind can trigger later, when you
+hold nothing, and open a new position the other way. So after a close,
+OpenAlgo reads your order book and names each stop order that is still open,
+for example:
+
+> A stop order is still open on SBIN. SELL 100 MIS, trigger 795.5. If it
+> triggers while you hold no position, it opens a new one. Cancel it in the
+> order book if you do not want that.
+
+After **Close All** one message names them all (the first five, then a count).
+No message means that none was left. "Open stop orders could not be checked"
+means that the order book did not answer: look at it yourself. The same
+message comes after a close from the chart, the terminal's dock and the
+scalping terminal (**Close**, **Close All** and F6), in Live and in Analyzer
+mode. GTT triggers are not checked: look at the GTT page. A close by a
+strategy, a workflow, the Agent, a message bot or an API client shows nothing.
+
 From the API, `closeposition` closes every open position:
 
 ```json

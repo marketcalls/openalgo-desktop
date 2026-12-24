@@ -47,6 +47,13 @@ system is as before.
   position again for a few seconds, and its close button would have sent a
   real order for a sandbox position. The old position is no longer drawn, and
   its close button sends nothing.
+- **Closing a position tells you which stop orders are still open on it**
+  (#253). A stop order you placed stays when its position is closed, and can
+  open a new position the other way when it triggers later. Now a message names
+  each one after a close on the Positions page, the chart, the terminal's dock
+  or the scalping terminal, after Close All and F6 too, in Live and in Analyzer
+  mode. Nothing is cancelled for you. If the order book cannot be read, the
+  message says so.
 - **A switch between Live and Analyzer never leaves the other mode's money on
   screen.** The Dashboard and the P&L Tracker clear their figures at once and
   read again; when that read fails they show `--`. The GTT tab and the stops on

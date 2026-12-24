@@ -47,6 +47,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { BOOK_EVENTS, buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { arrowMayTrade } from '@/lib/trading/orderKeys'
+import { onInstrument, tellRestingStops } from '@/lib/trading/restingStops'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -842,6 +843,8 @@ export default function Scalping() {
   const doCloseAll = useCallback(async () => {
     try {
       const res = await scalpingApi.closeAll()
+      const closed = (res.results ?? []).filter((r) => r.status === 'success').map((r) => r.symbol)
+      if (closed.length > 0) void tellRestingStops((o) => closed.includes(o.symbol), appMode)
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
@@ -878,7 +881,8 @@ export default function Scalping() {
           quantity: Math.abs(row.netQty),
           product: row.product,
         })
-        if (res.status !== 'success' && appMode === 'live') {
+        if (res.status === 'success') void tellRestingStops(onInstrument(row), appMode)
+        else if (appMode === 'live') {
           showToast.error(res.message ?? 'Close failed', 'orders')
         }
       } catch (e) {

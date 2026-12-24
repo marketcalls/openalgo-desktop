@@ -16,27 +16,39 @@
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PHONE_QUERY } from '@/lib/breakpoints'
-import { render, screen, userEvent, within } from '@/test/test-utils'
+import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import type { Position } from '@/types/trading'
 
 const mocks = vi.hoisted(() => ({
   getPositions: vi.fn(),
   closePosition: vi.fn(),
+  closeAllPositions: vi.fn(),
+  getOrders: vi.fn(),
+  warning: vi.fn(),
 }))
 
 vi.mock('@/api/trading', () => ({
   tradingApi: {
     getPositions: mocks.getPositions,
     closePosition: mocks.closePosition,
-    closeAllPositions: vi.fn(),
+    closeAllPositions: mocks.closeAllPositions,
+    getOrders: mocks.getOrders,
   },
 }))
 
-vi.mock('@/stores/authStore', () => ({
-  useAuthStore: () => ({ apiKey: 'test-api-key', user: { broker: 'zerodha' } }),
+vi.mock('@/stores/authStore', () => {
+  const state = { apiKey: 'test-api-key', user: { broker: 'zerodha' } }
+  return { useAuthStore: Object.assign(() => state, { getState: () => state }) }
+})
+
+vi.mock('@/stores/themeStore', () => ({
+  onModeChange: () => () => {},
+  useThemeStore: { getState: () => ({ appMode: 'live' }) },
 }))
 
-vi.mock('@/stores/themeStore', () => ({ onModeChange: () => () => {} }))
+vi.mock('@/utils/toast', () => ({
+  showToast: { success: vi.fn(), error: vi.fn(), warning: mocks.warning },
+}))
 
 // The live-price hook owns the WebSocket. Pass the positions straight through
 // so the table renders exactly what the API returned.
@@ -135,6 +147,34 @@ describe('Positions close button', () => {
     // Nothing on the row can reach the endpoint, so the engine is never asked
     // to exit a position that is not there, and no alert can be raised for it.
     expect(mocks.closePosition).not.toHaveBeenCalled()
+  })
+
+  // Desktop (#253): a stop left behind can open a new position.
+  it('tells of a stop order still open after Close and after Close All', async () => {
+    mocks.closePosition.mockResolvedValue({ status: 'success' })
+    mocks.closeAllPositions.mockResolvedValue({ status: 'success' })
+    const stop = {
+      ...OPEN_POSITION,
+      action: 'BUY',
+      quantity: 75,
+      pricetype: 'SL',
+      order_status: 'open',
+    }
+    mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders: [stop] } })
+    const user = userEvent.setup()
+    await renderPositions([OPEN_POSITION])
+    const said = `A stop order is still open on ${OPEN_POSITION.symbol}.`
+
+    await user.click(screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` }))
+    await waitFor(() => expect(mocks.warning).toHaveBeenCalledTimes(1))
+    expect(mocks.warning.mock.calls[0][0]).toBe(said)
+
+    await user.click(screen.getAllByRole('button', { name: 'Close All' })[0])
+    await user.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close All' })
+    )
+    await waitFor(() => expect(mocks.warning).toHaveBeenCalledTimes(2))
+    expect(mocks.warning.mock.calls[1][0]).toBe(said)
   })
 
   it('keeps the closed row and its realised P&L visible', async () => {

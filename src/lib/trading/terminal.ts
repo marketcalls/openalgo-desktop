@@ -128,6 +128,7 @@ import {
 } from './priceAxis'
 import { parseRangeChoice, type RangeChoice, serializeRangeChoice } from './rangeChoice'
 import { replayTiming } from './replayTiming'
+import { onInstrument, tellRestingStops } from './restingStops'
 // Desktop: a Semi-Auto chart order waits in Action Center (docs-43).
 import { isQueuedForApproval, queueAwareFetch } from './semiAutoQueue'
 import {
@@ -2466,19 +2467,22 @@ export class TradingTerminal {
     }
     const qty = Math.abs(this.position.net)
     const side: OrderSide = this.position.net > 0 ? 'SELL' : 'BUY'
+    const { symbol, exchange } = this.sym
+    const mode = this.tradeMode()
     try {
       // Square off with a plain market placeorder (opposite side, position qty) —
       // never placesmartorder.
       await this.trade.place({
-        symbol: this.sym.symbol,
-        exchange: this.sym.exchange,
+        symbol,
+        exchange,
         side,
         type: 'MARKET',
         qty,
         product: (this.position.product || this.product) as 'CNC' | 'NRML' | 'MIS',
-        mode: this.tradeMode(),
+        mode,
       })
       this.toast('position closed', 'ok')
+      void tellRestingStops(onInstrument({ symbol, exchange }), mode)
       this.pollBook()
     } catch (e) {
       if (isQueuedForApproval(e)) this.toast(e.message)

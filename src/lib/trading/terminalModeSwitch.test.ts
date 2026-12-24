@@ -10,6 +10,12 @@ import type { Bar, SeriesApi } from 'openalgo-charts'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type SymbolView, TradingTerminal } from './terminal'
 
+const tellRestingStops = vi.hoisted(() => vi.fn())
+vi.mock('./restingStops', async (real) => ({
+  ...(await real<typeof import('./restingStops')>()),
+  tellRestingStops,
+}))
+
 type State = {
   price: SeriesApi
   sym: SymbolView
@@ -46,6 +52,7 @@ const ORDER = {
 const terminals: TradingTerminal[] = []
 
 beforeEach(() => {
+  tellRestingStops.mockClear()
   localStorage.clear()
   const context = new Proxy(
     {
@@ -126,6 +133,20 @@ describe('the chart after a switch between Live and Analyzer', () => {
       qty: 100,
       mode: 'analyzer',
     })
+    // Desktop (#253): and tells of the stops still open on the symbol.
+    expect(tellRestingStops).toHaveBeenCalledWith(expect.any(Function), 'analyzer')
+    const onClosed = tellRestingStops.mock.calls[0][0]
+    expect(onClosed({ symbol: 'SBIN', exchange: 'NSE' })).toBe(true)
+    expect(onClosed({ symbol: 'SBIN', exchange: 'BSE' })).toBe(false)
+  })
+
+  it('tells of no stops when the close was not sent', async () => {
+    const { state, books } = mount()
+    books.positions.mockResolvedValue({ data: [HELD] })
+    await state.pollBook()
+    books.place.mockRejectedValue(new Error('refused'))
+    await state.exitPosition()
+    expect(tellRestingStops).not.toHaveBeenCalled()
   })
 
   it("does not draw the old mode's position when its answer arrives late", async () => {

@@ -52,6 +52,7 @@ import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { csvFileName } from '@/lib/csvFileName'
+import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { onModeChange } from '@/stores/themeStore'
@@ -459,11 +460,7 @@ export default function Positions() {
 
   const handleClosePosition = async (position: Position) => {
     try {
-      const response = await tradingApi.closePosition(
-        position.symbol,
-        position.exchange,
-        position.product
-      )
+      const response = await closePositionAndTell(position)
       if (response.status === 'success') {
         showToast.success(response.message || `Position closed for ${position.symbol}`, 'positions')
         fetchPositions(true)
@@ -477,7 +474,7 @@ export default function Positions() {
 
   const handleCloseAllPositions = async () => {
     try {
-      const response = await tradingApi.closeAllPositions()
+      const response = await closeAllPositionsAndTell()
       if (response.status === 'success') {
         // Toast handled by close_position_event socket
         fetchPositions(true)
