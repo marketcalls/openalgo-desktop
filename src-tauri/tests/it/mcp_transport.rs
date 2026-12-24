@@ -142,11 +142,7 @@ async fn send(w: &mut (impl AsyncWriteExt + Unpin), v: Value) {
 async fn stdio_bridge_speaks_mcp_to_the_running_app() {
     let capture = Capture::default();
     let sink = capture.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || sink.clone())
-        .with_max_level(tracing::Level::DEBUG)
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _capturing = crate::log_support::capture(tracing::Level::DEBUG, move || sink.clone());
 
     let m = M::new().await;
     m.h.analyze(true);

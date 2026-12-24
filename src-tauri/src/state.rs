@@ -11,7 +11,7 @@ use crate::config::ServerConfig;
 use crate::db::duckdb::DuckDb;
 use crate::db::sqlite::logs::LogsDb;
 use crate::db::sqlite::SqliteDb;
-use crate::error::Result;
+use crate::error::{AppError, Result};
 use crate::events::subscribers::{SocketEmitter, UiEmitter};
 use crate::events::EventBus;
 use crate::security::keystore::KeyStore;
@@ -207,20 +207,21 @@ pub struct AppState {
     pub account_rules: crate::security::account_rules::AccountRules,
 }
 
-/// Health alert type raised when Historify had to drop an unreplayable WAL.
-pub const HISTORIFY_RECOVERY_ALERT: &str = "historify_wal_recovered";
-
-/// Tell the trader, on the health page, that unsaved Historify changes from
-/// the last session were lost. The detail is already in the log.
-pub fn report_historify_recovery(logs: &LogsDb, now: DateTime<Utc>) {
+/// Tell the trader, on the health page, what Historify had to open without.
+/// The detail is already in the log.
+pub fn report_historify_recovery(
+    logs: &LogsDb,
+    recovery: &crate::db::duckdb::recovery::Recovery,
+    now: DateTime<Utc>,
+) {
     let raised = logs.conn().and_then(|c| {
         crate::db::sqlite::monitor::raise_alert(
             &c,
             &crate::db::sqlite::monitor::AlertRow {
-                alert_type: HISTORIFY_RECOVERY_ALERT.into(),
+                alert_type: recovery.alert_type().into(),
                 severity: "warn".into(),
                 metric_name: "historify_recovery".into(),
-                message: crate::db::duckdb::WAL_RECOVERED.into(),
+                message: recovery.message(),
                 ..Default::default()
             },
             now,
@@ -277,16 +278,20 @@ impl Stores {
     fn open(data_dir: &Path, opts: &OpenOptions) -> Result<Self> {
         crate::security::fsperm::ensure_private_dir(data_dir)?;
         let security = Arc::new(SecurityManager::open(data_dir, opts.keystore.clone())?);
-        let sqlite = Arc::new(SqliteDb::new(&data_dir.join("openalgo.db"))?);
-        let logs = Arc::new(LogsDb::new(&data_dir.join("logs.db"))?);
+        let store = AppError::of_store;
+        let sqlite = Arc::new(
+            SqliteDb::new(&data_dir.join("openalgo.db")).map_err(|e| store("openalgo.db", e))?,
+        );
+        let logs =
+            Arc::new(LogsDb::new(&data_dir.join("logs.db")).map_err(|e| store("logs.db", e))?);
         {
             let main = sqlite.conn()?;
             logs.import_from_main(&main)?;
         }
         let duck_path = data_dir.join("historify.duckdb");
-        let duckdb = Arc::new(DuckDb::new(&duck_path)?);
-        if duckdb.recovery().is_some() {
-            report_historify_recovery(&logs, opts.clock.now());
+        let duckdb = Arc::new(DuckDb::new(&duck_path).map_err(|e| store("historify.duckdb", e))?);
+        if let Some(recovery) = duckdb.recovery() {
+            report_historify_recovery(&logs, recovery, opts.clock.now());
         }
         crate::security::fsperm::restrict_db_files(&duck_path)?;
         crate::db::sqlite::data_migrations::run(&sqlite, &security)?;
@@ -408,9 +413,10 @@ impl AppState {
             .connect_timeout(Duration::from_secs(10))
             .pool_idle_timeout(Duration::from_secs(90))
             .build()?;
-        let sandbox_db = Arc::new(crate::sandbox::SandboxDb::open(
-            &data_dir.join("sandbox.db"),
-        )?);
+        let sandbox_db = Arc::new(
+            crate::sandbox::SandboxDb::open(&data_dir.join("sandbox.db"))
+                .map_err(|e| AppError::of_store("sandbox.db", e.into()))?,
+        );
         crate::security::fsperm::restrict_db_files(&data_dir.join("sandbox.db"))?;
         let symbols = opts.brokers.symbols();
         let freeze = crate::services::freeze_qty_service::FreezeLimits::loaded(&stores.sqlite);
@@ -895,21 +901,27 @@ mod shutdown_tests;
 #[cfg(test)]
 mod recovery_alert_tests {
     use super::*;
+    use crate::db::duckdb::recovery::{Lost, Recovery, WAL_RECOVERED};
 
     #[test]
     fn historify_recovery_is_raised_as_a_health_alert_in_trader_words() {
         let dir = tempfile::tempdir().unwrap();
         let logs = LogsDb::new(&dir.path().join("logs.db")).unwrap();
-        report_historify_recovery(&logs, Utc::now());
-        report_historify_recovery(&logs, Utc::now());
+        let recovery = Recovery {
+            lost: Lost::RecentChanges,
+            moved_to: dir.path().join("historify.duckdb.wal.unreplayable-1"),
+            reason: "IO Error".into(),
+        };
+        report_historify_recovery(&logs, &recovery, Utc::now());
+        report_historify_recovery(&logs, &recovery, Utc::now());
         let c = logs.conn().unwrap();
         let alerts = crate::db::sqlite::monitor::active_alerts(&c).unwrap();
         let ours: Vec<_> = alerts
             .iter()
-            .filter(|a| a.alert_type == HISTORIFY_RECOVERY_ALERT)
+            .filter(|a| a.alert_type == "historify_wal_recovered")
             .collect();
         assert_eq!(ours.len(), 1, "a repeat refreshes the open alert");
-        assert_eq!(ours[0].message, crate::db::duckdb::WAL_RECOVERED);
+        assert_eq!(ours[0].message, WAL_RECOVERED);
         for word in ["WAL", "DuckDB", "replay", "rror"] {
             assert!(!ours[0].message.contains(word), "{}", word);
         }

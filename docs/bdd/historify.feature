@@ -352,14 +352,18 @@ Feature: Historify
     When OpenAlgo is opened again
     Then the watchlist is there
 
-  # Source: src-tauri/src/db/duckdb/mod.rs
-  # Test: src-tauri/src/db/duckdb/mod.rs "other_open_errors_are_not_swallowed"
+  # Source: src-tauri/src/db/duckdb/recovery.rs
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/src/db/duckdb/recovery/tests.rs "a_damaged_file_is_set_aside_and_an_empty_store_opens"
+  # Test: src-tauri/src/db/duckdb/recovery/tests.rs "a_file_that_is_not_damaged_is_never_moved"
+  # Test: src-tauri/tests/it/data_upgrade.rs "a_damaged_historify_file_does_not_stop_the_app"
   @FR-HIS-32
-  Scenario: A damaged file is not replaced
-    Given `historify.duckdb` is not a database file any more
-    When OpenAlgo opens the store
-    Then opening it fails
-    And the files beside it are left as they are
+  Scenario: A damaged Historify file does not stop OpenAlgo
+    Given `historify.duckdb` is damaged
+    When OpenAlgo is opened
+    Then OpenAlgo opens with an empty Historify
+    And the damaged file is kept in the data folder under another name
+    And the Health page names that file and says what to do
 
   # Source: src-tauri/src/db/duckdb/migrations.rs
   # Test: src-tauri/tests/it/historify.rs "desktop_v1_file_is_converted_to_the_web_schema_with_its_rows"

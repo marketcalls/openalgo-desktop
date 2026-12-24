@@ -6,6 +6,7 @@
 //! `Display` or `Debug`, and no trader-facing message.
 
 use super::master;
+use crate::log_support;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Router;
@@ -37,15 +38,11 @@ impl Write for Captured {
     }
 }
 
-fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
+fn capture() -> (Captured, log_support::Capturing) {
     let c = Captured::default();
     let w = c.clone();
-    let sub = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || w.clone())
-        .finish();
-    (c, tracing::subscriber::set_default(sub))
+    let on = log_support::capture(tracing::Level::TRACE, move || w.clone());
+    (c, on)
 }
 
 fn clean(what: &str, text: &str) {

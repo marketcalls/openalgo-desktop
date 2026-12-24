@@ -612,6 +612,49 @@ mod tests {
         assert!(revoked(ctx, "zerodha"));
     }
 
+    /// openalgo#2682: a stored session the broker says has ended is revoked,
+    /// so its token does not stay behind and Select Broker offers a login. A
+    /// broker that does not say so (an outage, a timeout, an unnamed error)
+    /// ends nothing, and neither does its answer about a session that a new
+    /// sign-in has replaced meanwhile.
+    #[tokio::test]
+    async fn a_stored_session_ends_only_when_the_broker_says_so() {
+        let (t, b) = harness(ist(5, 10, 0, 0));
+        let ctx = &t.ctx;
+        sign_in(ctx, "deltaexchange");
+        ctx.set_broker_session(None);
+        *b.delta.funds_ok.lock() = false;
+        assert!(BrokerAuthService::try_resume(ctx).await.unwrap().is_none());
+        assert!(!revoked(ctx, "deltaexchange"), "it did not say why");
+        *b.delta.funds_ok.lock() = true;
+        *b.delta.session_ended.lock() = true;
+
+        // The answer comes after a new sign-in: that one stays.
+        let gate = Arc::new(tokio::sync::Semaphore::new(0));
+        *b.delta.funds_gate.lock() = Some(gate.clone());
+        let asked = *b.delta.funds_calls.lock();
+        let c = ctx.clone();
+        let check = tokio::spawn(async move { BrokerAuthService::try_resume(&c).await });
+        until("the broker to be asked", || {
+            *b.delta.funds_calls.lock() > asked
+        })
+        .await;
+        t.clock.set(ist(5, 10, 1, 0));
+        sign_in(ctx, "deltaexchange");
+        ctx.set_broker_session(None);
+        gate.add_permits(10);
+        assert!(check.await.unwrap().unwrap().is_none());
+        assert!(!revoked(ctx, "deltaexchange"), "a newer sign-in");
+
+        assert!(BrokerAuthService::try_resume(ctx).await.unwrap().is_none());
+        assert!(revoked(ctx, "deltaexchange"));
+        assert_eq!(stored(ctx), None);
+        // Nothing is left to ask about.
+        let asked = *b.delta.funds_calls.lock();
+        assert!(BrokerAuthService::try_resume(ctx).await.unwrap().is_none());
+        assert_eq!(*b.delta.funds_calls.lock(), asked);
+    }
+
     /// 14-N2: a continuous (crypto) session refreshes its master once when
     /// the UTC day turns, including across a clock jump; not again the same
     /// day, and never for an Indian broker. The refresh never interrupts

@@ -34,6 +34,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -386,7 +387,7 @@ pub fn dhan_error(v: &Value) -> Option<AppError> {
 pub fn error_for(error_type: &str, code: &str, message: &str) -> AppError {
     match (error_type, code) {
         ("Invalid_Authentication", _) | (_, "DH-901") | (_, "401") | (_, "807") | (_, "808")
-        | (_, "809") => session_expired(),
+        | (_, "809") => by_broker(session_expired()),
         (_, "805") | (_, "DH-904") => AppError::Broker(
             "Dhan is limiting requests right now. Wait a moment and try again.".into(),
         ),

@@ -503,64 +503,22 @@ pub async fn set_live(
 }
 
 /// POST /strategy/api/strategies/{sid}/kill_switch: lock the webhook, then
-/// flatten. The lock goes on first so a signal mid-flatten cannot re-enter.
+/// stop the open run.
 pub async fn kill_switch(State(ctx): Ctx, User(u): User, Path(sid): Path<String>) -> Response {
     let row = match resolve(&ctx, &u.username, &sid).await {
         Ok(r) => r,
         Err(r) => return *r,
     };
-    if let Err(e) = ctx
-        .strategy
-        .store
-        .set_webhook_locked(row.id, &u.username, true)
-    {
-        return store_error(e);
+    match ctx.strategy.kill_switch(&row).await {
+        Ok(k) => ok200(json!({
+            "webhook_locked": true,
+            "run_stopped": k.run_stopped,
+            "stop_pending": k.stop_pending,
+            "exits": k.exits,
+            "message": k.message,
+        })),
+        Err(e) => store_error(e),
     }
-    let run_id = row.current_run_id;
-    let (mut accepted, mut stop_pending, mut exits) = (false, false, vec![]);
-    if let Some(run_id) = run_id {
-        let r = ctx.strategy.stop_run(run_id, &u.username, "manual").await;
-        accepted = r.ok;
-        stop_pending = r.stop_pending;
-        exits = r.exits;
-        if !accepted {
-            tracing::error!(
-                "Kill switch on strategy {} locked the webhook but could not flatten run {}",
-                row.id,
-                run_id
-            );
-        }
-    }
-    let stopped = accepted && !stop_pending;
-    let flatten = if stopped {
-        " and open legs closed"
-    } else if accepted && stop_pending {
-        "; exit fills pending"
-    } else if stop_pending {
-        "; flatten refused, stop remains pending and can be retried"
-    } else {
-        ""
-    };
-    record(
-        &ctx,
-        row.id,
-        &u.username,
-        "webhook_locked",
-        &format!("Kill switch engaged{}", flatten),
-        crate::strategy::store::EventFields {
-            run_id,
-            severity: Some("critical"),
-            ..Default::default()
-        },
-    )
-    .await;
-    ok200(json!({
-        "webhook_locked": true,
-        "run_stopped": stopped,
-        "stop_pending": stop_pending,
-        "exits": exits,
-        "message": format!("Webhook locked{}", flatten),
-    }))
 }
 
 /// POST /strategy/api/strategies/{sid}/unlock_webhook

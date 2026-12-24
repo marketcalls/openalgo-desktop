@@ -19,15 +19,17 @@
 //! until a checkpoint folds it into the file. Some WAL records cannot be
 //! replayed by DuckDB 1.5.6 (see `migrations::run`), and one such record
 //! made the store unopenable. So the migrations never leave a WAL behind,
-//! [`HistorifyDb::close`] checkpoints, and an open that fails while
-//! replaying the WAL moves the WAL aside (never deleting it) and opens the
-//! last checkpointed state, reporting it through [`HistorifyDb::recovery`].
+//! [`HistorifyDb::close`] checkpoints, and an open that fails on the WAL or
+//! on a damaged file moves that file aside (never deleting it) and opens
+//! without it, reporting it through [`HistorifyDb::recovery`] (`recovery`).
 
 pub mod migrations;
+pub mod recovery;
 
 use crate::error::{AppError, Result};
 use duckdb::{Config, Connection};
 use parking_lot::Mutex;
+use recovery::Recovery;
 use std::ops::{Deref, DerefMut};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -37,24 +39,6 @@ use std::sync::Arc;
 pub const STORE_UNAVAILABLE: &str =
     "The Historify database is not available. Restart OpenAlgo and try again.";
 
-/// Trader-facing text after an unreplayable WAL was moved aside.
-pub const WAL_RECOVERED: &str = "OpenAlgo did not close cleanly last time, and some unsaved \
-     Historify changes from that session could not be recovered. Historify has been reopened \
-     with the data saved before then. Check your Historify watchlist and download any recent \
-     data again if it is missing.";
-
-/// The marker DuckDB puts in the error when replaying the WAL fails.
-const WAL_REPLAY_ERROR: &str = "Failure while replaying WAL file";
-
-/// An unreplayable WAL found at open and moved aside.
-#[derive(Debug, Clone, PartialEq)]
-pub struct WalRecovery {
-    /// Where the WAL now lives (kept for diagnosis, never deleted).
-    pub moved_to: PathBuf,
-    /// DuckDB's reason for refusing it.
-    pub reason: String,
-}
-
 struct Inner {
     root: Mutex<Option<Connection>>,
     /// Set by [`HistorifyDb::seal`]: no new borrows, root still open.
@@ -62,7 +46,7 @@ struct Inner {
     write_lock: Mutex<()>,
     live: AtomicUsize,
     path: PathBuf,
-    recovery: Option<WalRecovery>,
+    recovery: Option<Recovery>,
 }
 
 /// Shared handle to the Historify database.
@@ -112,11 +96,24 @@ fn config() -> Result<Config> {
 
 impl HistorifyDb {
     /// Open (or create) the database file and bring its schema up to date.
-    /// A WAL that DuckDB cannot replay is moved aside first (see
-    /// [`Self::recovery`]); any other open error is returned as is.
+    /// A WAL that DuckDB cannot replay, or a damaged file, is moved aside
+    /// first (see [`Self::recovery`]); any other error is returned as is,
+    /// with the files where they were.
     pub fn new(path: &Path) -> Result<Self> {
+        match Self::open_migrated(path, None) {
+            Err(e) if recovery::is_damaged(&e) => {
+                let moved = recovery::move_damaged_aside(path, e.to_string())?;
+                Self::open_migrated(path, Some(moved))
+            }
+            opened => opened,
+        }
+    }
+
+    /// Open the file and migrate it. `earlier` is what an open before this
+    /// one moved aside.
+    fn open_migrated(path: &Path, earlier: Option<Recovery>) -> Result<Self> {
         let (root, recovery) = open_root(path)?;
-        let db = Self::from_root(root, path.to_path_buf(), recovery);
+        let db = Self::from_root(root, path.to_path_buf(), earlier.or(recovery));
         {
             let c = db.conn()?;
             let _w = db.inner.write_lock.lock();
@@ -136,7 +133,7 @@ impl HistorifyDb {
         Ok(db)
     }
 
-    fn from_root(root: Connection, path: PathBuf, recovery: Option<WalRecovery>) -> Self {
+    fn from_root(root: Connection, path: PathBuf, recovery: Option<Recovery>) -> Self {
         Self {
             inner: Arc::new(Inner {
                 root: Mutex::new(Some(root)),
@@ -153,8 +150,8 @@ impl HistorifyDb {
         &self.inner.path
     }
 
-    /// Set when this open had to move an unreplayable WAL aside.
-    pub fn recovery(&self) -> Option<&WalRecovery> {
+    /// Set when this open had to move a file aside.
+    pub fn recovery(&self) -> Option<&Recovery> {
         self.inner.recovery.as_ref()
     }
 
@@ -262,50 +259,24 @@ pub fn wal_path(path: &Path) -> PathBuf {
     PathBuf::from(p)
 }
 
-fn is_wal_replay_error(e: &duckdb::Error) -> bool {
-    e.to_string().contains(WAL_REPLAY_ERROR)
-}
-
-/// Open the root connection. Only a WAL replay failure is recovered from:
-/// the WAL is renamed to `<db>.wal.unreplayable-<UTC time>` and the open
-/// retried once. Every other error is returned unchanged.
-fn open_root(path: &Path) -> Result<(Connection, Option<WalRecovery>)> {
+/// Open the root connection. A WAL that cannot be replayed is moved aside
+/// and the open retried once; every other error is returned unchanged.
+fn open_root(path: &Path) -> Result<(Connection, Option<Recovery>)> {
     let err = match Connection::open_with_flags(path, config()?) {
         Ok(c) => return Ok((c, None)),
         Err(e) => e,
     };
-    let wal = wal_path(path);
-    if !is_wal_replay_error(&err) || !wal.exists() {
+    if !recovery::is_wal_replay_error(&err) || !wal_path(path).exists() {
         return Err(err.into());
     }
-    let reason = err.to_string();
-    let moved_to = aside_path(&wal);
-    std::fs::rename(&wal, &moved_to)?;
-    tracing::warn!(
-        "Historify could not replay its write-ahead log after an unclean exit; moved it to {} \
-         and opened the last checkpointed state. Reason: {}",
-        moved_to.display(),
-        reason
-    );
+    let moved = recovery::move_wal_aside(path, err.to_string())?;
     let c = Connection::open_with_flags(path, config()?)?;
-    Ok((c, Some(WalRecovery { moved_to, reason })))
-}
-
-/// A name next to the WAL that no earlier recovery used.
-fn aside_path(wal: &Path) -> PathBuf {
-    let stamp = chrono::Utc::now().format("%Y%m%d-%H%M%S");
-    let base = format!("{}.unreplayable-{}", wal.display(), stamp);
-    let mut candidate = PathBuf::from(&base);
-    let mut n = 1;
-    while candidate.exists() {
-        candidate = PathBuf::from(format!("{}-{}", base, n));
-        n += 1;
-    }
-    candidate
+    Ok((c, Some(moved)))
 }
 
 #[cfg(test)]
 mod tests {
+    use super::recovery::{is_wal_replay_error, Lost, WAL_REPLAY_ERROR};
     use super::*;
 
     #[test]
@@ -463,6 +434,7 @@ mod tests {
 
         let db = HistorifyDb::new(&path).unwrap();
         let rec = db.recovery().cloned().expect("recovery reported");
+        assert_eq!(rec.lost, Lost::RecentChanges);
         assert!(rec.reason.contains(WAL_REPLAY_ERROR));
         assert!(!wal_path(&path).exists() || wal_len(&path) == 0);
         assert_eq!(aside_files(dir.path()), vec![rec.moved_to.clone()]);
@@ -478,17 +450,6 @@ mod tests {
         let again = HistorifyDb::new(&path).unwrap();
         assert!(again.recovery().is_none());
         assert!(rec.moved_to.exists());
-    }
-
-    #[test]
-    fn other_open_errors_are_not_swallowed() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("historify.duckdb");
-        std::fs::write(&path, b"this is not a database file at all, not even close").unwrap();
-        std::fs::write(wal_path(&path), b"wal").unwrap();
-        assert!(HistorifyDb::new(&path).is_err());
-        assert_eq!(std::fs::read(wal_path(&path)).unwrap(), b"wal");
-        assert!(aside_files(dir.path()).is_empty());
     }
 
     #[test]

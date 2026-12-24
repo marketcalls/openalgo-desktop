@@ -203,5 +203,6 @@ pub async fn calculate_margin(
         total_margin_required: py_round(total, 2),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: None,
     })
 }

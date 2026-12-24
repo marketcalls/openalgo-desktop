@@ -311,6 +311,25 @@ describe('PnLTracker', () => {
     click.mockRestore()
   })
 
+  it('says in the report itself what the figures leave out, until a read is complete', async () => {
+    const partial = pnlResponse([[T0, 100]], [[T0, 0]])
+    Object.assign(partial.data, {
+      positions_read: false,
+      symbols_left_out: [{ symbol: 'INFY', exchange: 'NSE' }],
+    })
+    nextResponse = partial
+    render(<PnLTracker />)
+    const note = await screen.findByRole('status')
+    expect(note).toHaveTextContent('INFY (NSE)')
+    // Inside the part a screenshot takes, so a shared picture says it too.
+    const report = chart().host.closest('section')?.parentElement
+    expect(report).toContainElement(note)
+
+    nextResponse = pnlResponse([[T0, 100]], [[T0, 0]])
+    fireEvent.click(screen.getByRole('button', { name: 'Refresh' }))
+    await waitFor(() => expect(screen.queryByText(/not complete/)).toBeNull())
+  })
+
   it('reads -- until a read succeeds, and a failed Refresh keeps the last figures', async () => {
     let pnlReply: { ok: boolean; body: unknown } = { ok: false, body: {} }
     vi.stubGlobal(

@@ -5,6 +5,7 @@
 //! other test crates through the `test-support` feature.
 
 use super::common::mapping::{Exchange, Product};
+use super::common::session_refusal;
 use super::common::streaming::{
     BrokerFeed, FeedEvent, FeedSubscription, Message, OrderFeed, OrderUpdate, WsRequest,
 };
@@ -147,6 +148,8 @@ pub struct MockBroker {
     pub symbols: SymbolResolver,
     /// Back-compat switch: when false, `get_funds` fails like an expired token.
     pub funds_ok: Mutex<bool>,
+    /// `get_funds` answers as a broker that says the session has ended.
+    pub session_ended: Mutex<bool>,
     /// Credentials passed to the last `authenticate` call.
     pub last_auth: Mutex<Option<BrokerCredentials>>,
     pub funds_calls: Mutex<u32>,
@@ -273,6 +276,7 @@ impl MockBroker {
             id,
             symbols,
             funds_ok: Mutex::new(true),
+            session_ended: Mutex::new(false),
             last_auth: Mutex::new(None),
             funds_calls: Mutex::new(0),
             calls: Mutex::new(Vec::new()),
@@ -673,6 +677,11 @@ impl Broker for MockBroker {
         let gate = self.funds_gate.lock().clone();
         if let Some(g) = gate {
             let _released = g.acquire().await;
+        }
+        if *self.session_ended.lock() {
+            return Err(session_refusal::by_broker(AppError::Auth(
+                "Your Mock session has expired. Log in again.".into(),
+            )));
         }
         if !*self.funds_ok.lock() || auth.raw() != "mock-access-token" {
             return Err(AppError::Broker(

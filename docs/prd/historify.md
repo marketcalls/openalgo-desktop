@@ -68,9 +68,9 @@ reads this store ([options-and-analysis-tools.md](options-and-analysis-tools.md)
 
 - **FR-HIS-28** Everything is stored in `historify.duckdb` in OpenAlgo's data folder, and a change is saved whole or not at all. (`src-tauri/src/db/duckdb/mod.rs`)
 - **FR-HIS-29** Closing OpenAlgo stops the downloads cleanly, and an interrupted job comes back paused, to be resumed without downloading saved symbols again. (`src-tauri/src/historify/jobs/processor.rs`)
-- **FR-HIS-30** After a crash the store opens again with everything saved before; changes that cannot be recovered are set aside in a file, never deleted. (`src-tauri/src/db/duckdb/mod.rs`)
+- **FR-HIS-30** After a crash the store opens again with everything saved before; changes that cannot be recovered are set aside in a file, never deleted. (`src-tauri/src/db/duckdb/recovery.rs`)
 - **FR-HIS-31** When changes could not be recovered, the Health page says so in plain words and tells the trader what to check. (`src-tauri/src/state.rs`)
-- **FR-HIS-32** A database file that is damaged in another way stops OpenAlgo from opening; the file is left as it is and never replaced by an empty one. (`src-tauri/src/db/duckdb/mod.rs`)
+- **FR-HIS-32** A damaged database file does not stop OpenAlgo from opening: the file is set aside in the data folder, never deleted, Historify starts empty, and the Health page names the file and says what to do. A file that cannot be opened for another reason (in use, no permission, a full disk) stays where it is and OpenAlgo says why it did not open. (`src-tauri/src/db/duckdb/recovery.rs`)
 - **FR-HIS-33** A store written by an earlier version of the app or by OpenAlgo web opens with its rows. (`src-tauri/src/db/duckdb/migrations.rs`)
 - **FR-HIS-34** Historify answers only the signed-in trader, and a change needs the page's own token. (`src-tauri/src/server/routes/historify/mod.rs`)
 

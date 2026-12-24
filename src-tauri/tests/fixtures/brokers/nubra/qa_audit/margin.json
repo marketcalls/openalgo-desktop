@@ -11,7 +11,8 @@
       },
       "total_margin_required": 191662.35,
       "span_margin": 191578.14,
-      "exposure_margin": 0.0
+      "exposure_margin": 0.0,
+      "total_charges": 84.22
     },
     {
       "name": "a charges-only requirement",
@@ -23,7 +24,8 @@
       },
       "total_margin_required": 135.65,
       "span_margin": 0.0,
-      "exposure_margin": 0.0
+      "exposure_margin": 0.0,
+      "total_charges": 135.66
     }
   ],
   "refused": {

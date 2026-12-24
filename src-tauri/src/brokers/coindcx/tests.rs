@@ -6,13 +6,16 @@
 use super::mapping::{map_order, to_number, Kind, Row};
 use super::master_contract::{self as mc, assemble, MasterRow};
 use super::orders::{futures_payload, spot_payload, tradable, Tradable};
-use super::stream_relay::StreamKind;
-use super::streaming::{channels, depth_name, kind_of, Fields, Merged};
+use super::stream_relay::{self, Endpoints, Seeder, StreamKind};
+use super::streaming::{channels, depth_name, kind_of, CoinDcxFeed, Fields, Merged};
 use crate::brokers::common::mapping::Exchange;
-use crate::brokers::common::streaming::FeedMode;
+use crate::brokers::common::streaming::{
+    BrokerFeed, FeedEvent, FeedMode, FeedSubscription, NormalizedTick,
+};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 fn option(over: Value) -> Value {
     let mut base = json!({
@@ -532,34 +535,114 @@ fn spot_and_futures_channels_per_mode() {
 #[test]
 fn merging_widens_the_range_and_derives_the_close() {
     let mut m = Merged::default();
-    m.merge(
-        Fields {
-            ltp: Some(100.0),
-            high: Some(110.0),
-            low: Some(90.0),
-            change_percent: Some(25.0),
-            ..Default::default()
-        },
-        true,
-    );
+    m.seed(Fields {
+        ltp: Some(100.0),
+        high: Some(110.0),
+        low: Some(90.0),
+        change_percent: Some(25.0),
+        ..Default::default()
+    });
     assert_eq!(m.close, Some(80.0));
     assert_eq!(m.change(), Some(20.0));
-    m.merge(
-        Fields {
-            ltp: Some(120.0),
-            ..Default::default()
-        },
-        false,
-    );
+    m.merge(Fields {
+        ltp: Some(120.0),
+        ..Default::default()
+    });
     assert_eq!((m.f.high, m.f.low), (Some(120.0), Some(90.0)));
     // The change follows the last percentage, as the web's merge.
     assert_eq!(m.close, Some(80.0));
-    m.merge(
-        Fields {
-            ltp: Some(85.0),
-            ..Default::default()
-        },
-        false,
-    );
+    m.merge(Fields {
+        ltp: Some(85.0),
+        ..Default::default()
+    });
     assert_eq!(m.f.low, Some(85.0));
+}
+
+/// The feed holding `BTCINR` (spot) at `mode`, connected.
+fn spot_feed(mode: FeedMode) -> (CoinDcxFeed, FeedSubscription) {
+    struct NoSeed;
+    #[async_trait::async_trait]
+    impl Seeder for NoSeed {
+        async fn seed(&self, _: StreamKind, _: &str) -> Option<Value> {
+            None
+        }
+    }
+    let mut feed = CoinDcxFeed::new(Endpoints::default(), Arc::new(NoSeed));
+    feed.on_connected();
+    let sub = FeedSubscription {
+        symbol: "BTCINR".into(),
+        exchange: "CRYPTO".into(),
+        token: "S:I-BTC_INR".into(),
+        brsymbol: "BTCINR".into(),
+        brexchange: "COINDCX".into(),
+        mode,
+        depth: 5,
+    };
+    feed.subscribe_frames(std::slice::from_ref(&sub));
+    (feed, sub)
+}
+
+const SPOT_SNAPSHOT: &str = r#"{"openalgo_coindcx_seed":{"kind":"spot","brsymbol":"BTCINR",
+    "fields":{"ltp":200.0,"high":210.0,"low":190.0,"change_percent":25.0,
+              "bid_price":199.0,"ask_price":201.0}}}"#;
+
+fn last_tick(events: &[FeedEvent]) -> NormalizedTick {
+    events
+        .iter()
+        .rev()
+        .find_map(|e| match e {
+            FeedEvent::Tick(t) => Some(t.clone()),
+            _ => None,
+        })
+        .expect("a tick")
+}
+
+/// The snapshot is read over REST and can wait in line behind others, so it
+/// can arrive after the stream's first price. That price is the newer one:
+/// the snapshot fills in the day's range and the previous close only.
+#[test]
+fn a_late_snapshot_never_replaces_a_newer_live_price() {
+    let price = r#"42["currentPrices@spot#update",{"data":"{\"prices\":{\"BTCINR\":\"220\"}}"}]"#;
+    let snapshot = SPOT_SNAPSHOT.replace('\n', "");
+    let (mut feed, _) = spot_feed(FeedMode::Quote);
+    assert_eq!(last_tick(&feed.parse_text(price)).ltp, 220.0);
+    let t = last_tick(&feed.parse_text(&snapshot));
+    assert_eq!(t.ltp, 220.0, "the snapshot's 200 is older");
+    assert_eq!((t.high, t.low), (220.0, 190.0), "its range holds the price");
+    assert_eq!(t.close, 160.0, "200 / 1.25, from its own price and change");
+    assert_eq!(t.change, 60.0);
+    assert_eq!(t.extras.bid_price, Some(199.0));
+
+    // In time, it is the first value, as on the web.
+    let (mut feed, _) = spot_feed(FeedMode::Quote);
+    let t = last_tick(&feed.parse_text(&snapshot));
+    assert_eq!((t.ltp, t.high, t.close), (200.0, 210.0, 160.0));
+    assert_eq!(last_tick(&feed.parse_text(price)).ltp, 220.0);
+}
+
+/// A book that came first says who bids and asks, also that nobody bids.
+#[test]
+fn a_late_snapshot_never_brings_back_a_bid_the_book_does_not_have() {
+    let book = r#"42["depth-snapshot",{"data":"{\"pr\":\"spot\",\"s\":\"BTCINR\",\"bids\":{},\"asks\":{\"222\":\"1\"}}"}]"#;
+    let (mut feed, _) = spot_feed(FeedMode::Depth);
+    assert!(!feed.parse_text(book).is_empty());
+    let t = last_tick(&feed.parse_text(&SPOT_SNAPSHOT.replace('\n', "")));
+    assert_eq!(t.ltp, 200.0, "no live price yet");
+    assert_eq!(t.extras.bid_price, None);
+    assert_eq!(t.extras.ask_price, Some(222.0));
+}
+
+/// A subscription that ends before its snapshot came takes the request back,
+/// so a closed option chain does not hold up the next one; one that was
+/// answered has nothing to take back.
+#[test]
+fn a_snapshot_no_longer_wanted_is_taken_back() {
+    let take_back = stream_relay::seed_drop_frame(StreamKind::Spot, "BTCINR");
+    let (mut feed, sub) = spot_feed(FeedMode::Quote);
+    let quote = std::slice::from_ref(&sub);
+    assert!(feed.unsubscribe_frames(quote).contains(&take_back));
+
+    let (mut feed, _) = spot_feed(FeedMode::Quote);
+    feed.parse_text(&SPOT_SNAPSHOT.replace('\n', ""));
+    assert!(!feed.unsubscribe_frames(quote).contains(&take_back));
 }

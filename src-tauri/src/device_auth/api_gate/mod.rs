@@ -112,8 +112,7 @@ pub async fn gate(State(ctx): State<Arc<AppState>>, req: Request, next: Next) ->
         call.endpoint.clone(),
         call.required == Required::Scope(Scope::WriteOrders),
     );
-    let worker = ctx.clone();
-    let decided = tokio::task::spawn_blocking(move || decide(&worker, call)).await;
+    let decided = ctx.off_runtime(move |ctx| decide(ctx, call)).await;
     let admitted = match decided {
         Ok(Ok(a)) => a,
         Ok(Err(refusal)) => return refuse(&ctx, &parts, &refusal),

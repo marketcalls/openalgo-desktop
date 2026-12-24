@@ -150,6 +150,7 @@ pub fn in_placement() -> bool {
 /// `read_json` and by adapters with their own transport).
 pub fn note_server_error() {
     let _ = PLACING.try_with(|s| s.server_error.set(true));
+    super::session_refusal::note_undecided();
 }
 
 fn saw_server_error() -> bool {
@@ -329,7 +330,8 @@ pub fn uncertain_cause(e: &AppError) -> Option<Option<String>> {
         | AppError::Encryption(_)
         | AppError::Database(_)
         | AppError::Pool(_)
-        | AppError::DuckDb(_) => None,
+        | AppError::DuckDb(_)
+        | AppError::Store { .. } => None,
     }
 }
 

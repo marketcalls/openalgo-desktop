@@ -120,6 +120,7 @@ Feature: Who may reach OpenAlgo
   # Source: src/pages/monitoring/SecurityDashboard.tsx
   # Test: src/pages/monitoring/SecurityDashboard.test.tsx "says the bans and the settings are not known, and offers no Save, until they are read"
   # Test: src/pages/monitoring/SecurityDashboard.test.tsx "takes an answer without the settings for a read that failed"
+  # Test: src-tauri/tests/it/webui_monitoring.rs "security_data_that_could_not_be_read_is_an_error_never_the_defaults"
   @FR-SEC-35
   Scenario: The bans and the thresholds could not be read
     Given the request for the bans and the thresholds fails

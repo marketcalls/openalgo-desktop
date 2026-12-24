@@ -137,6 +137,7 @@ pub fn parse_margin(data: &Value) -> MarginResult {
             .get("marginComponents")
             .and_then(|m| m.get("spanMargin"))),
         exposure_margin: 0.0,
+        total_charges: None,
     }
 }
 

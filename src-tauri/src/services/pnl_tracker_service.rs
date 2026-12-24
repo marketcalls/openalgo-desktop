@@ -6,6 +6,9 @@
 //! The web builds this with pandas; this is the same algorithm over plain
 //! vectors, quirks included (a BUY against a short opens a new window, the
 //! realized P&L of a closed window replaces the column after its exit).
+//!
+//! Added to the web's `data`: what the figures leave out because it could
+//! not be read ([`LeftOut`]). The web leaves it out without a word.
 
 use super::core::round2;
 use chrono::{DateTime, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc};
@@ -235,6 +238,37 @@ fn zero() -> Value {
         "current_mtm": 0, "max_mtm": 0, "max_mtm_time": null, "min_mtm": 0,
         "min_mtm_time": null, "max_drawdown": 0, "pnl_series": [], "drawdown_series": [],
     }})
+}
+
+/// The contracts whose candles could not be read, so their P&L is in none of
+/// the figures.
+#[derive(Default)]
+struct LeftOut(parking_lot::Mutex<Vec<(String, String)>>);
+
+impl LeftOut {
+    fn note(&self, symbol: String, exchange: String) {
+        let contract = (symbol, exchange);
+        let mut list = self.0.lock();
+        if !list.contains(&contract) {
+            list.push(contract);
+        }
+    }
+
+    /// The figures were taken from the position book's own P&L, so what is
+    /// in it is counted after all.
+    fn counted_from_book(&self, book: &[(PositionKey, PositionNow)]) {
+        self.0
+            .lock()
+            .retain(|(s, e)| !book.iter().any(|(k, _)| k.symbol == *s && k.exchange == *e));
+    }
+
+    fn json(&self) -> Value {
+        self.0
+            .lock()
+            .iter()
+            .map(|(symbol, exchange)| json!({"symbol": symbol, "exchange": exchange}))
+            .collect()
+    }
 }
 
 /// Candles from market open (09:15 of the first candle's day) to now.
@@ -664,10 +698,7 @@ where
         if pos.quantity == 0.0 {
             continue;
         }
-        let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
-            .await
-            .filter(|c| !c.is_empty())
-        else {
+        let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date).await else {
             continue;
         };
         frame2.join(&key.column(), &open_position_series(&c, now, pos));
@@ -702,10 +733,7 @@ where
             if carried_now.quantity == 0.0 {
                 continue;
             }
-            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
-                .await
-                .filter(|c| !c.is_empty())
-            else {
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date).await else {
                 continue;
             };
             if frame.join(&col, &open_position_series(&c, now, &carried_now)) {
@@ -725,10 +753,7 @@ where
             if beyond_moved(held, moved) == 0.0 {
                 continue;
             }
-            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date)
-                .await
-                .filter(|c| !c.is_empty())
-            else {
+            let Some(c) = history(key.symbol.clone(), key.exchange.clone(), date).await else {
                 continue;
             };
             let series = closed_leg_series(&leg, &c, now, pos.pnl);
@@ -743,12 +768,16 @@ where
     carried
 }
 
-/// The tracker body. `trades` and `positions` are the trade and position
-/// book rows; `history(symbol, exchange, date)` returns 1-minute candles
-/// (`None` when the broker had none).
+/// The tracker body. `trades` is the trade book; `positions` the position
+/// book, `None` when it could not be read; `history(symbol, exchange,
+/// date)` returns 1-minute candles (`None` when the broker had none).
+///
+/// Beside the web's fields, `data` says what the figures leave out:
+/// `positions_read` (without the book, positions carried from earlier days
+/// are missing) and `symbols_left_out` (contracts with no candles).
 pub async fn compute<F, Fut>(
     trades: &[Value],
-    positions: &[Value],
+    positions: Option<&[Value]>,
     now_utc: DateTime<Utc>,
     history: F,
 ) -> Value
@@ -756,9 +785,39 @@ where
     F: Fn(String, String, NaiveDate) -> Fut,
     Fut: Future<Output = Option<Candles>>,
 {
+    let left_out = LeftOut::default();
+    let watched = |symbol: String, exchange: String, date: NaiveDate| {
+        let candles = history(symbol.clone(), exchange.clone(), date);
+        let left_out = &left_out;
+        async move {
+            let candles = candles.await.filter(|c| !c.is_empty());
+            if candles.is_none() {
+                left_out.note(symbol, exchange);
+            }
+            candles
+        }
+    };
     let now = now_utc.with_timezone(&Kolkata);
+    let current = positions_from(positions.unwrap_or_default());
+    let mut body = tracked(trades, &current, now, watched, &left_out).await;
+    body["data"]["positions_read"] = json!(positions.is_some());
+    body["data"]["symbols_left_out"] = left_out.json();
+    body
+}
+
+/// The web's reply from the books and the candles.
+async fn tracked<F, Fut>(
+    trades: &[Value],
+    current: &[(PositionKey, PositionNow)],
+    now: Ist,
+    history: F,
+    left_out: &LeftOut,
+) -> Value
+where
+    F: Fn(String, String, NaiveDate) -> Fut,
+    Fut: Future<Output = Option<Candles>>,
+{
     let today = now.date_naive();
-    let current = positions_from(positions);
     if trades.is_empty() && current.is_empty() {
         return zero();
     }
@@ -769,10 +828,7 @@ where
     let mut frame = Frame::default();
     for (key, list) in &groups {
         let windows = windows_of(list);
-        let Some(candles) = history(key.symbol.clone(), key.exchange.clone(), date)
-            .await
-            .filter(|c| !c.is_empty())
-        else {
+        let Some(candles) = history(key.symbol.clone(), key.exchange.clone(), date).await else {
             continue;
         };
         let bars = bars_between(&candles, first, now);
@@ -781,12 +837,13 @@ where
         frame.join(&key.column(), &series);
     }
 
-    let carried = join_carried(&mut frame, &groups, &current, &history, (date, now)).await;
+    let carried = join_carried(&mut frame, &groups, current, &history, (date, now)).await;
 
     let totals: Vec<(i64, f64)> = if frame.cols.is_empty() && !current.is_empty() {
-        let frame2 = open_positions_frame(&current, &history, date, now).await;
+        let frame2 = open_positions_frame(current, &history, date, now).await;
         if frame2.cols.is_empty() {
-            flat_line(&current, today, now)
+            left_out.counted_from_book(current);
+            flat_line(current, today, now)
         } else {
             frame2.totals()
         }
@@ -855,7 +912,7 @@ mod tests {
         let candles: Candles = (17..=24)
             .map(|m| (ist(9, m), 100.0 + f64::from(m - 17)))
             .collect();
-        let v = compute(&trades, &[], now, |_, _, _| {
+        let v = compute(&trades, Some(&[]), now, |_, _, _| {
             let c = candles.clone();
             async move { Some(c) }
         })
@@ -896,7 +953,7 @@ mod tests {
         let candles: Candles = (15..=25)
             .map(|m| (ist(9, m), 100.0 + f64::from(m.saturating_sub(17))))
             .collect();
-        let v = compute(&trades, &positions, now, |_, _, _| {
+        let v = compute(&trades, Some(&positions), now, |_, _, _| {
             let c = candles.clone();
             async move { Some(c) }
         })
@@ -916,7 +973,7 @@ mod tests {
         let candles: Candles = (15..=25)
             .map(|m| (ist(9, m), 100.0 + f64::from(m.saturating_sub(17))))
             .collect();
-        let v = compute(&trades, &positions, now, |_, _, _| {
+        let v = compute(&trades, Some(&positions), now, |_, _, _| {
             let c = candles.clone();
             async move { Some(c) }
         })
@@ -992,7 +1049,7 @@ mod tests {
 
     #[tokio::test]
     async fn nothing_to_track_is_zero() {
-        let v = compute(&[], &[], Utc::now(), |_, _, _| async { None }).await;
+        let v = compute(&[], Some(&[]), Utc::now(), |_, _, _| async { None }).await;
         assert_eq!(v["data"]["current_mtm"], 0);
         assert_eq!(v["data"]["pnl_series"], json!([]));
     }
@@ -1005,8 +1062,81 @@ mod tests {
             .with_timezone(&Utc);
         let pos = vec![json!({"symbol": "SBIN", "exchange": "NSE", "quantity": 5,
             "average_price": "100.00", "ltp": 101.0, "pnl": 5.0})];
-        let v = compute(&[], &pos, now, |_, _, _| async { None }).await;
+        let v = compute(&[], Some(&pos), now, |_, _, _| async { None }).await;
         assert_eq!(v["data"]["pnl_series"].as_array().unwrap().len(), 6);
         assert_eq!(v["data"]["current_mtm"], 5.0);
+        // Its P&L is in the figure, taken from the book.
+        assert_eq!(v["data"]["symbols_left_out"], json!([]));
+    }
+
+    /// What the figures leave out is said, each contract once: traded today
+    /// or carried, with the rest of the day still drawn.
+    #[tokio::test]
+    async fn a_contract_without_candles_is_named() {
+        let now = Kolkata
+            .with_ymd_and_hms(2026, 10, 5, 9, 25, 0)
+            .unwrap()
+            .with_timezone(&Utc);
+        let of = |symbol: &str, mut row: Value| {
+            row["symbol"] = json!(symbol);
+            row
+        };
+        let trades = vec![
+            traded("MIS", "BUY", 10, 100.0, "09:17:00"),
+            of("INFY", traded("MIS", "BUY", 10, 100.0, "09:18:00")),
+            of("INFY", traded("MIS", "SELL", 10, 90.0, "09:19:00")),
+        ];
+        let positions = vec![
+            held("MIS", 10, 100.0, 80.0),
+            of("INFY", held("MIS", 0, 0.0, -100.0)),
+            of("TCS", held("NRML", 5, 100.0, -900.0)),
+            of("TCS", held("CNC", 5, 100.0, -900.0)),
+        ];
+        let candles: Candles = (17..=24)
+            .map(|m| (ist(9, m), 101.0 + f64::from(m - 17)))
+            .collect();
+        let read = |readable: &'static [&'static str]| {
+            let candles = candles.clone();
+            move |symbol: String, _: String, _: NaiveDate| {
+                let candles = readable.contains(&symbol.as_str()).then(|| candles.clone());
+                // One broker answers with an error, another with no candles.
+                let none = (symbol == "TCS").then(Vec::new);
+                async move { candles.or(none) }
+            }
+        };
+        let left_out = json!([
+            {"symbol": "INFY", "exchange": "NSE"}, {"symbol": "TCS", "exchange": "NSE"},
+        ]);
+        let v = compute(&trades, Some(&positions), now, read(&["SBIN"])).await;
+        assert_eq!(v["data"]["current_mtm"], 80.0, "SBIN is still drawn");
+        assert_eq!(v["data"]["symbols_left_out"], left_out);
+        assert_eq!(v["data"]["positions_read"], true);
+
+        let v = compute(
+            &trades,
+            Some(&positions),
+            now,
+            read(&["SBIN", "INFY", "TCS"]),
+        )
+        .await;
+        assert_eq!(v["data"]["symbols_left_out"], json!([]));
+
+        // Nothing at all to draw, not even a book: a zero that is not one.
+        let v = compute(&trades[1..], None, now, read(&[])).await;
+        assert_eq!(v["data"]["current_mtm"], 0);
+        assert_eq!(
+            v["data"]["symbols_left_out"],
+            json!([{"symbol": "INFY", "exchange": "NSE"}])
+        );
+        assert_eq!(v["data"]["positions_read"], false);
+
+        // With no candles at all the figure is the book's: only a contract
+        // the book does not hold is left out of it.
+        let v = compute(&trades, Some(&positions[..1]), now, read(&[])).await;
+        assert_eq!(v["data"]["current_mtm"], 80.0);
+        assert_eq!(
+            v["data"]["symbols_left_out"],
+            json!([{"symbol": "INFY", "exchange": "NSE"}])
+        );
     }
 }

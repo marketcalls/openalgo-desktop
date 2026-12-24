@@ -7,6 +7,7 @@
 //! text carries the request URL) and against a fake broker that refuses
 //! every request (the adapters' own refusal logging).
 
+use crate::log_support;
 use axum::http::StatusCode;
 use axum::response::IntoResponse;
 use axum::Router;
@@ -62,15 +63,11 @@ impl Captured {
 
 /// Every event at every level, on this thread (tests run on the
 /// current-thread runtime, so spawned relay tasks log here too).
-fn capture() -> (Captured, tracing::subscriber::DefaultGuard) {
+fn capture() -> (Captured, log_support::Capturing) {
     let c = Captured::default();
     let w = c.clone();
-    let sub = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || w.clone())
-        .finish();
-    (c, tracing::subscriber::set_default(sub))
+    let on = log_support::capture(tracing::Level::TRACE, move || w.clone());
+    (c, on)
 }
 
 /// Which sentinel `text` carries, if any. `D` counts only as a whole

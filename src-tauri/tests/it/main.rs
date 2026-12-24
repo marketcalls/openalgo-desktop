@@ -165,6 +165,7 @@ mod alloc_support;
 mod api_v1_support;
 mod broker_support;
 mod feed_support;
+mod log_support;
 mod lost_answer;
 mod mcp_support;
 mod sandbox_support;

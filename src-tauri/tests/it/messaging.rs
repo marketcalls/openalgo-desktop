@@ -17,7 +17,7 @@ use chrono::{DateTime, TimeZone, Utc};
 use chrono_tz::Asia::Kolkata;
 use http_body_util::BodyExt;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
-use openalgo_desktop_lib::brokers::mock::MockBroker;
+use openalgo_desktop_lib::brokers::mock::{MockBroker, MockCall};
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::events::subscribers::UiEmitter;
@@ -255,6 +255,7 @@ impl Recorder {
 
 struct H {
     ctx: Arc<AppState>,
+    mock: Arc<MockBroker>,
     cookie: String,
     csrf: String,
     key: String,
@@ -276,7 +277,7 @@ impl H {
                 clock: clock.clone(),
                 brokers: Arc::new(BrokerRegistry::with_symbols(
                     symbols,
-                    vec![mock as Arc<dyn Broker>],
+                    vec![mock.clone() as Arc<dyn Broker>],
                 )),
             },
         )
@@ -326,6 +327,7 @@ impl H {
         });
         H {
             ctx,
+            mock,
             cookie: format!("session={}", s.id),
             csrf: s.csrf_token,
             key,
@@ -440,9 +442,14 @@ fn msg(from: i64, chat: i64, text: &str) -> Value {
 }
 
 fn button(from: i64, chat: i64, data: &str) -> Value {
+    button_of(77, from, chat, data)
+}
+
+/// A press of a button under the bot's message `mid`.
+fn button_of(mid: i64, from: i64, chat: i64, data: &str) -> Value {
     json!({"callback_query": {"id": "cb1", "data": data,
         "from": {"id": from, "first_name": "Asha"},
-        "message": {"message_id": 77, "chat": {"id": chat}}}})
+        "message": {"message_id": mid, "chat": {"id": chat}}}})
 }
 
 #[cfg(unix)]
@@ -688,6 +695,194 @@ async fn telegram_mode_buttons_need_the_linked_user_in_a_private_chat() {
         .await
     );
     assert!(!h.ctx.sqlite.get_analyze_mode().unwrap());
+    h.ctx.messaging.telegram.shutdown().await;
+}
+
+// ------------------------------------------------------------ /closeall
+
+/// SBIN held long and INFY short at the broker, RELIANCE already flat.
+fn hold_positions(h: &H) {
+    use openalgo_desktop_lib::brokers::common::symbols::SymToken;
+    use openalgo_desktop_lib::brokers::types::Position;
+    let held = [("SBIN", 10), ("INFY", -5), ("RELIANCE", 0)];
+    h.ctx.load_symbol_cache(
+        held.iter()
+            .map(|(symbol, _)| SymToken {
+                symbol: symbol.to_string(),
+                brsymbol: symbol.to_string(),
+                name: symbol.to_string(),
+                exchange: "NSE".into(),
+                brexchange: "NSE".into(),
+                token: symbol.to_string(),
+                expiry: String::new(),
+                strike: 0.0,
+                lot_size: 1,
+                instrument_type: "EQ".into(),
+                tick_size: 0.05,
+            })
+            .collect(),
+    );
+    let row = |(symbol, quantity): &(&str, i32)| Position {
+        symbol: symbol.to_string(),
+        exchange: "NSE".into(),
+        product: "MIS".into(),
+        quantity: *quantity,
+        overnight_quantity: 0,
+        average_price: 100.0,
+        ltp: 100.0,
+        pnl: 0.0,
+        realized_pnl: 0.0,
+        unrealized_pnl: 0.0,
+        buy_quantity: 0,
+        buy_value: 0.0,
+        sell_quantity: 0,
+        sell_value: 0.0,
+        average_price_basis: None,
+    };
+    *h.mock.positions.lock() = Some(Ok(held.iter().map(row).collect()));
+}
+
+/// What the live broker was sent: side, symbol, quantity, type, product.
+fn sent_orders(h: &H) -> Vec<String> {
+    h.mock
+        .calls()
+        .into_iter()
+        .filter_map(|c| match c {
+            MockCall::PlaceOrder(o) => Some(format!(
+                "{} {} {} {} {}",
+                o.action.as_str(),
+                o.symbol,
+                o.quantity,
+                o.pricetype.as_str(),
+                o.product.as_str()
+            )),
+            _ => None,
+        })
+        .collect()
+}
+
+/// The bot has answered every update pushed so far: a marker command pushed
+/// after them has its reply (updates are handled in turn).
+async fn answered(h: &H, fake: &Fake) {
+    let modes = |f: &Fake| {
+        f.texts()
+            .iter()
+            .filter(|t| t.starts_with("*Trading Mode*"))
+            .count()
+    };
+    let before = modes(fake);
+    fake.push(msg(42, 42, "/mode"));
+    assert!(
+        wait_for(|| modes(fake) > before, 5000).await,
+        "the bot stopped answering"
+    );
+    assert!(h.ctx.messaging.telegram.is_running());
+}
+
+/// FR-MSG-10: `/closeall` closes nothing until the linked user confirms, in
+/// a private chat, and then closes each open position once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_closeall_asks_first_and_closes_once_when_confirmed() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(true);
+    hold_positions(&h);
+    let (fake, base, _j) = spawn_fake().await;
+    h.start_telegram(&base).await;
+    h.link(42);
+
+    // Asking closes nothing.
+    fake.push(msg(42, 42, "/closeall"));
+    let asked = |f: &Fake| {
+        f.sent()
+            .into_iter()
+            .find(|b| b["text"].as_str().unwrap_or("").contains("Are you sure?"))
+    };
+    assert!(wait_for(|| asked(&fake).is_some(), 5000).await);
+    let rows = asked(&fake).unwrap()["reply_markup"]["inline_keyboard"].clone();
+    assert_eq!(
+        rows,
+        json!([
+            [{"text": "Yes, close all", "callback_data": "confirm_closeall"}],
+            [{"text": "Cancel", "callback_data": "cancel_action"}],
+        ])
+    );
+    answered(&h, &fake).await;
+    assert!(sent_orders(&h).is_empty(), "closed before the answer");
+
+    // Nor does Cancel, a late Yes on the cancelled question, a stranger's
+    // press or the linked user's in a group.
+    fake.push(button_of(70, 42, 42, "cancel_action"));
+    fake.push(button_of(70, 42, 42, "confirm_closeall"));
+    fake.push(button_of(71, 7, 7, "confirm_closeall"));
+    fake.push(button_of(72, 42, -100, "confirm_closeall"));
+    fake.push(button_of(73, 99, 42, "confirm_closeall"));
+    answered(&h, &fake).await;
+    assert!(fake.texts().iter().any(|t| t == "Action cancelled."));
+    assert!(sent_orders(&h).is_empty(), "{:?}", sent_orders(&h));
+
+    // Yes closes each position on its other side; the second tap of an
+    // impatient finger finds the question answered, though the broker's
+    // book still shows the positions.
+    fake.push(button_of(74, 42, 42, "confirm_closeall"));
+    fake.push(button_of(74, 42, 42, "confirm_closeall"));
+    answered(&h, &fake).await;
+    assert_eq!(
+        sent_orders(&h),
+        vec!["SELL SBIN 10 MARKET MIS", "BUY INFY 5 MARKET MIS"]
+    );
+    assert!(fake
+        .texts()
+        .iter()
+        .any(|t| t.contains("*Positions Closed*") && t.contains("All Open Positions Squared Off")));
+
+    // A new question is a new decision.
+    fake.push(button_of(75, 42, 42, "confirm_closeall"));
+    answered(&h, &fake).await;
+    assert_eq!(sent_orders(&h).len(), 4);
+    h.ctx.messaging.telegram.shutdown().await;
+}
+
+/// In analyzer mode the confirmation closes the sandbox's positions, never
+/// the broker's; a broker that refuses is told as it said it; and a link
+/// whose API key was replaced closes nothing.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn telegram_closeall_follows_the_mode_and_the_key_and_tells_a_failure() {
+    let _serial = SERIAL.lock().await;
+    let h = H::new(true);
+    hold_positions(&h);
+    let (fake, base, _j) = spawn_fake().await;
+    h.start_telegram(&base).await;
+    h.link(42);
+    let failed = |f: &Fake| {
+        f.texts()
+            .into_iter()
+            .filter(|t| t.starts_with("*Failed to close positions*"))
+            .collect::<Vec<_>>()
+    };
+
+    h.ctx.sqlite.set_analyze_mode(true).unwrap();
+    fake.push(button_of(80, 42, 42, "confirm_closeall"));
+    answered(&h, &fake).await;
+    assert!(
+        sent_orders(&h).is_empty(),
+        "a sandbox close reached the broker"
+    );
+    assert!(!h.mock.calls().contains(&MockCall::CloseAll));
+
+    h.ctx.sqlite.set_analyze_mode(false).unwrap();
+    *h.mock.positions.lock() = Some(Err("Session expired at the exchange".into()));
+    fake.push(button_of(81, 42, 42, "confirm_closeall"));
+    answered(&h, &fake).await;
+    assert_eq!(failed(&fake).len(), 1, "{:?}", fake.texts());
+
+    hold_positions(&h);
+    // The key goes while the bot is on; the marker command of `answered`
+    // needs a valid link, so wait for the refusal itself.
+    ApiKeyService::regenerate(&h.ctx, USER).unwrap();
+    fake.push(button_of(82, 42, 42, "confirm_closeall"));
+    assert!(wait_for(|| failed(&fake).len() == 2, 5000).await);
+    assert!(failed(&fake)[1].contains("Invalid openalgo apikey"));
+    assert!(sent_orders(&h).is_empty());
     h.ctx.messaging.telegram.shutdown().await;
 }
 

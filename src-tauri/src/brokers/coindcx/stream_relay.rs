@@ -23,7 +23,7 @@
 //!   ends the session: the manager reconnects and subscribes again;
 //! * answers the feed's seed requests ([`SEED_KEY`]) with the REST snapshot
 //!   of the instrument (web `_seed`), so a subscriber sees a value before
-//!   the first broadcast.
+//!   the first broadcast: a few at a time, the rest in line ([`Seeds`]).
 //!
 //! Resources: one loopback listener per relay, its accept loop a single
 //! task owned by [`StreamRelay`] and aborted on drop; at most one live
@@ -40,7 +40,7 @@ use async_trait::async_trait;
 use futures_util::stream::{SplitSink, SplitStream};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{json, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -60,9 +60,11 @@ pub const OPTIONS_URL: &str =
 pub const OPTIONS_ORIGIN: &str = "https://coindcx.com";
 /// The key of a seed request from the feed and of its answer.
 pub const SEED_KEY: &str = "openalgo_coindcx_seed";
-/// Seed reads one session runs at once; more are dropped (the broadcast
-/// brings the value soon after).
-pub const MAX_SEEDS: usize = 32;
+/// Seed reads one session runs at once; the rest wait in line. Option
+/// snapshots share CoinDCX's 10 calls a second with the orders, so a long
+/// chain keeps only this many of them ahead of an order in the pacer's queue
+/// (more at once would not finish sooner).
+pub const MAX_SEEDS: usize = 4;
 const MAX_PENDING_HANDSHAKES: usize = 8;
 const CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -460,20 +462,102 @@ fn on_stream_frame(eio: &mut Eio, m: Message, now: Instant) -> (Vec<Message>, bo
     }
 }
 
-/// A seed request from the feed: its kind and broker symbol.
-pub fn seed_request(text: &str) -> Option<(StreamKind, String)> {
+/// What the feed asks of the seed line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SeedAsk {
+    /// Read this instrument's snapshot.
+    Read(StreamKind, String),
+    /// Its last subscriber left: do not read it if it is still waiting.
+    Drop(StreamKind, String),
+}
+
+/// A seed request from the feed.
+pub fn seed_request(text: &str) -> Option<SeedAsk> {
     if !text.starts_with("{\"openalgo_coindcx_seed\"") {
         return None;
     }
     let v: Value = serde_json::from_str(text).ok()?;
     let req = v.get(SEED_KEY)?;
     let kind: StreamKind = serde_json::from_value(req.get("kind")?.clone()).ok()?;
-    Some((kind, req.get("brsymbol")?.as_str()?.to_string()))
+    let brsymbol = req.get("brsymbol")?.as_str()?.to_string();
+    Some(if req.get("drop").is_some() {
+        SeedAsk::Drop(kind, brsymbol)
+    } else {
+        SeedAsk::Read(kind, brsymbol)
+    })
 }
 
 /// The seed request frame the feed sends.
 pub fn seed_request_frame(kind: StreamKind, brsymbol: &str) -> Message {
     Message::Text(json!({SEED_KEY: {"kind": kind, "brsymbol": brsymbol}}).to_string())
+}
+
+/// The frame that takes a seed request back.
+pub fn seed_drop_frame(kind: StreamKind, brsymbol: &str) -> Message {
+    Message::Text(json!({SEED_KEY: {"kind": kind, "brsymbol": brsymbol, "drop": true}}).to_string())
+}
+
+/// One session's seed reads: at most [`MAX_SEEDS`] running, the rest in line
+/// in the order asked, each instrument once.
+struct Seeds {
+    seeder: Arc<dyn Seeder>,
+    running: JoinSet<Option<Message>>,
+    waiting: VecDeque<(StreamKind, String)>,
+}
+
+impl Seeds {
+    fn new(seeder: Arc<dyn Seeder>) -> Self {
+        Self {
+            seeder,
+            running: JoinSet::new(),
+            waiting: VecDeque::new(),
+        }
+    }
+
+    fn take(&mut self, ask: SeedAsk) {
+        match ask {
+            SeedAsk::Read(kind, brsymbol) => {
+                let one = (kind, brsymbol);
+                if !self.waiting.contains(&one) {
+                    self.waiting.push_back(one);
+                }
+                self.fill();
+            }
+            SeedAsk::Drop(kind, brsymbol) => {
+                self.waiting.retain(|(k, b)| *k != kind || *b != brsymbol);
+            }
+        }
+    }
+
+    fn fill(&mut self) {
+        while self.running.len() < MAX_SEEDS {
+            let Some((kind, brsymbol)) = self.waiting.pop_front() else {
+                return;
+            };
+            let seeder = self.seeder.clone();
+            self.running.spawn(async move {
+                let fields = seeder.seed(kind, &brsymbol).await?;
+                Some(Message::Text(
+                    json!({SEED_KEY: {
+                        "kind": kind, "brsymbol": brsymbol, "fields": fields,
+                    }})
+                    .to_string(),
+                ))
+            });
+        }
+    }
+
+    /// The next read to finish, with its answer when it had one; the next in
+    /// line then starts. Never resolves while none is running.
+    async fn finished(&mut self) -> Option<Message> {
+        match self.running.join_next().await {
+            Some(done) => {
+                self.fill();
+                done.ok().flatten()
+            }
+            None => std::future::pending().await,
+        }
+    }
 }
 
 async fn serve(down: WebSocketStream<TcpStream>, ends: Endpoints, seeder: Arc<dyn Seeder>) {
@@ -485,23 +569,15 @@ async fn serve(down: WebSocketStream<TcpStream>, ends: Endpoints, seeder: Arc<dy
     let (mut mw, mut mr) = main.split();
     let mut eio = Eio::new(Instant::now());
     let mut opts = Options::new(ends);
-    let mut seeds: JoinSet<Option<Message>> = JoinSet::new();
+    let mut seeds = Seeds::new(seeder);
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let mut ok = true;
     while ok {
         tokio::select! {
             m = dr.next() => match m {
                 Some(Ok(Message::Text(t))) => {
-                    if let Some((kind, br)) = seed_request(&t) {
-                        if seeds.len() < MAX_SEEDS {
-                            let s = seeder.clone();
-                            seeds.spawn(async move {
-                                let fields = s.seed(kind, &br).await?;
-                                Some(Message::Text(json!({SEED_KEY: {
-                                    "kind": kind, "brsymbol": br, "fields": fields,
-                                }}).to_string()))
-                            });
-                        }
+                    if let Some(ask) = seed_request(&t) {
+                        seeds.take(ask);
                     } else if let Some((event, channel)) = channel_request(&t) {
                         if is_option_channel(&channel) {
                             opts.request(&event, &channel).await;
@@ -535,8 +611,8 @@ async fn serve(down: WebSocketStream<TcpStream>, ends: Endpoints, seeder: Arc<dy
                 }
             },
             ws = finish(&mut opts.opening) => opts.opened(ws),
-            Some(done) = seeds.join_next(), if !seeds.is_empty() => {
-                if let Ok(Some(frame)) = done {
+            answer = seeds.finished() => {
+                if let Some(frame) = answer {
                     ok = send_within(&mut dw, vec![frame]).await;
                 }
             }
@@ -564,7 +640,7 @@ async fn serve(down: WebSocketStream<TcpStream>, ends: Endpoints, seeder: Arc<dy
             }
         }
     }
-    seeds.abort_all();
+    drop(seeds); // aborts the reads still running
     if let Some(mut w) = opts.writer.take() {
         close_writer(&mut w).await;
     }
@@ -617,9 +693,106 @@ mod tests {
         };
         assert_eq!(
             seed_request(&t),
-            Some((StreamKind::Options, "BTC-X-C-USDT".into()))
+            Some(SeedAsk::Read(StreamKind::Options, "BTC-X-C-USDT".into()))
+        );
+        let Message::Text(t) = seed_drop_frame(StreamKind::Spot, "BTCINR") else {
+            panic!("text frame");
+        };
+        assert_eq!(
+            seed_request(&t),
+            Some(SeedAsk::Drop(StreamKind::Spot, "BTCINR".into()))
         );
         assert_eq!(seed_request(r#"42["join", {}]"#), None);
+    }
+
+    /// Reads that end only when the test says so, and which were started.
+    struct Gate {
+        started: parking_lot::Mutex<Vec<String>>,
+        open: tokio::sync::Semaphore,
+    }
+
+    #[async_trait]
+    impl Seeder for Gate {
+        async fn seed(&self, _: StreamKind, brsymbol: &str) -> Option<Value> {
+            self.started.lock().push(brsymbol.to_string());
+            self.open.acquire().await.ok()?.forget();
+            // One instrument CoinDCX does not answer for.
+            (brsymbol != "OPT7").then(|| json!({"ltp": 1.0}))
+        }
+    }
+
+    async fn next_text(ws: &mut (impl futures_util::Stream<Item = WsItem> + Unpin)) -> String {
+        loop {
+            match tokio::time::timeout(Duration::from_secs(10), ws.next()).await {
+                Ok(Some(Ok(Message::Text(t)))) => return t,
+                Ok(Some(Ok(_))) => {}
+                other => panic!("the relay went quiet: {:?}", other),
+            }
+        }
+    }
+
+    type WsItem = std::result::Result<Message, tokio_tungstenite::tungstenite::Error>;
+
+    /// Every snapshot asked for is read, a few at a time: an option chain
+    /// asks for more than are read at once, and those past the limit had
+    /// been dropped, so their quotes stayed empty until a trade. One taken
+    /// back while it waits is not read.
+    #[tokio::test]
+    async fn every_snapshot_asked_for_is_read_in_turn() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let main = format!("ws://{}", listener.local_addr().unwrap());
+        let coindcx = tokio::spawn(async move {
+            let (tcp, _) = listener.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(tcp).await.unwrap();
+            ws.send(Message::Text("40".into())).await.unwrap();
+            while ws.next().await.is_some() {}
+        });
+        let gate = Arc::new(Gate {
+            started: parking_lot::Mutex::new(Vec::new()),
+            open: tokio::sync::Semaphore::new(0),
+        });
+        let ends = Endpoints {
+            main,
+            ..Endpoints::default()
+        };
+        let relay = StreamRelay::start(ends, gate.clone()).unwrap();
+        let (mut feed, _) = tokio_tungstenite::connect_async(relay.url()).await.unwrap();
+        assert_eq!(next_text(&mut feed).await, READY);
+
+        let asked = 60;
+        for i in 0..asked {
+            let ask = seed_request_frame(StreamKind::Options, &format!("OPT{}", i));
+            feed.send(ask.clone()).await.unwrap();
+            feed.send(ask).await.unwrap(); // asked twice, read once
+        }
+        feed.send(seed_drop_frame(StreamKind::Options, "OPT59"))
+            .await
+            .unwrap();
+        // The relay has taken every request once a marker's read has begun.
+        let running = || gate.started.lock().len();
+        for _ in 0..500 {
+            if running() == MAX_SEEDS {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(running(), MAX_SEEDS, "only a few at once");
+
+        gate.open.add_permits(asked * 2);
+        let mut answered = BTreeSet::new();
+        // Each once, but the one with no answer, the one taken back, and the
+        // first ones asked again while they were already being read.
+        while answered.len() < asked - 2 {
+            let v: Value = serde_json::from_str(&next_text(&mut feed).await).unwrap();
+            assert_eq!(v[SEED_KEY]["fields"]["ltp"], 1.0);
+            answered.insert(v[SEED_KEY]["brsymbol"].as_str().unwrap().to_string());
+        }
+        assert!(!answered.contains("OPT7") && !answered.contains("OPT59"));
+        let started = gate.started.lock().clone();
+        assert!(!started.contains(&"OPT59".to_string()));
+        assert!(started.contains(&"OPT7".to_string()));
+        assert!(started.len() <= asked - 1 + MAX_SEEDS, "{}", started.len());
+        coindcx.abort();
     }
 
     #[tokio::test(start_paused = true)]

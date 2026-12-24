@@ -40,7 +40,7 @@ candles ([historify.md](historify.md)).
 
 ### Expiries
 
-- **FR-MKT-09** The expiry lists of the pages drop a contract at its venue's close on expiry day: 15:30 IST for index contracts, 15:45 for stock contracts on NFO and BFO, 12:30 for currency, 23:30 for MCX, and the broker's own hour for crypto. (`src-tauri/src/services/options_service/mod.rs`)
+- **FR-MKT-09** The expiry lists of the pages drop a contract at its venue's close on expiry day: 15:30 IST for index contracts, 15:45 for stock contracts on NFO and BFO, 12:30 for currency, 23:55 for MCX and NCO (the latest their evening session ends, so a contract that still trades is never dropped), and the broker's own hour for crypto. (`src-tauri/src/services/options_service/mod.rs`)
 - **FR-MKT-10** `/api/v1/expiry` lists dates from today on, earliest first, and keeps an expiry for the whole of its last day, as the web does. (`src-tauri/src/services/symbol_service.rs`)
 - **FR-MKT-11** An index contract stops trading at 15:30 IST on its own expiry day; later expiries and stock contracts trade to the F&O close of 15:45. (`src-tauri/src/services/contract_session.rs`)
 

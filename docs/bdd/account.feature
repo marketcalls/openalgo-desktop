@@ -254,6 +254,23 @@ Feature: Books, funds, margin and P&L
     And it stays at 30 after the sale
 
   # Source: src-tauri/src/services/pnl_tracker_service.rs
+  # Source: src/components/desktop/PnlLeftOutNote.tsx
+  # Test: src-tauri/tests/it/webui2.rs "pnl_tracker_says_what_it_could_not_read"
+  # Test: src-tauri/src/services/pnl_tracker_service.rs "a_contract_without_candles_is_named"
+  # Test: src/pages/PnLTracker.test.tsx "says in the report itself what the figures leave out, until a read is complete"
+  @FR-ACC-16
+  Scenario Outline: The figures leave something out
+    Given <missing> cannot be read
+    When the trader opens PnL Tracker
+    Then the page says that <missing> is missing from the figures
+    And the rest of the day is still drawn
+
+    Examples:
+      | missing                         |
+      | the position book               |
+      | the candles of one traded stock |
+
+  # Source: src-tauri/src/services/pnl_tracker_service.rs
   # Test: src-tauri/src/services/pnl_tracker_service.rs "a_carried_position_and_an_intraday_trip_are_two_positions"
   # Test: src-tauri/src/services/pnl_tracker_service.rs "a_converted_position_is_drawn_once"
   @FR-ACC-17

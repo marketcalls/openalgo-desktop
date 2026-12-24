@@ -850,6 +850,11 @@ pub struct MarginResult {
     pub total_margin_required: f64,
     pub span_margin: f64,
     pub exposure_margin: f64,
+    /// The charges the order would pay, from the brokers that state them
+    /// with the margin (Arrow, Nubra); the web's reply has the field for
+    /// those two only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub total_charges: Option<f64>,
 }
 
 // ---------------------------------------------------------------------------

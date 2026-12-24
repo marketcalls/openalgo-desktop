@@ -106,9 +106,11 @@ pub async fn regenerate(State(ctx): Ctx, User(u): User, req: Request) -> Respons
     if let Err(refused) = page_body(&u.username, req, "API key regeneration").await {
         return refused.into_response();
     }
-    let c2 = ctx.clone();
     let name = u.username.clone();
-    match tokio::task::spawn_blocking(move || ApiKeyService::regenerate(&c2, &name)).await {
+    match ctx
+        .off_runtime(move |ctx| ApiKeyService::regenerate(ctx, &name))
+        .await
+    {
         Ok(Ok(key)) => {
             tracing::info!("API key regenerated");
             no_store(json_response(

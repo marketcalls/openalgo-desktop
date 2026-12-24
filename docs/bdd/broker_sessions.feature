@@ -237,7 +237,7 @@ Feature: Broker keys, sign-in and sessions
 
   # -------------------------------------------------------- the day's session
 
-  # Source: src-tauri/src/services/broker_auth_service.rs
+  # Source: src-tauri/src/services/broker_auth_service/resume.rs
   # Test: src-tauri/src/server/tests.rs "login_resumes_a_fresh_broker_session_after_restart"
   # Test: src-tauri/src/server/tests.rs "resume_is_refused_when_the_broker_rejects_the_token"
   @FR-BRK-21
@@ -246,6 +246,22 @@ Feature: Broker keys, sign-in and sessions
     When they sign in to OpenAlgo
     Then the broker session resumes and no broker login is needed
     But if the broker no longer accepts the session, the broker login is asked for
+
+  # Source: src-tauri/src/services/broker_auth_service/resume.rs
+  # Test: src-tauri/src/session/mod.rs "a_stored_session_ends_only_when_the_broker_says_so"
+  # Test: src-tauri/src/brokers/common/session_refusal/tests.rs "a_documented_refusal_ends_the_session"
+  # Test: src-tauri/src/brokers/common/session_refusal/tests.rs "an_outage_never_ends_the_session"
+  @FR-BRK-21
+  Scenario Outline: What becomes of a stored session the broker does not accept
+    Given the trader logged in to a broker today and restarted OpenAlgo
+    When they sign in to OpenAlgo and the broker <answers>
+    Then the stored session is <result>
+
+    Examples:
+      | answers                                         | result                         |
+      | says, with its own code, that it has ended      | ended, and its token is erased |
+      | does not answer in time, or answers a 5xx error | kept for the next sign-in      |
+      | refuses for a reason it does not name           | kept for the next sign-in      |
 
   # Source: src-tauri/src/session/mod.rs
   # Test: src-tauri/src/server/tests.rs "daily_boundary_ends_the_broker_session_at_three_ist"

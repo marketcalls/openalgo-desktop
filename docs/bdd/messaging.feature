@@ -144,14 +144,16 @@ Feature: Messages on Telegram, WhatsApp, Slack and Discord
     Then "/mode" no longer tells that user the trading mode
     And the bot asks them to link again
 
-  # Source: src-tauri/src/messaging/telegram/bot.rs
-  # Test: none
-  @FR-MSG-10 @no-automated-test
+  # Source: src-tauri/src/messaging/telegram/bot/closeall.rs
+  # Test: src-tauri/tests/it/messaging.rs "telegram_closeall_asks_first_and_closes_once_when_confirmed"
+  # Test: src-tauri/tests/it/messaging.rs "telegram_closeall_follows_the_mode_and_the_key_and_tells_a_failure"
+  @FR-MSG-10
   Scenario: Closing everything from the phone
     Given a linked Telegram user with open positions
     When they send "/closeall"
     Then the bot asks "Are you sure?" with a button to confirm and one to cancel
     And nothing is closed before they confirm
+    And a second tap on the same question closes nothing again
 
   # Source: src-tauri/src/messaging/telegram/reconnect.rs
   # Test: src-tauri/tests/it/messaging.rs "telegram_keeps_trying_while_telegram_cannot_be_reached"

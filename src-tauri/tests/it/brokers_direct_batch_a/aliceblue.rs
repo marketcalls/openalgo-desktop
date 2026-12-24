@@ -638,7 +638,7 @@ async fn master_contract_download() {
     let fake = Fake::start(rest).await;
     let b = broker(&fake, "ws://127.0.0.1:9");
     let rows = b.download_master_contract(&auth()).await.unwrap();
-    assert_eq!(rows.len(), 23);
+    assert_eq!(rows.len(), 28);
     assert!(rows
         .iter()
         .any(|r| r.symbol == "NIFTY28OCT2625000CE" && r.expiry == "28-OCT-26"));

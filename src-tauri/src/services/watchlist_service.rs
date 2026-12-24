@@ -46,8 +46,8 @@ pub async fn device_lists(
     user: &str,
     if_none_match: Option<String>,
 ) -> Result<DeviceListsReply> {
-    let (ctx, user) = (ctx.clone(), user.to_string());
-    tokio::task::spawn_blocking(move || {
+    let user = user.to_string();
+    ctx.off_runtime(move |ctx| {
         let conn = ctx.sqlite.conn()?;
         let lists = store::device_lists(&conn, &user)?;
         drop(conn);

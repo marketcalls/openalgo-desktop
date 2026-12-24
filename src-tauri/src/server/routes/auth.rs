@@ -110,11 +110,9 @@ pub async fn setup(
             return error(StatusCode::BAD_REQUEST, "Passwords do not match.");
         }
     }
-    let c2 = ctx.clone();
-    let r = tokio::task::spawn_blocking(move || {
-        AuthService::setup(&c2, &username, &email, password.expose())
-    })
-    .await;
+    let r = ctx
+        .off_runtime(move |ctx| AuthService::setup(ctx, &username, &email, password.expose()))
+        .await;
     setup_answer(r.map_err(|_| ()))
 }
 
@@ -398,12 +396,10 @@ pub async fn login(
     // Read before the account is: a password change that lands while the
     // password is checked voids this sign-in (`finish_sign_in`).
     let epoch = ctx.security.credentials_epoch();
-    let c2 = ctx.clone();
     let u2 = username.clone();
-    let outcome = tokio::task::spawn_blocking(move || {
-        AuthService::verify_credentials(&c2, &u2, password.expose(), from)
-    })
-    .await;
+    let outcome = ctx
+        .off_runtime(move |ctx| AuthService::verify_credentials(ctx, &u2, password.expose(), from))
+        .await;
     match outcome {
         Ok(LoginOutcome::Success(user, keys)) => {
             let proven = attempt.succeeded();
@@ -732,17 +728,17 @@ async fn change_password_common(
         Ok(a) => a,
         Err(r) => return *r,
     };
-    let (c2, u, o, n, cf) = (
-        ctx.clone(),
+    let (u, o, n, cf) = (
         user.username.clone(),
         Secret::new(old),
         Secret::new(new),
         Secret::new(confirm),
     );
-    let r = tokio::task::spawn_blocking(move || {
-        AuthService::change_password(&c2, &u, o.expose(), n.expose(), cf.expose())
-    })
-    .await;
+    let r = ctx
+        .off_runtime(move |ctx| {
+            AuthService::change_password(ctx, &u, o.expose(), n.expose(), cf.expose())
+        })
+        .await;
     match r {
         Ok(Ok(generation)) => {
             // The new password starts a new account generation, which

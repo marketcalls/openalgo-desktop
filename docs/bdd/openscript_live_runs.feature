@@ -269,8 +269,8 @@ Feature: OpenScript live runs
       | the app is quit           |
 
   # Source: src-tauri/src/trading/runner/mod.rs
-  # Test: none
-  @FR-OSC-20 @no-automated-test
+  # Test: src-tauri/tests/it/trading_runner.rs "no_run_starts_again_by_itself_after_a_quit"
+  @FR-OSC-20
   Scenario: No run starts again by itself
     Given a run was going on when the app was quit
     And its deployment has no schedule
@@ -355,8 +355,8 @@ Feature: OpenScript live runs
     And the alert goes away when that strategy is started
 
   # Source: src-tauri/src/trading/runner/mod.rs
-  # Test: none
-  @FR-OSC-26 @no-automated-test
+  # Test: src-tauri/tests/it/trading_runner.rs "a_scheduled_stop_leaves_the_position_open"
+  @FR-OSC-26
   Scenario: A scheduled stop leaves the position open
     Given a run that holds 3 shares and is scheduled to stop at 15:10 IST
     When it is 15:10 IST

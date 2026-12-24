@@ -1884,6 +1884,66 @@ async fn schedules_start_and_stop_on_the_ist_clock() {
     assert_eq!(s, StatusCode::BAD_REQUEST);
 }
 
+/// A scheduled stop ends the run and nothing else: what it holds stays, for
+/// the trader (or its next start) to close.
+#[tokio::test]
+async fn a_scheduled_stop_leaves_the_position_open() {
+    let t = setup().await;
+    let id = t.deploy("SBIN").await;
+    let (s, v) = t
+        .call(
+            Method::POST,
+            &format!("/openscript/runner/schedule/{}", id),
+            Some(json!({"start_time": "10:05", "stop_time": "15:10"})),
+        )
+        .await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    t.fake.fill_at_once.store(true, Ordering::SeqCst);
+    let runner = t.h.ctx.trading.runner.clone();
+    t.h.clock.set(ist(2026, 10, 5, 10, 5));
+    runner.tick().await;
+    assert!(runner.is_running(&id));
+    t.buy(&id, 1, 3).await;
+    runner.pump_once(&id).await;
+
+    t.h.clock.set(ist(2026, 10, 5, 15, 10));
+    runner.tick().await;
+    assert!(!runner.is_running(&id), "ended at 15:10");
+    let placed = t.fake.placed_on(RunMode::Sandbox);
+    assert_eq!(placed.len(), 1, "the entry alone, no exit: {:?}", placed);
+    // The 3 are still its own: started again, its Stop closes them.
+    t.start(&id).await;
+    let (s, v) = t.close(&id).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    let placed = t.fake.placed_on(RunMode::Sandbox);
+    assert_eq!(placed.len(), 2);
+    assert_eq!(placed[1]["action"], "SELL");
+    assert_eq!(placed[1]["quantity"], 3);
+}
+
+/// A run going on when the app was quit does not come back by itself, on
+/// opening the app or later in the day.
+#[tokio::test]
+async fn no_run_starts_again_by_itself_after_a_quit() {
+    let t = setup().await;
+    let id = t.deploy("SBIN").await;
+    t.start(&id).await;
+    let trading = t.restart().await;
+    let runner = trading.runner.clone();
+    for (h, m) in [(10, 1), (10, 5), (15, 0)] {
+        t.h.clock.set(ist(2026, 10, 5, h, m));
+        runner.tick().await;
+        assert!(!runner.is_running(&id), "at {}:{:02}", h, m);
+    }
+    // The next trading day too.
+    t.h.clock.set(ist(2026, 10, 6, 10, 0));
+    runner.tick().await;
+    assert!(!runner.is_running(&id));
+    runner.start(&id).unwrap();
+    assert!(runner.is_running(&id), "only when the trader starts it");
+    trading.shutdown().await;
+}
+
 #[tokio::test]
 async fn logout_pauses_every_run() {
     let t = setup().await;

@@ -32,6 +32,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::Pacer;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::*;
@@ -243,7 +244,7 @@ impl NubraBroker {
                     "Nubra session expired on {}",
                     path.split('?').next().unwrap_or("")
                 );
-                return Err(session_expired());
+                return Err(by_broker(session_expired()));
             }
             let bytes = resp.bytes().await?;
             let v = if bytes.is_empty() {

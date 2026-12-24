@@ -600,6 +600,42 @@ async fn bans_block_remote_addresses_until_unbanned() {
     assert_eq!(v, json!({"error": "IP not found in ban list"}));
 }
 
+/// The page once got the built-in thresholds when a read failed, and Save
+/// then wrote them over the trader's own.
+#[tokio::test]
+async fn security_data_that_could_not_be_read_is_an_error_never_the_defaults() {
+    let (h, c, t) = signed_in();
+    let own = json!({"auto_ban_enabled": true, "threshold_404": 37, "threshold_api": 5});
+    let save = req(Method::POST, "/security/settings", Some(own));
+    assert_eq!(h.json(with(save, &c, Some(&t))).await.0, StatusCode::OK);
+
+    let logs = |sql: &str| h.ctx.logs.conn().unwrap().execute_batch(sql).unwrap();
+    let main = |sql: &str| h.ctx.sqlite.conn().unwrap().execute_batch(sql).unwrap();
+    let hidden: [(&dyn Fn(&str), &str, &str); 2] = [
+        // The lists: the settings could be read, but the answer is one.
+        (
+            &logs,
+            "ALTER TABLE ip_bans RENAME TO kept",
+            "ALTER TABLE kept RENAME TO ip_bans",
+        ),
+        (
+            &main,
+            "ALTER TABLE settings RENAME COLUMN security_404_threshold TO kept",
+            "ALTER TABLE settings RENAME COLUMN kept TO security_404_threshold",
+        ),
+    ];
+    for (run, hide, restore) in hidden {
+        run(hide);
+        let (s, v) = h.json(with(get("/security/api/data"), &c, None)).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}: {}", hide, v);
+        assert_eq!(v, json!({"error": "Something went wrong. Try again."}));
+        run(restore);
+        let (s, v) = h.json(with(get("/security/api/data"), &c, None)).await;
+        assert_eq!(s, StatusCode::OK, "{}", v);
+        assert_eq!(v["security_settings"]["404_threshold"], 37, "{}", v);
+    }
+}
+
 #[tokio::test]
 async fn not_found_tracking_auto_ban_and_host_ban() {
     let (h, c, t) = signed_in();

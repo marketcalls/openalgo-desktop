@@ -216,7 +216,9 @@ The session is the one that began at the platform's session boundary (03:00
 IST by default, when broker tokens expire), not midnight;
 `strategy/session.rs` holds that boundary, and 01:00 on Tuesday belongs to
 Monday's session. Runs finished since the boundary contribute the realized
-figure on their row; the live run contributes its marked total. Crossing the
+figure on their row; the open run contributes its marked total. In the
+desktop only runs of the same mode count: a sandbox run neither uses up nor
+adds to a Live run's limit (the web adds both). Crossing the
 limit squares off and stops with `stop_reason = "daily_loss_limit"`, recording
 a critical event that names the session loss and the limit.
 

@@ -200,7 +200,8 @@ pub struct Confirm<'a> {
     pub source: Source,
     /// The address for the audit log (`network::Peer::address`).
     pub address: &'a str,
-    pub password: &'a str,
+    /// As typed; none was sent is a wrong password.
+    pub password: Option<&'a str>,
     pub totp_code: Option<&'a str>,
 }
 
@@ -354,11 +355,10 @@ fn check(
     needs_code: bool,
     code: &str,
 ) -> Result<bool> {
-    if c.password.is_empty()
-        || !ctx
-            .security
-            .verify_password(c.password, &row.password_hash)?
-    {
+    let Some(password) = c.password.filter(|p| !p.is_empty()) else {
+        return Ok(false);
+    };
+    if !ctx.security.verify_password(password, &row.password_hash)? {
         return Ok(false);
     }
     if !needs_code {

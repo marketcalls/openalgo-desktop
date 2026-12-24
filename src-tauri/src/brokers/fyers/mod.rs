@@ -29,6 +29,7 @@ mod tests;
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::ratelimit::DailyCount;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::streaming::{BrokerFeed, FeedRoom, OrderFeed};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
@@ -370,7 +371,7 @@ pub(crate) fn session_expired() -> AppError {
 /// HTTP 401 mean the access token is no longer valid.
 pub(crate) fn fyers_error(status: u16, code: i64, message: &str) -> AppError {
     if status == 401 || matches!(code, -8 | -15 | -16 | -17) {
-        return session_expired();
+        return by_broker(session_expired());
     }
     if is_throttled(status, code) {
         return AppError::Broker(

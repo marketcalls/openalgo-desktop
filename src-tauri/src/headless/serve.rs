@@ -85,7 +85,7 @@ async fn open_and_serve(
             ));
             return ExitCode::FAILURE;
         }
-        Err(other) => return refused(&other),
+        Err(other) => return not_opened(&OpenError::Refused(other), &args.data),
     };
     let ctx = match AppState::open_upgrading(
         &args.data,
@@ -93,16 +93,7 @@ async fn open_and_serve(
         env!("CARGO_PKG_VERSION"),
     ) {
         Ok(ctx) => ctx,
-        Err(OpenError::Refused(r)) => return refused(&r),
-        Err(OpenError::Open(e)) => {
-            tracing::error!("Could not open the data folder: {}", e);
-            refuse(&format!(
-                "OpenAlgo could not open its data folder {}. Check that it exists, that this user \
-                 may write to it, and that the disk has free space.",
-                args.data.display()
-            ));
-            return ExitCode::FAILURE;
-        }
+        Err(why) => return not_opened(&why, &args.data),
     };
     ctx.pin_listeners(
         Some(&args.bind.to_string()),
@@ -162,11 +153,12 @@ fn read_proxy_secret(path: &std::path::Path) -> Result<crate::server::source::Pr
         .map_err(|problem| format!("{} ({})", problem, path.display()))
 }
 
-/// The data folder was refused (a newer version's, a failed upgrade put
-/// back): the same reason the desktop's start-up page shows.
-fn refused(r: &Refusal) -> ExitCode {
-    tracing::error!("OpenAlgo did not open its data folder: {}", r.detail());
-    refuse(&r.message());
+/// The data folder was not opened (a newer version's, a failed upgrade put
+/// back, a damaged or unreadable file): the reason the desktop's start-up
+/// page shows, the detail in the log, and a failure's exit code.
+fn not_opened(why: &OpenError, data: &std::path::Path) -> ExitCode {
+    tracing::error!("OpenAlgo did not open its data folder: {}", why.detail());
+    refuse(&why.message(data));
     ExitCode::FAILURE
 }
 

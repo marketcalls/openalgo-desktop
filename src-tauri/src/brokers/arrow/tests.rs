@@ -543,6 +543,7 @@ fn margin_bodies_and_parsing() {
     assert_eq!((one.span_margin, one.exposure_margin), (0.0, 0.0));
     let basket = parse_basket_margin(&data("margin_basket"));
     assert_eq!(basket.total_margin_required, 206512.75);
+    assert_eq!(basket.total_charges, Some(41.5));
     assert_eq!(
         total_charges(data("margin_basket")["orders"].as_array().unwrap()),
         41.5

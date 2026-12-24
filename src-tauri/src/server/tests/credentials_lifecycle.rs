@@ -882,6 +882,47 @@ async fn sec02_a_sign_in_racing_a_password_change_gets_no_session() {
     assert_eq!(s, StatusCode::OK, "{}", v);
 }
 
+/// Quitting waits for the work of a request, even one whose caller is gone:
+/// a password being checked (or changed) reads and writes the account and
+/// the keys, which quitting then wipes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn quitting_waits_for_a_request_at_work() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let h = H::new();
+    h.setup();
+    let (reached, release) = crate::services::auth_service::test_hooks::pause_next_sign_in(h.ctx());
+    let ctx = h.ctx().clone();
+    let sign_in = tokio::spawn(async move {
+        send_to(
+            &ctx,
+            multipart("/auth/login", &[("username", USER), ("password", PASSWORD)]),
+        )
+        .await
+    });
+    tokio::task::spawn_blocking(move || {
+        reached
+            .recv_timeout(std::time::Duration::from_secs(60))
+            .expect("the sign-in reached the account read")
+    })
+    .await
+    .unwrap();
+    sign_in.abort();
+    let _ = sign_in.await;
+
+    let ended = std::sync::Arc::new(AtomicBool::new(false));
+    let ends = ended.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_secs(1));
+        ends.store(true, Ordering::SeqCst);
+        let _ = release.send(());
+    });
+    h.ctx().shutdown().await;
+    assert!(
+        ended.load(Ordering::SeqCst),
+        "quit while the password was still being checked"
+    );
+}
+
 /// SEC-02b: two password changes both validated against the old password.
 /// The first finishes; the second must not overwrite it (its hash and its
 /// vault write are refused together, in one transaction). Only the first

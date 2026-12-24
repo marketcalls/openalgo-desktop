@@ -138,14 +138,28 @@ pub fn cutoff(exchange: &str) -> NaiveTime {
     NaiveTime::from_hms_opt(h, m, 0).unwrap_or_default()
 }
 
+/// The exchange's regular close (IST) in the market calendar's defaults.
+fn regular_close(exchange: &str) -> Option<NaiveTime> {
+    cal::DEFAULT_TIMINGS
+        .iter()
+        .find(|(e, _, _)| *e == exchange)
+        .and_then(|(_, _, end)| u32::try_from(end / 1000).ok())
+        .and_then(|secs| NaiveTime::from_num_seconds_from_midnight_opt(secs, 0))
+}
+
 /// The time on its expiry day until which a contract is still listed live
 /// in the option tools: the venue's expiry cut-off (IST). A crypto contract
 /// is listed until its `broker` settles it; BSE currency options expire at
-/// 12:30 like CDS.
+/// 12:30 like CDS. A commodity contract trades on its expiry day until the
+/// evening session ends, at 23:30 or 23:55 by the season, so it is listed
+/// to the calendar's close (23:55), never dropped while it still trades;
+/// its price has time value until then too (`expiry_cutoff`), and the web
+/// lists it all day.
 fn listing_cutoff(exchange: &str, underlying: Option<&str>, broker: Option<&str>) -> NaiveTime {
     match exchange.to_ascii_uppercase().as_str() {
         CRYPTO => crypto_expiry_time(broker, underlying.unwrap_or_default()),
         "BCD" => cutoff("CDS"),
+        ex @ ("MCX" | "NCO") => regular_close(ex).unwrap_or_else(|| cutoff(ex)),
         other => cutoff(other),
     }
 }
@@ -159,12 +173,7 @@ fn listing_cutoff(exchange: &str, underlying: Option<&str>, broker: Option<&str>
 fn listed_until(exchange: &str, underlying: Option<&str>, broker: Option<&str>) -> NaiveTime {
     let ex = exchange.to_ascii_uppercase();
     let stock = underlying.is_some_and(|u| !contract_session::is_index_underlying(u));
-    let close = cal::DEFAULT_TIMINGS
-        .iter()
-        .find(|(e, _, _)| *e == ex)
-        .and_then(|(_, _, end)| u32::try_from(end / 1000).ok())
-        .and_then(|secs| NaiveTime::from_num_seconds_from_midnight_opt(secs, 0));
-    match close {
+    match regular_close(&ex) {
         Some(close)
             if stock && contract_session::EXPIRY_DAY_RULE_EXCHANGES.contains(&ex.as_str()) =>
         {

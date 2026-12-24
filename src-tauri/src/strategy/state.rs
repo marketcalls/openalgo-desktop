@@ -195,7 +195,7 @@ pub struct RunState {
     pub lock_floor: Option<f64>,
     pub trail_to_entry_active: bool,
     pub tick_source_degraded: bool,
-    /// Set after the stop request is durable; gates new signal entries.
+    /// Set after the stop request is durable; gates new entries.
     pub stopping: bool,
     pub signal_entry_claims: BTreeMap<String, EntryClaim>,
     pub legs: BTreeMap<String, LegState>,
@@ -597,12 +597,17 @@ impl StateRegistry {
         .unwrap_or(false)
     }
 
-    /// Block new signal entries for a durably requested stop.
+    /// Block new entries for a durably requested stop.
     pub fn mark_stopping(&self, run_id: i64) -> bool {
         self.with_run(run_id, |run| {
             run.stopping = true;
         })
         .is_some()
+    }
+
+    /// Whether a stop was asked for. A run no longer here has ended.
+    pub(crate) fn is_stopping(&self, run_id: i64) -> bool {
+        self.with_run(run_id, |run| run.stopping).unwrap_or(true)
     }
 
     /// Claim one bounded signal-entry decision before any external I/O.

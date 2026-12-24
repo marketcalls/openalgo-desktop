@@ -20,6 +20,7 @@ pub use parking_lot::Mutex;
 pub use serde_json::{json, Value};
 pub use std::sync::Arc;
 
+use crate::log_support;
 use axum::body::Bytes;
 use axum::http::Uri;
 use axum::Router;
@@ -297,7 +298,7 @@ pub const SENTINEL: &str = "SENTINEL9q7z";
 /// alive. `#[tokio::test]` runs on one thread, so spawned tasks are caught.
 pub struct LogCapture {
     buf: Arc<Mutex<Vec<u8>>>,
-    _guard: tracing::subscriber::DefaultGuard,
+    _capturing: log_support::Capturing,
 }
 
 struct CaptureWriter(Arc<Mutex<Vec<u8>>>);
@@ -315,14 +316,10 @@ impl std::io::Write for CaptureWriter {
 pub fn capture_logs() -> LogCapture {
     let buf = Arc::new(Mutex::new(Vec::new()));
     let w = buf.clone();
-    let sub = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || CaptureWriter(w.clone()))
-        .finish();
+    let on = log_support::capture(tracing::Level::TRACE, move || CaptureWriter(w.clone()));
     LogCapture {
         buf,
-        _guard: tracing::subscriber::set_default(sub),
+        _capturing: on,
     }
 }
 

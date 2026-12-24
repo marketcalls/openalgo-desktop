@@ -99,3 +99,18 @@ fn refuses_an_address_before_opening_anything() {
     }
     assert!(!data.exists(), "a refused value opened the folder");
 }
+
+/// A folder that does not open is answered as the desktop's window answers
+/// it: the file, that nothing was deleted, and what to do.
+#[test]
+fn a_damaged_database_is_named_and_left_as_it_is() {
+    let dir = tempfile::tempdir().unwrap();
+    apply(dir.path(), ConfigChange::Show).unwrap();
+    let main = dir.path().join("openalgo.db");
+    let damaged = b"not the account database any more".repeat(400);
+    std::fs::write(&main, &damaged).unwrap();
+    let e = apply(dir.path(), ConfigChange::Show).unwrap_err();
+    assert!(e.contains("openalgo.db is damaged"), "{}", e);
+    assert!(e.contains("Nothing was deleted"), "{}", e);
+    assert_eq!(std::fs::read(&main).unwrap(), damaged);
+}

@@ -50,7 +50,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 - **FR-RMS-18** A price that is zero, negative or unreadable never changes a stop and never causes an exit. (`src-tauri/src/risk/position.rs`)
 - **FR-RMS-19** A trailing stop and a locked profit only move in the trader's favour. (`src-tauri/src/risk/aggregate.rs`)
 - **FR-RMS-20** With "trail to entry", a leg closed by its own stop moves the stops of the other legs to their entry prices; a leg the trader closes by hand does not. (`src-tauri/src/strategy/engine/exits.rs`)
-- **FR-RMS-21** The daily loss limit counts the whole trading day of the strategy, earlier runs included, and stops the run. (`src-tauri/src/strategy/engine/ticks.rs`)
+- **FR-RMS-21** The daily loss limit counts the whole trading day of the strategy, earlier runs included, and stops the run. Live and sandbox runs are counted apart. (`src-tauri/src/strategy/engine/ticks.rs`)
 - **FR-RMS-22** When a rule fires and nothing can be sent, the trader is told once for that episode, not at every price. (`src-tauri/src/strategy/engine/ticks.rs`)
 
 ### Orders and fills
@@ -67,7 +67,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 - **FR-RMS-29** A run is over when its last exit has filled, not when the exit was sent. (`src-tauri/src/strategy/engine/stop.rs`)
 - **FR-RMS-30** A stop whose exits were refused leaves the run open and its rules working. (`src-tauri/src/strategy/engine/stop.rs`)
 - **FR-RMS-31** Stopping while an entry is still open cancels the entry, and exits it if it filled first. (`src-tauri/src/strategy/engine/stop.rs`)
-- **FR-RMS-32** The kill switch locks the strategy's webhook first and then stops the run. (`src-tauri/src/server/routes/strategy_module.rs`)
+- **FR-RMS-32** The kill switch locks the strategy's webhook first and then stops the run; a run that is still starting sends no further entry. (`src-tauri/src/strategy/engine/kill_switch.rs`)
 
 ### Schedules
 
@@ -122,6 +122,10 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
   sleeps and a server does not.
 - A sign-in to another broker is refused while a Live run is open, because the
   app has one broker login at a time.
+- The daily loss limit counts Live runs and sandbox runs apart; the web adds
+  them up, so a sandbox profit let a Live run lose more than its limit.
+- The kill switch also ends a run that opens while it is being used, and a run
+  that is still sending its entries sends no more; on the web both go on.
 
 ## Related
 

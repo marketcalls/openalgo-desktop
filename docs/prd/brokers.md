@@ -55,7 +55,7 @@ certified for is in
 
 ### The session's day
 
-- **FR-BRK-21** After a restart the day's broker session resumes when the trader signs in to OpenAlgo, but only if the broker still accepts it. (`src-tauri/src/services/broker_auth_service.rs`)
+- **FR-BRK-21** After a restart the day's broker session resumes when the trader signs in to OpenAlgo, but only if the broker still accepts it. A stored session the broker says has ended is ended here too; a timeout, a rate limit or a server error ends nothing. (`src-tauri/src/services/broker_auth_service/resume.rs`)
 - **FR-BRK-22** A broker session ends at 03:00 IST; a sign-in made after 03:00 is not ended by a late check. (`src-tauri/src/session/mod.rs`)
 - **FR-BRK-23** A crypto broker's session (CoinDCX, Delta Exchange) has no daily boundary. (`src-tauri/src/brokers/catalog.rs`)
 - **FR-BRK-24** Logging out ends the broker session even when the database write fails, and a session waiting to be ended is never resumed, across a restart too. (`src-tauri/src/services/broker_auth_service/pending_revoke.rs`)
@@ -111,6 +111,10 @@ The list of every broker with its sign-in and keys is
 - Several brokers' keys can be kept, with one broker logged in. Every way of
   ending its session for another broker asks first and is refused while Live
   automation or unsettled orders depend on it.
+- A stored session is ended only on the code a broker documents for an ended
+  session, which not every adapter knows
+  ([architecture](../architecture.md#a-broker-session-that-has-ended)). The web
+  also goes by HTTP 401 and by the words of the answer, at every broker.
 - A callback without a sign-in reference is accepted only as described above;
   otherwise anyone could slip their own broker session into the app.
 - A request whose turn is more than 10 seconds away is refused at once; the web

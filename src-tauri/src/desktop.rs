@@ -10,16 +10,15 @@ use tauri::webview::{PermissionKind, PermissionResponse};
 use tauri::{Manager, RunEvent, WebviewUrl, WebviewWindowBuilder};
 
 /// The data folder was not opened: show the start-up page with the reason
-/// (the `startup_status` command reads it) and start nothing else.
+/// (the `startup_status` command reads it) and start nothing else. Every
+/// failure to open comes here, so the app never closes without a word.
 fn show_data_refusal(
     app: &mut tauri::App,
-    refusal: db::upgrade::Refusal,
+    data_dir: &std::path::Path,
+    why: db::upgrade::OpenError,
 ) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    tracing::error!(
-        "OpenAlgo did not open its data folder: {}",
-        refusal.detail()
-    );
-    app.manage(commands::DataRefusal(refusal.message()));
+    tracing::error!("OpenAlgo did not open its data folder: {}", why.detail());
+    app.manage(commands::DataRefusal(why.message(data_dir)));
     WebviewWindowBuilder::new(app, "main", WebviewUrl::App("index.html".into()))
         .title("OpenAlgo Desktop")
         .inner_size(900.0, 640.0)
@@ -32,7 +31,7 @@ fn show_data_refusal(
 /// Open the data folder for this version (REL-02, `db::upgrade`): one
 /// running copy per folder; a folder from a newer version is refused; an
 /// older one is backed up before its migrations and put back if they fail.
-/// `None` when it was refused: the start-up page then shows why and nothing
+/// `None` when it did not open: the start-up page then shows why and nothing
 /// else starts. The folder lock is held for the life of the app.
 fn open_data_folder(
     app: &mut tauri::App,
@@ -41,7 +40,7 @@ fn open_data_folder(
     let lock = match db::upgrade::DataFolderLock::acquire(&data_dir) {
         Ok(lock) => lock,
         Err(refusal) => {
-            show_data_refusal(app, refusal)?;
+            show_data_refusal(app, &data_dir, db::upgrade::OpenError::Refused(refusal))?;
             return Ok(None);
         }
     };
@@ -58,11 +57,10 @@ fn open_data_folder(
             app.manage(commands::DataFolderHold(lock));
             Ok(Some(ctx))
         }
-        Err(db::upgrade::OpenError::Refused(r)) => {
-            show_data_refusal(app, r)?;
+        Err(why) => {
+            show_data_refusal(app, &data_dir, why)?;
             Ok(None)
         }
-        Err(db::upgrade::OpenError::Open(e)) => Err(e.into()),
     }
 }
 

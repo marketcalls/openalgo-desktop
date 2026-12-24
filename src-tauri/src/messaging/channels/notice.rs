@@ -13,8 +13,8 @@
 //! switched off on /alerts stays silent, and Telegram's own rules still
 //! apply (bot started, the account linked with notifications on).
 //!
-//! The web also opens an item in the Agent's Inbox; the desktop's Agent
-//! comes in a later version, so the alert channels are the whole notice.
+//! The web also opens an item in the Agent's Inbox; the desktop's Agent has
+//! no Inbox, so the alert channels are the whole notice.
 
 use super::formatting::AlertMessage;
 use super::{webhook, ChannelName};

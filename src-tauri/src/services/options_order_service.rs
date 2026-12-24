@@ -69,14 +69,14 @@ async fn place_split(
     let mut rows = SplitRows::new(chunks.len());
     for (k, qty) in chunks.iter().enumerate() {
         let order_num = k + 1;
-        if rows.hold(order_num, *qty) {
+        if rows.hold(order_num, &json!(qty)) {
             continue;
         }
         if k > 0 {
             tokio::time::sleep(SPLIT_PAUSE).await;
         }
         let r = place_admitted(ctx, &order_body(req, leg, opt, *qty), analyze, false).await;
-        rows.record(order_num, *qty, &r);
+        rows.record(order_num, &json!(qty), &r);
     }
     rows
 }

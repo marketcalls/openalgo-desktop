@@ -103,16 +103,16 @@ async fn device_request(
     let peer = Peer::of_request(req.extensions());
     let source = peer.source;
     let endpoint = req.uri().path().to_string();
-    let worker = ctx.clone();
-    let decided = tokio::task::spawn_blocking(move || {
-        let decided = authenticate(&worker, Required::Scope(scope), token.as_deref());
-        match &decided {
-            Ok(device) => touch(&worker, &device.grant_id, &peer.address, "api"),
-            Err(r) => record_refusal(&worker, r, &peer.address, &endpoint),
-        }
-        decided
-    })
-    .await;
+    let decided = ctx
+        .off_runtime(move |ctx| {
+            let decided = authenticate(ctx, Required::Scope(scope), token.as_deref());
+            match &decided {
+                Ok(device) => touch(ctx, &device.grant_id, &peer.address, "api"),
+                Err(r) => record_refusal(ctx, r, &peer.address, &endpoint),
+            }
+            decided
+        })
+        .await;
     let refusal = match decided {
         Ok(Ok(device)) => {
             req.extensions_mut().insert(Caller::Device(device));

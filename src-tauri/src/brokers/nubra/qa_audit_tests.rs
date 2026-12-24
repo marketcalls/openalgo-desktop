@@ -330,6 +330,7 @@ fn margin_amounts_are_converted_from_paise_to_rupees() {
             ),
             "{name}"
         );
+        assert_eq!(m.total_charges, case["total_charges"].as_f64(), "{name}");
     }
     assert_eq!(
         mapping::margin(&v["refused"]["reply"]).unwrap_err(),

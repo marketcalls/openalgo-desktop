@@ -9,6 +9,7 @@
 
 use super::session::NuvamaSession;
 use super::NuvamaBroker;
+use crate::brokers::common::session_refusal::by_broker;
 use crate::brokers::common::{http, python, redact};
 use crate::brokers::types::AuthToken;
 use crate::error::{AppError, Result};
@@ -204,7 +205,7 @@ impl NuvamaBroker {
             .is_some_and(|c| SESSION_EXPIRED_CODES.contains(&c))
         {
             tracing::warn!(status, "Nuvama said the session expired");
-            return Err(session_expired());
+            return Err(by_broker(session_expired()));
         }
         Ok(answer)
     }

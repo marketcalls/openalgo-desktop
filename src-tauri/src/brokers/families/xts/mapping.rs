@@ -740,5 +740,6 @@ pub fn margin_result(result: &Value) -> Option<MarginResult> {
         total_margin_required: f(d, "MarginRequired"),
         span_margin: 0.0,
         exposure_margin: 0.0,
+        total_charges: None,
     })
 }

@@ -13,6 +13,10 @@ use crate::strategy::store::{EventFields, NewOrder, StrategyRow, LIVE_NOT_ENABLE
 use futures_util::future::BoxFuture;
 use serde_json::{json, Value};
 
+/// What a start answers, and each leg it held back, when the strategy was
+/// asked to stop while its entries were going out.
+const STOPPED_WHILE_STARTING: &str = "The strategy was stopped while it was starting, so the rest of its entry orders were not sent. What had been opened is being closed.";
+
 impl StrategyModule {
     /// Start a batch strategy, or explain why it did not start.
     pub async fn start_run(
@@ -83,6 +87,11 @@ impl StrategyModule {
         let placed = self
             .place_entries(run_id, &strategy, &resolved, run_mode, user_id)
             .await;
+        if placed.len() < resolved.len() {
+            return self
+                .stopped_while_starting(run_id, (strategy_id, user_id), &resolved, placed)
+                .await;
+        }
 
         self.start_outcome(run_id, strategy_id, user_id, placed)
             .await
@@ -212,6 +221,13 @@ impl StrategyModule {
             }
         }
         self.state.install(RunState::new(run_id, strategy_id, legs));
+        // A stop asked for since the run was linked had no live state to
+        // mark; one asked for from here on marks it.
+        if let Ok(Some(run)) = self.store.get_run(run_id) {
+            if run.stop_requested_reason.is_some() {
+                self.state.mark_stopping(run_id);
+            }
+        }
         // Prices before entries: a fill can be reported within milliseconds.
         let symbols: Vec<(String, String)> = resolved
             .iter()
@@ -232,6 +248,46 @@ impl StrategyModule {
                 .await;
         }
         Ok(())
+    }
+
+    /// The start's answer when a stop (the kill switch, Stop, a risk rule)
+    /// was asked for before every entry was sent. The entries still to send
+    /// are given up, so they no longer hold the run open, and the pending
+    /// stop goes on with what the others opened.
+    async fn stopped_while_starting(
+        &self,
+        run_id: i64,
+        (strategy_id, user_id): (i64, &str),
+        resolved: &[LegSpec],
+        mut placed: Vec<Value>,
+    ) -> StartResult {
+        let answered: Vec<i64> = placed.iter().filter_map(|l| l["leg_id"].as_i64()).collect();
+        for leg in resolved.iter().filter(|l| !answered.contains(&l.leg_id)) {
+            self.state
+                .reject_entry_intent(run_id, leg.leg_id, leg.position_ref.as_deref());
+            self.emit(
+                strategy_id,
+                user_id,
+                "leg_entry_rejected",
+                &format!(
+                    "Entry for leg {} was not sent: the strategy was asked to stop",
+                    leg.leg_id
+                ),
+                ev(Some(run_id), Some(leg.leg_id), "warn"),
+            )
+            .await;
+            placed.push(json!({
+                "leg_id": leg.leg_id, "ok": false, "symbol": leg.symbol,
+                "broker_order_id": null, "error": STOPPED_WHILE_STARTING,
+            }));
+        }
+        self.reconcile_pending_stop(run_id).await;
+        StartResult {
+            ok: false,
+            run_id: Some(run_id),
+            error: Some(STOPPED_WHILE_STARTING.into()),
+            legs: placed,
+        }
     }
 
     /// The start's answer once the entries were sent. An unconfirmed entry
@@ -345,7 +401,10 @@ impl StrategyModule {
         (resolved, failures)
     }
 
-    /// Place every leg's entry, longs first.
+    /// Place every leg's entry, longs first, until a stop is asked for: the
+    /// outcomes then end at the last entry sent. The web sends the rest and
+    /// closes them as they fill, so a kill switch pressed during a start is
+    /// followed by new orders; here nothing is opened behind a stop.
     async fn place_entries(
         &self,
         run_id: i64,
@@ -358,6 +417,9 @@ impl StrategyModule {
         ordered.sort_by_key(|l| if l.position == "B" { 0 } else { 1 });
         let mut outcomes = Vec::new();
         for leg in ordered {
+            if self.state.is_stopping(run_id) {
+                break;
+            }
             if leg.expiry_fallback {
                 self.emit(
                     strategy.id,

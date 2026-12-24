@@ -1,0 +1,167 @@
+//! Damage to the Historify file, made on real files and judged by DuckDB.
+
+use super::super::HistorifyDb;
+use super::*;
+
+/// A closed store holding one watchlist row, 2,000 candles' worth of blocks
+/// and nothing left in its WAL.
+fn written(dir: &Path) -> PathBuf {
+    let path = dir.join("historify.duckdb");
+    let db = HistorifyDb::new(&path).unwrap();
+    db.mutate(|c| {
+        c.execute_batch(
+            "INSERT INTO watchlist (id, symbol, exchange) VALUES (1, 'SBIN', 'NSE');
+             CREATE TABLE filler AS SELECT range AS n, random() AS r FROM range(200000);",
+        )?;
+        Ok(())
+    })
+    .unwrap();
+    db.close();
+    path
+}
+
+fn watched(db: &HistorifyDb) -> i64 {
+    db.read(|c| Ok(c.query_row("SELECT COUNT(*) FROM watchlist", [], |r| r.get(0))?))
+        .unwrap()
+}
+
+/// Overwrite `len` bytes from `at` with their complement.
+fn flip(bytes: &mut [u8], at: usize, len: usize) {
+    for b in &mut bytes[at..at + len] {
+        *b = !*b;
+    }
+}
+
+/// However the file was damaged, the app gets an empty store, the damaged
+/// file is kept byte for byte with its log beside it, and it is said.
+#[test]
+fn a_damaged_file_is_set_aside_and_an_empty_store_opens() {
+    type Damage = fn(&mut Vec<u8>);
+    let damages: &[(&str, Damage)] = &[
+        ("another file's content", |b| {
+            *b = b"this is not a database file at all, not even close".to_vec()
+        }),
+        ("cut to its first page", |b| b.truncate(4096)),
+        ("cut to its headers", |b| b.truncate(12288)),
+        ("both headers overwritten", |b| flip(b, 4096, 8192)),
+        ("every block overwritten", |b| {
+            let len = b.len() - 12288;
+            flip(b, 12288, len)
+        }),
+    ];
+    for (what, damage) in damages {
+        let dir = tempfile::tempdir().unwrap();
+        let path = written(dir.path());
+        let mut bytes = std::fs::read(&path).unwrap();
+        damage(&mut bytes);
+        std::fs::write(&path, &bytes).unwrap();
+        std::fs::write(wal_path(&path), b"its log").unwrap();
+
+        let db = HistorifyDb::new(&path).unwrap_or_else(|e| panic!("{}: {}", what, e));
+        assert_eq!(watched(&db), 0, "{}", what);
+        let rec = db.recovery().cloned().unwrap_or_else(|| panic!("{}", what));
+        assert_eq!(rec.lost, Lost::Everything, "{}", what);
+        assert!(std::fs::read(&rec.moved_to).unwrap() == bytes, "{}", what);
+        assert_eq!(
+            std::fs::read(wal_path(&rec.moved_to)).unwrap(),
+            b"its log",
+            "{}",
+            what
+        );
+        let name = rec.moved_to.file_name().unwrap().to_string_lossy();
+        assert!(name.starts_with("historify.duckdb.damaged-"), "{}", name);
+        assert!(rec.message().contains(&*name), "{}", rec.message());
+
+        // The new store keeps what is written to it, and the next start has
+        // nothing to say.
+        db.mutate(|c| {
+            c.execute(
+                "INSERT INTO watchlist (id, symbol, exchange) VALUES (1, 'INFY', 'NSE')",
+                [],
+            )?;
+            Ok(())
+        })
+        .unwrap();
+        db.close();
+        drop(db);
+        let again = HistorifyDb::new(&path).unwrap();
+        assert!(again.recovery().is_none(), "{}", what);
+        assert_eq!(watched(&again), 1, "{}", what);
+        assert!(rec.moved_to.exists(), "{}", what);
+    }
+}
+
+/// A second damaged file on the same second gets a name of its own.
+#[test]
+fn an_earlier_damaged_file_is_never_overwritten() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("historify.duckdb");
+    let mut kept = std::collections::BTreeSet::new();
+    for n in 0..3 {
+        std::fs::write(&path, format!("damaged file number {}", n)).unwrap();
+        let db = HistorifyDb::new(&path).unwrap();
+        kept.insert(db.recovery().unwrap().moved_to.clone());
+        db.close();
+    }
+    let contents: Vec<String> = kept
+        .iter()
+        .map(|p| std::fs::read_to_string(p).unwrap())
+        .collect();
+    assert_eq!(contents.len(), 3);
+    for n in 0..3 {
+        assert!(contents.contains(&format!("damaged file number {}", n)));
+    }
+}
+
+/// A file that cannot be opened for a reason other than its content stays
+/// where it is, and the caller is told: here, a folder in its place.
+#[test]
+fn a_file_that_is_not_damaged_is_never_moved() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("historify.duckdb");
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("inside"), b"kept").unwrap();
+    assert!(HistorifyDb::new(&path).is_err());
+    assert_eq!(std::fs::read(path.join("inside")).unwrap(), b"kept");
+    assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+
+    let says = |text: &str| {
+        is_damaged(&AppError::DuckDb(Box::new(duckdb::Error::DuckDBFailure(
+            duckdb::ffi::Error::new(1),
+            Some(text.to_string()),
+        ))))
+    };
+    for other in [
+        "IO Error: Could not set lock on file \"/d/historify.duckdb\": Conflicting lock is held",
+        "IO Error: Cannot open file \"/d/historify.duckdb\": Permission denied",
+        "IO Error: Could not read from file \"/d/historify.duckdb\": Input/output error",
+        "IO Error: Could not write file \"/d/historify.duckdb\": No space left on device",
+        "IO Error: Trying to read a database file with version number 99, but we can only read \
+         versions between 64 and 68.",
+        "INTERNAL Error: Attempted to dereference unique_ptr that is NULL!",
+        "Failure while replaying WAL file \"/d/x.wal\": Corrupt WAL file; corrupt database file",
+    ] {
+        assert!(!says(other), "{}", other);
+    }
+    assert!(says(
+        "IO Error: Corrupt database file: computed checksum 1 does not match stored checksum 2"
+    ));
+    assert!(!is_damaged(&AppError::Internal(
+        "not a valid DuckDB database file".into()
+    )));
+}
+
+#[test]
+fn what_the_trader_is_told_has_no_technical_words() {
+    for lost in [Lost::RecentChanges, Lost::Everything] {
+        let text = Recovery {
+            lost,
+            moved_to: PathBuf::from("/data/historify.duckdb.damaged-20261223-101500"),
+            reason: "IO Error: checksum".into(),
+        }
+        .message();
+        for word in ["WAL", "DuckDB", "replay", "rror", "checksum", "/data"] {
+            assert!(!text.contains(word), "{}: {}", word, text);
+        }
+    }
+}
