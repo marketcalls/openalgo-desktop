@@ -33,56 +33,92 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 /// Characters of a text frame that reach the log.
 const LOGGED_TEXT: usize = 500;
 
-/// Whether a refused upgrade means the login is over.
+/// Refusals (401, 403) of the address in a row that mean the login is over:
+/// about a minute of the feed's backoff. Nubra answers an ended session with
+/// 440, which means it at once, so one of these may be of the moment. The web
+/// asks again after every one of them, for good.
+const REFUSALS_BEFORE_LOGIN: u32 = 8;
+
+/// Whether a refused upgrade means the login is over: Nubra gave its address
+/// for this session just before.
 fn login_refused(http_status: Option<u16>) -> bool {
     matches!(http_status, Some(401 | 403 | SESSION_EXPIRED_STATUS))
 }
 
-/// The socket `env_info` names `name`, with this session's token. `refused` is
-/// what the trader reads when Nubra does not accept the session.
-async fn socket_address(
-    api: &Api,
-    auth: &AuthToken,
-    name: &str,
-    refused: &str,
-) -> std::result::Result<Secret, PrepareError> {
-    let info = match api.call(Method::GET, "/userinfo", auth, None).await {
-        Ok((200..=299, info)) => info,
-        Ok((401 | 403, _)) | Err(AppError::Auth(_)) => {
-            return Err(PrepareError::AuthFailed(refused.into()))
+/// The socket one feed connects to.
+struct SocketAddress {
+    api: Api,
+    auth: AuthToken,
+    /// The field of `env_info` that names it.
+    name: &'static str,
+    /// What the trader reads when Nubra does not accept the session.
+    refused: &'static str,
+    /// This connection's address, with the session token.
+    address: Option<Secret>,
+    /// Reads of the address refused since the last one that was not.
+    refusals: u32,
+}
+
+impl SocketAddress {
+    fn new(api: Api, auth: AuthToken, name: &'static str, refused: &'static str) -> Self {
+        Self {
+            api,
+            auth,
+            name,
+            refused,
+            address: None,
+            refusals: 0,
         }
-        Ok((status, _)) => {
+    }
+
+    /// Ask Nubra for the address of the next connection.
+    async fn read(&mut self) -> std::result::Result<(), PrepareError> {
+        self.address = None;
+        let answer = self.api.call(Method::GET, "/userinfo", &self.auth, None);
+        let (status, info) = match answer.await {
+            Ok(answer) => answer,
+            Err(AppError::Auth(_)) => return Err(PrepareError::AuthFailed(self.refused.into())),
+            Err(e) => {
+                tracing::warn!("Nubra's socket addresses could not be read: {}", redact(e));
+                return Err(PrepareError::Unavailable);
+            }
+        };
+        let refused = matches!(status, 401 | 403);
+        self.refusals = if refused { self.refusals + 1 } else { 0 };
+        if self.refusals >= REFUSALS_BEFORE_LOGIN {
+            return Err(PrepareError::AuthFailed(self.refused.into()));
+        }
+        if !(200..=299).contains(&status) {
             tracing::warn!(status, "Nubra did not give its socket addresses");
             return Err(PrepareError::Unavailable);
         }
-        Err(e) => {
-            tracing::warn!("Nubra's socket addresses could not be read: {}", redact(e));
+        let address = info
+            .get("env_info")
+            .and_then(|env| env.get(self.name))
+            .and_then(Value::as_str)
+            .filter(|address| !address.is_empty());
+        let Some(address) = address else {
+            tracing::warn!("Nubra gave no {} for this session", self.name);
             return Err(PrepareError::Unavailable);
-        }
-    };
-    let address = info
-        .get("env_info")
-        .and_then(|env| env.get(name))
-        .and_then(Value::as_str)
-        .filter(|address| !address.is_empty());
-    let Some(address) = address else {
-        tracing::warn!("Nubra gave no {} for this session", name);
-        return Err(PrepareError::Unavailable);
-    };
-    Ok(Secret::new(format!("{}?token={}", address, in_address(auth))))
+        };
+        let token = in_address(&self.auth);
+        self.address = Some(Secret::new(format!("{}?token={}", address, token)));
+        Ok(())
+    }
+
+    /// The handshake for the address [`Self::read`] read. No header goes with
+    /// it.
+    fn handshake(&self) -> Result<WsRequest> {
+        self.address
+            .as_ref()
+            .and_then(|address| address.expose().into_client_request().ok())
+            .ok_or_else(|| AppError::Broker("Nubra's live feed address could not be used.".into()))
+    }
 }
 
 /// The session token as an address holds it.
 fn in_address(auth: &AuthToken) -> String {
     url::form_urlencoded::byte_serialize(auth.raw().as_bytes()).collect()
-}
-
-/// The handshake for the address [`socket_address`] read. No header goes with
-/// it.
-fn handshake(address: Option<&Secret>) -> Result<WsRequest> {
-    address
-        .and_then(|address| address.expose().into_client_request().ok())
-        .ok_or_else(|| AppError::Broker("Nubra's live feed address could not be used.".into()))
 }
 
 /// What a text frame says, as it may be logged: shortened, control characters

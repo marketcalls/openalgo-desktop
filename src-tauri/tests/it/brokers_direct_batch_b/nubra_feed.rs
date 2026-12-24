@@ -337,7 +337,7 @@ async fn prices_do_not_repeat_a_failed_read_of_closes() {
 }
 
 /// Nubra's close code for an expired token ends the feed until the next login,
-/// and so does a session `/userinfo` refuses; neither is tried again.
+/// and so does a session `/userinfo` says has expired; neither is tried again.
 #[tokio::test]
 async fn a_refused_session_waits_for_the_next_login() {
     let mut refused = nubra(answers).await;
@@ -351,17 +351,52 @@ async fn a_refused_session_waits_for_the_next_login() {
     assert_eq!(refused.asked("/userinfo").len(), 1);
     m.disconnect().await.unwrap();
 
-    for status in [401, 440] {
-        let mut expired = nubra(move |_, _| (status, json!({}))).await;
-        for feed in expired.feeds() {
+    ends_after_asking(440, 1).await;
+}
+
+/// Both feeds end once `/userinfo` has answered `status` so many `times`.
+async fn ends_after_asking(status: u16, times: usize) {
+    let mut nubra = nubra(move |_, _| (status, json!({}))).await;
+    for (i, feed) in nubra.feeds().into_iter().enumerate() {
+        let m = manager();
+        m.connect(feed).await.unwrap();
+        let message = auth_failed(&m).await;
+        assert!(message.contains("Log in to Nubra again"), "{message}");
+        m.disconnect().await.unwrap();
+        assert_eq!(nubra.asked("/userinfo").len(), times * (i + 1), "{status}");
+    }
+    assert!(nubra.sockets.try_recv().is_err());
+}
+
+/// A refusal of the moment, such as a gateway's, leaves the session as it is:
+/// the feed asks again and connects.
+#[tokio::test]
+async fn a_passing_refusal_does_not_end_the_feeds() {
+    for status in [401, 403] {
+        let refusals = std::sync::atomic::AtomicUsize::new(0);
+        let mut nubra = nubra(move |path, ws| {
+            // Three for each feed.
+            if refusals.fetch_add(1, std::sync::atomic::Ordering::SeqCst) % 4 < 3 {
+                return (status, json!({"error": "no"}));
+            }
+            answers(path, ws)
+        })
+        .await;
+        for feed in nubra.feeds() {
             let m = manager();
             m.connect(feed).await.unwrap();
-            let message = auth_failed(&m).await;
-            assert!(message.contains("Log in to Nubra again"), "{message}");
+            nubra.accepts().await;
             m.disconnect().await.unwrap();
         }
-        assert_eq!(expired.asked("/userinfo").len(), 2, "once for each socket");
-        assert!(expired.sockets.try_recv().is_err());
+        assert_eq!(nubra.asked("/userinfo").len(), 8, "after a {status}");
+    }
+}
+
+/// A session refused every time is over, whatever status says so.
+#[tokio::test]
+async fn a_session_refused_every_time_waits_for_the_next_login() {
+    for status in [401, 403] {
+        ends_after_asking(status, 8).await;
     }
 }
 

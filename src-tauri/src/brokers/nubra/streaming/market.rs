@@ -19,14 +19,13 @@ use super::super::Api;
 use super::closes::{Answer, Closes};
 use super::market_frames::{read_frame, Item, Update};
 use super::stream::{Changed, Channel, Stream};
-use super::{handshake, loggable, login_refused, socket_address};
+use super::{loggable, login_refused, SocketAddress};
 use crate::brokers::common::streaming::{
     ping, BrokerFeed, Ended, FeedEvent, FeedSubscription, Message, PrepareError, Reconnect,
     ReleaseAnswer, StopKind, WsRequest, WEB_PING_TIMEOUT,
 };
 use crate::brokers::types::{AuthToken, QuoteKey};
 use crate::error::Result;
-use crate::security::Secret;
 use async_trait::async_trait;
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -93,8 +92,7 @@ fn command(verb: &str, channel: Channel, items: &BTreeSet<Item>) -> Option<Messa
 pub struct NubraFeed {
     api: Api,
     auth: AuthToken,
-    /// This connection's address, read by `prepare`.
-    address: Option<Secret>,
+    socket: SocketAddress,
     /// What this connection streams. A new one starts with none.
     streams: BTreeMap<QuoteKey, Stream>,
     by_item: HashMap<Item, QuoteKey>,
@@ -107,9 +105,9 @@ pub struct NubraFeed {
 impl NubraFeed {
     pub(in crate::brokers::nubra) fn new(api: Api, auth: AuthToken) -> Self {
         Self {
+            socket: SocketAddress::new(api.clone(), auth.clone(), SOCKET, REFUSED),
             api,
             auth,
-            address: None,
             streams: BTreeMap::new(),
             by_item: HashMap::new(),
             asked: Asked::new(),
@@ -231,14 +229,11 @@ impl BrokerFeed for NubraFeed {
     }
 
     async fn prepare(&mut self) -> std::result::Result<(), PrepareError> {
-        self.address = None;
-        let address = socket_address(&self.api, &self.auth, SOCKET, REFUSED);
-        self.address = Some(address.await?);
-        Ok(())
+        self.socket.read().await
     }
 
     fn ws_request(&self) -> Result<WsRequest> {
-        handshake(self.address.as_ref())
+        self.socket.handshake()
     }
 
     fn is_auth_failure(&self, http_status: Option<u16>) -> bool {
