@@ -1,14 +1,20 @@
 /**
  * The option chain's number words and column helpers, shared by the page and
  * its rows.
+ *
+ * Desktop: a figure that did not come reads `--`; the web writes 0.00 or 0,
+ * which a trader reads as a price or as no open interest.
  */
+import { legHasNoQuote } from '@/lib/chainQuote'
+import { MISSING } from '@/lib/classes'
 import { cn } from '@/lib/utils'
 import type { ColumnKey, OptionData, OptionStrike } from '@/types/option-chain'
 import { COLUMN_DEFINITIONS } from '@/types/option-chain'
 
 // Format number in lakhs (divide by 100000)
-export function formatInLakhs(num: number | undefined | null): string {
-  if (num === undefined || num === null || num === 0) return '0'
+function formatInLakhs(num: number | undefined | null): string {
+  if (num === undefined || num === null || !Number.isFinite(num)) return MISSING
+  if (num === 0) return '0'
   const lakhs = num / 100000
   if (lakhs >= 100) {
     return `${lakhs.toFixed(0)}L`
@@ -26,20 +32,37 @@ export function formatInLakhs(num: number | undefined | null): string {
   }
 }
 
+/** A price. Nothing trades or is quoted at 0, so a 0 is a price that did not come. */
 export function formatPrice(num: number | undefined | null): string {
-  if (num === undefined || num === null) return '0.00'
+  if (!num || !Number.isFinite(num)) return MISSING
   return num.toFixed(2)
 }
 
+/** The size of a bid or an ask. Nobody bids for 0, so a 0 is an empty side. */
+function formatQuantity(num: number | undefined | null): string {
+  return num ? String(num) : MISSING
+}
+
+/** A leg's open interest or volume, whose 0 is the broker's own once a quote came. */
+function legCount(leg: OptionData | null | undefined, field: 'oi' | 'volume'): number | undefined {
+  return !leg || (leg.no_quote ?? legHasNoQuote(leg)) ? undefined : leg[field]
+}
+
+/** A side's open interest over the chain, `--` while no leg of it was quoted. */
+export function sideOiText(chain: OptionStrike[], side: 'ce' | 'pe', total: number): string {
+  const known = chain.some((strike) => legCount(strike[side], 'oi') !== undefined)
+  return known ? formatInLakhs(total) : MISSING
+}
+
 /**
- * Format a Greek, rendering a dash when it is not computable for that leg.
+ * Format a Greek, rendering the missing mark when it is not computable for that leg.
  *
  * A missing Greek is genuinely absent (no quote, an unconvergeable price, an
  * expired chain, or the implied volatility of a chain past its expiry cut-off)
  * and must not be shown as 0.00, which a trader would read as a real value.
  */
 function formatGreek(num: number | undefined | null, decimals: number): string {
-  if (num === undefined || num === null || !Number.isFinite(num)) return '-'
+  if (num === undefined || num === null || !Number.isFinite(num)) return MISSING
   return num.toFixed(decimals)
 }
 
@@ -71,9 +94,9 @@ export function columnField(key: ColumnKey): string {
   return key.slice(3)
 }
 
-/** A side's bid-ask spread, or 0 until both sides of the book are quoted. */
-export function legSpread(leg: OptionData | null | undefined): number {
-  return leg && leg.bid > 0 && leg.ask > 0 ? leg.ask - leg.bid : 0
+/** A side's bid-ask spread, or null until both sides of the book are quoted. */
+export function legSpread(leg: OptionData | null | undefined): number | null {
+  return leg && leg.bid > 0 && leg.ask > 0 ? leg.ask - leg.bid : null
 }
 
 /**
@@ -83,13 +106,13 @@ export function legSpread(leg: OptionData | null | undefined): number {
 export function chainValueText(leg: OptionData | null | undefined, field: string): string {
   switch (field) {
     case 'oi':
-      return formatInLakhs(leg?.oi)
+      return formatInLakhs(legCount(leg, 'oi'))
     case 'volume':
-      return formatInLakhs(leg?.volume)
+      return formatInLakhs(legCount(leg, 'volume'))
     case 'bid_qty':
-      return String(leg?.bid_qty ?? 0)
+      return formatQuantity(leg?.bid_qty)
     case 'ask_qty':
-      return String(leg?.ask_qty ?? 0)
+      return formatQuantity(leg?.ask_qty)
     case 'bid':
       return formatPrice(leg?.bid)
     case 'ltp':
@@ -97,7 +120,7 @@ export function chainValueText(leg: OptionData | null | undefined, field: string
     case 'ask':
       return formatPrice(leg?.ask)
     case 'spread':
-      return formatPrice(legSpread(leg))
+      return legSpread(leg)?.toFixed(2) ?? MISSING
     case 'iv':
       return formatGreek(leg?.implied_volatility, 2)
     case 'delta':

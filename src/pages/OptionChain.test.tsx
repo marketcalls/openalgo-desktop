@@ -112,3 +112,35 @@ describe('Option chain PCR', () => {
     expect(screen.queryByText('PCR: 0.00')).not.toBeInTheDocument()
   })
 })
+
+describe('Option chain strike with no quote', () => {
+  const NONE = {
+    ltp: 0,
+    bid: 0,
+    ask: 0,
+    bid_qty: 0,
+    ask_qty: 0,
+    open: 0,
+    high: 0,
+    low: 0,
+    prev_close: 0,
+    volume: 0,
+    oi: 0,
+  }
+
+  it('reads -- in every cell, never 0.00 or 0, and leaves a quoted strike as it is', () => {
+    const quiet = strike(25800, 0, 0)
+    const quoted = strike(25750, 0, 1_500_000)
+    serve([quoted, { ...quiet, ce: { ...(quiet.ce as OptionData), ...NONE }, pe: null }])
+
+    const { container } = render(<OptionChain />)
+    const cells = (at: number) =>
+      Array.from(container.querySelectorAll(`[data-strike="${at}"] span`), (e) => e.textContent)
+
+    expect(cells(25800).length).toBeGreaterThan(0)
+    expect(new Set(cells(25800))).toEqual(new Set(['--']))
+    // The call of the quoted strike has no open interest: that 0 is the broker's.
+    expect(cells(25750)).toContain('0')
+    expect(cells(25750)).toContain('100.00')
+  })
+})

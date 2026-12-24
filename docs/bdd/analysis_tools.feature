@@ -248,6 +248,27 @@ Feature: Options and analysis tools
     Then Vega is hidden for calls and for puts
     And the columns of the other view stay as they were
 
+  # Source: src/components/option-chain/chainFormat.ts
+  # Source: src/lib/chainQuote.ts
+  # Test: src/pages/OptionChain.test.tsx "reads -- in every cell, never 0.00 or 0, and leaves a quoted strike as it is"
+  # Test: src/components/option-chain/chainFormat.test.ts "keeps a volume and an open interest of 0 that came with a quote"
+  @FR-TOOL-41
+  Scenario: A strike the broker sent no quote for
+    Given the broker sent no quote for the 25800 call
+    When the trader opens the Option Chain
+    Then its price, bid, ask, spread, quantities, open interest and volume read --
+    But a quoted call that nobody holds yet reads an open interest of 0
+
+  # Source: src/hooks/useOptionChainLive.ts
+  # Test: src/hooks/useOptionChainLive.test.tsx "marks a leg the answer held no quote for once a tick gives it a price"
+  # Test: src/components/option-chain/chainFormat.test.ts "reads -- for open interest and volume when only the live feed has the leg"
+  @FR-TOOL-41
+  Scenario: The live feed brings a price for a strike with no quote
+    Given the broker sent no quote for a put
+    When the live feed sends a price for it
+    Then the price is shown
+    And its open interest and volume still read --, since the feed does not carry them
+
   # Open interest
 
   # Source: src-tauri/src/services/chain_tools_service.rs

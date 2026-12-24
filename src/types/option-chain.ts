@@ -93,6 +93,12 @@ export interface OptionData {
   gamma?: number
   theta?: number
   vega?: number
+  /**
+   * Desktop: set by the live merge on a leg that has a tick, and true when the
+   * answer the tick was merged into held no quote for it. A tick carries no
+   * volume or open interest, so theirs are still not known.
+   */
+  no_quote?: boolean
 }
 
 export interface OptionChainParams {

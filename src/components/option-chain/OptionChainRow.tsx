@@ -43,6 +43,12 @@ const CELL_PAD =
 const ORDER_PAIR =
   'absolute top-1/2 z-20 flex -translate-y-1/2 gap-0.5 opacity-0 transition-opacity group-hover/strike:opacity-100 group-focus-within/strike:opacity-100 max-md:hidden'
 
+// Green for a tight spread, red for a wide one, and quiet while there is none.
+function spreadClass(spread: number | null): string {
+  if (spread === null) return 'text-text-3'
+  return spread <= 1 ? 'text-profit' : spread <= 2 ? 'text-warning' : 'text-loss'
+}
+
 // Memoized row component to prevent unnecessary re-renders
 export const OptionChainRow = React.memo(function OptionChainRow({
   strike,
@@ -85,8 +91,8 @@ export const OptionChainRow = React.memo(function OptionChainRow({
   const ceSpread = legSpread(ce)
   const peSpread = legSpread(pe)
 
-  const ceSpreadClass = ceSpread <= 1 ? 'text-profit' : ceSpread <= 2 ? 'text-warning' : 'text-loss'
-  const peSpreadClass = peSpread <= 1 ? 'text-profit' : peSpread <= 2 ? 'text-warning' : 'text-loss'
+  const ceSpreadClass = spreadClass(ceSpread)
+  const peSpreadClass = spreadClass(peSpread)
 
   // Bar values based on data source
   const ceBarValue = barDataSource === 'oi' ? ce?.oi : ce?.volume

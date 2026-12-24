@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { legHasNoQuote } from '@/lib/chainQuote'
 import type { SymbolData } from '@/lib/MarketDataManager'
 import { chainGreeks, forwardFromParity, priceForGreeks, yearsToExpiry } from '@/lib/optionGreeks'
 import type { ForwardSource, OptionChainResponse, OptionStrike } from '@/types/option-chain'
@@ -135,6 +136,7 @@ export function mergeOptionChainMarketData(
           roundToTickSize(depthSell?.price ?? tick.ask_price, contract.tick_size) ?? contract.ask,
         bid_qty: depthBuy?.quantity ?? tick.bid_size ?? contract.bid_qty ?? 0,
         ask_qty: depthSell?.quantity ?? tick.ask_size ?? contract.ask_qty ?? 0,
+        no_quote: legHasNoQuote(contract),
       }
     }
 

@@ -6,12 +6,12 @@ import {
   ColumnConfigDropdown,
   ColumnReorderPanel,
   columnAlignClass,
-  formatInLakhs,
   formatPrice,
   OptionChainRow,
   OptionChainSkeletonRow,
   type PlaceOrderParams,
   phoneColumns,
+  sideOiText,
   ViewModeToggle,
   widestChainValue,
 } from '@/components/option-chain'
@@ -635,9 +635,9 @@ export default function OptionChain() {
                 label="Total OI"
                 value={
                   <>
-                    <span className="text-profit">{formatInLakhs(totals.ceOi)}</span>
+                    <span className="text-profit">{sideOiText(data.chain, 'ce', totals.ceOi)}</span>
                     <span className="text-text-3 mx-2">|</span>
-                    <span className="text-loss">{formatInLakhs(totals.peOi)}</span>
+                    <span className="text-loss">{sideOiText(data.chain, 'pe', totals.peOi)}</span>
                   </>
                 }
                 caption={

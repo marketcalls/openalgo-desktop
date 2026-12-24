@@ -70,6 +70,26 @@ describe('mergeOptionChainMarketData', () => {
     vi.restoreAllMocks()
   })
 
+  it('marks a leg the answer held no quote for once a tick gives it a price', () => {
+    const quoted = option('BTC-100000-C', 100)
+    const unquoted = Object.fromEntries(
+      Object.entries(option('BTC-100000-P', 100)).map(([key, value]) => [
+        key,
+        typeof value === 'number' && key !== 'lotsize' && key !== 'tick_size' ? 0 : value,
+      ])
+    ) as typeof quoted
+    const tick = (symbol: string) =>
+      [`CRYPTO:${symbol}`, { symbol, exchange: 'CRYPTO', data: { ltp: 101 } }] as const
+    const { chain } = mergeOptionChainMarketData(
+      { ...optionChainResponse(), chain: [{ strike: 100000, ce: quoted, pe: unquoted }] },
+      'CRYPTO',
+      new Map([tick(quoted.symbol), tick(unquoted.symbol)]),
+      0
+    )
+    expect(chain[0].ce).toMatchObject({ ltp: 101, oi: 200, no_quote: false })
+    expect(chain[0].pe).toMatchObject({ ltp: 101, oi: 0, no_quote: true })
+  })
+
   it('keeps the settled Greeks the server sent once the expiry cut-off has passed', () => {
     const cutoff = Date.parse('2026-12-29T15:30:00+05:30')
     vi.spyOn(Date, 'now').mockReturnValue(Date.parse('2026-12-29T15:35:00+05:30'))

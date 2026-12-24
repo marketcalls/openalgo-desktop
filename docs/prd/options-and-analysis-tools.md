@@ -44,6 +44,7 @@ strike lists ([scalping.md](scalping.md)), charts at `/trading`
 - **FR-TOOL-14** The Option Chain says it is live only while prices arrive: after 15 seconds without one it says the prices are old, and a refusal from the feed is shown as such. (`src/hooks/useOptionChainLive.ts`)
 - **FR-TOOL-15** The put-call ratio is a dash when there is no call open interest to divide by, on every page that shows it. (`src/lib/putCallRatio.ts`)
 - **FR-TOOL-16** A column of the Option Chain is shown or hidden on the call and put side together, and the choice is kept for each view. (`src/hooks/useOptionChainPreferences.ts`)
+- **FR-TOOL-41** A figure of the Option Chain that did not come reads `--`, never 0.00 or 0; an open interest or a volume of 0 that came with a quote reads 0. (`src/components/option-chain/chainFormat.ts`)
 
 ### Open interest
 

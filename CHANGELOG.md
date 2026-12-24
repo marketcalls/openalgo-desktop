@@ -34,6 +34,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   the scalping page follow the same rule.
 - **A failed refresh no longer empties the page.** The order book, trade
   book, positions and holdings keep the rows last read and say when that was.
+- **Option Chain: a figure that did not come reads `--`**, not 0.00 or 0:
+  price, bid, ask, spread, quantities, open interest, volume and Greeks. An
+  open interest or a volume of 0 that the broker sent still reads 0.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,
   and the file is named by the date in India.
 - **Each running strategy shows the side it was started on**, Live or
