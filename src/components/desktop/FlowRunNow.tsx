@@ -17,11 +17,13 @@ import type { AppMode } from '@/stores/themeStore'
 /**
  * Desktop departure from the web's Flow editor (maintainer, 2026-12-24): there
  * one press of Run Now sends a workflow's real orders. Here Live mode asks
- * first; Analyzer runs at once, since its orders stay in the sandbox.
+ * first; Analyzer runs at once, since its orders go to the sandbox.
  *
- * What the trader agrees to is a run in one mode. The mode is read from the
+ * What the trader agrees to is a start in one mode. The mode is read from the
  * server at the press and again just before the run, after any save, and a
- * switch in between asks again. Schedules, webhooks and alerts never ask.
+ * switch in between asks again. The run itself keeps no mode: each order goes
+ * where the server's mode says when it is sent, so the texts promise no more.
+ * Schedules, webhooks and alerts never ask.
  */
 
 /** The mode a run was agreed in; null when the server could not say. */
@@ -43,7 +45,8 @@ const WHERE = {
   analyzer: {
     title: ' in Analyzer mode',
     switched: 'The app is in Analyzer mode now, so nothing has run yet. ',
-    orders: 'The workflow runs once, now, and its orders go to the sandbox, not to your broker.',
+    orders:
+      'The workflow runs once, now, and its orders go to the sandbox for as long as OpenAlgo stays in Analyzer mode.',
     run: 'Run in Analyzer mode',
   },
   unknown: {

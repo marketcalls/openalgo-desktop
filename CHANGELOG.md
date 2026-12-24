@@ -68,8 +68,9 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
 - **Flow: Run Now asks first in Live mode.** One press used to run the
   workflow at once, with real orders. Now it names the workflow, says that it
   can place real orders with your broker, and waits for your answer. In
-  Analyzer mode it still runs at once. Schedules, price alerts, order updates
-  and webhooks start a workflow as before, without a question.
+  Analyzer mode it still runs at once. If you switch to Live while such a run
+  waits, its next orders are real, as before. Schedules, price alerts, order
+  updates and webhooks start a workflow as before, without a question.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,
   and the file is named by the date in India.
 - **Each running strategy shows the side it was started on**, Live or

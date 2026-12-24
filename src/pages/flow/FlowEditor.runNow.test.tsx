@@ -206,6 +206,10 @@ describe('Run Now and a mode that is not what the page shows', () => {
       name: 'Run Opening range breakout in Analyzer mode?',
     })
     expect(again).toHaveTextContent('nothing has run yet')
+    // Each order goes where the mode says when it is sent, so no more than that is promised.
+    expect(again).toHaveTextContent(
+      'its orders go to the sandbox for as long as OpenAlgo stays in Analyzer mode.'
+    )
     expect(api.executeWorkflow).not.toHaveBeenCalled()
     await user.click(within(again).getByRole('button', { name: 'Run in Analyzer mode' }))
     await waitFor(() => expect(api.executeWorkflow).toHaveBeenCalledTimes(1))

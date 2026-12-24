@@ -32,7 +32,7 @@ webhook, or when the trader clicks **Run Now**.
 - **FR-FLOW-07** A condition that cannot be decided, because a price or a book could not be read, takes neither the true nor the false branch. (`src-tauri/src/flow/executor/walk.rs`)
 - **FR-FLOW-08** A workflow that runs in circles is ended at a fixed number of steps. (`src-tauri/src/flow/executor/mod.rs`)
 - **FR-FLOW-09** Every run is kept with its log; a run cut off because the app closed is marked as not finished when the app opens again. (`src-tauri/src/flow/store/executions.rs`)
-- **FR-FLOW-31** In Live mode Run Now asks first, naming the workflow and that it can place real orders; in analyzer mode it runs at once. The mode is the server's, read at the press and again just before the run, and a switch in between asks again. A trigger never asks. (`src/components/desktop/FlowRunNow.tsx`)
+- **FR-FLOW-31** In Live mode Run Now asks first, naming the workflow and that it can place real orders; in analyzer mode it runs at once. The mode is the server's, read at the press and again just before the run, and a switch in between asks again. The run keeps no mode: each order goes where the mode says when it is sent. A trigger never asks. (`src/components/desktop/FlowRunNow.tsx`)
 
 ### Orders
 
