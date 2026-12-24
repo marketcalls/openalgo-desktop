@@ -26,8 +26,8 @@ address for ChartInk instead of `/api/v1/placeorder`.
 
 ## Making the desktop reachable from ChartInk
 
-Turn on the built-in ngrok tunnel in **Profile**, the **Broker** tab,
-**Server Configuration** (your ngrok authtoken and your free ngrok domain, then **Enable Ngrok
+Turn on the built-in ngrok tunnel in **System**, **Profile**, the **Broker**
+tab, **Server Configuration** (your ngrok authtoken and your free ngrok domain, then **Enable Ngrok
 Tunnel**;
 see [chapter 16](../16-tradingview-integration/README.md#step-1-turn-on-the-built-in-tunnel)).
 Or run a tunnel yourself on the same computer and tell OpenAlgo its address:
@@ -36,8 +36,8 @@ Or run a tunnel yourself on the same computer and tell OpenAlgo its address:
    `cloudflared tunnel --url http://localhost:5000`. Use the port shown in
    **Server Settings** if you changed it.
 2. Copy the tunnel's `https://` address.
-3. Open **Profile**, the **Broker** tab, **Server Configuration**, enter it as
-   **Host Server URL** and save.
+3. Open **System**, **Profile**, the **Broker** tab, **Server Configuration**,
+   enter it as **Host Server URL** and choose **Save Ngrok Settings**.
 
 The Chartink pages then show webhook addresses that start with the tunnel
 address. Requests that arrive through a tunnel whose address is not entered
@@ -53,7 +53,8 @@ strong password and turn on two-factor sign-in
 
 ## Step 1: Create a Chartink strategy
 
-1. Open **Platforms**, then **Chartink**, then **New Strategy**.
+1. Open **Automate**, **Platforms** in the side menu, then **Chartink**, then
+   **New Strategy**.
 2. **Strategy Name**: 3 to 50 characters, letters, numbers, spaces, hyphens and
    underscores. OpenAlgo saves it as `chartink_<name>` (lower case, spaces
    replaced by underscores); the form shows the final name.
@@ -168,12 +169,12 @@ Check your positions after a long sleep.
 
 ## Testing your setup
 
-1. Turn on analyzer mode (top bar badge **Analyze Mode**).
+1. Turn on analyzer mode (the badge at the top right reads **Analyze**).
 2. Map one or two stocks with a small quantity.
 3. Let the scan fire during market hours.
-4. Check **Logs**, **Sandbox Logs** for the requests, and the order book and
-   positions for the result.
-5. Switch to **Live Mode** only when the orders look right.
+4. Check **System**, **Logs**, **Sandbox Logs** for the requests, and the order
+   book and positions for the result.
+5. Switch back to Live mode only when the orders look right.
 
 ## Troubleshooting
 
@@ -186,7 +187,7 @@ Check your positions after a long sleep.
 | "Cannot place ... before start time / after end time / after squareoff time" | The alert came outside the intraday window. |
 | "OpenAlgo is locked, so this alert was not acted on" | Sign in to OpenAlgo. |
 | The webhook is locked | Choose **Deactivate**, then **Activate**, on the strategy page. |
-| Orders queued but none placed | Look at **Logs**, **Live Logs**: a broker refusal, an expired broker session (log in again after 03:00 IST) or Semi-Auto waiting for approval. |
+| Orders queued but none placed | Look at **System**, **Logs**, **Live Logs**: a broker refusal, an expired broker session (log in again after 03:00 IST) or Semi-Auto waiting for approval. |
 
 ---
 

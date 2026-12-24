@@ -41,7 +41,7 @@ even if your router forwarded it.
 
 | Way | Supported? |
 | --- | --- |
-| The built-in ngrok tunnel (**Profile**, **Broker** tab, **Server Configuration**) | **Yes.** The simplest way: nothing to install, it opens when you sign in |
+| The built-in ngrok tunnel (**System**, **Profile**, **Broker** tab, **Server Configuration**) | **Yes.** The simplest way: nothing to install, it opens when you sign in |
 | A tunnel you run yourself (Cloudflare Tunnel, an ngrok agent or similar), forwarding to `http://127.0.0.1:5000`, with its address entered as **Host Server URL** | **Yes** |
 | **Allow access from other devices** in Server Settings | **Not for webhooks.** It lets devices on your own network (a laptop, a tablet) reach the app over plain HTTP. It does not make the app reachable from the internet |
 | Forwarding port 5000 on your router to your computer | **No.** It would expose the app over plain HTTP, and TradingView does not call port 5000 |
@@ -57,8 +57,8 @@ And, whatever the tunnel:
 - **The broker must be logged in.** At about 03:00 IST the broker session
   ends; log in again each trading day.
 
-For alerts around the clock without a computer left on, run
-[OpenAlgo web](https://github.com/marketcalls/openalgo) on a server instead.
+For alerts around the clock without a computer left on, run OpenAlgo
+[on your own server](../../user/own-server.md) instead.
 
 ### Step 1: Turn on the built-in tunnel
 
@@ -66,7 +66,8 @@ For alerts around the clock without a computer left on, run
    **Your Authtoken** and your free domain from **Domains** in the ngrok
    dashboard. The domain is required: the tunnel always uses it, so your
    addresses never change.
-2. In OpenAlgo, open the profile menu, **Profile**, then the **Broker** tab.
+2. In OpenAlgo, open **System**, **Profile** in the side menu, then the
+   **Broker** tab.
 3. In the **Server Configuration** card, paste the authtoken and the domain
    and choose **Save authtoken and domain**. The authtoken is kept
    encrypted and never shown again.
@@ -117,20 +118,21 @@ choose **Use automatic address** under the field (or clear it) and save.
 A tunnel you run yourself makes the OpenAlgo sign-in page reachable from
 the internet (the built-in one does not).
 
-- Use a strong password and turn on two-factor sign-in (**Profile**, **TOTP**
-  tab; [chapter 05](../05-first-time-setup/README.md#step-6-turn-on-two-factor-sign-in-optional)).
+- Use a strong password and turn on two-factor sign-in (**System**,
+  **Profile**, **TOTP** tab; [chapter 05](../05-first-time-setup/README.md#step-6-turn-on-two-factor-sign-in-optional)).
 - Your API key travels inside each alert message. Keep your alerts private,
   and regenerate the key if it leaks.
 - Wrong API keys arriving through the tunnel are counted per key tried, so a
   stranger's attempts never block your correct key.
-- AI clients through the tunnel also need **Admin**, **Remote MCP** turned on.
+- AI clients through the tunnel also need **System**, **Admin**, **Remote MCP**
+  turned on.
 
 More in [Troubleshooting: another device, a firewall, or a tunnel](../../user/troubleshooting.md#another-device-a-firewall-or-a-tunnel).
 
 ## Building the alert on the TradingView page
 
-Open **Platforms** in the top bar, then **TradingView** (**TradingView
-Configuration**).
+Open **Automate**, **Platforms** in the side menu, then **TradingView**
+(**TradingView Configuration**).
 
 - **Webhook URL**: the address to paste into TradingView, built from your
   Host Server URL, with **Copy**. While the address is still a local one
@@ -233,7 +235,7 @@ exchange, with a quantity in whole lots:
 ```
 
 The contract and lot size here show the format; use a current contract and its
-lot size (**Search** shows both).
+lot size (**Data**, **Search** shows both).
 
 ## TradingView variables
 
@@ -254,26 +256,30 @@ OpenAlgo symbol in the message.
 
 ## Strategy webhooks (the Strategies page)
 
-The **Strategies** page has its own webhook for each strategy, at
+**Automate**, **Strategies** has its own webhook for each strategy, at
 `/strategy/webhook/<token>`, for TradingView alerts that drive a strategy
-with its risk rules. The page shows that address starting with
-`http://127.0.0.1:5000`; for TradingView, replace that start with your tunnel
-address (for example `https://abc123.ngrok-free.app/strategy/webhook/...`).
-The token in the address is the credential: keep it private, and rotate it on
-the strategy's page if it leaks.
+with its risk rules. The address starts with your Host Server URL, so with a
+tunnel set up it is ready to paste (for example
+`https://abc123.ngrok-free.app/strategy/webhook/...`).
+
+- The whole address is shown once, when you create the strategy. Copy it then.
+- Later the strategy's **Webhook** tab shows it with the token hidden. If you
+  lost the token, or it leaked, choose **Rotate token** there: the old address
+  stops working at once, and the new one is shown once.
+- The token in the address is the credential: keep it private.
 
 ## Testing
 
-1. Switch to **analyzer mode** (top bar). Check the badge reads **Analyze
-   Mode**.
+1. Switch to **analyzer mode** with the mode switch at the top right. Check the
+   badge reads **Analyze**.
 2. In TradingView, create a test alert that fires soon (for example a price
    crossing near the current price), with the webhook and message above.
 3. When it fires, check in OpenAlgo Desktop:
-   - **Logs**, then **Sandbox Logs**: the request and its answer;
-   - **Orderbook** and **Positions**: the sandbox order and position.
+   - **System**, **Logs**, then **Sandbox Logs**: the request and its answer;
+   - **Books**, **Orderbook** and **Positions**: the sandbox order and position.
 4. In TradingView, the alert's log shows whether the webhook was delivered.
-5. When it works, switch to **Live Mode** and start with the smallest
-   quantity.
+5. When it works, switch back to Live mode (the badge reads **Live**) and start
+   with the smallest quantity.
 
 ## Troubleshooting
 
@@ -285,7 +291,7 @@ the strategy's page if it leaks.
 | "Invalid openalgo apikey" | The key in the message is old (regenerated, or a password reset). Copy the JSON again from the TradingView page |
 | "Symbol X not found on NSE" | Wrong symbol or exchange in the message, or the master contract is not loaded |
 | "Quantity must be in multiples of lot size ..." | F&O quantity is not a whole number of lots |
-| Order waits instead of being placed | Order Execution Mode is Semi-Auto: approve it in **Action Center** |
+| Order waits instead of being placed | Order Execution Mode is Semi-Auto: approve it in **Books**, **Action Center** |
 | Nothing arrives after the tunnel restarted | Free tunnel addresses change: update **Host Server URL** and every alert's webhook URL |
 | Works in analyzer mode, not live | Broker logged in? Funds and margin? Your broker's static IP rules? Check **Live Logs** |
 
