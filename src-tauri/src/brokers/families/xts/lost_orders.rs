@@ -153,6 +153,10 @@ impl<'a> Row<'a> {
             && mapping::i(self.raw, "CumulativeQuantity") == 0
     }
 
+    fn id(&self) -> String {
+        mapping::order_id(self.raw.get("AppOrderID"))
+    }
+
     fn source(&self) -> Source {
         Source::named(&mapping::s(self.raw, "GeneratedBy"))
     }
@@ -184,6 +188,8 @@ struct Known {
     unanswered: Vec<Unanswered>,
     /// The numbers of the orders the member answered, and when.
     answered: HashMap<String, DateTime<Utc>>,
+    /// The numbers of the orders found in a book later, with their tags.
+    found: HashMap<String, (String, DateTime<Utc>)>,
 }
 
 impl Known {
@@ -193,9 +199,10 @@ impl Known {
         if is_client_tag(&row.tag) {
             return Standing::Tied(TiedBy::Tag);
         }
-        let another = self
-            .answered
-            .contains_key(&mapping::order_id(row.raw.get("AppOrderID")))
+        if self.found.contains_key(&row.id()) {
+            return Standing::Tied(TiedBy::Details);
+        }
+        let another = self.answered.contains_key(&row.id())
             || row.never_worked()
             || row.source() == Source::ByHand;
         if another {
@@ -226,6 +233,7 @@ impl SentOrders {
         let mut known = self.known.lock();
         known.unanswered.retain(|o| now - o.sent_at < KEPT);
         known.answered.retain(|_, at| now - *at < KEPT);
+        known.found.retain(|_, (_, at)| now - *at < KEPT);
         known.unanswered.push(Unanswered {
             tag: tag.to_string(),
             order: Details::sent(payload),
@@ -245,6 +253,19 @@ impl SentOrders {
             PlaceOutcome::Uncertain { .. } => return,
         }
         known.unanswered.retain(|o| o.tag != tag);
+    }
+
+    /// The order sent with `tag` is the book's `order_id`, says whoever asked
+    /// for it. That row stays its own, and neither is compared with the
+    /// orders that are lost later.
+    pub(super) fn found(&self, tag: &str, order_id: &str, now: DateTime<Utc>) {
+        let mut known = self.known.lock();
+        if known.unanswered.iter().any(|o| o.tag == tag) {
+            known.unanswered.retain(|o| o.tag != tag);
+            known
+                .found
+                .insert(order_id.to_string(), (tag.to_string(), now));
+        }
     }
 
     /// The tag and the standing of each row of `book`, in its order.
@@ -289,8 +310,9 @@ impl SentOrders {
             .map(|i| match by_details(i) {
                 Some(o) => (Some(o.tag.clone()), Standing::Tied(TiedBy::Details)),
                 None => {
-                    let tag = Some(&rows[i].tag).filter(|t| !t.is_empty() && *t != SHARED_TAG);
-                    (tag.cloned(), alone[i])
+                    let found = known.found.get(&rows[i].id()).map(|(tag, _)| tag);
+                    let shown = Some(&rows[i].tag).filter(|t| !t.is_empty() && *t != SHARED_TAG);
+                    (found.or(shown).cloned(), alone[i])
                 }
             })
             .collect()

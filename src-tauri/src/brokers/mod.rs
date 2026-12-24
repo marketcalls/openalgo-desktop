@@ -409,6 +409,11 @@ pub trait Broker: Send + Sync {
             .collect())
     }
 
+    /// The order sent with `client_tag`, whose answer was lost, was found in
+    /// the book as `order_id`. For an adapter that judges its rows
+    /// ([`types::Standing`]).
+    fn lost_order_found(&self, _client_tag: &str, _order_id: &str) {}
+
     /// The order book with exact sizes (crypto). Default: the whole-unit
     /// book. Only venues whose `broker_type` is `crypto` are asked.
     async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {

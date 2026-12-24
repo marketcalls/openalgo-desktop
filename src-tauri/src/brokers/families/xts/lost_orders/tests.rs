@@ -77,6 +77,30 @@ fn a_row_with_the_orders_own_tag_is_the_order_whatever_else_it_says() {
     }
 }
 
+/// The reconciler found the order, and an equal one is lost within the
+/// minute: the first row and the first order are no longer in doubt, so the
+/// second order is found too.
+#[test]
+fn an_order_found_later_leaves_the_next_equal_one_findable() {
+    let sent = one_lost();
+    sent.sending(SIBLING, &payload(), at(10));
+    let book = json!([row(1, json!({})), row(2, json!({}))]);
+    let unclear = [(None, Standing::Unclear), (None, Standing::Unclear)];
+    assert_eq!(sent.judge(&book, false, at(12)), unclear);
+    sent.found(TAG, "1", at(5));
+    let named = |tag: &str| (Some(tag.to_string()), DETAILS);
+    let judged = sent.judge(&book, false, at(12));
+    assert_eq!(judged, [named(TAG), named(SIBLING)]);
+
+    // Found again as it is, should the owner fail to keep the number; a tag
+    // nobody waits for says nothing.
+    let sent = one_lost();
+    sent.found(SIBLING, "1", at(5));
+    sent.found(TAG, "1", at(5));
+    let only = json!([row(1, json!({}))]);
+    assert_eq!(sent.judge(&only, false, at(6)), [named(TAG)]);
+}
+
 /// A book with a tag OpenAlgo sends is from a member that returns them, so
 /// a row without the order's own is never taken for it. It may still be the
 /// order, with its tag dropped or changed on the way.

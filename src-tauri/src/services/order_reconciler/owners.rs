@@ -118,8 +118,14 @@ impl BookSnapshot {
     }
 
     /// An owner bound this book order to one of its placements: no other
-    /// placement is matched to it in this pass.
+    /// placement is matched to it in this pass, and the broker's adapter is
+    /// told, so that it no longer looks for the order.
     pub fn claim(&self, order_id: &str) {
         self.owned.lock().insert(order_id.to_string());
+        let row = self.rows.iter().find(|r| r.order_id == order_id);
+        let tag = row.and_then(|r| r.client_tag.as_deref());
+        if let (Some((gateway, RunMode::Live)), Some(tag)) = (&self.source, tag) {
+            gateway.lost_order_found(tag, order_id);
+        }
     }
 }

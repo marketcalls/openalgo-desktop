@@ -144,7 +144,9 @@ A row with another of OpenAlgo's own tags is that other order. A row that is
 certainly not the order is `Another`: an order the app already has the number
 of, one placed by hand, one that ended without a fill. A row that may be it is
 `Unclear`: it is never taken, and "Not placed" is refused while its details
-fit. What each condition is for:
+fit. An order the reconciler found by its details is no longer looked for, and
+its row stays its own (`Broker::lost_order_found`), so an equal order lost
+within the same minute can be found too. What each condition is for:
 
 | Case | Without it | Verdict |
 | --- | --- | --- |

@@ -357,6 +357,9 @@ pub trait OrderGateway: Send + Sync {
     fn reports_order_tags(&self, _mode: RunMode) -> bool {
         false
     }
+    /// The live order sent with `client_tag`, whose answer was lost, was found
+    /// in the book as `order_id`.
+    fn lost_order_found(&self, _client_tag: &str, _order_id: &str) {}
     /// The whole order book through the run's pipe, one read, for the order
     /// reconciler. Default: the `Book::Orders` envelope, without tags.
     async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String> {
@@ -676,6 +679,13 @@ impl OrderGateway for AppGateway {
                 .upgrade()
                 .and_then(|ctx| broker_handle(&ctx).ok())
                 .is_some_and(|h| h.broker.reports_order_tags())
+    }
+
+    fn lost_order_found(&self, client_tag: &str, order_id: &str) {
+        let ctx = self.ctx.upgrade();
+        if let Some(h) = ctx.and_then(|ctx| broker_handle(&ctx).ok()) {
+            h.broker.lost_order_found(client_tag, order_id);
+        }
     }
 
     async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String> {

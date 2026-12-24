@@ -128,6 +128,7 @@ Feature: What became of an order
   # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_rejected_row_is_not_taken_for_a_retry"
   # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_lost_chunk_of_a_split_exit_is_found"
   # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_lost_approved_order_is_found"
+  # Test: src-tauri/tests/it/trading_runner/lost_at_xts.rs "a_second_lost_chunk_within_the_minute_is_found_too"
   @FR-ORD-22 @FR-ORD-25
   Scenario: An XTS broker that leaves the tag out
     Given an uncertain order at an XTS broker whose order book shows no tags

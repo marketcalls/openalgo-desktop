@@ -145,6 +145,20 @@ async fn a_lost_chunk_of_a_split_exit_is_found() {
     }
 }
 
+/// The same exit again within the minute, and its second chunk is lost too.
+/// Without a tag to tell them apart the two chunks look the same, but the
+/// first one is already known.
+#[tokio::test]
+async fn a_second_lost_chunk_within_the_minute_is_found_too() {
+    let (t, member) = app_at(false, false).await;
+    for _ in 0..2 {
+        t.lose_an_exit_chunk(&member).await;
+        t.read_the_book().await;
+        t.assert_the_page_waits_for_nothing();
+    }
+    assert_eq!(member.quantities().len(), 4);
+}
+
 /// An OpenScript order approved in the Action Center, whose answer was lost,
 /// is found, and its fill is counted for the run.
 #[tokio::test]
