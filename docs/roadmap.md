@@ -197,6 +197,8 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 - **A workflow run keeps no mode.** Run Now asks before a run in Live mode, but each order goes where OpenAlgo's mode says at that moment. A run started in Analyzer sends real orders if the mode is switched to Live while it waits (Delay, Wait Until), as on the web. Later: the page sends the mode the trader agreed to with the run, and the server refuses a step in the other one. The user guide says so until then.
 - **The update check does not know which macOS a release needs** (#260). A minimum in `latest.json`, checked before the update is offered, protects copies from the first release that has it: [release/updates.md](release/updates.md#a-release-that-needs-a-newer-system).
+- **The 2025 rows of the market calendar are wrong**, as on the web they came from. The MCX evening sessions of ten days have wrong times (2025-02-26 reads 11:20 to 02:15 the next day), Diwali's rows carry times of 2024, and some festivals are on the wrong date. Monthly charts of MCX contracts across those days can be refused, and bars of those evenings left out. It needs the exchanges' 2025 circulars and an update of calendars already stored, without touching a day the trader edited.
+- **Nubra:** a second client on a symbol already streamed waits for the next price (as with every broker), and a symbol list downloaded during a session does not change the id of a symbol already streamed (every broker).
 
 ## 1.0.16: the AI Agent
 
