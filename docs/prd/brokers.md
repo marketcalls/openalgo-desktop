@@ -79,6 +79,8 @@ certified for is in
 - **FR-BRK-33** Fyers' limits are kept per second, minute and day, for the API plan the trader chose; when the day's data requests are used up, data is refused and orders still go. A chart's history uses at most four fifths of a minute's data requests, so quotes are still read while it loads. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
 - **FR-BRK-34** The day's count of Fyers requests survives a restart. (`src-tauri/src/services/request_budget_service.rs`)
 - **FR-BRK-35** When Fyers says to slow down, the app waits the full time it names or refuses the request; it never sends early, and an order it turned away is not reported as uncertain. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
+- **FR-BRK-36** Nubra's quotes and depth are read for up to 500 symbols in a request, during the session and after it; a symbol Nubra does not know is an error, never a price of 0. An index is found with the symbol list an earlier version downloaded. (`src-tauri/src/brokers/nubra/market_data_v2.rs`)
+- **FR-BRK-37** A Nubra history that cannot be read whole is an error, never a chart with days left out. All Nubra charts together, and the open interest of futures, stay within its 60 history requests a minute, and one long chart leaves room for the others. (`src-tauri/src/brokers/nubra/history_v2.rs`)
 
 ## Limits and defaults
 
@@ -97,6 +99,7 @@ certified for is in
 | Fyers Standard, market data | 5 a second, 50 a minute, 5,000 a day |
 | Fyers Standard, orders and account | 10 a second, 200 a minute, 100,000 a day each |
 | Fyers Prime | 10 a second, 500 a minute, 500,000 a day |
+| Nubra, history | 60 a minute; a chart waits up to 60 seconds for its turn |
 
 The brokers that send no sign-in reference back: Dhan, Flattrade, Shoonya, Zebu,
 TradeSmart, Arrow, HDFC Sky, HDFC Securities, Alice Blue, Rupeezy and Nuvama.

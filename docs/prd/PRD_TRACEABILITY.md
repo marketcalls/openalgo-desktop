@@ -176,6 +176,8 @@ scenarios that name an automated test; the others are tagged
 | FR-BRK-33 | `src-tauri/src/brokers/fyers/ratelimit.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-34 | `src-tauri/src/services/request_budget_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-35 | `src-tauri/src/brokers/fyers/ratelimit.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
+| FR-BRK-36 | `src-tauri/src/brokers/nubra/market_data_v2.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
+| FR-BRK-37 | `src-tauri/src/brokers/nubra/history_v2.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 
 ## [Charting terminal](charting-terminal.md)
 

@@ -424,3 +424,42 @@ Feature: Broker keys, sign-in and sessions
     Then OpenAlgo waits all of it and sends the order again
     But when it does not fit, the order is refused as not sent
     And it is never reported as an order that may have been placed
+
+  # Source: src-tauri/src/brokers/nubra/market_data_v2.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "an_unknown_symbol_is_an_error_and_not_a_zero_price"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "a_request_holds_at_most_500_entries"
+  @FR-BRK-36
+  Scenario: A symbol Nubra does not know
+    Given Nubra is connected
+    When a client asks for the quotes of RELIANCE and a symbol Nubra no longer lists
+    Then RELIANCE has its price
+    And the other symbol carries an error that says what to do
+    But never a price of 0
+
+  # Source: src-tauri/src/brokers/nubra/market_data_v2.rs, src-tauri/src/brokers/nubra/master_contract.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/quotes.rs "an_index_is_found_with_a_symbol_table_from_before"
+  # Test: src-tauri/src/brokers/nubra/tests.rs "an_index_symbol_is_read_back_from_its_openalgo_symbol"
+  @FR-BRK-36
+  Scenario: A Nubra index after updating from an earlier version
+    Given the symbol list was downloaded by version 1.0.14
+    And NIFTYSMLCAP100 is an index Nubra lists under another name
+    When a client asks for its quote before the next download
+    Then it has its price
+
+  # Source: src-tauri/src/brokers/nubra/history_v2.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_v2/history.rs "a_window_that_fails_fails_the_history"
+  @FR-BRK-37
+  Scenario: Part of a Nubra chart cannot be read
+    Given a chart of four months, which takes three requests
+    When Nubra does not answer the second one
+    Then the chart says why it could not be read
+    And no candles are shown with days missing between them
+
+  # Source: src-tauri/src/brokers/nubra/history_v2.rs
+  # Test: src-tauri/src/brokers/nubra/history_v2/tests.rs "a_long_history_leaves_room_for_other_charts_and_for_quotes"
+  @FR-BRK-37
+  Scenario: A long Nubra chart does not hold up a short one
+    Given a chart that takes 100 history requests is loading
+    When another chart is opened
+    Then it is read without waiting
+    And quotes of futures still get their open interest
