@@ -437,31 +437,45 @@ impl Supervisor {
                 .map_or((None, ""), |f| (Some(u16::from(f.code)), &*f.reason));
             return Err(self.judged(DropCause::Closed, Ended::Closed { code, reason }));
         }
-        // The message's market events also go out as one packet, sent
-        // whatever ends the message's handling.
+        let events = self.feed.parse(&msg);
+        self.publish(broker, write, events, subscribed).await
+    }
+
+    /// What one message (or `BrokerFeed::poll_aside`) said: its market
+    /// events also go out as one packet, sent whatever ends their handling.
+    async fn publish<S>(
+        &mut self,
+        broker: &str,
+        write: &mut S,
+        events: Vec<FeedEvent>,
+        subscribed: &mut bool,
+    ) -> Sent
+    where
+        S: futures_util::Sink<Message, Error = WsError> + Unpin,
+    {
         let mut packet = Vec::new();
         let handled = self
-            .handle_events(broker, write, &msg, subscribed, &mut packet)
+            .handle_events(broker, write, events, subscribed, &mut packet)
             .await;
         self.packets.send(self.session, packet);
         handled
     }
 
-    /// `msg`'s events: market events published one by one and kept for the
-    /// message's packet, replies sent, the subscriptions sent once the login
-    /// is acknowledged.
+    /// `events`: market events published one by one and kept for their
+    /// packet, replies sent, the subscriptions sent once the login is
+    /// acknowledged.
     async fn handle_events<S>(
         &mut self,
         broker: &str,
         write: &mut S,
-        msg: &Message,
+        events: Vec<FeedEvent>,
         subscribed: &mut bool,
         packet: &mut Vec<MarketEvent>,
     ) -> Sent
     where
         S: futures_util::Sink<Message, Error = WsError> + Unpin,
     {
-        for ev in self.feed.parse(msg) {
+        for ev in events {
             match ev {
                 FeedEvent::AuthFailed(m) => return Err(SessionEnd::AuthFailed(m)),
                 FeedEvent::Stop(kind, m) => return Err(SessionEnd::Halted(kind, m)),
@@ -615,6 +629,11 @@ impl Supervisor {
                         return end;
                     }
                     subscribed = true;
+                }
+                events = std::future::poll_fn(|cx| self.feed.poll_aside(cx)) => {
+                    if let Err(end) = self.publish(broker, write, events, &mut subscribed).await {
+                        return end;
+                    }
                 }
                 refused = set_answered(&mut self.set_answer), if self.set_answer.is_some() => {
                     self.set_answer = None;
