@@ -26,6 +26,7 @@ mod funds;
 mod history;
 #[cfg(test)]
 mod history_tests;
+mod lost_orders;
 pub mod mapping;
 pub mod master_contract;
 #[cfg(test)]
@@ -146,6 +147,11 @@ pub struct XtsHooks {
     /// `InstrumentType` (a future at strike 0, a spread left out); and the
     /// smallest OHLC compression is 60, so there is no `1s` interval.
     pub answers_as_documented: bool,
+    /// The order book is shown to return the `orderUniqueIdentifier` an
+    /// order was sent with (5paisa XTS, `tests/fixtures/brokers/
+    /// fivepaisaxts/books.json`). For the others the book just read tells
+    /// (`lost_orders`).
+    pub returns_order_tags: bool,
     /// Days one `/instruments/ohlc` call asks for, each window whole days
     /// from 00:00:00 to 23:59:59 IST: 365 for 5paisa XTS (web #2490), 6 for
     /// the others, as their web clients ask.
@@ -339,6 +345,7 @@ pub struct XtsBroker {
     /// (`orders::ORDER_BOOK_READS_PER_SECOND`).
     lookup_pacer: Pacer,
     recovery_window: Duration,
+    sent_orders: lost_orders::SentOrders,
     socket_base: Option<String>,
 }
 
@@ -364,6 +371,7 @@ impl XtsBroker {
             margin_pacer: Pacer::with_interval(funds::MARGIN_MIN_INTERVAL),
             lookup_pacer: Pacer::per_second(orders::ORDER_BOOK_READS_PER_SECOND),
             recovery_window: orders::RECOVERY_WINDOW,
+            sent_orders: lost_orders::SentOrders::new(chrono::Utc::now()),
             socket_base: None,
         }
     }
@@ -371,6 +379,12 @@ impl XtsBroker {
     /// Look for an order whose answer was lost for this long (tests).
     pub fn with_recovery_window(mut self, window: Duration) -> Self {
         self.recovery_window = window;
+        self
+    }
+
+    /// As if the app had been running since `at` (tests).
+    pub fn with_running_since(mut self, at: chrono::DateTime<chrono::Utc>) -> Self {
+        self.sent_orders = lost_orders::SentOrders::new(at);
         self
     }
 
@@ -751,8 +765,9 @@ impl Broker for XtsBroker {
         orders::get_order_book(self, auth).await
     }
 
-    /// Every order goes out with its own tag and the book echoes it back
-    /// (`orders::get_order_book_tagged`).
+    /// Every order goes out with its own tag, and `get_order_book_tagged`
+    /// says which row it is: by the tag the book echoes, or for a member
+    /// that echoes none by its details (`lost_orders`).
     fn reports_order_tags(&self) -> bool {
         true
     }

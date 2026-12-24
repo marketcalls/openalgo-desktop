@@ -7,6 +7,7 @@ use super::{
     TIMESTAMP_SLACK_SECS,
 };
 use crate::brokers::common::outcome::compare::{row_time, same_shape, Shape};
+use crate::brokers::types::{Standing, TiedBy};
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{BookOrder, RunMode};
 use chrono::{DateTime, Utc};
@@ -83,40 +84,56 @@ pub(super) fn product_told(exchange: &str) -> bool {
     !exchange.trim().eq_ignore_ascii_case(CRYPTO)
 }
 
+/// Whether a row has the order's symbol, exchange, side, quantity, product
+/// and shape.
+fn same_order(u: &Unconfirmed<'_>, r: &BookOrder) -> bool {
+    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+    same(&r.symbol, u.symbol)
+        && same(&r.exchange, u.exchange)
+        && same(&r.action, u.action)
+        && r.quantity == u.quantity
+        && match (u.product, r.product.trim()) {
+            (Some(p), rp) if !p.trim().is_empty() && !rp.is_empty() && product_told(u.exchange) => {
+                same(p, rp)
+            }
+            _ => true,
+        }
+        && same_shape(&u.shape(), &shape_of(r))
+}
+
+/// The row's own timestamp against the placement: `None` when it cannot be
+/// read, else whether it is late enough to be it.
+fn late_enough(u: &Unconfirmed<'_>, r: &BookOrder) -> Option<bool> {
+    let slack = chrono::Duration::seconds(TIMESTAMP_SLACK_SECS);
+    let at = book_time(&r.row)?;
+    Some(u.placed_at.is_none_or(|t| at >= t - slack))
+}
+
+fn tag_of(tag: Option<&str>) -> Option<&str> {
+    tag.map(str::trim).filter(|t| !t.is_empty())
+}
+
 /// Find an unconfirmed placement in one book read (P1-4).
 ///
 /// * When the broker reports the client tag of every order
 ///   (`tags_reported`, its capability, never inferred from the rows) and
-///   the placement carried one, only that tag matches.
+///   the placement carried one, only that tag matches. A row its adapter
+///   tied to the tag ([`Standing::Tied`]) is the order whatever its details
+///   say now; the others are compared as well.
 /// * Otherwise the order's symbol, exchange, side, quantity, product and
 ///   shape (price type, limit and trigger prices) must match; the row must
 ///   not already belong to anyone (`bound`) nor carry another order's tag;
 ///   and its own timestamp must be readable and no more than
 ///   [`TIMESTAMP_SLACK_SECS`] before the placement. A row whose time
-///   cannot be read is never taken: it could be any earlier order.
+///   cannot be read is never taken: it could be any earlier order. A row
+///   its adapter judged is only ever found by its tag.
 pub fn find_placed<'a>(
     book: &'a [BookOrder],
     u: &Unconfirmed<'_>,
     bound: &dyn Fn(&str) -> bool,
     tags_reported: bool,
 ) -> Found<'a> {
-    let same = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
-    let fields = |r: &&BookOrder| {
-        same(&r.symbol, u.symbol)
-            && same(&r.exchange, u.exchange)
-            && same(&r.action, u.action)
-            && r.quantity == u.quantity
-            && match (u.product, r.product.trim()) {
-                (Some(p), rp)
-                    if !p.trim().is_empty() && !rp.is_empty() && product_told(u.exchange) =>
-                {
-                    same(p, rp)
-                }
-                _ => true,
-            }
-            && same_shape(&u.shape(), &shape_of(r))
-    };
-    let tag = u.client_tag.map(str::trim).filter(|t| !t.is_empty());
+    let tag = tag_of(u.client_tag);
     let count = |hits: Vec<&'a BookOrder>| match hits.len() {
         0 => Found::Absent,
         1 => Found::Order(hits[0]),
@@ -125,36 +142,57 @@ pub fn find_placed<'a>(
     if let (Some(tag), true) = (tag, tags_reported) {
         return count(
             book.iter()
-                .filter(|r| r.client_tag.as_deref().map(str::trim) == Some(tag))
-                .filter(fields)
+                .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag))
+                .filter(|r| match r.standing {
+                    Standing::Tied(TiedBy::Tag) => true,
+                    Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
+                    _ => same_order(u, r),
+                })
                 .collect(),
         );
     }
-    let earliest = u
-        .placed_at
-        .map(|t| t - chrono::Duration::seconds(TIMESTAMP_SLACK_SECS));
     count(
         book.iter()
-            .filter(fields)
+            .filter(|r| r.standing == Standing::Unjudged && same_order(u, r))
             .filter(|r| !bound(&r.order_id))
             // Another order's tag is never this one's.
-            .filter(|r| {
-                match r
-                    .client_tag
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|t| !t.is_empty())
-                {
-                    Some(t) => Some(t) == tag,
-                    None => true,
-                }
-            })
-            .filter(|r| match book_time(&r.row) {
-                Some(t) => earliest.is_none_or(|e| t >= e),
-                None => false,
-            })
+            .filter(|r| tag_of(r.client_tag.as_deref()).is_none_or(|t| Some(t) == tag))
+            .filter(|r| late_enough(u, r) == Some(true))
             .collect(),
     )
+}
+
+/// How `r` was found to be the unconfirmed order `u`.
+pub(super) fn tied_by(r: &BookOrder, u: &Unconfirmed<'_>) -> TiedBy {
+    match r.standing {
+        Standing::Tied(by) => by,
+        _ if tag_of(r.client_tag.as_deref()).is_some_and(|t| Some(t) == tag_of(u.client_tag)) => {
+            TiedBy::Tag
+        }
+        _ => TiedBy::Details,
+    }
+}
+
+/// Whether the order may be in the book, for the trader who says that it was
+/// not placed. Tags are not relied on for a broker whose rows are not judged:
+/// any row of the same order counts. A row its adapter judged counts when it
+/// is this order, and when that cannot be told.
+pub fn may_be_placed(
+    book: &[BookOrder],
+    u: &Unconfirmed<'_>,
+    bound: &dyn Fn(&str) -> bool,
+) -> bool {
+    let tag = tag_of(u.client_tag);
+    let looks_like_it =
+        |r: &BookOrder| !bound(&r.order_id) && same_order(u, r) && late_enough(u, r) != Some(false);
+    book.iter().any(|r| match r.standing {
+        Standing::Unjudged | Standing::Another => false,
+        Standing::Tied(_) => match tag {
+            Some(tag) => tag_of(r.client_tag.as_deref()) == Some(tag),
+            None => looks_like_it(r),
+        },
+        Standing::Unclear => looks_like_it(r),
+    }) || !matches!(find_placed(book, u, bound, false), Found::Absent)
 }
 
 /// One unconfirmed placement the book has not shown.

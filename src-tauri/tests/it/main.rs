@@ -207,6 +207,7 @@ mod broker_unread_routes;
 mod broker_upstox_feed;
 mod broker_upstox_feed_hygiene;
 mod broker_upstox_rest;
+mod broker_xts_lost_orders;
 mod broker_xts_recovery;
 mod broker_zerodha_recovery;
 mod brokers_direct_batch_a;

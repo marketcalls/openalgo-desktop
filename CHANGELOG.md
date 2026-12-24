@@ -177,7 +177,10 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
 - **Option chain: a price no longer drops to 0.00** when a depth update
   arrives before the first quote (#267, thanks to Kalaiviswa).
 - **XTS brokers: every order carries its own tag** (#250), so an order whose
-  reply was lost is found in the order book. It is never sent twice.
+  reply was lost is found in the order book. It is never sent twice. If your
+  broker leaves the tag out, OpenAlgo goes by the order's details, and only
+  when a single order fits; an order you placed by hand in the broker's app is
+  not taken for it.
 - **XTS brokers: a contract list with an exchange missing is refused**
   (#251), and the symbols you already have stay.
 - **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their

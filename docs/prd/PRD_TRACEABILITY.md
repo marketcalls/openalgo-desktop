@@ -480,10 +480,10 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-19 | `src-tauri/src/brokers/common/outcome.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-20 | `src-tauri/src/services/batch_order_service.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-21 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
-| FR-ORD-22 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
+| FR-ORD-22 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 4 of 4 |
 | FR-ORD-23 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-24 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
-| FR-ORD-25 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 2 of 2 |
+| FR-ORD-25 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
 | FR-ORD-26 | `src-tauri/src/services/order_reconciler/mod.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-27 | `src-tauri/src/services/order_router.rs` | [action_center](../bdd/action_center.feature) | 2 of 2 |
 | FR-ORD-28 | `src-tauri/src/services/order_service.rs` | [action_center](../bdd/action_center.feature) | 1 of 1 |

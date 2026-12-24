@@ -15,6 +15,10 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+mod tagged;
+
+pub use tagged::{Standing, TaggedOrder, TiedBy};
+
 /// One master-contract row; the name the adapters have always used.
 pub type SymbolData = SymToken;
 
@@ -509,14 +513,6 @@ pub struct Order {
     /// use.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reported_filled_quantity: Option<i32>,
-}
-
-/// An order-book row with the client tag it was placed with, when the
-/// broker carries one (never serialised: the books keep the web's keys).
-#[derive(Debug, Clone, PartialEq)]
-pub struct TaggedOrder {
-    pub order: Order,
-    pub client_tag: Option<String>,
 }
 
 /// Trade-book row (web `transform_tradebook_data`).

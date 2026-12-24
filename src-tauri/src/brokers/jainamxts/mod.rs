@@ -45,6 +45,7 @@ pub static CONFIG: XtsConfig = XtsConfig {
         oi_events: true,
         price_protection: false,
         answers_as_documented: false,
+        returns_order_tags: false,
         history_window_days: 6,
         feed_on_stored_session: false,
         one_market_session: false,

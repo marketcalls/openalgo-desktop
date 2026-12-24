@@ -18,7 +18,7 @@
 //!   state; when it is missing the order is refused and reported.
 
 use crate::brokers::common::outcome::PlaceOutcome;
-use crate::brokers::types::{TaggedOrder, Trade};
+use crate::brokers::types::{Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, Reply};
@@ -237,6 +237,8 @@ pub struct BookOrder {
     pub trigger_price: f64,
     /// The client tag the order was sent with, where the broker reports it.
     pub client_tag: Option<String>,
+    /// Whose order the row is, as far as the broker's adapter knows.
+    pub standing: Standing,
     /// The row in the shape `order_status` returns, for the fill fold.
     pub row: Value,
 }
@@ -276,6 +278,7 @@ impl BookOrder {
             price: n("price"),
             trigger_price: n("trigger_price"),
             client_tag: None,
+            standing: Standing::Unjudged,
             row: row.clone(),
         })
     }
@@ -295,6 +298,7 @@ impl BookOrder {
         row["filled_quantity"] = json!(o.filled_quantity);
         Some(Self {
             client_tag: t.client_tag,
+            standing: t.standing,
             ..Self::from_row(&row)?
         })
     }

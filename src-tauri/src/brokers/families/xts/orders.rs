@@ -14,6 +14,7 @@ use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
 use crate::error::{AppError, Result};
+use chrono::Utc;
 use reqwest::Method;
 use serde_json::Value;
 use std::time::Duration;
@@ -53,7 +54,7 @@ pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(2);
 pub(crate) const ORDER_BOOK_READS_PER_SECOND: f64 = 1.0;
 
 /// Place `payload`, which carries `tag`. One sent whose answer was lost is
-/// looked for in the order book by the tag, never sent again; not found, it
+/// looked for in the order book (`lost_orders`), never sent again; not found, it
 /// stays uncertain with its tag for the order reconciler
 /// (marketcalls/openalgo-desktop#250; the web looks for none).
 async fn place_tagged(
@@ -62,6 +63,7 @@ async fn place_tagged(
     payload: &Value,
     tag: &str,
 ) -> Result<OrderResponse> {
+    b.sent_orders.sending(tag, payload, Utc::now());
     let placed = match place_raw(b, auth, payload).await {
         Err(e) if outcome::unanswered(&e) => {
             let read_book = || async {
@@ -78,7 +80,9 @@ async fn place_tagged(
         }
         other => other,
     };
-    outcome::with_client_tag(placed, tag)
+    let placed = outcome::with_client_tag(placed, tag);
+    b.sent_orders.answered(tag, &placed, Utc::now());
+    placed
 }
 
 async fn place_raw(b: &XtsBroker, auth: &AuthToken, payload: &Value) -> Result<OrderResponse> {
@@ -223,8 +227,8 @@ pub(crate) async fn get_order_book(b: &XtsBroker, auth: &AuthToken) -> Result<Ve
     ))
 }
 
-/// The order book with the tag each order was sent with
-/// (`OrderUniqueIdentifier`): the lost-answer lookup's and the order
+/// The order book with the tag each order was sent with and whose order each
+/// row is (`lost_orders`): the lost-answer lookup's and the order
 /// reconciler's.
 pub(crate) async fn get_order_book_tagged(
     b: &XtsBroker,
@@ -232,10 +236,16 @@ pub(crate) async fn get_order_book_tagged(
 ) -> Result<Vec<TaggedOrder>> {
     let v = b.interactive(Method::GET, "/orders", auth, None).await?;
     let rows = result_list(b, &v, Book::Orders)?;
+    let returns_tags = b.cfg.hooks.returns_order_tags;
+    let judged = b.sent_orders.judge(rows, returns_tags, Utc::now());
     Ok(mapping::orders(rows, b.resolver(), &b.cfg.hooks)
         .into_iter()
-        .zip(mapping::order_tags(rows))
-        .map(|(order, client_tag)| TaggedOrder { order, client_tag })
+        .zip(judged)
+        .map(|(order, (client_tag, standing))| TaggedOrder {
+            order,
+            client_tag,
+            standing,
+        })
         .collect())
 }
 

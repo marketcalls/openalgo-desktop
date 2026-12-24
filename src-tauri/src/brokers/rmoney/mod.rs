@@ -58,6 +58,7 @@ pub static CONFIG: XtsConfig = XtsConfig {
         answers_as_documented: false,
         // Intraday in 90-day windows; a daily series in one request
         // (`checked_history`, web #2849).
+        returns_order_tags: false,
         history_window_days: 90,
         feed_on_stored_session: true,
         one_market_session: true,

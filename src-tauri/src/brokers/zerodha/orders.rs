@@ -155,7 +155,7 @@ pub async fn get_order_book_tagged(
     Ok(mapping::map_orders(rows, b.resolver())
         .into_iter()
         .zip(tags)
-        .map(|(order, client_tag)| TaggedOrder { order, client_tag })
+        .map(|(order, client_tag)| TaggedOrder::unjudged(order, client_tag))
         .collect())
 }
 

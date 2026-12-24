@@ -121,6 +121,19 @@ Feature: What became of an order
     Then neither is taken as the lost one
     And the order stays unconfirmed
 
+  # Source: src-tauri/src/brokers/families/xts/lost_orders.rs
+  # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_member_that_returns_no_tag_has_the_order_found_by_its_details"
+  # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "the_same_order_placed_by_hand_is_not_taken_for_it"
+  # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "an_equal_order_that_was_answered_is_not_taken_for_it"
+  # Test: src-tauri/tests/it/broker_xts_lost_orders.rs "a_rejected_row_is_not_taken_for_a_retry"
+  @FR-ORD-22 @FR-ORD-25
+  Scenario: An XTS broker that leaves the tag out
+    Given an uncertain order at an XTS broker whose order book shows no tags
+    When the book has one order through the API with its details from the same minute
+    Then that order is recognised, and "Not placed" is refused
+    But an order the trader placed by hand is not taken for it
+    And neither is an equal order of the same basket, or a rejected one
+
   # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/api_v1_events.rs "a_lost_answer_has_the_order_book_read_at_once"
   # Test: src-tauri/tests/it/strategy/order_facts.rs "a_lost_fill_is_applied_once_and_health_shows_the_gap_until_then"
