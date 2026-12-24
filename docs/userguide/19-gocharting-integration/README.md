@@ -20,14 +20,14 @@ the message for you.
 - A GoCharting plan with webhook alerts (the app notes that this needs the
   Premium plan).
 - OpenAlgo Desktop open and signed in, with your broker logged in.
-- An API key (created with your account; see the **API Key** page).
+- An API key (created with your account; see **System**, **API Key**).
 - A public address for OpenAlgo Desktop, because GoCharting sends alerts from
   its own servers on the internet.
 
 ## Making the desktop reachable
 
-Turn on the built-in ngrok tunnel in **Profile**, **Broker** tab, **Server
-Configuration** (your ngrok authtoken and your free ngrok domain, then **Enable Ngrok
+Turn on the built-in ngrok tunnel in **System**, **Profile**, **Broker** tab,
+**Server Configuration** (your ngrok authtoken and your free ngrok domain, then **Enable Ngrok
 Tunnel**; see
 [chapter 16](../16-tradingview-integration/README.md#step-1-turn-on-the-built-in-tunnel)).
 Or run a tunnel yourself on the same computer (for example
@@ -41,7 +41,7 @@ refused. More: [Troubleshooting: another device, a firewall, or a tunnel](../../
 
 ## Step 1: Build the alert message in OpenAlgo
 
-1. Open **Platforms**, then **GoCharting**.
+1. Open **Automate**, **Platforms** in the side menu, then **GoCharting**.
 2. Copy the **Webhook URL**. It is your Host Server URL followed by
    `/api/v1/placeorder`.
 3. Fill in the **Configuration** card:
@@ -100,10 +100,10 @@ For SL orders add `trigger_price`; for SL-M use `"pricetype": "SL-M"` with
 
 ## Test in analyzer mode first
 
-Turn on analyzer mode with the mode switch in the top bar (the badge reads
-**Analyze Mode**). Alerts then place sandbox orders priced from your broker's
-live data, and **Logs**, **Sandbox Logs** shows every request. Switch to
-**Live Mode** only when the orders look right. If **Semi-Auto** is selected on
+Turn on analyzer mode with the mode switch at the top right (the badge reads
+**Analyze**). Alerts then place sandbox orders priced from your broker's live
+data, and **System**, **Logs**, **Sandbox Logs** shows every request. Switch
+back to Live mode only when the orders look right. If **Semi-Auto** is selected on
 the API Key page, each alert's order waits in the
 [Action Center](../22-action-center/README.md) for your approval.
 
@@ -116,8 +116,8 @@ the API Key page, each alert's order waits in the
   broker again, orders are refused with `Invalid openalgo apikey`, as on the
   web.
 - **The page's Download Guide was written for OpenAlgo web.** Where it says to
-  set `HOST_SERVER` or `ORDER_RATE_LIMIT` in a `.env` file, use the Host Server
-  URL in Profile instead; the desktop has no `.env` and its order limit (10
+  set `HOST_SERVER` or `ORDER_RATE_LIMIT` in a `.env` file, use the **Host
+  Server URL** in **System**, **Profile**, **Broker** tab instead; the desktop has no `.env` and its order limit (10
   orders a second) is fixed.
 
 ## Troubleshooting

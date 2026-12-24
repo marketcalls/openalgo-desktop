@@ -574,9 +574,9 @@ export function ConfigPanel() {
                       onChange={(v) => handleDataChange('marketHoursExchange', v)}
                     />
                     <p className="text-xs text-text-2">
-                      The window narrows the exchange's own session; it never reopens a holiday or a
-                      weekend. Leave the calendar on the exchange you trade, so MCX and CRYPTO
-                      inherit their real hours.
+                      Runs between Start and End only, and never on a day this exchange is closed.
+                      Start and End replace the exchange's own hours: for MCX evenings or CRYPTO,
+                      choose that calendar and change both times too.
                     </p>
                   </>
                 )}

@@ -9,17 +9,20 @@ ways: from the **Playground**, from a trading screen, or from your own code.
 ## Before you begin
 
 - [ ] OpenAlgo Desktop is open and you are signed in.
-- [ ] Your broker is logged in (its badge shows in the top bar).
+- [ ] Your broker is logged in (its name shows at the left of the strip along
+      the bottom).
 - [ ] The dashboard shows **Master Contract: Ready**.
 - [ ] You know the order basics ([chapter 03](../03-key-concepts/README.md),
       [chapter 11](../11-order-types/README.md)).
 
 ## Step 1: Switch to analyzer mode
 
-1. Choose the mode switch in the top bar (next to the **Live Mode** badge).
-2. The badge reads **Analyze Mode** and the interface turns violet. A toast
-   says "Switched to Analyze mode", then reminds you that analyzer mode is for
-   testing.
+1. Choose the mode switch: the button beside the **Live** badge at the top
+   right. (On a phone: **Menu**, **Switch to Analyze mode**.)
+2. The badge reads **Analyze**, the window turns petrol blue, and a striped
+   tape runs along the top edge. A toast says "Switched to Analyze mode", then
+   reminds you that analyzer mode is for testing. If the badge still reads
+   **Live**, stop: your next order is real.
 3. Every order now goes to the sandbox, which starts with 1 crore of
    simulated capital and fills from your broker's live prices.
 
@@ -31,8 +34,10 @@ clients. See [chapter 15](../15-analyzer-mode/README.md).
 The Playground sends API requests from inside the app, with your API key
 already filled in.
 
-1. Open the profile menu, **API Key**, then **Open Playground**.
-2. In the sidebar, under **orders**, choose **PlaceOrder**.
+1. Open **System**, **API Key** in the side menu, then choose **Open
+   Playground**.
+2. In the list of endpoints at the left, under **orders**, choose
+   **PlaceOrder**.
 3. The request body appears with your key in `apikey`. Edit it:
 
    ```json
@@ -82,7 +87,10 @@ already filled in.
 2. **Tradebook**: the fill, with its price.
 3. **Positions**: a new SBIN MIS position of 1, with live P&L.
 4. **Dashboard**: the sandbox funds show the margin used.
-5. **Logs**, then **Sandbox Logs**: the request and the answer.
+5. **System**, **Logs**, then **Sandbox Logs**: the request and the answer.
+
+The Playground has no side menu: choose **Dashboard** at its top left first.
+The first three pages are under **Books**.
 
 Congratulations: you have placed your first order.
 
@@ -93,10 +101,15 @@ the API would, so analyzer mode applies here too.
 
 | Screen | Where |
 | --- | --- |
-| Charting terminal | **Trading** in the top bar: the order dock beside the chart ([chapter 32](../32-charting-terminal/README.md)) |
+| Charting terminal | **Terminals**, **Trading**: buy and sell from the chart, with the books in the dock below it ([chapter 32](../32-charting-terminal/README.md)) |
 | Option chain | **Tools**, **Option Chain**: buy or sell any strike |
-| Holdings | Profile menu, **Holdings**: **Add** and **Exit** on each row |
-| Scalping | Profile menu, **Scalping**: keyboard-driven options orders |
+| Holdings | **Books**, **Holdings**: **Add** and **Exit** on each row |
+| Scalping | **Terminals**, **Scalping**: orders from the keyboard ([guide](../../scalping.md)) |
+
+**On Scalping, a key can be an order.** With **One-Click** on, an arrow key you
+press alone, with no list, field or dialog in use, sends a market order at once.
+**F6** closes all the scalping positions and **F7** cancels all open orders,
+even with One-Click off and even while you type.
 
 ## Method 3: From your own code
 
@@ -168,18 +181,30 @@ the order book.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `Symbol X not found on NSE` | Wrong symbol or exchange, or the master contract is not loaded | Find the symbol with **Search**; wait for **Master Contract: Ready** |
-| `Quantity must be in multiples of lot size 65` | F&O quantity is not a whole number of lots | Use a multiple of the lot size (Search shows it) |
-| `LIMIT orders require price` | A LIMIT order with price 0 | Set `price` |
-| `SL orders require trigger_price` | An SL order with no trigger | Set `trigger_price` |
+| `Symbol X not found on NSE` (live: `Symbol X was not found on NSE. ...`) | Wrong symbol or exchange, or the master contract is not loaded | Find the symbol in **Data**, **Search**; wait for **Master Contract: Ready** |
 | `{'strategy': ['Missing data for required field.']}` | A required field is missing | Add the field named |
-| `Invalid openalgo apikey` | Wrong or regenerated key | Copy the key from the API Key page |
+| `Invalid openalgo apikey` | No broker is logged in (the broker session ends every day at about 03:00 IST for most brokers), or the key is wrong or was regenerated | Log in to your broker first. If one is logged in, copy the key again from the API Key page |
 | `Sign in to OpenAlgo to use the API. ...` | OpenAlgo was restarted or you logged out | Sign in to OpenAlgo |
+
+These come from analyzer mode only:
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `Quantity must be in multiples of lot size 65` | F&O quantity is not a whole number of lots | Use a multiple of the lot size (Search shows it) |
+| `LIMIT orders require price` | A LIMIT order with no price, or price 0 | Set `price` |
+| `SL orders require trigger_price` | An SL order with no trigger, or trigger 0 | Set `trigger_price` |
+| `Cannot sell X in CNC. ...` | Selling shares you do not hold as delivery | Check **Books**, **Holdings**, or use `MIS` |
 | `Insufficient funds. Required: ...` | Not enough sandbox funds for the margin | Reduce the quantity, or close positions that hold margin |
 
-The lot size in the second row is an example: lot sizes change; check yours.
-Live, your broker's own refusals (margin, market closed, a blocked
-instrument) come back in the broker's words.
+The lot size in the first row is an example: lot sizes change; check yours.
+
+**Live, do not count on OpenAlgo to catch these.** It does not check your
+holdings or your funds, and it checks the lot size and the trigger price only
+for some brokers. A price you leave out goes to your broker as 0. Your broker
+decides, and its refusals (margin, market closed, a blocked instrument, a wrong
+lot) come back in the broker's words. So a program that trades live must always
+send `price` for LIMIT and SL orders, and `trigger_price` for SL and SL-M
+orders.
 
 ## Practice exercises (analyzer mode)
 
@@ -193,8 +218,8 @@ instrument) come back in the broker's words.
 
 ## Going live
 
-1. Switch the mode back: the badge reads **Live Mode**.
-2. Check the broker badge and that the dashboard shows your real funds.
+1. Switch the mode back: the badge reads **Live** and the striped tape is gone.
+2. Check the broker's name and that the dashboard shows your real funds.
 3. Start with the smallest quantity.
 4. Place the order the same way.
 5. Check the order book here **and** in your broker's own app or terminal.

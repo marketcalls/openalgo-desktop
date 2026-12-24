@@ -199,8 +199,8 @@ pub(super) fn start_fresh(data: &Path, term: &mut dyn Terminal) -> Result<String
             "This starts OpenAlgo fresh in {} with a new password.\n\
              Kept: the account {}, its settings and its history.\n\
              Removed: two-factor sign-in (asked again below), the saved broker keys and broker \
-             sessions, the API key, and the other saved secrets (Telegram, WhatsApp, AI model \
-             keys), to be added again after you sign in. Every signed-in browser and device is \
+             sessions, the API key, and the other saved secrets (Flow webhooks, Telegram, \
+             WhatsApp, Slack, Discord, AI model keys), to be added again after you sign in. Every signed-in browser and device is \
              signed out.",
             data.display(),
             name

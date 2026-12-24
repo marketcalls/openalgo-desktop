@@ -184,8 +184,8 @@ A strategy alert can send TradingView's own position as the target:
 }
 ```
 
-The **TradingView** page under **Platforms** builds this message for you
-(the **Strategy Alert** tab). See
+**Automate**, **Platforms**, **TradingView** builds this message for you (the
+**Strategy Alert** tab). See
 [chapter 16](../16-tradingview-integration/README.md).
 
 ## Smart order or regular order?
@@ -219,8 +219,8 @@ The **TradingView** page under **Platforms** builds this message for you
 | "Positions Already Matched. No Action needed." | You already hold `position_size` | Nothing to do |
 | "No OpenPosition Found. Not placing Exit order." | `quantity` was 0 and the position already matches | Nothing to do |
 | An unexpected size | Another system or a manual trade changed the position | Check **Positions**; remember positions are per symbol, exchange and product, not per strategy |
-| `Symbol X not found on NSE` | Wrong symbol or exchange, or the master contract is not loaded | **Search**, and **Master Contract: Ready** |
-| "Order queued for approval in Action Center" | Semi-Auto mode | Approve it in **Action Center**, or switch to Auto on the API Key page |
+| `Symbol X not found on NSE` | Wrong symbol or exchange, or the master contract is not loaded | Look it up in **Data**, **Search**; check **Master Contract: Ready** on the dashboard |
+| "Order queued for approval in Action Center" | Semi-Auto mode | Approve it in **Books**, **Action Center**, or switch to Auto on the API Key page |
 
 API reference: [placesmartorder](../../api/order-management/placesmartorder.md).
 

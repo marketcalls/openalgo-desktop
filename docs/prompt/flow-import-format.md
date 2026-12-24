@@ -371,11 +371,12 @@ range in the last 30 seconds, which can still hold the previous bar.
 **Desktop:** the 30 seconds are fixed; OpenAlgo web lets an operator lower them
 with `FLOW_HISTORY_CACHE_TTL`.
 
-**The window narrows the exchange's session, it never reopens it.** A holiday
-or a weekend stays shut whatever `marketHoursStart` and `marketHoursEnd` say,
-because the day is resolved through the platform's own market calendar. Set
-`marketHoursExchange` to what you trade so MCX and CRYPTO inherit their real
-hours instead of equity ones. Only scheduled runs are gated: a webhook, price
+**The window never opens a closed day.** A holiday or a weekend stays shut
+whatever `marketHoursStart` and `marketHoursEnd` say, because the day is
+resolved through the platform's own market calendar. On an open day each of the
+two that is given replaces the exchange's own time. Set `marketHoursExchange`
+to what you trade and, for MCX or CRYPTO, leave both times out, so they take
+their real hours instead of equity ones. Only scheduled runs are gated: a webhook, price
 alert, order update or Run Now runs whatever the time.
 
 **Desktop: schedules run in IST, while the app is open.** Every schedule time

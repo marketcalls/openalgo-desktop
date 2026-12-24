@@ -2,11 +2,14 @@
 
 ## Introduction
 
-The **Tools** page (`/tools`, **Tools** in the top bar) holds OpenAlgo
+The **Tools** page (**Tools** in the side menu, `/tools`) holds OpenAlgo
 Desktop's options and market analysis tools. Each card opens one tool. They
 read your broker's option chains, quotes, history and live feed, so a broker
-must be logged in, and a tool shows data only for the exchanges, expiries and
-fields your broker supplies. Sector Rotation can also read Historify, with no
+must be logged in: without one the page sends you to Select Broker. A tool
+shows data only for the exchanges, expiries and fields your broker supplies.
+Sector Rotation can also read the history you saved in Historify. Its page
+still needs a broker logged in; only a program that asks the
+[API](../../api/analytics-services/sectorrotation.md) can use Historify with no
 broker logged in.
 
 OpenAlgo Desktop has 17 tools. OpenAlgo web also has the Portfolio
@@ -39,8 +42,8 @@ and are not in the desktop.
 
 Pick an underlying and expiry, add legs, and read the result on the
 **Payoff**, **Greeks**, **P&L**, **Strategy Chart** and **Multi Strike OI**
-tabs. Save a strategy to the Strategy Portfolio, or send every leg as one
-basket order. Basket orders follow the mode switch (sandbox in analyzer mode)
+tabs. **Save Strategy** keeps it in the Strategy Portfolio; **Execute** opens
+the legs as one basket order for you to check and send. Basket orders follow the mode switch (sandbox in analyzer mode)
 and, because they are sent with your API key, wait in the
 [Action Center](../22-action-center/README.md) when Semi-Auto is on. The same
 applies to Arbitrage's two-leg orders and to orders from the Option Chain.
@@ -76,13 +79,14 @@ desktop addition; the web pages do not show them.
 Gamma Density says so when no option price in the chain gave an implied
 volatility: its bands and densities then use an assumed IV and are estimates.
 
-In the Option Chain, a Greek that cannot be computed for a leg (no quote, an
-expired chain, a price that gives no IV) shows as a dash, never as 0.00.
+In the Option Chain, a price, open interest or Greek that OpenAlgo does not have
+(no quote, an expired chain, a price that gives no IV) shows as `--`, never as
+0.00. `--` means "not known", not "zero".
 
 - **Near expiry.** Time to expiry is the real time left to the cut-off: 15:30
   IST for NFO and BFO, 12:30 for CDS, 17:30 for crypto, and for MCX the close
-  of that day's session in the market calendar (set it to 23:30 under Admin,
-  Market Timings while the US is on daylight saving time). Inside the last day
+  of that day's session in the market calendar (set it to 23:30 in **System**,
+  **Admin**, **Market Timings** while the US is on daylight saving time). Inside the last day
   an IV above 500 percent is not shown: the price behind it is a last trade
   from earlier. From the cut-off to the close a stock option, or an MCX
   option on a commodity future, in the money shows delta 1 (call) or -1
@@ -151,8 +155,8 @@ If your broker is busy, a request may be refused for a moment; refresh again.
 ## Tips
 
 - Stay logged in to your broker and keep the feed running; the tools stream
-  live prices. Check **Admin**, **Diagnostics**, **Run checks** if prices look
-  frozen (see [29 - Troubleshooting](../29-troubleshooting/README.md#check-the-health-page-and-run-diagnostics)).
+  live prices. Check **System**, **Admin**, **Diagnostics**, **Run checks** if
+  prices look frozen (see [29 - Troubleshooting](../29-troubleshooting/README.md#check-the-health-page-and-run-diagnostics)).
 - An empty tool usually means the underlying has no options at your broker,
   the expiry has passed, or the master contract has not loaded.
 - The tools follow your theme and accent colour.

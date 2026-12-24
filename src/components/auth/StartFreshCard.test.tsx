@@ -34,6 +34,12 @@ describe('StartFreshCard (KEY-01)', () => {
     expect(screen.getByText(/enter your broker keys again/)).toBeInTheDocument()
     expect(screen.getByText(/copy your new API key/)).toBeInTheDocument()
     expect(screen.getByText(/set up two-factor login \(TOTP\) again/)).toBeInTheDocument()
+    // Each of these stops without a word until it is set up again.
+    expect(screen.getByText(/give each Flow webhook a new secret/)).toBeInTheDocument()
+    expect(
+      screen.getByText(/the Telegram bot, WhatsApp, and the Slack and Discord webhooks/)
+    ).toBeInTheDocument()
+    expect(screen.getByText(/ngrok authtoken and the Agent's model keys/)).toBeInTheDocument()
   })
 
   it('in a browser tab explains where to go and offers no form', () => {

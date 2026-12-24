@@ -284,7 +284,7 @@ describe('start: the date of a once schedule (F-532)', () => {
 
 describe('start: market hours (F-533)', () => {
   const HELP =
-    "The window narrows the exchange's own session; it never reopens a holiday or a weekend. Leave the calendar on the exchange you trade, so MCX and CRYPTO inherit their real hours."
+    "Runs between Start and End only, and never on a day this exchange is closed. Start and End replace the exchange's own hours: for MCX evenings or CRYPTO, choose that calendar and change both times too."
 
   it('is on by default, 09:15 to 15:15 on the NSE calendar, with the help sentence', () => {
     openPanel('start', { scheduleType: 'daily' })

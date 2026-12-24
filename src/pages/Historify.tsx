@@ -96,6 +96,7 @@ import { pressable, ROW_FOCUS } from '@/lib/pressable'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
+import { useUpdateStore } from '@/stores/updateStore'
 import { showToast } from '@/utils/toast'
 
 // Types
@@ -2026,6 +2027,14 @@ export default function Historify() {
                   {item.label}
                 </DropdownMenuItem>
               ))}
+              {/* Desktop: in-app updates, as in the shared account menu. */}
+              <DropdownMenuItem
+                onSelect={() => void useUpdateStore.getState().checkNow()}
+                className="cursor-pointer"
+              >
+                <RefreshCw className="size-4" />
+                Check for Updates
+              </DropdownMenuItem>
               <DropdownMenuItem asChild>
                 <a
                   href="https://docs.openalgo.in"

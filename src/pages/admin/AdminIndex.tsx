@@ -100,7 +100,7 @@ export default function AdminIndex() {
     },
     {
       title: 'Remote MCP',
-      description: 'Approve OAuth clients, browse tool-call audit log, kill switch',
+      description: 'Tokens for AI clients, tool-call audit log, kill switch',
       icon: Globe,
       href: '/admin/remote-mcp',
       countLabel: 'AI clients',

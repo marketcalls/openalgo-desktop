@@ -105,11 +105,13 @@ open `https://<your domain>/setup` and fill in the form (see
    no. If you say yes, it then asks **whether fail2ban should also watch
    OpenAlgo's sign-in** (10 wrong passwords or authenticator codes in 10
    minutes block the address from HTTP and HTTPS for an hour; SSH stays
-   open to it). The default is no, and the question is not asked when your
-   domain goes through Cloudflare's proxy (the orange cloud) and its
-   OpenAlgo site does not read the visitor's address from Cloudflare
-   (`sudo openalgo-ctl cloudflare on`): nginx then
-   sees Cloudflare's addresses and no visitor's. Cloudflare's addresses are
+   open to it). The default is no. A yes is not applied when your domain goes
+   through Cloudflare's proxy (the orange cloud) and its OpenAlgo site does
+   not read the visitor's address from Cloudflare
+   (`sudo openalgo-ctl cloudflare on`): nginx then sees Cloudflare's addresses
+   and no visitor's. The installer looks at this later, when it sets up
+   fail2ban, and then says "fail2ban does not watch OpenAlgo's sign-in: ..."
+   and why; SSH logins are still watched. Cloudflare's addresses are
    never blocked at the sign-in, also when you move a domain behind
    Cloudflare later: blocking one would block every visitor. So fail2ban does
    not stop guesses sent through Cloudflare's network, also where your domain
@@ -199,12 +201,12 @@ server installed without `--setup-link`, the same command locks the form
 at any time before the account exists and prints a link.
 
 **Two-factor sign-in is off** until you turn it on, as on OpenAlgo web and
-the desktop app. For a server on the internet it is recommended: on
-**Profile**, **TOTP** tab, enter your password, scan the QR code with an
+the desktop app. For a server on the internet it is recommended: in
+**System**, **Profile**, the **TOTP** tab, enter your password, scan the QR code with an
 authenticator app (Google Authenticator, Microsoft Authenticator, Authy or
 similar) and type the code it shows. From then on every sign-in asks for a
 code from the app. Lost your phone? See
-[Two-factor sign-in](#two-factor-sign-in).
+[Your login](#your-login-setup-two-factor-sign-in-and-a-forgotten-password).
 
 Each run writes a log to `/var/log/openalgo-install/`. Running the installer
 again changes nothing that is already in place and says "Nothing changed:
@@ -671,7 +673,7 @@ finds your domain can reset your password from a browser.
   two-factor sign-in (default no). On an account without two-factor
   sign-in, it offers to turn it on.
 - **Two-factor sign-in** is off unless you turn it on; it is recommended
-  for a server on the internet. Turn it on on **Profile**, **TOTP** tab:
+  for a server on the internet. Turn it on in **System**, **Profile**, **TOTP** tab:
   enter your password, scan the QR code with an authenticator app and type
   the code it shows. The key is shown once, only after your password; a
   new one each time you start. To turn it off there, enter your password
@@ -686,11 +688,15 @@ finds your domain can reset your password from a browser.
   choose a new password, and your account, settings, strategies and history
   stay. It asks whether to turn on two-factor sign-in with a new
   authenticator (default no; remove the old OpenAlgo entry from the app).
-  Your broker keys, API key and the other saved secrets (Telegram and
-  WhatsApp bots, AI model keys) are added again after you sign in, and
-  every signed-in browser and device is signed out, because nothing locked
-  with the old password can be opened without it.
-  Copy the new API key into your tools afterwards.
+  Your broker keys and the other saved secrets (the Telegram bot's token, the
+  WhatsApp pairing, the Slack and Discord webhooks, the Agent's model keys) are
+  added again after you sign in, and every signed-in browser and device is
+  signed out, because nothing locked with the old password can be opened
+  without it. **Every Flow webhook is switched off and its alerts are refused**
+  until you open **Webhook** in the menu on the workflow's row, switch it on and
+  put its new secret into TradingView or Chartink.
+  Copy the new API key into your tools afterwards, and send your Telegram bot
+  `/link` again with it.
 
 `setup`, `two-factor` and `reset` stop the instance while they run and
 start it again afterwards.

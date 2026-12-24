@@ -84,7 +84,17 @@ export function StartFreshCard({ reason, onDone }: StartFreshCardProps) {
           scripts);
         </li>
         <li>set up two-factor login (TOTP) again in Profile, if you used it;</li>
-        <li>add your Telegram bot again and pair WhatsApp again, if you used them.</li>
+        <li>
+          give each Flow webhook a new secret and switch it on again: its alerts are refused until
+          you do;
+        </li>
+        <li>
+          set up your alerts again: the Telegram bot, WhatsApp, and the Slack and Discord webhooks;
+        </li>
+        <li>
+          enter the ngrok authtoken and the Agent&apos;s model keys again, and approve your phones
+          and TVs again, if you used them.
+        </li>
       </ul>
       {inShell ? (
         <form onSubmit={onSubmit} className="space-y-3">

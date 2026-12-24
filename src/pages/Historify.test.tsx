@@ -162,6 +162,18 @@ describe('Historify Bulk Add', () => {
 })
 
 describe('Historify header', () => {
+  it('checks for updates from its own account menu, as the shared menu does', async () => {
+    serve({})
+    const checkNow = vi.fn(async () => {})
+    useUpdateStore.setState({ checkNow })
+    render(<Historify />)
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Open profile menu' }), {
+      key: 'Enter',
+    })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for Updates' }))
+    expect(checkNow).toHaveBeenCalledTimes(1)
+  })
+
   it('announces a newer version in its own header', async () => {
     useUpdateStore.setState({ status: updateStatus(), dialogOpen: false })
     serve({ status: 'success' })

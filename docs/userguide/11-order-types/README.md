@@ -79,8 +79,10 @@ targets, illiquid instruments.
 }
 ```
 
-A LIMIT order with no price, or price 0, is refused: "LIMIT orders require
-price".
+**Always send `price` with a LIMIT order.** In analyzer mode one with no price,
+or price 0, is refused: "LIMIT orders require price". Live, OpenAlgo does not
+check this: the order goes to your broker with price 0, and what happens then is
+up to your broker.
 
 ## Stop-loss limit order (`SL`)
 
@@ -119,8 +121,12 @@ move. With no gap, it may trigger and not fill.
 }
 ```
 
-An SL order with no trigger price is refused: "SL orders require
-trigger_price".
+**Always send both `price` and `trigger_price` with an SL order.** In analyzer
+mode one without them is refused: "SL orders require trigger_price", or "SL
+orders require price". Live, do not count on a refusal: OpenAlgo itself refuses a
+missing trigger only for some brokers. For the others, and for a missing price,
+the 0 goes to your broker, and what happens then is up to your broker. The same
+holds for `trigger_price` on an SL-M order.
 
 ## Stop-loss market order (`SL-M`)
 
@@ -181,9 +187,11 @@ Orders fill in full or not at all. See
 
 - Use `CNC` for equity delivery only; for F&O use `NRML` or `MIS`.
 - Your broker squares off MIS positions at its own cut-off time. In analyzer
-  mode the sandbox does it at the times on the **Sandbox** page (15:15 IST for
-  NSE, BSE, NFO and BFO by default).
-- Selling CNC shares you do not hold is refused.
+  mode the sandbox does it at the times on the **Sandbox** page (**System** in
+  the side menu): 15:15 IST for NSE, BSE, NFO and BFO by default.
+- In analyzer mode, selling CNC shares you do not hold is refused. Live,
+  OpenAlgo does not check your holdings: the order goes to your broker, which
+  accepts or refuses it. Look at **Books**, **Holdings** before you sell.
 
 ## Actions
 
@@ -193,9 +201,11 @@ or COVER: sell with no position to go short, buy to cover.
 ## Quantities
 
 - **Equity**: any whole number of shares.
-- **F&O and commodities**: a whole number of lots. "Quantity must be in
-  multiples of lot size 65" means the lot is 65. **Search** shows each
-  contract's lot size.
+- **F&O and commodities**: a whole number of lots. **Data**, **Search** shows
+  each contract's lot size. In analyzer mode any other quantity is refused:
+  "Quantity must be in multiples of lot size 65" means the lot is 65. Live,
+  OpenAlgo checks the lot only for a few brokers; for the others it relies on
+  your broker to refuse a wrong quantity, in the broker's own words.
 - **Crypto**: quantities are in contracts on Delta Exchange, and in coins on
   CoinDCX (`0.001` BTC).
 - **Fractional quantities** are accepted only on the `CRYPTO` exchange. In

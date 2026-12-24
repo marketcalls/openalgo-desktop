@@ -24,7 +24,7 @@ exactly like OpenAlgo web's.
 
 Your API key proves that a request comes from you. Every `/api/v1` request
 carries it in the JSON body as `apikey`. It is a 64-character code created
-with your account; find it on the **API Key** page.
+with your account; find it in **System**, **API Key**, in the side menu.
 
 - Keep it secret: anyone with it can trade your account while OpenAlgo
   Desktop is running and you are signed in.
@@ -75,7 +75,7 @@ it.
 Futures are `[underlying][expiry]FUT` and options
 `[underlying][expiry][strike][CE or PE]`, with the expiry written as
 `DDMMMYY`. The contracts above show the format; use a current expiry. Search
-for any symbol from the **Search** entry in the profile menu.
+for any symbol in **Data**, **Search**, in the side menu.
 
 ### 6. Exchange codes
 
@@ -139,7 +139,7 @@ See [chapter 15](../15-analyzer-mode/README.md).
 
 ### 11. Order mode and the Action Center
 
-Set on the **API Key** page:
+Set in **System**, **API Key**:
 
 - **Auto**: orders from the API and webhooks are placed at once.
 - **Semi-Auto**: they wait in the **Action Center** until you approve them.
@@ -206,8 +206,8 @@ the same trading day; otherwise it sends you to **Select Broker**.
 ### 18. Two-factor authentication (TOTP)
 
 An optional 6-digit code from an authenticator app (Google Authenticator,
-Authy and others), asked for after your password. Turn it on in **Profile**,
-**TOTP** tab. See [chapter 28](../28-two-factor-auth/README.md).
+Authy and others), asked for after your password. Turn it on in **System**,
+**Profile**, the **TOTP** tab. See [chapter 28](../28-two-factor-auth/README.md).
 
 ## Market data concepts
 
@@ -222,8 +222,10 @@ period.
 
 ### 21. Market depth
 
-The best buy and sell orders waiting at each price, up to 5 levels (more with
-some brokers).
+The best buy and sell orders waiting at each price. Every broker sends up to 5
+levels; some send more. For example, Upstox Plus sends 30 levels on NSE and
+NFO, and Dhan with Data APIs Pro sends 200 there. Each broker's levels are in
+[Broker sign-in](../../user/brokers.md).
 
 ```
    BUY                    SELL

@@ -14,15 +14,17 @@ differences listed at the end.
 ## What you need
 
 1. **Device sign-in turned on.** It is off on a new install and after an
-   update until you turn it on in **Admin, Device sign-in**
-   (`/admin/device-sign-in`). It applies at once, with no restart.
-2. **An API key on your account.** Create it on **API Key**. Devices use it
+   update until you turn it on in **System**, **Admin**, **Device sign-in**
+   (`/admin/device-sign-in`): set the switch **Device sign-in**, then choose
+   **Save changes**. It applies at once, with no restart.
+2. **An API key on your account.** Create it in **System**, **API Key**. Devices
+   use it
    inside OpenAlgo and never see it. Without one, Approve is disabled and the
    page says so.
 3. **A way for the device to reach this computer:**
    - **On your home or office network:** turn on **Allow access from other
-     devices** in **Server Settings**, for both the app address and the
-     market data address. Then give the app this computer's network address,
+     devices** in **System**, **Server Settings** (it opens both the app and the
+     market data feed), choose **Save** and restart OpenAlgo. Then give the app this computer's network address,
      for example `http://192.168.1.20:5000`. Use the IP address, not the
      computer's name. Plain `http` is accepted from your local network.
    - **Through the built-in ngrok tunnel:** the app can sign in and use the
@@ -36,8 +38,8 @@ differences listed at the end.
 2. On a phone, tap **Approve in browser**. On a TV, scan the QR code with your
    phone, or open the address it shows in any browser. The link opens the
    approval page, `/device`, with the code filled in. On this computer you
-   can also open **Connected devices**, use **Approve a sign-in with a code**
-   and type the code into its eight boxes, one letter a box. The dash is
+   can also open **System**, **Connected devices**, use **Approve a sign-in with
+   a code** and type the code into its eight boxes, one letter a box. The dash is
    drawn for you, and a code pasted whole, with or without its dash, fills
    every box.
 3. Sign in to OpenAlgo if the page asks. No broker login is needed: a device
@@ -70,7 +72,7 @@ Otherwise press **Deny**.
 
 ## Connected devices
 
-**Connected devices** (`/devices`, in the profile menu) lists every signed-in
+**System**, **Connected devices** (`/devices`) lists every signed-in
 device: its name, the app, its permissions, when and from where it was
 approved and last used, and when it signs out if unused.
 
@@ -109,8 +111,8 @@ OpenAlgo is unlocked: the app sends the sign-out again.
 
 ## Turning it on and off
 
-**Admin, Device sign-in** holds the switches. A change applies at once, in the
-app and on the live feed.
+**System**, **Admin**, **Device sign-in** holds the switches. A change applies
+as soon as you choose **Save changes**, in the app and on the live feed.
 
 | Switch | New install and after an update | Effect |
 | --- | --- | --- |
@@ -124,9 +126,9 @@ and **Sign out** and **Sign out all devices** still work.
 
 | What you see | What to do |
 | --- | --- |
-| The app says device sign-in is turned off | Turn it on in **Admin, Device sign-in** |
+| The app says device sign-in is turned off | Turn it on in **System**, **Admin**, **Device sign-in** |
 | The app says OpenAlgo is not ready or is locked | Sign in to OpenAlgo on this computer |
-| The app cannot reach OpenAlgo on your network | Turn on **Allow access from other devices** in **Server Settings**, and use this computer's IP address. Check that your firewall allows OpenAlgo |
+| The app cannot reach OpenAlgo on your network | Turn on **Allow access from other devices** in **System**, **Server Settings**, restart OpenAlgo, and use this computer's IP address. Check that your firewall allows OpenAlgo |
 | Live prices do not arrive through ngrok | The live feed works on your local network only |
 | "This code has expired or was already used." | Codes last 10 minutes and work once. Start the sign-in again on the device |
 | Approve is disabled: "Create your API key on the API Key page first." | Create the API key, then approve |
@@ -134,7 +136,7 @@ and **Sign out** and **Sign out all devices** still work.
 
 ## Differences from OpenAlgo web
 
-- The settings live in **Admin, Device sign-in** only. There is nothing in
+- The settings live in **System**, **Admin**, **Device sign-in** only. There is nothing in
   `.env`, and no **Trusted proxies** or **Client IP header**: Desktop reads no
   forwarding header.
 - Through the built-in ngrok tunnel a device signs in and uses the API, but

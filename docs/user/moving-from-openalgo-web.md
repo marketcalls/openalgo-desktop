@@ -16,8 +16,10 @@ page lists what carries over as it is and the few things you change.
   messages, modes (LTP, Quote, Depth) and message format.
 - **The broker redirect URL.** `http://127.0.0.1:5000/<broker>/callback`, as
   on the web.
-- **The screens.** The dashboard, books, strategy pages, options tools,
-  Historify and settings look and work as they do on the web.
+- **The screens.** The side menu, dashboard, books, strategy pages, options
+  tools, Historify and settings look and work as they do on the web. If you used
+  an earlier version of either, [the map of the interface](../userguide/08-understanding-interface/README.md)
+  says where each page moved.
 
 So the OpenAlgo Python SDK, TradingView, Amibroker, Chartink, GoCharting,
 Excel and MCP clients work without code changes.
@@ -27,7 +29,7 @@ Excel and MCP clients work without code changes.
 ### 1. The API key
 
 The desktop creates its own API key when you set up your account. Copy it from
-the **API Key** page and put it wherever you used the web key: your Python
+**System**, **API Key** and put it wherever you used the web key: your Python
 scripts, Amibroker, Excel, TradingView alert messages, Chartink and so on.
 
 ### 2. The base URL, only if it is different
@@ -40,8 +42,8 @@ Change the base URL only when:
 - **Your web instance ran on another machine** (a VPS, a home server, a
   domain). Point your tools at `http://127.0.0.1:5000` instead, on the
   computer where OpenAlgo Desktop runs.
-- **You changed the desktop's ports** in **Server Settings** (profile menu),
-  for example to run OpenAlgo web and OpenAlgo Desktop side by side. Use the
+- **You changed the desktop's ports** in **System**, **Server Settings**, for
+  example to run OpenAlgo web and OpenAlgo Desktop side by side. Use the
   new port in the base URL and WebSocket URL.
 
 Python SDK example:
@@ -70,13 +72,13 @@ There is no `.env` file. Each setting has a place in the app:
 
 | Web `.env` setting | In OpenAlgo Desktop |
 | --- | --- |
-| `BROKER_API_KEY`, `BROKER_API_SECRET` | Broker Configuration, one set per broker, labelled the way each broker names them |
+| `BROKER_API_KEY`, `BROKER_API_SECRET` | **Broker Configuration** (from **Select Broker**, or **System**, **Profile**, **Broker** tab), one set per broker, labelled the way each broker names them |
 | `BROKER_API_KEY_MARKET`, `BROKER_API_SECRET_MARKET` | Broker Configuration, Market Data App Key and Secret Key (XTS brokers) |
 | `REDIRECT_URL` | Automatic per broker; shown, and changeable, on Broker Configuration |
-| `FLASK_HOST_IP`, `FLASK_PORT` | Server Settings, App address and App port |
-| `WEBSOCKET_HOST`, `WEBSOCKET_PORT` | Server Settings, Market data address and Market data port |
-| `HOST_SERVER`, `NGROK_ALLOW`, `WEBSOCKET_URL` | Profile, Broker tab, Server Configuration (`NGROK_ALLOW` is **Enable Ngrok Tunnel**) |
-| The ngrok authtoken (ngrok's own configuration file on the web) | Profile, Broker tab, Server Configuration, **ngrok authtoken** (kept encrypted, never shown again) |
+| `FLASK_HOST_IP`, `FLASK_PORT` | **System**, **Server Settings**: **App address** and **App port** |
+| `WEBSOCKET_HOST`, `WEBSOCKET_PORT` | **System**, **Server Settings**: **Market data address** and **Market data port** |
+| `HOST_SERVER`, `NGROK_ALLOW`, `WEBSOCKET_URL` | **System**, **Profile**, **Broker** tab, **Server Configuration** (`NGROK_ALLOW` is **Enable Ngrok Tunnel**) |
+| The ngrok authtoken (ngrok's own configuration file on the web) | **System**, **Profile**, **Broker** tab, **Server Configuration**, **ngrok authtoken** (kept encrypted, never shown again) |
 | `APP_KEY`, `API_KEY_PEPPER` | Not needed. Created when you make your account and kept in `openalgo.db`, locked with your OpenAlgo password |
 
 ## What does not carry over
@@ -88,7 +90,8 @@ desktop:
 - Chartink strategies and their webhook URLs
 - Flow workflows: export each from the web's editor and import it here (see
   [Flow workflows](#flow-workflows)); each gets a new webhook URL and secret
-- Telegram bot token, WhatsApp pairing, SMTP settings
+- Telegram bot token, WhatsApp pairing, Slack and Discord webhooks (there are no
+  SMTP settings: OpenAlgo Desktop sends no email)
 - Sandbox capital and settings (the sandbox starts fresh at 1 crore)
 - Historify data (download it again from the Historify page)
 
@@ -101,7 +104,8 @@ OpenAlgo Desktop has ngrok built in, so there is nothing to install:
 1. Sign up at ngrok.com (the free plan works) and copy your authtoken from
    **Your Authtoken** and your free domain from **Domains** in the ngrok
    dashboard.
-2. In OpenAlgo, open Profile, the Broker tab, **Server Configuration**. Paste
+2. In OpenAlgo, open **System**, **Profile**, the **Broker** tab, **Server
+   Configuration**. Paste
    the authtoken and the domain and choose **Save authtoken and domain**.
 3. Tick **Enable Ngrok Tunnel** and choose **Save Ngrok Settings**. The
    status changes to **Online** at `https://<your domain>`.
@@ -130,10 +134,10 @@ Your own scripts, Amibroker and Excel on the same computer need no tunnel.
 Flow is in the desktop from 1.0.5, natively (no Python), and reads the same
 workflow JSON as the web. To move a workflow:
 
-1. In OpenAlgo web, open it in the Flow editor, then **...**, **Export
-   Workflow**.
-2. In OpenAlgo Desktop, open the profile menu, **Flow Editor**, **Import**,
-   and pick the file. It arrives inactive as `<name> (imported)`.
+1. In OpenAlgo web, open it in the Flow editor, then the three dots menu,
+   **Export Workflow**.
+2. In OpenAlgo Desktop, open **Automate**, **Flow Editor**, **Import**, and pick
+   the file. It arrives inactive as `<name> (imported)`.
 3. Open its **Webhook** settings, switch the webhook on, and put the new URL
    and secret into TradingView or Chartink. The web's address does not carry
    over.

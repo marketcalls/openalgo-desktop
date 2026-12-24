@@ -17,14 +17,14 @@ person to look at every order before it reaches the market.
 
 ## Turning Semi-Auto on
 
-1. Open the **API Key** page (profile menu).
+1. Open **System**, **API Key** in the side menu.
 2. Under **Order Execution Mode**, choose **Semi-Auto**. The note below the
    buttons then reads "Current mode: Semi-Auto - All orders will be queued in
    Action Center for approval".
 3. To go back, choose **Auto Mode**.
 
-The Action Center page has a **Toggle Order Mode** button that takes you to
-the same place.
+The Action Center page has a **Toggle Order Mode** button. It changes nothing by
+itself: it takes you to the same place.
 
 ## What waits and what does not
 
@@ -39,7 +39,7 @@ API, exactly as on the web.
 | New orders from the app's order windows: the Place Order dialog, the Strategy Builder's basket, Arbitrage, and Buy and Sell on the charting terminal | Wait for approval. The chart says "Order waiting for your approval in Action Center" |
 | A Live OpenScript run started from the charting terminal | Its orders wait for approval, and the run follows each one (below) |
 | Close, cancel and modify buttons on the app's pages (Positions, Order Book, the terminal's bottom dock), and the scalping terminal | Sent at once. They are you acting in the app |
-| The strategy module's Live runs (the **Strategies** page) | Sent at once. A stop-loss exit that waits for a person is not a stop loss |
+| The strategy module's Live runs (**Automate**, **Strategies**) | Sent at once. A stop-loss exit that waits for a person is not a stop loss |
 
 Orders that wait: place order, smart order, basket, split, options order,
 options multi-order and GTT placement.
@@ -69,7 +69,8 @@ same.
 
 ## The Action Center page
 
-Open **Action Center** from the profile menu (it sits just after API Key).
+Open **Books**, **Action Center** in the side menu. (On a phone: **Menu**, then
+**Action Center** under **Books**.)
 
 - **Tabs**: **Pending** (with a count), **Approved**, **Rejected** and **All
   Orders**.
@@ -84,17 +85,19 @@ Open **Action Center** from the profile menu (it sits just after API Key).
 
 While the page is open, a new pending order shows a notice ("New Order
 Queued") and plays a sound; the list refreshes by itself. Turn the notice and
-sound on or off in **Profile**, **Alerts** (category **Action Center**). The
+sound on or off in **System**, **Profile**, the **Alerts** tab (category
+**Action Center**). The
 notice appears only on this page, so keep it open while you expect orders.
 
 ## Approving and rejecting
 
-- **Approve** (the green tick on a row): the order is sent the moment you
-  approve it. The answer names the broker's order id, or says "Order approved
+- **Approve** (the tick on a row): the order is sent the moment you approve it,
+  without another question. The answer names the broker's order id, or says "Order approved
   but execution failed" with the broker's reason.
 - **Approve All (n)**: approves and sends every pending order, one after the
   other, and reports how many were sent and how many failed.
-- **Reject** (the red cross): the order is never sent. It moves to Rejected.
+- **Reject** (the cross beside it): the order is never sent. It moves to
+  Rejected.
 - **Delete** (the bin, on an approved or rejected row): removes the row from
   the list after you confirm. A pending order cannot be deleted; reject it.
 
@@ -147,7 +150,8 @@ following it is a desktop addition.
 
 - Approve quickly. A pending MARKET order fills at the price when you approve
   it, not when the signal fired.
-- Check the **Live Mode** or **Analyze Mode** badge before **Approve All**.
+- Check the badge at the top right, **Live** or **Analyze**, before **Approve
+  All**.
 - Use **Rejected** to review what you turned down and why your strategy sent
   it.
 

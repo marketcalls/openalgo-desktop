@@ -7,8 +7,8 @@ it came, from where, what it asked for, how it was answered and how long it
 took. Use it to see whether an alert or a program reached OpenAlgo at all, and
 what OpenAlgo answered.
 
-Open **Logs**, then **Traffic Monitor** (`/logs/traffic`). It is also on the
-**Admin** page as **Traffic Dashboard**. The page title is **Traffic
+Open **System**, **Logs** in the side menu, then **Traffic Monitor**
+(`/logs/traffic`). It is also in **System**, **Admin** as **Traffic
 Dashboard**.
 
 ## What is recorded
@@ -79,8 +79,8 @@ equivalent here.
 
 If the computer is so busy that the log cannot keep up, some lines are
 dropped rather than slowing down trading. The count of dropped and unsaved
-records is in the diagnostics report (Admin, Diagnostics, "Records not saved
-since start").
+records is in the diagnostics report (**System**, **Admin**, **Diagnostics**,
+"Records not saved since start").
 
 ## Using it
 

@@ -1742,7 +1742,7 @@ export default function ProfilePage() {
                     <Alert variant="destructive">
                       <AlertTitle>TOTP Not Available</AlertTitle>
                       <AlertDescription>
-                        Unable to load TOTP setup. Please contact your administrator.
+                        Unable to load TOTP setup. Log out, sign in again and open this tab.
                       </AlertDescription>
                     </Alert>
                   </div>

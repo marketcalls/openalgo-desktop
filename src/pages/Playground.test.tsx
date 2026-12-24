@@ -22,4 +22,15 @@ describe('Playground header', () => {
     )
     expect(useUpdateStore.getState().dialogOpen).toBe(true)
   })
+
+  it('checks for updates from its own account menu, as the shared menu does', async () => {
+    const checkNow = vi.fn(async () => {})
+    useUpdateStore.setState({ checkNow })
+    render(<Playground />)
+    fireEvent.keyDown(await screen.findByRole('button', { name: 'Open profile menu' }), {
+      key: 'Enter',
+    })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Check for Updates' }))
+    expect(checkNow).toHaveBeenCalledTimes(1)
+  })
 })

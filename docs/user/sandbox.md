@@ -3,8 +3,9 @@
 Sandbox mode sends every order from the app, the API, webhooks and MCP
 clients to a simulated account instead of your broker. Use it to check that a
 strategy, webhook or API client sends what you expect before you trade live.
-Turn it on with the mode switch in the top bar; the badge shows **Analyze
-Mode** while it is on.
+Turn it on with the mode switch at the top right. While it is on, the badge
+beside the switch reads **Analyze**, the app is dark petrol blue with cyan, and
+a striped tape runs along the top edge.
 
 The sandbox is an order and account simulator that prices fills from your
 broker's live data. It is not an exchange simulator and not a backtester, so
@@ -59,6 +60,9 @@ charges (STT or CTT, exchange transaction charges, SEBI fees, stamp duty and
 GST), so sandbox results come close to what the same trades cost in a live
 account. The charge is taken from the available balance in the same step that
 fills the order; realized P&L and the margin in use do not change with it.
+
+Open **System**, **Sandbox** in the side menu; the tabs **Charges**,
+**Calculator** and **My P&L** at the top lead to these pages.
 
 | Page | What it is for |
 | --- | --- |
@@ -121,11 +125,11 @@ cover it, the exit is rejected with the reason "Insufficient funds".
 
 ## Where to find it
 
-- **Sandbox** (profile menu): capital, leverage, square-off times, and the
-  buttons to **My P&L**, **Charges** (the brokerage plan and the transaction
-  cost report) and **Calculator**.
-- **Logs**, then **Sandbox Logs**: every request made while analyzer mode was
-  on.
+- **System**, **Sandbox**: capital, leverage, square-off times, and the way to
+  **My P&L**, **Charges** (the brokerage plan and the transaction cost report)
+  and **Calculator**.
+- **System**, **Logs**, then **Sandbox Logs**: every request made while analyzer
+  mode was on.
 
 The sandbox keeps its data in its own database, apart from live trading. A
 reset on the Sandbox page clears sandbox orders, trades, positions, holdings,

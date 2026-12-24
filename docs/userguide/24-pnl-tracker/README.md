@@ -6,11 +6,12 @@ The PnL Tracker draws today's mark-to-market (MTM) of your whole account,
 minute by minute, with its high, its low and the drawdown from the high. Use
 it to see how the day went, not only where it ended.
 
-Open **PnL Tracker** from the profile menu (`/pnl-tracker`).
+Open **Books**, **PnL Tracker** in the side menu (`/pnl-tracker`), or **P&L
+Tracker** on the dashboard.
 
 It is an intraday view: it covers today's trades and the positions you hold
-now. For the sandbox's day-by-day history, see **My P&L History** on the
-Sandbox page ([Sandbox mode](../../user/sandbox.md#where-to-find-it)).
+now. For the sandbox's day-by-day history, open **System**, **Sandbox**, then
+**My P&L** ([Sandbox mode](../../user/sandbox.md#where-to-find-it)).
 
 ## What it shows
 
@@ -22,6 +23,8 @@ Four cards across the top:
 | **Max MTM** | The highest MTM of the day, with the time it was reached |
 | **Min MTM** | The lowest MTM of the day, with its time |
 | **Max Drawdown** | The largest fall from a high to a later low ("Peak to trough") |
+
+`--` in a card means OpenAlgo could not read that figure; it is not zero.
 
 Below them, the **Intraday PnL Curve** plots the MTM through the day, with the
 drawdown underneath.
@@ -45,9 +48,10 @@ P&L is before brokerage, taxes and other charges.
 
 ## Live and analyzer mode
 
-The tracker follows the mode switch. In **Live Mode** it reads your broker's
-trade book and positions; in **Analyze Mode** it reads the sandbox's, so you
-can watch a sandbox strategy's day the same way.
+The tracker follows the mode switch. In Live mode it reads your broker's trade
+book and positions; in analyzer mode it reads the sandbox's, so you can watch a
+sandbox strategy's day the same way. When you switch, the figures clear and are
+read again; a figure that cannot be read shows `--`.
 
 ## Saving a picture
 
@@ -67,7 +71,7 @@ can watch a sandbox strategy's day the same way.
 
 | What you see | Cause and fix |
 | --- | --- |
-| "Failed to load PnL data" | No broker session (log in again after 03:00 IST), or the broker refused the trade book. Try **Refresh**; check **Logs**, **Live Logs**. |
+| "Failed to load PnL data" | No broker session (log in again after 03:00 IST), or the broker refused the trade book. Try **Refresh**; check **System**, **Logs**, **Live Logs**. |
 | The curve is flat or empty | No trades today and no open positions; or you are in the other mode from the one you traded in. |
 | The curve stops before now | The broker had no recent 1-minute candles yet. Refresh in a minute. |
 | Numbers differ from the broker's P&L | The tracker is before charges and marks at 1-minute closes. |

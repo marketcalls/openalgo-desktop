@@ -64,8 +64,8 @@ quantities are not supported in OpenAlgo Desktop yet."
 
 ## Finding the right symbol
 
-- **Search** in the profile menu (`/search/token`): type a name and copy the
-  symbol and exchange exactly as shown.
+- **Data**, **Search** in the side menu (`/search/token`): type a name and copy
+  the symbol and exchange exactly as shown.
 - The symbol search on order forms, the option chain and the charting
   terminal lists only symbols your broker offers today.
 - From a program: `POST /api/v1/search` with `{"apikey": "<APIKEY>", "query":

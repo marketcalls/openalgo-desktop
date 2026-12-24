@@ -22,7 +22,7 @@ There is no Amibroker page in the app. Amibroker talks to the API only.
 | Amibroker 6.20 or later | The AFL below uses `InternetSetHeaders` and `InternetPostRequest` |
 | OpenAlgo Desktop open and signed in | The API is off until you sign in after OpenAlgo starts |
 | Your broker logged in | Select Broker. Orders need a live broker session |
-| The API key | **API Key** page (profile menu). The desktop has its own key; a web key does not work here |
+| The API key | **System**, **API Key** in the side menu. The desktop has its own key; a web key does not work here |
 
 ## Where Amibroker runs
 
@@ -31,9 +31,9 @@ Amibroker is a Windows program.
 - **On the same Windows PC as OpenAlgo Desktop.** Use
   `http://127.0.0.1:5000`. Nothing else to set up.
 - **On another computer** (for example Amibroker in a Windows virtual machine
-  while OpenAlgo Desktop runs on a Mac or Linux machine). Open **Server
-  Settings** in the profile menu, turn on **Allow access from other devices**,
-  save and restart OpenAlgo. Then use `http://<that computer's IP address>:5000`
+  while OpenAlgo Desktop runs on a Mac or Linux machine). Open **System**,
+  **Server Settings**, turn on **Allow access from other devices**, choose
+  **Save** and restart OpenAlgo. Then use `http://<that computer's IP address>:5000`
   in the AFL, for example `http://192.168.1.20:5000`. Your firewall may ask
   whether to allow OpenAlgo Desktop; allow it on private networks only. This
   traffic is not encrypted, so use it only on a network you trust. Details:
@@ -142,9 +142,15 @@ A successful answer looks like this:
 ## Position-sized orders (smart orders)
 
 `placesmartorder` takes a target position instead of a fresh quantity:
-OpenAlgo compares `position_size` with the open position for that symbol and
-strategy and sends only the difference. This is the usual choice for a
-reversal system.
+OpenAlgo compares `position_size` with your account's net position in that
+symbol, exchange and product, and sends only the difference. This is the usual
+choice for a reversal system.
+
+**The position is the account's, not the strategy's.** The `strategy` name is
+only a label for the logs. Two AFLs that trade the same symbol, exchange and
+product see and change each other's position, and so does an order you place by
+hand. See
+[chapter 12](../12-smart-orders/README.md#the-position-is-the-accounts-not-the-strategys).
 
 ```afl
 function SmartOrder(action, targetSize)
@@ -182,11 +188,11 @@ off until you sign in again.
 
 ## Test in analyzer mode first
 
-Turn on analyzer mode with the mode switch in the top bar (the badge reads
-**Analyze Mode**). Every order from Amibroker then goes to the sandbox, priced
+Turn on analyzer mode with the mode switch at the top right (the badge reads
+**Analyze**). Every order from Amibroker then goes to the sandbox, priced
 from your broker's live data, and the response has the same shape as a live
-one. Check **Logs**, **Sandbox Logs** to see each request. Switch back to
-**Live Mode** only when the orders look right. See
+one. Check **System**, **Logs**, **Sandbox Logs** to see each request. Switch
+back to Live mode only when the orders look right. See
 [15 - Analyzer Mode](../15-analyzer-mode/README.md) and
 [Sandbox mode](../../user/sandbox.md).
 

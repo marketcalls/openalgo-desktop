@@ -453,7 +453,8 @@ fn start_fresh_question(forgot: bool) -> Question<'static> {
         message: "Your account, settings, strategies and history stay. Your saved broker keys, \
 your API key and two-factor login cannot be opened without the old password, so they are \
 removed: afterwards you enter your broker keys again, copy your new API key into the programs \
-that use it, and set up two-factor login again. Telegram and WhatsApp are set up again too.",
+that use it, and set up two-factor login again. Flow webhooks, Telegram, WhatsApp, Slack, \
+Discord, the ngrok tunnel, the Agent's model keys and your phones and TVs are set up again too.",
         yes: if forgot {
             "Set new password"
         } else {

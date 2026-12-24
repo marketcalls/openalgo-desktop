@@ -7,10 +7,10 @@ an alert when an order is placed, modified or cancelled, and both answer
 commands such as `/positions` and `/pnl` from your phone. It can also post the
 same alerts to a Slack or Discord channel (see [Slack and Discord](#slack-and-discord)).
 
-Every channel is on one page: **Alerts** in the profile menu. Each channel has
-an on/off switch, a **Send test** button, and the order events it receives:
-orders placed, orders modified, orders cancelled, positions closed, basket,
-split and options orders, and GTT orders. Telegram and WhatsApp are on for
+Every channel is on one page: **Automate**, **Alerts** in the side menu. Each
+channel has an on/off switch, a **Send test** button, and the order events it
+receives: orders placed, orders modified, orders cancelled, positions closed,
+basket, split and options orders, and GTT orders. Telegram and WhatsApp are on for
 every event until you change them; Slack and Discord are off until you save
 their webhook. The page links to each channel's own page.
 
@@ -33,8 +33,8 @@ the Telegram bot keeps trying on its own until it gets through.
 
 ### Step 2: Give the token to OpenAlgo
 
-1. Open **Alerts** from the profile menu, choose **Open Telegram settings**
-   (or **Set up Telegram**), then **Configuration**.
+1. Open **Automate**, **Alerts**, choose **Open Telegram settings** (or **Set up
+   Telegram**), then **Configuration**.
 2. Paste the token in **Bot Token** and choose **Save Configuration**. Once
    saved, the page shows "Token is configured" and the field becomes **Update
    Token (optional)**; leave it blank to keep the saved token.
@@ -46,7 +46,7 @@ the Telegram bot keeps trying on its own until it gets through.
 ### Step 3: Link your Telegram account
 
 1. Open your bot in Telegram and send `/start`.
-2. Link it with your OpenAlgo API key (from the **API Key** page):
+2. Link it with your OpenAlgo API key (from **System**, **API Key**):
 
    ```
    /link <APIKEY> http://127.0.0.1:5000
@@ -83,7 +83,7 @@ are ignored, so nobody in a group can use your buttons.
 | `/quote <symbol> [exchange]` | A quote, for example `/quote RELIANCE` or `/quote NIFTY NSE_INDEX` |
 | `/chart <symbol> [exchange] [type] [interval] [days]` | A chart image. `type` is `intraday`, `daily` or `both` (default both); interval `1m`, `5m`, `15m`, `30m`, `1h` or `D`; for example `/chart RELIANCE NSE intraday 15m 10` |
 | `/closeall` | Close all open positions, after a **Yes, close all** confirmation |
-| `/mode` | Shows Live Mode or Analyze Mode, with a button to switch |
+| `/mode` | Shows whether trading is live or analyze, with a button to switch |
 
 Notes:
 
@@ -92,8 +92,8 @@ Notes:
 - `/closeall` closes positions only (it does not cancel open orders). With
   **Semi-Auto** selected on the API Key page it is refused, like any API
   client's close (see [22 - Action Center](../22-action-center/README.md)).
-- `/mode` changes the mode for the whole app, exactly like the switch in the
-  top bar.
+- `/mode` changes the mode for the whole app, exactly like the mode switch at
+  the top right of the app.
 
 ### Order alerts
 
@@ -103,14 +103,14 @@ cancel, cancel all, position close, and GTT placed, modified, cancelled,
 triggered or expired. Sandbox orders are marked **ANALYZE MODE - No Real
 Order**. Failed and invalid requests are not alerted, as on the web. Alerts
 are not sent while the bot is stopped, nor for the events you switched off for
-Telegram on the **Alerts** page.
+Telegram in **Automate**, **Alerts**.
 
 ### The Telegram Bot pages
 
 - **Telegram Bot**: status, **Start Bot** or **Stop Bot**, total and active
   users, **Test Message** (**Send Test**, while the bot runs), the most used
-  commands of the last 7 days, and **Broadcast** (a message to every linked
-  user, after a confirmation).
+  commands of the last 7 days, and **Broadcast Message** (**Send Broadcast**
+  sends a message to every linked user, after a confirmation).
 - **Configuration**: the token, **Broadcast Messages** (allow or block
   broadcasts) and **Rate Limit (messages per minute)**. The rate limit caps
   what OpenAlgo sends each linked user: order alerts, notifications sent
@@ -127,7 +127,8 @@ Telegram on the **Alerts** page.
 
 ### Chart alerts on Telegram
 
-An alert on the `/trading` chart can also message you on Telegram: tick
+An alert on a chart (**Terminals**, **Trading**) can also message you on
+Telegram: tick
 **Telegram** under **When it fires** on the alert form. The bot must be
 running and your account linked. See
 [32 - Charting Terminal](../32-charting-terminal/README.md).
@@ -136,7 +137,7 @@ running and your account linked. See
 
 ### Pairing
 
-1. Open **Alerts** from the profile menu, then **Set up WhatsApp**.
+1. Open **Automate**, **Alerts**, then choose **Set up WhatsApp**.
 2. Choose **Start pairing**. A QR code appears (it refreshes about every 30
    seconds), with a **pair code** below it.
 3. On your phone open WhatsApp, **Linked devices**, **Link a device**, and scan
@@ -204,8 +205,8 @@ send say "WhatsApp logged this device out, so alerts cannot be sent. Pair it
 again from the /whatsapp page in OpenAlgo."
 
 OpenAlgo also tells you unasked, once per logout: a "WhatsApp Logged Out"
-message on every other alert channel that is switched on on the **Alerts**
-page (Telegram while its bot runs and your account is linked with
+message on every other alert channel that is switched on in **Automate**,
+**Alerts** (Telegram while its bot runs and your account is linked with
 notifications on, Slack, Discord), with the address of the WhatsApp page.
 This message is not one of the event groups and cannot be unticked, because
 nobody would choose not to hear that their alerts stopped; a channel switched
@@ -223,15 +224,16 @@ holds it post into that channel. There is no bot to run.
    with `https://hooks.slack.com/services/`. In Discord: the channel's
    **Edit Channel**, **Integrations**, **Webhooks**, **New Webhook**, **Copy
    Webhook URL**; the address starts with `https://discord.com/api/webhooks/`.
-2. In OpenAlgo open **Alerts** from the profile menu, then **Set up Slack** or
-   **Set up Discord**, paste the address and save it. Saving switches the
-   channel on.
+2. In OpenAlgo open **Automate**, **Alerts**, then **Set up Slack** or **Set up
+   Discord**. Paste the address in **Webhook URL** and choose **Save webhook**.
+   Saving switches the channel on.
 3. Choose **Send test** to check that the message arrives.
 
 The address is treated like a password: OpenAlgo accepts only Slack's or
 Discord's own webhook addresses, keeps it encrypted with the keys your
 password unlocks, never shows it again (to change it, save a new one), and
-never writes it to a log. A post goes only to Slack's or Discord's servers on
+never writes it to a log. **Remove webhook** deletes it from OpenAlgo; delete it
+in Slack or Discord too if it leaked. A post goes only to Slack's or Discord's servers on
 the internet, never to your own computer or home network. Nothing in an alert
 can mention a whole channel: Slack's `<!channel>` and Discord's `@everyone`
 are shown as text.
@@ -245,15 +247,16 @@ Programs can post their own messages too, with your API key, at
 `/api/v1/slack/notify` and `/api/v1/discord/notify` (30 a minute each), as on
 OpenAlgo web. A Flow workflow can post with the **Slack** and **Discord**
 nodes ([chapter 21](../21-flow-visual-builder/README.md)), and a chart alert
-on `/trading` can go to Slack or Discord like Telegram.
+can go to Slack or Discord like Telegram.
 
 ## After a forgotten password or an account reset
 
 Setting a new password from the sign-in page (Forgot password) cannot open
 what the old password locked, which includes the Telegram token, the
-WhatsApp session and the Slack and Discord webhooks. Add your Telegram bot
-token again, pair WhatsApp again and save the webhooks again. **Reset
-account** unlinks all of them.
+WhatsApp session and the Slack and Discord webhooks, and it changes your API
+key. Save your Telegram bot's token again, choose **Start Bot**, and send the
+bot `/link` again with the new API key. Pair WhatsApp again and save the Slack
+and Discord webhooks again. **Reset account** unlinks all of them.
 
 ## Troubleshooting
 
@@ -271,7 +274,7 @@ account** unlinks all of them.
 | WhatsApp shows Not paired after it worked | WhatsApp logged the device out (removed under **Linked devices** on your phone, the phone's own account logged out, which from 1 January 2027 happens when the phone lacks the number's SIM, or WhatsApp refused its login), or the password was reset. Pair again. |
 | A "WhatsApp Logged Out" message on Telegram, Slack or Discord | WhatsApp logged OpenAlgo's linked device out, so WhatsApp alerts stopped. Pair it again on the WhatsApp page. |
 | "Pairing timed out" | Choose **Start pairing** again and scan within the time. |
-| No alerts on Slack or Discord | The channel is switched off, or the event is not ticked for it, on the **Alerts** page; or no webhook is saved. |
+| No alerts on Slack or Discord | The channel is switched off, or the event is not ticked for it, in **Automate**, **Alerts**; or no webhook is saved. |
 | "no longer accepts this webhook" | The webhook was deleted in Slack or Discord, or its channel archived. Create a new one and save it. |
 
 ---

@@ -1708,7 +1708,7 @@ function TradingWorkspace({ account }: { account: string | null }) {
       tip={{
         title: armed ? 'One-Click is on' : 'One-Click is off',
         sub: armed
-          ? 'Buy and Sell on the chart send a live order at once'
+          ? 'Buy and Sell on the chart send the order at once, with no ticket'
           : 'Buy and Sell on the chart open the order ticket first',
       }}
     >

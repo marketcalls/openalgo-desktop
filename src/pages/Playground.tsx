@@ -7,6 +7,7 @@ import {
   Moon,
   PanelLeft,
   Plus,
+  RefreshCw,
   Send,
   Sun,
   X,
@@ -41,6 +42,7 @@ import { TABLET_UP_QUERY } from '@/lib/breakpoints'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
+import { useUpdateStore } from '@/stores/updateStore'
 import { showToast } from '@/utils/toast'
 
 interface Endpoint {
@@ -721,6 +723,14 @@ export default function Playground() {
               {item.label}
             </DropdownMenuItem>
           ))}
+          {/* Desktop: in-app updates, as in the shared account menu. */}
+          <DropdownMenuItem
+            onSelect={() => void useUpdateStore.getState().checkNow()}
+            className="cursor-pointer"
+          >
+            <RefreshCw />
+            Check for Updates
+          </DropdownMenuItem>
           <DropdownMenuItem asChild>
             <a
               href="https://docs.openalgo.in"

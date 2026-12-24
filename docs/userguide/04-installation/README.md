@@ -134,7 +134,9 @@ and open it again.
 
 - **Only one copy runs at a time.** Both copies would need the same ports.
 - **Quitting asks first** when something is running (strategies, OpenScript
-  runs, scalping stops, open orders): **Quit** or **Keep OpenAlgo Open**.
+  runs, scalping stops, open orders) or waiting for an alert or a schedule
+  (webhook strategies, Chartink, active Flow workflows): **Quit** or **Keep
+  OpenAlgo Open**.
   Quitting from the Dock, shutting down or a forced quit cannot ask.
 - **The dashboard also opens in a browser** on the same computer, at
   `http://127.0.0.1:5000`, while the app runs.
@@ -142,7 +144,8 @@ and open it again.
 ## What you see the first time
 
 1. The app opens on the OpenAlgo home page. Choose **Login**.
-2. The sign-in card shows **First time? Set up your account**. Choose it.
+2. As there is no account on this computer yet, the **Initial Setup** page
+   opens.
 3. Create your account. [Chapter 05](../05-first-time-setup/README.md)
    continues from here.
 
@@ -183,9 +186,12 @@ scripts then work with both unchanged, because both use the same addresses.
 
 1. Open OpenAlgo Desktop while OpenAlgo web runs. It opens on the port page.
    Type a free port, for example `5001`, and choose **Try again**.
-2. Sign in, open the profile menu, then **Server Settings**. Change **Market
-   data port** to a free port, for example `8766`, and choose **Save**.
-   Market data moves to the new port within a few seconds.
+2. Sign in, then open **System**, **Server Settings** in the side menu. Change
+   **Market data port** to a free port, for example `8766`, and choose
+   **Save**. Market data moves to the new port within a few seconds.
+   (Before your first broker login there is no side menu yet: open
+   `http://127.0.0.1:5001/settings/server` in a browser on the same computer
+   and sign in there.)
 3. Use the desktop's ports wherever a tool talks to the desktop:
 
    | Setting | For OpenAlgo Desktop |
@@ -236,9 +242,10 @@ password you had when you made it. More in the README:
 
 ## Updating
 
-OpenAlgo Desktop checks for a newer version each time it starts, and from the
-profile menu, **Check for Updates**. Nothing is downloaded until you choose
-**Update**. A `.deb` install is updated by installing the new `.deb` over the
+OpenAlgo Desktop checks for a newer version each time it starts. An upward
+arrow at the top right, beside your initial, says one is out. To check yourself,
+choose your initial, then **Check for Updates**. Nothing is downloaded until
+you choose **Update**. A `.deb` install is updated by installing the new `.deb` over the
 old one. Your data is kept either way. See
 [Updating OpenAlgo Desktop](../../user/updating.md).
 

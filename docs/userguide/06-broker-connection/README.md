@@ -15,7 +15,7 @@ Two pages handle it:
 
 | Page | Where | What it does |
 | --- | --- | --- |
-| **Broker Configuration** (`/broker/config`) | **Broker Configuration** on Select Broker, or **Profile**, **Broker** tab | Save, change or forget each broker's keys |
+| **Broker Configuration** (`/broker/config`) | **Broker Configuration** on Select Broker, **Configure** or **Edit keys** on a broker's card, or **System**, **Profile**, the **Broker** tab | Save, change or forget each broker's keys |
 | **Select Broker** (`/broker`) | Shown after sign-in when no broker is logged in | One card per broker: log in, switch, open the dashboard |
 
 In the desktop, broker keys and the login flow follow a different design from
@@ -144,7 +144,8 @@ Per-broker fields, formats and notes:
 - **The master contract downloads.** The dashboard's **Master Contract**
   indicator shows "Downloading...", then "Ready" with the symbol count. Until
   then, symbol search, option chains and orders by symbol do not work.
-- **The broker's badge** shows in the top bar.
+- **The broker's name** shows in a badge at the top right (hidden in a narrow
+  window) and at the left of the strip along the bottom.
 - **Market data subscriptions.** Zerodha needs an active Kite Connect
   subscription, and Dhan an active Data API subscription, for market data.
   Their cards say so.
@@ -219,12 +220,12 @@ Logging out of OpenAlgo also ends the broker session.
 | Samco refuses the login | Your internet address must be the static IP registered with Samco |
 | Sahi says the API key is not approved for today | Approve the key in Sahi web, Profile, API Dashboard, then log in again |
 | Sahi refuses orders from this computer | Register the internet address this computer's traffic leaves from as a static IP on your Sahi account (Sahi web, Profile, API Dashboard) |
-| Symbols missing | **Master Contract** page in the profile menu: **Force Download** |
+| Symbols missing | **Data**, **Master Contract** in the side menu: **Force Download** |
 | Switch to another broker refused | Stop the Live strategies, OpenScript runs or scalping protection the card names, or let pending orders settle |
 
 More in [Troubleshooting](../../user/troubleshooting.md#broker-sign-in-fails).
-If it still fails, open **Logs**, then **Live Logs**, while you try again; it
-shows where the sign-in stopped.
+If it still fails, ask on [Discord](https://discord.com/invite/UPh7QPsNhP) with
+the full reason the broker's card shows. Never send your keys.
 
 ---
 
