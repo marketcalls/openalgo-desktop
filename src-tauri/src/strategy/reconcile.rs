@@ -139,6 +139,11 @@ impl StrategyModule {
     /// answer is lost, so it is looked for in the order book; the trader is
     /// told, and nothing is sent. A row that cannot be written stays as it
     /// is and is tried at the next start.
+    ///
+    /// The tag it was sent with is not known: the adapter makes it as it
+    /// sends. Where the broker's book shows our tags
+    /// (`reports_order_tags`), the order is therefore not recognised there
+    /// and stays held for the trader.
     pub(super) async fn doubt_unanswered(
         &self,
         run: &RunRow,
@@ -162,7 +167,7 @@ impl StrategyModule {
                 user_id,
                 ORDER_UNCONFIRMED,
                 &format!(
-                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again; OpenAlgo is checking the order book and keeps the position managed meanwhile.",
+                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
                     o.action, o.qty, o.symbol, o.leg_id
                 ),
                 EventFields {

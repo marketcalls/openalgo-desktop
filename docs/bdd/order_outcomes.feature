@@ -237,4 +237,5 @@ Feature: What became of an order
     Given a strategy order was sent and OpenAlgo died before the broker answered
     When OpenAlgo is opened again
     Then the order is unconfirmed and is looked for in the order book
+    And while it is not found it stays held for the trader to check
     And it is not sent again

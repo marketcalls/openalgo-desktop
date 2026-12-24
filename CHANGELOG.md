@@ -88,10 +88,12 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   closed. Now every request is carried out to its end and recorded. If you
   quit OpenAlgo while an order is on its way, it waits up to 20 seconds for
   your broker's answer.
-- **After a crash, OpenAlgo looks for a strategy order that was on its way.**
-  It finds it in your broker's order book, or lists it under **Unconfirmed
-  Orders** on the Health page, and never sends it again by itself. A strategy
-  that was cut off before its first order can be started again.
+- **After a crash, OpenAlgo looks for a strategy order that was on its way**
+  in your broker's order book, and never sends it again by itself. When it
+  cannot tell which order it was, as with Zerodha, Angel One, Kotak and the
+  XTS brokers, it lists it under **Unconfirmed Orders** on the Health page.
+  Check it in your broker's order book before you mark it "not placed". A
+  strategy that was cut off before its first order can be started again.
 - **The strategy kill switch says when a start is still in progress**, so you
   know to press it again. If OpenAlgo cannot read whether a strategy was
   stopped, it sends no entry.

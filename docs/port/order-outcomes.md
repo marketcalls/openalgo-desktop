@@ -111,6 +111,13 @@ could not be found again if its answer were lost.
   `unconfirmed`, and the reconciler looks for it. It is never sent again and
   never "not placed" by itself. A panic is such a crash in a released build
   (`panic = "abort"`).
+  **Where the broker's order book shows our tags** (`reports_order_tags`:
+  Zerodha, Angel One, Kotak and the XTS brokers), such an order is not
+  recognised: the adapter makes the tag as it sends, it is stored only with
+  an answer, and a row with a tag OpenAlgo does not know is never taken for
+  its own. The order stays held under Unconfirmed Orders on the Health page
+  until the trader has checked it with the broker. The same is true of an
+  OpenScript order cut off by a crash (`trading/runner/store/unconfirmed.rs`).
 
 ## When the book does not show it (P0-3)
 

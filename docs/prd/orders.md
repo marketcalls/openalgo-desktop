@@ -57,7 +57,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 
 - **FR-ORD-38** A request is carried out to its end when the page, program or device that sent it goes away before the answer: every order of it is sent and recorded. Only live updates, long polls and downloads end with their reader. (`src-tauri/src/server/run_to_end.rs`)
 - **FR-ORD-39** A quit waits up to 20 seconds for the requests that may change something, so an order on its way is recorded and its caller answered; with none it takes no time. (`src-tauri/src/state.rs`)
-- **FR-ORD-40** A strategy order that was on its way when OpenAlgo died is unconfirmed after the restart: it is looked for in the order book and never sent again on its own. (`src-tauri/src/strategy/reconcile.rs`)
+- **FR-ORD-40** A strategy order that was on its way when OpenAlgo died is unconfirmed after the restart and never sent again on its own: it is looked for in the order book, and stays held for the trader where the broker's book shows order tags and OpenAlgo no longer knows this one's (Zerodha, Angel One, Kotak, XTS). (`src-tauri/src/strategy/reconcile.rs`)
 
 ### The reconciler
 
