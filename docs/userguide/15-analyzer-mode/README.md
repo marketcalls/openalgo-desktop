@@ -24,16 +24,23 @@ guided tour.
 
 ## Turning it on and off
 
-**In the app**: the mode switch in the top bar, next to the badge.
+**In the app**: the mode switch, the button beside the badge at the top right
+of every page. Rest the pointer on it and it says **Switch to Analyze mode** or
+**Switch to Live mode**. On a phone it is the first row of **Menu**; in the
+charting terminal it is in the terminal's own bar.
 
 | Badge | Meaning |
 | --- | --- |
-| **Live Mode** | Orders go to your broker |
-| **Analyze Mode** (violet) | Orders go to the sandbox |
+| **Live** | Orders go to your broker |
+| **Analyze** | Orders go to the sandbox |
 
-Switching shows "Switched to Analyze mode" (or Live), then a reminder that
-analyzer mode is for testing. The whole interface turns violet, and the theme
-switch is disabled until you return to Live.
+In a wide window the badge reads **Live Mode** or **Analyze Mode**.
+
+Switching shows "Switched to Analyze mode" or "Switched to Live mode", and on
+the way into analyzer mode a reminder that it is for testing. The whole window
+turns a dark petrol blue with cyan, the lines between its parts are dashed, and
+a striped tape runs along the top edge. No tape means Live: your orders are
+real. The light and dark switch is disabled until you return to Live.
 
 **From the API**:
 
@@ -76,7 +83,7 @@ What to know about the switch:
 | Order book, trade book, positions, holdings, funds | Read from the sandbox |
 | Dashboard funds | The sandbox account |
 | Quotes, depth, history, option chains | Still from your broker (live data) |
-| Logs | Every request listed in **Logs**, **Sandbox Logs** |
+| Logs | Every request listed in **System**, **Logs**, **Sandbox Logs** |
 
 ## How orders fill
 
@@ -105,7 +112,7 @@ It is blocked when the order is placed, netted against an opposite position
 (an exit blocks nothing while the position covers it), and released on cancel,
 reduce and close.
 
-Default leverage, changeable on the **Sandbox** page:
+Default leverage, changeable in **System**, **Sandbox**:
 
 | Segment | Default |
 | --- | --- |
@@ -151,8 +158,8 @@ charges, with the charges beside it, as a broker's position book shows it.
 | **Brokerage Calculator** (`/sandbox/calculator`) | Work out what a buy and a sell cost before placing them: brokerage, every statutory line, points to breakeven and net P&L |
 | **My P&L** (`/sandbox/mypnl`) | Today's and lifetime charges beside the P&L, and a charges column per day and per trade |
 
-Open them from the **Sandbox** page (**Charges**, **Calculator**) or from
-**My P&L** (**Transaction Costs**).
+Open **System**, **Sandbox**, then the tab **My P&L**, **Charges** or
+**Calculator**. **My P&L** also links to **Transaction Costs**.
 
 Brokerage is two numbers per segment: an amount per executed order and a
 percentage of the trade value. With both set, the lower of the two is charged
@@ -194,7 +201,7 @@ daily snapshot is filled in, and waiting GTT triggers are checked.
 
 ## The Sandbox page
 
-Profile menu, **Sandbox** (titled **Sandbox Configuration**):
+**System**, **Sandbox** in the side menu (titled **Sandbox Configuration**):
 
 | Setting | Default |
 | --- | --- |
@@ -212,15 +219,15 @@ out), **My P&L** (daily sandbox P&L history), **Charges** (the brokerage plan
 and the transaction cost report), **Calculator** (the brokerage calculator)
 and **Reset to Defaults**.
 
-**Reset to Defaults** asks for confirmation, then deletes sandbox orders,
+**Reset to Defaults** asks first (**Yes, Reset Everything**), then deletes sandbox orders,
 trades, positions, holdings, GTT orders and P&L history, restores the
 starting capital and puts every setting back to its default, the brokerage
 plan included. It cannot be undone, and it touches nothing at your broker.
 
 ## Sandbox Logs
 
-**Logs**, then **Sandbox Logs** opens the **Sandbox Request Monitor**: every
-request made while analyzer mode was on, with its answer. Use it to see
+**System**, **Logs**, then **Sandbox Logs** opens the **Sandbox Request
+Monitor**: every request made while analyzer mode was on, with its answer. Use it to see
 exactly what a webhook or script sent.
 
 ## Limits of the simulation

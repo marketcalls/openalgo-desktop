@@ -14,7 +14,7 @@ them.
 | What | Today's intraday trades and open F&O contracts | Delivery shares you own |
 | Products | MIS, NRML, and CNC bought today | CNC, after settlement |
 | How long | Until closed, squared off or expired | Until you sell |
-| Page | **Positions** in the top bar | **Holdings** in the profile menu |
+| Page | **Books**, **Positions** | **Books**, **Holdings** |
 | API | `/api/v1/positionbook` | `/api/v1/holdings` |
 
 A CNC buy shows in positions on the day you buy and moves to holdings after
@@ -34,11 +34,13 @@ A position is your net quantity in one **symbol, exchange and product**:
 
 ### The Positions page
 
-**Positions** in the top bar.
+Open **Books**, **Positions** in the side menu. On a phone, **Positions** is at
+the bottom.
 
 - **Header**: a **Live** badge while prices stream (or **Paused** while the
   page is hidden), **Settings**, **Refresh**, **Export** (CSV) and **Close
-  All**.
+  All**. This **Live** is about the prices, in analyzer mode too; the badge at
+  the top right of the window says which mode you are in.
 - **Summary cards**: **Open Positions**, **Long**, **Short** and **Total
   P&L**.
 - **Table**: **Symbol**, **Exchange**, **Product**, **Qty**, **Avg Price**,
@@ -49,7 +51,9 @@ A position is your net quantity in one **symbol, exchange and product**:
   (Long, Short) and exchange. Active filters show as chips above the table.
 
 Prices and P&L update from the live feed; the rows themselves refresh when an
-order is placed, filled or cancelled, and when a position is closed.
+order is placed, filled or cancelled, and when a position is closed. If a
+refresh fails, the rows you had stay, with a note such as "As read at 10:15:02;
+the refresh at 10:16:40 failed." Choose **Refresh** before you act on them.
 
 ### Closing a position
 
@@ -92,7 +96,7 @@ yourself:
   once you approve it;
 - a close in Analyzer mode that waits for a price, when it fills later;
 - a close by a strategy, a workflow, the Agent, a message bot or an API client;
-- GTT triggers, which stay too: look at the GTT page.
+- GTT triggers, which stay too: look at the **GTT** tab of the order book.
 
 From the API, `closeposition` closes every open position:
 
@@ -164,7 +168,8 @@ settled.
 
 ### The Holdings page
 
-Profile menu, **Holdings** (the page is titled **Investor Summary**).
+**Books**, **Holdings** in the side menu (the page is titled **Investor
+Summary**).
 
 - **Summary cards**: **Total Holding Value**, **Total Investment Value**,
   **Total Profit and Loss**, **Total PnL Percentage**.
@@ -224,8 +229,8 @@ P&L % = (LTP - average price) / average price x 100
 - **Live**: your broker squares off MIS positions at its own cut-off time,
   which varies by segment. Check your broker's times, and close positions
   yourself if your strategy needs a definite exit.
-- **Analyzer mode**: the sandbox squares off MIS positions at the times on the
-  **Sandbox** page: NSE, BSE, NFO and BFO at 15:15 IST, CDS and BCD at 16:45,
+- **Analyzer mode**: the sandbox squares off MIS positions at the times in
+  **System**, **Sandbox**: NSE, BSE, NFO and BFO at 15:15 IST, CDS and BCD at 16:45,
   MCX at 23:30 and NCDEX at 17:00 by default. Crypto has no square-off.
 
 ## Converting products

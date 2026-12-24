@@ -181,8 +181,8 @@ Orders fill in full or not at all. See
 
 - Use `CNC` for equity delivery only; for F&O use `NRML` or `MIS`.
 - Your broker squares off MIS positions at its own cut-off time. In analyzer
-  mode the sandbox does it at the times on the **Sandbox** page (15:15 IST for
-  NSE, BSE, NFO and BFO by default).
+  mode the sandbox does it at the times on the **Sandbox** page (**System** in
+  the side menu): 15:15 IST for NSE, BSE, NFO and BFO by default.
 - Selling CNC shares you do not hold is refused.
 
 ## Actions
@@ -194,8 +194,8 @@ or COVER: sell with no position to go short, buy to cover.
 
 - **Equity**: any whole number of shares.
 - **F&O and commodities**: a whole number of lots. "Quantity must be in
-  multiples of lot size 65" means the lot is 65. **Search** shows each
-  contract's lot size.
+  multiples of lot size 65" means the lot is 65. **Data**, **Search** shows
+  each contract's lot size.
 - **Crypto**: quantities are in contracts on Delta Exchange, and in coins on
   CoinDCX (`0.001` BTC).
 - **Fractional quantities** are accepted only on the `CRYPTO` exchange. In

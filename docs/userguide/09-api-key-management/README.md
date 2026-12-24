@@ -19,8 +19,8 @@ below).
 
 ## The API Key page
 
-Open the profile menu (your initial, top right) and choose **API Key**. The
-page has four cards.
+Open **System**, **API Key** in the side menu. (On a phone: **Menu**, then
+**API Key** under **System**.) The page has four cards.
 
 ### API Key Management
 
@@ -45,8 +45,8 @@ orders) wait in the Action Center, while modify, cancel, cancel-all and
 close-position requests from the API are refused with a message such as
 "Modify order operation is not allowed in Semi-Auto mode. Please switch to
 Auto mode to modify orders." A tool cannot switch analyzer mode either: in
-Semi-Auto that switch is yours alone, made in the app: switch it yourself
-from the top bar. Read-only calls (funds, books, quotes) always answer at once.
+Semi-Auto that switch is yours alone, made in the app: use the mode switch at
+the top right yourself (on a phone, in **Menu**). Read-only calls (funds, books, quotes) always answer at once.
 
 If OpenAlgo cannot read your order mode (the database is busy or failed, or the
 stored mode is missing), it does not guess Auto: every order your API key
@@ -58,8 +58,8 @@ request again.
 
 ### API Playground
 
-A link to the **Playground**, where you send API requests from the app with
-your key filled in. See [chapter 10](../10-placing-first-order/README.md).
+**Open Playground** opens the page where you send API requests from the app
+with your key filled in. See [chapter 10](../10-placing-first-order/README.md).
 
 ### AI clients (MCP)
 
@@ -122,8 +122,10 @@ tool can tell "sign in first" from "wrong key". See
 ## Regenerating the key
 
 1. Choose **Regenerate** on the API Key page.
-2. Confirm: "The current key will be invalidated and any applications using
-   it will need to be updated."
+2. Read the question: "The current key will be invalidated and any
+   applications using it will need to be updated." Phones and TVs signed in
+   with a code do not use this key and stay signed in; tick **Also sign out all
+   devices** if you want them out too. Then confirm.
 3. The new key is shown. Copy it.
 4. Update every tool that used the old key: TradingView alert messages,
    Amibroker, Excel, Python scripts, Chartink and GoCharting setups.
@@ -169,8 +171,8 @@ Full setup: [Connecting Claude Desktop and Claude Code (MCP)](../../user/mcp.md)
 
 In the desktop, AI clients connect with these tokens. OpenAlgo web's OAuth
 sign-in for hosted AI clients is not part of this version; AI clients on
-another computer use the same tokens and need **Admin**, **Remote MCP**
-turned on. They can only read (quotes, holdings, positions, funds) until you
+another computer use the same tokens and need **System**, **Admin**, **Remote
+MCP** turned on. They can only read (quotes, holdings, positions, funds) until you
 also turn on **Allow order placement through Remote MCP** there, whatever
 access their token has.
 
@@ -190,7 +192,7 @@ access their token has.
 | --- | --- |
 | "Invalid openalgo apikey" | Copy the key again from the API Key page (no spaces). Was it regenerated, or your password reset? |
 | "Sign in to OpenAlgo to use the API." | Sign in to OpenAlgo Desktop. The key is not the problem |
-| An order waits instead of being placed | Order Execution Mode is Semi-Auto: open **Action Center** |
+| An order waits instead of being placed | Order Execution Mode is Semi-Auto: open **Books**, **Action Center** |
 | "... is not allowed in Semi-Auto mode" | Switch to **Auto Mode** to modify, cancel or close from the API |
 | "could not read whether this account needs your approval" | Nothing was sent. Send the request again in a moment; if it keeps happening, the error log on the Diagnostics page names the cause |
 | A field error such as "Missing data for required field." | Compare your request with the [API reference](../../api/README.md) |

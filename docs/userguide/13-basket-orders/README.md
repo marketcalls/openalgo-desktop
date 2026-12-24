@@ -32,8 +32,9 @@ order at your broker.
 | Options structures | Buy a call and sell a further call (a spread), or four legs of an iron condor |
 
 For options structures, OpenAlgo also has the options order endpoints (by
-offset from the money) and the **Strategy Builder** in **Tools**, whose
-**Execute Basket Order** button sends the legs you built as a basket.
+offset from the money) and the **Strategy Builder** in **Tools**. Its
+**Execute** button opens **Execute Basket Order**, which sends the legs you
+built as a basket.
 
 ## The request
 
