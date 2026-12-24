@@ -361,6 +361,8 @@ interface PositionState {
   net: number
   avg: number
   product: string
+  /** The mode whose book it came from: a close never goes to the other one. */
+  mode: AppMode
 }
 
 /** Everything the toolbar needs to render for the loaded instrument. */
@@ -2241,6 +2243,7 @@ export class TradingTerminal {
           net: Number(pos.quantity),
           avg: Number(pos.average_price),
           product: String(pos.product ?? ''),
+          mode: this.tradeMode(),
         }
       : null
     if (!this.position || !this.chart || this.position.net === 0) {
@@ -2266,8 +2269,13 @@ export class TradingTerminal {
 
   private async pollBook() {
     if (!this.trade || !this.sym || !this.chart) return
+    // Desktop: an answer that was on its way when the mode changed is the other
+    // mode's book. Drawn, its close button would send a real order for a
+    // sandbox position; the rebuild after the change has asked again already.
+    const mode = this.tradeMode()
     try {
       const orders = await this.trade.getOrders() // caches modify context
+      if (this.tradeMode() !== mode) return
       const seen = new Set<string>()
       for (const o of orders) {
         if (o.status !== 'working' || o.symbol !== this.sym.symbol) continue
@@ -2294,6 +2302,7 @@ export class TradingTerminal {
     }
     try {
       const j = await this.api<{ data?: Record<string, unknown>[] }>('positionbook')
+      if (this.tradeMode() !== mode) return
       this.renderPosition(
         (j.data || []).find(
           (p) =>
@@ -2446,6 +2455,15 @@ export class TradingTerminal {
   async exitPosition() {
     if (this.refuseWhileReplaying()) return
     if (!this.trade || !this.position || !this.sym) return
+    if (this.position.mode !== this.tradeMode()) {
+      this.renderPosition(undefined)
+      this.toast(
+        'The mode has changed, so nothing was closed. Reading your positions again.',
+        'err'
+      )
+      this.pollBook()
+      return
+    }
     const qty = Math.abs(this.position.net)
     const side: OrderSide = this.position.net > 0 ? 'SELL' : 'BUY'
     try {

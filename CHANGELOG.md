@@ -35,6 +35,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   Left for Back. Now only an arrow pressed alone, with nothing open that uses
   it, is an order. F6 (close all) and F7 (cancel all) work everywhere, as
   before.
+- **Chart: a position is closed only in the mode it belongs to.** Just after a
+  switch between Live and Analyzer, the chart could draw the other mode's
+  position again for a few seconds, and its close button would have sent a
+  real order for a sandbox position. The old position is no longer drawn, and
+  its close button sends nothing.
 - **A switch between Live and Analyzer never leaves the other mode's money on
   screen.** The Dashboard and the P&L Tracker clear their figures at once and
   read again; when that read fails they show `--`. The GTT tab and the stops on

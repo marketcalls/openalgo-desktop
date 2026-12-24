@@ -480,3 +480,13 @@ Feature: The charting terminal
     When a strategy is backtested on it
     Then those sizes and the exchange's session are used
     And for an instrument the master does not know, the result says that the sizes were assumed
+
+  # Source: src/lib/trading/terminal.ts
+  # Test: src/lib/trading/terminalModeSwitch.test.ts "does not draw the old mode's position when its answer arrives late"
+  # Test: src/lib/trading/terminalModeSwitch.test.ts "sends nothing for a position of the other mode, and says so"
+  @FR-CHT-07
+  Scenario: A sandbox position is never closed with a real order
+    Given the chart shows a sandbox position in Analyzer mode
+    When the trader switches to Live
+    Then the sandbox position leaves the chart
+    And closing it from the chart sends no order
