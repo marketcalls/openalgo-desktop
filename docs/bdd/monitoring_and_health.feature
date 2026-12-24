@@ -206,17 +206,49 @@ Feature: Health, diagnostics and logs
     And the signed-in trader's export of the order log holds no API key
 
   # Source: src/config/navigation.ts
-  # Test: src/config/navigation.test.ts "contains the expected main navigation items"
-  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Trading"
+  # Test: src/config/navigation.test.ts "holds the seven groups in the order the rail shows them"
   # Test: src/config/navigation.test.ts "lists every navbar and profile menu entry, and Docs, exactly once"
+  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Trading"
+  # Test: src/components/layout/AppChrome.test.tsx "opens the grouped menu sheet from the bottom bar Menu button"
   @FR-APP-34
   Scenario: The menu on a computer and on a phone
     Given a signed-in trader
     When they open OpenAlgo on a computer
-    Then the menu has nine pages
+    Then the side menu lists every page once, in seven groups
     When they open it on a phone
     Then Dashboard, Orderbook, Positions and Trading are at the bottom
-    And every page is in the menu beside them, none of them twice
+    And the Menu button beside them opens the same groups
+
+  # Source: src/components/layout/SideRail.tsx
+  # Test: src/components/layout/AppChrome.test.tsx "hides Holdings for a crypto broker, as the profile menu does"
+  # Test: src/components/layout/AppChrome.test.tsx "lists Leverage only for a broker with leverage_config"
+  @FR-APP-34
+  Scenario: Pages the broker has no use for are not in the menu
+    Given a trader signed in to a crypto broker with leverage settings
+    When they open the side menu
+    Then Leverage is listed
+    And Holdings is not
+
+  # Source: src/components/layout/AppChrome.tsx
+  # Test: src/components/layout/AppChrome.test.tsx "starts folded below 1280 and opens on the toggle"
+  # Test: src/components/layout/AppChrome.test.tsx "keeps the fold the trader chose when the frame is drawn again"
+  @FR-APP-37
+  Scenario: The side menu stays as the trader left it
+    Given a screen narrower than 1280 pixels
+    When the trader opens OpenAlgo
+    Then the side menu shows its icons only
+    When they open it and go to another page
+    Then it is still open
+
+  # Source: src/components/layout/AppChrome.tsx
+  # Test: src/components/layout/AppChrome.test.tsx "draws the classic navbar row and no rail in the top bar style"
+  # Test: src/components/layout/AppChrome.test.tsx "draws the side rail and no row of tabs in the rail style"
+  @FR-APP-38
+  Scenario: The menu along the top instead of the side
+    Given a trader who chose the top bar under Profile, Theme, Navigation
+    When they open a page
+    Then the menu is along the top
+    And there is no side menu
 
   # Source: src/stores/themeStore.ts
   # Test: src/stores/themeStore.darkVariant.test.ts "covers Analyzer mode, whose palette is always dark"
