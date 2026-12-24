@@ -45,6 +45,7 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import sys
 import threading
 import types
 from pathlib import Path
@@ -215,21 +216,21 @@ def _lift_class(node: ast.ClassDef, members: list[str] | None) -> ast.ClassDef:
     )
 
 
+def _assigned(node: ast.stmt) -> set[str]:
+    """The names a module-level statement gives a value (`A, B = 1, 2` two)."""
+    targets = node.targets if isinstance(node, ast.Assign) else [node.target] if isinstance(node, ast.AnnAssign) else []
+    parts = [p for t in targets for p in (t.elts if isinstance(t, ast.Tuple) else [t])]
+    return {p.id for p in parts if isinstance(p, ast.Name)}
+
+
 def _lift_module(tree: ast.Module, names: list[str]) -> list[ast.stmt]:
     out = []
     for node in tree.body:
         if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in names:
             out.append(copy.deepcopy(node))
-        elif isinstance(node, ast.Assign) and any(
-            isinstance(t, ast.Name) and t.id in names for t in node.targets
-        ):
+        elif _assigned(node) & set(names):
             out.append(copy.deepcopy(node))
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in names:
-            out.append(copy.deepcopy(node))
-    found = {
-        getattr(n, "name", None) or getattr(getattr(n, "target", None), "id", None)
-        for n in out
-    } | {t.id for n in out if isinstance(n, ast.Assign) for t in n.targets if isinstance(t, ast.Name)}
+    found = {getattr(n, "name", None) for n in out}.union(*(_assigned(n) for n in out))
     if set(names) - found:
         raise SystemExit(f"not found at module level: {sorted(set(names) - found)}")
     return out
@@ -237,7 +238,10 @@ def _lift_module(tree: ast.Module, names: list[str]) -> list[ast.stmt]:
 
 def load(web_root: Path, sources: list[Source], stubs: dict[str, Any] | None = None) -> dict:
     """Lift `sources` from the web tree into one namespace and return it."""
-    ns: dict[str, Any] = {"__name__": "web_lifted", "logger": NullLogger()}
+    # A dataclass looks its own module up while it is made.
+    module = sys.modules["web_lifted"] = types.ModuleType("web_lifted")
+    ns: dict[str, Any] = module.__dict__
+    ns["logger"] = NullLogger()
     trees = []
     for s in sources:
         path = web_root / s.path
@@ -256,8 +260,8 @@ def load(web_root: Path, sources: list[Source], stubs: dict[str, Any] | None = N
                 raise SystemExit(f"{s.path}: no class {s.cls}")
             body = [_lift_class(node, s.members)]
         future = ast.ImportFrom(module="__future__", names=[ast.alias(name="annotations")], level=0)
-        module = ast.fix_missing_locations(ast.Module(body=[future, *body], type_ignores=[]))
-        exec(compile(module, str(path), "exec"), ns)  # noqa: S102 (the web's own code, read-only)
+        code = ast.fix_missing_locations(ast.Module(body=[future, *body], type_ignores=[]))
+        exec(compile(code, str(path), "exec"), ns)  # noqa: S102 (the web's own code, read-only)
     return ns
 
 

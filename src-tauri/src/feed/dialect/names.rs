@@ -607,13 +607,9 @@ const MSTOCK: &[WebName] = &[
     CIRCUITS_IN_DEPTH[1],
 ];
 
-const NUBRA: &[WebName] = &[
-    n("prev_close", S::Close, Q),
-    // nubra_adapter.py: the index channel's quote names the best bid and
-    // ask; the order book's Depth frame does not.
-    nt("bid", S::Extra(E::BidPrice), Q, Q),
-    nt("ask", S::Extra(E::AskPrice), Q, Q),
-];
+/// nubra_adapter.py `_QUOTE_KEYS` (adeb23997): the previous close beside
+/// `close`; no best bid or ask.
+const NUBRA: &[WebName] = &[n("prev_close", S::Close, Q)];
 
 /// nuvama_adapter.py `_normalize`: `last_price` beside `ltp`, and, when the
 /// packet carries a previous close, `close`, `prev_close` and the change
@@ -789,9 +785,9 @@ fn named_modes(broker: &str) -> Option<Dialect> {
         "zerodha" => d(Label, ZERODHA).open_interest(),
         "sahi" => d(Label, SAHI).open_interest().index_book(),
         "iiflcapital" => d(Label, IIFLCAPITAL).open_interest().no_index_change(),
-        // nubra_adapter.py `_on_index_data`: no change keys on an index;
-        // `_on_orderbook_data`: the book's totals (the sums of its levels) go
-        // with the Depth frame only, not with the Quote built on the book.
+        // nubra_adapter.py `_QUOTE_KEYS` and `_DEPTH_KEYS` (adeb23997): no
+        // change keys, on an index either, and the book's totals in the
+        // Depth dict only.
         "nubra" => d(Label, NUBRA)
             .no_ltt()
             .no_index_change()

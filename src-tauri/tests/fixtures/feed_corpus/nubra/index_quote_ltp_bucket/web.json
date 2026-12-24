@@ -1,14 +1,22 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "nubra",
-  "inputs_sha256": "6980a082327bd2c90d4e464b056ed9cba9bb7897722b6ee56f1f9d4e2595427b",
+  "inputs_sha256": "075371fb72eb4ea2202973c09c8130f49da7a14a9affc54197ee0279d5f2c26c",
   "instruments": [
     {
       "symbol": "NIFTY",
       "exchange": "NSE_INDEX",
-      "token": "26000",
+      "token": "NIFTY",
       "brsymbol": "NIFTY",
+      "brexchange": "NSE",
+      "instrumenttype": "INDEX"
+    },
+    {
+      "symbol": "NIFTYSMLCAP100",
+      "exchange": "NSE_INDEX",
+      "token": "NIFTY SMLCAP 100",
+      "brsymbol": "NIFTY SMLCAP 100",
       "brexchange": "NSE",
       "instrumenttype": "INDEX"
     }
@@ -38,7 +46,7 @@
       "from_adapter": true
     },
     {
-      "line": 3,
+      "line": 5,
       "frames": [
         {
           "type": "subscribe",
@@ -60,7 +68,29 @@
       "from_adapter": true
     },
     {
-      "line": 15,
+      "line": 12,
+      "frames": [
+        {
+          "type": "subscribe",
+          "status": "success",
+          "subscriptions": [
+            {
+              "symbol": "NIFTYSMLCAP100",
+              "exchange": "NSE_INDEX",
+              "status": "success",
+              "mode": "LTP",
+              "depth": 5,
+              "broker": "nubra"
+            }
+          ],
+          "message": "Subscription processing complete",
+          "broker": "nubra"
+        }
+      ],
+      "from_adapter": true
+    },
+    {
+      "line": 16,
       "frames": [
         {
           "type": "subscribe",
@@ -70,7 +100,7 @@
               "symbol": "NIFTY",
               "exchange": "NSE_INDEX",
               "status": "error",
-              "message": "Depth mode not supported for index symbols",
+              "message": "NIFTY is an index and has no market depth",
               "broker": "nubra"
             }
           ],
@@ -83,28 +113,8 @@
   ],
   "pushes": [
     {
-      "line": 4,
+      "line": 6,
       "published": [
-        {
-          "kind": "market",
-          "topic": "NSE_INDEX_NIFTY_QUOTE",
-          "exchange": "NSE_INDEX",
-          "symbol": "NIFTY",
-          "mode": 2,
-          "data": {
-            "symbol": "NIFTY",
-            "exchange": "NSE_INDEX",
-            "mode": "quote",
-            "ltp": 24350.5,
-            "open": 0,
-            "high": 24400.25,
-            "low": 24290.75,
-            "close": 24300.0,
-            "volume": 0,
-            "prev_close": 24300.0,
-            "timestamp": 1740729566039
-          }
-        },
         {
           "kind": "market",
           "topic": "NSE_INDEX_NIFTY_LTP",
@@ -114,16 +124,42 @@
           "data": {
             "symbol": "NIFTY",
             "exchange": "NSE_INDEX",
+            "timestamp": 1797999000000,
             "mode": "ltp",
-            "ltp": 24350.5,
-            "timestamp": 1740729566039
+            "ltp": 25377.4
+          }
+        },
+        {
+          "kind": "market",
+          "topic": "NSE_INDEX_NIFTY_QUOTE",
+          "exchange": "NSE_INDEX",
+          "symbol": "NIFTY",
+          "mode": 2,
+          "data": {
+            "symbol": "NIFTY",
+            "exchange": "NSE_INDEX",
+            "timestamp": 1797999000000,
+            "mode": "quote",
+            "ltp": 25377.4,
+            "close": 25200.0,
+            "prev_close": 25200.0
           }
         }
       ],
       "deliveries": [
         {
-          "client": "a",
+          "client": "b",
           "publication": 0,
+          "mode": 1,
+          "topic_mode": 1,
+          "broker": "nubra",
+          "serves": [
+            1
+          ]
+        },
+        {
+          "client": "a",
+          "publication": 1,
           "mode": 2,
           "topic_mode": 2,
           "broker": "nubra",
@@ -133,28 +169,13 @@
         },
         {
           "client": "b",
-          "publication": 0,
+          "publication": 1,
           "mode": 1,
           "topic_mode": 2,
           "broker": "nubra",
           "serves": []
-        },
-        {
-          "client": "b",
-          "publication": 1,
-          "mode": 1,
-          "topic_mode": 1,
-          "broker": "nubra",
-          "serves": [
-            1
-          ]
         }
       ]
-    },
-    {
-      "line": 7,
-      "published": [],
-      "deliveries": []
     },
     {
       "line": 9,
@@ -168,29 +189,14 @@
           "data": {
             "symbol": "NIFTY",
             "exchange": "NSE_INDEX",
+            "timestamp": 1797999000000,
             "mode": "quote",
-            "ltp": 24360.0,
-            "open": 24310.0,
-            "high": 24400.25,
-            "low": 24290.75,
-            "close": 24350.5,
-            "volume": 0,
-            "prev_close": 24300.0,
-            "timestamp": 1740729567039
-          }
-        },
-        {
-          "kind": "market",
-          "topic": "NSE_INDEX_NIFTY_LTP",
-          "exchange": "NSE_INDEX",
-          "symbol": "NIFTY",
-          "mode": 1,
-          "data": {
-            "symbol": "NIFTY",
-            "exchange": "NSE_INDEX",
-            "mode": "ltp",
-            "ltp": 24360.0,
-            "timestamp": 1740729567039
+            "ltp": 25377.4,
+            "open": 25300.0,
+            "high": 25400.0,
+            "low": 25280.5,
+            "close": 25200.0,
+            "prev_close": 25200.0
           }
         }
       ],
@@ -210,14 +216,6 @@
           "publication": 0,
           "mode": 1,
           "topic_mode": 2,
-          "broker": "nubra",
-          "serves": []
-        },
-        {
-          "client": "b",
-          "publication": 1,
-          "mode": 1,
-          "topic_mode": 1,
           "broker": "nubra",
           "serves": [
             1
@@ -226,65 +224,27 @@
       ]
     },
     {
-      "line": 12,
+      "line": 14,
       "published": [
         {
           "kind": "market",
-          "topic": "NSE_INDEX_NIFTY_QUOTE",
+          "topic": "NSE_INDEX_NIFTYSMLCAP100_LTP",
           "exchange": "NSE_INDEX",
-          "symbol": "NIFTY",
-          "mode": 2,
-          "data": {
-            "symbol": "NIFTY",
-            "exchange": "NSE_INDEX",
-            "mode": "quote",
-            "ltp": 24370.25,
-            "open": 24310.0,
-            "high": 24400.25,
-            "low": 24290.75,
-            "close": 24350.5,
-            "volume": 0,
-            "prev_close": 24300.0,
-            "timestamp": 1740729568039
-          }
-        },
-        {
-          "kind": "market",
-          "topic": "NSE_INDEX_NIFTY_LTP",
-          "exchange": "NSE_INDEX",
-          "symbol": "NIFTY",
+          "symbol": "NIFTYSMLCAP100",
           "mode": 1,
           "data": {
-            "symbol": "NIFTY",
+            "symbol": "NIFTYSMLCAP100",
             "exchange": "NSE_INDEX",
+            "timestamp": 1797999001000,
             "mode": "ltp",
-            "ltp": 24370.25,
-            "timestamp": 1740729568039
+            "ltp": 18540.25
           }
         }
       ],
       "deliveries": [
         {
-          "client": "a",
+          "client": "c",
           "publication": 0,
-          "mode": 2,
-          "topic_mode": 2,
-          "broker": "nubra",
-          "serves": [
-            2
-          ]
-        },
-        {
-          "client": "b",
-          "publication": 0,
-          "mode": 1,
-          "topic_mode": 2,
-          "broker": "nubra",
-          "serves": []
-        },
-        {
-          "client": "b",
-          "publication": 1,
           "mode": 1,
           "topic_mode": 1,
           "broker": "nubra",

@@ -1,0 +1,17 @@
+# One batch with two channels: price, then volume, last quantity and open interest.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+1a14                  # fast (Fast, 20 bytes)
+0a12                  #   instruments (InstrumentFast, 18 bytes)
+08cf9703              #     ref_id = 52175
+1080e087ac87d2f1f918  #     timestamp = 1797999000000000000
+18828d01              #     last_traded_price = 18050
+221e                  # stats (Stats, 30 bytes)
+0a1c                  #   instruments (InstrumentStats, 28 bytes)
+08cf9703              #     ref_id = 52175
+1080f4f2888bd2f1f918  #     timestamp = 1797999001000000000
+284b                  #     last_traded_quantity = 75
+30e6a607              #     vwap_price = 119654
+38bac407              #     volume_quantity = 123450
+409ba43c              #     open_interest = 987675

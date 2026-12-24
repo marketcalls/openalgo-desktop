@@ -362,7 +362,7 @@ impl Session {
             return Err(reason);
         }
         if !source.resolve(key) {
-            return Err(refusals::not_found(broker, key, mode));
+            return Err(refusals::not_found(broker, key));
         }
         if let Some(reason) = (!exchange_first).then(exchange).flatten() {
             return Err(reason);

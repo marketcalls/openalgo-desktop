@@ -33,7 +33,12 @@ leaves defaults out:
         --pb2 broker/<broker>/streaming/<name>_pb2.py \\
         --type <Message> --comment "what the frame is" spec.json > frame.hex
 
-Standard library only. Used by the HDFC Sky and HDFC Securities glues.
+A web feed whose messages are written out in the web's own code instead (Nubra:
+`_MESSAGES`, each message's fields as "name type", numbered from 1 in order)
+gets the same classes from `layout`, and its frames with `--layout <the web
+file>` in place of `--pb2`.
+
+Standard library only. Used by the HDFC Sky, HDFC Securities and Nubra glues.
 """
 
 from __future__ import annotations
@@ -270,6 +275,12 @@ class _Message:
             raise ValueError(f"{type(self).__name__} has no message field {name!r}")
         return name in self._set
 
+    @classmethod
+    def FromString(cls, data: bytes) -> _Message:  # noqa: N802 (protobuf's name)
+        out = cls()
+        out.ParseFromString(data)
+        return out
+
     def ParseFromString(self, data: bytes) -> int:  # noqa: N802 (protobuf's name)
         self._set = {}
         self._merge(bytes(data))
@@ -314,8 +325,39 @@ class _Message:
 def module(pb2: Path) -> types.ModuleType:
     """The `*_pb2` stand-in: a class per message, the top-level enum values,
     and `DecodeError`."""
-    messages, enums = _schema(descriptor_of(pb2))
-    m = types.ModuleType(pb2.stem)
+    return _classes(pb2.stem, *_schema(descriptor_of(pb2)))
+
+
+# The scalar types a layout names; any other type is a message of the layout.
+_LAYOUT_TYPES = {"int64": INT64, "string": STRING, "bytes": BYTES}
+
+
+def layout(name: str, messages: dict[str, list[str]]) -> types.ModuleType:
+    """The stand-in for messages written out in the web's code: each one's
+    fields as "name [repeated] type", numbered from 1 in that order."""
+
+    def field(number: int, text: str) -> Field:
+        field_name, *repeated, kind = text.split()
+        return Field(field_name, number, REPEATED if repeated else 1, _LAYOUT_TYPES.get(kind, MESSAGE), kind)
+
+    return _classes(name, {m: [field(i, t) for i, t in enumerate(fields, 1)] for m, fields in messages.items()}, {})
+
+
+def web_layout(web: Path, path: str) -> types.ModuleType:
+    """`layout` of the `_MESSAGES` in the web file at `path`: that constant and
+    the ones it is written with, nothing else of the file."""
+    from webkit import Source, load
+
+    names = [
+        n.id for node in ast.parse((web / path).read_text(encoding="utf-8")).body
+        if isinstance(node, ast.AnnAssign) and getattr(node.target, "id", None) == "_MESSAGES"
+        for n in ast.walk(node.value) if isinstance(n, ast.Name)
+    ]
+    return layout(Path(path).stem, load(web, [Source(path, None, [*names, "_MESSAGES"])])["_MESSAGES"])
+
+
+def _classes(module_name: str, messages: dict[str, list[Field]], enums: dict[str, dict[str, int]]) -> types.ModuleType:
+    m = types.ModuleType(module_name)
     m.DecodeError = DecodeError
     for values in enums.values():
         for name, number in values.items():
@@ -405,12 +447,14 @@ def hex_text(lines: list[tuple[bytes, str]], header: list[str]) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--web", required=True, type=Path, help="the web tree (read only)")
-    ap.add_argument("--pb2", required=True, help="the *_pb2.py, relative to the web tree")
+    schema = ap.add_mutually_exclusive_group(required=True)
+    schema.add_argument("--pb2", help="the *_pb2.py, relative to the web tree")
+    schema.add_argument("--layout", help="the web file with its messages written out in _MESSAGES")
     ap.add_argument("--type", required=True, help="the message to write")
     ap.add_argument("--comment", action="append", default=[], help="a header comment line")
     ap.add_argument("spec", type=Path, help="JSON: field names and values")
     args = ap.parse_args()
-    m = module(args.web / args.pb2)
+    m = module(args.web / args.pb2) if args.pb2 else web_layout(args.web, args.layout)
     lines = encode(m, args.type, json.loads(args.spec.read_text()))
     sys.stdout.write(hex_text(lines, args.comment))
     return 0

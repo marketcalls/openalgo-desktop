@@ -1,0 +1,23 @@
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 1}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "LTP", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe fast {\"refIds\":[2885]}"}]}
+{"step": "push", "frame": "frames/fast.hex"}
+{"step": "receive", "client": "a", "frame": "expected/ltp.json"}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Depth", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe orderbook {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/stats_book.hex"}
+{"step": "receive", "client": "a", "frame": "expected/ltp_beside_depth.json"}
+{"step": "receive", "client": "b", "frame": "expected/depth.json"}
+{"step": "send", "client": "b", "message": {"action": "unsubscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3}, "reply": {"type": "unsubscribe", "status": "success", "message": "Unsubscription processing complete", "successful": [{"symbol": "RELIANCE", "exchange": "NSE", "mode": "Depth", "status": "success", "broker": "nubra"}], "failed": [], "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "unsubscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "unsubscribe orderbook {\"refIds\":[2885]}"}, {"text": "unsubscribe stats {\"refIds\":[2885]}"}]}
+{"step": "push", "frame": "frames/fast_next.hex"}
+{"step": "receive", "client": "a", "frame": "expected/ltp_next.json"}
+{"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 2}
+{"step": "silence", "client": "b", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 2, "deviation": "missing-frame:greeting"}, "note": "The web tells a new client what it knows, the volume from before its channel was let go included; the desktop's hears what Nubra sends now."}
+{"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 1, "deviation": "missing-frame:greeting"}}
+{"step": "push", "frame": "frames/stats_again.hex"}
+{"step": "receive", "client": "a", "frame": "expected/ltp_again.json"}
+{"step": "receive", "client": "b", "frame": "expected/quote.json"}

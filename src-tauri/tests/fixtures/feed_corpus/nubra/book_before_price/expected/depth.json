@@ -1,51 +1,51 @@
 {
   "broker": "nubra",
   "data": {
+    "close": 1298.0,
     "depth": {
       "buy": [
         {
-          "orders": 1,
           "price": 1301.0,
-          "quantity": 10
+          "quantity": 10,
+          "orders": 1
         },
         {
-          "orders": 2,
           "price": 1300.5,
-          "quantity": 20
+          "quantity": 20,
+          "orders": 2
         },
         {
-          "orders": 3,
           "price": 1300.0,
-          "quantity": 30
+          "quantity": 30,
+          "orders": 3
         }
       ],
       "sell": [
         {
-          "orders": 1,
           "price": 1301.5,
-          "quantity": 15
+          "quantity": 15,
+          "orders": 1
         },
         {
-          "orders": 2,
           "price": 1302.0,
-          "quantity": 25
+          "quantity": 25,
+          "orders": 2
         },
         {
-          "orders": 4,
           "price": 1302.5,
-          "quantity": 35
+          "quantity": 35,
+          "orders": 4
         }
       ]
     },
     "exchange": "NSE",
-    "last_quantity": 5,
     "ltp": 1301.25,
     "mode": "full",
+    "prev_close": 1298.0,
     "symbol": "RELIANCE",
-    "timestamp": 1740729568000,
-    "total_buy_quantity": 60,
-    "total_sell_quantity": 75,
-    "volume": 50000
+    "timestamp": 1797999001000,
+    "total_buy_quantity": 5060,
+    "total_sell_quantity": 7075
   },
   "exchange": "NSE",
   "mode": 3,

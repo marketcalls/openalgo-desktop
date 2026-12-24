@@ -1,6 +1,6 @@
 {
   "generated_by": "scripts/feed_corpus/web_expected.py",
-  "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+  "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "ibulls",
   "inputs_sha256": "a8d831c93a5a4c4d0f251b4cc81b036694d39f08d36bc8cc4c3449a22dc4e36e",
   "instruments": [

@@ -194,10 +194,11 @@ connects with the first one.
 
 ### Protobuf frames
 
-A broker whose feed is protobuf (HDFC Sky, HDFC Securities) gets its
+A broker whose feed is protobuf (HDFC Sky, HDFC Securities, Nubra) gets its
 frames from `scripts/feed_corpus/protolite.py`, which reads the schema from
 the web's own `*_pb2.py` (by AST: the web module never runs, and the
-protobuf package is not needed). Write a message spec as JSON, field names
+protobuf package is not needed), or with `--layout` from a web file that
+writes its messages out in `_MESSAGES` (Nubra's market data). Write a message spec as JSON, field names
 and values as the web's `.proto` names them, and the script writes the
 `.hex` file with one commented line per field; fields left out of the spec
 are not sent, as a proto3 sender leaves its defaults out. The same module

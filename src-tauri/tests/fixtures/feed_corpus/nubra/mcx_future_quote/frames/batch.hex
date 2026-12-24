@@ -1,0 +1,27 @@
+# One batch with three channels.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+1a14                  # fast (Fast, 20 bytes)
+0a12                  #   instruments (InstrumentFast, 18 bytes)
+08e3e61d              #     ref_id = 488291
+1080e087ac87d2f1f918  #     timestamp = 1797999000000000000
+1880b620              #     last_traded_price = 531200
+221c                  # stats (Stats, 28 bytes)
+0a1a                  #   instruments (InstrumentStats, 26 bytes)
+08e3e61d              #     ref_id = 488291
+1080e087ac87d2f1f918  #     timestamp = 1797999000000000000
+2801                  #     last_traded_quantity = 1
+30e6a607              #     vwap_price = 119654
+38e121                #     volume_quantity = 4321
+40ea76                #     open_interest = 15210
+3226                  # candles (Candles, 38 bytes)
+0a24                  #   instruments (InstrumentCandle, 36 bytes)
+08e3e61d              #     ref_id = 488291
+100d                  #     bucket = 13
+188080d8febf9deef918  #     bucket_timestamp = 1797984000000000000
+20ecab20              #     open_price = 529900
+2888c420              #     high_price = 533000
+30e49d20              #     low_price = 528100
+3880b620              #     close_price = 531200
+40e8fe02              #     bucket_volume_quantity = 49000

@@ -327,33 +327,33 @@ async fn fivepaisa_never_leaks_credentials() {
 
 #[tokio::test]
 async fn nubra_never_leaks_credentials() {
+    use openalgo_desktop_lib::brokers::common::streaming::{Message, OrderFeed};
     let (log, _g) = capture();
     let auth = AuthToken::new(S);
     for base in [closed_http(), refusing_http().await] {
-        let b = NubraBroker::with_urls(symbols(), base, closed_ws())
-            .with_fast_timings()
-            .with_order_ws_fallback(closed_ws());
+        let b = NubraBroker::with_base_url(symbols(), base).with_fast_timings();
         check_result("nubra otp", b.send_login_otp(&creds()).await);
         check_result("nubra auth", b.authenticate(creds()).await);
         drive_rest("nubra", &b, &auth).await;
-        // Index quote: a one-shot market socket.
         check_result(
             "nubra index quote",
             b.get_quote(&auth, &QuoteKey::new("NSE_INDEX", "NIFTY"))
                 .await,
         );
         check_result("nubra margin", b.calculate_margin(&auth, &[]).await);
-        // Order-update socket through the relay: /userinfo fails or is
-        // refused, the fallback socket is closed.
-        let mut feed = b.order_socket(&auth).unwrap();
-        if let Ok((mut ws, _)) = tokio_tungstenite::connect_async(feed.ws_request().unwrap()).await
-        {
-            while let Ok(Some(Ok(m))) =
-                tokio::time::timeout(Duration::from_secs(5), ws.next()).await
-            {
-                for ev in feed.parse(&m) {
-                    clean("nubra order feed", &format!("{:?}", ev));
-                }
+        // Both sockets: /userinfo fails or is refused, so neither is opened.
+        let orders = match b.create_order_feed(&auth) {
+            Ok(OrderFeed::Socket(orders)) => orders,
+            other => panic!("Nubra's order updates come on a socket: {:?}", other),
+        };
+        for mut feed in [b.create_feed(&auth).unwrap(), orders] {
+            clean(
+                "nubra feed",
+                &format!("{:?}", feed.prepare().await.unwrap_err()),
+            );
+            check_result("nubra feed address", feed.ws_request());
+            for ev in feed.parse(&Message::Text(format!("invalid token {S}"))) {
+                clean("nubra feed refusal", &format!("{:?}", ev));
             }
         }
     }
@@ -408,7 +408,7 @@ async fn nubra_phone_otp_never_leaks_secrets() {
         let _ = axum::serve(listener, app).await;
     });
 
-    let b = NubraBroker::with_urls(symbols(), base, closed_ws()).with_fast_timings();
+    let b = NubraBroker::with_base_url(symbols(), base).with_fast_timings();
     let creds = BrokerCredentials {
         api_key: S.into(),
         api_secret: Some(S.into()),

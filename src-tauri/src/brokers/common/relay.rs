@@ -5,7 +5,7 @@
 //! connect, `FeedEvent::Reply` for protocol replies, `on_authenticated`).
 //! The relay remains for transports that are not a broker WebSocket at all
 //! (IIFL Capital's MQTT, through `iiflcapital::mqtt_relay`) and for feeds
-//! whose upstream session is still relayed (Nubra's order socket): the
+//! whose upstream session is still relayed (AliceBlue's two sockets): the
 //! feed's `ws_request` points the manager at `ws://127.0.0.1:<port>/<secret>`,
 //! and for each manager connection the relay opens the broker side
 //! (`Upstream::open`), runs the protocol (`Session`) and forwards data
@@ -536,8 +536,7 @@ mod tests {
         assert_eq!(opens.load(Ordering::SeqCst), 1);
     }
 
-    /// A broker kept alive with pings that passes on only data, as Nubra's
-    /// order session does.
+    /// A broker kept alive with pings that passes on only data.
     struct Quiet {
         url: String,
     }

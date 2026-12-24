@@ -1,9 +1,18 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[2885],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}]}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
 {"step": "send", "client": "b", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Depth", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "push", "frame": "frames/book.hex"}
+{"step": "upstream_receives", "frames": [{"text": "subscribe orderbook {\"refIds\":[2885]}"}], "note": "Only what Depth needs beyond Quote."}
+{"step": "push", "frame": "frames/fast_stats.hex"}
 {"step": "receive", "client": "a", "frame": "expected/quote.json"}
+{"step": "silence", "client": "b", "note": "No book yet."}
+{"step": "push", "frame": "frames/book.hex"}
+{"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 2}}
 {"step": "receive", "client": "b", "frame": "expected/depth.json"}
 {"step": "push", "frame": "frames/book_empty.hex"}
-{"step": "receive", "client": "a", "frame": "expected/quote_empty.json"}
+{"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 2}}
 {"step": "receive", "client": "b", "frame": "expected/depth_empty.json"}
+{"step": "push", "frame": "frames/stats_next.hex"}
+{"step": "receive", "client": "a", "frame": "expected/quote_next.json"}
+{"step": "receive", "client": "b", "frame": "expected/depth_next.json"}

@@ -1,0 +1,11 @@
+# Volume and last quantity; Nubra's average price (vwap_price) is not one and nobody reads it.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+2219                  # stats (Stats, 25 bytes)
+0a17                  #   instruments (InstrumentStats, 23 bytes)
+08c516                #     ref_id = 2885
+1080f4f2888bd2f1f918  #     timestamp = 1797999001000000000
+2805                  #     last_traded_quantity = 5
+30e6a607              #     vwap_price = 119654
+38d08603              #     volume_quantity = 50000

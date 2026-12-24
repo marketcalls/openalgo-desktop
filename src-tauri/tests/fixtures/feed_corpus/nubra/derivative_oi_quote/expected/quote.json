@@ -1,20 +1,17 @@
 {
   "broker": "nubra",
   "data": {
-    "close": 141.0,
     "exchange": "NFO",
-    "high": 155.0,
-    "low": 139.0,
-    "ltp": 147.85,
+    "last_quantity": 75,
+    "ltp": 180.5,
     "mode": "quote",
-    "oi": 2450000,
-    "prev_close": 141.0,
-    "symbol": "NIFTY25NOV2625000CE",
-    "timestamp": 1740729566039,
-    "volume": 750000
+    "oi": 987675,
+    "symbol": "NIFTY29DEC2625000CE",
+    "timestamp": 1797999001000,
+    "volume": 123450
   },
   "exchange": "NFO",
   "mode": 2,
-  "symbol": "NIFTY25NOV2625000CE",
+  "symbol": "NIFTY29DEC2625000CE",
   "type": "market_data"
 }

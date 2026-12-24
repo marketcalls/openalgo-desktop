@@ -1,0 +1,9 @@
+# An index under one of the names it was asked for by.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918              # timestamp = 1797999000000000000
+1002                              # update_type = 2
+1a20                              # fast (Fast, 32 bytes)
+121e                              #   indexes (IndexFast, 30 bytes)
+0a0e4e49465459534d4c434150313030  #     index_symbol = NIFTYSMLCAP100
+1080f4f2888bd2f1f918              #     timestamp = 1797999001000000000
+18c99471                          #     price = 1854025

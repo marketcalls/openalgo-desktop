@@ -23,10 +23,9 @@ pub mod mapping;
 mod market_data_v2;
 pub mod master_contract;
 mod orders;
-pub mod proto;
 #[cfg(test)]
 mod qa_audit_tests;
-pub mod streaming;
+mod streaming;
 #[cfg(test)]
 mod tests;
 
@@ -48,11 +47,6 @@ use serde_json::Value;
 use std::time::{Duration, Instant};
 
 pub const BASE_URL: &str = "https://api.nubra.io";
-/// Market-data socket (web `api/nubrawebsocket.py` `WS_URL`).
-pub const MARKET_WS_URL: &str = "wss://api.nubra.io/apibatch/ws";
-/// Order-update socket used when `/userinfo` does not name one (web
-/// `NUBRA_ORDER_WS_URL_DEFAULT`).
-pub const ORDER_WS_FALLBACK: &str = "wss://uatapi.nubra.io/ws";
 /// The device id OpenAlgo presents (web `baseurl.DEVICE_ID`).
 pub const DEVICE_ID: &str = "OPENALGO";
 /// Nubra's session-expired status (web `SESSION_EXPIRED_STATUS`).
@@ -114,8 +108,6 @@ pub(crate) struct Api {
 
 pub struct NubraBroker {
     pub(crate) api: Api,
-    pub(crate) market_ws_url: String,
-    pub(crate) order_ws_fallback: String,
     symbols: SymbolResolver,
     /// Sequential loops (cancel-all, close-all) at 10 ops/s.
     pub(crate) loop_pacer: Pacer,
@@ -132,23 +124,17 @@ pub struct NubraBroker {
 
 impl NubraBroker {
     pub fn new(symbols: SymbolResolver) -> Self {
-        Self::with_urls(symbols, BASE_URL, MARKET_WS_URL)
+        Self::with_base_url(symbols, BASE_URL)
     }
 
-    /// Point the adapter at other hosts (tests run local fakes).
-    pub fn with_urls(
-        symbols: SymbolResolver,
-        base_url: impl Into<String>,
-        market_ws_url: impl Into<String>,
-    ) -> Self {
+    /// Point the adapter at another host (tests run local fakes).
+    pub fn with_base_url(symbols: SymbolResolver, base_url: impl Into<String>) -> Self {
         Self {
             api: Api {
                 http: http::client(),
                 base_url: base_url.into().trim_end_matches('/').to_string(),
                 retry_base: Duration::from_secs(1),
             },
-            market_ws_url: market_ws_url.into(),
-            order_ws_fallback: ORDER_WS_FALLBACK.to_string(),
             symbols,
             loop_pacer: Pacer::per_second(10.0),
             history_budget: history_v2::request_budget(),
@@ -190,12 +176,6 @@ impl NubraBroker {
         auth::send_login_otp(self, credentials)
             .await
             .map_err(redact)
-    }
-
-    /// Order-update socket used when `/userinfo` names none.
-    pub fn with_order_ws_fallback(mut self, url: impl Into<String>) -> Self {
-        self.order_ws_fallback = url.into();
-        self
     }
 
     pub(crate) fn resolver(&self) -> &SymbolResolver {
@@ -354,8 +334,6 @@ impl Broker for NubraBroker {
             margin: true,
             gtt: false,
             streaming: true,
-            // The order-update stream, offered by
-            // `NubraBroker::order_socket`, served through `Broker::create_order_feed`.
             order_feed: true,
             depth_levels: &[5],
         }
@@ -499,7 +477,14 @@ impl Broker for NubraBroker {
     }
 
     fn create_order_feed(&self, auth: &AuthToken) -> Result<OrderFeed> {
-        Ok(OrderFeed::Socket(self.order_socket(auth)?))
+        if auth.raw().trim().is_empty() {
+            return Err(session_expired());
+        }
+        Ok(OrderFeed::Socket(Box::new(streaming::NubraOrderFeed::new(
+            self.api.clone(),
+            auth.clone(),
+            self.symbols.clone(),
+        ))))
     }
 
     fn create_feed(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {
@@ -507,31 +492,8 @@ impl Broker for NubraBroker {
             return Err(session_expired());
         }
         Ok(Box::new(streaming::NubraFeed::new(
-            &self.market_ws_url,
-            auth.raw(),
-            self.symbols.clone(),
-        )))
-    }
-}
-
-impl NubraBroker {
-    /// The order-update stream (web `streaming/nubra_order_adapter.py`).
-    /// Not part of the `Broker` trait yet (upstox and angel expose theirs
-    /// the same way). The socket URL comes from `GET /userinfo` on every
-    /// (re)connect, which a `BrokerFeed` cannot do synchronously, so the
-    /// feed runs behind the loopback relay (`common::relay`).
-    pub fn order_socket(&self, auth: &AuthToken) -> Result<Box<dyn BrokerFeed>> {
-        if auth.raw().trim().is_empty() {
-            return Err(session_expired());
-        }
-        Ok(Box::new(streaming::NubraOrderFeed::new(
-            streaming::OrderUpstream {
-                http: self.api.http.clone(),
-                base_url: self.api.base_url.clone(),
-                fallback_url: self.order_ws_fallback.clone(),
-                session: crate::security::Secret::new(auth.raw()),
-            },
-            self.symbols.clone(),
+            self.api.clone(),
+            auth.clone(),
         )))
     }
 }

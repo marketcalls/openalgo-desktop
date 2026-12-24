@@ -688,7 +688,7 @@ pub struct Funds {
 
 /// An instrument in OpenAlgo terms. Replaces the old `(String, String)`
 /// tuple whose order was ambiguous (audit 0.4).
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct QuoteKey {
     pub exchange: String,
     pub symbol: String,

@@ -93,17 +93,21 @@ impl Instrument {
 }
 
 /// What to ask Nubra for, `None` when the symbol is not in the master.
+pub(super) fn resolve(b: &NubraBroker, key: &QuoteKey) -> Option<Instrument> {
+    identified(key, &b.resolver().token(&key.symbol, &key.exchange)?)
+}
+
+/// What to ask Nubra for, from a symbol's master token.
 ///
 /// An index's token is its `INDEX_SYMBOL`. A table downloaded by 1.0.14 or
 /// earlier holds another name there, which V2 knows for some indices only, so
 /// the listed name is worked out from the symbol too: no index waits for the
 /// next download.
-pub(super) fn resolve(b: &NubraBroker, key: &QuoteKey) -> Option<Instrument> {
-    let token = b.resolver().token(&key.symbol, &key.exchange)?;
+pub(super) fn identified(key: &QuoteKey, token: &str) -> Option<Instrument> {
     let id = if key.exchange.ends_with("_INDEX") {
         let mut names = Vec::new();
         for name in [
-            token.as_str(),
+            token,
             master_contract::index_symbol(&key.symbol),
             &key.symbol,
         ] {
@@ -113,7 +117,7 @@ pub(super) fn resolve(b: &NubraBroker, key: &QuoteKey) -> Option<Instrument> {
         }
         InstrumentId::Index(names)
     } else {
-        InstrumentId::Listed(mapping::ref_id(&token)?)
+        InstrumentId::Listed(mapping::ref_id(token)?)
     };
     Some(Instrument {
         key: key.clone(),
@@ -441,6 +445,11 @@ fn rupees(v: &Value, k: &str) -> f64 {
     num(v, k) / 100.0
 }
 
+/// A quoted item's previous close, `None` when Nubra has none for it.
+pub(super) fn previous_close(item: &Value) -> Option<f64> {
+    Some(rupees(item, "prevClosePrice")).filter(|close| *close > 0.0)
+}
+
 /// One side of the book, padded with empty levels to the five OpenAlgo shows.
 fn book_side(item: &Value, side: &str) -> Vec<DepthLevel> {
     let mut levels: Vec<DepthLevel> = item
@@ -470,7 +479,7 @@ pub(super) fn to_quote(key: &QuoteKey, item: &Value, open_interest: i64) -> Quot
         open: rupees(day, "openPrice"),
         high: rupees(day, "highPrice"),
         low: rupees(day, "lowPrice"),
-        close: rupees(item, "prevClosePrice"),
+        close: previous_close(item).unwrap_or_default(),
         volume: num(day, "bucketVolumeQuantity") as i64,
         bid: bid.price,
         bid_qty: bid.quantity,

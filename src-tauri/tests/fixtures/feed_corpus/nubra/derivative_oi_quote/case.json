@@ -1,57 +1,51 @@
 {
   "broker": "nubra",
-  "summary": "An NFO option at Quote on the index channel: Nubra's volume_oi is its open interest; the web's adapter does not publish it, the desktop does.",
+  "summary": "An NFO option at Quote: its open interest comes with its volume on the stats channel. Nubra has no previous close for it, so the quote has none.",
   "scenarios": [
     "derivative-oi",
-    "first-full-packet"
+    "first-full-packet",
+    "absent-field"
   ],
   "instruments": [
     {
-      "symbol": "NIFTY25NOV2625000CE",
+      "symbol": "NIFTY29DEC2625000CE",
       "exchange": "NFO",
       "token": "52175",
-      "brsymbol": "NIFTY25NOV2625000CE",
+      "brsymbol": "NIFTY29DEC2625000CE",
       "brexchange": "NSE",
-      "expiry": "25-NOV-26",
+      "expiry": "29-DEC-26",
       "strike": 25000.0,
       "lotsize": 75,
       "instrumenttype": "CE"
     }
   ],
+  "http": [
+    {
+      "method": "POST",
+      "path": "/marketdata/v2/entity/quotes",
+      "body": {
+        "json": {
+          "quotes": [
+            {
+              "refId": 52175
+            }
+          ]
+        }
+      }
+    }
+  ],
   "provenance": {
-    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
     "method": "web-script",
     "sources": [
-      "broker/nubra/api/nubrawebsocket.py::NubraWebSocket._decode_protobuf",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_index_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_ohlcv_data",
-      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_orderbook_data"
+      "broker/nubra/streaming/market_frames.py::read_frame",
+      "broker/nubra/streaming/nubra_adapter.py::_Stream",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter.subscribe",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._send_subscriptions",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._read_previous_closes",
+      "broker/nubra/streaming/nubra_adapter.py::NubraWebSocketAdapter._on_updates"
     ],
     "notes": []
   },
-  "deviations": [
-    {
-      "key": "oi",
-      "kind": "web-defect",
-      "reason": "Nubra's index channel carries the contract's open interest in volume_oi; the web's adapter does not publish it, the desktop does (lost data).",
-      "ref": "nubra_adapter.py _on_index_data; WebSocketMsgIndex.volume_oi",
-      "approval": "lost-data-kept",
-      "allows": [
-        [
-          "<absent>",
-          2450000
-        ]
-      ]
-    },
-    {
-      "key": "open",
-      "kind": "web-defect",
-      "reason": "Before the day bucket the web sends open 0 (ohlcv.get('open', 0)); a field the stream has not sent is left out.",
-      "ref": "nubra_adapter.py:700-715",
-      "approval": "leave-out-unsent",
-      "allows": [
-        "zero-left-out"
-      ]
-    }
-  ]
+  "deviations": []
 }

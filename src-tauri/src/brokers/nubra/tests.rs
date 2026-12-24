@@ -1,18 +1,12 @@
-//! Nubra mapping, master-contract and feed tests against payloads built
-//! from the web code (`broker/nubra/**`) and its protobuf descriptors. No
+//! Nubra mapping and master-contract tests against payloads built from the
+//! web code (`broker/nubra/**`), and the fixtures the feed tests share. No
 //! account data.
 
 use super::auth::{mask_phone, normalize_totp, totp_candidates};
 use super::mapping::{self, *};
 use super::master_contract::{parse_indexes, parse_refdata};
-use super::proto;
-use super::streaming::{self, decode_order_update, NubraFeed, OrderSession};
 use super::*;
 use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product, Validity};
-use crate::brokers::common::relay::Session;
-use crate::brokers::common::streaming::{
-    FeedEvent, FeedMode, FeedSubscription, Message, QuoteField,
-};
 use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use serde_json::{json, Value};
 
@@ -26,8 +20,14 @@ fn j(s: &str) -> Value {
     serde_json::from_str(s).unwrap()
 }
 
+/// A binary frame of `feed_frames.json`.
+pub(super) fn hexframe(name: &str) -> Vec<u8> {
+    let frames = j(fixture!("feed_frames.json"));
+    hex::decode(frames[name].as_str().unwrap()).unwrap()
+}
+
 /// The master the fixtures resolve against (built by the parser itself).
-fn symbols() -> SymbolResolver {
+pub(super) fn symbols() -> SymbolResolver {
     let mut rows = Vec::new();
     for f in [
         fixture!("refdata_nse.json"),
@@ -76,11 +76,6 @@ fn order(pt: PriceType, action: Action, price: f64, trigger: f64) -> ResolvedOrd
         amo: false,
         instrument: row("RELIANCE", "NSE", "72329"),
     }
-}
-
-fn hexframe(name: &str) -> Vec<u8> {
-    let v = j(fixture!("feed_frames.json"));
-    hex::decode(v[name].as_str().unwrap()).unwrap()
 }
 
 // ---------------------------------------------------------------------------
@@ -448,366 +443,6 @@ fn an_index_symbol_is_read_back_from_its_openalgo_symbol() {
 }
 
 // ---------------------------------------------------------------------------
-// Feeds
-// ---------------------------------------------------------------------------
-
-fn fsub(
-    symbol: &str,
-    exchange: &str,
-    token: &str,
-    brsymbol: &str,
-    mode: FeedMode,
-) -> FeedSubscription {
-    FeedSubscription {
-        symbol: symbol.into(),
-        exchange: exchange.into(),
-        token: token.into(),
-        brsymbol: brsymbol.into(),
-        brexchange: String::new(),
-        mode,
-        depth: 5,
-    }
-}
-
-fn texts(m: &[Message]) -> Vec<String> {
-    m.iter()
-        .map(|x| match x {
-            Message::Text(t) => t.clone(),
-            other => panic!("not text: {:?}", other),
-        })
-        .collect()
-}
-
-#[test]
-fn subscribe_frames_carry_the_token_and_web_shapes() {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    let frames = texts(&f.subscribe_frames(&[
-        fsub("NIFTY", "NSE_INDEX", "NIFTY", "NIFTY", FeedMode::Quote),
-        fsub("RELIANCE", "NSE", "72329", "RELIANCE", FeedMode::Depth),
-        fsub("SENSEX", "BSE_INDEX", "SENSEX", "SENSEX", FeedMode::Ltp),
-    ]));
-    assert_eq!(
-        frames,
-        [
-            r#"batch_subscribe TOK index {"instruments":[],"indexes":["SENSEX"]} BSE"#,
-            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["SENSEX"]} 1d BSE"#,
-            r#"batch_subscribe TOK index {"instruments":[],"indexes":["NIFTY","RELIANCE"]} NSE"#,
-            r#"batch_subscribe TOK index_bucket {"instruments":[],"indexes":["NIFTY","RELIANCE"]} 1d NSE"#,
-            r#"batch_subscribe TOK orderbook {"instruments":[72329],"indexes":[]}"#,
-            "batch_subscribe TOK orderbook_depth 5",
-        ]
-    );
-    assert_eq!(f.tracked(), 3);
-    let un = texts(&f.unsubscribe_frames(&[fsub(
-        "RELIANCE",
-        "NSE",
-        "72329",
-        "RELIANCE",
-        FeedMode::Depth,
-    )]));
-    assert_eq!(
-        un,
-        [
-            r#"batch_unsubscribe TOK index {"instruments":[],"indexes":["RELIANCE"]} NSE"#,
-            r#"batch_unsubscribe TOK index_bucket {"instruments":[],"indexes":["RELIANCE"]} 1d NSE"#,
-            r#"batch_unsubscribe TOK orderbook {"instruments":[72329],"indexes":[]}"#,
-        ]
-    );
-    assert_eq!(f.tracked(), 2);
-    assert_eq!(
-        streaming::subscription_name(&fsub("NIFTYIT", "NSE_INDEX", "X", "NIFTYIT", FeedMode::Ltp)),
-        "NIFTYIT"
-    );
-}
-
-#[test]
-fn ws_request_sends_bearer_and_device_id() {
-    let f = NubraFeed::new(
-        "wss://api.nubra.io/apibatch/ws",
-        "TOK",
-        SymbolResolver::new(),
-    );
-    let r = f.ws_request().unwrap();
-    assert_eq!(r.headers()["Authorization"], "Bearer TOK");
-    assert_eq!(r.headers()["x-device-id"], "OPENALGO");
-    assert!(f.heartbeat().is_some());
-}
-
-#[test]
-fn index_frames_tick_indices_and_instruments() {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    f.subscribe_frames(&[
-        fsub("NIFTY", "NSE_INDEX", "NIFTY", "NIFTY", FeedMode::Quote),
-        fsub("RELIANCE", "NSE", "72329", "RELIANCE", FeedMode::Ltp),
-    ]);
-    // WebSocketMsgIndex: 1 indexname, 3 index_value, 4 high, 5 low,
-    // 7 changepercent (float), 9 prev_close, 10 exchange (paise).
-    let ev = f.parse(&Message::Binary(hexframe("index")));
-    assert_eq!(ev.len(), 2);
-    let FeedEvent::Tick(n) = &ev[0] else { panic!() };
-    assert_eq!(
-        (n.symbol.as_str(), n.exchange.as_str(), n.mode),
-        ("NIFTY", "NSE_INDEX", 2)
-    );
-    assert_eq!(
-        (n.ltp, n.high, n.low, n.close),
-        (25012.35, 25100.0, 24900.5, 24888.0)
-    );
-    assert_eq!(n.change, 124.35);
-    let FeedEvent::Tick(r) = &ev[1] else { panic!() };
-    // An index-channel message is a Quote packet whatever the
-    // subscription (carrier: the packet's mode); the bridge serves LTP
-    // holders their LTP frame from it.
-    assert_eq!((r.symbol.as_str(), r.mode, r.ltp), ("RELIANCE", 2, 1426.5));
-
-    // WebSocketMsgIndexBucket: 5 open after the index channel is live only
-    // contributes the open.
-    let ev = f.parse(&Message::Binary(hexframe("bucket")));
-    assert!(ev.is_empty());
-    let ev = f.parse(&Message::Binary(hexframe("index")));
-    let FeedEvent::Tick(n) = &ev[0] else { panic!() };
-    assert_eq!(n.open, 24900.0);
-}
-
-#[test]
-fn bucket_alone_drives_an_index_quote() {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    f.subscribe_frames(&[fsub(
-        "NIFTY",
-        "NSE_INDEX",
-        "NIFTY",
-        "NIFTY",
-        FeedMode::Quote,
-    )]);
-    let ev = f.parse(&Message::Binary(hexframe("bucket")));
-    let FeedEvent::Tick(n) = &ev[0] else { panic!() };
-    assert_eq!(
-        (n.ltp, n.open, n.high, n.low, n.volume),
-        (25012.35, 24900.0, 25100.0, 24890.0, 5)
-    );
-}
-
-#[test]
-fn order_book_frames_tick_and_depth() {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    f.subscribe_frames(&[fsub(
-        "RELIANCE",
-        "NSE",
-        "72329",
-        "RELIANCE",
-        FeedMode::Depth,
-    )]);
-    // WebSocketMsgOptionChainItem: 12 oi, 14 ref_id.
-    assert!(f.parse(&Message::Binary(hexframe("greeks"))).is_empty());
-    // WebSocketMsgOrderBook: 3 bids / 4 asks {1 price, 2 qty, 3 orders},
-    // 5 ltp, 6 ltq, 7 volume, 8 ref_id.
-    let ev = f.parse(&Message::Binary(hexframe("orderbook")));
-    assert_eq!(ev.len(), 2);
-    let FeedEvent::Tick(t) = &ev[0] else { panic!() };
-    assert_eq!(
-        (t.ltp, t.last_quantity, t.volume, t.oi),
-        (1426.5, 10, 1234567, 987654)
-    );
-    let FeedEvent::Depth(d) = &ev[1] else {
-        panic!()
-    };
-    assert_eq!(d.buy.len(), 5);
-    assert_eq!(
-        (d.buy[0].price, d.buy[0].quantity, d.buy[0].orders),
-        (1426.0, 100, 1)
-    );
-    assert_eq!(d.sell[4].price, 1427.2);
-    assert_eq!((d.total_buy_quantity, d.total_sell_quantity), (510, 1010));
-
-    // Mode change keeps the channels and changes the shape.
-    let frames = f.mode_change_frames(
-        &fsub("RELIANCE", "NSE", "72329", "RELIANCE", FeedMode::Depth),
-        &fsub("RELIANCE", "NSE", "72329", "RELIANCE", FeedMode::Quote),
-    );
-    assert!(frames.is_empty());
-    let ev = f.parse(&Message::Binary(hexframe("orderbook")));
-    assert_eq!(ev.len(), 1);
-}
-
-/// A feed corpus frame: `#` comment lines, then hex.
-fn corpus_frame(text: &str) -> Message {
-    let hex: String = text
-        .lines()
-        .filter(|l| !l.starts_with('#'))
-        .flat_map(str::split_whitespace)
-        .collect();
-    Message::Binary(hex::decode(hex).unwrap())
-}
-
-macro_rules! corpus {
-    ($case:literal, $frame:literal) => {
-        corpus_frame(include_str!(concat!(
-            "../../../tests/fixtures/feed_corpus/nubra/",
-            $case,
-            "/frames/",
-            $frame
-        )))
-    };
-}
-
-fn rel_depth_feed() -> NubraFeed {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    f.subscribe_frames(&[fsub("RELIANCE", "NSE", "2885", "RELIANCE", FeedMode::Depth)]);
-    f
-}
-
-fn quote_of(ev: &[FeedEvent]) -> crate::brokers::common::streaming::NormalizedTick {
-    ev.iter()
-        .find_map(|e| match e {
-            FeedEvent::Tick(t) => Some(t.clone()),
-            _ => None,
-        })
-        .unwrap_or_else(|| panic!("no tick: {:?}", ev))
-}
-
-/// R107-06: a book with no resting orders takes the best bid and ask off
-/// the Quote; the bridge, which keeps a `None` as the last value, must be
-/// told they are gone. One side alone goes the same way.
-#[test]
-fn a_book_that_empties_a_side_takes_its_best_price_off_the_quote() {
-    let mut f = rel_depth_feed();
-    let first = quote_of(&f.parse(&corpus!("quote_and_depth_book_clear", "book.hex")));
-    assert_eq!(
-        (first.extras.bid_price, first.extras.ask_price),
-        (Some(1301.0), Some(1301.5))
-    );
-    let empty = quote_of(&f.parse(&corpus!("quote_and_depth_book_clear", "book_empty.hex")));
-    let kept = first.extras.overlay(empty.extras);
-    assert_eq!((kept.bid_price, kept.ask_price), (None, None));
-
-    let mut f = rel_depth_feed();
-    let first = quote_of(&f.parse(&corpus!("one_sided_book_clear", "book.hex")));
-    let bids_only = quote_of(&f.parse(&corpus!("one_sided_book_clear", "book_bids_only.hex")));
-    let kept = first.extras.overlay(bids_only.extras);
-    assert_eq!((kept.bid_price, kept.ask_price), (Some(1301.1), None));
-}
-
-/// R107-11: an order book before the first trade still reaches the Depth
-/// holder, without an LTP of its own; no quote goes out for it.
-#[test]
-fn a_book_before_the_first_trade_still_reaches_depth() {
-    let mut f = rel_depth_feed();
-    let ev = f.parse(&corpus!("book_before_price", "book_no_ltp.hex"));
-    let [FeedEvent::Depth(d)] = &ev[..] else {
-        panic!("the book alone: {:?}", ev)
-    };
-    assert!(d.absent.contains(QuoteField::Ltp));
-    assert_eq!(
-        (d.buy.len(), d.buy[0].price, d.buy[0].quantity),
-        (1, 1301.0, 10)
-    );
-    assert!(d.sell.is_empty());
-    // After a reconnect the state starts again: the same book, no LTP.
-    let mut f = rel_depth_feed();
-    f.parse(&corpus!("book_first_after_reconnect", "book.hex"));
-    f.on_connected();
-    f.subscribe_frames(&[fsub("RELIANCE", "NSE", "2885", "RELIANCE", FeedMode::Depth)]);
-    let ev = f.parse(&corpus!("book_first_after_reconnect", "book_no_ltp.hex"));
-    let [FeedEvent::Depth(d)] = &ev[..] else {
-        panic!("the book alone: {:?}", ev)
-    };
-    assert!(d.absent.contains(QuoteField::Ltp));
-}
-
-#[test]
-fn feed_refusal_and_noise() {
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    assert!(matches!(
-        f.parse(&Message::Text("Invalid Token".into()))[..],
-        [FeedEvent::AuthFailed(_)]
-    ));
-    assert!(f.parse(&Message::Binary(vec![1, 2, 3])).is_empty());
-    assert!(f.parse(&Message::Text("OK".into())).is_empty());
-    // Frames for instruments nobody subscribed are dropped.
-    assert!(f.parse(&Message::Binary(hexframe("orderbook"))).is_empty());
-}
-
-#[test]
-fn order_updates_decode_and_resolve() {
-    let s = symbols();
-    let u = decode_order_update(&hexframe("order"), &s).unwrap();
-    assert_eq!(u.orderid, "1234567890");
-    assert_eq!(
-        (u.symbol.as_str(), u.exchange.as_str()),
-        ("RELIANCE", "NSE")
-    );
-    assert_eq!(
-        (u.action.as_str(), u.order_status.as_str()),
-        ("BUY", "complete")
-    );
-    assert_eq!((u.pricetype.as_str(), u.product.as_str()), ("LIMIT", "MIS"));
-    assert_eq!(
-        (u.quantity, u.filled_quantity, u.pending_quantity),
-        (10, 10, 0)
-    );
-    assert_eq!(u.price, 1427.0);
-    // tradeFill price wins over the average.
-    assert_eq!(u.average_price, 1426.55);
-    assert_eq!(u.rejection_reason, "");
-
-    let r = decode_order_update(&hexframe("order_rejected"), &s).unwrap();
-    assert_eq!(r.order_status, "rejected");
-    assert_eq!(r.rejection_reason, "Insufficient funds");
-    // Known ref id: the OpenAlgo symbol from the master contract.
-    assert_eq!(
-        (r.symbol.as_str(), r.exchange.as_str()),
-        ("NIFTY27OCT2625000CE", "NFO")
-    );
-    // Unknown ref id: the broker symbol, exchange folded for an option.
-    let unknown = decode_order_update(&hexframe("order_rejected"), &SymbolResolver::new()).unwrap();
-    assert_eq!(
-        (unknown.symbol.as_str(), unknown.exchange.as_str()),
-        ("NIFTY26OCT25000CE", "NFO")
-    );
-    assert_eq!(
-        (r.action.as_str(), r.product.as_str(), r.pricetype.as_str()),
-        ("SELL", "CNC", "MARKET")
-    );
-    assert_eq!(r.pending_quantity, 5);
-
-    // Market frames are not order updates.
-    assert!(decode_order_update(&hexframe("index"), &s).is_none());
-    assert_eq!(streaming::order_status(4), "trigger pending");
-    assert_eq!(streaming::order_status(6), "expired");
-    assert_eq!(streaming::order_status(99), "open");
-}
-
-#[test]
-fn order_session_subscribes_and_detects_refusal() {
-    let mut s = OrderSession::new("TOK");
-    assert_eq!(
-        texts(&s.on_open()),
-        ["subscribe TOK notifications notification"]
-    );
-    let step = s.on_upstream(Message::Text("Invalid Token".into()));
-    assert!(step.auth_failed.is_some());
-    let step = s.on_upstream(Message::Binary(vec![1]));
-    assert_eq!(step.down.len(), 1);
-    assert!(s.on_upstream(Message::Text("OK".into())).down.is_empty());
-}
-
-#[test]
-fn wire_walker_handles_truncation() {
-    assert!(proto::decode_fields(&[0x08]).is_none());
-    assert!(proto::decode_fields(&[0x0a, 0x05, 0x01]).is_none());
-    assert!(proto::decode_fields(&[0x0b]).is_none());
-    let f = proto::decode_fields(&[0x08, 0x96, 0x01, 0x15, 1, 0, 0, 0]).unwrap();
-    assert_eq!(proto::first_int(&f, 1), 150);
-    assert_eq!(proto::first_int(&f, 2), 1);
-    assert_eq!(proto::first_str(&f, 9), "");
-    let wrapped = proto::wrap("BatchWebSocketGreeksMessage", vec![]);
-    assert!(matches!(
-        proto::decode_market(&wrapped),
-        Some(proto::MarketFrame::Greeks(_))
-    ));
-}
-
-// ---------------------------------------------------------------------------
 // Identity and auth helpers
 // ---------------------------------------------------------------------------
 
@@ -857,5 +492,6 @@ fn identity_and_capabilities() {
     assert_eq!(b.supported_exchanges().len(), 7);
     assert!(b.create_feed(&AuthToken::new("")).is_err());
     assert!(b.create_feed(&AuthToken::new("tok")).is_ok());
-    assert!(b.order_socket(&AuthToken::new("tok")).is_ok());
+    assert!(b.create_order_feed(&AuthToken::new("")).is_err());
+    assert!(b.create_order_feed(&AuthToken::new("tok")).is_ok());
 }

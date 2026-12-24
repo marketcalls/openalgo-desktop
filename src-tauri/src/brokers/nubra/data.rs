@@ -1,7 +1,6 @@
 //! Quotes, depth and history as the `Broker` trait asks for them (web
 //! `api/data.py`), read through [`super::market_data_v2`] and
-//! [`super::history_v2`]. The names of the V1 market socket
-//! ([`super::streaming`]) are here too until the feed moves to V2.
+//! [`super::history_v2`].
 
 use super::market_data_v2::{
     not_in_master, not_known, read_items, read_open_interest, resolve, to_depth, to_quote,
@@ -11,25 +10,6 @@ use super::NubraBroker;
 use crate::brokers::types::*;
 use crate::error::Result;
 use serde_json::Value;
-
-/// web `INDEX_NAME_MAP`: feed `indexname` (upper) -> OpenAlgo symbol.
-pub const INDEX_NAME_MAP: &[(&str, &str)] = &[
-    ("NIFTY 50", "NIFTY"),
-    ("NIFTY BANK", "BANKNIFTY"),
-    ("NIFTY FINANCIAL SERVICES", "FINNIFTY"),
-    ("BSE SENSEX", "SENSEX"),
-    ("BSE SENSEX 50", "SENSEX50"),
-];
-
-/// Feed name -> the name it is cached under (upper case, mapped).
-pub fn feed_name(name: &str) -> String {
-    let up = name.trim().to_ascii_uppercase();
-    INDEX_NAME_MAP
-        .iter()
-        .find(|(k, _)| *k == up)
-        .map(|(_, v)| v.to_string())
-        .unwrap_or(up)
-}
 
 /// The length of one intraday candle in seconds (web
 /// `_INTRADAY_SECONDS`); `None` for D, W and M.
@@ -45,16 +25,6 @@ pub(crate) fn intraday_seconds(interval: &str) -> Option<i64> {
         "1h" => 3600,
         _ => return None,
     })
-}
-
-/// Market-socket exchange for an OpenAlgo exchange (web
-/// `NubraExchangeMapper`).
-pub fn ws_exchange(exchange: &str) -> &'static str {
-    match exchange {
-        "BSE" | "BFO" | "BSE_INDEX" => "BSE",
-        "MCX" => "MCX",
-        _ => "NSE",
-    }
 }
 
 /// One symbol's raw V2 quote and its open interest, or the refusal saying what

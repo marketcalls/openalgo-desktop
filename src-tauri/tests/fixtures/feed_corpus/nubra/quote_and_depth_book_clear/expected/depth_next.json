@@ -1,0 +1,24 @@
+{
+  "broker": "nubra",
+  "data": {
+    "close": 1298.0,
+    "depth": {
+      "buy": [],
+      "sell": []
+    },
+    "exchange": "NSE",
+    "last_quantity": 2,
+    "ltp": 1301.25,
+    "mode": "full",
+    "prev_close": 1298.0,
+    "symbol": "RELIANCE",
+    "timestamp": 1797999003000,
+    "total_buy_quantity": 0,
+    "total_sell_quantity": 0,
+    "volume": 50010
+  },
+  "exchange": "NSE",
+  "mode": 3,
+  "symbol": "RELIANCE",
+  "type": "market_data"
+}

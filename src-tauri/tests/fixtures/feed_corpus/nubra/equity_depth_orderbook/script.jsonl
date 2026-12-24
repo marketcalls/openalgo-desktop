@@ -1,6 +1,12 @@
 {"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "RELIANCE", "exchange": "NSE"}], "mode": 3, "depth": 5}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "RELIANCE", "exchange": "NSE", "status": "success", "mode": "Depth", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"RELIANCE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[2885],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}], "note": "The desktop rides the index channel too, for every mode (the web: order book only for Depth)."}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[2885],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[2885]}"}, {"text": "subscribe orderbook {\"refIds\":[2885]}"}, {"text": "subscribe stats {\"refIds\":[2885]}"}], "note": "The web asks for candle only when a Quote client holds the symbol; the desktop holds a symbol once, at its richest mode, and one may."}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/fast_stats_day.hex"}
+{"step": "silence", "client": "a", "note": "No book yet, so nothing for a Depth holder, as on the web."}
 {"step": "push", "frame": "frames/book.hex"}
 {"step": "receive", "client": "a", "frame": "expected/depth.json"}
+{"step": "push", "frame": "frames/fast_next.hex"}
+{"step": "receive", "client": "a", "frame": "expected/depth_next_price.json"}
 {"step": "push", "frame": "frames/book_empty.hex"}
-{"step": "receive", "client": "a", "frame": "expected/depth_empty.json", "note": "An empty book: five zero levels a side on both."}
+{"step": "receive", "client": "a", "frame": "expected/depth_empty.json"}

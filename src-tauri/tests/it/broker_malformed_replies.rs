@@ -514,7 +514,7 @@ async fn fivepaisa() {
 async fn nubra() {
     use openalgo_desktop_lib::brokers::nubra::NubraBroker;
     let f = fake().await;
-    let b = NubraBroker::with_urls(symbols(), &f.base, "ws://127.0.0.1:1").with_fast_timings();
+    let b = NubraBroker::with_base_url(symbols(), &f.base).with_fast_timings();
     let c = Corpus {
         malformed: &[
             ("a portfolio without positions", r#"{"portfolio":{}}"#),

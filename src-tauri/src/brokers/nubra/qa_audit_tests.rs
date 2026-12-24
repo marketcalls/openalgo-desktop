@@ -1,23 +1,19 @@
 //! Ports of the web's Nubra QA-audit tests (openalgo#2798, #2810):
 //! `test_nubra_master_contract.py`, the session cases of
-//! `test_nubra_history.py`, `test_nubra_websocket_subscriptions.py` and
-//! `test_nubra_margin.py`, their inputs as JSON fixtures under
-//! `tests/fixtures/brokers/nubra/qa_audit/`. Feed frames are built here with
-//! nanosecond timestamps and broker names.
+//! `test_nubra_history.py` and `test_nubra_margin.py`, their inputs as JSON
+//! fixtures under `tests/fixtures/brokers/nubra/qa_audit/`; and what reaches
+//! the log.
 
 use super::master_contract::{missing_segments, newest_listing_wins, parse_indexes, parse_refdata};
-use super::proto;
-use super::streaming::{self, NubraFeed};
 use super::{mapping, NubraBroker};
 use crate::brokers::common::history::{keep_session_candles, session_exchange};
 use crate::brokers::common::streaming::{
-    BrokerFeed, FeedEvent, FeedMode, FeedSubscription, Message,
+    FeedMode, FeedSubscription, Message, OrderFeed, PrepareError,
 };
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::brokers::types::{Candle, HistoryRequest, QuoteKey, SymbolData};
 use crate::brokers::Broker;
 use chrono::{NaiveDate, NaiveTime};
-use prost::Message as _;
 use serde_json::Value;
 
 macro_rules! fixture {
@@ -258,201 +254,6 @@ fn margin_amounts_are_converted_from_paise_to_rupees() {
 }
 
 // ---------------------------------------------------------------------------
-// Feed (test_nubra_websocket_subscriptions.py)
-// ---------------------------------------------------------------------------
-
-fn index_entry(name: &str, value: i64, prev_close: i64, ts: i64) -> proto::WebSocketMsgIndex {
-    proto::WebSocketMsgIndex {
-        indexname: name.into(),
-        timestamp: ts,
-        index_value: value,
-        high_index_value: value + 500,
-        low_index_value: value - 500,
-        prev_close,
-        exchange: "NSE".into(),
-        ..Default::default()
-    }
-}
-
-fn index_frame(entries: Vec<proto::WebSocketMsgIndex>) -> Vec<u8> {
-    let m = proto::BatchWebSocketIndexMessage {
-        timestamp: 0,
-        indexes: entries,
-        instruments: Vec::new(),
-    };
-    proto::wrap("BatchWebSocketIndexMessage", m.encode_to_vec())
-}
-
-fn listed() -> Vec<FeedSubscription> {
-    let v = j(fixture!("feed.json"));
-    v["listed"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|r| FeedSubscription {
-            symbol: r["symbol"].as_str().unwrap().into(),
-            exchange: r["exchange"].as_str().unwrap().into(),
-            token: r["token"].as_str().unwrap().into(),
-            brsymbol: r["brsymbol"].as_str().unwrap().into(),
-            brexchange: String::new(),
-            mode: FeedMode::Quote,
-            depth: 5,
-        })
-        .collect()
-}
-
-fn listed_one(symbol: &str, exchange: &str) -> FeedSubscription {
-    listed()
-        .into_iter()
-        .find(|s| s.symbol == symbol && s.exchange == exchange)
-        .unwrap()
-}
-
-fn index_names(frames: &[Message]) -> Vec<String> {
-    frames
-        .iter()
-        .filter_map(|m| match m {
-            Message::Text(t) if t.contains(" index {") => {
-                let start = t.find("\"indexes\":")? + "\"indexes\":".len();
-                let end = t[start..].find(']')? + start + 1;
-                Some(t[start..end].to_string())
-            }
-            _ => None,
-        })
-        .collect()
-}
-
-fn ticks(events: &[FeedEvent]) -> Vec<(String, String, i64)> {
-    events
-        .iter()
-        .filter_map(|e| match e {
-            FeedEvent::Tick(t) => Some((t.symbol.clone(), t.exchange.clone(), t.timestamp_ms)),
-            _ => None,
-        })
-        .collect()
-}
-
-#[test]
-fn every_symbol_is_subscribed_under_its_broker_symbol() {
-    for s in listed() {
-        let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-        let names = index_names(&f.subscribe_frames(std::slice::from_ref(&s)));
-        assert_eq!(names, [format!("[\"{}\"]", s.brsymbol)], "{}", s.symbol);
-        assert_eq!(streaming::subscription_name(&s), s.brsymbol);
-    }
-    // Indices by their short name, never the display name Nubra now
-    // refuses with "invalid request body" (openalgo#2810).
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    let frames = f.subscribe_frames(&[
-        listed_one("NIFTY", "NSE_INDEX"),
-        listed_one("SENSEX", "BSE_INDEX"),
-    ]);
-    let names = index_names(&frames);
-    assert_eq!(names, [r#"["SENSEX"]"#, r#"["NIFTY"]"#]);
-    assert!(frames
-        .iter()
-        .all(|m| !matches!(m, Message::Text(t) if t.contains("Nifty") || t.contains("Bse "))));
-}
-
-#[test]
-fn an_instrument_streams_under_its_broker_symbol_in_milliseconds() {
-    for (symbol, exchange) in [
-        ("CRUDEOIL18DEC26FUT", "MCX"),
-        ("NIFTY29DEC26FUT", "NFO"),
-        ("RELIANCE", "NSE"),
-    ] {
-        let s = listed_one(symbol, exchange);
-        let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-        f.subscribe_frames(std::slice::from_ref(&s));
-        let raw = index_frame(vec![index_entry(
-            &s.brsymbol,
-            2_595_230,
-            2_601_670,
-            1_797_249_462_000_000_000,
-        )]);
-        let ev = f.parse(&Message::Binary(raw));
-        assert_eq!(
-            ticks(&ev),
-            [(symbol.to_string(), exchange.to_string(), 1_797_249_462_000)],
-            "{symbol}"
-        );
-    }
-}
-
-#[test]
-fn an_index_tick_streams_under_the_name_nubra_sent_it_with() {
-    let v = j(fixture!("feed.json"));
-    for case in v["index_ticks"].as_array().unwrap() {
-        let (symbol, exchange) = (
-            case["symbol"].as_str().unwrap(),
-            case["exchange"].as_str().unwrap(),
-        );
-        let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-        f.subscribe_frames(&[listed_one(symbol, exchange)]);
-        let sent_as = case["sent_as"].as_str().unwrap();
-        let ev = f.parse(&Message::Binary(index_frame(vec![index_entry(
-            sent_as,
-            2_595_230,
-            2_601_670,
-            1_797_000_000_000,
-        )])));
-        assert_eq!(
-            ticks(&ev),
-            [(symbol.to_string(), exchange.to_string(), 1_797_000_000_000)],
-            "{sent_as}"
-        );
-    }
-    // A tick for an index nobody holds is ignored.
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    f.subscribe_frames(&[listed_one("NIFTY", "NSE_INDEX")]);
-    let ev = f.parse(&Message::Binary(index_frame(vec![index_entry(
-        "SENSEX", 8_000_000, 7_990_000, 0,
-    )])));
-    assert!(ticks(&ev).is_empty());
-}
-
-#[test]
-fn a_feed_timestamp_is_published_as_epoch_milliseconds() {
-    let v = j(fixture!("feed.json"));
-    for pair in v["timestamps"].as_array().unwrap() {
-        let (sent, want) = (pair[0].as_i64().unwrap(), pair[1].as_i64().unwrap());
-        assert_eq!(streaming::message_time(sent), want, "{sent}");
-    }
-    // A missing stamp is the time of receipt.
-    let before = chrono::Utc::now().timestamp_millis();
-    let now = streaming::message_time(0);
-    assert!(now >= before && now - before < 60_000);
-}
-
-#[test]
-fn unsubscribing_drops_the_symbols_cached_ticks() {
-    // web openalgo#2810: the tick caches grew with every symbol of the
-    // day. Here the merged state lives with the subscription and goes
-    // with it, and nothing for a dropped symbol is published again.
-    let mut f = NubraFeed::new("wss://x", "TOK", SymbolResolver::new());
-    let (tcs, rel) = (listed_one("TCS", "NSE"), listed_one("RELIANCE", "NSE"));
-    f.subscribe_frames(&[tcs.clone(), rel.clone()]);
-    let frame = index_frame(vec![
-        index_entry("TCS", 400_000, 399_000, 0),
-        index_entry("RELIANCE", 142_650, 142_000, 0),
-    ]);
-    assert_eq!(ticks(&f.parse(&Message::Binary(frame.clone()))).len(), 2);
-    let un = f.unsubscribe_frames(std::slice::from_ref(&tcs));
-    assert_eq!(index_names(&un), [r#"["TCS"]"#]);
-    assert_eq!(f.tracked(), 1);
-    let left: Vec<String> = ticks(&f.parse(&Message::Binary(frame)))
-        .into_iter()
-        .map(|t| t.0)
-        .collect();
-    assert_eq!(left, ["RELIANCE"]);
-    // No greeks channel is ever subscribed, so none is left to revive.
-    let all = f.subscribe_frames(&listed());
-    assert!(all
-        .iter()
-        .all(|m| !matches!(m, Message::Text(t) if t.contains("greeks"))));
-}
-
-// ---------------------------------------------------------------------------
 // Logs (web openalgo#2810: the session token in subscribe and login lines)
 // ---------------------------------------------------------------------------
 
@@ -471,8 +272,9 @@ impl std::io::Write for LogBuf {
     }
 }
 
-/// Every subscribe and unsubscribe frame carries the session token, and every
-/// request its header; none of it is logged, at any level this crate logs at.
+/// Both sockets have the session token in their address, the order socket in its
+/// first frame too, and every request in its header; none of it is logged, at
+/// any level this crate logs at.
 #[tokio::test]
 async fn no_session_token_reaches_the_log() {
     const TOKEN: &str = "SENTINELSESSION9f3a";
@@ -488,26 +290,15 @@ async fn no_session_token_reaches_the_log() {
         .with_writer(move || writer.clone())
         .finish();
     // Thread-local: the test runtime is single-threaded.
+    crate::test_log::keep_every_log_line_reachable();
     let _guard = tracing::subscriber::set_default(subscriber);
 
-    let mut f = NubraFeed::new("wss://x", TOKEN, SymbolResolver::new());
-    let frames = f.subscribe_frames(&listed());
-    assert!(
-        frames
-            .iter()
-            .any(|m| matches!(m, Message::Text(t) if t.contains(TOKEN))),
-        "the check must be real"
-    );
-    f.unsubscribe_frames(&listed());
-    f.parse(&Message::Text("Invalid Token".into()));
-
-    // A quote and a history whose requests fail.
+    // Nothing Nubra is asked for here can be reached.
     let symbols = SymbolResolver::new();
     symbols.load(parse_indexes(
         "EXCHANGE,INDEX_SYMBOL,ZANSKAR_INDEX_SYMBOL,INDEX_NAME\nNSE,NIFTY,NIFTY,Nifty 50\n",
     ));
-    let b = NubraBroker::with_urls(symbols, "http://127.0.0.1:1", "ws://127.0.0.1:1")
-        .with_fast_timings();
+    let b = NubraBroker::with_base_url(symbols, "http://127.0.0.1:1").with_fast_timings();
     let auth = crate::brokers::types::AuthToken::new(TOKEN);
     let key = QuoteKey::new("NSE_INDEX", "NIFTY");
     assert!(b.get_quote(&auth, &key).await.is_err());
@@ -520,11 +311,38 @@ async fn no_session_token_reaches_the_log() {
     };
     assert!(b.get_history(&auth, &req).await.is_err());
 
+    // Both sockets, sent back the token they were opened with, and the price
+    // feed's read of a previous close.
+    let mut prices = b.create_feed(&auth).unwrap();
+    let OrderFeed::Socket(mut orders) = b.create_order_feed(&auth).unwrap() else {
+        panic!("Nubra has an order socket")
+    };
+    for feed in [&mut prices, &mut orders] {
+        assert_eq!(feed.prepare().await, Err(PrepareError::Unavailable));
+        feed.parse(&Message::Text(format!("invalid token {TOKEN}")));
+        feed.parse(&Message::Binary(vec![0x1a, 0x05, 0x01]));
+    }
+    prices.subscribe_frames(&[FeedSubscription {
+        symbol: "NIFTY".into(),
+        exchange: "NSE_INDEX".into(),
+        token: "NIFTY".into(),
+        brsymbol: "NIFTY".into(),
+        brexchange: "NSE".into(),
+        mode: FeedMode::Quote,
+        depth: 5,
+    }]);
+    let read = std::future::poll_fn(|cx| prices.poll_aside(cx)).await;
+    assert!(read.is_empty(), "the close could not be read");
+
     let out = String::from_utf8_lossy(&buf.0.lock()).to_string();
-    assert!(
-        out.contains("Nubra market feed refused the session"),
-        "{out}"
-    );
+    for line in [
+        "Nubra's socket addresses could not be read",
+        "Nubra market data: \"invalid token <redacted>\"",
+        "Nubra order updates: \"invalid token <redacted>\"",
+        "Nubra's previous closes could not be read",
+    ] {
+        assert!(out.contains(line), "{line}:\n{out}");
+    }
     assert!(
         !out.contains(TOKEN),
         "the session token reached the log:\n{out}"

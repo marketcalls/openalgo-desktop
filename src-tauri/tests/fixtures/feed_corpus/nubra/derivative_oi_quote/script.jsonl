@@ -1,4 +1,6 @@
-{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY25NOV2625000CE", "exchange": "NFO"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY25NOV2625000CE", "exchange": "NFO", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
-{"step": "upstream_receives", "frames": [{"text": "batch_subscribe nubra-corpus-session index {\"instruments\":[],\"indexes\":[\"NIFTY25NOV2625000CE\"]} NSE"}, {"text": "batch_subscribe nubra-corpus-session index_bucket {\"instruments\":[],\"indexes\":[\"NIFTY25NOV2625000CE\"]} 1d NSE"}, {"text": "batch_subscribe nubra-corpus-session orderbook {\"instruments\":[52175],\"indexes\":[]}"}, {"text": "batch_subscribe nubra-corpus-session orderbook_depth 5"}]}
-{"step": "push", "frame": "frames/index.hex"}
+{"step": "send", "client": "a", "message": {"action": "subscribe", "symbols": [{"symbol": "NIFTY29DEC2625000CE", "exchange": "NFO"}], "mode": 2}, "reply": {"type": "subscribe", "status": "success", "subscriptions": [{"symbol": "NIFTY29DEC2625000CE", "exchange": "NFO", "status": "success", "mode": "Quote", "depth": 5, "broker": "nubra"}], "message": "Subscription processing complete", "broker": "nubra"}}
+{"step": "upstream_receives", "frames": [{"text": "subscribe candle {\"refIds\":[52175],\"bucket\":\"1d\"}"}, {"text": "subscribe fast {\"refIds\":[52175]}"}, {"text": "subscribe stats {\"refIds\":[52175]}"}]}
+{"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 1, "note": "The previous close, which no channel carries, read over REST."}
+{"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
+{"step": "push", "frame": "frames/fast_stats.hex"}
 {"step": "receive", "client": "a", "frame": "expected/quote.json"}

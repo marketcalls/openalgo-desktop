@@ -1,0 +1,11 @@
+# The volume now, sent when stats is asked for again.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+2219                  # stats (Stats, 25 bytes)
+0a17                  #   instruments (InstrumentStats, 23 bytes)
+08c516                #     ref_id = 2885
+10809cc9c292d2f1f918  #     timestamp = 1797999003000000000
+2803                  #     last_traded_quantity = 3
+30e6a607              #     vwap_price = 119654
+38e48603              #     volume_quantity = 50020

@@ -1,0 +1,18 @@
+# The first book on the new connection.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+2a27                  # orderbook (Orderbook, 39 bytes)
+0a25                  #   instruments (InstrumentOrderbook, 37 bytes)
+08c516                #     ref_id = 2885
+108090a5eee6d3f1f918  #     timestamp = 1797999060000000000
+1a08                  #     bids (OrderBookLevel, 8 bytes)
+08b4f807              #       price = 130100
+100a                  #       quantity = 10
+1801                  #       orders = 1
+2208                  #     asks (OrderBookLevel, 8 bytes)
+08e6f807              #       price = 130150
+100f                  #       quantity = 15
+1801                  #       orders = 1
+280a                  #     total_buy_quantity = 10
+300f                  #     total_sell_quantity = 15

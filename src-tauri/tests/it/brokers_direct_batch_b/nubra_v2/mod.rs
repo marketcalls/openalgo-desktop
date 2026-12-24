@@ -57,7 +57,7 @@ async fn nubra(respond: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static) 
         respond(path, &body).map(|(status, answer)| (status, answer.to_string()))
     })
     .await;
-    let broker = NubraBroker::with_urls(master(), base, "ws://127.0.0.1:1").with_fast_timings();
+    let broker = NubraBroker::with_base_url(master(), base).with_fast_timings();
     Nubra {
         broker: Arc::new(broker),
         requests,

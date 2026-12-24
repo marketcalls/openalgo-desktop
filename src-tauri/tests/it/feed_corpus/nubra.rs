@@ -1,7 +1,6 @@
-//! Nubra: the market feed (`NubraFeed`) and the order socket
-//! (`NubraOrderFeed`, behind the loopback relay), built by `NubraBroker` on
-//! the fake broker API: `GET /userinfo` names the fake order socket, as
-//! Nubra names its own.
+//! Nubra: the price feed (`NubraFeed`) and the order socket
+//! (`NubraOrderFeed`), built by `NubraBroker` on the fake broker API: `GET
+//! /userinfo` names both fake sockets, as Nubra names its own.
 
 use super::harness::{corpus_cases, Env, Feeds};
 use openalgo_desktop_lib::brokers::nubra::NubraBroker;
@@ -13,15 +12,14 @@ use std::sync::Arc;
 fn feeds(env: &Env) -> Feeds {
     env.serve_json(
         "/userinfo",
-        json!({"env_info": {"user_ws_url": env.url("orders")}}),
+        json!({"env_info": {
+            "market_v2_ws_url": env.url("main"),
+            "order_service_ws_url": env.url("orders"),
+        }}),
     );
-    let broker = Arc::new(NubraBroker::with_urls(
-        env.symbols(),
-        env.http_url(),
-        env.url("main"),
-    ));
+    let broker = Arc::new(NubraBroker::with_base_url(env.symbols(), env.http_url()));
     let auth = AuthToken::new("nubra-corpus-session");
-    Feeds::boxed(broker.create_feed(&auth).expect("the Nubra market feed"))
+    Feeds::boxed(broker.create_feed(&auth).expect("the Nubra price feed"))
         .with_order_feed(
             broker
                 .create_order_feed(&auth)
@@ -43,6 +41,8 @@ corpus_cases!(
         book_first_after_reconnect,
         equity_quote_and_ltp,
         derivative_oi_quote,
-        mcx_broker_symbol_quote
+        mcx_future_quote,
+        quote_new_day,
+        mode_change_and_release
     ]
 );

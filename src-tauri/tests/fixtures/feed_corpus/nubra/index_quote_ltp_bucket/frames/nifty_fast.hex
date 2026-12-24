@@ -1,0 +1,9 @@
+# The NIFTY index: its value.
+# One MdsWsApiBatch; prices are paise, times nanoseconds.
+0880e087ac87d2f1f918  # timestamp = 1797999000000000000
+1002                  # update_type = 2
+1a18                  # fast (Fast, 24 bytes)
+1216                  #   indexes (IndexFast, 22 bytes)
+0a054e49465459        #     index_symbol = NIFTY
+1080e087ac87d2f1f918  #     timestamp = 1797999000000000000
+188cf29a01            #     price = 2537740

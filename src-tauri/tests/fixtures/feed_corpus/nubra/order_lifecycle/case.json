@@ -1,6 +1,6 @@
 {
   "broker": "nubra",
-  "summary": "Nubra's order socket (its address from /userinfo, behind the loopback relay): the notification subscribe, then an order open, partly filled and complete, one rejected with its reason and one cancelled, each an order_update frame with the master's symbol.",
+  "summary": "Nubra's order socket (its address from /userinfo): the subscribe, then an order open, partly filled and complete, one rejected with its reason and one cancelled, each an order_update frame with the master's symbol.",
   "scenarios": [
     "order-open",
     "order-partial-fill",
@@ -18,14 +18,14 @@
     }
   ],
   "provenance": {
-    "web_sha": "5bc37c2d9ba9d0c291655d586babb1bae7ed6b2a",
+    "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
     "method": "web-script",
     "sources": [
       "broker/nubra/streaming/nubra_order_adapter.py::NubraOrderUpdateAdapter.normalize",
       "broker/nubra/streaming/nubra_order_adapter.py::_decode_fields"
     ],
     "notes": [
-      "Field numbers as the web's normalize reads them (the message is not in the web's protos)."
+      "Field numbers as the web's normalize reads them (Nubra publishes the message in its documentation only)."
     ]
   },
   "deviations": []

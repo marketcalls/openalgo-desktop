@@ -29,7 +29,6 @@
   "lint_allows": {
     "src-tauri/src/brokers/hdfcsecurities/proto.rs::clippy::derive_partial_eq_without_eq": 1,
     "src-tauri/src/brokers/hdfcsky/proto.rs::clippy::derive_partial_eq_without_eq": 1,
-    "src-tauri/src/brokers/nubra/proto.rs::clippy::derive_partial_eq_without_eq": 1,
     "src-tauri/src/brokers/upstox/proto.rs::clippy::derive_partial_eq_without_eq": 1,
     "src-tauri/src/commands/mod.rs::deprecated": 1,
     "src-tauri/src/mcp/stdio.rs::clippy::print_stderr": 1
