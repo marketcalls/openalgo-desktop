@@ -47,7 +47,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { BOOK_EVENTS, buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { arrowMayTrade } from '@/lib/trading/orderKeys'
-import { onInstrument, tellRestingStops } from '@/lib/trading/restingStops'
+import { closeMode, onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -841,10 +841,17 @@ export default function Scalping() {
   // We only surface an error here when the global handler won't (live mode or a
   // transport error), to avoid duplicate notifications.
   const doCloseAll = useCallback(async () => {
+    // Desktop (#253): what the terminal holds and the mode it is closed in, as it is sent.
+    const held = positions.filter(
+      (p) =>
+        Number(p.quantity) !== 0 &&
+        trackedKeys.has(`${p.exchange}:${p.symbol}:${(p.product || '').toUpperCase()}`)
+    )
+    const mode = closeMode()
     try {
       const res = await scalpingApi.closeAll()
       const closed = (res.results ?? []).filter((r) => r.status === 'success').map((r) => r.symbol)
-      if (closed.length > 0) void tellRestingStops((o) => closed.includes(o.symbol), appMode)
+      if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), mode)
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
@@ -853,7 +860,7 @@ export default function Scalping() {
       if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks, appMode, positions, trackedKeys])
 
   const doCancelAll = useCallback(async () => {
     try {
@@ -873,6 +880,7 @@ export default function Scalping() {
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
+      const mode = closeMode()
       try {
         const res = await scalpingApi.closeLeg({
           symbol: row.symbol,
@@ -881,7 +889,7 @@ export default function Scalping() {
           quantity: Math.abs(row.netQty),
           product: row.product,
         })
-        if (res.status === 'success') void tellRestingStops(onInstrument(row), appMode)
+        if (res.status === 'success') void tellRestingStops(onInstrument(row), mode)
         else if (appMode === 'live') {
           showToast.error(res.message ?? 'Close failed', 'orders')
         }

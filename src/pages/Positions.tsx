@@ -474,7 +474,7 @@ export default function Positions() {
 
   const handleCloseAllPositions = async () => {
     try {
-      const response = await closeAllPositionsAndTell()
+      const response = await closeAllPositionsAndTell(positions)
       if (response.status === 'success') {
         // Toast handled by close_position_event socket
         fetchPositions(true)

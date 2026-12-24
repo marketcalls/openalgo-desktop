@@ -6,12 +6,21 @@
  * there, and when it triggers with no position left it opens a new one the
  * other way. Nothing is cancelled here, because a trader may keep a stop as
  * an entry. Once a close was accepted, the order book is read and the trader
- * is told which stops are still open, in one message; a book that cannot be
- * read is said too, never passed over as "none".
+ * is told which stops are still open on what was closed, in one message; a
+ * book that cannot be read is said too, never passed over as "none". Closing
+ * half of a position from the chart tells of the stops larger than the rest.
  */
 
 import { tradingApi } from '@/api/trading'
-import { type DockOrder, parseOrder, statusTone } from '@/components/trading/dock/blotter'
+import {
+  type DockOrder,
+  num,
+  parseOrder,
+  parsePosition,
+  positionKey,
+  statusTone,
+} from '@/components/trading/dock/blotter'
+import { readServerMode } from '@/lib/serverMode'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type { ApiResponse } from '@/types/trading'
@@ -25,12 +34,22 @@ interface Instrument {
   exchange: string
 }
 
+interface HeldPosition extends Instrument {
+  product: string
+  quantity: number
+}
+
 /** How long the message stays: it names orders to look up, so longer than other toasts. */
 const SHOWN_MS = 20_000
-/** A book slower than this is told as not checked, so the trader is not left waiting. */
+/** Books slower than this are told as not checked, so the trader is not left waiting. */
 const BOOK_TIMEOUT_MS = 15_000
 /** Orders named one by one; the rest are counted. */
 const NAMED = 5
+/**
+ * How the status of a finished order starts where a broker adds to it, such as
+ * "cancelled amo". "cancel pending" and "cancellation requested" are not finished.
+ */
+const ENDED = /^(cancell?ed|rejected|expired|complete|executed)/
 
 /**
  * A stop that can still trigger. A status this app does not know counts as
@@ -38,69 +57,136 @@ const NAMED = 5
  * out can be a position.
  */
 function isRestingStop(order: DockOrder): boolean {
-  const ended = ['done', 'failed', 'off'].includes(statusTone(order.order_status))
+  const status = order.order_status
+  const ended = ['done', 'failed', 'off'].includes(statusTone(status)) || ENDED.test(status)
   return order.pricetype.startsWith('SL') && !ended
 }
 
-function inWords(order: DockOrder): string {
-  const trigger = order.trigger_price > 0 ? `, trigger ${order.trigger_price}` : ''
-  return `${order.action} ${order.quantity} ${order.product}${trigger}`
+/** A delivery sale opens no position the other way: it sells what the trader owns. */
+const sellsHoldings = (order: DockOrder) => order.product === 'CNC' && order.action === 'SELL'
+
+const nameOf = (on: Instrument) => `${on.symbol} (${on.exchange})`
+
+/** The stops one by one, by symbol where there are several; past five they are counted. */
+function inWords(stops: DockOrder[]): string {
+  const named = stops.slice(0, NAMED).map((o) => {
+    const on = stops.length > 1 ? `${nameOf(o)} ` : ''
+    const trigger = o.trigger_price > 0 ? `, trigger ${o.trigger_price}` : ''
+    return `${on}${o.action} ${o.quantity} ${o.product}${trigger}`
+  })
+  const more = stops.length > NAMED ? `; and ${stops.length - NAMED} more` : ''
+  return `${named.join('; ')}${more}.`
 }
 
-/** The order book as the server holds it now, refused if it is the other mode's. */
-async function readOrders(mode: AppMode): Promise<DockOrder[]> {
+/** What the stops do when they trigger with their position closed. */
+function whatTheyDo(stops: DockOrder[]): string {
+  const several = stops.length > 1
+  const delivery = stops.filter(sellsHoldings).length
+  if (delivery === stops.length) {
+    return `If ${several ? 'one' : 'it'} triggers, it sells from your holdings, if you have any.`
+  }
+  const opens = several
+    ? 'If one triggers while you hold no position in it, it opens a new one'
+    : 'If it triggers while you hold no position, it opens a new one'
+  return delivery > 0
+    ? `${opens}; a CNC SELL sells from your holdings instead, if you have any.`
+    : `${opens}.`
+}
+
+/** A book's rows, refused when it could not be read or is the other mode's. */
+function rowsOf<T>(answer: ApiResponse<unknown>, rows: T[] | undefined, mode: AppMode): T[] {
+  if (answer.status !== 'success' || !Array.isArray(rows)) throw new Error('no book')
+  // Sandbox answers carry mode "analyze", Live ones none. After a switch
+  // between the close and this read, the book says nothing about the close.
+  const sandbox = (answer as { mode?: string }).mode === 'analyze'
+  if (sandbox !== (mode === 'analyzer')) throw new Error('book of the other mode')
+  return rows
+}
+
+interface OpenNow {
+  stops: DockOrder[]
+  /**
+   * The quantity the sandbox still holds, by position. A close there fills
+   * before it is answered, or waits for a price with the answer still
+   * "success", so what is in its position book was not closed. Empty in Live:
+   * a broker's position book can be behind the fill.
+   */
+  held: Map<string, number>
+}
+
+async function readOpen(mode: AppMode): Promise<OpenNow> {
   const apiKey = useAuthStore.getState().apiKey
   if (!apiKey) throw new Error('no API key')
   let timer: ReturnType<typeof setTimeout> | undefined
   const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => reject(new Error('order book timed out')), BOOK_TIMEOUT_MS)
+    timer = setTimeout(() => reject(new Error('books timed out')), BOOK_TIMEOUT_MS)
   })
   try {
-    const book = await Promise.race([tradingApi.getOrders(apiKey), late])
-    const orders = book.data?.orders
-    if (book.status !== 'success' || !Array.isArray(orders)) throw new Error('no order book')
-    // Sandbox answers carry mode "analyze", Live ones none. After a switch
-    // between the close and this read, the book says nothing about the close.
-    const sandbox = (book as { mode?: string }).mode === 'analyze'
-    if (sandbox !== (mode === 'analyzer')) throw new Error('order book of the other mode')
-    return orders.map(parseOrder)
+    const books = Promise.all([
+      tradingApi.getOrders(apiKey),
+      mode === 'analyzer' ? tradingApi.getPositions(apiKey) : null,
+    ])
+    const [orders, positions] = await Promise.race([books, late])
+    const rows = positions ? rowsOf(positions, positions.data, mode).map(parsePosition) : []
+    return {
+      stops: rowsOf(orders, orders.data?.orders, mode).map(parseOrder).filter(isRestingStop),
+      held: new Map(rows.map((p) => [positionKey(p), Math.abs(p.quantity)])),
+    }
   } finally {
     clearTimeout(timer)
   }
 }
 
+function warn(title: string, description: string): void {
+  showToast.warning(title, undefined, { duration: SHOWN_MS, description })
+}
+
+function warnUnchecked(): void {
+  warn(
+    'Open stop orders could not be checked.',
+    'A stop left open after its position is closed can open a new position. Look at the order book.'
+  )
+}
+
+/**
+ * The mode a close is carried out in, for `tellRestingStops`: call it as the
+ * close is sent. Another program can switch the mode while the page is open,
+ * so the server is asked, and the page's copy stands only without an answer.
+ */
+export async function closeMode(): Promise<AppMode> {
+  const shown = useThemeStore.getState().appMode
+  return (await readServerMode()) ?? shown
+}
+
 /**
  * Tell the trader which stop orders are still open where a position was just
- * closed. `mode` is the mode the close was sent in. Never throws, and says
- * nothing when no stop is left.
+ * closed. `mode` is the mode the close was carried out in. Never throws, and
+ * says nothing when no stop is left.
  */
-export async function tellRestingStops(onClosed: OnClosed, mode: AppMode): Promise<void> {
+export async function tellRestingStops(
+  onClosed: OnClosed,
+  mode: AppMode | Promise<AppMode>
+): Promise<void> {
   let stops: DockOrder[]
   try {
-    stops = (await readOrders(mode)).filter((o) => isRestingStop(o) && onClosed(o))
+    const open = await readOpen(await mode)
+    stops = open.stops.filter((o) => onClosed(o) && !open.held.get(positionKey(o)))
   } catch {
-    showToast.warning('Open stop orders could not be checked.', undefined, {
-      duration: SHOWN_MS,
-      description:
-        'A stop left open after its position is closed can open a new position. Look at the order book.',
-    })
+    warnUnchecked()
     return
   }
   if (stops.length === 0) return
-  if (stops.length === 1) {
-    const [stop] = stops
-    showToast.warning(`A stop order is still open on ${stop.symbol}.`, undefined, {
-      duration: SHOWN_MS,
-      description: `${inWords(stop)}. If it triggers while you hold no position, it opens a new one. Cancel it in the order book if you do not want that.`,
-    })
-    return
-  }
-  const named = stops.slice(0, NAMED).map((o) => `${o.symbol} ${inWords(o)}`)
-  const more = stops.length > NAMED ? `; and ${stops.length - NAMED} more` : ''
-  showToast.warning(`${stops.length} stop orders are still open.`, undefined, {
-    duration: SHOWN_MS,
-    description: `${named.join('; ')}${more}. If one triggers while you hold no position in it, it opens a new one. Cancel those you do not want in the order book.`,
-  })
+  const one = stops.length === 1
+  warn(
+    one
+      ? `A stop order is still open on ${nameOf(stops[0])}.`
+      : `${stops.length} stop orders are still open.`,
+    `${inWords(stops)} ${whatTheyDo(stops)} ${
+      one
+        ? 'Cancel it in the order book if you do not want that.'
+        : 'Cancel those you do not want in the order book.'
+    }`
+  )
 }
 
 /** The orders on one instrument, whatever their product. */
@@ -108,11 +194,58 @@ export function onInstrument(closed: Instrument): OnClosed {
   return (order) => order.symbol === closed.symbol && order.exchange === closed.exchange
 }
 
+/**
+ * The orders on what scalping's Close All closed. Its answer names symbols
+ * without an exchange, which `open`, the page's open scalping positions, adds.
+ * A symbol the page does not hold is taken on any exchange.
+ */
+export function onSymbols(closed: readonly string[], open: readonly Instrument[]): OnClosed {
+  return (order) => {
+    const rows = open.filter((p) => p.symbol === order.symbol)
+    const here = rows.length === 0 || rows.some((p) => p.exchange === order.exchange)
+    return closed.includes(order.symbol) && here
+  }
+}
+
+/**
+ * Tell of the stops that are larger than what closing `closed` of `position`
+ * left: when such an order triggers, the rest of it opens a position the other
+ * way. `position` is as it was before the close.
+ */
+export async function tellOversizedStops(
+  position: HeldPosition,
+  closed: number,
+  mode: AppMode
+): Promise<void> {
+  const key = positionKey(position)
+  const exit = position.quantity > 0 ? 'SELL' : 'BUY'
+  let stops: DockOrder[]
+  let left: number
+  try {
+    const open = await readOpen(mode)
+    stops = open.stops.filter((o) => positionKey(o) === key && o.action === exit)
+    left = open.held.get(key) ?? Math.abs(position.quantity) - closed
+  } catch {
+    warnUnchecked()
+    return
+  }
+  if (stops.reduce((sum, o) => sum + o.quantity, 0) <= left) return
+  const rest = stops.every(sellsHoldings)
+    ? 'sells from your holdings, if you have any'
+    : 'opens a new position the other way'
+  warn(
+    stops.length === 1
+      ? `The stop order on ${nameOf(position)} is larger than your position now.`
+      : `The stop orders on ${nameOf(position)} are larger than your position now.`,
+    `${inWords(stops)} ${left} stay open. What is above that ${rest} when it triggers. Lower the quantity or cancel it in the order book.`
+  )
+}
+
 /** Square off one position, then tell of the stops left on its symbol. */
 export async function closePositionAndTell(
   position: Instrument & { product: string }
 ): Promise<ApiResponse<void>> {
-  const mode = useThemeStore.getState().appMode
+  const mode = closeMode()
   const { symbol, exchange, product } = position
   const answer = await tradingApi.closePosition(symbol, exchange, product)
   if (answer.status === 'success') void tellRestingStops(onInstrument(position), mode)
@@ -120,21 +253,27 @@ export async function closePositionAndTell(
 }
 
 /**
- * Square off every position, then tell once of every stop left: with no
- * position open there is nothing for any of them to protect. When only some
- * could be closed, the server's error names each one still open as
- * "SYMBOL (EXCHANGE): reason", and their stops are left out.
+ * Square off every position, then tell once of the stops left on what was
+ * open: `rows` is the position book as the page has it. A stop on any other
+ * symbol was there without a position, so the close did not change what it
+ * does. When only some could be closed, Live's error names each one still open
+ * as "SYMBOL (EXCHANGE): reason", and their stops are left out; the sandbox
+ * says so in its position book.
  */
-export async function closeAllPositionsAndTell(): Promise<ApiResponse<void>> {
-  const mode = useThemeStore.getState().appMode
+export async function closeAllPositionsAndTell(
+  rows: readonly HeldPosition[]
+): Promise<ApiResponse<void>> {
+  const mode = closeMode()
+  const open = rows.filter((p) => num(p.quantity) !== 0).map(onInstrument)
+  const onClosed: OnClosed = (order) => open.some((isOn) => isOn(order))
   try {
     const answer = await tradingApi.closeAllPositions()
-    if (answer.status === 'success') void tellRestingStops(() => true, mode)
+    if (answer.status === 'success') void tellRestingStops(onClosed, mode)
     return answer
   } catch (e) {
     const failed = (e as { response?: { data?: { message?: unknown } } }).response?.data?.message
     if (typeof failed === 'string' && failed.includes('could not be squared off')) {
-      void tellRestingStops((o) => !failed.includes(` ${o.symbol} (${o.exchange}):`), mode)
+      void tellRestingStops((o) => onClosed(o) && !failed.includes(` ${nameOf(o)}:`), mode)
     }
     throw e
   }

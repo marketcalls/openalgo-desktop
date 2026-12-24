@@ -493,7 +493,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-34 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-35 | `src-tauri/src/services/gtt_service.rs` | [gtt_orders](../bdd/gtt_orders.feature) | 1 of 1 |
 | FR-ORD-36 | `src/components/trading/PlaceOrderDialog.tsx` | [orders](../bdd/orders.feature) | 1 of 1 |
-| FR-ORD-37 | `src/lib/trading/restingStops.ts` | [orders](../bdd/orders.feature) | 3 of 3 |
+| FR-ORD-37 | `src/lib/trading/restingStops.ts` | [orders](../bdd/orders.feature) | 4 of 4 |
 
 ## [REST API](rest-api.md)
 

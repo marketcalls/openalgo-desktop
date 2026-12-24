@@ -22,9 +22,10 @@ const { scalping, warning, ok, HELD, stop } = vi.hoisted(() => {
     scalping: { closeAll: vi.fn(), closeLeg: vi.fn() },
     warning: vi.fn(),
     ok: (data: unknown) => async () => ({ status: 'success', data }),
-    stop: (symbol: string) => ({
+    stop: (symbol: string, exchange = 'NSE') => ({
       ...HELD,
       symbol,
+      exchange,
       orderid: symbol,
       action: 'SELL',
       pricetype: 'SL-M',
@@ -50,7 +51,7 @@ vi.mock('@/api/scalping', () => ({
 vi.mock('@/api/trading', () => ({
   tradingApi: {
     getPositions: ok([HELD]),
-    getOrders: ok({ orders: [stop('SBIN'), stop('INFY')] }),
+    getOrders: ok({ orders: [stop('SBIN'), stop('SBIN', 'BSE'), stop('INFY')] }),
     getTrades: ok([]),
     getMultiQuotes: ok([]),
   },
@@ -73,9 +74,11 @@ vi.mock('@/stores/authStore', () => {
   const useAuthStore = (select: (s: typeof state) => unknown) => select(state)
   return { useAuthStore: Object.assign(useAuthStore, { getState: () => state }) }
 })
-vi.mock('@/stores/themeStore', () => ({
-  useThemeStore: (select: (s: { appMode: string }) => unknown) => select({ appMode: 'live' }),
-}))
+vi.mock('@/stores/themeStore', () => {
+  const state = { appMode: 'live' }
+  const useThemeStore = (select: (s: typeof state) => unknown) => select(state)
+  return { useThemeStore: Object.assign(useThemeStore, { getState: () => state }) }
+})
 
 beforeEach(() => {
   vi.clearAllMocks()
@@ -86,9 +89,9 @@ beforeEach(() => {
   )
 })
 
-const TOLD = 'A stop order is still open on SBIN.'
+const TOLD = 'A stop order is still open on SBIN (NSE).'
 
-it('F6 tells of the stops on what it closed, and of no other symbol', async () => {
+it('F6 tells of the stops on what it closed, and of no other symbol or exchange', async () => {
   scalping.closeAll.mockResolvedValue({
     status: 'success',
     results: [
@@ -96,6 +99,8 @@ it('F6 tells of the stops on what it closed, and of no other symbol', async () =
       { symbol: 'INFY', status: 'error' },
     ],
   })
+  // Its books are on screen: the answer to F6 names no exchange, they do.
+  await screen.findByRole('button', { name: 'Close' })
   fireEvent.keyDown(document.body, { key: 'F6' })
   await waitFor(() => expect(warning).toHaveBeenCalledTimes(1))
   expect(warning.mock.calls[0][0]).toBe(TOLD)

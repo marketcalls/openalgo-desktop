@@ -67,17 +67,32 @@ hold nothing, and open a new position the other way. So after a close,
 OpenAlgo reads your order book and names each stop order that is still open,
 for example:
 
-> A stop order is still open on SBIN. SELL 100 MIS, trigger 795.5. If it
+> A stop order is still open on SBIN (NSE). SELL 100 MIS, trigger 795.5. If it
 > triggers while you hold no position, it opens a new one. Cancel it in the
 > order book if you do not want that.
 
-After **Close All** one message names them all (the first five, then a count).
-No message means that none was left. "Open stop orders could not be checked"
-means that the order book did not answer: look at it yourself. The same
-message comes after a close from the chart, the terminal's dock and the
-scalping terminal (**Close**, **Close All** and F6), in Live and in Analyzer
-mode. GTT triggers are not checked: look at the GTT page. A close by a
-strategy, a workflow, the Agent, a message bot or an API client shows nothing.
+- **A CNC SELL stop** opens nothing: it sells from your holdings. The message
+  says so. Keep it if it protects shares you still own.
+- **After Close All** one message names the stops on the symbols you had open
+  (the first five, then a count). A stop on any other symbol is not named, and
+  neither is the stop of a position that could not be closed.
+- **After Close half** on the chart the message names a stop that is larger
+  than what you have left. When it triggers, the rest of it opens a position
+  the other way.
+- **No message** means that none was left. "Open stop orders could not be
+  checked" means that OpenAlgo could not read your orders: look at the order
+  book yourself.
+
+The message comes after a close from the Positions page, the chart, the
+terminal's dock and the scalping terminal (**Close**, **Close All** and F6), in
+Live and in Analyzer mode. **These show nothing**, so look at the order book
+yourself:
+
+- a close from the chart that waits in the Action Center (Semi-Auto), also
+  once you approve it;
+- a close in Analyzer mode that waits for a price, when it fills later;
+- a close by a strategy, a workflow, the Agent, a message bot or an API client;
+- GTT triggers, which stay too: look at the GTT page.
 
 From the API, `closeposition` closes every open position:
 

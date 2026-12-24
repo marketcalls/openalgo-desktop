@@ -36,7 +36,7 @@ funds ([Account](account.md)), what a strategy decides to trade
 - **FR-ORD-11** An order can be modified or cancelled by its id, and the Modify form starts from the exact price the order was placed at. (`src-tauri/src/services/order_service.rs`)
 - **FR-ORD-12** Cancel all cancels every open and trigger-pending order, and names those that could not be cancelled. (`src-tauri/src/services/order_service.rs`)
 - **FR-ORD-13** Close position squares off every open position, and an answer of success means none was left out. (`src-tauri/src/services/order_service.rs`)
-- **FR-ORD-37** A close from the app's pages (Positions, the chart, the terminal's dock, scalping and F6) cancels no other order. It tells the trader once which SL and SL-M orders are still open on what was closed, or that they could not be checked; it says nothing when there is none. The same in Live and in sandbox mode. (`src/lib/trading/restingStops.ts`)
+- **FR-ORD-37** A close from the app's pages (Positions, the chart, the terminal's dock, scalping and F6) cancels no other order. It tells the trader once which SL and SL-M orders are still open on what was closed, or that they could not be checked; it says nothing when there is none. After Close half on the chart it tells of the stops larger than what is left. The same in Live and in sandbox mode. (`src/lib/trading/restingStops.ts`)
 - **FR-ORD-36** The order ticket shows the product its order is sent with, for crypto too, where it can be changed between NRML and MIS. (`src/components/trading/PlaceOrderDialog.tsx`)
 
 ### Validation and size

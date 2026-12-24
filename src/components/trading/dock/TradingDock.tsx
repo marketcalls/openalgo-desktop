@@ -200,7 +200,10 @@ export function TradingDock({
 
   const closePosition = useCallback((p: DockPosition) => closeDockPosition(p, actions), [actions])
   const cancelAll = useCallback(() => cancelAllDockOrders(actions), [actions])
-  const closeAll = useCallback(() => closeAllDockPositions(actions), [actions])
+  const closeAll = useCallback(
+    () => closeAllDockPositions(bookRef.current.positions, actions),
+    [actions]
+  )
 
   const openModify = useCallback(
     (order: DockOrder) => {

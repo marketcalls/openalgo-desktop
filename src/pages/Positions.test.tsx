@@ -160,10 +160,12 @@ describe('Positions close button', () => {
       pricetype: 'SL',
       order_status: 'open',
     }
-    mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders: [stop] } })
+    // The second one was there without a position: Close All leaves it out.
+    const orders = [stop, { ...stop, symbol: 'SBIN', exchange: 'NSE' }]
+    mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders } })
     const user = userEvent.setup()
     await renderPositions([OPEN_POSITION])
-    const said = `A stop order is still open on ${OPEN_POSITION.symbol}.`
+    const said = `A stop order is still open on ${OPEN_POSITION.symbol} (NFO).`
 
     await user.click(screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` }))
     await waitFor(() => expect(mocks.warning).toHaveBeenCalledTimes(1))

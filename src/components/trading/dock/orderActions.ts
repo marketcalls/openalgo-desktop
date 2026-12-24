@@ -105,10 +105,14 @@ export async function cancelAllDockOrders(ctx: OrderActionContext): Promise<void
   ctx.refresh()
 }
 
-export async function closeAllDockPositions(ctx: OrderActionContext): Promise<void> {
+/** Square off every position; `positions` is the book as the dock shows it. */
+export async function closeAllDockPositions(
+  positions: readonly DockPosition[],
+  ctx: OrderActionContext
+): Promise<void> {
   if (ctx.refuse()) return
   try {
-    const res = await closeAllPositionsAndTell()
+    const res = await closeAllPositionsAndTell(positions)
     if (res.status !== 'success' && ctx.appMode === 'live') {
       showToast.error(res.message || 'Close all failed', 'orders')
     }

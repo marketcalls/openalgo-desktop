@@ -6,6 +6,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vitest'
 import type { SymbolView, TerminalContextMenu, TerminalOptions } from '@/lib/trading/terminal'
+import { useAuthStore } from '@/stores/authStore'
 import { act, cleanup, fireEvent, render, waitFor } from '@/test/test-utils'
 import { ChartPane } from './ChartPane'
 import type { DockOrder, DockPosition } from './dock/blotter'
@@ -28,6 +29,7 @@ const fake = vi.hoisted(() => ({
   api: {
     cancelOrder: vi.fn(),
     closePosition: vi.fn(),
+    getOrders: vi.fn(),
   },
 }))
 vi.mock('@/utils/toast', () => ({
@@ -168,8 +170,12 @@ beforeEach(() => {
   fake.warning.mockClear()
   fake.api.cancelOrder.mockReset().mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockReset().mockResolvedValue({ status: 'success' })
+  fake.api.getOrders.mockReset().mockRejectedValue(new Error('no order book'))
 })
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  useAuthStore.setState({ apiKey: null })
+})
 
 describe('order rows in the chart menu', () => {
   it('shows none when the symbol is flat and has no working order', async () => {
@@ -290,6 +296,30 @@ describe('order rows in the chart menu', () => {
       })
     )
     expect(fake.api.closePosition).not.toHaveBeenCalled()
+  })
+
+  // Desktop (#253): the stop was sized for the whole position.
+  it('tells after half of a stop larger than the rest, once the half was sent', async () => {
+    const stop = order({ pricetype: 'SL-M', trigger_price: 24900, quantity: 260 })
+    fake.api.getOrders.mockResolvedValue({ status: 'success', data: { orders: [stop] } })
+    useAuthStore.setState({ apiKey: 'test-key' })
+    const { view, owner } = await mount(bridgeWith({ orders: [stop], positions: [position()] }))
+    const closeHalf = async (times: number) => {
+      act(() => owner.options.callbacks.onContextMenu?.(menu()))
+      fireEvent.click(view.getByRole('button', { name: 'Close half' }))
+      fireEvent.click(view.getByRole('button', { name: 'Close half' }))
+      await waitFor(() => expect(owner.placeTicket).toHaveBeenCalledTimes(times))
+    }
+    // Queued in Action Center, with no order id: nothing is closed yet.
+    owner.placeTicket.mockResolvedValueOnce({ orderId: '' })
+    await closeHalf(1)
+    await act(async () => void (await new Promise((done) => setTimeout(done, 20))))
+    expect(fake.api.getOrders).not.toHaveBeenCalled()
+    await closeHalf(2)
+    await waitFor(() => expect(fake.warning).toHaveBeenCalledTimes(1))
+    expect(fake.warning.mock.calls[0][0]).toBe(
+      `The stop order on ${NIFTY_FUT.symbol} (NFO) is larger than your position now.`
+    )
   })
 
   it('sends nothing for half when the position moved since the menu opened', async () => {

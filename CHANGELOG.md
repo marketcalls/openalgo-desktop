@@ -52,8 +52,9 @@ system is as before.
   open a new position the other way when it triggers later. Now a message names
   each one after a close on the Positions page, the chart, the terminal's dock
   or the scalping terminal, after Close All and F6 too, in Live and in Analyzer
-  mode. Nothing is cancelled for you. If the order book cannot be read, the
-  message says so.
+  mode. After Close half on the chart it names a stop that is larger than what
+  you have left. Nothing is cancelled for you. If the order book cannot be
+  read, the message says so.
 - **A switch between Live and Analyzer never leaves the other mode's money on
   screen.** The Dashboard and the P&L Tracker clear their figures at once and
   read again; when that read fails they show `--`. The GTT tab and the stops on

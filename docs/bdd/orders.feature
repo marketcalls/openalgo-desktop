@@ -175,6 +175,8 @@ Feature: Placing, changing and cancelling orders
 
   # Source: src/lib/trading/restingStops.ts
   # Test: src/lib/trading/restingStops.test.ts "names the stop, what it can do and where to cancel it"
+  # Test: src/lib/trading/restingStops.test.ts "says of a delivery stop that it sells from the holdings, not that it opens one"
+  # Test: src/lib/trading/restingStops.test.ts "does not count a stop that is %s"
   # Test: src/pages/Positions.test.tsx "tells of a stop order still open after Close and after Close All"
   # Test: src/components/trading/dock/orderActions.test.ts "close and close all tell of a stop order left on the symbol"
   # Test: src/lib/trading/terminalModeSwitch.test.ts "closes a position in the mode it was read in"
@@ -185,23 +187,40 @@ Feature: Placing, changing and cancelling orders
     When the trader closes the position on a page of the app
     Then the exit is sent and the stop order stays as it is
     And a message names the stop, and says that it can open a new position
+    And of a CNC SELL stop it says that it sells from the holdings instead
     But with no stop order left on SBIN there is no such message
 
   # Source: src/lib/trading/restingStops.ts
   # Test: src/lib/trading/restingStops.test.ts "tells once for a close all, naming five and counting the rest"
+  # Test: src/lib/trading/restingStops.test.ts "names after a close all only the stops on what was open"
   # Test: src/lib/trading/restingStops.test.ts "leaves out the stops of positions a close all could not close"
-  # Test: src/pages/Scalping.restingStops.test.tsx "F6 tells of the stops on what it closed, and of no other symbol"
+  # Test: src/lib/trading/restingStops.test.ts "leaves out what a close all in the sandbox did not close"
+  # Test: src/pages/Scalping.restingStops.test.tsx "F6 tells of the stops on what it closed, and of no other symbol or exchange"
   @FR-ORD-37
   Scenario: Closing every position with stop orders left
     Given positions in several symbols, each with a stop order
     When the trader presses Close All, or F6 on the scalping terminal
-    Then one message names the stop orders still open
-    But the stop of a position that could not be closed is not among them
+    Then one message names the stop orders still open on what was closed
+    But a stop on a symbol without a position is not among them
+    And neither is the stop of a position that could not be closed, in Live or in sandbox mode
+
+  # Source: src/lib/trading/restingStops.ts
+  # Test: src/lib/trading/restingStops.test.ts "tells of a stop for more than what is left"
+  # Test: src/lib/trading/restingStops.test.ts "counts two stops together, and only those that exit this position"
+  # Test: src/components/trading/ChartPane.actions.test.tsx "tells after half of a stop larger than the rest, once the half was sent"
+  @FR-ORD-37
+  Scenario: Closing half of a position from the chart with a stop order for all of it
+    Given a long position of 100 SBIN and a SELL SL-M order for 100
+    When the trader closes half of it from the chart's menu
+    Then the stop order stays as it is
+    And a message says that it is larger than the 50 that stay open
+    But an order that waits in Action Center brings no such message
 
   # Source: src/lib/trading/restingStops.ts
   # Test: src/lib/trading/restingStops.test.ts "is said when the read %s"
   # Test: src/lib/trading/restingStops.test.ts "is said when no answer comes, and never holds the close up"
-  # Test: src/lib/trading/restingStops.test.ts "is said when the mode was switched before the read, either way"
+  # Test: src/lib/trading/restingStops.test.ts "is said when the mode was switched after the close, either way"
+  # Test: src/lib/trading/restingStops.test.ts "goes by the server's mode where the page still shows the other one"
   @FR-ORD-37
   Scenario: The order book cannot be read after a close
     Given the broker does not answer for the order book
