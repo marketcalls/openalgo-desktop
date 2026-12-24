@@ -337,6 +337,48 @@ async fn a_run_opened_as_the_switch_is_used_is_stopped_too() {
     );
 }
 
+/// A start that is held up for longer than the switch waits: the answer says
+/// that a start is still in progress and what to do, and the next press
+/// stops the run it opened meanwhile.
+#[tokio::test]
+async fn a_start_still_in_progress_is_told_and_the_next_press_stops_it() {
+    let a = app();
+    let m = &a.ctx.strategy;
+    let cfg = config("Slow start", straddle(), json!({}));
+    let row = m.store.create_strategy(USER, &cfg).unwrap().0;
+    let claim = openalgo_desktop_lib::strategy::store::StartClaim {
+        revision: row.revision,
+        live: false,
+        webhook: false,
+    };
+    m.store.claim_strategy_for_run(row.id, claim).unwrap();
+    let (s, b) = a.post(&kill(row.id), json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(b["webhook_locked"], true);
+    assert_eq!(b["run_stopped"], false);
+    assert_eq!(b["stop_pending"], true, "{}", b);
+    let said = b["message"].as_str().unwrap();
+    assert!(said.contains("a start is still in progress"), "{said}");
+    assert!(said.contains("Press the kill switch again"), "{said}");
+
+    let owner = openalgo_desktop_lib::services::live_owner::LiveOwner::new("sandbox", "");
+    let run = m
+        .store
+        .create_run(row.id, "sandbox", &owner, "webhook", None, None)
+        .unwrap();
+    m.store
+        .set_strategy_status(row.id, "running", Some(run))
+        .unwrap();
+    let (_, b) = a.post(&kill(row.id), json!({})).await;
+    assert!(
+        !b["message"].as_str().unwrap().contains("in progress"),
+        "{}",
+        b
+    );
+    let run = m.store.get_run(run).unwrap().unwrap();
+    assert!(run.stopped_at.is_some() || run.stop_requested_reason.is_some());
+}
+
 /// A signal strategy's day run: its position is closed and the next signal
 /// is refused.
 #[tokio::test]
