@@ -29,10 +29,11 @@ Windows 10 and 11 (64-bit), Windows 11 on ARM (ARM64, such as Snapdragon
 PCs), macOS 13.3 or later (Apple Silicon and Intel), and 64-bit Linux on x64
 or ARM64 (Ubuntu 22.04 or later, Debian 12 or later,
 Linux Mint 21 or later). Versions up to 1.0.14 also opened on macOS 12 and
-older, but [their window stays blank there](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app). It needs a desktop session: it does not run on a
-headless server, in Docker or as a background service. It does not support
-Raspberry Pi: use OpenAlgo web on a Pi. The full table is in the
-[README](../../../README.md#supported-systems).
+older, but [their window stays blank there](../../user/troubleshooting.md#mac-the-window-stays-blank-or-macos-does-not-open-the-app).
+The app needs a desktop session. For a Linux server with no screen, or Docker,
+there is a [server version](../../user/own-server.md) of the same app that you
+open in a browser. It does not support Raspberry Pi: use OpenAlgo web on a Pi.
+The full table is in the [README](../../../README.md#supported-systems).
 
 ### Do I need Python, a `.env` file or a server?
 
@@ -61,8 +62,9 @@ restart.
 ### Can OpenAlgo web and OpenAlgo Desktop run on the same computer?
 
 Yes, on different ports. Both use 5000 and 8765 by default; change the
-desktop's **App port** and **Market data port** in **Server Settings** (profile
-menu) and restart. Only one copy of OpenAlgo Desktop can run at a time.
+desktop's **App port** and **Market data port** in **System**, **Server
+Settings**. A new market data port works within a few seconds; a new app port
+works after you restart OpenAlgo. Only one copy of OpenAlgo Desktop can run at a time.
 
 ### Does it keep trading when I close it, or when the computer sleeps?
 
@@ -79,9 +81,10 @@ up. See [Quitting OpenAlgo, and when the computer sleeps](../../user/troubleshoo
 
 ### How do I update?
 
-OpenAlgo Desktop checks for a newer version each time it starts; choose
-**Check for Updates** in the profile menu to check at any time. When there is
-one, an arrow in the header opens the version and its release notes. It only
+OpenAlgo Desktop checks for a newer version each time it starts. To check at any
+time, choose your initial at the top right, then **Check for Updates**. When
+there is one, an arrow beside your initial opens the version and its release
+notes. It only
 tells you: **nothing is downloaded until you choose Update**, and it never
 restarts on its own. **Update** downloads the new version, checks its
 signature, installs it and restarts; then you sign in again. Before it
@@ -155,7 +158,7 @@ tunnel share one identity, so protect webhooks with their secret address.
 Indian brokers end API sessions every night. OpenAlgo ends the broker session
 at about 03:00 IST, and you log in again from **Select Broker**. Your session
 from the same trading day resumes when you sign in to OpenAlgo again. Delta
-Exchange trades around the clock and stays connected across 03:00 IST.
+Exchange and CoinDCX trade around the clock and stay connected across 03:00 IST.
 
 ### My API client says "Invalid openalgo apikey" in the morning
 
@@ -168,14 +171,14 @@ as on the web. Log in to your broker first.
 
 A sandbox: every order from the app, the API, webhooks and AI clients goes to
 a simulated account priced from your broker's live data, starting with 1
-crore of simulated capital. Turn it on with the mode switch in the top bar.
+crore of simulated capital. Turn it on with the mode switch at the top right.
 See [Sandbox mode](../../user/sandbox.md) and
 [15 - Analyzer Mode](../15-analyzer-mode/README.md).
 
 ### Can I backtest?
 
-OpenScript strategies backtest in the charting terminal (`/trading`), over
-history fetched from your broker. The pandas backtesters of OpenAlgo web
+OpenScript strategies backtest in the charting terminal (**Terminals**,
+**Trading**), over history fetched from your broker. The pandas backtesters of OpenAlgo web
 (Portfolio Backtester, SIP Backtester, Portfolio Analyzer) are not in the
 desktop.
 
@@ -212,14 +215,16 @@ Semi-Auto and the rate limits. AI clients (MCP) get their own tokens with
 ### How do I connect TradingView, ChartInk or GoCharting?
 
 They send alerts from the internet, so turn on the built-in ngrok tunnel in
-Profile (Broker tab, **Server Configuration**), or run a tunnel yourself and
-enter its address as **Host Server URL** there. See [18 - ChartInk](../18-chartink-integration/README.md) and
+**System**, **Profile**, **Broker** tab, **Server Configuration**, or run a
+tunnel yourself and enter its address as **Host Server URL** there. See
+[16 - TradingView](../16-tradingview-integration/README.md),
+[18 - ChartInk](../18-chartink-integration/README.md) and
 [19 - GoCharting](../19-gocharting-integration/README.md). Your own scripts,
 Amibroker and Excel on the same computer need no tunnel.
 
 ### Is Flow in the desktop? Do my OpenAlgo web workflows work?
 
-Yes, from 1.0.5: profile menu, **Flow Editor**. It runs natively, with no
+Yes, from 1.0.5: **Automate**, **Flow Editor**. It runs natively, with no
 Python. Export a workflow from OpenAlgo web's editor and import it on the
 desktop's Flow page; it arrives inactive with a new webhook address and
 secret. Times are IST on any computer, and schedules run only while the app
@@ -234,11 +239,11 @@ is open and you are signed in. See
 
 ### Can I connect Claude or another AI assistant?
 
-Yes, in two ways. The built-in Agent (profile menu, **Agent**; the
-**Assistant** panel in `/trading`) runs on a model you set up in **Admin**,
-**Agent Config**, and asks for your approval before every order. Or connect
-Claude Desktop or Claude Code through the built-in MCP server: create a token
-on the API Key page and follow
+Yes, in two ways. The built-in Agent (**Terminals**, **Agent**; the **Assistant**
+panel in the charting terminal) runs on a model you set up in **System**,
+**Admin**, **Agent Config**, and asks for your approval before every order. Or
+connect Claude Desktop or Claude Code through the built-in MCP server: create a
+token in **System**, **API Key** and follow
 [Connecting Claude Desktop and Claude Code](../../user/mcp.md).
 
 ### I am moving from OpenAlgo web. What changes?
@@ -252,7 +257,7 @@ The API key, and the base URL only if your web instance ran elsewhere. See
 - Desktop issues: [github.com/marketcalls/openalgo-desktop/issues](https://github.com/marketcalls/openalgo-desktop/issues)
 - Community: [openalgo.in/discord](https://openalgo.in/discord)
 
-When you report a problem, attach the Diagnostics report (**Admin**,
+When you report a problem, attach the Diagnostics report (**System**, **Admin**,
 **Diagnostics**, **Download .md**), and say what you did, what you expected and
 what happened. Never share your password, API key, broker keys, MCP tokens or
 webhook addresses.

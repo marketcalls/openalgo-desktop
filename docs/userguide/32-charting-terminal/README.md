@@ -8,10 +8,11 @@ it. It uses `openalgo-charts` 2.7.5, the same charting engine as OpenAlgo web:
 on the same broker session and market data feed as the rest of the app. It
 also runs OpenScript studies, backtests and live strategies.
 
-Open it with **Trading** in the top bar, or `http://127.0.0.1:5000/trading`.
-It is a full-screen terminal: the app's navigation bar is replaced by the
-terminal's own toolbar, which still carries the broker, the **Live** or
-**Analyze** mode switch, the theme and the profile menu.
+Open it with **Terminals**, **Trading** in the side menu, or
+`http://127.0.0.1:5000/trading`. It is a full-screen terminal: instead of the
+side menu and the top bar it has its own toolbar, with your broker, the badge
+**Live** or **Analyze**, the mode switch, light or dark, and your initial at the
+right. **Dashboard** at the left end leads back to the rest of the app.
 
 The chart loads history with your API key. If there is none, the page says so
 and links to the API Key page.
@@ -28,6 +29,10 @@ front of you; see [The Chart Assistant](#the-chart-assistant).
 | Centre | The chart grid: **Single**, **2 columns**, **2 rows**, **1 + 2**, **2 × 2**, **3 × 2** or **4 × 2** (up to eight charts) |
 | Right panel | **Watchlist**, **Option chain**, **Objects**, **Alerts**, **Data window**, **Scripts**, **Backtest**, **Strategies** and **Assistant**, opened from the right rail |
 | Bottom dock | **Orders**, **Positions**, **Trades** and **GTT** across every symbol |
+
+On a phone the terminal shows one part at a time, with tabs for **Chart**,
+**Watchlist**, **Orders** and **Positions**; the other panels are under
+**More**.
 
 One toolbar serves the whole grid. Click a chart (or use the chart selector)
 to choose which one the toolbar controls; it gets a highlighted border. Each
@@ -85,7 +90,8 @@ right-click menu has market, limit and stop orders. What they do depends on
   ticket filled in with exactly what would be sent. You see the order before
   it goes. Hint: "Buy and Sell on the chart open the order ticket first".
 - **On** (the control turns red): a click sends the order at once, with no
-  ticket. Hint: "Buy and Sell on the chart send a live order at once".
+  ticket. Hint: "Buy and Sell on the chart send a live order at once". In
+  analyzer mode that order goes to the sandbox, whatever the hint says.
 
 The switch applies to every chart in the grid and is remembered; if the
 saved state cannot be read, it starts **off**.
@@ -141,8 +147,8 @@ is remembered.
 
 A gain is printed with a plus sign in green and a loss with a minus sign in
 red. An instrument sitting exactly on its previous close reads `0.00` and
-`0.00%` with no sign and no colour. A dash means the figure is not known yet:
-no price has arrived, or there is no previous close to measure from.
+`0.00%` with no sign and no colour. `--` means the figure is not known yet: no
+price has arrived, or there is no previous close to measure from.
 
 Prices and moves are shown to the paisa, and currency contracts on CDS and BCD
 to four decimals. An instrument quoted finer than that elsewhere (some crypto
@@ -243,8 +249,8 @@ screen are not the market's.
   another chart with **Replace studies** or **Add studies**.
 - **Compare**: **Add comparison** overlays other symbols, as prices or as
   percentages.
-- The camera menu downloads or copies an image of the chart, or downloads its
-  data as CSV.
+- The camera menu (**Chart snapshot**) downloads or copies an image of the
+  chart, or downloads its data as CSV.
 
 ## Keyboard shortcuts
 
@@ -288,8 +294,8 @@ key typed into a field, a dialog or the order ticket belongs to that field.
 | `Alt` + `C` | Cross line |
 
 In the desktop (as in current OpenAlgo web), `Alt` + `V` and `Alt` + `H`
-select the line tools only; the grid is toggled from the toolbar or the
-right-click menu.
+select the line tools only; the grid is switched on and off from the right-click
+menu, **Grid**.
 
 ### Editing a drawing
 
@@ -304,8 +310,8 @@ right-click menu.
 | `Enter`, `Backspace` (while placing a multi-point tool) | Finish the shape, drop the last point |
 
 No key places, modifies or cancels an order on the chart: order entry here is
-deliberately by pointer. For keyboard-driven order entry use the scalping
-terminal (**Scalping** in the profile menu).
+deliberately by pointer. For keyboard-driven order entry use the
+[scalping terminal](../../scalping.md) (**Terminals**, **Scalping**).
 
 ## OpenScript
 
@@ -322,13 +328,16 @@ desktop it runs on the same engine as OpenAlgo web, with no Python.
 - **Strategies**: deploy a saved strategy on an instrument, exchange and
   interval. Each deployment is its own row with its own position and log, so
   one strategy can run on several instruments at once.
-  - The header says where orders go: "Orders from a running strategy go to
-    your broker" in Live mode, "... go to the sandbox" in Analyze mode. The
-    start button says it too: **Start live** or **Start in sandbox**. A run
-    keeps the destination it started with.
-  - **Pause** stops new signals and keeps the position. **Stop** closes the
-    position with a market order after a confirmation that names what will be
-    closed; it cannot be undone.
+  - **Read the start button before you press it**: **Start live** sends the
+    run's orders to your broker, **Start in sandbox** to the sandbox.
+  - A run keeps the side it was started on, and its row shows it: **Live** or
+    **Analyzer**. Switching the mode later does not move a run that is going:
+    one started live goes on trading with your broker while the app shows
+    **Analyze**.
+  - **Pause** stops new signals and keeps the position for you to manage.
+    **Stop** closes the position first, with a market order, after a question
+    that names what will be closed (**Close and stop**, **Pause instead** or
+    **Cancel**). A close cannot be undone.
   - A Live run belongs to the broker account it started on. Its orders are
     never sent through another broker or account, and what it holds elsewhere
     is shown on its row.
@@ -354,7 +363,8 @@ drew never removes a drawing of yours. The chips above the box fill in a
 question; they do not send it.
 
 **Orders.** It proposes orders only when **Allow the agent to place, modify
-and cancel orders** is on in **Admin**, **Agent Config**, the same switch the
+and cancel orders** is on in **System**, **Admin**, **Agent Config**, the same
+switch the
 `/agent` page uses. Every order it proposes appears as an approval card that
 states the order, and nothing is sent until you choose **Approve**; the
 Trading safety limits and the kill switch on Agent Config still apply after
@@ -367,7 +377,7 @@ script. It is saved as source only: open it in **Scripts**, where it compiles
 and plots, and save it there once the console is clean before you run it as
 a strategy.
 
-It needs a model set up first, in **Admin**, **Agent Config**.
+It needs a model set up first, in **System**, **Admin**, **Agent Config**.
 
 ## What is remembered
 
