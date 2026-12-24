@@ -521,8 +521,10 @@ and send commands.
 - **TanStack Query** for server state and **Zustand** for app state
 - **Real-time updates** over Socket.IO: pages refresh when an order or a
   position changes, without polling
-- Light and dark themes with accent colors, and a dark purple look in
-  analyzer mode
+- A side menu with every page, a top bar with your broker and the mode, and a
+  menu of its own on a phone
+- Light and dark themes with accent colors, and a look of its own in analyzer
+  mode: dark petrol blue with cyan and a striped tape along the top
 - Opens in the app's own window, and in any browser on the same computer
 
 ## Supported Platforms
@@ -639,10 +641,11 @@ What to know while it runs:
 
 ## First run
 
-1. **Create your account.** The sign-in card offers "First time? Set up your
-   account" until an account exists. Setup asks for a username, email and
-   password. This account exists only on your computer. Your API key is
-   created automatically at the same time; find it on the **API Key** page.
+1. **Create your account.** Until an account exists, OpenAlgo Desktop opens the
+   setup page. It asks for a username, email and password; choose **Create
+   Account**. This account exists only on your computer. Your API key is
+   created automatically at the same time; find it in **System**, **API Key** in
+   the side menu.
 2. **Sign in.** One card: username and password, then the code from your
    authenticator app if you turned on two-factor sign-in. If OpenAlgo can
    resume your broker session from the same trading day, you go straight to
@@ -663,8 +666,9 @@ There is no `.env` file. Broker keys are saved in the app, **one set per
 broker, for as many brokers as you like**, and **one broker is logged in at
 a time**:
 
-1. Open **Broker Configuration** (from Select Broker, or the **Broker** tab
-   in Profile) and choose your broker. The page asks only for the keys that
+1. Open **Broker Configuration** (from **Select Broker**, or, while a broker is
+   logged in, from **System**, **Profile**, the **Broker** tab) and choose your
+   broker. The page asks only for the keys that
    broker needs, labelled the way the broker names them, with a hint for
    each and a note on how its login works.
 2. Enter the keys from your broker's developer portal and choose **Save**.
@@ -708,8 +712,8 @@ Sign-in details for each kind of broker are in
 ## Sandbox mode (analyzer mode)
 
 Sandbox mode lets you test strategies, webhooks and API clients with simulated
-money and real market prices. Turn it on with the mode switch in the top bar
-(the badge shows **Live Mode** or **Analyze Mode**).
+money and real market prices. Turn it on with the mode switch at the top right
+(the badge beside it shows **Live** or **Analyze**).
 
 While analyzer mode is on, every order from the app, the API, webhooks and MCP
 clients goes to the sandbox instead of your broker, and the API answers the
@@ -719,12 +723,11 @@ limit and stop orders from live ticks, settles CNC positions to holdings the
 next day and squares off MIS positions at the exchange cut-off times. Its data
 is kept in a separate database, apart from live trading.
 
-- **Sandbox** (in the profile menu): Sandbox Configuration, with capital,
-  leverage and square-off times, and links to **My P&L History**, **Charges**
-  (your brokerage plan and what trades have cost) and the brokerage
-  **Calculator**.
-- **Logs**, then **Sandbox Logs**: the Sandbox Request Monitor, listing every
-  request made while analyzer mode was on.
+- **System**, **Sandbox** in the side menu: capital, leverage and square-off
+  times, and tabs for **My P&L**, **Charges** (your brokerage plan and what
+  trades have cost) and the brokerage **Calculator**.
+- **System**, **Logs**, then **Sandbox Logs**: every request made while analyzer
+  mode was on.
 
 Market data still comes from your connected broker, so connect a broker before
 using sandbox mode. Fills are all or nothing, and every fill pays brokerage
@@ -736,12 +739,12 @@ limits of the simulation.
 
 | What | Default port | Changed in |
 | --- | --- | --- |
-| App, API and broker redirects | 5000 | Profile menu, **Server Settings**, **App port** |
-| Market data WebSocket | 8765 | Profile menu, **Server Settings**, **Market data port** |
+| App, API and broker redirects | 5000 | **System**, **Server Settings**, **App port** |
+| Market data WebSocket | 8765 | **System**, **Server Settings**, **Market data port** |
 
 By default OpenAlgo Desktop only accepts connections from this computer. To use
 it from another device on your network, turn on **Allow access from other
-devices** in Server Settings. A new market data port or address takes effect
+devices** in **Server Settings**. A new market data port or address takes effect
 within seconds; a new app port or address takes effect after the app restarts,
 and Server Settings says which of your changes is waiting for a restart.
 
@@ -835,9 +838,10 @@ name or a password was right.
 ## Updating OpenAlgo Desktop
 
 OpenAlgo Desktop checks for a newer version each time it starts; to check at
-any time, open the profile menu and choose **Check for Updates**. When one is
-available a small notice shows the version and its release notes. It only
-tells you: **nothing is downloaded until you choose Update**.
+any time, choose your initial at the top right, then **Check for Updates**. When
+one is available, an arrow appears beside your initial; it opens the version and
+its release notes. It only tells you: **nothing is downloaded until you choose
+Update**.
 
 **Update** downloads the new version, checks its signature against the key
 built into the app (an update that does not match is refused), installs it
@@ -887,7 +891,7 @@ and Chartink webhooks; Flow (`/flow`), the visual workflow builder, from
 builder, Sector Rotation); Historify; OpenScript; the Playground; API key
 management; logs, latency and traffic monitoring; Telegram and WhatsApp
 alerts and bots; sandbox mode; an MCP server for AI clients; and the
-**Agent** (`/agent`, its settings under Admin, and the Assistant panel in the
+**Agent** (`/agent`, its settings under **System**, **Admin**, and the Assistant panel in the
 `/trading` terminal), which answers from your own account and market data on
 a model you choose and asks for your approval before every order.
 

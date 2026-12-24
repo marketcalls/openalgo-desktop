@@ -1,8 +1,8 @@
 # In-app updates: how a release reaches installed copies
 
 OpenAlgo Desktop checks for a newer version each time it starts, and when the
-trader chooses **Check for Updates** in the profile menu. It only tells the
-trader: nothing is downloaded until they choose **Update**. Then it downloads
+trader chooses **Check for Updates** in the account menu (their initial, at the
+top right). It only tells the trader: nothing is downloaded until they choose **Update**. Then it downloads
 the update, verifies its signature, installs it and restarts. This page is
 for the maintainer: what the release workflow produces, what makes an update
 visible, and how the signing key is handled.
