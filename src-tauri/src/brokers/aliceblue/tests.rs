@@ -474,7 +474,20 @@ fn master_derivatives() {
 
     let bfo = parse_exchange_csv("BFO", fixture!("BFO.csv"));
     let syms: Vec<&str> = bfo.iter().map(|r| r.symbol.as_str()).collect();
-    assert_eq!(syms, ["SENSEX30OCT26FUT", "SENSEX30OCT2682000CE"]);
+    // AliceBlue's own names for these: "SENSEX 14th JAN27 75800 CE", and a
+    // monthly contract without its year, "APLAPOLLO 31st DEC 1340 CE" (#273).
+    assert_eq!(
+        syms,
+        [
+            "SENSEX28JAN27FUT",
+            "SENSEX14JAN2775800CE",
+            "APLAPOLLO31DEC261340CE",
+            "APLAPOLLO25FEB27FUT",
+        ]
+    );
+    assert_eq!(bfo[1].brsymbol, "SENSEX2711475800CE");
+    assert_eq!((bfo[1].strike, bfo[1].lot_size), (75800.0, 25));
+    assert_eq!(bfo[1].expiry, "14-JAN-27");
 
     let bcd = parse_exchange_csv("BCD", fixture!("BCD.csv"));
     assert_eq!(bcd[0].symbol, "EURINR26OCTFUT");

@@ -10,8 +10,13 @@
 //! Symbols follow the web exactly: equities use `Symbol`; NFO/CDS/BCD
 //! futures are `Trading Symbol + "UT"` (AliceBlue's trading symbol ends in
 //! `F`, so `NIFTY24MARF` becomes `NIFTY24MARFUT`), MCX futures `Trading
-//! Symbol + "FUT"`, options `Symbol + DDMMMYY + strike + CE|PE`, and BFO
-//! uses `Formatted Ins Name` without spaces.
+//! Symbol + "FUT"`, options `Symbol + DDMMMYY + strike + CE|PE`.
+//!
+//! BFO differs from the web, which takes `Formatted Ins Name` without
+//! spaces: AliceBlue writes `SENSEX 14th JAN27 75800 CE` there, so the web's
+//! symbol is `SENSEX14thJAN2775800CE`, and a monthly contract's has no year.
+//! Here BFO is built like the other exchanges (`SENSEX14JAN2775800CE`,
+//! `SENSEX28JAN27FUT`), as docs/prompt/symbol-format.md gives it (#273).
 
 use super::AliceBlueBroker;
 use crate::brokers::common::http;
@@ -117,7 +122,6 @@ struct Cols {
     opt_type: Option<usize>,
     strike: Option<usize>,
     inst_name: Option<usize>,
-    formatted: Option<usize>,
     trading: Option<usize>,
     expiry: Option<usize>,
     lot: Option<usize>,
@@ -136,7 +140,6 @@ impl Cols {
             opt_type: h.index("Option Type"),
             strike: h.index("Strike Price"),
             inst_name: h.index("Instrument Name"),
-            formatted: h.index("Formatted Ins Name"),
             trading: h.index("Trading Symbol"),
             expiry: h.index("Expiry Date"),
             lot: h.index("Lot Size"),
@@ -258,13 +261,7 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                     )
                 };
                 let symbol = match (file, opt.as_str()) {
-                    ("BFO", "XX" | "CE" | "PE") => {
-                        let s = get(&f, c.formatted).replace(' ', "");
-                        if s.is_empty() {
-                            continue;
-                        }
-                        s
-                    }
+                    ("BFO", "XX") => format!("{base}{compact}FUT"),
                     ("MCX", "XX") => format!("{}FUT", trading),
                     (_, "XX") => format!("{}UT", trading),
                     (_, "CE") => option_sym("CE"),

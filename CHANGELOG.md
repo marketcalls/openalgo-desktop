@@ -38,6 +38,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 
+### Brokers
+
+- **AliceBlue: SENSEX, BANKEX and BSE stock futures and options show their
+  price and chart again** (#273). AliceBlue changed how its list writes a
+  contract's date ("14th JAN27"), so OpenAlgo stored these contracts under
+  names nothing could find. The names are right after the next contract
+  download; remove the old entries from your watchlist and add them again.
+
 ## 1.0.14
 
 OpenAlgo web's changes outside the AI Agent from 15 to 20 December (the
