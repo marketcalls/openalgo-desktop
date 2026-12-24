@@ -33,11 +33,14 @@
 //! exact ones go beside the shared rows' whole ones (`common::sizes`). A new
 //! subscription is seeded with the REST snapshot (web `_seed`), and so is
 //! every instrument again after a reconnect, which starts the merge afresh
-//! (the web keeps its merged values and does not seed again).
+//! (the web keeps its merged values and does not seed again). A snapshot
+//! that arrives after a live price fills in only what no packet has brought
+//! (`Merged::seed`); the web's then replaces the newer price for a moment.
 
 use super::data::levels;
 use super::stream_relay::{
-    self, event_frame, seed_request_frame, Endpoints, Seeder, StreamKind, StreamRelay, SEED_KEY,
+    self, event_frame, seed_drop_frame, seed_request_frame, Endpoints, Seeder, StreamKind,
+    StreamRelay, SEED_KEY,
 };
 use crate::brokers::common::relay;
 use crate::brokers::common::sizes::{whole, BookSizes, Sizes};
@@ -196,11 +199,11 @@ pub struct Merged {
 }
 
 impl Merged {
-    /// Merge one packet (web `_publish_for_ids`): a price outside the day's
-    /// range widens it unless the packet names the range or is a seed; the
-    /// previous close follows the change.
-    pub fn merge(&mut self, mut p: Fields, seeded: bool) {
-        if let (Some(ltp), false) = (p.ltp, seeded) {
+    /// Merge one live packet (web `_publish_for_ids`): a price outside the
+    /// day's range widens it unless the packet names the range; the previous
+    /// close follows the change.
+    pub fn merge(&mut self, mut p: Fields) {
+        if let Some(ltp) = p.ltp {
             if p.high.is_none() {
                 p.high = self.f.high.map(|h| h.max(ltp));
             }
@@ -225,6 +228,37 @@ impl Merged {
             if pct != -100.0 {
                 self.close = Some(ltp / (1.0 + pct / 100.0));
             }
+        }
+    }
+
+    /// Fill in from the REST snapshot what no live packet has brought. The
+    /// snapshot was read before it arrived, so a value the stream sent
+    /// meanwhile is the newer one and stays; the snapshot's day range is
+    /// widened to it, and the previous close comes from the snapshot's own
+    /// price and change.
+    pub fn seed(&mut self, p: Fields) {
+        let live = self.f;
+        let reach = |edge: Option<f64>, out: fn(f64, f64) -> f64| match live.ltp {
+            Some(ltp) => edge.map(|e| out(e, ltp)),
+            None => edge,
+        };
+        self.f = Fields {
+            ltp: live.ltp.or(p.ltp),
+            high: live.high.or(reach(p.high, f64::max)),
+            low: live.low.or(reach(p.low, f64::min)),
+            change_percent: live.change_percent.or(p.change_percent),
+            volume: live.volume.or(p.volume),
+            oi: live.oi.or(p.oi),
+            bid_price: live.bid_price.or(p.bid_price),
+            bid_qty: live.bid_qty.or(p.bid_qty),
+            ask_price: live.ask_price.or(p.ask_price),
+            ask_qty: live.ask_qty.or(p.ask_qty),
+        };
+        if self.close.is_none() {
+            self.close = match (p.change_percent, p.ltp.or(live.ltp)) {
+                (Some(pct), Some(ltp)) if pct != -100.0 => Some(ltp / (1.0 + pct / 100.0)),
+                _ => None,
+            };
         }
     }
 
@@ -362,6 +396,8 @@ pub struct CoinDcxFeed {
     books: HashMap<Key, Book>,
     /// Instruments already seeded in this session.
     seeded: HashSet<String>,
+    /// Instruments whose snapshot was asked for and has not come.
+    unanswered: HashSet<Key>,
 }
 
 fn sub_key(symbol: &str, exchange: &str) -> String {
@@ -379,6 +415,7 @@ impl CoinDcxFeed {
             cache: HashMap::new(),
             books: HashMap::new(),
             seeded: HashSet::new(),
+            unanswered: HashSet::new(),
         }
     }
 
@@ -413,10 +450,16 @@ impl CoinDcxFeed {
         out
     }
 
-    fn forget(&mut self, sub: &Sub) {
+    /// Drop what no remaining subscription needs; the frame that takes back
+    /// a snapshot still waiting to be read, if one is.
+    fn forget(&mut self, sub: &Sub) -> Option<Message> {
         let (pk, dk) = (sub.price_key(), sub.depth_key());
+        let mut take_back = None;
         if !self.subs.values().any(|s| s.price_key() == pk) {
             self.cache.remove(&pk);
+            if self.unanswered.remove(&pk) {
+                take_back = Some(seed_drop_frame(pk.0, &pk.1));
+            }
         }
         if !self
             .subs
@@ -425,6 +468,7 @@ impl CoinDcxFeed {
         {
             self.books.remove(&dk);
         }
+        take_back
     }
 
     fn tick(&self, sub: &Sub, m: &Merged, book: Option<&Book>, now: i64) -> NormalizedTick {
@@ -522,10 +566,15 @@ impl CoinDcxFeed {
         }
     }
 
-    /// Merge `fields` into the instrument at `key` and publish to its
-    /// holders: a Quote tick when a price is known, and the book again to a
-    /// Depth holder.
-    fn publish(&mut self, key: &Key, fields: Fields, seeded: bool) -> Vec<FeedEvent> {
+    /// Merge a live packet's `fields` into the instrument at `key` and
+    /// publish it to its holders.
+    fn publish(&mut self, key: &Key, fields: Fields) -> Vec<FeedEvent> {
+        self.publish_with(key, |m| m.merge(fields))
+    }
+
+    /// Change the instrument at `key` and publish it to its holders: a Quote
+    /// tick when a price is known, and the book again to a Depth holder.
+    fn publish_with(&mut self, key: &Key, change: impl FnOnce(&mut Merged)) -> Vec<FeedEvent> {
         let holders: Vec<Sub> = self
             .subs
             .values()
@@ -537,7 +586,7 @@ impl CoinDcxFeed {
         }
         let m = {
             let m = self.cache.entry(key.clone()).or_default();
-            m.merge(fields, seeded);
+            change(m);
             *m
         };
         let now = now_ms();
@@ -577,7 +626,7 @@ impl CoinDcxFeed {
                 ..Default::default()
             };
             if f != Fields::default() {
-                out.extend(self.publish(&key, f, false));
+                out.extend(self.publish(&key, f));
             }
         }
         out
@@ -610,7 +659,7 @@ impl CoinDcxFeed {
                 }
             };
             if f != Fields::default() {
-                out.extend(self.publish(&key, f, false));
+                out.extend(self.publish(&key, f));
             }
         }
         out
@@ -661,7 +710,7 @@ impl CoinDcxFeed {
         // from.
         let m = {
             let m = self.cache.entry(price_key).or_default();
-            m.merge(fields, false);
+            m.merge(fields);
             // The book's own best, a side it emptied included: `merge`
             // keeps an old value where the new one is missing, which would
             // leave a bid or ask the book no longer has (correctness review
@@ -712,7 +761,20 @@ impl CoinDcxFeed {
         ) else {
             return Vec::new();
         };
-        self.publish(&(kind, br.to_string()), Fields::of_seed(fields), true)
+        let key = (kind, br.to_string());
+        self.unanswered.remove(&key);
+        let mut fields = Fields::of_seed(fields);
+        // The book says who bids and asks, a side it emptied included.
+        if self.books.contains_key(&(kind, depth_name(kind, br))) {
+            fields = Fields {
+                bid_price: None,
+                bid_qty: None,
+                ask_price: None,
+                ask_qty: None,
+                ..fields
+            };
+        }
+        self.publish_with(&key, |m| m.seed(fields))
     }
 
     /// Decode one text frame.
@@ -752,7 +814,7 @@ impl CoinDcxFeed {
             match data.get("symbol").and_then(Value::as_str) {
                 Some(s) => {
                     let key = (StreamKind::Options, s.to_string());
-                    self.publish(&key, Fields::of_ticker(&data), false)
+                    self.publish(&key, Fields::of_ticker(&data))
                 }
                 None => Vec::new(),
             }
@@ -785,6 +847,7 @@ impl BrokerFeed for CoinDcxFeed {
         self.cache.clear();
         self.books.clear();
         self.seeded.clear();
+        self.unanswered.clear();
         Vec::new()
     }
 
@@ -808,6 +871,7 @@ impl BrokerFeed for CoinDcxFeed {
             out.extend(self.hold(&sub.channels()));
             if self.seeded.insert(key.clone()) {
                 out.push(seed_request_frame(sub.kind, &sub.brsymbol));
+                self.unanswered.insert(sub.price_key());
             }
             self.subs.insert(key, sub);
         }
@@ -821,7 +885,7 @@ impl BrokerFeed for CoinDcxFeed {
             self.seeded.remove(&key);
             if let Some(old) = self.subs.remove(&key) {
                 out.extend(self.release(&old.channels()));
-                self.forget(&old);
+                out.extend(self.forget(&old));
             }
         }
         out
@@ -838,7 +902,7 @@ impl BrokerFeed for CoinDcxFeed {
         let mut out = self.hold(&sub.channels());
         if let Some(old) = self.subs.insert(key, sub) {
             out.extend(self.release(&old.channels()));
-            self.forget(&old);
+            out.extend(self.forget(&old));
         }
         out
     }
