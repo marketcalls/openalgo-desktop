@@ -89,6 +89,15 @@ function UpdateDialog() {
     if (releasePage) void openExternal(releasePage)
   }
 
+  // A server never asks the update address: its answer to a check is how it is
+  // updated, word for word the reason it cannot do so itself. Nothing failed,
+  // and trying again would say the same.
+  const updatedByHand =
+    !offer &&
+    status?.state === 'failed' &&
+    status.message !== null &&
+    status.message === status.manual_reason
+
   let title = 'Check for updates'
   let description = ''
   let body: ReactNode = null
@@ -141,6 +150,10 @@ function UpdateDialog() {
         </Button>
       </>
     )
+  } else if (updatedByHand) {
+    title = 'How to update OpenAlgo'
+    description = `You are on version ${status.current_version}.`
+    body = <p className="text-sm leading-5 break-words">{status.manual_reason}</p>
   } else if (!offer) {
     // A failed check.
     title = 'Could not check for updates'
@@ -225,7 +238,8 @@ function UpdateDialog() {
     )
   }
 
-  const message = s.error ?? (status?.state === 'failed' ? status.message : null)
+  const failed = status?.state === 'failed' && !updatedByHand
+  const message = s.error ?? (failed ? status.message : null)
 
   return (
     <Dialog open={s.dialogOpen} onOpenChange={(open) => (open ? s.openDialog() : s.closeDialog())}>

@@ -270,6 +270,34 @@ describe('UpdateNotice', () => {
     expect(screen.queryByRole('button', AVAILABLE)).toBeNull()
   })
 
+  it('a server says how it is updated, not that a check failed', async () => {
+    const how = 'OpenAlgo on a server is updated from its terminal, not from this page.'
+    const server = { state: 'failed', offer: null, message: how, manual_reason: how } as const
+    api.status.mockResolvedValue(status({ state: 'not_checked', offer: null }))
+    api.check.mockResolvedValue(status(server))
+    renderUpdates()
+    await act(async () => {
+      await useUpdateStore.getState().checkNow()
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'How to update OpenAlgo' })
+    expect(within(dialog).getAllByText(how)).toHaveLength(1)
+    expect(within(dialog).queryByRole('alert')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Try again' })).toBeNull()
+  })
+
+  it('a check that failed says why and can be tried again', async () => {
+    const why = 'The update address did not answer.'
+    api.status.mockResolvedValue(status({ state: 'not_checked', offer: null }))
+    api.check.mockResolvedValue(status({ state: 'failed', offer: null, message: why }))
+    renderUpdates()
+    await act(async () => {
+      await useUpdateStore.getState().checkNow()
+    })
+    const dialog = await screen.findByRole('dialog', { name: 'Could not check for updates' })
+    expect(within(dialog).getByRole('alert')).toHaveTextContent(why)
+    expect(within(dialog).getByRole('button', { name: 'Try again' })).toBeEnabled()
+  })
+
   it('a browser tab is pointed at the desktop window instead of an Update button', async () => {
     shell.desktop = false
     api.status.mockResolvedValue(status())

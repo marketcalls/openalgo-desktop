@@ -119,6 +119,8 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   keeps the list up to date. Password guesses sent through Cloudflare's network
   are then held by OpenAlgo's own sign-in limits only, also where your domain
   does not use Cloudflare. SSH is protected as before.
+- **Check for Updates on a server says how to update it.** It said "Could not
+  check for updates" and offered Try again, which gave the same answer.
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 
