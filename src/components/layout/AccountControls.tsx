@@ -18,6 +18,7 @@ import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
 import { useUpdateStore } from '@/stores/updateStore'
 import { showToast } from '@/utils/toast'
+import { UpdateBadge } from './UpdateBadge'
 
 /**
  * The Live and Analyze switch with its toasts, and the light and dark toggle.
@@ -136,6 +137,9 @@ export function AccountControls({
 
   return (
     <>
+      {/* Desktop: a newer version. The app's bar draws its own, with words. */}
+      {toolbar && <UpdateBadge compact />}
+
       {/* Broker badge: hidden below lg to keep the bar within narrow
           (portrait/small-laptop) widths */}
       {user?.broker && (

@@ -160,7 +160,7 @@ address and builds the alert message for you. See
 | Select Broker (`/broker`) | After sign-in when no broker is logged in |
 | Broker Configuration (`/broker/config`) | From Select Broker, or Profile, **Broker** tab |
 | Port page | At start, when port 5000 is held by another program |
-| Update notice | Bottom right, when a new version is out |
+| Update window | From the upward arrow in the header, shown when a new version is out |
 
 ## Common elements
 

@@ -21,6 +21,7 @@ import { PlaygroundResponse } from '@/components/developer/PlaygroundResponse'
 import { PlaygroundSidebar } from '@/components/developer/PlaygroundSidebar'
 import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { UpdateBadge } from '@/components/layout/UpdateBadge'
 import { WebSocketTesterPanel } from '@/components/playground/WebSocketTesterPanel'
 import { Badge } from '@/components/ui/badge'
 import { Button } from '@/components/ui/button'
@@ -649,6 +650,9 @@ export default function Playground() {
       key="account"
       className="ml-auto flex shrink-0 items-center gap-1 max-md:h-14 max-md:pr-1.5 md:pl-2"
     >
+      {/* Desktop: a newer version of the app */}
+      <UpdateBadge compact className="size-8 max-md:size-11" />
+
       {/* Broker: shown from 1024, as in the app's top bar */}
       {user?.broker && (
         <Badge variant="outline" className="mr-1 hidden font-mono lg:flex">

@@ -35,6 +35,7 @@ import { fetchCSRFToken } from '@/api/client'
 import { LogoutConfirmDialog } from '@/components/auth/LogoutConfirmDialog'
 import { MODE_PLATE } from '@/components/layout/AccountControls'
 import { DraftTape } from '@/components/layout/DraftTape'
+import { UpdateBadge } from '@/components/layout/UpdateBadge'
 import { useSocketContext } from '@/components/socket/SocketProvider'
 import {
   AlertDialog,
@@ -1939,6 +1940,9 @@ export default function Historify() {
 
         {/* Right Controls */}
         <div className="ml-auto flex items-center gap-1 md:gap-2">
+          {/* Desktop: a newer version of the app */}
+          <UpdateBadge compact className="size-8 max-md:size-11" />
+
           {/* Broker Badge */}
           {user?.broker && (
             <Badge variant="outline" className="font-mono">

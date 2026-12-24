@@ -1,4 +1,5 @@
 import { expect, type Page, test } from '@playwright/test'
+import { stubTerminal } from './support/terminalAnswers'
 
 /**
  * The bar over every page has overflowed twice (web issues #1384 and #1507):
@@ -145,3 +146,33 @@ for (const nav of ['rail', 'top'] as const) {
     })
   })
 }
+
+/** Pages that draw their own header in place of the app's bar. */
+const OWN_HEADERS = ['/trading', '/flow/editor/1', '/playground', '/historify']
+
+test.describe('The update badge on a page with its own header', () => {
+  for (const path of OWN_HEADERS) {
+    for (const width of [360, 768, 1280, 1640]) {
+      test(`${path} at ${width}px`, async ({ page }) => {
+        await signedIn(page, 'rail')
+        await stubTerminal(page)
+        await page.setViewportSize({ width, height: 900 })
+        await page.goto(path)
+
+        const badge = page.getByRole('button', { name: 'OpenAlgo Desktop 1.0.99 is available' })
+        await expect(badge).toBeInViewport({ ratio: 1, timeout: 30_000 })
+        // The room it takes pushes nothing past the edge.
+        const account = page.getByRole('button', { name: /^Open (user|profile) menu$/ })
+        await expect(account).toBeInViewport({ ratio: 1 })
+        expect(
+          await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth)
+        ).toBeLessThanOrEqual(0)
+
+        // A click lands only on what nothing covers, and it covers no neighbour.
+        await account.click({ trial: true })
+        await badge.click()
+        await expect(page.getByRole('dialog')).toContainText('You have version 1.0.15.')
+      })
+    }
+  }
+})

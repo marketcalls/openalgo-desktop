@@ -15,9 +15,10 @@ Each time OpenAlgo Desktop starts, it asks GitHub whether a newer version has
 been published. You can also ask at any time: open the profile menu (your
 initial, top right) and choose **Check for Updates**.
 
-When there is a newer version, a small notice appears in the bottom-right
-corner. **See what is new** shows the version and its release notes;
-**Later** hides the notice until OpenAlgo starts again.
+When there is a newer version, a button with an upward arrow appears in the
+header of every page, beside your account; on a wide window it names the
+version. It opens the update window, which shows the release notes. **Later**
+there hides the button until OpenAlgo starts again.
 
 Checking only reads the version and its notes. **Nothing is downloaded until
 you choose Update**, and OpenAlgo never restarts on its own.

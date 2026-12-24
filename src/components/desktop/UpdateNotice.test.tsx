@@ -1,9 +1,10 @@
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import type { UpdateActivity, UpdateStatus } from '@/api/updates'
+import type { UpdateActivity } from '@/api/updates'
 import { UpdateBadge } from '@/components/layout/UpdateBadge'
 import { useUpdateStore } from '@/stores/updateStore'
+import { updateStatus as status } from '@/test/updateStatus'
 import { UPDATE_STATUS_EVENT, UpdateNotice } from './UpdateNotice'
 
 const api = vi.hoisted(() => ({
@@ -37,29 +38,6 @@ const socket = vi.hoisted(() => {
 vi.mock('@/components/socket/SocketProvider', () => ({
   useSocketContext: () => ({ socket, playAlertSound: () => {} }),
 }))
-
-const NOTES = '## 1.1.0\n\n- Faster option chain.'
-
-function status(over: Partial<UpdateStatus> = {}): UpdateStatus {
-  return {
-    current_version: '1.0.0',
-    state: 'available',
-    message: null,
-    progress: null,
-    offer: {
-      version: '1.1.0',
-      notes: NOTES,
-      published_at: '2026-10-15T04:30:00Z',
-      release_url: 'https://github.com/marketcalls/openalgo-desktop/releases/tag/v1.1.0',
-    },
-    package: 'mac_app',
-    can_install: true,
-    manual_reason: null,
-    releases_url: 'https://github.com/marketcalls/openalgo-desktop/releases',
-    checked_at: '2026-10-15T05:00:00Z',
-    ...over,
-  }
-}
 
 const LIVE: UpdateActivity = {
   live_strategies: 1,

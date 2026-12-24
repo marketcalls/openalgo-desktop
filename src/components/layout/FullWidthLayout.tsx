@@ -24,7 +24,8 @@ export function FullWidthLayout() {
     <SocketProvider>
       <div className="h-screen bg-background flex flex-col overflow-hidden">
         <Outlet />
-        {/* Desktop: the in-app update banner and dialog. */}
+        {/* Desktop: the in-app update dialog. The badge that opens it is in each
+            page's own header (layout/UpdateBadge). */}
         <UpdateNotice />
         {/* Desktop: the Live/Analyze mode follows the server's (UI-01). */}
         <ModeSync />

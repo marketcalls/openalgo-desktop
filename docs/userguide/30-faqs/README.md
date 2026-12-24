@@ -80,11 +80,11 @@ up. See [Quitting OpenAlgo, and when the computer sleeps](../../user/troubleshoo
 
 OpenAlgo Desktop checks for a newer version each time it starts; choose
 **Check for Updates** in the profile menu to check at any time. When there is
-one, a notice shows the version and its release notes. It only tells you:
-**nothing is downloaded until you choose Update**, and it never restarts on
-its own. **Update** downloads the new version, checks its signature, installs
-it and restarts; then you sign in again. Before it restarts it lists anything
-a restart would interrupt and asks you to confirm.
+one, an arrow in the header opens the version and its release notes. It only
+tells you: **nothing is downloaded until you choose Update**, and it never
+restarts on its own. **Update** downloads the new version, checks its
+signature, installs it and restarts; then you sign in again. Before it
+restarts it lists anything a restart would interrupt and asks you to confirm.
 
 A `.deb` install on Linux is not replaced in place: the app tells you and
 links to the release page. Details: [Updating OpenAlgo Desktop](../../user/updating.md).

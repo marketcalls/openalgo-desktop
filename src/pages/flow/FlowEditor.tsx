@@ -633,7 +633,9 @@ function FlowEditorContent() {
         >
           {/* Left: Logo and the way home */}
           <div className="flex shrink-0 items-center gap-3">
-            <EditorBrand />
+            {/* Desktop: on a phone the mark stands without its name, so the account
+                controls and a newer version's badge fit beside it. */}
+            <EditorBrand className="max-md:[&>span]:hidden" />
             <Button variant="ghost" size="sm" className={TABLET_BUTTON} asChild>
               <Link to="/dashboard">
                 <Home />

@@ -6,7 +6,9 @@
  */
 
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { useUpdateStore } from '@/stores/updateStore'
 import { fireEvent, render, screen, waitFor } from '@/test/test-utils'
+import { updateStatus } from '@/test/updateStatus'
 
 const toast = vi.hoisted(() => ({
   success: vi.fn(),
@@ -156,5 +158,17 @@ describe('Historify Bulk Add', () => {
         description: undefined,
       })
     )
+  })
+})
+
+describe('Historify header', () => {
+  it('announces a newer version in its own header', async () => {
+    useUpdateStore.setState({ status: updateStatus(), dialogOpen: false })
+    serve({ status: 'success' })
+    render(<Historify />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'OpenAlgo Desktop 1.1.0 is available' })
+    )
+    expect(useUpdateStore.getState().dialogOpen).toBe(true)
   })
 })

@@ -1,5 +1,6 @@
 import { CircleArrowUp } from 'lucide-react'
 import { Button } from '@/components/ui/button'
+import { cn } from '@/lib/utils'
 import { downloadPercent, useUpdateStore } from '@/stores/updateStore'
 
 /** The update states in which the header offers the newer version. */
@@ -13,8 +14,19 @@ const OFFERED = new Set(['available', 'downloading', 'ready', 'failed'])
  * dialog instead (components/desktop/UpdateNotice), and says when a download
  * runs or waits for a restart. Later hides it for this version until the next
  * start.
+ *
+ * `compact` is the icon alone, for a header with no room for the words: the
+ * charting terminal, the Flow editor, the Playground and Historify, which draw
+ * their own header in place of the app's bar. `className` gives it the size of
+ * the buttons beside it there.
  */
-export function UpdateBadge() {
+export function UpdateBadge({
+  compact = false,
+  className,
+}: {
+  compact?: boolean
+  className?: string
+}) {
   const status = useUpdateStore((state) => state.status)
   const dismissedVersion = useUpdateStore((state) => state.dismissedVersion)
   const openDialog = useUpdateStore((state) => state.openDialog)
@@ -32,6 +44,21 @@ export function UpdateBadge() {
   } else if (status.state === 'ready') {
     label = `v${offer.version} ready`
     title = `OpenAlgo Desktop ${offer.version} is ready to install`
+  }
+
+  if (compact) {
+    return (
+      <Button
+        variant="outline"
+        size="icon-sm"
+        className={cn('shrink-0', className)}
+        aria-label={title}
+        title={title}
+        onClick={openDialog}
+      >
+        <CircleArrowUp aria-hidden="true" />
+      </Button>
+    )
   }
 
   return (

@@ -14,6 +14,10 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   as Server Settings, the update dialog and the tunnel's approval page, have
   it too. The AI Agent's pages have the new frame and colours; their own new
   layout comes with the Agent work in 1.0.16.
+- **A new version is announced in the header of every page**, the charting
+  terminal, the Flow editor, the Playground and Historify included, by an
+  arrow beside your account. The notice that floated over the bottom-right
+  corner is gone.
 - **Pages work from the keyboard and with a screen reader**: controls have
   names, wide tables scroll from the keyboard, and symbol search results can
   be picked without a mouse. Some small text is a step darker or lighter than

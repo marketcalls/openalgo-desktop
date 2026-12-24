@@ -11,7 +11,9 @@ import type { PreparedChartGrid } from '@/lib/trading/preparedGrid'
 import type { SetupChange, TradingTerminal } from '@/lib/trading/terminal'
 import { chartTimeframePreferences } from '@/lib/trading/timeframePreferences'
 import type { WorkspaceReplaySnapshot } from '@/lib/trading/workspaceReplay'
+import { useUpdateStore } from '@/stores/updateStore'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@/test/test-utils'
+import { updateStatus } from '@/test/updateStatus'
 import { showToast } from '@/utils/toast'
 import Trading from './Trading'
 
@@ -319,6 +321,17 @@ describe('workspace replay page ownership', () => {
     expect(fake.terminal.setWorkspaceTransitionLocked).toHaveBeenLastCalledWith(true)
     view.unmount()
     expect(fake.destroy).toHaveBeenCalledOnce()
+  })
+})
+
+describe('an update', () => {
+  it('announces a newer version in its own header', async () => {
+    useUpdateStore.setState({ status: updateStatus(), dialogOpen: false })
+    render(<Trading />)
+    fireEvent.click(
+      await screen.findByRole('button', { name: 'OpenAlgo Desktop 1.1.0 is available' })
+    )
+    expect(useUpdateStore.getState().dialogOpen).toBe(true)
   })
 })
 

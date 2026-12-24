@@ -13,7 +13,9 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Workflow } from '@/api/flow'
 import { useFlowWorkflowStore } from '@/stores/flowWorkflowStore'
 import { useThemeStore } from '@/stores/themeStore'
+import { useUpdateStore } from '@/stores/updateStore'
 import { checkA11y } from '@/test/a11y-utils'
+import { updateStatus } from '@/test/updateStatus'
 
 const api = vi.hoisted(() => ({
   getWorkflow: vi.fn(),
@@ -144,6 +146,18 @@ describe('opening a workflow', () => {
     const { container } = renderEditor()
     await loaded()
     await checkA11y(container)
+  })
+})
+
+describe('an update', () => {
+  it('announces a newer version in its own header', async () => {
+    useUpdateStore.setState({ status: updateStatus(), dialogOpen: false })
+    renderEditor()
+    // The account controls are drawn once for each header row; CSS shows one of them.
+    fireEvent.click(
+      (await screen.findAllByRole('button', { name: 'OpenAlgo Desktop 1.1.0 is available' }))[0]
+    )
+    expect(useUpdateStore.getState().dialogOpen).toBe(true)
   })
 })
 

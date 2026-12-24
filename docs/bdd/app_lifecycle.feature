@@ -258,13 +258,31 @@ Feature: Starting, quitting, sleeping and updating
 
   # Source: src-tauri/src/services/update/service.rs
   # Test: src-tauri/tests/it/webui_update.rs "a_check_offers_the_update_and_nothing_downloads_before_update"
-  # Test: src/components/desktop/UpdateNotice.test.tsx "offers a newer version in a banner and shows its release notes"
+  # Test: src/components/desktop/UpdateNotice.test.tsx "offers a newer version in the header badge and shows its release notes"
   @FR-APP-19 @desktop
   Scenario: A new release is announced, not installed
     Given a newer release than the trader's copy
     When OpenAlgo checks for updates
-    Then a notice names the new version and shows its release notes
+    Then the header offers the new version and opens its release notes
     And nothing is downloaded until the trader chooses Update
+
+  # Source: src/components/layout/UpdateBadge.tsx
+  # Test: src/pages/Trading.test.tsx "announces a newer version in its own header"
+  # Test: src/pages/flow/FlowEditor.test.tsx "announces a newer version in its own header"
+  # Test: src/pages/Playground.test.tsx "announces a newer version in its own header"
+  # Test: src/pages/Historify.test.tsx "announces a newer version in its own header"
+  @FR-APP-19 @desktop
+  Scenario Outline: A page with its own header announces a new release too
+    Given a newer release than the trader's copy
+    When the trader works on <page>
+    Then its header offers the new version beside the account controls
+
+    Examples:
+      | page                    |
+      | the charting terminal   |
+      | the Flow editor         |
+      | the Playground          |
+      | Historify               |
 
   # Source: src-tauri/src/updater.rs
   # Test: src-tauri/src/updater.rs "a_signed_update_is_offered_downloaded_and_verified"
