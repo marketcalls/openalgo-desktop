@@ -46,6 +46,7 @@ import {
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { BOOK_EVENTS, buildPositionRows } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
+import { arrowMayTrade } from '@/lib/trading/orderKeys'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
@@ -908,16 +909,9 @@ export default function Scalping() {
         doCancelAll()
         return
       }
-      const t = e.target as HTMLElement | null
-      if (
-        t &&
-        (t.tagName === 'INPUT' ||
-          t.tagName === 'TEXTAREA' ||
-          t.isContentEditable ||
-          t.getAttribute('role') === 'combobox')
-      ) {
-        return
-      }
+      // Desktop: an arrow that moves a list, a tab or a scrolling table is not
+      // an order too (the web leaves out fields and closed dropdowns only).
+      if (!arrowMayTrade(e)) return
       const s = stateRef.current
       // Single-instrument (equity/futures): ↑/→ Buy, ↓/← Sell on the one instrument.
       if (s.segment !== 'OPTIONS') {

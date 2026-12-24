@@ -21,6 +21,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 
 ### Your positions and orders
 
+- **Scalping: moving through a list with the arrow keys no longer places an
+  order.** With One-Click on, an arrow key pressed in an open Strike, Product
+  or Segment list, on a book tab or in the stop dialog also sent a market
+  order. So did an arrow pressed with Alt, Ctrl, Cmd or Shift, such as Alt and
+  Left for Back. Now only an arrow pressed alone, with nothing open that uses
+  it, is an order. F6 (close all) and F7 (cancel all) work everywhere, as
+  before.
 - **A failed refresh no longer empties the page.** The order book, trade
   book, positions and holdings keep the rows last read and say when that was.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,

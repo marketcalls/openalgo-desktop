@@ -19,8 +19,8 @@ Feature: The scalping terminal
     And no order is sent
 
   # Source: src/pages/Scalping.tsx
-  # Test: none
-  @FR-SCL-02 @FR-SCL-03 @no-automated-test
+  # Test: src/pages/Scalping.arrowKeys.test.tsx "%s places one order, however long it is held"
+  @FR-SCL-02 @FR-SCL-03
   Scenario Outline: The arrow keys trade the selected strikes
     Given One-Click is on and a call and a put strike are selected
     When the trader presses and holds <key>
@@ -34,9 +34,18 @@ Feature: The scalping terminal
       | Right | buy the put   |
       | Left  | sell the put  |
 
+  # Source: src/lib/trading/orderKeys.ts
+  # Test: src/pages/Scalping.arrowKeys.test.tsx "only move the highlight while the %s list is open"
+  @FR-SCL-02
+  Scenario: An arrow key that moves a list is not an order
+    Given One-Click is on and the Call Strike list is open
+    When the trader presses Down to reach the next strike
+    Then the highlight moves to the next strike
+    And no order goes out
+
   # Source: src/pages/Scalping.tsx
-  # Test: none
-  @FR-SCL-04 @no-automated-test
+  # Test: src/pages/Scalping.arrowKeys.test.tsx "close all and cancel all with One-Click off, from a field and from an open list"
+  @FR-SCL-04
   Scenario: Closing and cancelling work with One-Click off
     Given One-Click is off and the trader is typing in the lots field
     When the trader presses F6 and then F7
