@@ -11,6 +11,11 @@
 //! status reads as WORKING: reading an unknown exit as dead would let a
 //! second exit be placed, and a second exit opens the opposite position.
 //!
+//! An order recorded but never answered (OpenAlgo died while it was on its
+//! way) may be at the broker: it becomes `unconfirmed`, so the order
+//! reconciler looks for it in the order book. It is never sent again, and
+//! never taken for "not placed" here.
+//!
 //! When durable rows prove ambiguous exposure (more than two held owners on
 //! one leg, a working exit with no confirmed owner) the run is not installed
 //! and not finalised: it stays open and reserved with a critical
@@ -189,6 +194,34 @@ pub async fn recover_run(module: &StrategyModule, run_id: i64) -> RecoveredRun {
     }
 }
 
+/// The crash window before a start's run was opened: nothing was sent, but
+/// the strategy stayed claimed for good (it could be neither started,
+/// stopped nor deleted). Release each and tell its owner.
+pub(super) async fn release_cut_off_starts(module: &StrategyModule, claims: Vec<(i64, String)>) {
+    for (strategy_id, user_id) in claims {
+        match module.store.release_claim_without_a_run(strategy_id) {
+            Ok(true) => {}
+            Ok(false) => continue,
+            Err(e) => {
+                tracing::error!("Strategy {} is still claimed: {}", strategy_id, e);
+                continue;
+            }
+        }
+        module
+            .emit(
+                strategy_id,
+                &user_id,
+                "recovery_succeeded",
+                "OpenAlgo stopped while this strategy was starting. No order had been sent; the strategy is stopped and can be started again.",
+                super::store::EventFields {
+                    severity: Some("warn"),
+                    ..Default::default()
+                },
+            )
+            .await;
+    }
+}
+
 /// The crash window between creating a run and linking it: no order can
 /// have been dispatched, so the empty claim is safe to release. `None`
 /// when the strategy is not in that window.
@@ -271,6 +304,7 @@ async fn recover_inner(
         .store
         .list_orders(run_id)
         .map_err(|e| RecoveryError::Other(e.to_string()))?;
+    let orders = module.doubt_unanswered(run, &user_id, orders).await;
 
     if orders.is_empty() {
         if let Some(released) = release_unlinked(module, run_id, strategy) {

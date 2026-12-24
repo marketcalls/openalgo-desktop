@@ -67,7 +67,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 - **FR-RMS-29** A run is over when its last exit has filled, not when the exit was sent. (`src-tauri/src/strategy/engine/stop.rs`)
 - **FR-RMS-30** A stop whose exits were refused leaves the run open and its rules working. (`src-tauri/src/strategy/engine/stop.rs`)
 - **FR-RMS-31** Stopping while an entry is still open cancels the entry, and exits it if it filled first. (`src-tauri/src/strategy/engine/stop.rs`)
-- **FR-RMS-32** The kill switch locks the strategy's webhook first and then stops the run; a run that is still starting sends no further entry. (`src-tauri/src/strategy/engine/kill_switch.rs`)
+- **FR-RMS-32** The kill switch locks the strategy's webhook first and then stops the run; a run that is still starting sends no further entry, not even when the stop cannot be read, and the answer says when a start is still in progress. (`src-tauri/src/strategy/engine/kill_switch.rs`)
 
 ### Schedules
 
@@ -79,6 +79,7 @@ is used from the Strategy pages, over `/api/v1/strategy/` and by a webhook.
 
 - **FR-RMS-36** A run with an open position is rebuilt from its orders and its last saved state, and its rules carry on; a run that was already flat is finished. (`src-tauri/src/strategy/recovery.rs`)
 - **FR-RMS-37** A stop that was under way when the app closed carries on after the restart, with its reason. (`src-tauri/src/strategy/recovery.rs`)
+- **FR-RMS-44** A strategy whose start was cut off before its run was opened is stopped at the next start of the app and can be started again; no order had been sent. (`src-tauri/src/strategy/recovery.rs`)
 
 ### Signals, webhook and history
 

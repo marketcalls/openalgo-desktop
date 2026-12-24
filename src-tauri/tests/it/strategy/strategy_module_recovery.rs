@@ -146,6 +146,40 @@ async fn recovery_releases_an_empty_claim_when_a_process_dies_before_run_linkage
     assert_eq!((s.status.as_str(), s.current_run_id), ("stopped", None));
 }
 
+/// OpenAlgo dies after a start claimed its strategy and before its run was
+/// written: the next start of the app releases the claim. One made since is
+/// a start at work, and stays.
+#[tokio::test]
+async fn a_claim_whose_run_was_never_opened_is_released_at_the_next_start() {
+    use openalgo_desktop_lib::strategy::{Deps, StrategyModule};
+    let t = t();
+    let cut_off = t.default_strategy();
+    let at_work = t.make(config("At work", json!([short_call_leg()]), json!({})));
+    t.claim(cut_off);
+    let next = StrategyModule::new(Deps {
+        db: t.db.clone(),
+        gateway: t.gw.clone(),
+        rooms: t.rooms.clone(),
+        clock: t.clock.clone(),
+        symbols: t.symbols.clone(),
+        session_hour: 3,
+        session_minute: 0,
+        prices: None,
+    });
+    t.claim(at_work);
+    next.start().await;
+    assert_eq!(t.row(cut_off).status, "stopped");
+    assert!(t
+        .event_kinds(cut_off)
+        .contains(&"recovery_succeeded".to_string()));
+    assert_eq!(t.row(at_work).status, "running", "a start was cut off");
+    let r = next
+        .start_run(cut_off, USER, "sandbox", "manual", None)
+        .await;
+    assert!(r.ok, "{:?}", r);
+    next.shutdown().await;
+}
+
 #[tokio::test]
 async fn recovery_is_idempotent_over_live_state() {
     let t = t();

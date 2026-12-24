@@ -223,10 +223,8 @@ impl StrategyModule {
         self.state.install(RunState::new(run_id, strategy_id, legs));
         // A stop asked for since the run was linked had no live state to
         // mark; one asked for from here on marks it.
-        if let Ok(Some(run)) = self.store.get_run(run_id) {
-            if run.stop_requested_reason.is_some() {
-                self.state.mark_stopping(run_id);
-            }
+        if self.stop_was_asked(run_id) {
+            self.state.mark_stopping(run_id);
         }
         // Prices before entries: a fill can be reported within milliseconds.
         let symbols: Vec<(String, String)> = resolved
@@ -248,6 +246,26 @@ impl StrategyModule {
                 .await;
         }
         Ok(())
+    }
+
+    /// Whether a stop is recorded for the run just opened. One that cannot
+    /// be read counts as asked for, and is recorded: no entry goes out
+    /// behind a kill switch that could not be seen, and the run ends flat.
+    fn stop_was_asked(&self, run_id: i64) -> bool {
+        match self.store.get_run(run_id) {
+            Ok(Some(run)) => run.stop_requested_reason.is_some(),
+            unread => {
+                tracing::error!(
+                    "Run {} could not be read before its entries, so none is sent: {:?}",
+                    run_id,
+                    unread.err()
+                );
+                if let Err(e) = self.store.request_run_stop(run_id, "error") {
+                    tracing::error!("Run {} is still to be stopped: {}", run_id, e);
+                }
+                true
+            }
+        }
     }
 
     /// The start's answer when a stop (the kill switch, Stop, a risk rule)

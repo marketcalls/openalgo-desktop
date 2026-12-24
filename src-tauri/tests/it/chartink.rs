@@ -507,6 +507,35 @@ async fn a_valid_buy_alert_places_exactly_one_order() {
     h.shutdown().await;
 }
 
+/// OpenAlgo is closed while an alert's order is at the broker: its answer
+/// is recorded, and the alert behind it in the queue is not sent any more.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_quit_records_the_order_at_the_broker_and_sends_no_queued_one() {
+    use openalgo_desktop_lib::brokers::mock::PlaceGate;
+    let h = H::new().await;
+    let (_, wid) = strategy(&h, positional()).await;
+    let gate = std::sync::Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    for n in 1..=2 {
+        let (s, b) = hook(&h, &wid, alert("Breakout BUY scan", "SBIN"), ip(n)).await;
+        assert_eq!(s, StatusCode::OK, "{}", b);
+    }
+    gate.entered.notified().await;
+    let ctx = h.ctx.clone();
+    let quit = tokio::spawn(async move { ctx.shutdown().await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    *h.mock.place_gate.lock() = None;
+    gate.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), quit)
+        .await
+        .expect("the quit never ended")
+        .unwrap();
+    assert_eq!(placed(&h).len(), 1, "a queued order was sent at a quit");
+    let rows = h.ctx.logs.recent_order_logs(50).unwrap();
+    let recorded = rows.iter().filter(|r| r.2.contains("MOCK-")).count();
+    assert_eq!(recorded, 1, "the order was not recorded: {:?}", rows);
+}
+
 #[tokio::test]
 async fn short_enters_with_a_sell_and_sell_and_cover_exit_with_smart_orders() {
     let h = H::new().await;

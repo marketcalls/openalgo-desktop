@@ -466,7 +466,8 @@ impl StrategyModule {
     }
 
     /// Fire every job due at the clock's now (one scheduler pass), and say
-    /// which slots were missed.
+    /// which slots were missed. Once OpenAlgo is closing the due square-offs
+    /// are still sent and nothing is started any more.
     pub async fn run_due_jobs(&self) -> Vec<String> {
         let now = self.clock.now();
         let session_start = super::session::session_started_at(now, self.session.0, self.session.1);
@@ -477,6 +478,13 @@ impl StrategyModule {
         let mut fired = Vec::new();
         for job in due.fire {
             match job.func {
+                JobFunc::RunScheduledStart if self.shutdown.is_cancelled() => {
+                    tracing::warn!(
+                        "Strategy {}: the scheduled start was not made because OpenAlgo is closing",
+                        job.strategy_id
+                    );
+                    continue;
+                }
                 JobFunc::RunScheduledStart => self.run_scheduled_start(job.strategy_id).await,
                 JobFunc::RunScheduledStop => self.run_scheduled_stop(job.strategy_id).await,
             }

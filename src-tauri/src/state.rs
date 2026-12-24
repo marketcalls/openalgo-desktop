@@ -18,6 +18,7 @@ use crate::security::keystore::KeyStore;
 use crate::security::{Secret, SecurityManager};
 use crate::server::ratelimit::RateLimiter;
 use crate::services::apikey_service::ApiKeyCache;
+use crate::services::lifecycle::drain;
 use crate::session::web::WebSessionStore;
 use crate::websocket::WebSocketManager;
 use chrono::{DateTime, Utc};
@@ -146,6 +147,9 @@ pub struct AppState {
     pub http: reqwest::Client,
     pub shutdown: CancellationToken,
     tasks: Mutex<JoinSet<()>>,
+    /// The requests on their way that may change something, which
+    /// `shutdown` waits for (`server::run_to_end`).
+    pub(crate) requests: crate::server::run_to_end::Requests,
     /// Work on the blocking pool (`blocking`), each piece holding the app
     /// until it ends. Aborting the task that awaits one does not end it, so
     /// `shutdown` waits for them.
@@ -527,6 +531,7 @@ impl AppState {
             http,
             shutdown: CancellationToken::new(),
             tasks: Mutex::new(JoinSet::new()),
+            requests: Default::default(),
             blocking_work: TaskTracker::new(),
             data_dir: data_dir.to_path_buf(),
             monitor: crate::services::monitor::Monitor::new(),
@@ -682,6 +687,17 @@ impl AppState {
     pub async fn shutdown(&self) {
         self.shutdown.cancel();
         self.agent.stop_all();
+        // Nothing new is begun from here on, and what sends orders finishes
+        // what it has begun while the bus and the sandbox still run: a
+        // request is answered and recorded, a square-off sends every exit.
+        let deadline = tokio::time::Instant::now() + drain::FINISH_WITHIN;
+        tokio::join!(
+            self.requests.finish(deadline),
+            self.strategy.finish(deadline),
+            self.reconciler.finish(deadline),
+            self.trading.runner.finish(deadline),
+            self.chartink.finish(deadline),
+        );
         // The scheduler, the monitors and their runs (which ends the runs).
         self.flow.triggers().stop().await;
         self.flow.stop_all(crate::flow::STOP_GRACE).await;

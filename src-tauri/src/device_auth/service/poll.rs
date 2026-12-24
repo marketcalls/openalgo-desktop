@@ -4,6 +4,7 @@
 
 use super::{CredentialWindow, DeviceFlowError, TokenResponse};
 use crate::device_auth::network::Peer;
+use crate::device_auth::reply::COULD_NOT_FINISH;
 use crate::device_auth::store::{self, requests::RequestRow};
 use crate::device_auth::{audit, catalogue, codes, tokens};
 use crate::error::{AppError, Result};
@@ -17,7 +18,6 @@ const DENIED: &str = concat!("The sign-in was denied on ", crate::product_name!(
 const EXPIRED: &str = "The sign-in code expired. Start again.";
 const PENDING: &str = "Waiting for approval.";
 const SLOW_DOWN: &str = "Polling too often; wait longer between checks.";
-const COULD_NOT_FINISH: &str = "The server could not finish the sign-in. Try again.";
 
 fn invalid_grant() -> DeviceFlowError {
     DeviceFlowError::new("invalid_grant", NOT_VALID)

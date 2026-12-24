@@ -15,20 +15,20 @@ use std::time::Duration;
 const PE: &str = "NIFTY13OCT2624500PE";
 
 /// A short straddle: two legs, both sold.
-fn straddle() -> Value {
+pub(super) fn straddle() -> Value {
     let mut put = short_call_leg();
     put["id"] = json!(2);
     put["option_type"] = json!("PE");
     json!([short_call_leg(), put])
 }
 
-fn kill(sid: i64) -> String {
+pub(super) fn kill(sid: i64) -> String {
     format!("/strategy/api/strategies/{}/kill_switch", sid)
 }
 
 /// The orders the live broker was sent: side, symbol, quantity, type and
 /// product.
-fn live_orders(a: &App) -> Vec<String> {
+pub(super) fn live_orders(a: &App) -> Vec<String> {
     a.mock
         .calls()
         .into_iter()
@@ -48,11 +48,16 @@ fn live_orders(a: &App) -> Vec<String> {
 
 /// A Live straddle whose two entries the broker has filled at 100. Answers
 /// the strategy, its webhook token and the run.
-async fn live_straddle(a: &App) -> (i64, String, i64) {
+pub(super) async fn live_straddle(a: &App) -> (i64, String, i64) {
+    live_straddle_with(a, json!({})).await
+}
+
+/// The same with these settings of the strategy.
+pub(super) async fn live_straddle_with(a: &App, settings: Value) -> (i64, String, i64) {
     let m = &a.ctx.strategy;
     let (row, token) = m
         .store
-        .create_strategy(USER, &config("Live straddle", straddle(), json!({})))
+        .create_strategy(USER, &config("Live straddle", straddle(), settings))
         .unwrap();
     m.store.set_live_enabled(row.id, USER, true).unwrap();
     a.ctx.sqlite.set_analyze_mode(false).unwrap();
@@ -335,6 +340,77 @@ async fn a_run_opened_as_the_switch_is_used_is_stopped_too() {
         Some("manual"),
         "the run was left open under an engaged kill switch"
     );
+}
+
+/// The kill switch is used just before a start sends its entries, and the
+/// read that would show it fails: nothing is sent behind it.
+#[tokio::test]
+async fn a_start_that_cannot_tell_whether_it_was_stopped_sends_nothing() {
+    let t = t();
+    let sid = t.default_strategy();
+    // The stop is recorded as the run is linked, in a row that cannot be
+    // read until it is repaired.
+    let sql = |sql: &str| t.db.conn().unwrap().execute_batch(sql).unwrap();
+    sql(
+        "CREATE TRIGGER stopped_unseen AFTER UPDATE OF current_run_id ON sm_strategy
+         WHEN NEW.current_run_id IS NOT NULL BEGIN
+           UPDATE sm_strategy_run SET stop_requested_reason = 'manual',
+             stop_requested_at = '2026-10-07 04:30:00.000000', pnl_peak = 'unreadable'
+           WHERE id = NEW.current_run_id;
+         END;",
+    );
+    let r = t.start(sid).await;
+    assert!(!r.ok, "{:?}", r);
+    assert!(t.gw.actions().is_empty(), "sent behind the kill switch");
+
+    // Readable again, the pending stop ends the run.
+    sql("UPDATE sm_strategy_run SET pnl_peak = 0");
+    t.m.reconcile_pending_stops().await;
+    let run = t.run(r.run_id.unwrap());
+    assert!(run.stopped_at.is_some(), "{:?}", run);
+    assert_eq!(t.row(sid).status, "stopped");
+}
+
+/// A start that is held up for longer than the switch waits: the answer says
+/// that a start is still in progress and what to do, and the next press
+/// stops the run it opened meanwhile.
+#[tokio::test]
+async fn a_start_still_in_progress_is_told_and_the_next_press_stops_it() {
+    let a = app();
+    let m = &a.ctx.strategy;
+    let cfg = config("Slow start", straddle(), json!({}));
+    let row = m.store.create_strategy(USER, &cfg).unwrap().0;
+    let claim = openalgo_desktop_lib::strategy::store::StartClaim {
+        revision: row.revision,
+        live: false,
+        webhook: false,
+    };
+    m.store.claim_strategy_for_run(row.id, claim).unwrap();
+    let (s, b) = a.post(&kill(row.id), json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(b["webhook_locked"], true);
+    assert_eq!(b["run_stopped"], false);
+    assert_eq!(b["stop_pending"], true, "{}", b);
+    let said = b["message"].as_str().unwrap();
+    assert!(said.contains("a start is still in progress"), "{said}");
+    assert!(said.contains("Press the kill switch again"), "{said}");
+
+    let owner = openalgo_desktop_lib::services::live_owner::LiveOwner::new("sandbox", "");
+    let run = m
+        .store
+        .create_run(row.id, "sandbox", &owner, "webhook", None, None)
+        .unwrap();
+    m.store
+        .set_strategy_status(row.id, "running", Some(run))
+        .unwrap();
+    let (_, b) = a.post(&kill(row.id), json!({})).await;
+    assert!(
+        !b["message"].as_str().unwrap().contains("in progress"),
+        "{}",
+        b
+    );
+    let run = m.store.get_run(run).unwrap().unwrap();
+    assert!(run.stopped_at.is_some() || run.stop_requested_reason.is_some());
 }
 
 /// A signal strategy's day run: its position is closed and the next signal

@@ -170,6 +170,14 @@ Feature: Broker keys, sign-in and sessions
     And two sign-ins that complete at the same moment also leave only one
 
   # Source: src-tauri/src/services/broker_auth_service.rs
+  # Test: src-tauri/src/server/tests/credentials_lifecycle.rs "a_login_ends_the_session_another_broker_left_stored"
+  @FR-BRK-15
+  Scenario: A session another broker left stored
+    Given broker A's session is still stored although nobody is logged in
+    When a sign-in to broker B completes
+    Then broker A's stored session has ended too
+
+  # Source: src-tauri/src/services/broker_auth_service.rs
   # Test: src-tauri/src/server/tests/broker_config.rs "a_failed_or_abandoned_sign_in_to_another_broker_keeps_the_logged_in_one"
   # Test: src/pages/BrokerSelect.test.tsx "starts the new sign-in without ending the live session"
   @FR-BRK-16

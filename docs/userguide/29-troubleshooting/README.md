@@ -157,7 +157,9 @@ OpenAlgo itself and shows:
 - **Unconfirmed Orders**: orders your broker neither confirmed nor shows. They
   are never sent again. Check the broker's order book and trade book; if an
   order is not there, choose **Not placed**, then **Confirm not placed**, to
-  release what was waiting on it. If it is there and stays in this list,
+  release what was waiting on it. For an entry of an earlier day look in your
+  positions and holdings instead: the broker's books of today do not show it
+  even if it was filled. If it is there and stays in this list,
   OpenAlgo cannot tell that it is the same order: manage it and its position
   at the broker yourself. **Not placed** is refused while the broker's books
   show it, so choose it once they do not, usually the next trading day.

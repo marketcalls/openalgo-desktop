@@ -1165,6 +1165,57 @@ async fn flow03_a_session_and_the_active_broker_are_stored_together() {
     assert!(!h.ctx().is_broker_connected());
 }
 
+/// One broker is logged in at a time. A session kept because its broker did
+/// not answer the check is over once the trader logs in to another broker:
+/// it does not come back when that one has ended. A login that could not be
+/// stored ends nothing.
+#[tokio::test]
+async fn a_login_ends_the_session_another_broker_left_stored() {
+    use crate::db::sqlite::auth;
+    let h = H::new();
+    h.setup();
+    let ctx = h.ctx();
+    let log_in = |broker: &str| {
+        BrokerAuthService::persist(
+            ctx,
+            &BrokerSession {
+                broker_id: broker.into(),
+                auth_token: "mock-access-token".into(),
+                feed_token: None,
+                user_id: "AB1234".into(),
+                user_name: None,
+                authenticated_at: ctx.now(),
+            },
+        )
+    };
+    let stored = || {
+        let conn = ctx.sqlite.conn().unwrap();
+        auth::latest_active(&conn, &ctx.security)
+            .unwrap()
+            .map(|s| s.broker_id)
+    };
+    log_in("zerodha").unwrap();
+    // The next start could not check it: stored, and not live.
+    ctx.set_broker_session(None);
+
+    fail_settings_writes(&h);
+    assert!(log_in("fyers").is_err());
+    assert_eq!(stored().as_deref(), Some("zerodha"), "ended for nothing");
+    ctx.sqlite
+        .conn()
+        .unwrap()
+        .execute_batch("DROP TRIGGER test_fail_settings_update")
+        .unwrap();
+    log_in("fyers").unwrap();
+    assert_eq!(stored().as_deref(), Some("fyers"));
+
+    // Fyers says its session has ended.
+    ctx.set_broker_session(None);
+    auth::revoke(&ctx.sqlite.conn().unwrap(), "fyers").unwrap();
+    let back = BrokerAuthService::try_resume(ctx).await.unwrap();
+    assert_eq!(back.map(|s| s.broker_id), None, "Zerodha came back");
+}
+
 // ------------------------------------- SEC-06 key-bearing responses
 
 /// SEC-06: every answer that carries the API key or the TOTP enrollment

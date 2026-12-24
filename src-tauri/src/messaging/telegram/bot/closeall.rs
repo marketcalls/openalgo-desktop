@@ -10,11 +10,19 @@ use std::sync::Arc;
 /// Questions remembered as answered, newest last.
 const MAX_ANSWERED: usize = 64;
 
+/// Said to a press on a question that was already answered: its buttons are
+/// still there when Telegram could not take them away, and a press without a
+/// word looked accepted. Positions first: the orders of the first press may
+/// still be filling.
+pub(super) const ALREADY_ANSWERED: &str = "This question was already answered, so nothing more \
+     was sent. Check /positions, and send /closeall to ask again if a position is still open.";
+
 /// The questions (chat, message) whose Yes or Cancel was pressed. A second
 /// tap on "Yes, close all" before Telegram takes the buttons away arrives as
 /// another press; the positions the first one is closing can still be in the
 /// broker's book then, and closing them again would open the opposite side.
-/// So a question is answered once (the web closes on every press).
+/// So a question is answered once (the web closes on every press), and a
+/// later press is told so.
 #[derive(Default)]
 pub(super) struct Answered(VecDeque<(i64, i64)>);
 

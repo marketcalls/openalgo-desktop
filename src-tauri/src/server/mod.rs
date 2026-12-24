@@ -5,8 +5,9 @@
 //! and path only, never the query), CORS limited to the app origin, security
 //! headers (`Permissions-Policy`, `Cross-Origin-Opener-Policy`, the CSP,
 //! `X-Frame-Options`, `nosniff`, `Referrer-Policy`, and HSTS over https),
-//! the caller's class, Host check (DNS rebinding), body limit, browser
-//! session + CSRF.
+//! the task that runs the rest to its end without its caller
+//! ([`run_to_end`]), the caller's class, Host check (DNS rebinding), body
+//! limit, browser session + CSRF.
 
 pub mod addr;
 pub mod api_v1;
@@ -19,6 +20,7 @@ pub mod middleware;
 pub mod origin;
 pub mod ratelimit;
 pub mod routes;
+pub(crate) mod run_to_end;
 pub mod session_checks;
 pub mod sign_in_guard;
 pub mod sign_in_proofs;
@@ -171,6 +173,9 @@ pub fn router(ctx: Arc<AppState>) -> (Router, socketioxide::SocketIo) {
         // tunnel caller), classified once before every per-caller control
         // (security review S-03).
         .layer(mw::from_fn_with_state(ctx.clone(), middleware::peer_layer))
+        // Everything above runs to its end, whatever becomes of the caller:
+        // an order is never sent and left unrecorded (`run_to_end`).
+        .layer(mw::from_fn_with_state(ctx.clone(), run_to_end::layer))
         // Inside the header layers, so a preflight answer carries them too.
         .layer(cors(ctx.clone()))
         // A request over https: `Secure` cookies and HSTS (`https`).

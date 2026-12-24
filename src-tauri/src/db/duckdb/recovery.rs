@@ -153,7 +153,7 @@ pub(super) fn move_damaged_aside(path: &Path, reason: String) -> Result<Recovery
         return Err(e.into());
     }
     tracing::error!(
-        "The Historify database is damaged; moved it to {} and opened an empty one. Reason: {}",
+        "The Historify database is damaged; moved it to {} to open an empty one. Reason: {}",
         moved_to.display(),
         reason
     );
@@ -162,6 +162,34 @@ pub(super) fn move_damaged_aside(path: &Path, reason: String) -> Result<Recovery
         moved_to,
         reason,
     })
+}
+
+/// Put the damaged file kept as `aside` back at `path` with its WAL, over
+/// what the open that failed left there: an empty store holds nothing, and
+/// its WAL would be replayed into the file put back.
+pub(super) fn put_back(path: &Path, aside: &Path) {
+    let (wal, wal_aside) = (wal_path(path), wal_path(aside));
+    let back = || -> std::io::Result<()> {
+        if wal.exists() {
+            std::fs::remove_file(&wal)?;
+        }
+        std::fs::rename(aside, path)?;
+        if wal_aside.exists() {
+            std::fs::rename(&wal_aside, &wal)?;
+        }
+        Ok(())
+    };
+    match back() {
+        Ok(()) => tracing::warn!(
+            "No empty Historify store could be opened; the damaged file is back at {}",
+            path.display()
+        ),
+        Err(e) => tracing::error!(
+            "No empty Historify store could be opened, and the damaged file stays at {}: {}",
+            aside.display(),
+            e
+        ),
+    }
 }
 
 /// `<file>.<why>-<UTC time>`, a name no earlier recovery used.

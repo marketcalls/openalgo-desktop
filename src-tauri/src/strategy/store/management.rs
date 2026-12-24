@@ -278,6 +278,33 @@ impl Store {
         )? == 1)
     }
 
+    /// The strategies claimed by a start that never opened its run
+    /// (`running`, with no run linked or open), with their owners.
+    pub fn claims_without_a_run(&self) -> Result<Vec<(i64, String)>> {
+        let conn = self.conn()?;
+        let mut stmt = conn.prepare(
+            "SELECT id, user_id FROM sm_strategy s \
+             WHERE status = 'running' AND current_run_id IS NULL AND NOT EXISTS \
+               (SELECT 1 FROM sm_strategy_run r WHERE r.strategy_id = s.id AND r.stopped_at IS NULL) \
+             ORDER BY id",
+        )?;
+        let rows = stmt
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Release such a claim. False when the strategy has a run after all.
+    pub fn release_claim_without_a_run(&self, strategy_id: i64) -> Result<bool> {
+        let conn = self.conn()?;
+        Ok(conn.execute(
+            "UPDATE sm_strategy SET status = 'stopped' \
+             WHERE id = ?1 AND status = 'running' AND current_run_id IS NULL AND NOT EXISTS \
+               (SELECT 1 FROM sm_strategy_run r WHERE r.strategy_id = ?1 AND r.stopped_at IS NULL)",
+            [strategy_id],
+        )? == 1)
+    }
+
     /// Issue a new webhook token (returned once). The owner check is the
     /// UPDATE's own condition, and the revision moves so a start that read
     /// the strategy before the rotation does not complete.

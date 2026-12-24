@@ -68,6 +68,9 @@ async fn outer_refusals_take_the_oauth_shape_on_machine_paths_only() {
     );
     let resp = machine_refusal("/oauth/device/code", StatusCode::TOO_MANY_REQUESTS).unwrap();
     assert_eq!(resp.headers()[header::RETRY_AFTER], "60");
+    let resp = machine_refusal("/oauth/device/token", StatusCode::INTERNAL_SERVER_ERROR).unwrap();
+    assert_eq!(resp.status(), 500);
+    assert_eq!(body(resp).await["error"], "server_error");
     assert!(machine_refusal("/api/v1/funds", StatusCode::BAD_REQUEST).is_none());
     assert!(machine_refusal("/oauth/device/code", StatusCode::FORBIDDEN).is_none());
     let resp = banned("/oauth/device/revoke", "Access Denied").unwrap();

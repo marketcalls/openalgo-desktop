@@ -837,17 +837,15 @@ impl Bot {
             }
         }
 
+        let answers = matches!(data.as_str(), "cancel_action" | "confirm_closeall");
+        if answers && !self.answered.first(chat, mid) {
+            self.send(chat, closeall::ALREADY_ANSWERED, false, None)
+                .await;
+            return;
+        }
         match data.as_str() {
-            "cancel_action" => {
-                if self.answered.first(chat, mid) {
-                    self.edit(chat, mid, "Action cancelled.", false, None).await;
-                }
-            }
-            "confirm_closeall" => {
-                if self.answered.first(chat, mid) {
-                    self.on_confirm_closeall(ctx, chat, mid, &from, &data).await;
-                }
-            }
+            "cancel_action" => self.edit(chat, mid, "Action cancelled.", false, None).await,
+            "confirm_closeall" => self.on_confirm_closeall(ctx, chat, mid, &from, &data).await,
             "mode_live" | "mode_analyze" => self.on_mode_button(ctx, chat, mid, &from, &data).await,
             "menu" => {
                 let ts = crate::messaging::alerts::local_time(ctx);

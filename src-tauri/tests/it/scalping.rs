@@ -1750,6 +1750,40 @@ async fn a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader() {
     assert_eq!(m.gw.placed.lock().len(), 2);
 }
 
+/// LOG-07: the books of another account at the same broker (its keys saved
+/// while nobody was signed in) say nothing about a stop's exits: an order
+/// like the unconfirmed one is not it, and a flat position is not this one.
+#[tokio::test]
+async fn another_accounts_books_do_not_settle_a_stop() {
+    use openalgo_desktop_lib::services::live_owner::LiveOwner;
+    let m = monitor();
+    let mine = LiveOwner::new("fake", "AB1234");
+    let stop = SlUpsert {
+        owner: Some(mine.clone()),
+        ..leg("live")
+    };
+    m.store.upsert_sl(&stop).unwrap();
+    m.mon.sync().await;
+    *m.gw.uncertain.lock() = true;
+    m.mon.process_tick(OPT, "NFO", 94.0).await;
+    m.mon.wait_idle().await;
+    assert_eq!(m.gw.placed.lock().len(), 1);
+    *m.gw.net.lock() = 0;
+    let of = |session: LiveOwner| {
+        let rows = vec![order_row("OTHER-1", "SELL", 65, "complete")];
+        book(rows, m.clock.now()).with_session(Some(session))
+    };
+    let other = of(LiveOwner::new("fake", "ZZ0001"));
+    assert_eq!(m.mon.reconcile_book(RunMode::Live, &other).await, 1);
+    let a = m.mon.exit_attempt("live", OPT, "NFO", "MIS").unwrap();
+    assert_eq!(a.children[0].order_id, None, "bound to another's order");
+    assert_eq!(m.mon.leg_count(), 1, "the stop is gone");
+
+    // The same books of its own account settle it.
+    assert_eq!(m.mon.reconcile_book(RunMode::Live, &of(mine)).await, 0);
+    assert_eq!(m.mon.leg_count(), 0);
+}
+
 /// LOG-08 review: a reconcile pass that waits on the broker (reading the
 /// trade book for a held exit) while an exit sends more orders keeps those
 /// orders. The pass folds its facts into the attempt as it stands; it does

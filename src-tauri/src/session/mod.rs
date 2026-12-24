@@ -209,6 +209,21 @@ mod tests {
         s
     }
 
+    /// A session of `broker` from `at`, still stored beside the live one, as
+    /// a version before 1.0.15 left it (a login did not end it).
+    fn left_stored(ctx: &AppState, broker: &str, at: DateTime<Utc>) {
+        let stored = crate::db::sqlite::auth::StoredBrokerSession {
+            broker_id: broker.into(),
+            auth_token: Secret::new("mock-access-token"),
+            feed_token: None,
+            user_id: Some("U1".into()),
+            user_name: None,
+            authenticated_at: at,
+        };
+        let conn = ctx.sqlite.conn().unwrap();
+        crate::db::sqlite::auth::upsert(&conn, &ctx.security, &stored).unwrap();
+    }
+
     /// A signed-in browser session, signed in now.
     fn browser(ctx: &AppState) -> String {
         let s = ctx.sessions.create(ctx.now());
@@ -503,14 +518,14 @@ mod tests {
     /// still left pending (like a failed sign-out) and finished once the
     /// database recovers, but only for what came before the boundary: the
     /// newer session and its stored row stay. Here Zerodha's 02:00 row is
-    /// still stored when Angel signs in at 03:00:05.
+    /// still stored beside Angel's of 03:00:05.
     #[tokio::test]
     async fn a_failed_boundary_write_is_finished_without_the_newer_session() {
         let (t, _) = harness(ist(5, 2, 0, 0));
         let ctx = &t.ctx;
-        sign_in(ctx, "zerodha");
         t.clock.set(ist(5, 3, 0, 5));
         let fresh = sign_in(ctx, "angel");
+        left_stored(ctx, "zerodha", ist(5, 2, 0, 0));
         fail_auth_writes(ctx);
         t.clock.set(ist(5, 3, 0, 20));
         assert!(expire_if_crossed(ctx, ist(5, 2, 59, 50)).await);
@@ -546,9 +561,9 @@ mod tests {
     async fn a_failed_boundary_write_keeps_a_stored_crypto_session() {
         let (t, _) = harness(ist(5, 2, 0, 0));
         let ctx = &t.ctx;
-        sign_in(ctx, "zerodha");
         t.clock.set(ist(5, 2, 30, 0));
         let delta = sign_in(ctx, "deltaexchange");
+        left_stored(ctx, "zerodha", ist(5, 2, 0, 0));
         // A restart: nothing live in memory.
         ctx.set_broker_session(None);
         fail_auth_writes(ctx);
@@ -585,9 +600,9 @@ mod tests {
     async fn a_failed_logout_is_never_narrowed_to_the_boundarys_revoke() {
         let (t, _) = harness(ist(5, 2, 0, 0));
         let ctx = &t.ctx;
-        sign_in(ctx, "zerodha");
         t.clock.set(ist(5, 2, 30, 0));
         sign_in(ctx, "deltaexchange");
+        left_stored(ctx, "zerodha", ist(5, 2, 0, 0));
         fail_auth_writes(ctx);
         t.clock.set(ist(5, 3, 0, 20));
         assert!(expire_if_crossed(ctx, ist(5, 2, 59, 50)).await);

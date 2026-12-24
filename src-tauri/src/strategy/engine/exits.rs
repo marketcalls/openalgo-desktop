@@ -64,6 +64,8 @@ impl StrategyModule {
         mode: RunMode,
         user_id: &str,
     ) -> Vec<Value> {
+        // A quit waits for every one of them (`StrategyModule::finish`).
+        let _sending = self.exiting.token();
         // Claimed and classified in ONE hold of the run lock.
         let (live, unfilled) = self.state.claim_legs_for_exit(run_id, leg_ids, kind, scope);
         let targets = self.exit_targets(run_id, leg_ids, live);

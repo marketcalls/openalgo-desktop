@@ -53,6 +53,14 @@ funds ([Account](account.md)), what a strategy decides to trade
 - **FR-ORD-20** After a split chunk with no definite answer the rest of that split is held, and the reply says which were not sent. (`src-tauri/src/services/batch_order_service.rs`)
 - **FR-ORD-21** No order is ever sent again on its own while its outcome is unknown: a stop that keeps being hit does not send a second exit. (`src-tauri/src/services/order_reconciler/mod.rs`)
 
+### When the caller goes away, OpenAlgo is quit or it dies
+
+- **FR-ORD-38** A request is carried out to its end when the page, program or device that sent it goes away before the answer: every order of it is sent and recorded. Only live updates, long polls and downloads end with their reader. (`src-tauri/src/server/run_to_end.rs`)
+- **FR-ORD-39** A quit starts nothing new and waits up to 18 seconds for the orders on their way: a request is answered and recorded, and a strategy that is closing its position sends and records the exit of every leg; with nothing on its way it takes no time. (`src-tauri/src/state.rs`)
+- **FR-ORD-40** A strategy order that was on its way when OpenAlgo died is unconfirmed after the restart and never sent again on its own: it is looked for in the order book, and stays held for the trader where the broker's book shows order tags and OpenAlgo no longer knows this one's (Zerodha, Angel One, Kotak, XTS). (`src-tauri/src/strategy/reconcile.rs`)
+- **FR-ORD-41** A strategy's Live entry of an earlier day that the broker never confirmed is held until the trader decides: that day's books no longer show it, and its shares may be in the holdings. (`src-tauri/src/strategy/reconcile.rs`)
+- **FR-ORD-42** An order of a strategy run or a scalping stop is looked for only in the books of the account it was sent through; under another account it stays listed as unconfirmed. (`src-tauri/src/strategy/reconcile.rs`, `src-tauri/src/scalping/monitor/reconcile.rs`)
+
 ### The reconciler
 
 - **FR-ORD-22** The reconciler settles an uncertain order from the broker's order book, by the app's own order tag where the broker reports it, else only when exactly one order fits; it never guesses between two. At an XTS broker the order book itself shows whether tags are reported, and an order placed by hand is never taken. (`src-tauri/src/services/order_reconciler/mod.rs`)

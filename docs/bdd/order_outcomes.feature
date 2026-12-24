@@ -229,3 +229,108 @@ Feature: What became of an order
     When OpenAlgo is closed and opened again
     Then the exit is still unconfirmed and is not sent a second time
     And an exit that cannot be written down first is not sent at all
+
+  # ---------------------- the caller goes away, a quit, a crash
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "an_order_is_recorded_when_its_caller_leaves_before_the_broker_answers"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_start_goes_on_to_its_last_leg_when_its_page_is_closed"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_stop_sends_every_exit_when_its_page_is_closed"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "the_kill_switch_stops_the_run_it_waits_for_when_its_page_is_closed"
+  @FR-ORD-38
+  Scenario Outline: The page is closed before the broker has answered
+    Given <request> is waiting for the broker
+    When the page or program that sent it goes away
+    Then <result>
+
+    Examples:
+      | request                                | result                                        |
+      | an order of the REST API               | the order is recorded with its broker's id    |
+      | a strategy start, at its second leg    | every leg is sent and recorded                |
+      | a strategy stop, at its first exit     | every open leg is exited                      |
+      | the kill switch, on a start            | the run is stopped and its legs are exited    |
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_caller_that_leaves_while_sending_places_nothing"
+  @FR-ORD-38
+  Scenario: Half a request is never carried out
+    Given a program is still sending an order
+    When its connection breaks
+    Then no order is placed
+
+  # Source: src-tauri/src/server/run_to_end.rs
+  # Test: src-tauri/src/server/run_to_end/tests.rs "live_updates_and_head_requests_end_with_their_caller"
+  # Test: src-tauri/src/server/run_to_end/tests.rs "a_streamed_answer_ends_with_its_reader"
+  @FR-ORD-38
+  Scenario: Live updates and downloads end with their reader
+    Given a page that reads live updates or a download
+    When the page is closed
+    Then OpenAlgo stops sending them
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_quit_waits_for_an_order_on_its_way"
+  # Test: src-tauri/tests/it/strategy/request_end.rs "a_caller_waiting_at_a_quit_gets_its_answer"
+  # Test: src-tauri/src/server/run_to_end/tests.rs "the_wait_at_a_quit_is_bounded_and_takes_no_time_when_nothing_runs"
+  @FR-ORD-39
+  Scenario: OpenAlgo is quit while an order is on its way
+    Given an order is waiting for the broker's answer
+    When OpenAlgo is quit
+    Then it waits up to 18 seconds for the answer and records the order
+    But with no order on its way it quits at once
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/quit.rs "a_square_off_under_way_at_a_quit_sends_every_exit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "an_exit_sent_by_a_pass_over_the_order_book_is_recorded_at_a_quit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "an_exit_sent_by_a_fill_is_recorded_at_a_quit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "a_quit_does_not_wait_for_prices"
+  @FR-ORD-39
+  Scenario: OpenAlgo is quit while a strategy is closing its position
+    Given a square-off of two legs whose first exit is at the broker
+    When OpenAlgo is quit
+    Then the exit of the second leg is sent too
+    And both are recorded with the broker's id
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/quit.rs "once_closing_a_due_square_off_is_sent_and_a_due_start_is_not_made"
+  # Test: src-tauri/src/flow/triggers/tests/monitor_runs.rs "nothing_fires_and_nothing_is_spent_once_openalgo_is_closing"
+  # Test: src-tauri/tests/it/chartink.rs "a_quit_records_the_order_at_the_broker_and_sends_no_queued_one"
+  @FR-ORD-39
+  Scenario: Nothing new is started while OpenAlgo closes
+    Given OpenAlgo is quit and waits for an order on its way
+    When a scheduled start, a Flow schedule, a price alert or an order update falls due
+    Then no order is sent for it
+    And a Flow alert or schedule is still there at the next start
+    But a square-off that is due is still sent
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "an_entry_on_its_way_when_openalgo_died_is_looked_for_after_the_restart"
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_live_exit_on_its_way_when_openalgo_died_is_held_for_the_trader"
+  @FR-ORD-40
+  Scenario: OpenAlgo died while a strategy order was on its way
+    Given a strategy order was sent and OpenAlgo died before the broker answered
+    When OpenAlgo is opened again
+    Then the order is unconfirmed and is looked for in the order book
+    And while it is not found it stays held for the trader to check
+    And it is not sent again
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_live_entry_of_an_earlier_day_is_never_released_by_itself"
+  @FR-ORD-41
+  Scenario: An unconfirmed entry is of an earlier day
+    Given a Live strategy bought shares for delivery and the answer was lost
+    When the next day the order book, trade book and positions are empty
+    Then the order stays under Unconfirmed Orders
+    And the trader is asked to look in the positions and holdings
+    But on the day it was sent the same empty books show that it was not placed
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "another_accounts_empty_books_release_nothing"
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "another_accounts_look_alike_is_not_this_order"
+  # Test: src-tauri/tests/it/scalping.rs "another_accounts_books_do_not_settle_a_stop"
+  @FR-ORD-42
+  Scenario: The books of another account are read
+    Given an unconfirmed Live order of one account
+    And OpenAlgo is signed in to another account at the same broker
+    When that account's books show no such order, or one just like it
+    Then the order stays unconfirmed
+    And it is settled once its own account is signed in

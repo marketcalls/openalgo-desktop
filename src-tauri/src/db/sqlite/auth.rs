@@ -162,6 +162,17 @@ pub fn revoke_all(conn: &Connection) -> Result<usize> {
     )?)
 }
 
+/// Revoke every stored session but `broker_id`'s: one broker is logged in
+/// at a time, so a sign-in ends what another one left stored.
+pub fn revoke_others(conn: &Connection, broker_id: &str) -> Result<usize> {
+    Ok(conn.execute(
+        "UPDATE auth SET is_revoked = 1, auth_token_encrypted = '', auth_token_nonce = '',
+            feed_token_encrypted = NULL, feed_token_nonce = NULL, updated_at = datetime('now')
+         WHERE is_revoked = 0 AND broker_id != ?1",
+        [broker_id],
+    )?)
+}
+
 /// Revoke the stored sessions authenticated before `boundary` (the daily
 /// boundary, SES-02), except those of brokers `keep` names (continuous
 /// crypto sessions, SES-01). A row whose time cannot be read is revoked.

@@ -293,6 +293,61 @@ async fn a_queued_price_run_for_a_replaced_alert_or_a_stood_down_workflow_runs_n
     );
 }
 
+/// A quit waits for the orders on their way before it stops Flow. No
+/// trigger fires meanwhile and none is spent: the next start finds the
+/// schedule still due, the alert and the watch.
+#[tokio::test]
+async fn nothing_fires_and_nothing_is_spent_once_openalgo_is_closing() {
+    let t = keyed_app();
+    t.ctx.flow.triggers().stop().await;
+    let s = side(&t);
+    s.watches.attach();
+    let once = json!({"scheduleType": "once", "executeAt": "2026-11-02", "time": "10:00"});
+    let due = save_graph(&t.ctx, logged_after("start", once, "late"));
+    s.restore().await;
+    let price = save_graph(&t.ctx, logged_after("priceAlert", alert_data(), "price"));
+    let (_, alert) = fired_alert(&s, price, t.ctx.now());
+    let watched = json!({"symbol": "SBIN", "status": "complete"});
+    let logs = logged_after("orderUpdateTrigger", watched.clone(), "order");
+    let watch = save_graph(&t.ctx, logs);
+    s.register(watch, "orderUpdateTrigger", &data(watched))
+        .await
+        .unwrap();
+    // One run of each is queued when the quit begins.
+    let prices = s.price_runs.clone().acquire_many_owned(4).await.unwrap();
+    let orders = s.order_runs.clone().acquire_many_owned(4).await.unwrap();
+    s.queue_price_run(alert, 812.0);
+    s.on_order_update(&update("3001"));
+    t.ctx.shutdown.cancel();
+    drop((prices, orders));
+    let limit = std::time::Duration::from_secs(5);
+    for driver in ["schedules", "prices"] {
+        let drive = async {
+            match driver {
+                "schedules" => s.clone().drive_schedules().await,
+                _ => s.clone().poll_prices().await,
+            }
+        };
+        assert!(tokio::time::timeout(limit, drive).await.is_ok(), "{driver}");
+    }
+    for _ in 0..500 {
+        if s.task_count() == 0 {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    // One more order update, after it began.
+    s.on_order_update(&update("3002"));
+    assert_eq!(s.task_count(), 0, "a run was begun");
+    for id in [due, price, watch] {
+        assert!(runs(&t.ctx, id).is_empty(), "workflow {id} ran");
+        assert!(active(&t.ctx, id), "workflow {id} was stood down");
+    }
+    assert_eq!(s.scheduler.tick(s.now()).len(), 1, "no longer due");
+    assert!(!s.alerts.get(price).unwrap().triggered);
+    assert!(!s.watches.get(watch).unwrap().triggered);
+}
+
 /// T-055, T-112: a queued order-update run whose watch was replaced, or
 /// whose workflow was stood down, runs nothing.
 #[tokio::test]

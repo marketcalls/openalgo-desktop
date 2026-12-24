@@ -365,6 +365,15 @@ Feature: Historify
     And the damaged file is kept in the data folder under another name
     And the Health page names that file and says what to do
 
+  # Source: src-tauri/src/db/duckdb/mod.rs
+  # Test: src-tauri/src/db/duckdb/recovery/tests.rs "a_damaged_file_goes_back_when_no_empty_store_opens"
+  @FR-HIS-32
+  Scenario: The disk is full when a damaged Historify file is set aside
+    Given `historify.duckdb` is damaged and the disk is full
+    When OpenAlgo is opened
+    Then the damaged file is put back where it was
+    And the next start finds the damage again and says so
+
   # Source: src-tauri/src/db/duckdb/migrations.rs
   # Test: src-tauri/tests/it/historify.rs "desktop_v1_file_is_converted_to_the_web_schema_with_its_rows"
   # Test: src-tauri/tests/it/historify.rs "web_created_file_is_left_as_is_and_lagging_sequences_advance"

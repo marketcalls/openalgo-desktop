@@ -410,6 +410,23 @@ Feature: Strategy module and risk management
     Then no further entry is sent
     And the legs already entered are exited
 
+  # Source: src-tauri/src/strategy/engine/kill_switch.rs
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_start_still_in_progress_is_told_and_the_next_press_stops_it"
+  @FR-RMS-32
+  Scenario: The kill switch says when it could not stop a start yet
+    Given a strategy whose start is held up before its run is opened
+    When the trader uses the kill switch
+    Then the answer says that a start is still in progress and to press it again
+    And the next press stops the run the start opened
+
+  # Source: src-tauri/src/strategy/engine/start.rs
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_start_that_cannot_tell_whether_it_was_stopped_sends_nothing"
+  @FR-RMS-32
+  Scenario: A start that cannot read whether it was stopped
+    Given a strategy that is about to send its entries
+    When OpenAlgo cannot read whether a stop was asked for
+    Then no entry is sent and the run is stopped
+
   # Source: src-tauri/src/strategy/scheduler.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_job_fires_once_in_its_ist_slot_within_the_grace"
   # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_slot_missed_by_more_than_the_grace_is_dropped"
@@ -481,6 +498,16 @@ Feature: Strategy module and risk management
     When the app starts again
     Then the run is still being stopped, with the same reason
     And the exits that are missing are tried again
+
+  # Source: src-tauri/src/strategy/recovery.rs
+  # Test: src-tauri/tests/it/strategy/strategy_module_recovery.rs "a_claim_whose_run_was_never_opened_is_released_at_the_next_start"
+  @FR-RMS-44
+  Scenario: OpenAlgo died before a start had opened its run
+    Given OpenAlgo died just after a strategy was asked to start
+    And no order of it had been sent
+    When OpenAlgo is opened again
+    Then the strategy is stopped, and its event history says why
+    And it can be started again
 
   # Source: src-tauri/src/strategy/signals.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_signals.rs "a_repeated_entry_is_a_noop_not_a_failure"

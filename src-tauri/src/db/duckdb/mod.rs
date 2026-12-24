@@ -103,10 +103,23 @@ impl HistorifyDb {
         match Self::open_migrated(path, None) {
             Err(e) if recovery::is_damaged(&e, path) => {
                 let moved = recovery::move_damaged_aside(path, e.to_string())?;
-                Self::open_migrated(path, Some(moved))
+                Self::open_in_its_place(path, moved, Self::open_migrated)
             }
             opened => opened,
         }
+    }
+
+    /// Open an empty store in the place of the damaged file, which goes back
+    /// when that fails (a full disk): the next start then finds the damage
+    /// again and tells the trader. Left aside, it would be missed by that
+    /// start, which would open an empty Historify and say nothing.
+    fn open_in_its_place(
+        path: &Path,
+        moved: Recovery,
+        open: impl FnOnce(&Path, Option<Recovery>) -> Result<Self>,
+    ) -> Result<Self> {
+        let aside = moved.moved_to.clone();
+        open(path, Some(moved)).inspect_err(|_| recovery::put_back(path, &aside))
     }
 
     /// Open the file and migrate it. `earlier` is what an open before this
