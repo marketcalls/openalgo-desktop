@@ -641,9 +641,9 @@ What to know while it runs:
 
 ## First run
 
-1. **Create your account.** Until an account exists, OpenAlgo Desktop opens the
-   setup page. It asks for a username, email and password; choose **Create
-   Account**. This account exists only on your computer. Your API key is
+1. **Create your account.** The first time, choose **Login** on the home page:
+   until an account exists, it opens the setup page. Enter a username, email and
+   password and choose **Create Account**. This account exists only on your computer. Your API key is
    created automatically at the same time; find it in **System**, **API Key** in
    the side menu.
 2. **Sign in.** One card: username and password, then the code from your
