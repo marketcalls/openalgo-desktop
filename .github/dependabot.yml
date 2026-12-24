@@ -43,6 +43,12 @@ updates:
       # Historify to it is a planned upgrade, not a weekly PR.
       - dependency-name: "duckdb"
         versions: [">=1.20000.0"]
+      # rustls 0.23.48 deprecates its ring provider (no post-quantum key
+      # exchange), and a deprecated call fails the build. Every client here is
+      # on ring; moving to aws-lc-rs needs a C toolchain on each platform and
+      # is a planned change, not a weekly PR.
+      - dependency-name: "rustls"
+        versions: [">=0.23.48"]
     groups:
       tauri:
         patterns: ["tauri", "tauri-*"]
