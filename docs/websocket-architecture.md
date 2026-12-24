@@ -306,7 +306,7 @@ wrong API key counts against that caller's failure budget.
 | Piece | Where |
 | --- | --- |
 | Broker feed contract | `brokers/common/streaming.rs`: `BrokerFeed`, `FeedEvent`, `NormalizedTick` (`derive_change`), `NormalizedDepth` |
-| Broker adapters | `brokers/<broker>/streaming.rs`, `brokers/families/{noren,xts}/streaming.rs`; non-WebSocket transports (IIFL Capital's MQTT, Nubra's order socket) through `brokers/common/relay.rs` |
+| Broker adapters | `brokers/<broker>/streaming.rs`, `brokers/families/{noren,xts}/streaming.rs`; non-WebSocket transports (IIFL Capital's MQTT) and sessions that are relayed (AliceBlue's two sockets) through `brokers/common/relay.rs` |
 | Broker socket manager | `websocket/manager.rs` (`TICK_CHANNEL_CAP` 4,096), started and stopped per session by `services/broker_runtime.rs` |
 | Feed server | `feed/mod.rs` (`FeedService`), `feed/server/` (listener, connection, session, message budget), `feed/protocol.rs` and `feed/protocol/market.rs` (the `market_data` frame), `feed/dialect.rs` and `feed/dialect/names.rs` (per-broker keys) |
 | Subscriptions | `feed/registry.rs` (per client, reference counts at the source), `feed/bridge.rs` (one manager reference per key), `feed/bridge/snapshot.rs` (each instrument's merged quote) |

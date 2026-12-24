@@ -81,6 +81,8 @@ certified for is in
 - **FR-BRK-35** When Fyers says to slow down, the app waits the full time it names or refuses the request; it never sends early, and an order it turned away is not reported as uncertain. (`src-tauri/src/brokers/fyers/ratelimit.rs`)
 - **FR-BRK-36** Nubra's quotes and depth are read for up to 500 symbols in a request, during the session and after it; a symbol Nubra does not know is an error, never a price of 0. An index is found with the symbol list an earlier version downloaded. (`src-tauri/src/brokers/nubra/market_data_v2.rs`)
 - **FR-BRK-37** A Nubra history that cannot be read whole is an error, never a chart with days left out. All Nubra charts together, and the open interest of futures, stay within its 60 history requests a minute, and one long chart leaves room for the others. (`src-tauri/src/brokers/nubra/history_v2.rs`)
+- **FR-BRK-38** Nubra sends a symbol's live price, volume, day and book apart; each is added to what the others said. What Nubra has not sent is left out, an update older than the last one changes nothing, and a new day or a new connection starts without the values from before it. The previous close, which the live feed does not carry, is read once a day. (`src-tauri/src/brokers/nubra/streaming/stream.rs`)
+- **FR-BRK-39** Nubra's live prices and order updates connect only to the address Nubra gives for the session. Without one the session token is sent nowhere and Nubra is asked again; a session Nubra refuses stops the feed until the next sign-in. (`src-tauri/src/brokers/nubra/streaming/mod.rs`)
 
 ## Limits and defaults
 

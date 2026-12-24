@@ -42,10 +42,17 @@ broker, symbol, time and the frame text.
   5: the ticker as `token`, the levels present, the book's own feed time.
 - **Delta Exchange:** the ticker's best bid/ask and the order book on a live
   perpetual.
-- **Nubra:** the message time as the timestamp, in epoch milliseconds
-  (Nubra stamps nanoseconds; web openalgo#2798); NIFTY and SENSEX stream
-  under their short names, and an MCX or F&O contract under its broker
-  symbol (openalgo#2798, #2810); an index quote's previous close.
+- **Nubra (Market Data V2, web openalgo#2928; nothing here was run against
+  Nubra by the desktop):** `/userinfo` names both sockets
+  (`market_v2_ws_url`, `order_service_ws_url`); prices in rupees and epoch
+  milliseconds for an equity, an option, an MCX contract and NIFTY; volume,
+  open interest and the day's prices arrive after the price; the previous
+  close is there from the first quote or shortly after; the time a daily
+  candle carries is the start of its day and changes only then; Nubra sends the
+  current values when a channel is subscribed; Depth leaves the `candle`
+  channel it also asks for unharmed. **An order update has not been seen on
+  the current order socket by the web or the desktop:** place, change and
+  cancel a small order and watch for three updates.
 - **Kotak:** a subscribe made during login is sent once; the order socket's
   login fallback after 10 s (needs a session that answers slowly), and which
   of the two `cn` encodings Kotak accepts; the packet's change (`nc`) agrees

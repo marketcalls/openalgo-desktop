@@ -463,3 +463,50 @@ Feature: Broker keys, sign-in and sessions
     When another chart is opened
     Then it is read without waiting
     And quotes of futures still get their open interest
+
+  # Source: src-tauri/src/brokers/nubra/streaming/stream.rs, src-tauri/src/brokers/nubra/streaming/closes.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "equity_quote_and_ltp"
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "prices_and_the_previous_close_make_the_quote"
+  @FR-BRK-38
+  Scenario: A live Nubra quote is made of several updates
+    Given a client streams the quote of RELIANCE from Nubra
+    When Nubra sends its price, then its volume, then the day's open, high and low
+    Then each quote carries everything known so far
+    And the previous close, which Nubra does not stream
+    But a price older than the last one changes nothing
+
+  # Source: src-tauri/src/brokers/nubra/streaming/stream.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "quote_new_day"
+  @FR-BRK-38
+  Scenario: A Nubra stream that runs past midnight
+    Given a client streams the quote of RELIANCE from Nubra
+    When the first prices of the next day arrive
+    Then yesterday's volume, open, high, low and previous close are gone from the quote
+    And the new previous close follows
+
+  # Source: src-tauri/src/brokers/nubra/streaming/market.rs
+  # Test: src-tauri/tests/it/feed_corpus/nubra.rs "book_first_after_reconnect"
+  @FR-BRK-38
+  Scenario: Nubra drops the live connection
+    Given a client streams the market depth of RELIANCE from Nubra
+    When the connection drops and OpenAlgo connects again
+    Then every symbol is asked for again
+    And nothing from before the drop is shown as current
+
+  # Source: src-tauri/src/brokers/nubra/streaming/mod.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_socket_nubra_does_not_name_is_not_opened"
+  @FR-BRK-39
+  Scenario: Nubra gives no address for its live feed
+    Given Nubra is connected
+    When Nubra's answer names no address for live prices or order updates
+    Then OpenAlgo opens no connection and sends the session token nowhere
+    And it asks Nubra for the address again later
+
+  # Source: src-tauri/src/brokers/nubra/streaming/mod.rs, src-tauri/src/brokers/nubra/streaming/market.rs
+  # Test: src-tauri/tests/it/brokers_direct_batch_b/nubra_feed.rs "a_refused_session_waits_for_the_next_login"
+  @FR-BRK-39
+  Scenario: Nubra ends the session of a live feed
+    Given a client streams prices from Nubra
+    When Nubra refuses the session
+    Then the feed stops and tells the trader to log in to Nubra again
+    And OpenAlgo does not connect with the refused session again

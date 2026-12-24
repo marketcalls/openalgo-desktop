@@ -99,9 +99,10 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **Dhan Data APIs Pro: 200 levels of market depth** on NSE and NFO, for up
   to three symbols at a time (openalgo#2899). Beyond that, or without the
   plan, the book steps down to 20 levels and then to 5.
-- **Nubra: quotes, market depth and charts come from Nubra's new market data
-  service** (openalgo#2928). Nubra switches the old one off on **31 December
-  2026**, and 1.0.14 and earlier use only that one: update before then.
+- **Nubra: quotes, market depth, charts and live prices come from Nubra's new
+  market data service** (openalgo#2928). Nubra switches the old one off on **31
+  December 2026**, and 1.0.14 and earlier use only that one: update before
+  then.
   - The index price and the options' open interest stay after 15:30
     (openalgo#2902), so the option tools work in the evening.
   - A symbol Nubra does not know gives an error. It could show a price of 0.
@@ -112,6 +113,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   - **Holdings show their quantity and last price.** Both read 0.
   - You need not download the master contract again: every index is found with
     the list you have.
+  - Live market depth has Nubra's own buy and sell totals, of the whole book
+    and not of the levels shown, and the day's open, high, low and previous
+    close. **A live quote no longer has the best bid and ask** (`bid`, `ask`):
+    Nubra does not send them with it. Subscribe to Depth for them.
+  - Live prices and order updates connect only to the address Nubra gives for
+    your session. When Nubra gave none, 1.0.14 could send the session token of
+    order updates to a Nubra test server.
 - **Fyers: a long chart opens where your plan's history starts** instead of
   showing only an error (#261), and `TCS:50` streams 50 levels.
 - **Historify: an incremental download gets the new days also when it starts
