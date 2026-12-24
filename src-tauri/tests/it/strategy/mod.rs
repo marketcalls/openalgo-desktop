@@ -17,9 +17,10 @@ use support::*;
 
 mod broker_binding;
 mod concurrency;
+mod daily_loss;
 mod hygiene;
-mod live_mode;
 mod kill_switch;
+mod live_mode;
 mod obligations;
 mod order_facts;
 mod risk_vectors;

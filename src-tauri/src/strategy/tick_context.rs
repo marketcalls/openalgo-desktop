@@ -13,9 +13,9 @@
 //! finishes and pruned with every new one.
 //!
 //! The daily loss limit's banked P&L (the realized P&L of the strategy's
-//! other runs this session) cannot change during the run either (one run
-//! per strategy at a time); it is read once per session, also off the
-//! async worker.
+//! other runs of the same mode this session) cannot change during the run
+//! either (one run per strategy at a time); it is read once per session,
+//! also off the async worker.
 //!
 //! **The tick reader never waits on the database** (PROD-REL-01). It
 //! decides every price as it arrives, so a read there (a pool exhausted
@@ -270,9 +270,9 @@ impl StrategyModule {
             return true;
         }
         let store = self.store.clone();
-        let strategy_id = ctx.strategy.id;
+        let (strategy_id, mode) = (ctx.strategy.id, ctx.mode);
         let read = tokio::task::spawn_blocking(move || {
-            store.realized_pnl_since(strategy_id, since, Some(run_id))
+            store.realized_pnl_since(strategy_id, mode, since, run_id)
         })
         .await;
         match read {

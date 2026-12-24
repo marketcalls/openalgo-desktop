@@ -4,6 +4,7 @@
 use super::{json_col, round_to, run_from, ts, RunRow, Store, RUN_COLS};
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
+use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde_json::Value;
@@ -292,18 +293,22 @@ impl Store {
         Ok(())
     }
 
-    /// What earlier runs banked since `since` (a daily loss limit's session).
+    /// What the strategy's other runs in `mode` banked since `since` (a
+    /// daily loss limit's session). The web adds Live and Sandbox runs
+    /// together, so a morning's sandbox profit let a Live run lose that much
+    /// more before its limit closed it (SM-03: money is counted per mode).
     pub fn realized_pnl_since(
         &self,
         strategy_id: i64,
+        mode: RunMode,
         since: DateTime<Utc>,
-        exclude_run_id: Option<i64>,
+        exclude_run_id: i64,
     ) -> Result<f64> {
         let conn = self.conn()?;
         let total: Option<f64> = conn.query_row(
             "SELECT SUM(pnl_realized) FROM sm_strategy_run WHERE strategy_id = ?1 \
-             AND started_at >= ?2 AND id != ?3",
-            params![strategy_id, ts(since), exclude_run_id.unwrap_or(-1)],
+             AND mode = ?2 AND started_at >= ?3 AND id != ?4",
+            params![strategy_id, mode.as_str(), ts(since), exclude_run_id],
             |r| r.get(0),
         )?;
         Ok(total.unwrap_or(0.0))

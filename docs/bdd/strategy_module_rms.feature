@@ -246,12 +246,22 @@ Feature: Strategy module and risk management
     Then the run is stopped with the reason "daily_loss_limit"
 
   # Source: src-tauri/src/strategy/engine/ticks.rs
-  # Test: none
-  @FR-RMS-21 @no-automated-test
+  # Test: src-tauri/tests/it/strategy/daily_loss.rs "the_limit_counts_what_the_earlier_runs_of_the_day_lost"
+  # Test: src-tauri/tests/it/strategy/daily_loss.rs "an_earlier_profit_of_the_day_is_counted_too"
+  # Test: src-tauri/tests/it/strategy/daily_loss.rs "the_limit_starts_afresh_at_three_in_the_morning"
+  @FR-RMS-21
   Scenario: The daily loss limit counts the earlier runs of the day
     Given a daily loss limit of 1,000 and a run that already lost 800 today
     When the next run of the same trading day loses 200
     Then that run is stopped with the reason "daily_loss_limit"
+
+  # Source: src-tauri/src/strategy/tick_context.rs
+  # Test: src-tauri/tests/it/strategy/daily_loss.rs "a_sandbox_run_does_not_move_the_limit_of_a_live_run"
+  @FR-RMS-21
+  Scenario: A sandbox run does not move the limit of a Live run
+    Given a daily loss limit of 1,000 and a sandbox run that made 5,000 today
+    When a Live run of the same strategy loses 1,000
+    Then the Live run is stopped with the reason "daily_loss_limit"
 
   # Source: src-tauri/src/strategy/engine/ticks.rs
   # Test: src-tauri/tests/it/strategy/strategy_module_engine.rs "risk_that_cannot_be_acted_on_reaches_the_audit_trail_once_per_episode"
@@ -390,16 +400,6 @@ Feature: Strategy module and risk management
     Then the webhook is locked before the exits are sent
     And every open leg is exited
 
-  # Source: src-tauri/src/strategy/scheduler.rs
-  # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_job_fires_once_in_its_ist_slot_within_the_grace"
-  # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_slot_missed_by_more_than_the_grace_is_dropped"
-  @FR-RMS-33
-  Scenario Outline: A schedule runs at its time in IST or not at all
-    Given a strategy scheduled to start at 09:20 IST
-    When the app looks at its schedule <when>
-    Then the strategy <result>
-
-    Examples:
   # Source: src-tauri/src/strategy/engine/kill_switch.rs
   # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_start_still_placing_its_legs_sends_no_more_entries"
   # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_run_opened_as_the_switch_is_used_is_stopped_too"
@@ -410,6 +410,16 @@ Feature: Strategy module and risk management
     Then no further entry is sent
     And the legs already entered are exited
 
+  # Source: src-tauri/src/strategy/scheduler.rs
+  # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_job_fires_once_in_its_ist_slot_within_the_grace"
+  # Test: src-tauri/tests/it/strategy/strategy_module_scheduler.rs "a_slot_missed_by_more_than_the_grace_is_dropped"
+  @FR-RMS-33
+  Scenario Outline: A schedule runs at its time in IST or not at all
+    Given a strategy scheduled to start at 09:20 IST
+    When the app looks at its schedule <when>
+    Then the strategy <result>
+
+    Examples:
       | when                | result             |
       | within 60 seconds   | is started once    |
       | at 09:22 IST        | is not started     |
