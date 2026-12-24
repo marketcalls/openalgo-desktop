@@ -11,7 +11,7 @@ use openalgo_desktop_lib::agent::contract::viz::VizSink;
 use openalgo_desktop_lib::agent::safety::audit::{self, Filter, Listing};
 use openalgo_desktop_lib::agent::safety::kill_switch;
 use openalgo_desktop_lib::agent::tools::orders;
-use openalgo_desktop_lib::brokers::mock::{AfterSend, MockCall};
+use openalgo_desktop_lib::brokers::mock::{AfterSend, MockCall, PlaceGate};
 use openalgo_desktop_lib::security::Secret;
 use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
 use serde_json::{json, Value};
@@ -292,6 +292,36 @@ async fn the_session_cap_and_duplicate_window_survive_a_restart() {
     let repeated = call(&run(&h, "window"), "place_order", sized("RELIANCE", 1)).await;
     assert_eq!(repeated["code"], "duplicate_order", "{}", repeated);
     h.shutdown().await;
+}
+
+/// Quitting while an approved order is at the broker: the Agent's run ends
+/// at once, and the quit waits for the order, which is recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_quit_waits_for_an_approved_order_at_the_broker() {
+    use std::time::Duration;
+    let h = H::new().await;
+    trading(&h);
+    h.analyze(false);
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    let ctx = run(&h, "quit");
+    let turn = tokio::spawn(async move { call(&ctx, "place_order", buy("SBIN")).await });
+    tokio::time::timeout(Duration::from_secs(20), gate.entered.notified())
+        .await
+        .expect("no order reached the broker");
+    turn.abort();
+    let app = h.ctx.clone();
+    let quit = tokio::spawn(async move { app.shutdown().await });
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert!(!quit.is_finished(), "the quit left an order on its way");
+    gate.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), quit)
+        .await
+        .expect("the quit never ended")
+        .unwrap();
+    let rows = h.ctx.logs.recent_order_logs(50).unwrap();
+    let recorded = rows.iter().filter(|r| r.2.contains("MOCK-")).count();
+    assert_eq!(recorded, 1, "the order was not recorded: {:?}", rows);
 }
 
 /// The kill switch, both halves, on and off; it stops cancels too.
