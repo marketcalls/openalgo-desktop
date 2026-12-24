@@ -7,9 +7,9 @@ OpenAlgo Desktop and at your broker. Use it to see whether a slow fill came
 from your broker, from OpenAlgo, or from somewhere before the request reached
 OpenAlgo.
 
-Open **Logs**, then **Latency Monitor** (`/logs/latency`). It is also on the
-**Admin** page as **Latency Dashboard**. The page title is **Latency
-Monitor**.
+Open **System**, **Logs** in the side menu, then **Latency Monitor**
+(`/logs/latency`). It is also in **System**, **Admin** as **Latency
+Dashboard**.
 
 ## What is measured
 
@@ -63,9 +63,11 @@ figure to act on.
   group, all time.
 - **Success Rate**: calls that did not end in an error, with the number that
   failed.
-- **Average Confirmation Time**: the average total time.
+- **Average Confirmation Time**: the average total time. For the groups other
+  than Orders it is called **Average Response Time**.
 - **Fast Orders**: the share of orders under 150 ms (the target is 95%).
-  Other groups show the median (P50) here instead.
+  Other groups show **Typical Call (Median)** here instead: half the calls were
+  faster, half slower.
 - **Performance Levels** and **Latency Distribution**: Excellent under
   150 ms, Good 150 to 250 ms, Acceptable 250 to 400 ms, Slow over 400 ms,
   counted over every recorded order. Shown for **Orders** only: they
@@ -79,7 +81,7 @@ figure to act on.
   the count, for the group's calls.
 - **Recent Orders** (or **Recent Calls**): the latest 100 calls of the
   group with time (IST), order id, broker, symbol, endpoint, latency and
-  status. Other calls never push the orders out of this list. The button at
+  status. Other calls never push the orders out of this list. **Details** at
   the end of a row opens the breakdown with the two parts above.
 
 Medians and the slowest 1% cover the last 30 days; counts and averages cover

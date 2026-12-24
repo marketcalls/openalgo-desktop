@@ -15,7 +15,7 @@ from other devices** is on, or when you run a tunnel for webhooks.
 
 ## Set it up
 
-1. Open **Profile**, then the **TOTP** tab.
+1. Open **System**, **Profile** in the side menu, then the **TOTP** tab.
 2. In your authenticator app, add an account by scanning **Your TOTP QR
    Code**, or type the **Secret key for manual entry**.
 3. In the **2FA Enforcement** card, turn on **Enable 2FA**, then turn on
@@ -41,7 +41,8 @@ has nothing for them to guard:
 
 - **Remote MCP authorization**: the desktop has no OAuth consent screen. AI
   clients use tokens from the API Key page, with read-only or order access,
-  and AI clients on other computers need **Remote MCP** switched on in Admin.
+  and AI clients on other computers need **Remote MCP enabled** switched on in
+  **System**, **Admin**, **Remote MCP**.
 - **Password reset**: the desktop sends no email, and a forgotten password is
   replaced in the desktop window (below).
 

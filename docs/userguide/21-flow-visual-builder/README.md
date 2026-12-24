@@ -33,7 +33,7 @@ workflow in analyzer mode first.
   workflow still runs: in analyzer mode its orders go to the sandbox (fills
   still need your broker's prices), and in live mode each node that needs the
   broker fails.
-- An API key on the **API Key** page. Workflows trade with the app's current
+- An API key (**System**, **API Key**). Workflows trade with the app's current
   key, read each time a run starts, so regenerating the key needs no change to
   any workflow.
 - For TradingView, Chartink and other alerts from the internet: a public
@@ -42,22 +42,25 @@ workflow in analyzer mode first.
 - For the Telegram and WhatsApp nodes: the bots set up as in
   [23 - Telegram Bot (and WhatsApp, Slack, Discord)](../23-telegram-bot/README.md).
 - For the Slack and Discord nodes: a webhook saved on the **Slack** or
-  **Discord** page, and the channel switched on on the **Alerts** page.
+  **Discord** page, and the channel switched on, both from **Automate**,
+  **Alerts**.
 
 ## The Flow page
 
-Open the profile menu and choose **Flow Editor** (between **Holdings** and
-**Scalping**). The **Flow Editor** page lists your workflows as cards:
+Open **Automate**, **Flow Editor** in the side menu. The **Flow Editor** page
+lists your workflows, one to a row:
 
-- a green dot and a green edge when the workflow is active, grey when not;
+- a filled dot and a bold name when the workflow is active, an empty dot when
+  not;
 - **Last:** and the last run's result (`completed`, `failed`, `running`), or
   **No executions**;
 - the date it was last changed.
 
-Choose a card to open it in the editor. The card's menu has **Edit**,
-**Webhook** (the webhook settings), **Activate** or **Deactivate**, and
-**Delete**. Delete asks first, because the workflow's schedule, webhook address
-and run history go with it, and an active workflow stops.
+Choose a row to open it in the editor. The menu at the end of the row (three
+dots) has **Edit**, **Webhook** (the webhook settings), **Activate** or
+**Deactivate**, and **Delete**. Delete asks first, because the workflow's
+schedule, webhook address and run history go with it, and an active workflow
+stops.
 
 **New Workflow** asks for a name and opens the editor. **Import** brings in a
 workflow file (below).
@@ -66,18 +69,21 @@ workflow file (below).
 
 ```
 +------------------------------------------------------------------------+
-| openalgo   Flow Editor                 mode, theme, profile menu       |
-| <-  Workflow name   Unsaved   [Save] [Activate]   [...]                |
+| openalgo  Dashboard | <-  Workflow name  Unsaved  Workflow inactive     |
+|                  [Save] [Run Now] [Activate] [...] | [LIVE] (mode) (O)  |
 +-----------+---------------------------------------------+--------------+
 | Nodes     |                                             | settings of  |
 | Trigger   |            canvas                           | the selected |
-| Action    |   (drag nodes here, connect their dots)     | node, or the |
-| Data      |                                             | Execution    |
-| Stream    |                                             | Log          |
-| Logic     |                   Workflow inactive         |              |
-| Util      |                                             |              |
+| Action    |   (drag nodes here, connect their dots)     | node         |
+| Data      |                                             |              |
+| Stream    |                                             |              |
+| Logic     +---------------------------------------------+              |
+| Util      | Execution Log                               |              |
 +-----------+---------------------------------------------+--------------+
 ```
+
+The editor fills the window, so it has no side menu. **Dashboard** and the arrow
+beside the workflow's name lead out of it.
 
 - **The node palette** on the left has six tabs: **Trigger**, **Action**,
   **Data**, **Stream**, **Logic** and **Util**. Drag a node onto the canvas,
@@ -89,15 +95,17 @@ workflow file (below).
 - **Select a node** to edit its settings on the right. Fields that take a
   value from an earlier node have a `{ }` switch: a text box where you write a
   variable such as `{{webhook.symbol}}`.
-- **The bottom of the canvas** says **Workflow active** or **Workflow
-  inactive**; the minimap and the zoom controls sit in the corners.
+- **Beside the workflow's name** a badge says **Workflow active** or **Workflow
+  inactive**. The minimap and the zoom controls sit in the corners of the
+  canvas.
 - **Save** (or Ctrl+S, Cmd+S on a Mac) stores the workflow. **Unsaved** shows
   while there are changes. Leaving the editor with unsaved changes asks
   **Leave without saving?** first.
-- **The header** is the app's own: the analyzer mode switch, the theme and the
-  profile menu, so you can see at a glance whether orders go to the sandbox.
+- **At the right of the header** are the badge **Live** or **Analyze**, the mode
+  switch, light or dark, and your initial, so you can see at a glance whether
+  orders go to the sandbox.
 
-**Run Now** is a button beside **Save**. The **...** menu has **Show Logs** /
+**Run Now** is a button beside **Save**. The three dots menu has **Show Logs** /
 **Hide Logs**, **Export Workflow**, **Replace from JSON** and **Keyboard
 Shortcuts**.
 
@@ -204,7 +212,7 @@ The Slack and Discord nodes post to the channel whose webhook is saved on the
 **Slack** or **Discord** page. The message is sent in the background, so the
 workflow does not wait for Slack or Discord; a message longer than the channel
 takes (4,000 characters on Slack, 2,000 on Discord) is shortened to fit. If the
-channel is switched off on the **Alerts** page or has no webhook saved, the
+channel is switched off in **Automate**, **Alerts** or has no webhook saved, the
 node fails and nothing below it runs. Anyone who can read that channel sees
 the message.
 
@@ -251,7 +259,8 @@ minute of it, and is otherwise skipped. Missed runs never run in a burst.
 ### Webhook (TradingView, Chartink and your own programs)
 
 Each workflow has its own webhook address and secret, made when the workflow
-is created or imported. Open the workflow card's menu, **Webhook**:
+is created or imported. On the Flow page, open the menu at the end of the
+workflow's row and choose **Webhook**:
 
 1. Turn on **Enable Webhook**.
 2. Choose the **Authentication Method**:
@@ -272,7 +281,7 @@ ngrok tunnel's while the tunnel is online, such as
 Server URL. When they are on this computer's own address
 (`http://127.0.0.1:5000/flow/webhook/<token>`), the dialog says **Webhook URL
 not accessible!**: TradingView and Chartink cannot reach your computer. Turn on
-the built-in ngrok tunnel in **Profile**, **Broker** tab, **Server
+the built-in ngrok tunnel in **System**, **Profile**, **Broker** tab, **Server
 Configuration**, **Enable Ngrok Tunnel**, as in
 [chapter 16](../16-tradingview-integration/README.md#step-1-turn-on-the-built-in-tunnel);
 the dialog then shows the tunnel's address. Through the tunnel, only the
@@ -351,11 +360,13 @@ rejected, cancelled, open, trigger pending or any. The run can read
   with an input left unwired), the message names it and the workflow stays
   inactive. Then the trigger starts watching.
 - **Run Now** saves the workflow and runs it once, now, whether it is active
-  or not and outside market hours too. In Live mode it asks first, since the
-  run can place real orders with your broker; **Cancel** is the default. In
-  analyzer mode it runs at once. If the mode is switched before the run
-  starts, it asks again. A schedule, a price, an order update or a webhook
-  starts an active workflow without asking. The **Execution Log** below the
+  or not and outside market hours too. In Live mode it asks first: "The
+  workflow runs once, now, and can place real orders with your broker."
+  Choose **Run in Live mode** or **Cancel**. In analyzer mode it runs at once.
+  If the mode is switched before the run starts, it asks again. If OpenAlgo
+  cannot tell the mode, it asks too: choose **Cancel** unless real orders are
+  fine. A schedule, a price, an order update or a webhook starts an active
+  workflow without asking. The **Execution Log** below the
   canvas shows every node's line: what it read, what it sent, what came back.
 - **A run follows the mode OpenAlgo is in at each step**, not the one it was
   started in. If you switch to Live while a run waits (Delay, Wait Until), the
@@ -397,7 +408,7 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
   sandbox, exactly as an API order does, and the books Flow reads are the
   sandbox's. The editor's header shows the mode and switches it.
 - **Semi-Auto**: with Semi-Auto chosen on the API Key page, Flow's orders wait
-  in the **Action Center** for your approval, and the node's result is the
+  in **Books**, **Action Center** for your approval, and the node's result is the
   queue's answer rather than a broker order id.
 - **Order tag**: Flow orders carry the workflow's name as their strategy tag
   (a `strategyTag` on the node, set in the JSON, overrides it), which is what
@@ -408,7 +419,7 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
 
 ## Import and export: moving workflows to and from OpenAlgo web
 
-- **Export Workflow** (the editor's **...** menu) downloads the last saved
+- **Export Workflow** (the editor's three dots menu) downloads the last saved
   version as a `.json` file. It never contains your webhook address, secret or
   API key.
 - **Import** (the Flow page) opens **Import Workflow**: choose **Upload File**
@@ -421,7 +432,7 @@ The run history keeps the newest 500 runs of each workflow, up to 30 days.
   called `<name> (imported)` with its own new webhook address and secret, the
   webhook switched off; the message says `Workflow "<name>" imported` and the
   editor opens.
-- **Replace from JSON** (the editor's **...** menu) swaps the nodes and
+- **Replace from JSON** (the editor's three dots menu) swaps the nodes and
   connections of this workflow for the file's and keeps its webhook address,
   secret, active state and history, so alerts pointing at it keep working.
   Text that is not JSON is refused with "That is not valid JSON.", and JSON
@@ -449,7 +460,7 @@ are in the [Flow import format](../../prompt/flow-import-format.md).
 
 ## Building workflows with the Agent
 
-The Agent (profile menu, **Agent**) can write a workflow for you. Describe it:
+The Agent (**Terminals**, **Agent**) can write a workflow for you. Describe it:
 "every 5 minutes in market hours, buy one lot of the NIFTY ATM call when RSI
 on NIFTY crosses above 30, and send me a Telegram alert". The Agent:
 
@@ -462,7 +473,8 @@ on NIFTY crosses above 30, and send me a Telegram alert". The Agent:
 The workflow is saved **inactive**, under its name, with a new webhook
 address. The Agent never activates, runs or changes a workflow's webhook: open
 it on the Flow page, read it, run it in analyzer mode, and activate it
-yourself. The Agent needs a model set up in **Admin**, **Agent Config**; the
+yourself. The Agent needs a model set up in **System**, **Admin**, **Agent
+Config**; the
 Flow tools are in the Agent chat, not in the trading terminal's Assistant.
 
 ## Keyboard shortcuts
@@ -476,7 +488,7 @@ Flow tools are in the Agent chat, not in the trading terminal's Assistant.
 | Scroll, Ctrl+Scroll | Zoom |
 | Drag the canvas | Pan |
 
-The full list is under **...**, **Keyboard Shortcuts**.
+The full list is in the three dots menu, **Keyboard Shortcuts**.
 
 ## Three starting points
 
@@ -508,7 +520,7 @@ Positions (no symbol: everything), Telegram "Squared off at {{time}}".
 | `{{name.field}}` shows up as text | The earlier node's **Output Variable** is not `name`, or the field is spelled differently |
 | An order went to the sandbox | Analyzer mode is on: the editor header shows it |
 | The Telegram node failed | Start the bot and link your account ([chapter 23](../23-telegram-bot/README.md)) |
-| The Slack or Discord node failed | Save the webhook on the **Slack** or **Discord** page and switch the channel on on the **Alerts** page |
+| The Slack or Discord node failed | In **Automate**, **Alerts**, set up Slack or Discord (save its webhook) and switch the channel on |
 | Import refused a file | The message names the first problem; files from OpenAlgo web import as they are |
 
 ## In the desktop

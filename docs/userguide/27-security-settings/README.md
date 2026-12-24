@@ -74,8 +74,8 @@ This is the same answer as the FAQ's "How secure is OpenAlgo?":
 
 ### Changing it
 
-**Profile**, **Account** tab, **Change Password**: enter the current password
-and the new one twice. The new password needs at least 8 characters, with an
+Open **System**, **Profile**, the **Account** tab, and choose **Change
+Password**: enter the current password and the new one twice. The new password needs at least 8 characters, with an
 uppercase letter, a lowercase letter, a number and one of `!@#$%^&*`.
 
 The new password replaces the hash and re-wraps the encryption key in one
@@ -105,7 +105,8 @@ More: [Troubleshooting: signing in, and a forgotten password](../../user/trouble
 
 ## Sign-in protection
 
-- **Two-factor sign-in.** Turn it on in Profile; see
+- **Two-factor sign-in.** Turn it on in **System**, **Profile**, the **TOTP**
+  tab; see
   [28 - Two-Factor Authentication](../28-two-factor-auth/README.md).
 - **Slowing down guesses.** After five wrong passwords or codes from the same
   place (this computer, the tunnel, or one device on your network), signing
@@ -121,20 +122,20 @@ More: [Troubleshooting: signing in, and a forgotten password](../../user/trouble
 
 | Setting | Where | Default |
 | --- | --- | --- |
-| **Allow access from other devices** | Profile menu, **Server Settings** | Off: only programs on this computer can connect |
-| **Host Server URL** (a tunnel's address) | **Profile**, **Broker** tab, **Server Configuration** | Empty. Requests through a tunnel whose address is not entered are refused |
-| **Remote MCP** (AI clients on other computers) | **Admin**, **Remote MCP** | Off |
-| **Allow order placement through Remote MCP** (those clients may trade) | **Admin**, **Remote MCP** | Off (on after an update only where Remote MCP was on with order placement allowed) |
+| **Allow access from other devices** | **System**, **Server Settings** | Off: only programs on this computer can connect |
+| **Host Server URL** (a tunnel's address) | **System**, **Profile**, **Broker** tab, **Server Configuration** | Empty. Requests through a tunnel whose address is not entered are refused |
+| **Remote MCP enabled** (AI clients on other computers) | **System**, **Admin**, **Remote MCP** | Off |
+| **Allow order placement through Remote MCP** (those clients may trade) | **System**, **Admin**, **Remote MCP** | Off (on after an update only where Remote MCP was on with order placement allowed) |
 
 Leave all four off unless you need them. A tunnel or LAN access makes your
 sign-in page reachable by others: use a strong password and two-factor
-sign-in. Changing addresses or ports in Server Settings takes effect after a
-restart.
+sign-in. **Allow access from other devices** and a new **App port** take effect
+after you restart OpenAlgo.
 
 ## API keys and AI client tokens
 
-- Your API key is on the **API Key** page. Regenerate it there if it may have
-  leaked, then update every tool that uses it.
+- Your API key is in **System**, **API Key**. Choose **Regenerate** there if it
+  may have leaked, then update every tool that uses it.
 - Invalid keys are throttled per network address (never for programs on this
   computer; through a tunnel, per key tried), so a stranger's attempts cannot
   block your correct key.
@@ -148,9 +149,15 @@ restart.
 
 ## The Security dashboard
 
-Open **Logs**, then **Security Logs** (`/logs/security`); it is also on the
-**Admin** page. The page title is **Security Dashboard** and it has three
-tabs.
+Open **System**, **Logs** in the side menu, then **Security Logs**
+(`/logs/security`); it is also in **System**, **Admin** as **Security
+Dashboard**. It has three tabs.
+
+If OpenAlgo cannot read something here, the page says so, for example "The
+counts are not known: OpenAlgo could not read them.", with **Try again**. Such a
+part does not mean that nobody tried anything. While the settings could not be
+read, **Save Settings** stays off, so that you cannot save other thresholds over
+your own.
 
 ### Threats
 
@@ -159,33 +166,32 @@ tabs.
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | **Auto-Ban** | Off | When on, addresses that pass a threshold are banned automatically |
-| 404 threshold | 100 a day | Requests for pages that do not exist |
-| 404 ban duration | Default (24 hours) | How long an automatic ban for 404s lasts |
-| API threshold | 100 a day | Invalid API key attempts |
-| API ban duration | Default (24 hours) | How long an automatic ban for invalid keys lasts |
-| Repeat Limit | 2 | Bans of the same address before a manual ban becomes permanent |
+| **404 Error Threshold** | 100 a day | Requests for pages that do not exist |
+| **404 Ban Duration** | Default (24 hours) | How long an automatic ban for 404s lasts |
+| **Invalid API Threshold** | 100 a day | Invalid API key attempts |
+| **API Ban Duration** | Default (24 hours) | How long an automatic ban for invalid keys lasts |
+| **Repeat Offender Limit** | 2 | Bans of the same address before a manual ban becomes permanent |
 
 Choose **Save Settings** after a change.
 
 In the desktop, automatic bans are always temporary: the duration you choose,
 or 24 hours for **Default**. They apply only to devices on your network: never
 to this computer, never to callers through a tunnel (who share one identity),
-and never to this computer's own network addresses. The Repeat Limit applies
-to bans you make by hand. On OpenAlgo web a duration of 0 means permanent and
+and never to this computer's own network addresses. The Repeat Offender Limit
+applies to bans you make by hand. On OpenAlgo web a duration of 0 means permanent and
 repeat offenders are banned permanently.
 
-Below the settings:
+On the same tab:
 
 - counters for **Total Bans**, **Permanent Bans**, **Suspicious IPs** and
   **Near Threshold**;
 - **Manual IP Ban**: an address, a reason and a duration (24 hours, 48 hours,
   1 week or **Permanent**), then **Ban IP**;
-- **Ban by Host/Domain**: bans every address the traffic log has seen with
-  that host name;
-- **Banned IPs**, each with an unban button (after you confirm);
+- **Ban by Host/Domain**, then **Ban Host**: bans every address the traffic log
+  has seen with that host name;
+- **Banned IPs**, each with **Unban** (after you confirm);
 - **Invalid API Key Attempts** and **Suspicious IPs (404 Tracker)** (with
-  sample paths), each address with a quick ban, and a clear for the 404
-  tracker.
+  sample paths), each address with **Ban**, and a clear for the 404 tracker.
 
 A banned address is refused everywhere: the app, the API, webhooks, MCP and
 the market data feed.
@@ -193,8 +199,8 @@ the market data feed.
 ### Login Activity
 
 Every sign-in attempt with its time, status (Success, Failed or Resumed),
-type, user name, address, broker and device. Filter by status, or clear the
-history. Records are kept for a year, up to 10,000.
+type, user name, address, broker and device. Filter by status, or choose
+**Clear** to empty the history. Records are kept for a year, up to 10,000.
 
 ### Active Sessions
 
@@ -204,7 +210,7 @@ seen; yours is marked **This device**.
 ## A safe baseline
 
 1. A strong, unique OpenAlgo password, and two-factor sign-in.
-2. Server Settings left on this computer only, unless you need another device.
+2. **Allow access from other devices** left off, unless you need another device.
 3. A tunnel only while you need webhooks, and **Use automatic address** when
    you stop.
 4. Remote MCP off unless an AI client on another computer needs it, and
