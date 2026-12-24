@@ -3,8 +3,8 @@
 //! attempt on the stop's row, and clearing the stop.
 
 use super::{
-    chunks, exit_chunk, run_mode, ChildState, ExitAttempt, ExitChild, ExitOutcome, Flatness, Gen,
-    LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS, SCALPING_STRATEGY, SL_UPDATE_EVENT,
+    child_key, chunks, exit_chunk, run_mode, ChildState, ExitAttempt, ExitChild, ExitOutcome,
+    Flatness, Gen, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS, SCALPING_STRATEGY, SL_UPDATE_EVENT,
 };
 use crate::risk::BreachReason;
 use crate::scalping::store::{SlState, MODE_LIVE};
@@ -24,6 +24,19 @@ fn answer_state(r: &DispatchResult) -> Option<ChildState> {
         Some(ChildState::Unconfirmed)
     } else {
         None
+    }
+}
+
+/// An exit order that was sent and is not answered yet. It ends when this is
+/// dropped, however the exit's task ends.
+struct OnItsWay<'a> {
+    monitor: &'a RiskMonitor,
+    child: String,
+}
+
+impl Drop for OnItsWay<'_> {
+    fn drop(&mut self) {
+        self.monitor.inner.lock().on_their_way.remove(&self.child);
     }
 }
 
@@ -256,6 +269,15 @@ impl RiskMonitor {
         Ok(idx)
     }
 
+    /// The exit order `child` is on its way until the answer is dropped.
+    fn send_off(&self, child: String) -> OnItsWay<'_> {
+        self.inner.lock().on_their_way.insert(child.clone());
+        OnItsWay {
+            monitor: self,
+            child,
+        }
+    }
+
     /// Records the broker's answer on the order, in the row and in memory;
     /// a definite refusal never reached the broker, so that order is
     /// removed. Answers whether the row was written.
@@ -313,6 +335,11 @@ impl RiskMonitor {
                     apply(ch);
                 }
             }
+        }
+        if state != Some(ChildState::Unconfirmed) {
+            // Accepted or refused: that the book did not show it on its way
+            // says nothing now, and the trader has nothing to decide.
+            self.absence.forget(&child_key(key, &a.id, idx));
         }
         saved
     }
@@ -452,6 +479,8 @@ impl RiskMonitor {
                     break;
                 }
             };
+            // Held until the answer is recorded.
+            let _on_its_way = self.send_off(child_key(key, &a.id, idx));
             let r = self.gateway.place(mode, &order).await;
             let state = answer_state(&r);
             match state {

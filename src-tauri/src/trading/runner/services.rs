@@ -113,6 +113,11 @@ pub trait RunnerServices: Send + Sync {
     /// Ask the order reconciler to read the order book now (an uncertain
     /// placement was just recorded).
     fn request_reconcile(&self) {}
+    /// Whether the Action Center order `pending` is approved and its request
+    /// has not been answered yet.
+    fn approval_on_its_way(&self, _pending: i64) -> bool {
+        false
+    }
     /// Why new entries must wait on this side right now (the order
     /// reconciler is repairing a gap in order facts; ARCH-01), or `None`.
     fn entry_refusal(&self, _mode: RunMode) -> Option<String> {
@@ -374,6 +379,12 @@ impl RunnerServices for AppServices {
         if let Some(ctx) = self.ctx.upgrade() {
             ctx.reconciler.request_pass();
         }
+    }
+
+    fn approval_on_its_way(&self, pending: i64) -> bool {
+        self.ctx
+            .upgrade()
+            .is_some_and(|ctx| ctx.approvals_on_their_way.contains(pending))
     }
 
     fn entry_refusal(&self, mode: RunMode) -> Option<String> {

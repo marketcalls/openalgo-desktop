@@ -171,7 +171,8 @@ its details, as the book shows no tag").
 ## When the book does not show it (P0-3)
 
 - **Sandbox**: absent from 4 reads over at least 20 seconds, it was not
-  placed; the claim is released.
+  placed; the claim is released. For a stop's exit the reads count from its
+  answer on, because a sandbox order is recorded only once it has a price.
 - **Live**: never released on absence alone. The claim is held, a critical
   alert is raised once (Health page, and a strategy event), and the order is
   listed under Unconfirmed Orders on the Health page
@@ -193,7 +194,21 @@ its details, as the book shows no tag").
 `OrderOwner::confirm_not_placed` under the reconciler's pass lock, after
 reading the order book and the trade book once more. An order that may be it
 (`may_be_placed`), a trade that fits, or a book that cannot be read keeps the
-order held. In the order book:
+order held.
+
+Before the books are read, it is refused while the order's request has not
+been answered (`OrderOwner::not_placed_refusal`): an order is held after 20
+seconds and a request may take 30, so the order could arrive after the
+trader's word and a second one be sent beside it. Two owners know an order
+before its answer: a stop's exit (`Inner::on_their_way` in `scalping/monitor`)
+and an OpenScript order approved in the Action Center
+(`AppState::approvals_on_their_way`; its record says `submitting` also when
+there was no definite answer, so the record alone does not tell). The others
+mark an order unconfirmed only once it is answered. Neither mark outlives its
+task or the app. "Not placed" is refused as well for an approved order that
+the broker accepted and that its run has not taken over yet.
+
+In the order book:
 
 - **The order's tag is known**: a row that shows a tag is told by it, whatever
   its details say. A tag that came with an answer after the order was held

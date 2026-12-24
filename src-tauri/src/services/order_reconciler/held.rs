@@ -8,6 +8,9 @@ use crate::strategy::dispatch::{Book, RunMode};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
+/// What "Not placed" answers while the order's request is still on its way.
+pub const STILL_ON_ITS_WAY: &str = "OpenAlgo is still waiting for the broker's answer to this order, and it may still be placed. Nothing was changed. Try again in a minute.";
+
 /// A Live unconfirmed order whose absence from the broker's book is
 /// confirmed but not proven: its claim is held until the trader decides
 /// or corroboration releases it (P0-3).
@@ -89,6 +92,11 @@ impl OrderReconciler {
             let Some(held) = o.held_orders().into_iter().find(|h| h.id == id) else {
                 return Err("That order is no longer held. Refresh the page.".into());
             };
+            // Asked before the books are read: a request that is still on
+            // its way could arrive after them.
+            if let Some(why) = o.not_placed_refusal(id) {
+                return Err(why);
+            }
             // The trader's word is checked against the broker's books once
             // more: an order or a trade that has turned up since keeps it
             // held (review P1-3).

@@ -23,6 +23,7 @@
 
 use super::{orders, store, RunEntry, Runner};
 use crate::db::sqlite::action_center::{self, PendingOrderRow, SUBMITTING};
+use crate::services::order_reconciler::STILL_ON_ITS_WAY;
 
 /// What became of an order held for approval, from the Action Center's record.
 #[derive(Debug, Clone, PartialEq)]
@@ -141,6 +142,7 @@ impl Runner {
     ) -> bool {
         match store::bind_approved(conn, o.id, orderid, self.clock.now()) {
             Ok(true) => {
+                self.no_longer_held(o);
                 self.write_log(
                     &entry.info,
                     &[format!(
@@ -172,6 +174,7 @@ impl Runner {
         match store::refuse_held(conn, o.id, why, self.clock.now()) {
             Ok(changed) => {
                 if changed {
+                    self.no_longer_held(o);
                     self.write_log(
                         &entry.info,
                         &[format!(
@@ -215,6 +218,34 @@ impl Runner {
             }
             Err(e) => tracing::warn!("Could not mark OpenScript order row {}: {}", o.id, e),
         }
+    }
+
+    /// Why the unconfirmed order `id` (its row) cannot be marked as not
+    /// placed, whatever the broker's books show: the request of its approval
+    /// is still on its way, or the broker accepted it and the run has not
+    /// taken the number over yet.
+    pub(super) fn not_placed_refusal(&self, id: &str) -> Option<String> {
+        let row = id.parse::<i64>().ok()?;
+        self.approval_refusal(row).unwrap_or_else(|e| {
+            tracing::error!("Held OpenScript order {} could not be read: {}", id, e);
+            Some("The order could not be read. Nothing was changed. Try again.".into())
+        })
+    }
+
+    fn approval_refusal(&self, row: i64) -> crate::error::Result<Option<String>> {
+        let conn = self.db.conn()?;
+        let Some(pending) = store::order_by_id(&conn, row)?.and_then(|o| o.pending_order_id) else {
+            return Ok(None);
+        };
+        // Asked before the record is read: its number is written before the
+        // order stops being on its way.
+        if self.services().approval_on_its_way(pending) {
+            return Ok(Some(STILL_ON_ITS_WAY.into()));
+        }
+        let number = action_center::get(&conn, pending)?.and_then(|p| p.broker_order_id);
+        Ok(number.filter(|n| !n.trim().is_empty()).map(|n| {
+            format!("The broker accepted this order as order {}, so nothing was changed. Its strategy follows it from here.", n)
+        }))
     }
 
     /// Tell the page what became of a held order's intent.

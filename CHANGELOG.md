@@ -177,7 +177,10 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   the Action Center. Both are found now.
 - **"Not placed" is refused while your broker's book has an order that may be
   the one.** It could be accepted when OpenAlgo had closed before it saved the
-  order's tag, or could not read the time in the book.
+  order's tag, or could not read the time in the book. It is also refused while
+  your broker has not answered yet: the order could still arrive, and a second
+  one be sent. This concerns the exit of a scalping stop and an OpenScript order
+  approved in the Action Center.
 - **Fyers: quotes are read while a chart of many years loads.** The chart uses
   at most 40 of the Standard plan's 50 market data requests a minute.
 - **Zebu: SENSEX and BANKEX are listed** (#271).

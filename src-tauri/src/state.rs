@@ -170,6 +170,8 @@ pub struct AppState {
     /// after it was asked).
     pub action_center_reads:
         crate::services::report_flight::KeyedFlight<(String, Option<String>), axum::body::Bytes>,
+    /// The approved orders whose request has not been answered yet.
+    pub approvals_on_their_way: crate::services::action_center_service::ApprovalsOnTheirWay,
     /// The sandbox (analyzer mode) engine, in its own `sandbox.db`.
     pub sandbox: crate::sandbox::Sandbox,
     /// Telegram and WhatsApp bots and their alerts.
@@ -533,6 +535,7 @@ impl AppState {
             ),
             traffic_reports: Default::default(),
             reports: Default::default(),
+            approvals_on_their_way: Default::default(),
             action_center_reads: crate::services::report_flight::KeyedFlight::fresh(
                 "the Action Center",
             ),

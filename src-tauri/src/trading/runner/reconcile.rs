@@ -79,6 +79,11 @@ pub(super) fn unconfirmed_of(o: &store::OrderRow) -> Unconfirmed<'_> {
     }
 }
 
+/// What the absence of an unconfirmed row is tracked by.
+fn held_key(mode: &str, row_id: i64) -> String {
+    format!("{}:{}", mode, row_id)
+}
+
 /// Whether a book read through `session` (Live) may settle row `o`: a row
 /// of that session, or a Live row whose owner was never recorded.
 fn settles_here(mode: RunMode, session: Option<&LiveOwner>, o: &store::OrderRow) -> bool {
@@ -196,7 +201,7 @@ impl Runner {
         let mut live: HashSet<String> = HashSet::new();
         let mut unresolved = 0;
         for o in &rows {
-            let key = format!("{}{}", scope, o.id);
+            let key = held_key(mode.as_str(), o.id);
             live.insert(key.clone());
             let u = unconfirmed_of(o);
             match book.find(&u, &|id: &str| book.owned(id)) {
@@ -400,6 +405,12 @@ impl Runner {
         }
     }
 
+    /// The order was answered while it was held: the trader has nothing to
+    /// decide any more.
+    pub(super) fn no_longer_held(&self, o: &store::OrderRow) {
+        self.absence.forget(&held_key(&o.mode, o.id));
+    }
+
     /// Live orders held for the trader (P0-3), and the unowned ones for the
     /// trader to check at their broker (`unowned`).
     pub fn held_orders(&self) -> Vec<HeldOrder> {
@@ -481,6 +492,10 @@ impl OrderOwner for RunnerOrders {
             .upgrade()
             .map(|r| r.held_orders())
             .unwrap_or_default()
+    }
+
+    fn not_placed_refusal(&self, id: &str) -> Option<String> {
+        self.0.upgrade().and_then(|r| r.not_placed_refusal(id))
     }
 
     async fn confirm_not_placed(&self, id: &str) -> Result<bool, String> {

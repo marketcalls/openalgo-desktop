@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 884 scenarios (174 of them outlines with several
+As of 1.0.15: 28 files, 885 scenarios (174 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -49,7 +49,7 @@ examples), 9 without an automated test.
 | [messaging.feature](messaging.feature) | Messages on Telegram, WhatsApp, Slack and Discord | 31 | 14 | 0 |
 | [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 26 | 2 | 0 |
 | [openscript_live_runs.feature](openscript_live_runs.feature) | OpenScript live runs | 35 | 6 | 0 |
-| [order_outcomes.feature](order_outcomes.feature) | What became of an order | 19 | 1 | 0 |
+| [order_outcomes.feature](order_outcomes.feature) | What became of an order | 20 | 1 | 0 |
 | [orders.feature](orders.feature) | Placing, changing and cancelling orders | 27 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |

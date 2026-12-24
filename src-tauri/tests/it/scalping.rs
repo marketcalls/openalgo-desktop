@@ -16,10 +16,12 @@ use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
 use openalgo_desktop_lib::scalping::monitor::{
-    chunks, MonitorDeps, RiskMonitor, BOOK_LAG_GRACE_MS,
+    chunks, ChildState, MonitorDeps, RiskMonitor, ScalpingOrders, BOOK_LAG_GRACE_MS,
 };
 use openalgo_desktop_lib::scalping::store::{SlUpsert, Store};
-use openalgo_desktop_lib::services::order_reconciler::BookSnapshot;
+use openalgo_desktop_lib::services::order_reconciler::{
+    BookSnapshot, OrderReconciler, ABSENT_READS, ABSENT_SPAN_SECS, STILL_ON_ITS_WAY,
+};
 use openalgo_desktop_lib::strategy::dispatch::{
     Book, BookOrder, DispatchResult, OrderGateway, OrderPayload, OrderStatusResult, RunMode,
 };
@@ -664,6 +666,8 @@ struct FakeGateway {
     /// A placement reached the broker (before any `delay_ms`): the exit
     /// it sends was written to the stop's row before it was sent.
     placing: tokio::sync::Notify,
+    /// While set, every placement waits on it before it is answered.
+    answer: Mutex<Option<Arc<tokio::sync::Notify>>>,
 }
 
 impl FakeGateway {
@@ -676,12 +680,27 @@ impl FakeGateway {
     fn release(&self) {
         *self.gate.lock() = None;
     }
+
+    /// Placements are not answered until `answer_now`.
+    fn hold_answers(&self) {
+        *self.answer.lock() = Some(Arc::default());
+    }
+
+    fn answer_now(&self) {
+        if let Some(waiting) = self.answer.lock().take() {
+            waiting.notify_one();
+        }
+    }
 }
 
 #[async_trait]
 impl OrderGateway for FakeGateway {
     async fn place(&self, mode: RunMode, order: &OrderPayload) -> DispatchResult {
         self.placing.notify_one();
+        let answer = self.answer.lock().clone();
+        if let Some(a) = answer {
+            a.notified().await;
+        }
         let d = *self.delay_ms.lock();
         if d > 0 {
             tokio::time::sleep(Duration::from_millis(d)).await;
@@ -1386,6 +1405,99 @@ async fn quitting_while_an_exit_is_in_flight_never_sends_it_again() {
         m.gw.placed.lock().is_empty(),
         "never sent again while its outcome is unknown"
     );
+}
+
+impl M {
+    /// The stop is hit and its exit is sent; the answer is awaited.
+    async fn send_an_exit(&self, mode: &str) {
+        self.gw.hold_answers();
+        self.store.upsert_sl(&leg(mode)).unwrap();
+        self.mon.sync().await;
+        self.mon.process_tick(OPT, "NFO", 94.0).await;
+        self.gw.placing.notified().await;
+    }
+
+    /// The order book is read without the exit for as long as it takes to
+    /// call it absent.
+    async fn miss_the_exit(&self, mode: RunMode) {
+        for i in 0..=ABSENT_READS {
+            let after = chrono::Duration::seconds(i64::from(i) * ABSENT_SPAN_SECS);
+            let read = book(vec![], self.clock.now() + after);
+            self.mon.reconcile_book(mode, &read).await;
+        }
+    }
+
+    fn reconciler(&self) -> Arc<OrderReconciler> {
+        let r = OrderReconciler::new(self.gw.clone(), self.clock.clone(), None);
+        r.register(Arc::new(ScalpingOrders(Arc::downgrade(&self.mon))));
+        r
+    }
+
+    fn exit_state(&self, mode: &str) -> ChildState {
+        let sent = self.mon.exit_attempt(mode, OPT, "NFO", "MIS").unwrap();
+        sent.children[0].state
+    }
+}
+
+/// A Live exit is held after 20 seconds while its request may take 30, so it
+/// can arrive after the trader's word. "Not placed" is refused until the
+/// answer is there: an exit marked so is sent again on the next breach. Only
+/// one that had no definite answer is the trader's to decide then.
+#[tokio::test]
+async fn not_placed_is_refused_until_the_exit_is_answered() {
+    for (answer, sent) in [(Some(UNCERTAIN), 2), (Some("No margin"), 2), (None, 1)] {
+        let m = monitor();
+        let reconciler = m.reconciler();
+        m.gw.script.lock().push_back(answer);
+        m.send_an_exit("live").await;
+        m.miss_the_exit(RunMode::Live).await;
+        let held = reconciler.held_orders();
+        assert_eq!(held.len(), 1);
+        let not_placed = || reconciler.confirm_not_placed("scalping", &held[0].id);
+        assert_eq!(not_placed().await, Err(STILL_ON_ITS_WAY.to_string()));
+        assert_eq!(m.exit_state("live"), ChildState::Unconfirmed);
+
+        m.gw.answer_now();
+        m.mon.wait_idle().await;
+        let marked = not_placed().await;
+        assert_eq!(marked.is_ok(), answer == Some(UNCERTAIN), "{marked:?}");
+        assert!(reconciler.held_orders().is_empty(), "{answer:?}");
+        m.clock.advance(chrono::Duration::seconds(10));
+        m.mon.process_tick(OPT, "NFO", 93.0).await;
+        m.mon.wait_idle().await;
+        assert_eq!(m.gw.placed.lock().len(), sent, "{answer:?}");
+    }
+}
+
+/// An exit whose task ended before the answer came is not on its way for
+/// good: the trader can mark it.
+#[tokio::test]
+async fn an_exit_whose_task_ended_can_be_marked_as_not_placed() {
+    let m = monitor();
+    let reconciler = m.reconciler();
+    m.send_an_exit("live").await;
+    m.mon.stop().await;
+    m.mon.sync().await;
+    m.miss_the_exit(RunMode::Live).await;
+    let held = reconciler.held_orders();
+    let marked = reconciler.confirm_not_placed("scalping", &held[0].id);
+    assert_eq!(marked.await, Ok(()));
+}
+
+/// In sandbox mode an exit is released once 20 seconds of order books do not
+/// show it. It is recorded only when it has a price, so they count from the
+/// answer on.
+#[tokio::test]
+async fn a_sandbox_exit_without_an_answer_is_not_taken_for_not_placed() {
+    let m = monitor();
+    m.send_an_exit("analyze").await;
+    m.miss_the_exit(RunMode::Sandbox).await;
+    assert_eq!(m.exit_state("analyze"), ChildState::Unconfirmed);
+    m.gw.answer_now();
+    m.mon.wait_idle().await;
+    let read = book(vec![], m.clock.now());
+    m.mon.reconcile_book(RunMode::Sandbox, &read).await;
+    assert_eq!(m.exit_state("analyze"), ChildState::Working);
 }
 
 /// Review P1-5: an exit the broker accepted that its order book no longer

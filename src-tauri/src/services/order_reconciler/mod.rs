@@ -61,7 +61,7 @@ mod matching;
 mod owners;
 mod session;
 
-pub use held::{held_message, HeldOrder};
+pub use held::{held_message, HeldOrder, STILL_ON_ITS_WAY};
 pub use matching::*;
 
 /// How often open orders are checked against the broker's order book.
@@ -361,6 +361,12 @@ pub trait OrderOwner: Send + Sync {
     /// Live unconfirmed orders held for the trader's decision (P0-3).
     fn held_orders(&self) -> Vec<HeldOrder> {
         Vec::new()
+    }
+    /// Why the held order `id` cannot be marked as not placed yet, whatever
+    /// the broker's books show: its request is still on its way, or the
+    /// broker accepted it meanwhile.
+    fn not_placed_refusal(&self, _id: &str) -> Option<String> {
+        None
     }
     /// The trader says the held order `id` was not placed: release its
     /// claim and manage the position again. `Ok(false)` when `id` is not
