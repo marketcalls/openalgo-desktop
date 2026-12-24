@@ -26,6 +26,10 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   terminal, the Flow editor, the Playground and Historify included, by an
   arrow beside your account. The notice that floated over the bottom-right
   corner is gone.
+- **Historify and the Playground have Check for Updates in their account
+  menu**, as the other pages do.
+- **Messages name the page to go to by its new place in the menu**: the
+  Telegram, strategy, IndMoney sign-in and Profile pages.
 - **The Security page says when it could not read something.** It showed no
   bans and the built-in thresholds, which Save would have stored over your
   own. Now it says that part is not known and offers Try again.
@@ -71,6 +75,14 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   Analyzer mode it still runs at once. If you switch to Live while such a run
   waits, its next orders are real, as before. Schedules, price alerts, order
   updates and webhooks start a workflow as before, without a question.
+- **Flow: the Schedule node says what Start and End do.** They replace the
+  exchange's own hours, and a new node has 09:15 to 15:15, so a workflow for
+  MCX evenings or crypto needs both times changed as well as the calendar. The
+  node used to say that it took the exchange's real hours by itself.
+- **A new password names everything you set up again.** The list left out Flow
+  webhooks, whose alerts are refused until you give them a new secret, and
+  Slack, Discord, the ngrok tunnel, the Agent's model keys and your phones and
+  TVs.
 - **Losses in a downloaded CSV are numbers**, so a spreadsheet adds them up,
   and the file is named by the date in India.
 - **Each running strategy shows the side it was started on**, Live or

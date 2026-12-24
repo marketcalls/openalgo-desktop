@@ -1901,7 +1901,7 @@ Delivery is owned by the workflow API key: the message goes to the Telegram
 account linked for that API-key owner. A workflow cannot supply a
 recipient override to target another OpenAlgo user.
 
-**Desktop:** the bot is the desktop's own (**Alerts** in the profile menu,
+**Desktop:** the bot is the desktop's own (**Alerts** in the side menu,
 then **Telegram**), and the workflow API key is the app's current API key, so the message
 goes to the Telegram account you linked with `/link`. The bot must be running,
 your account linked and its notifications on; otherwise the node fails with
@@ -1931,7 +1931,7 @@ it reads `*Flow Alert*`, a rule, your text and `Time: HH:MM:SS` in IST.
 Sends a WhatsApp message via the paired bot device. Requires pairing from the
 `/whatsapp` page first.
 
-**Desktop:** the bot is the desktop's own (**Alerts** in the profile menu,
+**Desktop:** the bot is the desktop's own (**Alerts** in the side menu,
 then **WhatsApp**, page `/whatsapp`), paired as one of your WhatsApp linked devices. An
 unpaired or disconnected device fails the node with the page's own reason (for
 example `WhatsApp is not paired or not connected. Pair the device from
@@ -1962,7 +1962,7 @@ characters (counted before Slack escapes `&`, `<` and `>`) is shortened to
 fit, ending in `...`.
 
 **Desktop:** the webhook is saved on the **Slack** page (**Alerts** in the
-profile menu, then **Slack**), sealed with the app's keys. The post goes only
+side menu, then **Slack**), sealed with the app's keys. The post goes only
 to a public address of `hooks.slack.com`: if this computer looks the name up as
 an address on its own network, nothing is sent and the node fails. Switched off
 or without a webhook, the node fails with `Slack alerts are turned off. Turn
@@ -1990,7 +1990,7 @@ A message over 2000 characters is shortened to fit. Mentions are never
 resolved, so `@everyone` in a message pings nobody.
 
 **Desktop:** the webhook is saved on the **Discord** page (**Alerts** in the
-profile menu, then **Discord**), under the same rules as `slackAlert`: sealed,
+side menu, then **Discord**), under the same rules as `slackAlert`: sealed,
 posted only to a public address of Discord's host, and the node fails with the
 same sentences, naming Discord.
 

@@ -221,7 +221,7 @@ this server was already set up this way." To move to a newer version, use
 | `--email <address>` | The email address for Let's Encrypt, instead of asking. Without it and without a terminal (or with `--yes`): `admin@` your registered domain (`admin@example.com` for `algo.example.com`) |
 | `--version <x.y.z>` | A release other than the latest |
 | `--yes` | Answer every question with its default (switch to IST: yes; a setup link: no; fail2ban: no; the Let's Encrypt address: `admin@` your domain); the SSH question is not asked |
-| `--deb <file>` | Install this package file instead of downloading one |
+| `--deb <file>` | Install this package file instead of downloading one. Its signature, `<file>.sigstore.json` from the same release, must be beside it |
 | `--no-tls` | A self-signed certificate instead of Let's Encrypt. For tests only: browsers and your tools will not trust it |
 | `--skip-verify` | Do not check the package's signature (the installer warns and its log records it). Needed only for a package you built yourself |
 | `--setup-link` | The site takes its setup form only with a one-time setup link, made before the site goes live and printed at the end (see [Create your account](#create-your-account)) |

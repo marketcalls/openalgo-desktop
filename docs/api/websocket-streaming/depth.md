@@ -86,7 +86,7 @@ streams them. Upstox's 30 levels and Dhan's 200 came with 1.0.15.
 
 | Levels | Broker and plan | Exchanges | Symbols at once | How to ask |
 |--------|-----------------|-----------|-----------------|------------|
-| 5 | Every broker that streams depth | As the broker allows | The broker's streaming limit | The default |
+| 5 | Every broker that streams depth. IndMoney sends only the best bid and ask | As the broker allows | The broker's streaming limit | The default |
 | 20 | Dhan, Data APIs plan | NSE, NFO | 50 | `"depth": 20`, or `TCS:20` |
 | 30 | Upstox, Upstox Plus account | NSE, NFO | 50 per connection | `"depth": 30` |
 | 50 | Fyers | NSE, NFO | Standard: 1. Prime: 5 | `"depth": 50`, or `TCS:50` |

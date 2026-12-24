@@ -126,7 +126,7 @@ script then records the result.
 | `gtt_place`, `gtt_modify`, `gtt_cancel` | the GTT endpoints | A far-from-market SINGLE BUY GTT is placed, moved and cancelled, each seen in `/api/v1/gttorderbook`. N/A when the broker has no GTT in the app. |
 | `cleanup` | | Nothing the script placed is left open. |
 | Daily boundary (manual, next morning) | After 03:00 IST, before signing in again, run with `--boundary-check`. | `daily_boundary`: the API refuses broker calls (the session ended at 03:00 IST) while the key itself still works. For Delta Exchange the session must still be there: crypto has no daily end. |
-| Logout (manual) | Log out of the broker in the app, then run with `--after-logout`. | `logout`: broker calls are refused; the key itself still works. |
+| Logout (manual) | On **Broker Configuration** choose **Forget this broker**, then run with `--after-logout`. (Logging out of OpenAlgo instead locks the whole API, which answers 503 and fails this step.) Enter the broker's keys again afterwards. | `logout`: broker calls are refused; the key itself still works. |
 
 Also check by eye, in the app, while the script runs: the order appears on
 the Order Book page and changes there without a refresh, the positions and

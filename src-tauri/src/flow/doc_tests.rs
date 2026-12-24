@@ -343,13 +343,13 @@ fn the_alert_nodes_describe_the_desktops_own_bots() {
     let navigation = repo("src/config/navigation.ts");
     let telegram = flat(section(&doc, "#### telegramAlert"));
     let whatsapp = flat(section(&doc, "#### whatsappAlert"));
-    // One profile menu entry, Alerts, leads to every channel's page (web
+    // One side menu entry, Alerts, leads to every channel's page (web
     // marketcalls/openalgo#2435).
     assert!(navigation.contains("label: 'Alerts'"));
     for (node, channel) in [(&telegram, "Telegram"), (&whatsapp, "WhatsApp")] {
         assert!(
             node.contains(&format!(
-                "**Desktop:** the bot is the desktop's own (**Alerts** in the profile menu, then **{channel}**"
+                "**Desktop:** the bot is the desktop's own (**Alerts** in the side menu, then **{channel}**"
             )),
             "{channel}"
         );
