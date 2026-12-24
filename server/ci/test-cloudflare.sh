@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # CI (server.yml, server-shellcheck): `openalgo-ctl cloudflare on|off` on a
 # stubbed host (stub-host.sh, with the library's own nginx functions): off
-# until asked for, only Cloudflare's networks are ever written, and a list
-# that is not Cloudflare's changes nothing. What a real nginx makes of the
+# until asked for, refused and warned of while the domain does not go
+# through Cloudflare's proxy, only Cloudflare's networks are ever written,
+# and a list that is not Cloudflare's changes nothing. What a real nginx makes of the
 # file is check-cloudflare.sh's, on a real host.
 #
 #   server/ci/test-cloudflare.sh
@@ -39,7 +40,8 @@ host() {
 }
 trusted() { sed -n 's/^set_real_ip_from \(.*\);$/\1/p' "$file" | tr '\n' ' '; }
 included() { grep -cxF "    include ${tmp}/etc/proxy/main.cloudflar[e];" "$site"; }
-on() { run openalgo-ctl cloudflare on; }
+# The domain goes through the proxy (stub-host.sh, PROXIED) where "on" works.
+on() { PROXIED=algo.example.com run openalgo-ctl cloudflare on; }
 sorted() { tr ' ' '\n' | grep . | sort; }
 
 host
@@ -54,6 +56,48 @@ if run openalgo-ctl status && said "Cloudflare:   on" && run openalgo-ctl cloudf
     ok "off again leaves nothing behind"
 else
     bad "cloudflare off left: $(ls "${tmp}/etc/proxy")"
+fi
+
+# Without the proxy, whoever sends from Cloudflare's addresses names any
+# visitor: on is refused, and where it is on already that is said.
+off_command="sudo openalgo-ctl cloudflare off main"
+host
+if ! run openalgo-ctl cloudflare on && said "DNS only" && said "set the record to Proxied" && ! said "$off_command" \
+    && [ ! -e "$file" ] && ! called "reload nginx"; then
+    ok "on is refused while the domain is DNS only"
+else
+    bad "cloudflare on went ahead although the domain is DNS only."
+fi
+for unseen in "no DNS answer" "its name in the hosts file"; do
+    host
+    export NO_DNS=1
+    if [ "$unseen" != "no DNS answer" ]; then
+        NO_DNS="" && echo "127.0.1.1 Algo.Example.com algo # the hostname" > "${tmp}/hosts"
+    fi
+    if ! run openalgo-ctl cloudflare on && said "Nothing was changed" && [ ! -e "$file" ] \
+        && THEN='ask_yes_no() { :; }' run openalgo-ctl cloudflare on && [ -e "$file" ] \
+        && run openalgo-ctl status && said "cannot see whether" && said "$off_command"; then
+        ok "${unseen}: the trader is asked about the proxy"
+    else
+        bad "cloudflare on, with ${unseen}."
+    fi
+    unset NO_DNS
+done
+for how in "openalgo-ctl status" "update.sh --force"; do
+    host
+    on || bad "cloudflare on failed."
+    # shellcheck disable=SC2086 # the command's words
+    if PROXIED=algo.example.com run $how && ! said "$off_command" \
+        && run $how && said "NOT SAFE" && said "$off_command" && [ "$(trusted)" = "$known " ]; then
+        ok "${how%% -*} says that on is not safe once the domain is DNS only"
+    else
+        bad "${how} with Cloudflare on for a domain that is DNS only."
+    fi
+done
+if ! run openalgo-ctl cloudflare on && said "$off_command" && [ "$(trusted)" = "$known " ]; then
+    ok "on again is refused too, and says how to turn it off"
+else
+    bad "cloudflare on again, for a domain that is DNS only."
 fi
 
 # A site an earlier version wrote gets the place for it, with update.sh or
@@ -87,7 +131,7 @@ for how in "openalgo-ctl cloudflare on" "update.sh --force"; do
     # shellcheck disable=SC2086 # one argument per network
     list $changed
     # shellcheck disable=SC2086 # the command's words
-    if run $how && [ "$(trusted | sorted)" = "$(sorted <<< "$changed")" ] && [ "$(ls "${tmp}/etc/proxy")" = main.cloudflare ]; then
+    if PROXIED=algo.example.com run $how && [ "$(trusted | sorted)" = "$(sorted <<< "$changed")" ] && [ "$(ls "${tmp}/etc/proxy")" = main.cloudflare ]; then
         ok "${how%% -*} brings Cloudflare's networks up to date"
     else
         bad "After ${how} nginx trusts: $(trusted)"
@@ -145,8 +189,8 @@ fi
 
 # A new domain keeps it; and whoever needs it is told.
 if run change-domain.sh main --domain new.example.com --yes --force && [ "$(trusted)" = "$known " ] \
-    && grep -qF "main.cloudflar[e];" "$site" && said "does not go through Cloudflare's proxy"; then
-    ok "a new domain keeps it"
+    && grep -qF "main.cloudflar[e];" "$site" && said "NOT SAFE" && said "$off_command"; then
+    ok "a new domain keeps it, and it is said when that one is DNS only"
 else
     bad "After change-domain.sh Cloudflare is off."
 fi

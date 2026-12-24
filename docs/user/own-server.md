@@ -51,8 +51,8 @@ behind the same Cloudflare address can use up the attempts you need.
 
 If you turn the proxy on:
 
-- Tell OpenAlgo's nginx site to take the visitor's address from Cloudflare,
-  best just before you turn the proxy on. On the server:
+- Right after you set the record to **Proxied**, tell OpenAlgo's nginx site
+  to take the visitor's address from Cloudflare. On the server:
 
   ```bash
   sudo openalgo-ctl cloudflare on
@@ -61,14 +61,30 @@ If you turn the proxy on:
   (With several traders on the server, add the instance's name: `sudo
   openalgo-ctl list`.) It reads the list of its own addresses that
   Cloudflare publishes, and believes only a request from one of them about
-  who the visitor is; nobody else can choose their address that way.
-  `update.sh` brings the list up to date, and so does running the command
-  again. If you turn the proxy off, set the record to **DNS only** first,
-  then run `sudo openalgo-ctl cloudflare off`.
+  who the visitor is. `update.sh` brings the list up to date, and so does
+  running the command again. The command refuses while the record is **DNS
+  only**; after a change in Cloudflare, give DNS about five minutes.
 
-  If you made `/etc/nginx/conf.d/cloudflare-real-ip.conf` from an earlier
-  version of this guide, it keeps working. To change over, run the command
-  above for each OpenAlgo domain behind Cloudflare, then delete the file:
+- **Keep this on only while the record is Proxied.** Anyone with a
+  Cloudflare account can send requests from Cloudflare's addresses. To a
+  record that is **DNS only** such a request can name any visitor, so a
+  stranger could choose the address OpenAlgo counts for them: request limits
+  would not hold them, and they could use up the sign-in attempts of your
+  address. If you stop using the proxy, set the record to **DNS only** and at
+  once run:
+
+  ```bash
+  sudo openalgo-ctl cloudflare off
+  ```
+
+  `sudo openalgo-ctl status` and `update.sh` tell you when it is on without
+  the proxy.
+
+- If you made `/etc/nginx/conf.d/cloudflare-real-ip.conf` from an earlier
+  version of this guide, the same goes for it, and it counts for every site
+  on the server: delete it if any of them is **DNS only**. To change over,
+  run `sudo openalgo-ctl cloudflare on` for each OpenAlgo domain that is
+  **Proxied**, then delete the file:
 
   ```bash
   sudo rm /etc/nginx/conf.d/cloudflare-real-ip.conf

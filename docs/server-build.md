@@ -1278,6 +1278,17 @@ read the list again. There is no timer: a range Cloudflare adds in between
 is not trusted, so its visitors share an address in limits until then, which
 is the safe way to be out of date.
 
+`on` is refused while the domain does not go through Cloudflare's proxy
+(`require_cloudflare_proxy`): Cloudflare lets a Worker set `CF-Connecting-IP`
+on a request to a destination its proxy does not serve, and such a request
+comes from the published ranges, so any Cloudflare customer could name the
+visitor. `status`, `update.sh`, the installers and `change-domain.sh` say so
+when it is on without the proxy (`cloudflare_note`), with the command that
+turns it off; nothing turns it off by itself, since a DNS answer can be wrong
+for a moment. Where this server cannot see the proxy (its hosts file has the
+name, or DNS does not answer: `domain_route`), `on` asks the operator, and
+without an answer refuses.
+
 **`change-domain.sh`**: gets a certificate for the new domain (nothing else is
 touched if certbot fails), copies the nginx site, stops the instance, sets
 `host_server` and `websocket_url`, rewrites the site, starts the instance,

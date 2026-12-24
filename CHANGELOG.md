@@ -56,8 +56,11 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   `sudo openalgo-ctl cloudflare on` has nginx take the visitor's address
   from Cloudflare, for request limits, sign-in attempts and bans, on
   requests from Cloudflare's own addresses only. It is off unless you turn
-  it on; `update.sh` keeps the addresses up to date. The file the user guide
-  had you write by hand keeps working.
+  it on; `update.sh` keeps the addresses up to date. It is refused while the
+  record is DNS only: a stranger could then choose the address OpenAlgo
+  counts for them. The same goes for `cloudflare-real-ip.conf`, the file the
+  user guide had you write by hand: **delete it if a domain on that server is
+  DNS only** (docs/user/own-server.md).
 - **The image tag `1.0` moves when a release is published**, as `latest`
   does, no longer while the release is still a draft.
 
