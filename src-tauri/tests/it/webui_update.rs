@@ -90,6 +90,32 @@ fn add_stop(h: &H, symbol: &str, mode: &str) {
     .unwrap();
 }
 
+/// A copy with no update plugin says how it is updated: the release page for
+/// a desktop copy, the documented commands for a server, which the release
+/// page would tell to install a package that restarts nothing.
+#[tokio::test]
+async fn a_check_without_the_plugin_says_how_this_copy_is_updated() {
+    let h = H::new();
+    h.setup();
+    let (c, csrf) = h.session(true);
+    let (_, v) = h
+        .json(with(post("/api/update/check", json!({})), &c, Some(&csrf)))
+        .await;
+    assert_eq!(v["data"]["state"], "failed");
+    let message = v["data"]["message"].as_str().unwrap();
+    if !openalgo_desktop_lib::edition::SERVER {
+        assert!(message.contains("release page"), "{message}");
+        return;
+    }
+    assert!(!message.contains("release page"), "{message}");
+    assert_eq!(v["data"]["manual_reason"], message);
+    let guide = include_str!("../../../server/README.md");
+    let updating = guide.split("\n## Updating\n").nth(1).unwrap();
+    let commands = updating.split("```").nth(1).unwrap();
+    let commands: Vec<_> = commands.lines().skip(1).collect();
+    assert!(message.ends_with(&commands.join(" && ")), "{message}");
+}
+
 #[tokio::test]
 async fn update_routes_need_the_signed_in_user_and_the_csrf_token() {
     let h = H::new();

@@ -52,6 +52,8 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **The installers use only released files.** A script downloaded with
   `wget` took one of its files from the development branch; it now takes it
   from the release it installs. The documented commands are the same.
+- **Check for Updates on a server names the update commands** instead of the
+  release page.
 - **Behind Cloudflare's proxy, one command counts your visitors.**
   `sudo openalgo-ctl cloudflare on` has nginx take the visitor's address
   from Cloudflare, for request limits, sign-in attempts and bans, on
