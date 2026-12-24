@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 864 scenarios (171 of them outlines with several
+As of 1.0.15: 28 files, 866 scenarios (172 of them outlines with several
 examples), 15 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -41,7 +41,7 @@ examples), 15 without an automated test.
 | [broker_sessions.feature](broker_sessions.feature) | Broker keys, sign-in and sessions | 39 | 4 | 0 |
 | [charting_terminal.feature](charting_terminal.feature) | The charting terminal | 43 | 6 | 3 |
 | [core_contract.feature](core_contract.feature) | Promises that hold across the whole app | 15 | 1 | 0 |
-| [flow.feature](flow.feature) | Flow | 36 | 11 | 0 |
+| [flow.feature](flow.feature) | Flow | 38 | 12 | 0 |
 | [gtt_orders.feature](gtt_orders.feature) | GTT orders | 9 | 2 | 0 |
 | [historify.feature](historify.feature) | Historify | 33 | 7 | 0 |
 | [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 21 | 6 | 0 |

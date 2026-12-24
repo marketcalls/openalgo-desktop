@@ -39,6 +39,9 @@ vi.mock('@/api/flow', async (importOriginal) => {
   return { ...actual, ...api }
 })
 
+// Analyzer, where Run Now runs at once; FlowEditor.runNow.test.tsx has Live's question.
+vi.mock('@/lib/serverMode', () => ({ readServerMode: async () => 'analyzer' }))
+
 const logoutRequest = vi.hoisted(() => vi.fn())
 vi.mock('@/api/auth', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/api/auth')>()

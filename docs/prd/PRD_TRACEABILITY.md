@@ -253,6 +253,7 @@ scenarios that name an automated test; the others are tagged
 | FR-FLOW-28 | `src-tauri/src/flow/service/transfer.rs` | [flow](../bdd/flow.feature) | 2 of 2 |
 | FR-FLOW-29 | `src-tauri/src/flow/service/transfer.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-30 | `src-tauri/src/flow/store/workflows.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
+| FR-FLOW-31 | `src/components/desktop/FlowRunNow.tsx` | [flow](../bdd/flow.feature) | 2 of 2 |
 
 ## [Historify](historify.md)
 

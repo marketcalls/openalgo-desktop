@@ -46,6 +46,7 @@ import {
 } from '@/api/flow'
 import { FlowEditorAccountControls } from '@/components/desktop/FlowEditorAccountControls'
 import { FlowLeaveGuard, useGuardedNavigate } from '@/components/desktop/FlowLeaveGuard'
+import { type RunMode, useRunNow } from '@/components/desktop/FlowRunNow'
 import { EditorBrand, EditorStateShell, RULE } from '@/components/flow/EditorFrame'
 import { edgeTypes } from '@/components/flow/edges'
 // Import Flow components
@@ -308,14 +309,17 @@ function FlowEditorContent() {
   })
 
   const executeMutation = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (agreed: RunMode) => {
       await saveIfDirty()
+      // Desktop: null when the mode changed since the trader agreed, who is asked again.
+      if (!(await runNow.stillAgreed(agreed))) return null
       setExecutionStatus('running')
       setExecutionLogs([])
       setShowLogPanel(true)
       return executeWorkflow(Number(id))
     },
     onSuccess: (data) => {
+      if (!data) return
       if (data.status === 'accepted') {
         // Only under the gthread web server: a workflow that waits on a Delay or
         // Wait Until step was started in the background and is still running.
@@ -347,6 +351,7 @@ function FlowEditorContent() {
       queryClient.invalidateQueries({ queryKey: flowQueryKeys.workflows(), exact: true })
     },
   })
+  const runNow = useRunNow({ name, unsaved: isModified, run: executeMutation.mutate })
 
   // Keyboard shortcuts
   useEffect(() => {
@@ -612,7 +617,7 @@ function FlowEditorContent() {
     )
   }
 
-  const runPending = executeMutation.isPending || saveMutation.isPending
+  const runPending = executeMutation.isPending || saveMutation.isPending || runNow.reading
 
   return (
     <div className="bg-surface text-foreground flex h-screen flex-col">
@@ -696,12 +701,12 @@ function FlowEditorContent() {
               Save
             </Button>
             {/* Run Now places orders in Live, so it sits in the open as an outline button,
-                never the primary. */}
+                never the primary. Desktop: Live asks first. */}
             <Button
               variant="outline"
               size="sm"
               className={TABLET_BUTTON}
-              onClick={() => executeMutation.mutate()}
+              onClick={runNow.press}
               disabled={runPending}
             >
               {executeMutation.isPending ? <Loader2 className="animate-spin" /> : <CirclePlay />}
@@ -841,6 +846,7 @@ function FlowEditorContent() {
       </Dialog>
 
       <FlowLeaveGuard />
+      {runNow.dialog}
 
       {/* Main content */}
       <div className="flex min-h-0 flex-1 overflow-hidden">

@@ -125,6 +125,31 @@ Feature: Flow
       | can be set    | is active and runs at the new time             |
       | cannot be set | is inactive and the editor says to activate it |
 
+  # Source: src/components/desktop/FlowRunNow.tsx
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks first, naming the workflow and the real orders, with Cancel as the default"
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "runs at once"
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks when the mode cannot be read"
+  @FR-FLOW-31
+  Scenario Outline: Run Now asks before real orders
+    Given <mode>
+    When the trader clicks "Run Now"
+    Then <what happens>
+
+    Examples:
+      | mode                                     | what happens                                                                                      |
+      | OpenAlgo is in Live mode                 | they are asked, the workflow is named, "Cancel" is the default and nothing runs before the answer |
+      | OpenAlgo is in analyzer mode             | the workflow runs at once                                                                         |
+      | OpenAlgo cannot tell which mode it is in | they are asked, as in Live mode                                                                   |
+
+  # Source: src/components/desktop/FlowRunNow.tsx
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks again when Live became Analyzer before the answer"
+  # Test: src/pages/flow/FlowEditor.runNow.test.tsx "asks when Analyzer became Live while the canvas was being saved"
+  @FR-FLOW-31
+  Scenario: The mode is switched before the run starts
+    Given the trader clicked "Run Now" in one mode
+    When another program switches the mode before the run starts
+    Then nothing has run and they are asked again, with the mode OpenAlgo is in now
+
   # Source: src-tauri/src/flow/executor/mod.rs
   # Test: src-tauri/src/flow/executor/tests/run.rs "one_run_per_workflow_at_a_time"
   @FR-FLOW-05
