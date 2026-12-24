@@ -67,6 +67,17 @@ It looks the order up in the broker's order book (`find_placed`, P1-4):
   and no more than 60 seconds before the placement. A row whose time cannot
   be read is never taken. Several candidates are never guessed between.
 
+Whoever keeps an uncertain order keeps its tag with it: a strategy, the
+scalping page and its stops, and an OpenScript run. That holds too for the
+chunk of a split exit the scalping page keeps (`SplitRows::placement`; the
+rest is held back, so there is one at most), and for a run's order approved in
+the Action Center: its record keeps the tag
+(`pending_orders.client_tag`, migration `109_pending_orders_client_tag`) and
+the run takes it from there at the next pass (`store::adopt_client_tags`).
+Everyone else (baskets, options orders, close position, close-all, Flow, the
+bots, the agent, MCP and API clients) reports the uncertain answer and keeps
+no order to look for.
+
 Multi-order replies (close-all, basket, split, and an options order's split
 and legs) carry "some order has no definite answer" beside the web's wire
 shape (P1-5). Every close-all override runs each exit inside

@@ -237,7 +237,7 @@ pub async fn reducing_exit(
         // The split stopped at the first chunk with no definite answer and
         // sent nothing after it: that chunk may be at the broker.
         let q = unconfirmed::uncertain_chunk(&reply).unwrap_or(quantity);
-        return unconfirmed::note(ctx, &exit(q, None));
+        return unconfirmed::note(ctx, &exit(q, reply.client_tag()));
     }
     let req = json!({
         "strategy": SCALPING_STRATEGY,

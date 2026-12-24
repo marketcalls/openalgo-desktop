@@ -132,7 +132,7 @@ pub async fn options_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
             m.insert("mode".into(), json!("analyze"));
         }
         let mut reply = Reply::ok(Value::Object(m));
-        reply.placement = uncertain_legs(&split.uncertain);
+        reply.placement = split.placement();
         publish(
             ctx,
             Event::OptionsCompleted {

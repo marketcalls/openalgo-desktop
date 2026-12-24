@@ -395,6 +395,23 @@ fn mark(ctx: &AppState, id: i64, order_id: Option<&str>, status: &str) {
     }
 }
 
+/// Keep the tag of an approved order with no definite answer: the run that
+/// queued it finds it in the order book by that. Only for a record of one
+/// order; a basket's or a split's stands for several.
+fn keep_client_tag(ctx: &AppState, id: i64, client_tag: Option<&str>) {
+    let Some(tag) = client_tag else {
+        return;
+    };
+    let kept = ctx
+        .sqlite
+        .conn()
+        .and_then(|c| store::keep_client_tag(&c, id, tag));
+    if let Err(e) = kept {
+        tracing::error!("Could not keep the tag of pending order {}: {}", id, e);
+    }
+    ctx.reconciler.request_pass();
+}
+
 /// Leaf order results of basket, split and multi-leg replies.
 fn flatten(results: &[Value], out: &mut Vec<Value>) {
     for r in results {
@@ -474,7 +491,10 @@ pub async fn execute_approved(ctx: &AppState, id: i64) -> Execution {
     // An order (or a leg of a basket or split) with no definite answer may
     // be at the broker: the claim's `submitting` mark stays, so the order is
     // shown unconfirmed and never sent again (LOG-08 P1-5).
-    let uncertain = reply.placement.as_ref().is_some_and(|p| p.is_uncertain());
+    let uncertain = reply.is_uncertain();
+    if uncertain && row.api_type == "placeorder" {
+        keep_client_tag(ctx, id, reply.client_tag());
+    }
     let ex = Execution {
         success: reply.is_success(),
         body: reply.body,
@@ -944,6 +964,7 @@ mod tests {
             force_live: false,
             broker: None,
             broker_account: None,
+            client_tag: None,
         }
     }
 

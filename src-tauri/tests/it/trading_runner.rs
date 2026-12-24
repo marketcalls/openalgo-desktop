@@ -2540,8 +2540,10 @@ async fn new_entries_wait_while_order_facts_are_repaired() {
 
 mod approvals {
     use super::*;
+    use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
     use openalgo_desktop_lib::brokers::mock::{MockBroker, MockCall};
     use openalgo_desktop_lib::brokers::types::{Order, Position, Quote};
+    use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 
     pub(super) fn sbin_order(id: &str, side: &str, quantity: i32) -> Order {
         Order {
@@ -2592,33 +2594,8 @@ mod approvals {
     /// as Zerodha (AB1234) and analyzer mode is off. `semi_auto`: the order
     /// mode holds new orders in the Action Center.
     pub(super) async fn setup_live(semi_auto: bool) -> (T, Arc<MockBroker>) {
-        use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
-        use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
-        use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
-        use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
-        use openalgo_desktop_lib::state::BrokerSession;
         let symbols = SymbolResolver::new();
         let mock = Arc::new(MockBroker::with_symbols("zerodha", symbols.clone()));
-        let h = H::with_brokers(
-            ist(2026, 10, 5, 10, 0),
-            Arc::new(BrokerRegistry::with_symbols(
-                symbols,
-                vec![mock.clone() as Arc<dyn Broker>],
-            )),
-        );
-        h.ctx.load_symbol_cache(vec![SymToken {
-            symbol: "SBIN".into(),
-            brsymbol: "SBIN-EQ".into(),
-            name: "STATE BANK OF INDIA".into(),
-            exchange: "NSE".into(),
-            brexchange: "NSE".into(),
-            token: "3045".into(),
-            expiry: String::new(),
-            strike: 0.0,
-            lot_size: 1,
-            instrument_type: "EQ".into(),
-            tick_size: 0.05,
-        }]);
         mock.set_quote(Quote {
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
@@ -2626,11 +2603,30 @@ mod approvals {
             close: 100.0,
             ..Default::default()
         });
+        (setup_with(symbols, mock.clone(), semi_auto), mock)
+    }
+
+    /// The same app with `broker`, which finds its instruments in `symbols`.
+    pub(super) fn setup_with(
+        symbols: SymbolResolver,
+        broker: Arc<dyn Broker>,
+        semi_auto: bool,
+    ) -> T {
+        use openalgo_desktop_lib::services::apikey_service::ApiKeyService;
+        use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
+        use openalgo_desktop_lib::state::BrokerSession;
+        let broker_id = broker.id().to_string();
+        let h = H::with_brokers(
+            ist(2026, 10, 5, 10, 0),
+            Arc::new(BrokerRegistry::with_symbols(symbols, vec![broker])),
+        );
+        h.ctx
+            .load_symbol_cache(vec![crate::broker_support::sbin(), nifty_call()]);
         h.setup();
         BrokerAuthService::persist(
             &h.ctx,
             &BrokerSession {
-                broker_id: "zerodha".into(),
+                broker_id,
                 auth_token: "mock-access-token".into(),
                 feed_token: None,
                 user_id: "AB1234".into(),
@@ -2648,14 +2644,30 @@ mod approvals {
         let runner = &h.ctx.trading.runner;
         runner.set_host(host.clone());
         runner.set_options(fast());
-        let t = T {
+        T {
             h,
             cookie,
             csrf,
             host,
             fake: Arc::new(Fake::default()),
-        };
-        (t, mock)
+        }
+    }
+
+    /// A NIFTY option, which has a freeze quantity.
+    fn nifty_call() -> SymToken {
+        SymToken {
+            symbol: "NIFTY06OCT2622000CE".into(),
+            brsymbol: "NIFTY2610622000CE".into(),
+            name: "NIFTY".into(),
+            exchange: "NFO".into(),
+            brexchange: "NFO".into(),
+            token: "45001".into(),
+            expiry: "06-OCT-26".into(),
+            strike: 22000.0,
+            lot_size: 65,
+            instrument_type: "CE".into(),
+            tick_size: 0.05,
+        }
     }
 
     pub(super) fn placed(mock: &MockBroker) -> Vec<(String, i64)> {
@@ -2775,11 +2787,19 @@ mod approvals {
 
     /// LOG-04 with LOG-08: the approval reaches the broker and its answer is
     /// lost. The run's row is unconfirmed, never sent again, and the order
-    /// book settles it, so the fill is counted like any order of the run.
+    /// book settles it, so the fill is counted like any order of the run. A
+    /// broker that shows the tag of each order finds it by that alone.
     #[tokio::test]
     async fn an_approval_without_an_answer_is_settled_from_the_order_book() {
+        for shows_tags in [false, true] {
+            approval_settled_from_the_order_book(shows_tags).await;
+        }
+    }
+
+    async fn approval_settled_from_the_order_book(shows_tags: bool) {
         use openalgo_desktop_lib::brokers::mock::AfterSend;
         let (t, mock) = setup_live(true).await;
+        *mock.tags_orders.lock() = shows_tags;
         t.h.ctx.reconciler.stop();
         let id = t.deploy("SBIN").await;
         t.start(&id).await;
@@ -3066,3 +3086,4 @@ mod approvals {
 // The server build's runner host: the same runs on the embedded engine.
 #[cfg(feature = "embedded-runner")]
 mod embedded;
+mod lost_at_xts;

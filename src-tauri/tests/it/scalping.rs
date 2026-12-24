@@ -2334,10 +2334,18 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
 /// LOG-08 with a freeze-split exit from the scalping page: the first
 /// chunk's answer is lost. The split sends nothing after it, the
 /// chunk is recorded as unconfirmed with its own quantity, and the order
-/// book settles it.
+/// book settles it. A broker that shows the tag of each order finds it by
+/// that alone.
 #[tokio::test]
 async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
+    for shows_tags in [false, true] {
+        split_exit_settled_from_the_order_book(shows_tags).await;
+    }
+}
+
+async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
     let h = H::new().await;
+    *h.mock.tags_orders.lock() = shows_tags;
     h.ctx.reconciler.stop();
     let (cookie, csrf) = session(&h);
     h.mock.after_send.lock().push_back((

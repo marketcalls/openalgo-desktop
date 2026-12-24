@@ -32,7 +32,9 @@ pub use identity::{
     adopt, begin_incarnation, forget_incarnation, migrate_identity, order_of_intent,
 };
 mod prune;
-pub use approval::{bind_approved, held_for_approval, migrate_pending_link, refuse_held};
+pub use approval::{
+    adopt_client_tags, bind_approved, held_for_approval, migrate_pending_link, refuse_held,
+};
 pub use prune::prune_orders;
 mod unconfirmed;
 pub use unconfirmed::{

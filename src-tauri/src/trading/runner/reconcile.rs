@@ -185,7 +185,12 @@ impl Runner {
         // pass runs on an async worker (PROD-REL-02).
         let session = book.session.clone();
         let rows = self
-            .blocking(move |me| me.unconfirmed_here(mode, session.as_ref()))
+            .blocking(move |me| {
+                let mut rows = me.unconfirmed_here(mode, session.as_ref())?;
+                let conn = me.db.conn()?;
+                store::adopt_client_tags(&conn, &mut rows)?;
+                crate::error::Result::Ok(rows)
+            })
             .await??;
         let scope = format!("{}:", mode.as_str());
         let mut live: HashSet<String> = HashSet::new();

@@ -5,6 +5,7 @@
 //! other test crates through the `test-support` feature.
 
 use super::common::mapping::{Exchange, Product};
+use super::common::outcome;
 use super::common::session_refusal;
 use super::common::streaming::{
     BrokerFeed, FeedEvent, FeedSubscription, Message, OrderFeed, OrderUpdate, WsRequest,
@@ -167,6 +168,8 @@ pub struct MockBroker {
     /// The order time (IST, `YYYY-MM-DD HH:MM:SS`) such an order shows in
     /// the book; empty by default.
     pub after_send_time: Mutex<String>,
+    /// Tag the orders and show their tags in the book, as Zerodha does.
+    pub tags_orders: Mutex<bool>,
     /// `place_order` records the order, then fails by panicking: a failure
     /// after the order reached the broker (MCP-01).
     pub panic_after_place: Mutex<bool>,
@@ -285,6 +288,7 @@ impl MockBroker {
             never_sent: Mutex::new(0),
             after_send_price: Mutex::new(100.0),
             after_send_time: Mutex::new(String::new()),
+            tags_orders: Mutex::new(false),
             panic_after_place: Mutex::new(false),
             modify: Mutex::new(None),
             cancel: Mutex::new(None),
@@ -482,6 +486,7 @@ impl Broker for MockBroker {
         let fault = self.after_send.lock().pop_front();
         if let Some((kind, status)) = fault {
             // The broker took the order; its answer is lost on the way back.
+            let tag = self.tags_orders.lock().then(outcome::new_client_tag);
             let id = {
                 let mut n = self.next_id.lock();
                 *n += 1;
@@ -515,7 +520,7 @@ impl Broker for MockBroker {
                 order_timestamp: self.after_send_time.lock().clone(),
                 exchange_timestamp: None,
                 rejection_reason: None,
-                order_tag: None,
+                order_tag: tag.clone(),
                 reported_filled_quantity: None,
             };
             {
@@ -527,7 +532,11 @@ impl Broker for MockBroker {
                 rows.push(row);
                 *book = Some(Ok(rows));
             }
-            return Err(after_send_error(kind).await);
+            let lost = Err(after_send_error(kind).await);
+            return match tag {
+                Some(tag) => outcome::with_client_tag(lost, &tag),
+                None => lost,
+            };
         }
         let scripted = self.order_ids.lock().pop_front();
         match scripted {
@@ -536,7 +545,7 @@ impl Broker for MockBroker {
                 message: None,
             }),
             // A scripted error is the broker's stated refusal.
-            Some(Err(m)) => Err(super::common::outcome::refusal(m)),
+            Some(Err(m)) => Err(outcome::refusal(m)),
             None => {
                 let mut n = self.next_id.lock();
                 *n += 1;
@@ -600,7 +609,7 @@ impl Broker for MockBroker {
                 amo: false,
             };
             let placed = match ResolvedOrder::resolve(&req, &self.symbols) {
-                Ok(o) => crate::brokers::common::outcome::placing(self.place_order(auth, &o)).await,
+                Ok(o) => outcome::placing(self.place_order(auth, &o)).await,
                 Err(e) => Err(e),
             };
             r.record(&format!("{} ({})", p.symbol, p.exchange), placed);
@@ -635,6 +644,18 @@ impl Broker for MockBroker {
     async fn get_order_book(&self, _: &AuthToken) -> Result<Vec<Order>> {
         self.record(MockCall::OrderBook);
         out(&self.order_book, Vec::new)
+    }
+    fn reports_order_tags(&self) -> bool {
+        *self.tags_orders.lock()
+    }
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        let rows = self.get_order_book(auth).await?.into_iter();
+        Ok(rows
+            .map(|o| {
+                let tag = o.order_tag.clone();
+                TaggedOrder::unjudged(o, tag)
+            })
+            .collect())
     }
     async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
         if let Some(rows) = self.exact_orders.lock().clone() {
