@@ -78,16 +78,29 @@ fn a_row_with_the_orders_own_tag_is_the_order_whatever_else_it_says() {
 }
 
 /// A book with a tag OpenAlgo sends is from a member that returns them, so
-/// a row without the order's own is another program's.
+/// a row without the order's own is never taken for it. It may still be the
+/// order, with its tag dropped or changed on the way.
 #[test]
 fn a_member_that_returns_tags_is_asked_for_the_tag_alone() {
     for shown in [SIBLING, "openalgo"] {
         let earlier = json!({"OrderUniqueIdentifier": shown, "OrderQuantity": 1});
         let judged = judged(&one_lost(), &[row(1, earlier), row(2, json!({}))]);
-        assert_eq!(judged[1], Standing::Another, "{shown}");
+        assert_eq!(judged[1], Standing::Unclear, "{shown}");
     }
-    let shown_to = one_lost().judge(&json!([row(1, json!({}))]), true, at(2));
-    assert_eq!(shown_to, [(None, Standing::Another)], "5paisa XTS");
+    let at_5paisa = |changes: Value| {
+        let book = json!([row(1, changes)]);
+        one_lost().judge(&book, true, at(2))[0].1
+    };
+    for unnamed in ["", "openalgo", "454845", "oa0123456789ab"] {
+        let shown = json!({"OrderUniqueIdentifier": unnamed});
+        assert_eq!(at_5paisa(shown), Standing::Unclear, "{unnamed}");
+    }
+    for another in [
+        json!({"GeneratedBy": "Web"}),
+        json!({"OrderStatus": "Rejected"}),
+    ] {
+        assert_eq!(at_5paisa(another.clone()), Standing::Another, "{another}");
+    }
     // Another program's own tag says nothing about ours.
     let other = json!({"OrderUniqueIdentifier": "454845", "OrderQuantity": 1});
     let judged = judged(&one_lost(), &[row(1, other), row(2, json!({}))]);

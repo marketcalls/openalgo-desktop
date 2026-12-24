@@ -118,10 +118,10 @@ and the check behind "Not placed" all read its verdict (`Standing`):
 1. **A row with the order's own tag is the order**, whatever else it says.
 2. **A book that shows a tag OpenAlgo sends returns tags**: one of its own (the
    whole form, `oa` and 16 hex digits) or the text `openalgo`, which OpenAlgo
-   web and this app up to 1.0.14 send with every order. Then the tag alone
-   decides, and a row without the order's own is another order. Only a row
-   with the text `openalgo` may still be an order 1.0.14 lost: it is never
-   taken, but "Not placed" is refused while it is there.
+   web and this app up to 1.0.14 send with every order. Then an order is
+   found by its tag alone. A row without a tag, or with one OpenAlgo does not
+   make, is never taken for it, but may be it: the member may have dropped or
+   changed the tag, and the text `openalgo` may be an order 1.0.14 lost.
 3. **Otherwise the order is found by its details**: segment, instrument, side,
    product, quantity, price type and prices, when it is the only row the
    order could be and the order the only unanswered one the row could be. The
@@ -130,10 +130,11 @@ and the check behind "Not placed" all read its verdict (`Standing`):
    and have come after the first minute of this run of the app; and the order
    must have been sent at least a second ago.
 
-A row that is certainly not the order is `Another`: a different tag, an order
-the app already has the number of, one placed by hand, one that ended without
-a fill. A row that may be it is `Unclear`: it is never taken, and "Not placed"
-is refused while it is there. What each condition is for:
+A row with another of OpenAlgo's own tags is that other order. A row that is
+certainly not the order is `Another`: an order the app already has the number
+of, one placed by hand, one that ended without a fill. A row that may be it is
+`Unclear`: it is never taken, and "Not placed" is refused while its details
+fit. What each condition is for:
 
 | Case | Without it | Verdict |
 | --- | --- | --- |

@@ -8,11 +8,14 @@
 //!
 //! 1. A row with an order's own tag is that order.
 //! 2. A book with any tag OpenAlgo sends is from a member that returns them:
-//!    the tag alone decides, and a row without one is another order.
+//!    the order is found by its tag alone.
 //! 3. Otherwise an order is found by its details, when nothing speaks against
-//!    it ([`SentOrders::judge`]). A row that may be the order and may not is
-//!    [`Standing::Unclear`]: never taken for it, and never read as proof that
-//!    the order is not there.
+//!    it ([`SentOrders::judge`]).
+//!
+//! A row that may be the order and may not is [`Standing::Unclear`]: never
+//! taken for it, and never read as proof that the order is not there. That
+//! holds where tags decide too: a row with no tag, or one OpenAlgo does not
+//! make, may be the order at a member that drops or changes tags.
 //!
 //! The verdict goes on the row, and the immediate look-up
 //! (`outcome::recover_by_tag`), the order reconciler and the check behind
@@ -186,7 +189,7 @@ struct Known {
 impl Known {
     /// What one row says on its own, before it is compared with the orders
     /// that are looked for.
-    fn standing(&self, row: &Row<'_>, returns_tags: bool) -> Standing {
+    fn standing(&self, row: &Row<'_>) -> Standing {
         if is_client_tag(&row.tag) {
             return Standing::Tied(TiedBy::Tag);
         }
@@ -194,8 +197,7 @@ impl Known {
             .answered
             .contains_key(&mapping::order_id(row.raw.get("AppOrderID")))
             || row.never_worked()
-            || row.source() == Source::ByHand
-            || (returns_tags && row.tag != SHARED_TAG);
+            || row.source() == Source::ByHand;
         if another {
             Standing::Another
         } else {
@@ -247,10 +249,10 @@ impl SentOrders {
 
     /// The tag and the standing of each row of `book`, in its order.
     ///
-    /// A row is an unanswered order by its details when it is the only row
-    /// the order could be and the order the only one the row could be, and
-    /// it carries no tag, came through an API, and was placed within a
-    /// minute of the order in this run of the app.
+    /// A row is an unanswered order by its details when the book shows no tag
+    /// of OpenAlgo's, it is the only row the order could be and the order the
+    /// only one the row could be, and it carries no tag, came through an API,
+    /// and was placed within a minute of the order in this run of the app.
     pub(super) fn judge(
         &self,
         book: &Value,
@@ -263,14 +265,12 @@ impl SentOrders {
                 .iter()
                 .any(|r| is_client_tag(&r.tag) || r.tag == SHARED_TAG);
         let known = self.known.lock();
-        let alone: Vec<Standing> = rows
-            .iter()
-            .map(|r| known.standing(r, returns_tags))
-            .collect();
+        let alone: Vec<Standing> = rows.iter().map(|r| known.standing(r)).collect();
         let since = self.running_since + Duration::seconds(CLOCK_SLACK_SECS);
         let by_details = |i: usize| -> Option<&Unanswered> {
             let row = &rows[i];
-            let plain = alone[i] == Standing::Unclear
+            let plain = !returns_tags
+                && alone[i] == Standing::Unclear
                 && row.tag.is_empty()
                 && row.source() == Source::Api
                 && row.placed_at.is_some_and(|t| t >= since);

@@ -9,10 +9,9 @@ use crate::lost_answer::serve_or_drop;
 use async_trait::async_trait;
 use chrono::{DateTime, Duration, Utc};
 use openalgo_desktop_lib::brokers::common::outcome::{classify, placing, PlaceOutcome};
-use openalgo_desktop_lib::brokers::compositedge;
 use openalgo_desktop_lib::brokers::families::xts::XtsBroker;
 use openalgo_desktop_lib::brokers::types::*;
-use openalgo_desktop_lib::brokers::Broker;
+use openalgo_desktop_lib::brokers::{compositedge, fivepaisaxts, Broker};
 use openalgo_desktop_lib::clock::SystemClock;
 use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, Found, HeldOrder, OrderOwner, OrderReconciler,
@@ -58,6 +57,8 @@ struct Case {
     equal_order_placed: bool,
     /// The first read of the order book is refused.
     first_read_refused: bool,
+    /// The member is 5paisa XTS, which is taken to return tags.
+    at_5paisa: bool,
 }
 
 impl Case {
@@ -74,6 +75,7 @@ async fn member(case: &Case, window: std::time::Duration) -> XtsBroker {
     let case = case.clone();
     let answers = AtomicBool::new(case.equal_order_placed);
     let refuses = AtomicBool::new(case.first_read_refused);
+    let case_at_5paisa = case.at_5paisa;
     let base = serve_or_drop(move |line, _| {
         let success = |result: Value| json!({"type": "success", "result": result}).to_string();
         if line.starts_with("POST /interactive/orders") {
@@ -88,7 +90,12 @@ async fn member(case: &Case, window: std::time::Duration) -> XtsBroker {
         Some((200, success(json!(case.book))))
     })
     .await;
-    XtsBroker::with_base_url(&compositedge::CONFIG, symbols(), base)
+    let member = if case_at_5paisa {
+        &fivepaisaxts::CONFIG
+    } else {
+        &compositedge::CONFIG
+    };
+    XtsBroker::with_base_url(member, symbols(), base)
         .with_recovery_window(window)
         .with_running_since(Utc::now() - Duration::hours(1))
 }
@@ -333,8 +340,28 @@ async fn an_order_of_the_version_before_is_not_taken_for_it() {
         agree(Case::book(vec![row(5, changed_now)]), Verdict::CannotTell),
         agree(
             Case::book(vec![row(5, told), row(6, json!({}))]),
-            Verdict::NotThere
+            Verdict::CannotTell
         ),
+    );
+}
+
+/// 5paisa XTS is taken to return tags. A row there without one, or with a
+/// tag OpenAlgo does not make, is never taken for the order; but were the tag
+/// dropped or changed on the way it would be the order itself, so "Not
+/// placed" is refused while it works.
+#[tokio::test]
+async fn a_row_without_its_tag_at_5paisa_keeps_the_order_with_the_trader() {
+    let at_5paisa = |changes: Value| Case {
+        book: vec![row(5, changes)],
+        at_5paisa: true,
+        ..Case::default()
+    };
+    let cut_short = json!({"OrderUniqueIdentifier": "oa0123456789"});
+    tokio::join!(
+        agree(at_5paisa(json!({})), Verdict::CannotTell),
+        agree(at_5paisa(cut_short), Verdict::CannotTell),
+        agree(at_5paisa(json!({"GeneratedBy": "Web"})), Verdict::NotThere),
+        agree(at_5paisa(json!({"OrderQuantity": 1})), Verdict::NotThere),
     );
 }
 
