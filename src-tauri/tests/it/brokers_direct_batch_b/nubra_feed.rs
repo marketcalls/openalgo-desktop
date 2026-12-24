@@ -309,6 +309,33 @@ async fn a_failed_read_of_closes_is_made_again_with_the_next_symbol() {
     m.disconnect().await.unwrap();
 }
 
+/// Prices go on coming after a read of previous closes failed. None of them
+/// sends it again, neither to a Nubra in trouble nor with a session it refused.
+#[tokio::test]
+async fn prices_do_not_repeat_a_failed_read_of_closes() {
+    for status in [500, 401, 440] {
+        let mut nubra = nubra(move |path, ws| match path {
+            QUOTES => (status, json!({"error": "no"})),
+            _ => answers(path, ws),
+        })
+        .await;
+        let m = manager();
+        let mut events = m.subscribe_ticks();
+        m.subscribe(vec![quote("RELIANCE", "72329")]).await.unwrap();
+        let [prices, _] = nubra.feeds();
+        m.connect(prices).await.unwrap();
+        let mut socket = nubra.accepts().await;
+        nubra.asked_times(QUOTES, 1).await;
+        for _ in 0..20 {
+            socket.says(hexframe("market_every_field")).await;
+            assert!(!tick(&mut events).await.knows(QuoteField::Close));
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(nubra.asked(QUOTES).len(), 1, "after a {status}");
+        m.disconnect().await.unwrap();
+    }
+}
+
 /// Nubra's close code for an expired token ends the feed until the next login,
 /// and so does a session `/userinfo` refuses; neither is tried again.
 #[tokio::test]

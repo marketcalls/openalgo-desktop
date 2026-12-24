@@ -131,7 +131,7 @@ impl NubraFeed {
             .or_insert_with(|| Stream::new(instrument, sub.mode));
         stream.set_mode(sub.mode);
         if stream.close_due() {
-            self.closes.want();
+            self.closes.subscribed();
         }
         let items = stream.items();
         self.by_item
@@ -188,7 +188,7 @@ impl NubraFeed {
             if let Some(stream) = self.streams.get_mut(key) {
                 stream.apply(at, said, changed.entry(key.clone()).or_default());
                 if stream.close_due() {
-                    self.closes.want();
+                    self.closes.heard();
                 }
             }
         }

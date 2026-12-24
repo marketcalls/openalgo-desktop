@@ -14,8 +14,9 @@ use std::time::Duration;
 use tokio::time::Sleep;
 use tokio_util::task::AbortOnDropHandle;
 
-/// Wait after a read that failed; a new subscription ends it. The web waits
-/// for the next subscription, as this does when the session was refused.
+/// Wait after a read that failed; a new subscription ends it. The web has no
+/// such wait: it reads again with the next subscription or the next day. After
+/// a refused session a new subscription alone starts another read here.
 const RETRY: Duration = Duration::from_secs(60);
 
 /// What a read answered: each symbol's close, `None` for one that has none.
@@ -24,7 +25,7 @@ pub(super) type Answer = Vec<(QuoteKey, Option<f64>)>;
 /// The one read at a time. Its task ends with the feed.
 #[derive(Default)]
 pub(super) enum Closes {
-    /// Nothing to read before the next subscription or the next day.
+    /// No symbol's close is to be read.
     #[default]
     Settled,
     /// Some symbol's close is to be read.
@@ -32,12 +33,25 @@ pub(super) enum Closes {
     Reading(AbortOnDropHandle<Result<Answer>>),
     /// The last read failed.
     Waiting(Pin<Box<Sleep>>),
+    /// Nubra refused the session at the last read.
+    Refused,
 }
 
 impl Closes {
-    /// A symbol's close is to be read, now or once the read under way is over.
-    pub(super) fn want(&mut self) {
+    /// A symbol was subscribed whose close is to be read, now or once the read
+    /// under way is over. It ends the wait after a read that failed.
+    pub(super) fn subscribed(&mut self) {
         if !matches!(self, Closes::Reading(_)) {
+            *self = Closes::Wanted;
+        }
+    }
+
+    /// A price was heard of a symbol whose close is to be read. That is so
+    /// from the start of a day until its close is read, and so for every price
+    /// after a read that failed: it starts a read only when none is due yet,
+    /// or prices would send the failed one again as fast as Nubra answers it.
+    pub(super) fn heard(&mut self) {
+        if matches!(self, Closes::Settled) {
             *self = Closes::Wanted;
         }
     }
@@ -53,7 +67,7 @@ impl Closes {
     ) -> Poll<Option<Answer>> {
         loop {
             match self {
-                Closes::Settled => return Poll::Pending,
+                Closes::Settled | Closes::Refused => return Poll::Pending,
                 Closes::Wanted => {
                     let due = due();
                     *self = if due.is_empty() {
@@ -79,7 +93,7 @@ impl Closes {
                     };
                     tracing::warn!("Nubra's previous closes could not be read: {}", error);
                     *self = if matches!(error, AppError::Auth(_)) {
-                        Closes::Settled
+                        Closes::Refused
                     } else {
                         Closes::Waiting(Box::pin(tokio::time::sleep(RETRY)))
                     };
@@ -100,3 +114,6 @@ async fn read(api: Api, auth: AuthToken, instruments: Vec<Instrument>) -> Result
         })
         .collect())
 }
+
+#[cfg(test)]
+mod tests;
