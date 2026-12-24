@@ -102,14 +102,25 @@ could not be found again if its answer were lost.
   only the wait. HEAD, OPTIONS and `/socket.io` are left out, and a streamed
   body ends with its reader. The tunnel's server already did so
   (`server/tunnel/serve.rs`).
-- **A quit** waits for the requests that may change something, 20 seconds at
-  most (`AppState::shutdown`), before the strategy module, the event bus and
-  the reconciler stop.
+- **A quit** begins nothing new and lets what sends orders finish
+  (`services::lifecycle::drain`, called by `AppState::shutdown`): the requests
+  that may change something, the exits of a strategy (a square-off at its
+  second leg, a stop loss, a pending stop the reconciler or a fill just
+  released), a pass over the order book, an OpenScript batch, the Chartink
+  order at the broker. They share one deadline of 18 seconds, while the bus
+  and the sandbox still run; what is left then is ended. Meanwhile no
+  strategy, schedule or Flow trigger starts anything, and a trigger is not
+  spent; a square-off already due is still sent. Prices and a book still
+  being read are not waited for. 18 seconds, because a server's stop has 35:
+  the market data feed (5) and the server (5) before it, and Flow (4) and the
+  bus (2) after it, have limits of their own.
 - **A crash.** A strategy order is written as `pending` before it is sent. A
   row that is still `pending` without a broker id at the next start may have
   reached the broker: `StrategyModule::doubt_unanswered` marks it
-  `unconfirmed`, and the reconciler looks for it. It is never sent again and
-  never "not placed" by itself. A panic is such a crash in a released build
+  `unconfirmed`, and the reconciler looks for it. It is never sent again. It
+  is settled as "not placed" only as the next section says: in Live an exit
+  when the position is still whole, an entry only on the day it was sent. A
+  panic is such a crash in a released build
   (`panic = "abort"`).
   **Where the broker's order book shows our tags** (`reports_order_tags`:
   Zerodha, Angel One, Kotak and the XTS brokers), such an order is not
@@ -136,6 +147,20 @@ could not be found again if its answer were lost.
   in the trade book, and the net position exactly what the owner had before
   sending (`Unconfirmed::net_before`; an owner that does not know it never
   releases automatically). Owners decide through `AbsenceTracker::judge`.
+- **A strategy's Live entry of an earlier session** (the 03:00 IST boundary)
+  is never released automatically: the day's books start empty and shares
+  bought for delivery have moved to the holdings, so a flat net is also what
+  an entry that filled looks like. It stays held, and the Health page asks the
+  trader to look in the positions and holdings.
+- **Another account's books settle nothing.** Saved keys can be changed while
+  nobody is signed in, so the session a book was read through
+  (`BookSnapshot::session`) may not be the one a strategy run or a scalping
+  stop was opened on. Its orders are then neither matched, folded nor judged,
+  and stay listed, until its own account is signed in
+  (`LiveOwner::refusal`; OpenScript rows compare their `Destination`). An
+  unconfirmed order of the scalping page records no account, so another
+  account's identical order can still be taken for it; it is never released
+  without the trader.
 - **A scalping exit the broker accepted** that the order book no longer
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are

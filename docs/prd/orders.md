@@ -56,8 +56,10 @@ funds ([Account](account.md)), what a strategy decides to trade
 ### When the caller goes away, OpenAlgo is quit or it dies
 
 - **FR-ORD-38** A request is carried out to its end when the page, program or device that sent it goes away before the answer: every order of it is sent and recorded. Only live updates, long polls and downloads end with their reader. (`src-tauri/src/server/run_to_end.rs`)
-- **FR-ORD-39** A quit waits up to 20 seconds for the requests that may change something, so an order on its way is recorded and its caller answered; with none it takes no time. (`src-tauri/src/state.rs`)
+- **FR-ORD-39** A quit starts nothing new and waits up to 18 seconds for the orders on their way: a request is answered and recorded, and a strategy that is closing its position sends and records the exit of every leg; with nothing on its way it takes no time. (`src-tauri/src/state.rs`)
 - **FR-ORD-40** A strategy order that was on its way when OpenAlgo died is unconfirmed after the restart and never sent again on its own: it is looked for in the order book, and stays held for the trader where the broker's book shows order tags and OpenAlgo no longer knows this one's (Zerodha, Angel One, Kotak, XTS). (`src-tauri/src/strategy/reconcile.rs`)
+- **FR-ORD-41** A strategy's Live entry of an earlier day that the broker never confirmed is held until the trader decides: that day's books no longer show it, and its shares may be in the holdings. (`src-tauri/src/strategy/reconcile.rs`)
+- **FR-ORD-42** An order of a strategy run or a scalping stop is looked for only in the books of the account it was sent through; under another account it stays listed as unconfirmed. (`src-tauri/src/strategy/reconcile.rs`, `src-tauri/src/scalping/monitor/reconcile.rs`)
 
 ### The reconciler
 

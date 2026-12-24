@@ -160,7 +160,7 @@ passed during sleep runs late in its own session rather than not at all.
    runs to its end when its caller goes away, so an order that is sent is
    recorded too. HEAD, OPTIONS and `/socket.io` end with their caller, and a
    streamed body ends with its reader. A quit waits for the requests that may
-   change something, 20 seconds at most;
+   change something, 18 seconds at most;
 7. **caller classification**, once: `server::source::classify` stores a
    `Source` (this computer, a device on the network, or a tunnel). Every
    later check reads that value; nothing parses forwarding headers again;

@@ -175,7 +175,7 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
   - A damaged `historify.duckdb` is moved aside and reported, and the app opens; any other failure to open the data is shown in a window, or in the log and the exit code on a server.
   - An MCX option stays in the live expiry lists until 23:55 on its expiry day; the P&L Tracker says what it could not read; Nubra's margin carries `total_charges`; Live basket legs and splits take fractional crypto sizes.
   - CoinDCX price snapshots wait their turn, and a late one never replaces a newer live price.
-  - A request runs to its end when its caller goes away, and a quit waits for the ones that may change something ([order-outcomes](port/order-outcomes.md#the-caller-goes-away-a-quit-a-crash)).
+  - A request runs to its end when its caller goes away, and a quit starts nothing new and waits for the orders on their way, a strategy's exits included ([order-outcomes](port/order-outcomes.md#the-caller-goes-away-a-quit-a-crash)).
   - Shutdown waits for the blocking work of a request. The log capture of the tests no longer depends on what another test logged first.
   - The server half of #2682 for the brokers whose code for an ended session is documented; the others wait for one ([architecture](architecture.md#a-broker-session-that-has-ended)).
 - Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
@@ -197,6 +197,8 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 ### Left for a later release
 
+- **An order cut off by a crash is not recognised where the broker's book shows order tags** (Zerodha, Angel One, Kotak, XTS), because its tag is stored only with the answer; it stays held for the trader. The tag could be stored with the order before it is sent (left out of 1.0.15, 2026-12-24). Estimated size: 150 to 200 lines in about 10 files for strategies (a nullable `client_tag` column in `sm_strategy_order`, the four places that record an order, the adapters that make the tag), 40 to 60 more for OpenScript, and about as many again in tests. Kotak's tag has a form of its own.
+- **An unconfirmed order of the scalping page records no account**, so after a change of saved keys an identical order in the other account's book can be taken for it ([order-outcomes](port/order-outcomes.md#when-the-book-does-not-show-it-p0-3)). It needs two columns in `scalping_unconfirmed`, as `scalping_sl_state` has: about 40 lines and a migration.
 - **A workflow run keeps no mode.** Run Now asks before a run in Live mode, but each order goes where OpenAlgo's mode says at that moment. A run started in Analyzer sends real orders if the mode is switched to Live while it waits (Delay, Wait Until), as on the web. Later: the page sends the mode the trader agreed to with the run, and the server refuses a step in the other one. The user guide says so until then.
 - **The update check does not know which macOS a release needs** (#260). A minimum in `latest.json`, checked before the update is offered, protects copies from the first release that has it: [release/updates.md](release/updates.md#a-release-that-needs-a-newer-system).
 

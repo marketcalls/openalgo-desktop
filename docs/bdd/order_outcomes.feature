@@ -226,8 +226,32 @@ Feature: What became of an order
   Scenario: OpenAlgo is quit while an order is on its way
     Given an order is waiting for the broker's answer
     When OpenAlgo is quit
-    Then it waits up to 20 seconds for the answer and records the order
-    But with no such request it quits at once
+    Then it waits up to 18 seconds for the answer and records the order
+    But with no order on its way it quits at once
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/quit.rs "a_square_off_under_way_at_a_quit_sends_every_exit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "an_exit_sent_by_a_pass_over_the_order_book_is_recorded_at_a_quit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "an_exit_sent_by_a_fill_is_recorded_at_a_quit"
+  # Test: src-tauri/tests/it/strategy/quit.rs "a_quit_does_not_wait_for_prices"
+  @FR-ORD-39
+  Scenario: OpenAlgo is quit while a strategy is closing its position
+    Given a square-off of two legs whose first exit is at the broker
+    When OpenAlgo is quit
+    Then the exit of the second leg is sent too
+    And both are recorded with the broker's id
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/strategy/quit.rs "once_closing_a_due_square_off_is_sent_and_a_due_start_is_not_made"
+  # Test: src-tauri/src/flow/triggers/tests/monitor_runs.rs "nothing_fires_and_nothing_is_spent_once_openalgo_is_closing"
+  # Test: src-tauri/tests/it/chartink.rs "a_quit_records_the_order_at_the_broker_and_sends_no_queued_one"
+  @FR-ORD-39
+  Scenario: Nothing new is started while OpenAlgo closes
+    Given OpenAlgo is quit and waits for an order on its way
+    When a scheduled start, a Flow schedule, a price alert or an order update falls due
+    Then no order is sent for it
+    And a Flow alert or schedule is still there at the next start
+    But a square-off that is due is still sent
 
   # Source: src-tauri/src/strategy/reconcile.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "an_entry_on_its_way_when_openalgo_died_is_looked_for_after_the_restart"
@@ -239,3 +263,25 @@ Feature: What became of an order
     Then the order is unconfirmed and is looked for in the order book
     And while it is not found it stays held for the trader to check
     And it is not sent again
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_live_entry_of_an_earlier_day_is_never_released_by_itself"
+  @FR-ORD-41
+  Scenario: An unconfirmed entry is of an earlier day
+    Given a Live strategy bought shares for delivery and the answer was lost
+    When the next day the order book, trade book and positions are empty
+    Then the order stays under Unconfirmed Orders
+    And the trader is asked to look in the positions and holdings
+    But on the day it was sent the same empty books show that it was not placed
+
+  # Source: src-tauri/src/strategy/reconcile.rs
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "another_accounts_empty_books_release_nothing"
+  # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "another_accounts_look_alike_is_not_this_order"
+  # Test: src-tauri/tests/it/scalping.rs "another_accounts_books_do_not_settle_a_stop"
+  @FR-ORD-42
+  Scenario: The books of another account are read
+    Given an unconfirmed Live order of one account
+    And OpenAlgo is signed in to another account at the same broker
+    When that account's books show no such order, or one just like it
+    Then the order stays unconfirmed
+    And it is settled once its own account is signed in
