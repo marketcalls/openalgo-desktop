@@ -731,7 +731,9 @@ async function openTool(page: Page, { path, ready, press }: (typeof TOOL_VIEWS)[
   await page.goto(path)
   await page.waitForLoadState('networkidle')
   if (press) await page.getByRole('button', { name: press, exact: true }).click()
-  await expect(page.locator('main').getByText(ready).first()).toBeAttached()
+  // The volatility surface is drawn without a graphics card here, which holds
+  // the page for more than the usual 5 seconds on a busy machine.
+  await expect(page.locator('main').getByText(ready).first()).toBeAttached({ timeout: 20_000 })
 }
 
 test.describe('Accessibility - option tools and strategies', () => {
