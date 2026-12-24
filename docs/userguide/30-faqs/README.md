@@ -70,12 +70,14 @@ works after you restart OpenAlgo. Only one copy of OpenAlgo Desktop can run at a
 
 No. OpenAlgo trades only while it is open and the computer is awake. Closing
 it stops the API, the feed, strategies, OpenScript runs and stop and target
-tracking; it asks first if something is running. Active Flow workflows stop
-too: their schedules, price alerts and webhooks do nothing until you open
-OpenAlgo and sign in again, and a schedule missed meanwhile is skipped (the
-question on quitting does not list workflows). Orders already at your
-broker stay there. When the computer wakes, OpenAlgo reconnects and catches
-up. See [Quitting OpenAlgo, and when the computer sleeps](../../user/troubleshooting.md#quitting-openalgo-and-when-the-computer-sleeps).
+tracking. Active Flow workflows stop too: their schedules, price alerts, order
+watches and webhooks do nothing until you open OpenAlgo and sign in again, and a
+schedule missed meanwhile is skipped. It asks first if something is running or
+waiting, and names what stops: your active Flow workflows, the strategies whose
+webhook alerts will be refused, Chartink alerts and scheduled starts. Orders
+already at your broker stay there. When the computer wakes, OpenAlgo reconnects
+and catches up. See
+[Quitting OpenAlgo, and when the computer sleeps](../../user/troubleshooting.md#quitting-openalgo-and-when-the-computer-sleeps).
 
 ## Updates and your data
 
@@ -141,8 +143,12 @@ to use the API". Sign in and they work again.
 
 No. Choose **Forgot password?** on the sign-in page, in the OpenAlgo Desktop
 window, and set a new one. Your account, settings, strategies and history
-stay; you enter your broker keys again, copy the new API key into your tools,
-and set up two-factor sign-in, Telegram and WhatsApp again.
+stay; you enter your broker keys again and copy the new API key into your
+tools. If you used the built-in ngrok tunnel or Flow webhooks, their alerts stop
+until you paste the ngrok authtoken again and give each Flow webhook a new
+secret. Two-factor sign-in, Telegram, WhatsApp, Slack, Discord, the Agent's
+model keys and your phones and TVs are set up again too. The steps are in
+[Signing in, and a forgotten password](../../user/troubleshooting.md#signing-in-and-a-forgotten-password).
 
 ### Does the desktop support IP allowlisting?
 

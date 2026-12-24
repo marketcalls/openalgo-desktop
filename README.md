@@ -795,7 +795,12 @@ What this means day to day:
 - **Keep your password safe.** It cannot be recovered. If you forget it, the
   sign-in page's Forgot password sets a new one: your account, settings,
   strategies and history stay, and you enter your broker keys again, copy the
-  new API key into your tools, and set up two-factor login again.
+  new API key into your tools, and set up two-factor login again. If you used
+  the built-in ngrok tunnel or Flow webhooks, their alerts stop until you paste
+  the ngrok authtoken again and give each Flow webhook a new secret. Telegram,
+  WhatsApp, Slack, Discord, the Agent's model keys and your phones and TVs are
+  set up again too:
+  [every step](docs/user/troubleshooting.md#signing-in-and-a-forgotten-password).
 
 **To back up**, close OpenAlgo Desktop and copy the whole folder. Restore it by
 closing the app and copying the folder back. A backup opens on any computer

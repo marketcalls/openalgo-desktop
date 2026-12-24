@@ -93,8 +93,18 @@ strategies, watchlists and history. Then:
 - enter your broker keys again on **Broker Configuration** and log in to your
   broker;
 - copy the new API key into every tool that uses it;
+- paste your ngrok authtoken again (**System**, **Profile**, **Broker** tab,
+  **Server Configuration**), if you used the built-in tunnel: until you do, no
+  alert reaches you from the internet;
+- give each Flow webhook a new secret and switch it on again, if you used them:
+  until you do, their alerts are refused;
 - set up two-factor sign-in again, if you used it;
-- add your Telegram bot again and pair WhatsApp again, if you used them.
+- save your Telegram bot's token again and send the bot `/link` with the new API
+  key, pair WhatsApp again, and save the Slack and Discord webhooks again, if
+  you used them;
+- enter the Agent's model keys again, or connect your ChatGPT plan again, if you
+  used the Agent;
+- approve your phones and TVs again, if you signed in on any.
 
 **Reset account** on the same page removes the account, its keys and saved
 broker keys, ends the broker session, revokes AI client tokens, unlinks
@@ -127,10 +137,13 @@ More: [Troubleshooting: signing in, and a forgotten password](../../user/trouble
 | **Remote MCP enabled** (AI clients on other computers) | **System**, **Admin**, **Remote MCP** | Off |
 | **Allow order placement through Remote MCP** (those clients may trade) | **System**, **Admin**, **Remote MCP** | Off (on after an update only where Remote MCP was on with order placement allowed) |
 
-Leave all four off unless you need them. A tunnel or LAN access makes your
-sign-in page reachable by others: use a strong password and two-factor
-sign-in. **Allow access from other devices** and a new **App port** take effect
-after you restart OpenAlgo.
+Leave all four off unless you need them. **Allow access from other devices**,
+or a tunnel you run yourself, makes your sign-in page reachable by others: use
+a strong password and two-factor sign-in. The built-in ngrok tunnel never
+serves the sign-in page or any other page of the app
+([chapter 16](../16-tradingview-integration/README.md#security-with-a-tunnel)).
+**Allow access from other devices** and a new **App port** take effect after you
+restart OpenAlgo.
 
 ## API keys and AI client tokens
 

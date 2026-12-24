@@ -100,11 +100,22 @@ and history. Because the old password locked them, you then:
 - enter your broker keys again on **Broker Configuration** and log in to your
   broker;
 - copy the new API key from **System**, **API Key** into every tool that uses it;
-- set up two-factor sign-in again, if you used it;
-- add your Telegram bot again and pair WhatsApp again, if you used them;
+- paste your ngrok authtoken again (**System**, **Profile**, **Broker** tab,
+  **Server Configuration**), if you used the built-in tunnel: until you do, no
+  alert reaches you from the internet;
 - open each Flow workflow's **Webhook** settings to give it a new secret,
   switch its webhook on again and put the secret into TradingView or
-  Chartink, if you used Flow webhooks.
+  Chartink, if you used Flow webhooks: until you do, its alerts are refused;
+- set up two-factor sign-in again, if you used it;
+- save your Telegram bot's token again and send the bot `/link` with the new API
+  key, pair WhatsApp again, and save the Slack and Discord webhooks again, if
+  you used them;
+- enter the Agent's model keys again, or connect your ChatGPT plan again, if you
+  used the Agent;
+- approve your phones and TVs again, if you signed in on any.
+
+Where each of these is:
+[Troubleshooting: signing in, and a forgotten password](../../user/troubleshooting.md#signing-in-and-a-forgotten-password).
 
 The same page offers **Reset account**, to start over with a new account. It
 removes your login, API key and saved broker keys, ends your broker session,

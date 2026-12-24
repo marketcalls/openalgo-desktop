@@ -253,9 +253,10 @@ can go to Slack or Discord like Telegram.
 
 Setting a new password from the sign-in page (Forgot password) cannot open
 what the old password locked, which includes the Telegram token, the
-WhatsApp session and the Slack and Discord webhooks. Add your Telegram bot
-token again, pair WhatsApp again and save the webhooks again. **Reset
-account** unlinks all of them.
+WhatsApp session and the Slack and Discord webhooks, and it changes your API
+key. Save your Telegram bot's token again, choose **Start Bot**, and send the
+bot `/link` again with the new API key. Pair WhatsApp again and save the Slack
+and Discord webhooks again. **Reset account** unlinks all of them.
 
 ## Troubleshooting
 

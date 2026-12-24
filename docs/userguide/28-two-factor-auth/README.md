@@ -11,7 +11,8 @@ It protects signing in to OpenAlgo Desktop itself. It is separate from any
 TOTP, PIN or OTP your broker asks for when you log in to the broker.
 
 Turn it on if anyone else can reach your sign-in page: when **Allow access
-from other devices** is on, or when you run a tunnel for webhooks.
+from other devices** is on, or when you run a tunnel yourself (Cloudflare
+Tunnel, for example). The built-in ngrok tunnel never serves the sign-in page.
 
 ## Set it up
 
@@ -80,8 +81,11 @@ There are no backup codes, and the code does not reset a forgotten password.
   password?** on the sign-in page, in the OpenAlgo Desktop window on this
   computer, and set a new password. That starts fresh: your account,
   settings, strategies and history stay; two-factor is off and gets a new
-  secret, and you enter your broker keys again, copy the new API key into your
-  tools, and add Telegram and pair WhatsApp again. See
+  secret. You then enter your broker keys again and copy the new API key into
+  your tools. You also set up again whatever you used of these: the ngrok
+  authtoken and the Flow webhooks (alerts stop until you do), Telegram,
+  WhatsApp, Slack, Discord, the Agent's model keys, and your phones and TVs. The
+  full list is in
   [27 - Security Settings](../27-security-settings/README.md#if-you-forget-it).
 
 ## Troubleshooting

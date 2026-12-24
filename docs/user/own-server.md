@@ -154,12 +154,22 @@ broker from **Select Broker**, as in the desktop app ([Broker sign-in](brokers.m
 
 **Forgot your password?** It cannot be reset in the browser on a server; the
 **Forgot password?** page there names the command to run instead. Run `sudo
-openalgo-ctl reset` over SSH: your account, settings and
-history stay; you enter your broker keys again (and your Telegram,
-WhatsApp and AI model keys, if you used them) and copy the new API key into
-your tools. The reset asks whether to turn on two-factor sign-in with a new
-authenticator (default no); remove the old OpenAlgo entry from your
-authenticator app.
+openalgo-ctl reset` over SSH: your account, settings and history stay. The reset
+asks whether to turn on two-factor sign-in with a new authenticator (default
+no); remove the old OpenAlgo entry from your authenticator app. After it, sign
+in and:
+
+- enter your broker keys again and log in to your broker;
+- copy the new API key into your tools;
+- give each Flow webhook a new secret and switch it on again, if you used them:
+  open **Webhook** in the menu on the workflow's row. Until you do, its alerts
+  are refused;
+- save your Telegram bot's token again and send the bot `/link` with the new API
+  key, pair WhatsApp again, and save the Slack and Discord webhooks again, if
+  you used them;
+- enter the Agent's model keys again, or connect your ChatGPT plan again, if you
+  used the Agent;
+- approve your phones and TVs again, if you signed in on any.
 
 ## Signing in after every restart
 

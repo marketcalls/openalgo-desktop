@@ -144,8 +144,10 @@ Check these in order:
    [Brokers bound to your client ID](brokers.md#brokers-bound-to-your-client-id).
 5. **Same account.** "This sign-in is for a different account than the one set
    up in OpenAlgo" means you logged in to the broker with another account.
-   Log in with the configured account, or, to switch accounts, log out and
-   save the broker's keys again with the new account's details.
+   Log in with the configured account, or, to switch accounts, save the new
+   account's keys and client ID on **Broker Configuration** in place of the old
+   ones, then log in. If that broker is logged in, OpenAlgo asks first: choose
+   **End session and save**. You do not need to log out.
 6. **TOTP rejected.** Wait for a fresh code and make sure your computer's clock
    is set automatically; a clock that is off by a minute makes every code
    wrong.
@@ -369,17 +371,38 @@ OpenAlgo password. Nothing is kept in your computer's keychain.
   in the OpenAlgo Desktop window on this computer. Under **Set a new
   password**, type the new password twice and choose **Set new password**.
   Without the old password nothing it locked can be opened, so this keeps your
-  account, settings, strategies, watchlists and history, and then you:
-  - enter your broker keys again on **Broker Configuration** and sign in to
-    your broker;
-  - copy the new API key from the **API Key** page into every tool that uses
-    it (TradingView, Amibroker, Python scripts, Excel);
-  - set up two-factor login again (**System**, **Profile**, **TOTP** tab), if
-    you used it;
-  - add your Telegram bot again and pair WhatsApp again, if you used them.
+  account, settings, strategies, watchlists and history, and then you do the
+  steps below. **Until you do, alerts do not reach you**: the built-in tunnel
+  stays closed and every Flow webhook is off.
+  - Enter your broker keys again on **Broker Configuration** and sign in to
+    your broker.
+  - Copy the new API key from **System**, **API Key** into every tool that uses
+    it (TradingView and GoCharting alert messages, Amibroker, Python scripts,
+    Excel).
 
-  Your AI client tokens, webhook addresses and Chartink addresses keep
-  working.
+  Then, for each of these you used:
+  - **The built-in ngrok tunnel**: paste your ngrok authtoken again in
+    **System**, **Profile**, **Broker** tab, **Server Configuration**, and choose
+    **Save Ngrok Settings**. Until then no TradingView, GoCharting, Chartink or
+    Flow alert reaches you from the internet. Your domain is kept.
+  - **Flow webhooks**: each workflow's webhook lost its secret and is switched
+    off, so its alerts are refused. For each one open the menu at the end of its
+    row on the Flow page, choose **Webhook**, turn on **Enable Webhook**, and
+    put the new secret (or the new **Webhook URL (with secret)**) into
+    TradingView or Chartink.
+  - **Two-factor login**: set it up again in **System**, **Profile**, **TOTP**
+    tab.
+  - **Telegram**: save your bot's token again, choose **Start Bot**, and send
+    the bot `/link` again with the new API key. **WhatsApp**: pair it again.
+  - **Slack and Discord**: save each webhook again (**Automate**, **Alerts**).
+  - **The Agent**: enter its keys again (models, web search, voice), or connect
+    your ChatGPT plan again, in **System**, **Admin**, **Agent Config**. Then
+    test the model and make it the default again.
+  - **Phones and TVs** signed in with a code: approve each one again.
+
+  What stays: the addresses of your strategy, Chartink and Flow webhooks, and
+  your AI client tokens. Strategy and Chartink alerts work again once the tunnel
+  they come through is back.
 - **First sign-in after upgrading from an earlier build.** Earlier builds kept
   the keys in your computer's keychain. The first sign-in in the OpenAlgo
   Desktop window reads them from there one last time, moves them into

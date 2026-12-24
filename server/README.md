@@ -686,11 +686,15 @@ finds your domain can reset your password from a browser.
   choose a new password, and your account, settings, strategies and history
   stay. It asks whether to turn on two-factor sign-in with a new
   authenticator (default no; remove the old OpenAlgo entry from the app).
-  Your broker keys, API key and the other saved secrets (Telegram and
-  WhatsApp bots, AI model keys) are added again after you sign in, and
-  every signed-in browser and device is signed out, because nothing locked
-  with the old password can be opened without it.
-  Copy the new API key into your tools afterwards.
+  Your broker keys and the other saved secrets (the Telegram bot's token, the
+  WhatsApp pairing, the Slack and Discord webhooks, the Agent's model keys) are
+  added again after you sign in, and every signed-in browser and device is
+  signed out, because nothing locked with the old password can be opened
+  without it. **Every Flow webhook is switched off and its alerts are refused**
+  until you open **Webhook** in the menu on the workflow's row, switch it on and
+  put its new secret into TradingView or Chartink.
+  Copy the new API key into your tools afterwards, and send your Telegram bot
+  `/link` again with it.
 
 `setup`, `two-factor` and `reset` stop the instance while they run and
 start it again afterwards.
