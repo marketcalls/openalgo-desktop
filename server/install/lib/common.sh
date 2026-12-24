@@ -2183,11 +2183,12 @@ unban_cloudflare() {
 }
 
 # Cloudflare's networks in the sign-in jail as they are now: <networks> (empty
-# when its list could not be read), or read here without one. A domain can move behind Cloudflare's proxy at any time, and
-# until `openalgo-ctl cloudflare on` nginx then logs Cloudflare's addresses:
-# ten wrong passwords would ban one, and with it every visitor behind it.
-# Nothing where that jail is off. A list that cannot be read changes nothing
-# where one is in place; a jail without one gets OpenAlgo's own copy.
+# when its list could not be read), or read here without one. A domain can
+# move behind Cloudflare's proxy at any time, and until `openalgo-ctl
+# cloudflare on` nginx then logs Cloudflare's addresses: ten wrong passwords
+# would ban one, and with it every visitor behind it. Nothing where that jail
+# is off. A list that cannot be read changes nothing where one is in place; a
+# jail without one gets OpenAlgo's own copy.
 signin_jail_cloudflare() {
     local networks="${1:-}" jails
     grep -qs '^\[openalgo-signin\]' "$OPENALGO_JAIL_FILE" || return 0
