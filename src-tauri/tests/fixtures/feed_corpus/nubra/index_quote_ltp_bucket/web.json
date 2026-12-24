@@ -2,7 +2,7 @@
   "generated_by": "scripts/feed_corpus/web_expected.py",
   "web_sha": "adeb2399782cc21979728c4700991edc7fc6ab0a",
   "adapter": "nubra",
-  "inputs_sha256": "075371fb72eb4ea2202973c09c8130f49da7a14a9affc54197ee0279d5f2c26c",
+  "inputs_sha256": "194178a915cf7e2454ea686f71c6043d96c5669eb2df9abc115152d4650d4fac",
   "instruments": [
     {
       "symbol": "NIFTY",

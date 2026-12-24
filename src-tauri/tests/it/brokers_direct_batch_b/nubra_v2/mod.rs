@@ -28,6 +28,7 @@ type Reply = Option<(u16, Value)>;
 
 struct Nubra {
     broker: Arc<NubraBroker>,
+    symbols: SymbolResolver,
     /// The path with its query and the body of every request, in order.
     requests: Arc<Mutex<Vec<(String, Value)>>>,
 }
@@ -57,9 +58,11 @@ async fn nubra(respond: impl Fn(&str, &Value) -> Reply + Send + Sync + 'static) 
         respond(path, &body).map(|(status, answer)| (status, answer.to_string()))
     })
     .await;
-    let broker = NubraBroker::with_base_url(master(), base).with_fast_timings();
+    let symbols = master();
+    let broker = NubraBroker::with_base_url(symbols.clone(), base).with_fast_timings();
     Nubra {
         broker: Arc::new(broker),
+        symbols,
         requests,
     }
 }

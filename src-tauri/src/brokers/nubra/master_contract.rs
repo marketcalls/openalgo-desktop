@@ -10,7 +10,7 @@
 //! `token` is Nubra's `ref_id` (what the order API takes); an index has none,
 //! and its token is `INDEX_SYMBOL`, the one name Market Data V2 knows every
 //! index by (web openalgo#2928). A table downloaded by 1.0.14 or earlier holds
-//! `ZANSKAR_INDEX_SYMBOL` there ([`index_symbol`]). NSE / BSE rows
+//! `ZANSKAR_INDEX_SYMBOL` there ([`renamed_index`]). NSE / BSE rows
 //! that are not `STOCK` live under NFO / BFO. Expiry (`YYYYMMDD` int) is
 //! stored `DD-MMM-YY`; strike and tick size are paise. F&O symbols follow
 //! the OpenAlgo format `[asset][DDMMMYY]FUT` / `[asset][DDMMMYY][strike][CE|PE]`.
@@ -30,7 +30,9 @@ use chrono::NaiveDate;
 use serde_json::Value;
 use std::collections::{HashMap, HashSet};
 
-/// web `nubra_to_openalgo_index`.
+/// web `nubra_to_openalgo_index`. The web lists NIFTYLOWVOL, Nubra's Nifty Low
+/// Volatility 50, as NIFTY100LOWVOL30, and leaves the real Nifty100 Low
+/// Volatility 30, NT100LOW30, without its OpenAlgo symbol.
 pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("INDIA_VIX", "INDIAVIX"),
     ("NIFTYALPHA", "NIFTYALPHA50"),
@@ -48,7 +50,8 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("NIFTYEQWGT", "NIFTY50EQLWGT"),
     ("NIFTY100WEIGHT", "NIFTY100EQLWGT"),
     ("LIQ15", "NIFTY100LIQ15"),
-    ("NIFTYLOWVOL", "NIFTY100LOWVOL30"),
+    ("NT100LOW30", "NIFTY100LOWVOL30"),
+    ("NIFTYLOWVOL", "NIFTYLOWVOL50"),
     ("NSEQ30", "NIFTY100QUALTY30"),
     ("NIFTY200QLTY30", "NIFTY200QUALTY30"),
     ("NIFTYPR1X", "NIFTY50PR1XINV"),
@@ -98,14 +101,13 @@ pub const INDEX_RENAMES: &[(&str, &str)] = &[
     ("TELCOM", "BSETELECOM"),
 ];
 
-/// Nubra's `INDEX_SYMBOL` for an index's OpenAlgo symbol: [`INDEX_RENAMES`]
-/// read backwards. It finds an index whose stored row is from before its token
-/// was that name.
-pub(super) fn index_symbol(symbol: &str) -> &str {
+/// Nubra's `INDEX_SYMBOL` for the OpenAlgo symbol of an index that is renamed:
+/// [`INDEX_RENAMES`] read backwards.
+pub(super) fn renamed_index(symbol: &str) -> Option<&'static str> {
     INDEX_RENAMES
         .iter()
         .find(|(_, renamed)| *renamed == symbol)
-        .map_or(symbol, |(listed, _)| *listed)
+        .map(|(listed, _)| *listed)
 }
 
 /// Exchanges whose refdata is downloaded.

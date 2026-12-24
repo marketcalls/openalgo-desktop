@@ -398,13 +398,13 @@ fn refdata_rows_follow_the_openalgo_format() {
         (m.exchange.as_str(), m.tick_size, m.lot_size),
         ("MCX", 1.0, 100)
     );
-    assert_eq!(s.len(), 14);
+    assert_eq!(s.len(), 16);
 }
 
 #[test]
 fn index_csv_is_renamed() {
     let rows = parse_indexes(fixture!("indexes.csv"));
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 9);
     let find = |sym: &str| rows.iter().find(|r| r.symbol == sym).unwrap().clone();
     let n = find("NIFTY");
     assert_eq!(
@@ -425,21 +425,50 @@ fn index_csv_is_renamed() {
         ("NIFTYMIDCAP", "NIFTY MIDCAP 100")
     );
     assert_eq!(midcap.name, "Nifty Midcap 100");
+    // Two indices, of which the web gives the second the first one's symbol.
+    let listed = |symbol| (find(symbol).token, find(symbol).name);
+    let low_volatility = ["NIFTY100LOWVOL30", "NIFTYLOWVOL50"].map(listed);
+    assert_eq!(
+        low_volatility,
+        [
+            ("NT100LOW30", "Nifty100 Low Volatility 30"),
+            ("NIFTYLOWVOL", "Nifty Low Volatility 50"),
+        ]
+        .map(|(token, name)| (token.to_string(), name.to_string()))
+    );
     assert_eq!(find("BSESENSEXNEXT50").exchange, "BSE_INDEX");
     assert_eq!(find("BSECAPITALGOODS").name, "BSE Capital Goods, Index");
     assert!(parse_indexes("A,B\n1,2\n").is_empty());
     assert!(parse_indexes("").is_empty());
 }
 
-/// `index_symbol` finds Nubra's name for every renamed index, so a stored row
-/// from before the token held it can still be quoted.
+/// Every renamed index is found by its OpenAlgo symbol, and only by the name it
+/// is listed under.
 #[test]
 fn an_index_symbol_is_read_back_from_its_openalgo_symbol() {
-    use super::master_contract::{index_symbol, INDEX_RENAMES};
+    use super::market_data_v2::{identified, InstrumentId};
+    use super::master_contract::INDEX_RENAMES;
+    let names = |symbol: &str, token: &str| {
+        let key = QuoteKey::new("NSE_INDEX", symbol);
+        match identified(&key, token).unwrap().id {
+            InstrumentId::Index(names) => names,
+            other => panic!("not an index: {:?}", other),
+        }
+    };
     for (listed, symbol) in INDEX_RENAMES {
-        assert_eq!(index_symbol(symbol), *listed);
+        let mut both = vec![*listed, *symbol];
+        both.dedup();
+        assert_eq!(names(symbol, listed), both);
     }
-    assert_eq!(index_symbol("NIFTY"), "NIFTY");
+    assert_eq!(names("NIFTY", "NIFTY"), ["NIFTY"]);
+    assert_eq!(names("NIFTY", ""), ["NIFTY"]);
+    // The rows earlier versions stored for it are of the other index.
+    for other in ["Nifty Low Vol 50", "NIFTYLOWVOL"] {
+        assert_eq!(
+            names("NIFTY100LOWVOL30", other),
+            ["NT100LOW30", "NIFTY100LOWVOL30"]
+        );
+    }
 }
 
 // ---------------------------------------------------------------------------

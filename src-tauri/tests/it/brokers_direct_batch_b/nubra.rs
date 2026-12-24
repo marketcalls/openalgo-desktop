@@ -1018,8 +1018,8 @@ async fn master_contract_download() {
         .download_master_contract(&AuthToken::new("SESS1"))
         .await
         .unwrap();
-    // NSE 4 + BSE 2 + MCX 1 + 7 indices.
-    assert_eq!(rows.len(), 14);
+    // NSE 4 + BSE 2 + MCX 1 + 9 indices.
+    assert_eq!(rows.len(), 16);
     assert!(rows.iter().any(|r| r.exchange == "BFO"), "{:?}", rows);
     assert!(rows
         .iter()

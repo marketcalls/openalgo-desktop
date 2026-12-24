@@ -164,10 +164,37 @@ async fn an_index_is_found_with_a_symbol_table_from_before() {
             .collect()
     };
     assert_eq!(names(0), ["NIFTY INDIA MFG", "NIFTYMFG"]);
-    assert_eq!(
-        names(1),
-        ["NIFTY SMLCAP 100", "NIFTYSMALL", "NIFTYSMLCAP100"]
-    );
+    assert_eq!(names(1), ["NIFTYSMALL", "NIFTYSMLCAP100"]);
+}
+
+/// Earlier versions, as the web, stored Nubra's Nifty Low Volatility 50 as
+/// NIFTY100LOWVOL30. Its price is not shown under that symbol any more, also
+/// before the next download.
+#[tokio::test]
+async fn a_stored_row_of_another_index_does_not_lend_its_price() {
+    let n = nubra(|_, body| {
+        let price = |name: &str| match name {
+            "NT100LOW30" => 2_100_000,
+            _ => 1_350_000,
+        };
+        let known = ["NT100LOW30", "NIFTYLOWVOL", "Nifty Low Vol 50"];
+        let asked = body["tickers"].as_array().unwrap().iter();
+        let quotes: Vec<Value> = asked
+            .map(|t| t["ticker"].as_str().unwrap())
+            .filter(|name| known.contains(name))
+            .map(|name| json!({"ticker": name, "exchange": "NSE", "lastTradedPrice": price(name)}))
+            .collect();
+        Some((200, json!({"quotes": quotes})))
+    })
+    .await;
+    for stored in ["Nifty Low Vol 50", "NIFTYLOWVOL"] {
+        let row = listed("NIFTY100LOWVOL30", "NSE_INDEX", stored);
+        n.symbols.load(vec![row]);
+        assert_eq!(
+            quote(&n, "NSE_INDEX", "NIFTY100LOWVOL30").await.ltp,
+            21000.0
+        );
+    }
 }
 
 /// Web test_an_mcx_index_is_asked_for_as_a_commodity_index.

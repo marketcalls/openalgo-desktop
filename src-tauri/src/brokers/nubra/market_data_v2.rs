@@ -99,22 +99,18 @@ pub(super) fn resolve(b: &NubraBroker, key: &QuoteKey) -> Option<Instrument> {
 
 /// What to ask Nubra for, from a symbol's master token.
 ///
-/// An index's token is its `INDEX_SYMBOL`. A table downloaded by 1.0.14 or
-/// earlier holds another name there, which V2 knows for some indices only, so
-/// the listed name is worked out from the symbol too: no index waits for the
-/// next download.
+/// An index's token is its `INDEX_SYMBOL`, and one that OpenAlgo does not
+/// rename has that name for its symbol too. A table downloaded by an earlier
+/// version holds another name as the token, which V2 knows for some indices
+/// only and which for NIFTY100LOWVOL30 is another index's. So a renamed index
+/// is asked for by the name its symbol stands for, whatever the table says: no
+/// index waits for the next download.
 pub(super) fn identified(key: &QuoteKey, token: &str) -> Option<Instrument> {
     let id = if key.exchange.ends_with("_INDEX") {
-        let mut names = Vec::new();
-        for name in [
-            token,
-            master_contract::index_symbol(&key.symbol),
-            &key.symbol,
-        ] {
-            if !name.is_empty() && !names.iter().any(|n| n == name) {
-                names.push(name.to_string());
-            }
-        }
+        let listed = master_contract::renamed_index(&key.symbol).unwrap_or(token);
+        let mut names = vec![listed.to_string(), key.symbol.clone()];
+        names.retain(|name| !name.is_empty());
+        names.dedup();
         InstrumentId::Index(names)
     } else {
         InstrumentId::Listed(mapping::ref_id(token)?)
