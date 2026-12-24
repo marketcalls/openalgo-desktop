@@ -13,6 +13,7 @@
 
 use super::mapping::data_segment;
 use super::{Category, DhanBroker, DhanSession, TIMEFRAME_MAP};
+use crate::brokers::common::history::{repair_candles, sort_dedupe};
 use crate::brokers::common::streaming::round2;
 use crate::brokers::common::symbols::SymToken;
 use crate::brokers::types::*;
@@ -663,6 +664,27 @@ pub fn trims_after_close(req: &HistoryRequest) -> bool {
             .any(|(ex, sym)| req.key.exchange == *ex && req.key.symbol == *sym)
 }
 
+/// Candles a chart accepts (web `_repair_candles`, openalgo#2805). Dhan's
+/// daily futures history has candles whose close, sometimes the open, lies
+/// outside their own high and low (CRUDEOIL on 2024-07-19: low 6712, close
+/// 6702), and a chart refuses the whole series over one of them. A candle
+/// with a zero price has no price there ([`num`] reads a missing one as 0),
+/// so it is left out: widening to it would draw a spike to zero. Zero and not
+/// "above zero", because crude has settled below zero.
+pub(super) fn drawable(mut candles: Vec<Candle>, req: &HistoryRequest) -> Vec<Candle> {
+    let what = format!("{}:{} {}", req.key.exchange, req.key.symbol, req.interval);
+    let before = candles.len();
+    candles.retain(|c| ![c.open, c.high, c.low, c.close].contains(&0.0));
+    if candles.len() < before {
+        tracing::info!(
+            "Dhan history: left out {} candle(s) without a price for {}",
+            before - candles.len(),
+            what
+        );
+    }
+    repair_candles(candles, &what)
+}
+
 pub async fn get_history(
     b: &DhanBroker,
     auth: &AuthToken,
@@ -746,5 +768,5 @@ pub async fn get_history(
         }
         no_interior_gaps(&counts)?;
     }
-    Ok(crate::brokers::common::history::sort_dedupe(candles))
+    Ok(drawable(sort_dedupe(candles), req))
 }

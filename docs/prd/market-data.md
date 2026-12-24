@@ -50,6 +50,7 @@ candles ([historify.md](historify.md)).
 - **FR-MKT-13** A multi-quote answers each symbol on its own: an unknown one carries its error beside the prices of the others, and the request fails only when none is known. (`src-tauri/src/services/market_data_service.rs`)
 - **FR-MKT-14** REST depth has five levels a side, filled with zeros where the book is shorter. (`src-tauri/src/services/market_data_service.rs`)
 - **FR-MKT-15** History holds only bars of the exchange's session, special sessions included: a bar the broker appends after the close is left out. (`src-tauri/src/services/market_data_service.rs`)
+- **FR-MKT-47** Every candle a broker known to send broken ones answers with can be drawn: the high and low are widened to cover the open and close, which stay as the broker sent them, and a candle with a missing price is left out. (`src-tauri/src/brokers/common/history.rs`)
 - **FR-MKT-16** History with `source` set to `db` is read from Historify and needs no broker session. (`src-tauri/src/services/market_data_service.rs`)
 - **FR-MKT-17** The intervals answer names exactly the bar sizes the connected broker serves, grouped into seconds, minutes, hours, days, weeks and months. (`src-tauri/src/services/market_data_service.rs`)
 

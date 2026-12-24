@@ -351,6 +351,7 @@ scenarios that name an automated test; the others are tagged
 | FR-MKT-44 | `src-tauri/src/feed/server/waiting.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
 | FR-MKT-45 | `src-tauri/src/feed/server/budget.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 2 of 2 |
 | FR-MKT-46 | `src-tauri/src/feed/mod.rs` | [websocket_feed](../bdd/websocket_feed.feature) | 1 of 1 |
+| FR-MKT-47 | `src-tauri/src/brokers/common/history.rs` | [market_data](../bdd/market_data.feature) | 1 of 1 |
 
 ## [Messages: Telegram, WhatsApp, Slack and Discord](messaging.md)
 

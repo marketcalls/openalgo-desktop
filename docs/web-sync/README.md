@@ -1,6 +1,6 @@
 # Web sync checkpoints
 
-Next sync starts after adeb2399782cc21979728c4700991edc7fc6ab0a (OpenAlgo web main, 2026-12-24 11:48 IST)
+Next sync starts after 060664993799681d26d8977499aa67821178b9b7 (OpenAlgo web main, 2026-12-24 23:47 IST)
 The web's v3 look (`701f3032f` and the 3 page commits on it), listed under "Deferred to 1.0.15" in [sync-2026-12-20.md](sync-2026-12-20.md), is carried in 1.0.15. The AI Agent work is NOT carried yet, and moved to 1.0.16 (maintainer, 2026-12-23): the 3 Agent commits of `5bc37c2d9..adeb23997` are listed under "Deferred to 1.0.16" in [sync-2026-12-24.md](sync-2026-12-24.md), the 1 Agent commit of `e82472bb4..5bc37c2d9` is listed under "Deferred to 1.0.16" in [sync-2026-12-23.md](sync-2026-12-23.md), the 4 Agent commits of `f3615814f..d7bde7b91` are listed under "Deferred to 1.0.15" in [sync-2026-12-22.md](sync-2026-12-22.md), the 5 Agent commits of `5a2b53c22..166c16afe` are listed under "Deferred to 1.0.15" in [sync-2026-12-19.md](sync-2026-12-19.md) (its 4 eval-suite commits go to the evals lane of 1.0.14), the 3 Agent commits of `c3ebf2976..5a2b53c22` are listed under "Deferred to 1.0.15" in [sync-2026-12-18b.md](sync-2026-12-18b.md), the 15 Agent commits of `93dd8287f..c3ebf2976` are listed under "Deferred to 1.0.15" in [sync-2026-12-18.md](sync-2026-12-18.md), the 41 of `847a0f9cb..93dd8287f` under "Deferred to 1.0.14" in [sync-2026-12-16.md](sync-2026-12-16.md), and the 75 of `1c88438ec..847a0f9cb` under "Deferred to 1.0.13" in [sync-2026-12-08.md](sync-2026-12-08.md), the last two headings written before the Agent moved to 1.0.15 (maintainer, 2026-12-17). The Agent port starts from these lists as well as from the line above.
 
 The desktop carries OpenAlgo web's commits about once a week (the
@@ -14,6 +14,7 @@ A web range is written as git reads it: `a..b` is every web commit after
 
 | Date | Web range | Desktop release | Record |
 | --- | --- | --- | --- |
+| 2026-12-25 | `adeb23997..060664993` | 1.0.15 (Dhan's broken daily candles) | [sync-2026-12-25.md](sync-2026-12-25.md) |
 | 2026-12-24 | `5bc37c2d9..adeb23997` | 1.0.15 (Nubra's Market Data V2; its 3 Agent commits deferred to 1.0.16) | [sync-2026-12-24.md](sync-2026-12-24.md) |
 | 2026-12-23 | `e82472bb4..5bc37c2d9` | 1.0.15 (Nubra after the close, 30 and 200-level depth, Fyers daily history; its one Agent commit deferred to 1.0.16) | [sync-2026-12-23.md](sync-2026-12-23.md) |
 | 2026-12-22 | `f3615814f..e82472bb4` | 1.0.14 (TypeScript 7.1.2; the Fyers chain and Kotak token fixes were already here; its Agent work deferred to 1.0.15) | [sync-2026-12-22.md](sync-2026-12-22.md) |

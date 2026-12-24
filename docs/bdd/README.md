@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 897 scenarios (174 of them outlines with several
+As of 1.0.15: 28 files, 898 scenarios (174 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -44,7 +44,7 @@ examples), 9 without an automated test.
 | [flow.feature](flow.feature) | Flow | 38 | 12 | 0 |
 | [gtt_orders.feature](gtt_orders.feature) | GTT orders | 9 | 2 | 0 |
 | [historify.feature](historify.feature) | Historify | 34 | 7 | 0 |
-| [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 21 | 6 | 0 |
+| [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 22 | 6 | 0 |
 | [mcp.feature](mcp.feature) | AI programs over MCP | 21 | 9 | 0 |
 | [messaging.feature](messaging.feature) | Messages on Telegram, WhatsApp, Slack and Discord | 31 | 14 | 0 |
 | [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 26 | 2 | 0 |

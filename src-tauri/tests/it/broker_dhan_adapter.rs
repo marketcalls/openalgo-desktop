@@ -909,6 +909,45 @@ async fn daily_history_uses_historical_endpoint() {
     );
 }
 
+/// Web openalgo#2805: one candle whose close is outside its own high and low
+/// made the chart refuse the whole daily history.
+#[tokio::test]
+async fn a_daily_history_has_only_candles_a_chart_can_draw() {
+    let m = Mock::default();
+    m.on(
+        "POST",
+        "/v2/charts/historical",
+        200,
+        json!({
+            "timestamp": [1721154600, 1721241000, 1721327400],
+            "open": [null, 6850.0, 6899.0],
+            "high": [6900.0, 6910.0, 6928.0],
+            "low": [6800.0, 6840.0, 6712.0],
+            "close": [6850.0, 6890.0, 6702.0],
+            "volume": [1, 2, 4637],
+            "open_interest": [0, 0, 0]
+        })
+        .to_string(),
+    );
+    let s = serve(&m).await;
+    let req = HistoryRequest {
+        key: QuoteKey::new("NSE", "SBIN"),
+        interval: "D".into(),
+        start: d(2024, 7, 17),
+        end: d(2024, 7, 19),
+    };
+    let c = broker(&s).get_history(&auth(), &req).await.unwrap();
+    let prices: Vec<_> = c.iter().map(|c| (c.open, c.high, c.low, c.close)).collect();
+    assert_eq!(
+        prices,
+        [
+            (6850.0, 6910.0, 6840.0, 6890.0),
+            (6899.0, 6928.0, 6702.0, 6702.0)
+        ]
+    );
+    assert_eq!(c[1].volume, 4637);
+}
+
 #[tokio::test]
 async fn intraday_history_chunks_and_single_day() {
     let m = Mock::default();

@@ -184,6 +184,16 @@ Feature: Symbols, prices and the market calendar
     When an API client asks for one-minute candles of that day
     Then only the bars of the exchange's session are answered
 
+  # Source: src-tauri/src/brokers/dhan/data.rs
+  # Test: src-tauri/tests/it/broker_dhan_adapter.rs "a_daily_history_has_only_candles_a_chart_can_draw"
+  # Test: src-tauri/src/brokers/dhan/tests/history_candles.rs "a_candle_without_a_price_is_left_out_and_not_drawn_to_zero"
+  @FR-MKT-47
+  Scenario: One bad candle does not cost the whole chart
+    Given Dhan's daily history of a futures contract has a close below the candle's low
+    When the trader opens the daily chart
+    Then the chart is drawn
+    And the candle's low is its close
+
   # Source: src-tauri/src/services/market_data_service.rs
   # Test: src-tauri/src/server/tests/api_parity.rs "history_from_historify_needs_no_broker_session"
   @FR-MKT-16

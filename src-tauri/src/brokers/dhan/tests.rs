@@ -852,6 +852,7 @@ fn f32le(v: f32) -> [u8; 4] {
 }
 
 /// Web test/test_dhan_quote_feed.py (openalgo#2377).
+mod history_candles;
 mod quote_feed;
 
 #[test]

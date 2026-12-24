@@ -184,6 +184,11 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
     order updates to a Nubra test server.
 - **Fyers: a long chart opens where your plan's history starts** instead of
   showing only an error (#261), and `TCS:50` streams 50 levels.
+- **Dhan: daily and weekly charts of futures open again** (openalgo#2805). Dhan
+  sends some daily candles whose close is outside their own high and low, and
+  one of them kept the whole chart of CRUDEOIL, GOLDM, NIFTY or BANKNIFTY
+  futures from being drawn. For a contract already in Historify, download the
+  daily data again.
 - **Historify: an incremental download gets the new days also when it starts
   before your Fyers plan's history.** The refused older days ended it every
   time. A schedule's run history names the days your plan does not hold.
