@@ -172,3 +172,47 @@ describe('Historify header', () => {
     expect(useUpdateStore.getState().dialogOpen).toBe(true)
   })
 })
+
+describe('a finished download job', () => {
+  const job = {
+    id: 'a1',
+    job_type: 'watchlist',
+    total_symbols: 2,
+    completed_symbols: 2,
+    failed_symbols: 0,
+    interval: '1m',
+    start_date: '2025-01-01',
+    end_date: '2026-12-24',
+    created_at: '2026-12-24T09:00:00',
+  }
+
+  async function openJobs(jobs: unknown[]) {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string) => {
+        const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
+        if (url.startsWith('/historify/api/jobs')) return json({ status: 'success', data: jobs })
+        return json({ status: 'error', message: 'not used here' })
+      })
+    )
+    render(<Historify />)
+    const [tab] = await screen.findAllByRole('tab', { name: /Jobs/ })
+    fireEvent.mouseDown(tab)
+    fireEvent.click(tab)
+    await screen.findByText('Job a1')
+  }
+
+  it('says which days it left out, though it is completed', async () => {
+    const note =
+      'The new days were downloaded, the older ones were not. Your Fyers plan holds 1 year of 1 minute candles.'
+    await openJobs([{ ...job, status: 'completed', error_message: note }])
+    expect(screen.getByText(note)).toHaveClass('text-warning')
+  })
+
+  it('says why it failed', async () => {
+    await openJobs([
+      { ...job, status: 'failed', failed_symbols: 2, error_message: 'Fyers refused the request' },
+    ])
+    expect(screen.getByText('Fyers refused the request')).toHaveClass('text-loss')
+  })
+})

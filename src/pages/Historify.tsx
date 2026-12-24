@@ -2666,6 +2666,19 @@ export default function Historify() {
                               {progressBlock}
                             </div>
                           )}
+
+                          {/* Desktop: what the job could not download, in its own words. A
+                              job that left out days its plan does not hold is "completed". */}
+                          {job.error_message && (
+                            <p
+                              className={cn(
+                                'min-w-0 text-xs leading-4 [overflow-wrap:anywhere] md:col-span-full',
+                                job.status === 'failed' ? 'text-loss' : 'text-warning'
+                              )}
+                            >
+                              {job.error_message}
+                            </p>
+                          )}
                         </div>
                       )
                     })}
