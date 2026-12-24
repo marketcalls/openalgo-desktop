@@ -29,7 +29,7 @@ printf '. "$(cat "${T}/library")"\n%s\n. "${T}/stubs"\neval "${CASE:-}"\n' "$api
 cat > "${tmp}/stubs" <<'STUBS'
 OPENALGO_CONF_DIR="${T}/etc" OPENALGO_PROXY_DIR="${T}/etc/proxy" OPENALGO_DATA_ROOT="${T}/data"
 OPENALGO_TOOLS="${T}/tools" OPENALGO_TOOLS_CTL="${T}/openalgo-ctl" OPENALGO_PACKAGE_CTL="${T}/package-ctl"
-OPENALGO_PACKAGE_CACHE="${T}/cache" NGINX_ETC="${T}/nginx"
+OPENALGO_PACKAGE_CACHE="${T}/cache" NGINX_ETC="${T}/nginx" OPENALGO_HOSTS_FILE="${T}/hosts"
 OPENALGO_DOCKER_ROOT="${T}/opt" OPENALGO_BACKUP_ROOT="${T}/backups" NGINX_AVAILABLE="${T}/sites" NGINX_ENABLED="${T}/enabled"
 call() { echo "$*" >> "${T}/calls"; }
 # The host's own commands and settings: recorded, not done.
@@ -74,6 +74,8 @@ install() {
 port_listening() { return 1; }
 # The domain whose DNS answers with Cloudflare's proxy: PROXIED.
 domain_behind_cloudflare() { [ "$1" = "${PROXIED:-}" ]; }
+# DNS answers for every name, unless NO_DNS is set.
+getent() { [ -z "${NO_DNS:-}" ] && echo "203.0.113.7 STREAM ${*: -1}"; }
 wait_for_app() { return 0; }
 check_setup() { echo '{"needs_setup": true}'; }
 pull_image() { echo "ghcr.io/marketcalls/openalgo-server:$1@sha256:0"; }
@@ -149,7 +151,7 @@ downloaded() {
 }
 # A server with nothing on it.
 fresh() {
-    rm -rf "${tmp:?}"/{etc,data,opt,backups,sites,enabled,live,app,running,tools,openalgo-ctl,broken,package-ctl,cache,nginx,docker}
+    rm -rf "${tmp:?}"/{etc,data,opt,backups,sites,enabled,live,app,running,tools,openalgo-ctl,broken,package-ctl,cache,nginx,docker,hosts}
     mkdir -p "${tmp}"/{etc,data,opt,backups,sites,enabled,running}
 }
 # The same with one native instance, main, running on algo.example.com.

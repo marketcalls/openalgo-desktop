@@ -347,7 +347,7 @@ pub const ORDER_FACTS_METRIC: &str = "order_facts";
 /// Alert type and metric of a Live order held for the trader (P0-3).
 pub const ORDER_HELD_ALERT: &str = "order_unconfirmed_held";
 pub const ORDER_HELD_METRIC: &str = "order_unconfirmed";
-pub const ORDER_HELD_MESSAGE: &str = "An order the broker did not confirm is not in its order book, and it may still be at the broker. It is not sent again and its position stays managed as it is. Check the broker's order book and trade book, then mark each order listed under Unconfirmed orders as not placed to resume.";
+pub const ORDER_HELD_MESSAGE: &str = "An order the broker did not confirm was not found in its order book, and it may still be at the broker. It is not sent again and its position stays managed as it is. Check the broker's order book and trade book for each order listed under Unconfirmed orders. If it is not there, mark it as not placed to resume; if it is there, manage it and its position at the broker yourself.";
 
 /// The trader-facing alert text for a possible loss of order facts.
 pub fn order_facts_message(cause: crate::services::order_reconciler::GapCause) -> String {

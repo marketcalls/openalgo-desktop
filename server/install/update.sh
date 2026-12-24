@@ -389,5 +389,8 @@ if [ ${#DOCKER[@]} -gt 0 ] && [ "$rc" -eq 0 ]; then
     [ ! -x "$OPENALGO_PACKAGE_CTL" ] || install_tools
     remove_old_images || true
 fi
+for i in "${NATIVE[@]}" "${DOCKER[@]}"; do
+    [ ! -f "$(cloudflare_file "$i")" ] || cloudflare_note "$i" "$(instance_domain "$i")"
+done
 log_message "\nSign in again on each instance: until then the API, webhooks and bots wait." "$YELLOW"
 exit "$rc"

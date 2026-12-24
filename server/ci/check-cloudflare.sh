@@ -15,6 +15,15 @@ fail=0
 cleanup() {
     ip address del "${cloudflare}/32" dev lo 2> /dev/null || true
     ip address del "${stranger}/32" dev lo 2> /dev/null || true
+    names 127.0.0.1
+}
+# The hosts file gives <domain> as <address>: Cloudflare's for the domain of
+# a proxied record, without which "on" is refused.
+# shellcheck disable=SC2329 # the trap calls it too
+names() {
+    local kept
+    kept=$(grep -v " ${domain}\$" /etc/hosts) || true
+    printf '%s\n%s %s\n' "$kept" "$1" "$domain" > /etc/hosts
 }
 trap cleanup EXIT
 ip address add "${cloudflare}/32" dev lo
@@ -39,6 +48,11 @@ expect() {
 }
 
 expect "off, from Cloudflare's address" "$cloudflare" "$cloudflare"
+if openalgo-ctl cloudflare on "$instance" < /dev/null; then
+    echo "::error::cloudflare on went ahead although ${domain} does not go through Cloudflare's proxy."
+    fail=1
+fi
+names "$cloudflare"
 openalgo-ctl cloudflare on "$instance"
 # nginx takes the new settings a moment after the reload.
 sleep 2
@@ -47,6 +61,7 @@ expect "on, from any other address" "$stranger" "$stranger"
 expect "on, from this server itself" 127.0.0.1 127.0.0.1
 [ "$(stat -c '%U %a' /etc/openalgo/proxy)" = "root 700" ] \
     || { echo "::error::Others than root can put a file beside nginx's list of Cloudflare's addresses."; fail=1; }
+names 127.0.0.1
 openalgo-ctl cloudflare off "$instance"
 sleep 2
 expect "off again, from Cloudflare's address" "$cloudflare" "$cloudflare"

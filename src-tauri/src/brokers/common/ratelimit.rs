@@ -377,14 +377,25 @@ impl Budget {
         outer: Option<&Budget>,
         deadline: Instant,
     ) -> Result<(), Denied> {
-        let limits = self.limits();
+        self.acquire_under(&self.limits(), outer, deadline).await
+    }
+
+    /// The same, held to `limits` instead of the budget's own: tighter ones
+    /// keep a long request from taking every send the budget has. All sends
+    /// count towards them, whoever made them.
+    pub async fn acquire_under(
+        &self,
+        limits: &Limits,
+        outer: Option<&Budget>,
+        deadline: Instant,
+    ) -> Result<(), Denied> {
         let outer_limits = outer.map(Budget::limits);
         loop {
             let at = {
                 let now = Instant::now();
                 let today = (self.today)();
                 let mut s = self.state.lock();
-                let mut at = Self::earliest(&limits, &mut s, now, today)?;
+                let mut at = Self::earliest(limits, &mut s, now, today)?;
                 let mut o_state = match (outer, &outer_limits) {
                     (Some(o), Some(ol)) => {
                         let mut os = o.state.lock();

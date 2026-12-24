@@ -267,14 +267,17 @@ async fn index_quote(b: &NubraBroker, auth: &AuthToken, key: &QuoteKey) -> Resul
     let snap = index_snapshot(b, auth, &key.symbol, &name, ws_exchange(&key.exchange)).await;
     let mut q = match snap {
         Some(q) if q.close > 0.0 => q,
-        snap => match (snap, option_chains::index_price(b, auth, key, &name).await?) {
-            (Some(mut fed), Some(rest)) => {
-                fed.close = rest.close;
-                set_change(&mut fed);
-                fed
+        snap => {
+            let rest = option_chains::index_price(b, auth, key, &name, snap.is_some()).await?;
+            match (snap, rest) {
+                (Some(mut fed), Some(rest)) => {
+                    fed.close = rest.close;
+                    set_change(&mut fed);
+                    fed
+                }
+                (fed, rest) => fed.or(rest).unwrap_or_default(),
             }
-            (fed, rest) => fed.or(rest).unwrap_or_default(),
-        },
+        }
     };
     q.symbol = key.symbol.clone();
     q.exchange = key.exchange.clone();

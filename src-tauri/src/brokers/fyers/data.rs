@@ -20,9 +20,6 @@ use std::collections::HashMap;
 pub const QUOTE_BATCH: usize = 50;
 /// web `OI_THRESHOLD`: above this many symbols no per-symbol OI is fetched.
 pub const OI_THRESHOLD: usize = 100;
-/// Time one history request may take, all chunks, waits and retries
-/// together (BRL-04).
-pub const HISTORY_DEADLINE: std::time::Duration = std::time::Duration::from_secs(120);
 
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
@@ -471,6 +468,20 @@ fn chunk_error(from: NaiveDate, to: NaiveDate, e: AppError) -> AppError {
     }
 }
 
+/// The days `from..=to`, all older than every plan holds, were refused.
+/// `NotFound` tells Historify that asking again gives the same answer, so
+/// that newer days are still downloaded.
+fn not_held(from: NaiveDate, to: NaiveDate, e: AppError) -> AppError {
+    let reason = e.client_message();
+    tracing::warn!("Fyers holds no history {}..{}: {}", from, to, reason);
+    AppError::NotFound(format!(
+        "Fyers did not return the history for {} to {} ({}). Your Fyers plan does not seem to go back that far: the Standard plan holds 5 years of daily candles and 1 year of intraday ones.",
+        from.format("%d %b %Y"),
+        to.format("%d %b %Y"),
+        reason.trim_end_matches('.')
+    ))
+}
+
 /// Today in IST (Fyers dates are exchange dates).
 fn today_ist() -> NaiveDate {
     (chrono::Utc::now() + chrono::Duration::seconds(crate::clock::IST_OFFSET_SECS)).date_naive()
@@ -507,7 +518,7 @@ pub async fn get_history(
         // failing chunk can no longer cost four sends per attempt times
         // four attempts, and a chunk that still fails fails the history
         // rather than leaving a silent gap.
-        op: super::ratelimit::Op::within(HISTORY_DEADLINE),
+        op: super::ratelimit::Op::history(),
     };
     let mut out = Vec::new();
     for (from, to) in asked.served {
@@ -520,7 +531,7 @@ pub async fn get_history(
         match reader.read(from, to).await? {
             Chunk::Candles(candles) => out.extend(candles),
             // Not one day of it is held: why, rather than an empty chart.
-            Chunk::Refused(e) if out.is_empty() => return Err(chunk_error(from, to, e)),
+            Chunk::Refused(e) if out.is_empty() => return Err(not_held(range.0, to, e)),
             Chunk::Refused(e) => {
                 tracing::info!(
                     "Fyers holds no {} history up to {} on this plan ({}); the chart starts after it",

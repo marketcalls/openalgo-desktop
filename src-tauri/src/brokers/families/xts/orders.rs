@@ -46,6 +46,12 @@ pub(crate) async fn place_order(
 /// the order book by its tag, without sending it again.
 pub(crate) const RECOVERY_WINDOW: Duration = Duration::from_secs(2);
 
+/// Symphony's documented rate for the order book (`GET /orders`; "Orderbook /
+/// Order History" in its API documents, read 2026-12-24). The lookups of all
+/// lost answers share it: read faster, most reads are refused, the trader's
+/// own order book and the reconciler's among them.
+pub(crate) const ORDER_BOOK_READS_PER_SECOND: f64 = 1.0;
+
 /// Place `payload`, which carries `tag`. One sent whose answer was lost is
 /// looked for in the order book by the tag, never sent again; not found, it
 /// stays uncertain with its tag for the order reconciler
@@ -58,7 +64,10 @@ async fn place_tagged(
 ) -> Result<OrderResponse> {
     let placed = match place_raw(b, auth, payload).await {
         Err(e) if outcome::unanswered(&e) => {
-            let read_book = || get_order_book_tagged(b, auth);
+            let read_book = || async {
+                b.lookup_pacer.acquire().await?;
+                get_order_book_tagged(b, auth).await
+            };
             outcome::recover_by_tag(b.cfg.name, tag, b.recovery_window, read_book)
                 .await
                 .map(|order_id| OrderResponse {

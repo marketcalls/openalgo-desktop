@@ -185,3 +185,135 @@ fn a_strike_text_rename_is_an_option_whose_old_text_lost_a_zero() {
         ]
     );
 }
+
+/// BFO contracts as (symbol, expiry, strike).
+fn bfo(rows: &[(&str, &str, f64)]) -> Connection {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(crate::db::sqlite::symbol::CREATE_TABLE)
+        .unwrap();
+    for (symbol, expiry, strike) in rows {
+        conn.execute(
+            "INSERT INTO symtoken (symbol, brsymbol, exchange, expiry, strike)
+             VALUES (?1, ?1, 'BFO', ?2, ?3)",
+            params![symbol, expiry, strike],
+        )
+        .unwrap();
+    }
+    conn
+}
+
+/// Rows saved under each name on each date, read back as a store reads them.
+fn saved(rows: &[(&str, &str)]) -> SavedNames {
+    let conn = Connection::open_in_memory().unwrap();
+    conn.execute_batch(
+        "CREATE TABLE orders (symbol TEXT, exchange TEXT, at TEXT);
+         CREATE TABLE trades (symbol TEXT, exchange TEXT, at TEXT);
+         INSERT INTO orders VALUES ('SENSEX14JAN2775800CE', 'BFO', '2026-12-01');
+         INSERT INTO orders VALUES ('NIFTY14thJAN2725000CE', 'NFO', '2026-12-01');",
+    )
+    .unwrap();
+    for (i, (symbol, at)) in rows.iter().enumerate() {
+        let table = ["orders", "trades"][i % 2];
+        conn.execute(
+            &format!("INSERT INTO {table} VALUES (?1, 'BFO', ?2)"),
+            [symbol, at],
+        )
+        .unwrap();
+    }
+    SavedNames::read(&conn, &[("orders", "at"), ("trades", "at")]).unwrap()
+}
+
+fn moves(master: &Connection, rows: &[(&str, &str)]) -> Vec<(String, String)> {
+    let renames = ordinal_date_renames(master, &saved(rows)).unwrap();
+    assert!(renames.iter().all(|r| r.exchange == "BFO"));
+    renames.into_iter().map(|r| (r.from, r.to)).collect()
+}
+
+fn pairs(moved: &[(&str, &str)]) -> Vec<(String, String)> {
+    let own = |(from, to): &(&str, &str)| (from.to_string(), to.to_string());
+    moved.iter().map(own).collect()
+}
+
+/// AliceBlue's old names (#273), the ones its list of 24 December 2026 gives
+/// and the ones it gives the same contracts in January: each moves to the
+/// contract it named, and only names a row is saved under are looked at.
+#[test]
+fn an_aliceblue_bse_name_moves_to_its_contract_with_and_without_the_year() {
+    let master = bfo(&[
+        ("SENSEX14JAN2775800CE", "14-JAN-27", 75800.0),
+        ("SENSEX28JAN27FUT", "28-JAN-27", 0.0),
+        ("SENSEX5021JAN2724000PE", "21-JAN-27", 24000.0),
+        ("APLAPOLLO31DEC261340CE", "31-DEC-26", 1340.0),
+        ("CANBK31DEC26112CE", "31-DEC-26", 112.0),
+        ("CANBK31DEC26112.5CE", "31-DEC-26", 112.5),
+        ("M&M23FEB273000PE", "23-FEB-27", 3000.0),
+        ("RELIANCE22JUL27FUT", "22-JUL-27", 0.0),
+    ]);
+    assert!(moves(&master, &[]).is_empty());
+    assert_eq!(
+        moves(
+            &master,
+            &[
+                ("SENSEX14thJAN2775800CE", "2026-12-24 10:00:00"),
+                ("SENSEX14thJAN75800CE", "2027-01-04 10:00:00"),
+                ("SENSEX28thJAN27FUT", "2026-12-24 10:00:00"),
+                ("SENSEX5021stJAN24000PE", "2027-01-04T10:00:00"),
+                ("APLAPOLLO31stDEC1340CE", "2026-12-24 10:00:00"),
+                ("CANBK31stDEC112.5CE", "2026-12-24 10:00:00"),
+                ("M&M23rdFEB273000PE", "2026-12-24 10:00:00"),
+                ("RELIANCE22ndJULFUT", "2027-07-01 10:00:00"),
+                // Not in the master: expired, or never one of AliceBlue's.
+                ("SENSEX17thDEC75800CE", "2026-12-10 10:00:00"),
+                ("SENSEX14ndJAN2775800CE", "2026-12-24 10:00:00"),
+            ]
+        ),
+        pairs(&[
+            ("APLAPOLLO31stDEC1340CE", "APLAPOLLO31DEC261340CE"),
+            ("CANBK31stDEC112.5CE", "CANBK31DEC26112.5CE"),
+            ("M&M23rdFEB273000PE", "M&M23FEB273000PE"),
+            ("RELIANCE22ndJULFUT", "RELIANCE22JUL27FUT"),
+            ("SENSEX14thJAN2775800CE", "SENSEX14JAN2775800CE"),
+            ("SENSEX14thJAN75800CE", "SENSEX14JAN2775800CE"),
+            ("SENSEX28thJAN27FUT", "SENSEX28JAN27FUT"),
+            ("SENSEX5021stJAN24000PE", "SENSEX5021JAN2724000PE"),
+        ])
+    );
+}
+
+/// A name without a year named the contract of the year it was saved in. BSE
+/// lists SENSEX options five years ahead, so the expired one's name fits a
+/// contract that is listed now: moved there, the strategy book or the sandbox
+/// would hold a contract nobody bought.
+#[test]
+fn an_expired_contracts_name_never_moves_to_another_years_contract() {
+    let master = bfo(&[("SENSEX24DEC3175000CE", "24-DEC-31", 75000.0)]);
+    let name = "SENSEX24thDEC75000CE";
+    assert!(moves(&master, &[(name, "2026-12-22 10:00:00")]).is_empty());
+    // One old row is enough to leave the name alone, in whichever table.
+    let both = [(name, "2031-12-01 10:00:00"), (name, "2026-12-22 10:00:00")];
+    assert!(moves(&master, &both).is_empty());
+    assert!(moves(&master, &[(name, "unreadable")]).is_empty());
+    assert_eq!(
+        moves(&master, &[(name, "2031-12-01 10:00:00")]),
+        pairs(&[(name, "SENSEX24DEC3175000CE")])
+    );
+}
+
+/// Two contracts whose old names meet (a strike of 26100 without the year, one
+/// of 100 with it), and an old name the master itself lists: neither moves.
+#[test]
+fn an_old_bse_name_two_contracts_had_is_left_alone() {
+    let master = bfo(&[
+        ("ABC31DEC26100CE", "31-DEC-26", 100.0),
+        ("ABC31DEC2626100CE", "31-DEC-26", 26100.0),
+    ]);
+    let rows = [("ABC31stDEC26100CE", "2026-12-24 10:00:00")];
+    assert!(moves(&master, &rows).is_empty());
+    // The list 1.0.14 stored, loaded before the next download.
+    let old_master = bfo(&[
+        ("SENSEX14thJAN2775800CE", "14-JAN-27", 75800.0),
+        ("SENSEX14JAN2775800CE", "14-JAN-27", 75800.0),
+    ]);
+    let rows = [("SENSEX14thJAN2775800CE", "2026-12-24 10:00:00")];
+    assert!(moves(&old_master, &rows).is_empty());
+}

@@ -150,7 +150,7 @@ cut-off 200, 200 without an id, plus one readable refusal) are in
 | tradejini | `s` not ok on a non-5xx | `s: ok` without an id (tested) | none |
 | upstox | error envelope on a non-5xx, 429 | non-JSON on a 2xx, 5xx | constant |
 | noren family | `stat` not Ok on a non-5xx; MPP quote is `before_send` | Ok without `norenordno` | constant |
-| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | per order `orderUniqueIdentifier`, read back (`OrderUniqueIdentifier`; the constant the web sends counts as none); a lost reply looked up by it for 2 s (`tests/it/broker_xts_recovery.rs`) |
+| xts family | error envelope on a non-5xx | `type: success` without `AppOrderID` (tested) | per order `orderUniqueIdentifier`, read back (`OrderUniqueIdentifier`; the constant the web sends counts as none); a lost reply looked up by it for 2 s, one read a second for all lookups together, Symphony's documented rate for the order book (`tests/it/broker_xts_recovery.rs`) |
 
 Next: per-order tags read back for Upstox, Dhan (`correlationId`), Fyers,
 Groww and HDFC Sky.

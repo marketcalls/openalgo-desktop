@@ -9,8 +9,10 @@
 //!   not in it, so a future's open interest stays 0.
 //!
 //! Both only add to an answer already read: a request that fails is logged
-//! and leaves the quote as it was. An expired session is the exception. It
-//! is raised, or every figure would read 0 as if the market were dead.
+//! and leaves the quote as it was, and a refused one (401, 403) too: the order
+//! book has just answered with the same session. An expired session (440, as
+//! on the web) is the exception. It is raised, or every figure would read 0 as
+//! if the market were dead.
 
 use super::data::{num, set_change};
 use super::{mapping, refused, session_expired, NubraBroker};
@@ -23,34 +25,49 @@ use reqwest::Method;
 use serde_json::Value;
 use std::collections::HashMap;
 
-/// One `/optionchains` answer. `None` when Nubra does not answer it or has
-/// none; an error only for an expired session.
-async fn read(b: &NubraBroker, auth: &AuthToken, path: &str) -> Result<Option<Value>> {
-    let answer = match b.call(Method::GET, path, auth, None).await {
-        Ok((401 | 403, _)) => return Err(session_expired()),
-        Ok((status, v)) if status >= 400 => Err(refused(&v, status)),
-        Ok((_, v)) => Ok(v),
-        Err(e) => Err(e),
-    };
-    match answer {
-        Ok(v) => Ok(Some(v)),
-        Err(e @ AppError::Auth(_)) => Err(e),
-        Err(e) => {
-            tracing::debug!("Nubra did not answer an option chain request: {}", e.code());
-            Ok(None)
+/// What an `/optionchains` request gave.
+enum Answer {
+    Body(Value),
+    /// Refused to this account or session (401, 403).
+    Forbidden,
+    /// Nubra did not answer it, or has nothing there.
+    Nothing,
+}
+
+/// One `/optionchains` answer; an error only for an expired session.
+async fn read(b: &NubraBroker, auth: &AuthToken, path: &str) -> Result<Answer> {
+    let failed = match b.call(Method::GET, path, auth, None).await {
+        Ok((401 | 403, v)) => {
+            tracing::warn!(
+                "Nubra refused an option chain request: {}",
+                refused(&v, 403).client_message()
+            );
+            return Ok(Answer::Forbidden);
         }
-    }
+        Ok((status, v)) if status >= 400 => refused(&v, status),
+        Ok((_, v)) => return Ok(Answer::Body(v)),
+        Err(e @ AppError::Auth(_)) => return Err(e),
+        Err(e) => e,
+    };
+    tracing::debug!(
+        "Nubra did not answer an option chain request: {}",
+        failed.code()
+    );
+    Ok(Answer::Nothing)
 }
 
 /// An index's last value and previous close. Nubra knows some indices by
 /// their feed name (INDIA_VIX) and others only by their option underlying
 /// (MIDCPNIFTY, whose feed name is NIFTY MID SELECT), so both are asked.
-/// `None` when it serves no price for the index.
+/// `None` when it serves no price for the index. A refusal is an error only
+/// where the feed gave no price either (`fed` is false): the quote would be
+/// all zeros.
 pub(super) async fn index_price(
     b: &NubraBroker,
     auth: &AuthToken,
     key: &QuoteKey,
     feed_name: &str,
+    fed: bool,
 ) -> Result<Option<Quote>> {
     let exchange = key.exchange.trim_end_matches("_INDEX");
     let mut names = vec![feed_name, key.symbol.as_str()];
@@ -61,8 +78,10 @@ pub(super) async fn index_price(
             urlencoding::encode(name),
             exchange
         );
-        let Some(v) = read(b, auth, &path).await? else {
-            continue;
+        let v = match read(b, auth, &path).await? {
+            Answer::Body(v) => v,
+            Answer::Forbidden if !fed => return Err(session_expired()),
+            Answer::Forbidden | Answer::Nothing => continue,
         };
         let ltp = num(&v, "price") / 100.0;
         if ltp > 0.0 {
@@ -181,7 +200,7 @@ fn option_id(b: &NubraBroker, key: &QuoteKey) -> Option<(ChainId, i64)> {
 }
 
 /// One expiry's options by Nubra instrument id; empty when Nubra does not
-/// answer.
+/// answer or refuses.
 async fn chain_legs(
     b: &NubraBroker,
     auth: &AuthToken,
@@ -193,10 +212,10 @@ async fn chain_legs(
         id.exchange,
         id.expiry.format("%Y%m%d")
     );
-    let legs = read(b, auth, &path)
-        .await?
-        .map(|v| parse_chain(&v))
-        .unwrap_or_default();
+    let legs = match read(b, auth, &path).await? {
+        Answer::Body(v) => parse_chain(&v),
+        Answer::Forbidden | Answer::Nothing => HashMap::new(),
+    };
     if legs.is_empty() {
         tracing::warn!(
             "Nubra sent no option chain for {} {}",

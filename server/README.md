@@ -401,7 +401,11 @@ requests from [Cloudflare's published
 ranges](https://www.cloudflare.com/ips/) and from no other address. The list
 comes from Cloudflare, is refused when it is not plausibly Cloudflare's, and
 is read again by every `update.sh` and by running the command again; a list
-that cannot be read leaves the one in place. The domain's other Cloudflare
+that cannot be read leaves the one in place. The command refuses while the
+record is **DNS only**, because anyone with a Cloudflare account could then
+name any address as theirs. If the record goes back to that, turn it off:
+`sudo openalgo-ctl cloudflare off <instance>`; `status` and `update.sh`
+remind you. The domain's other Cloudflare
 settings are in the user guide
 ([DNS and Cloudflare](../docs/user/own-server.md#dns-and-cloudflare)).
 
@@ -443,7 +447,7 @@ has only one.
 | `sudo openalgo-ctl setup-link [instance]` | Lock the setup form behind a one-time link and print the link (a new one replaces the last). Only while there is no account |
 | `sudo openalgo-ctl setup [instance]` | Create the OpenAlgo account here, over SSH, instead of on the site; on an account without two-factor sign-in, offers to turn it on |
 | `sudo openalgo-ctl two-factor off [instance]` | Turn two-factor sign-in off after the account's password, for a lost phone. `two-factor on` turns it on with a QR code in the terminal |
-| `sudo openalgo-ctl cloudflare on [instance]` | For a domain behind Cloudflare's proxy: limits and bans count your visitors, not Cloudflare. `cloudflare off` turns it off ([Cloudflare](#your-own-reverse-proxy)) |
+| `sudo openalgo-ctl cloudflare on [instance]` | For a domain behind Cloudflare's proxy: limits and bans count your visitors, not Cloudflare. `cloudflare off` turns it off; do that when the domain no longer goes through the proxy ([Cloudflare](#your-own-reverse-proxy)) |
 | `sudo openalgo-ctl reset [instance]` | Start fresh after a forgotten password (see [below](#your-login-setup-two-factor-sign-in-and-a-forgotten-password)) |
 
 `restart`, `backup`, `setup`, `two-factor` and `reset` stop a running

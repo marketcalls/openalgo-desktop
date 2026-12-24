@@ -121,6 +121,34 @@ pub struct Finished {
     pub total: i64,
     pub completed: i64,
     pub failed: i64,
+    pub notes: Notes,
+}
+
+/// What a trader should know about symbols that did download: the first one's
+/// note, and how many more have one.
+#[derive(Debug, Clone, Default)]
+pub struct Notes {
+    first: Option<String>,
+    more: usize,
+}
+
+impl Notes {
+    fn add(&mut self, symbol: &str, note: &str) {
+        if self.first.is_some() {
+            self.more += 1;
+        } else {
+            self.first = Some(format!("{symbol}: {note}"));
+        }
+    }
+
+    pub fn text(&self) -> Option<String> {
+        let first = self.first.clone()?;
+        Some(match self.more {
+            0 => first,
+            1 => format!("{first} The same goes for 1 more symbol."),
+            n => format!("{first} The same goes for {n} more symbols."),
+        })
+    }
 }
 
 #[async_trait]

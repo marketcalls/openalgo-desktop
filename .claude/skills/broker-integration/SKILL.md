@@ -213,7 +213,11 @@ call (web openalgo#2463).
   option's strike with every ".0" removed until web openalgo#2515
   (EURUSD 1.05 as `EURUSD29DEC2615CE`); it carries the strike as written
   now (`format_strike`), and the same carry-over moves rows saved under
-  the old text (`db::sqlite::symbol_renames::strike_text_renames`). Any
+  the old text (`db::sqlite::symbol_renames::strike_text_renames`).
+  AliceBlue's BSE names are the third case (#273): the day with its ordinal,
+  and no year in the year of expiry, so one old name can fit contracts of two
+  years. Such a rule also needs to know when the row was saved
+  (`ordinal_date_renames`). Any
   master change that alters an existing instrument's OpenAlgo symbol needs
   such a rule, derived from the stored master alone.
 - **A symbol search that finds HFCL proves nothing about its symbol.**

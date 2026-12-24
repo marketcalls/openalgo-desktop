@@ -17,7 +17,7 @@ use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Default)]
 struct Xts {
@@ -25,6 +25,8 @@ struct Xts {
     posts: Mutex<Vec<Value>>,
     /// The order book shows the orders it took.
     shows: AtomicBool,
+    /// When the order book was read.
+    reads: Mutex<Vec<Instant>>,
 }
 
 impl Xts {
@@ -51,6 +53,9 @@ fn answer(xts: &Xts, line: &str, body: &str) -> Option<(u16, String)> {
     if line.starts_with("POST /interactive/orders") {
         xts.posts.lock().push(serde_json::from_str(body).unwrap());
         return None;
+    }
+    if line.starts_with("GET /interactive/orders") {
+        xts.reads.lock().push(Instant::now());
     }
     let mut rows = vec![row(1, "openalgo"), row(2, "454845"), row(3, "")];
     if xts.shows.load(Ordering::SeqCst) {
@@ -127,6 +132,34 @@ async fn an_order_missing_from_the_book_stays_uncertain_with_its_tag() {
         other => panic!("{other:?}"),
     }
     assert_eq!(xts.tags().len(), 1, "never sent twice");
+}
+
+/// Symphony's documents allow one read of the order book a second. Two orders
+/// whose answers are lost together share it, or most of their reads would be
+/// refused and take the trader's own order book with them.
+#[tokio::test]
+async fn the_order_book_is_read_once_a_second_while_looking() {
+    let xts = Arc::new(Xts::default());
+    let b = broker(&xts, Duration::from_millis(2500)).await;
+    let (auth, order) = (auth(), order());
+    let (one, two) = tokio::join!(
+        placing(b.place_order(&auth, &order)),
+        placing(b.place_order(&auth, &order))
+    );
+    for placed in [one, two] {
+        let outcome = classify(&placed);
+        assert!(
+            matches!(outcome, PlaceOutcome::Uncertain { .. }),
+            "{outcome:?}"
+        );
+    }
+    let reads = xts.reads.lock().clone();
+    assert!((2..=3).contains(&reads.len()), "{} reads", reads.len());
+    for pair in reads.windows(2) {
+        let gap = pair[1] - pair[0];
+        assert!(gap > Duration::from_millis(900), "{gap:?}");
+    }
+    assert_eq!(xts.tags().len(), 2, "never sent twice");
 }
 
 /// Close-all's exits go out the same way: a lost answer is looked up, not

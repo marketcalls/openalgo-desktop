@@ -4,6 +4,7 @@
 //! the connected broker in the app and by a scripted broker in tests.
 
 use crate::brokers::types::{Candle, HistoryRequest, QuoteKey};
+use crate::error::AppError;
 use crate::events::{Event, EventBus};
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -15,13 +16,41 @@ use std::sync::{Arc, Weak};
 pub const BROKER_NOT_CONNECTED: &str =
     "Your broker is not connected. Sign in to your broker, then download the data again.";
 
+/// Why a fetch gave no candles.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchError {
+    /// In the trader's words.
+    pub message: String,
+    /// The broker holds none of the days asked for on the trader's plan. It
+    /// answers the same every time, and says nothing about other days.
+    pub not_held: bool,
+}
+
+impl From<String> for FetchError {
+    fn from(message: String) -> Self {
+        Self {
+            message,
+            not_held: false,
+        }
+    }
+}
+
+impl From<AppError> for FetchError {
+    fn from(e: AppError) -> Self {
+        Self {
+            message: e.client_message(),
+            not_held: matches!(e, AppError::NotFound(_)),
+        }
+    }
+}
+
 /// Broker history for one symbol and date range.
 #[async_trait]
 pub trait HistorySource: Send + Sync {
     /// `Err(trader message)` when downloads cannot run right now.
     fn ready(&self) -> Result<(), String>;
 
-    /// Candles, or a trader-facing reason they could not be fetched.
+    /// Candles, or the reason they could not be fetched.
     async fn fetch(
         &self,
         symbol: &str,
@@ -29,7 +58,7 @@ pub trait HistorySource: Send + Sync {
         interval: &str,
         start: NaiveDate,
         end: NaiveDate,
-    ) -> Result<Vec<Candle>, String>;
+    ) -> Result<Vec<Candle>, FetchError>;
 }
 
 /// Socket.IO pushes (`historify_*`).
@@ -71,7 +100,7 @@ impl HistorySource for BrokerSource {
         interval: &str,
         start: NaiveDate,
         end: NaiveDate,
-    ) -> Result<Vec<Candle>, String> {
+    ) -> Result<Vec<Candle>, FetchError> {
         let ctx: Arc<AppState> = self
             .ctx
             .upgrade()
@@ -98,7 +127,7 @@ impl HistorySource for BrokerSource {
                     interval,
                     e
                 );
-                e.client_message()
+                FetchError::from(e)
             })
     }
 }

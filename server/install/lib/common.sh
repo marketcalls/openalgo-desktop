@@ -1950,17 +1950,37 @@ cloudflare_off() {
     log_message "${instance}: Cloudflare is off; nginx counts the address each request comes from." "$GREEN"
 }
 
-# What nginx reads the visitor from, set against what <domain>'s DNS says:
-# a line for the trader when the two do not fit.
+# What nginx reads the visitor from, set against how <domain> reaches this
+# server: a line for the trader when the two do not fit. On without the
+# proxy is not safe: anyone with a Cloudflare account can send requests from
+# Cloudflare's addresses (a Worker) that name any visitor they like. Only its
+# proxy sets that name itself.
 cloudflare_note() {
-    local instance="$1" domain="$2"
+    local instance="$1" domain="$2" route
+    route=$(domain_route "$domain")
     if [ -f "$(cloudflare_file "$instance")" ]; then
-        domain_behind_cloudflare "$domain" \
-            || log_message "${domain} does not go through Cloudflare's proxy, and nginx is set for it: harmless, and right if you are about to turn the proxy on. Else: sudo openalgo-ctl cloudflare off ${instance}" "$YELLOW"
-    elif domain_behind_cloudflare "$domain" \
+        case "$route" in
+            direct) log_message "NOT SAFE: Cloudflare is on for ${instance}, but ${domain} does not go through Cloudflare's proxy (its record is DNS only). A stranger can now choose the address OpenAlgo counts for them, so request limits do not hold them, and they can use up the sign-in attempts of your address. Turn it off now: sudo openalgo-ctl cloudflare off ${instance}" "$RED" ;;
+            unknown) log_message "Cloudflare is on for ${instance}, and this server cannot see whether ${domain} goes through Cloudflare's proxy (${OPENALGO_HOSTS_FILE} here answers for the name, or DNS does not). If its record is DNS only, a stranger can choose the address OpenAlgo counts for them; then turn it off: sudo openalgo-ctl cloudflare off ${instance}" "$YELLOW" ;;
+        esac
+    elif [ "$route" = proxied ] \
         && ! grep -rEiqs '^[[:space:]]*real_ip_header[[:space:]]+CF-Connecting-IP[[:space:]]*;' "${NGINX_ETC}/nginx.conf" "${NGINX_ETC}/conf.d" "${NGINX_AVAILABLE}/openalgo-${instance}"; then
         log_message "${domain} goes through Cloudflare's proxy, so request limits, sign-in attempts and bans count Cloudflare's addresses, not your visitors'. To count your visitors: sudo openalgo-ctl cloudflare on ${instance}" "$YELLOW"
     fi
+}
+
+# Stops unless <domain> goes through Cloudflare's proxy, which is when
+# Cloudflare may say who the visitor is (cloudflare_note). Where this server
+# cannot see it, the trader says so.
+require_cloudflare_proxy() {
+    local instance="$1" domain="$2" on=""
+    [ ! -f "$(cloudflare_file "$instance")" ] || on=" It is on already, which is not safe now: sudo openalgo-ctl cloudflare off ${instance}"
+    case "$(domain_route "$domain")" in
+        proxied) ;;
+        direct) die "${domain} does not go through Cloudflare's proxy (its record is DNS only), and with this on a stranger could then choose the address OpenAlgo counts for them. Nothing was changed.${on} To use Cloudflare's proxy, first set the record to Proxied (orange cloud) in Cloudflare, wait about five minutes, then run this again." ;;
+        *) ask_yes_no "This server cannot see whether ${domain} goes through Cloudflare's proxy (${OPENALGO_HOSTS_FILE} here answers for the name, or DNS does not). Does Cloudflare show its record as Proxied (orange cloud)?" n \
+            || die "Nothing was changed.${on} Turn this on only while the record of ${domain} is Proxied (orange cloud) in Cloudflare: with DNS only, a stranger could choose the address OpenAlgo counts for them." ;;
+    esac
 }
 
 # Whether <address> is in one of the networks that follow it.
@@ -1979,6 +1999,22 @@ domain_behind_cloudflare() {
         address_in_ranges "$address" $OPENALGO_CLOUDFLARE_RANGES && return 0
     done
     return 1
+}
+
+# How <domain> reaches this server: "proxied" through Cloudflare, "direct",
+# or "unknown" where DNS does not say: no answer, or this server's own hosts
+# file has the name (cloud images put it there with the hostname).
+OPENALGO_HOSTS_FILE=/etc/hosts
+domain_route() {
+    if domain_behind_cloudflare "$1"; then
+        echo proxied
+    elif awk -v name="$1" '{ sub(/#.*/, ""); for (i = 2; i <= NF; i++) if (tolower($i) == tolower(name)) found = 1 }
+            END { exit !found }' "$OPENALGO_HOSTS_FILE" 2>/dev/null \
+        || ! getent ahosts "$1" > /dev/null 2>&1; then
+        echo unknown
+    else
+        echo direct
+    fi
 }
 
 # The proxy addresses among <sources> (an nginx site's set_real_ip_from

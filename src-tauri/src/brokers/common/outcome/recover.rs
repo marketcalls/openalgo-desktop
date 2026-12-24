@@ -2,9 +2,10 @@
 //! with (web `_recover_order_by_tag`: Zerodha openalgo#2305, Kotak #2552).
 //!
 //! The order is never sent again: only the order book is read, for a short
-//! window, every 250 ms. Found, the placement is accepted with the broker's
-//! order id; not found, it stays uncertain (`with_client_tag`) for the
-//! trader and the order reconciler.
+//! window, every 250 ms or as often as `read_book` lets it (XTS paces its
+//! reads to the documented rate). Found, the placement is accepted with the
+//! broker's order id; not found, it stays uncertain (`with_client_tag`) for
+//! the trader and the order reconciler.
 
 use crate::brokers::types::TaggedOrder;
 use crate::error::Result;

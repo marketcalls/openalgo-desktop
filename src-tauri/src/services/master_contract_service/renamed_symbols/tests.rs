@@ -293,3 +293,81 @@ async fn held_quantities_follow_an_option_to_its_strike_as_written() {
     let legs = book.get_strategy_legs(Some("u"), Some("sail")).unwrap();
     assert_eq!(legs[0]["symbol"], "SAIL29DEC26100.05CE", "{legs:?}");
 }
+
+/// AliceBlue's master from its own list (#273), read on 24 December 2026.
+fn aliceblue_master() -> Vec<crate::brokers::types::SymbolData> {
+    use crate::brokers::aliceblue::master_contract::parse_exchange_csv;
+    let list = |file: &str, csv: &str| parse_exchange_csv(file, csv);
+    let mut rows = list(
+        "BFO",
+        include_str!("../../../../tests/fixtures/brokers/aliceblue/BFO.csv"),
+    );
+    rows.extend(list(
+        "CDS",
+        include_str!("../../../../tests/fixtures/brokers/aliceblue/CDS.csv"),
+    ));
+    rows
+}
+
+/// What 1.0.14 saved from AliceBlue's list follows the contract to its symbol
+/// of today, in the sandbox and the strategy book: BSE names with the day's
+/// ordinal, with and without the year (#273), and EURUSD 1.05, whose strike
+/// the list's own column gives as 15. A position of a contract that expired in
+/// an earlier year stays where it is. A desktop deviation: the web moves
+/// nothing.
+#[tokio::test]
+async fn held_quantities_follow_aliceblues_contracts_to_their_symbols() {
+    let aliceblue = Arc::new(MockBroker::new("aliceblue"));
+    *aliceblue.master.lock() = Some(Ok(aliceblue_master()));
+    let now = chrono_tz::Asia::Kolkata
+        .with_ymd_and_hms(2026, 12, 24, 10, 0, 0)
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let aliceblue: Arc<dyn Broker> = aliceblue;
+    let t = build(BrokerRegistry::with(vec![aliceblue.clone()]), now);
+    let user = t.ctx.sandbox.user_id().to_string();
+    let positions = [
+        ("SENSEX14thJAN2775800CE", "BFO", "2026-12-23 10:00:00"),
+        ("CANBK31stDEC112.5CE", "BFO", "2026-12-23 10:00:00"),
+        ("EURUSD29DEC2615CE", "CDS", "2026-12-23 10:00:00"),
+        ("APLAPOLLO31stDEC1340CE", "BFO", "2025-12-23 10:00:00"),
+    ];
+    t.ctx
+        .sandbox
+        .db()
+        .with_tx(|tx| {
+            for (symbol, exchange, at) in positions {
+                tx.execute(
+                    "INSERT INTO sandbox_positions (user_id, symbol, exchange, product, quantity,
+                       average_price, created_at, updated_at)
+                     VALUES (?1, ?2, ?3, 'NRML', 25, '10', ?4, ?4)",
+                    params![user, symbol, exchange, at],
+                )?;
+            }
+            Ok::<_, rusqlite::Error>(())
+        })
+        .unwrap();
+    let book = &t.ctx.strategy.book;
+    assert!(book
+        .record_order_tag("K1", "u", "sensex", "SENSEX28thJAN27FUT", "BFO", "NRML")
+        .unwrap());
+    book.apply_fill("K1", 25.0, 85000.0, "BUY")
+        .unwrap()
+        .unwrap();
+
+    download(&t.ctx, &aliceblue, &AuthToken::new("t"))
+        .await
+        .unwrap();
+
+    assert_eq!(
+        sandbox_symbols(&t, "sandbox_positions"),
+        [
+            "SENSEX14JAN2775800CE",
+            "CANBK31DEC26112.5CE",
+            "EURUSD29DEC261.05CE",
+            "APLAPOLLO31stDEC1340CE",
+        ]
+    );
+    let legs = book.get_strategy_legs(Some("u"), Some("sensex")).unwrap();
+    assert_eq!(legs[0]["symbol"], "SENSEX28JAN27FUT", "{legs:?}");
+}
