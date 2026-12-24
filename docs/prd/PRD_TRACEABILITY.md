@@ -497,7 +497,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-36 | `src/components/trading/PlaceOrderDialog.tsx` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-37 | `src/lib/trading/restingStops.ts` | [orders](../bdd/orders.feature) | 4 of 4 |
 | FR-ORD-38 | `src-tauri/src/server/run_to_end.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
-| FR-ORD-39 | `src-tauri/src/state.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 3 of 3 |
+| FR-ORD-39 | `src-tauri/src/state.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 5 of 5 |
 | FR-ORD-40 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-41 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-42 | `src-tauri/src/strategy/reconcile.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |

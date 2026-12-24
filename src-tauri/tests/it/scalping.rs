@@ -9,14 +9,14 @@ use axum::http::{Method, Request, StatusCode};
 use chrono::TimeZone;
 use openalgo_desktop_lib::brokers::common::streaming::MarketEvent;
 use openalgo_desktop_lib::brokers::common::symbols::SymbolResolver;
-use openalgo_desktop_lib::brokers::mock::MockCall;
+use openalgo_desktop_lib::brokers::mock::{MockCall, PlaceGate};
 use openalgo_desktop_lib::brokers::types::Position;
 use openalgo_desktop_lib::clock::Clock;
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
 use openalgo_desktop_lib::scalping::monitor::{
-    chunks, MonitorDeps, RiskMonitor, BOOK_LAG_GRACE_MS,
+    chunks, ExitAttempt, MonitorDeps, RiskMonitor, BOOK_LAG_GRACE_MS,
 };
 use openalgo_desktop_lib::scalping::store::{SlUpsert, Store};
 use openalgo_desktop_lib::services::order_reconciler::BookSnapshot;
@@ -1386,6 +1386,140 @@ async fn quitting_while_an_exit_is_in_flight_never_sends_it_again() {
         m.gw.placed.lock().is_empty(),
         "never sent again while its outcome is unknown"
     );
+}
+
+/// Quits, and waits a second in which the order at the broker holds it.
+async fn quit_waits(h: &H) -> tokio::task::JoinHandle<()> {
+    let ctx = h.ctx.clone();
+    let quit = tokio::spawn(async move { ctx.shutdown().await });
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    assert!(!quit.is_finished(), "the quit left an order on its way");
+    quit
+}
+
+/// The order at the broker is answered and the quit ends.
+async fn quit_ends(gate: &PlaceGate, quit: tokio::task::JoinHandle<()>) {
+    gate.release.notify_one();
+    tokio::time::timeout(Duration::from_secs(30), quit)
+        .await
+        .expect("the quit never ended")
+        .unwrap();
+}
+
+/// The exit orders on the only stop's row, as the next start reads them.
+fn exit_on_row(store: &Store) -> ExitAttempt {
+    let rows = store.active_sl(None).unwrap();
+    serde_json::from_str(rows[0].exit_attempt.as_deref().unwrap()).unwrap()
+}
+
+/// OpenAlgo is closed while the first of three exit orders of one stop is at
+/// the broker: all three are sent, and each answer is on the stop's row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_split_stop_exit_under_way_at_a_quit_is_sent_whole() {
+    let h = H::new().await;
+    let chunk = freeze_chunk();
+    let net = 2 * chunk + 65;
+    let held = pos(OPT, "NFO", "MIS", i32::try_from(net).unwrap());
+    *h.mock.positions.lock() = Some(Ok(vec![held]));
+    let stop = SlUpsert {
+        quantity: Some(net),
+        ..leg("live")
+    };
+    h.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    let monitor = h.ctx.scalping.monitor.clone();
+    monitor.sync().await;
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    monitor.process_tick(OPT, "NFO", 90.0).await;
+    tokio::time::timeout(Duration::from_secs(20), gate.entered.notified())
+        .await
+        .expect("the exit reached the broker");
+    *h.mock.place_gate.lock() = None;
+    let quit = quit_waits(&h).await;
+    quit_ends(&gate, quit).await;
+    let sent: Vec<i64> = placed(&h).iter().map(|(_, q)| *q).collect();
+    assert_eq!(sent, [chunk, chunk, 65], "a part of the position is open");
+    let a = exit_on_row(&h.ctx.scalping.store);
+    assert!(
+        a.children.len() == 3 && a.children.iter().all(|c| c.order_id.is_some()),
+        "{:?}",
+        a
+    );
+}
+
+/// The quit waits for an order of the page: a stop reached meanwhile is
+/// still sent and recorded.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stop_still_protects_while_a_quit_waits_for_another_order() {
+    let h = H::new().await;
+    *h.mock.positions.lock() = Some(Ok(vec![pos(OPT, "NFO", "MIS", 65)]));
+    h.ctx.scalping.store.upsert_sl(&leg("live")).unwrap();
+    let monitor = h.ctx.scalping.monitor.clone();
+    monitor.sync().await;
+    let (cookie, csrf) = session(&h);
+    let page = req(
+        Method::POST,
+        "/scalping/api/order",
+        Some(page_entry()),
+        Some(&cookie),
+        Some(&csrf),
+    );
+    let order = call(&h, page);
+    tokio::pin!(order);
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    tokio::select! {
+        _ = &mut order => panic!("the order was not held at the broker"),
+        _ = gate.entered.notified() => {}
+    }
+    *h.mock.place_gate.lock() = None;
+    let quit = quit_waits(&h).await;
+    monitor.process_tick(OPT, "NFO", 90.0).await;
+    let exit = [("SELL".to_string(), 65)];
+    assert!(
+        within(Duration::from_secs(5), || placed(&h) == exit).await,
+        "the stop was not sent: {:?}",
+        placed(&h)
+    );
+    quit_ends(&gate, quit).await;
+    let (status, body) = order.await;
+    assert_eq!(status, StatusCode::OK, "{}", body);
+    assert_eq!(placed(&h).len(), 2, "{:?}", placed(&h));
+    let a = exit_on_row(&h.ctx.scalping.store);
+    assert!(a.children[0].order_id.is_some(), "{:?}", a);
+}
+
+/// Once the quit's wait is over no exit begins, whatever the price, and
+/// nothing starts the monitor again. An exit without an answer at the
+/// deadline is ended; it stays on the stop's row for the next start.
+#[tokio::test]
+async fn no_exit_begins_once_a_quits_wait_is_over() {
+    let deadline = || tokio::time::Instant::now() + Duration::from_millis(200);
+    let m = monitor();
+    m.store.upsert_sl(&leg("live")).unwrap();
+    m.mon.sync().await;
+    m.mon.finish(deadline()).await;
+    m.mon.process_tick(OPT, "NFO", 90.0).await;
+    m.mon.wait_idle().await;
+    assert!(m.gw.placed.lock().is_empty(), "an exit began after it");
+    m.mon.start();
+    assert!(!m.mon.is_running(), "started again");
+
+    let m = monitor();
+    m.store.upsert_sl(&leg("live")).unwrap();
+    m.mon.sync().await;
+    *m.gw.delay_ms.lock() = 60_000;
+    m.mon.process_tick(OPT, "NFO", 90.0).await;
+    tokio::time::timeout(Duration::from_secs(60), m.gw.placing.notified())
+        .await
+        .expect("the exit reached the broker");
+    tokio::time::timeout(Duration::from_secs(10), m.mon.finish(deadline()))
+        .await
+        .expect("the quit waits past its deadline");
+    assert_eq!(m.mon.task_count(), 0);
+    let a = exit_on_row(&m.store);
+    assert_eq!(a.children.len(), 1, "{:?}", a);
+    assert!(a.children[0].order_id.is_none(), "{:?}", a);
 }
 
 /// Review P1-5: an exit the broker accepted that its order book no longer

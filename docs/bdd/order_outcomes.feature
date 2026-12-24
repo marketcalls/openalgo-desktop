@@ -241,6 +241,25 @@ Feature: What became of an order
     Then the exit of the second leg is sent too
     And both are recorded with the broker's id
 
+  # Source: src-tauri/src/scalping/monitor/mod.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_split_stop_exit_under_way_at_a_quit_is_sent_whole"
+  @FR-ORD-39
+  Scenario: OpenAlgo is quit while a scalping stop is closing its position
+    Given a stop whose exit needs three orders, the first of them at the broker
+    When OpenAlgo is quit
+    Then the other two orders are sent too
+    And every answer is recorded with the stop
+
+  # Source: src-tauri/src/state.rs
+  # Test: src-tauri/tests/it/scalping.rs "a_stop_still_protects_while_a_quit_waits_for_another_order"
+  # Test: src-tauri/tests/it/scalping.rs "no_exit_begins_once_a_quits_wait_is_over"
+  @FR-ORD-39
+  Scenario: A scalping stop is reached while OpenAlgo closes
+    Given OpenAlgo is quit and waits for another order on its way
+    When the price reaches a scalping stop
+    Then the exit is sent and recorded
+    But once nothing is on its way any more, no exit begins
+
   # Source: src-tauri/src/state.rs
   # Test: src-tauri/tests/it/strategy/quit.rs "once_closing_a_due_square_off_is_sent_and_a_due_start_is_not_made"
   # Test: src-tauri/src/flow/triggers/tests/monitor_runs.rs "nothing_fires_and_nothing_is_spent_once_openalgo_is_closing"

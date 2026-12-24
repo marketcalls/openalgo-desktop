@@ -695,6 +695,9 @@ impl AppState {
             self.trading.runner.finish(deadline),
             self.chartink.finish(deadline),
         );
+        // The scalping stops protect until here; now the exits on their way
+        // are sent and recorded, and none begins any more.
+        self.scalping.monitor.finish(deadline).await;
         // The scheduler, the monitors and their runs (which ends the runs).
         self.flow.triggers().stop().await;
         self.flow.stop_all(crate::flow::STOP_GRACE).await;

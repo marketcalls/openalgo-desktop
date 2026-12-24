@@ -88,9 +88,10 @@ use this version, update macOS first, or use OpenAlgo web. On macOS 13.0 to
   closed. Now every request is carried out to its end and recorded.
 - **Quitting OpenAlgo no longer cuts a square-off in half.** If you quit while
   a strategy was closing its position, the first leg could be closed and the
-  others left open. Now OpenAlgo starts nothing new and waits up to 18 seconds
-  for the orders on their way: every exit is sent, and your broker's answers
-  are recorded. With no order on its way it quits at once.
+  others left open; a scalping stop that exits in several orders could send
+  only the first of them. Now OpenAlgo starts nothing new and waits up to 18
+  seconds for the orders on their way: every exit is sent, and your broker's
+  answers are recorded. With no order on its way it quits at once.
 - **After a crash, OpenAlgo looks for a strategy order that was on its way**
   in your broker's order book, and never sends it again by itself. When it
   cannot tell which order it was, as with Zerodha, Angel One, Kotak and the

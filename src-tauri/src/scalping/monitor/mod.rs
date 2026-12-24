@@ -31,6 +31,13 @@
 //!   on while a live leg is open cannot divert its exit into the sandbox.
 //!   (The web skips such an exit and re-reads the toggle; see the module
 //!   notes in `mod.rs`.)
+//! * **At a quit the stops are the last to rest.** While the other owners of
+//!   orders finish theirs (`AppState::shutdown`), every tick is still
+//!   judged, and a stop that is reached sends its exit: that protects the
+//!   trader and opens nothing. Once they are done (`finish`) no exit begins,
+//!   and one on its way sends every order of a split and records each
+//!   answer, by the deadline all of them share. One still being sent then is
+//!   ended: it is on the stop's row and followed at the next start.
 //! * Trailing moves and clears are pushed as `scalping_sl_update` with the
 //!   web payload.
 //!
@@ -50,9 +57,10 @@ use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::clock::Clock;
 use crate::events::subscribers::socketio::UiEmitter;
-use crate::risk::{evaluate_position, BreachReason, PositionRisk, Side, TrailMode};
+use crate::risk::{evaluate_position, PositionRisk, Side, TrailMode};
 use crate::services::batch_order_service::{split_chunks, MAX_SPLIT_ORDERS};
 use crate::services::freeze_qty_service::FreezeLimits;
+use crate::services::lifecycle::drain;
 use crate::services::order_reconciler::AbsenceTracker;
 use crate::strategy::dispatch::{Book, BookOrder, OrderGateway, RunMode};
 use crate::strategy::tick_feed::{Key, PriceSource};
@@ -65,6 +73,7 @@ use std::sync::Arc;
 use tokio::sync::Notify;
 use tokio::task::JoinSet;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 mod attempt;
 mod consumer;
@@ -323,6 +332,9 @@ pub struct RiskMonitor {
     sync_wanted: Notify,
     tasks: Mutex<JoinSet<()>>,
     running: Mutex<Option<CancellationToken>>,
+    /// The exits begun, each from its claim until its orders are sent and
+    /// recorded. A quit closes it, and no exit begins after that.
+    exiting: TaskTracker,
     /// Serialises syncs so subscription diffs never interleave.
     sync_lock: tokio::sync::Mutex<()>,
     /// Reads that missed an unconfirmed exit order (pruned every pass).
@@ -370,6 +382,7 @@ impl RiskMonitor {
             sync_wanted: Notify::new(),
             tasks: Mutex::new(JoinSet::new()),
             running: Mutex::new(None),
+            exiting: TaskTracker::new(),
             sync_lock: tokio::sync::Mutex::new(()),
             absence: AbsenceTracker::new(),
             alert: std::sync::OnceLock::new(),
@@ -441,10 +454,13 @@ impl RiskMonitor {
     /// stops. Beside it, what the stops' prices held from a broker session
     /// that ended is taken again (`tick_feed::keep_renewed`): a new session
     /// for the same broker does not end this one's run, so the sync alone
-    /// would never ask for them again.
+    /// would never ask for them again. Not once OpenAlgo is closing.
     pub fn start(self: &Arc<Self>) {
         {
             let mut running = self.running.lock();
+            if self.exiting.is_closed() {
+                return;
+            }
             if running.is_some() {
                 drop(running);
                 self.sync_wanted.notify_one();
@@ -467,6 +483,28 @@ impl RiskMonitor {
             }
         }
         self.sync_wanted.notify_one();
+    }
+
+    /// A quit, once every other owner of orders has finished: no exit
+    /// begins from here on, and the ones on their way go on until
+    /// `deadline`.
+    pub async fn finish(&self, deadline: tokio::time::Instant) {
+        {
+            // Under the lock an exit is claimed in: none is claimed later.
+            let _claims = self.inner.lock();
+            self.exiting.close();
+        }
+        if let Some(t) = self.running.lock().take() {
+            t.cancel();
+        }
+        let sent = tokio::time::timeout_at(deadline, self.exiting.wait()).await;
+        if sent.is_err() {
+            tracing::error!(
+                "OpenAlgo closed while the exit of a scalping stop was still being sent. Check its position with your broker."
+            );
+        }
+        let mut tasks = std::mem::take(&mut *self.tasks.lock());
+        drain::finish_tasks(&mut tasks, deadline).await;
     }
 
     /// Stop every owned task, release every price subscription and forget
@@ -800,7 +838,7 @@ impl RiskMonitor {
             return;
         }
         let now = self.clock.now();
-        let mut exits: Vec<(String, Gen, SlState, Option<BreachReason>)> = Vec::new();
+        let mut exits = Vec::new();
         let mut persists: Vec<(String, Gen, bool)> = Vec::new();
         {
             let mut guard = self.inner.lock();
@@ -821,7 +859,7 @@ impl RiskMonitor {
                 if decision.breached {
                     // The claim: in-flight marker and retry clock, written in
                     // the same hold as the check.
-                    if inner.inflight.contains(key) {
+                    if inner.inflight.contains(key) || self.exiting.is_closed() {
                         continue;
                     }
                     // Its earlier exit orders cannot be read: never sent
@@ -843,7 +881,9 @@ impl RiskMonitor {
                     }
                     inner.inflight.insert(key.clone());
                     inner.last_exit.insert(key.clone(), now);
-                    exits.push((key.clone(), leg.gen, leg.sl.clone(), decision.reason));
+                    let sending = self.exiting.token();
+                    let claim = (key.clone(), leg.gen, leg.sl.clone(), decision.reason);
+                    exits.push((claim, sending));
                     continue;
                 }
                 let moved = decision.stop_price != leg.sl.current_sl
@@ -867,9 +907,10 @@ impl RiskMonitor {
             }
         }
         // Decided under the lock; the work it calls for happens after.
-        for (key, gen, sl, reason) in exits {
+        for ((key, gen, sl, reason), sending) in exits {
             let me = self.clone();
             self.spawn(async move {
+                let _sending = sending;
                 me.run_exit(key, gen, sl, reason, ltp).await;
             });
         }

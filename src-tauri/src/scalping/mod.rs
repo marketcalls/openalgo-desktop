@@ -23,7 +23,8 @@
 //!
 //! Lifecycle: the monitor starts when a broker session starts and stops
 //! (task aborted, subscriptions released, legs forgotten) when it ends, by a
-//! bus subscriber, and on app shutdown.
+//! bus subscriber, and on app shutdown, once the exits on their way are sent
+//! (`RiskMonitor::finish`).
 
 pub mod monitor;
 pub mod service;
