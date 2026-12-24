@@ -378,9 +378,12 @@ Feature: Strategy module and risk management
     Then every alert to that webhook is refused, whatever it contains
     And alerts are taken again only after the trader unlocks it
 
-  # Source: src-tauri/src/server/routes/strategy_module.rs
-  # Test: none
-  @FR-RMS-32 @no-automated-test
+  # Source: src-tauri/src/strategy/engine/kill_switch.rs
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "the_kill_switch_closes_an_open_sandbox_run"
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "the_kill_switch_closes_a_live_run_at_the_broker_whatever_the_mode_switch_says"
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "the_webhook_is_locked_before_the_exits_are_sent"
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_refused_exit_is_told_and_pressing_again_closes_the_rest"
+  @FR-RMS-32
   Scenario: The kill switch closes the open run
     Given a running strategy with open legs
     When the trader uses the kill switch
@@ -397,6 +400,16 @@ Feature: Strategy module and risk management
     Then the strategy <result>
 
     Examples:
+  # Source: src-tauri/src/strategy/engine/kill_switch.rs
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_start_still_placing_its_legs_sends_no_more_entries"
+  # Test: src-tauri/tests/it/strategy/kill_switch.rs "a_run_opened_as_the_switch_is_used_is_stopped_too"
+  @FR-RMS-32
+  Scenario: The kill switch is used while a run is starting
+    Given a strategy whose start is still sending its entries
+    When the trader uses the kill switch
+    Then no further entry is sent
+    And the legs already entered are exited
+
       | when                | result             |
       | within 60 seconds   | is started once    |
       | at 09:22 IST        | is not started     |

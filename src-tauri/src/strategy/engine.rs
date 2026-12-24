@@ -7,10 +7,11 @@
 //! close_leg    exit one leg; the run continues with the rest
 //! process_tick decide risk on a price, then act on what was decided
 //! apply_fill   record a fill against the exact position it belongs to
+//! kill_switch  lock the webhook, then stop the open run
 //! ```
 //!
 //! Each stage lives in its own child module: `start`, `fills`, `exits`,
-//! `stop` and `ticks`.
+//! `stop`, `kill_switch` and `ticks`.
 //!
 //! Load-bearing orderings, kept from the web:
 //!
@@ -25,6 +26,8 @@
 //!   managed and the next breach, stop retry or close tries again
 //!   (`exits::record_exit`, P2-6).
 //! * A leg whose entry was accepted but not filled is never exited.
+//! * No entry is sent once a stop was asked for, also while a start is still
+//!   placing its legs (`start::place_entries`).
 //! * A rejected exit releases its claim; a stop whose exits were refused
 //!   leaves the run open and managed.
 //! * A leg is closed by its fill arriving, not by its exit being placed.
@@ -39,6 +42,7 @@ use serde_json::{json, Value};
 mod exits;
 mod fills;
 pub(crate) use fills::FillOutcome;
+mod kill_switch;
 mod start;
 mod stop;
 mod ticks;
