@@ -80,6 +80,9 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 - **Historify: an incremental download gets the new days also when it starts
   before your Fyers plan's history.** The refused older days ended it every
   time. A schedule's run history names the days your plan does not hold.
+- **An unconfirmed order that is in your broker's book after all**: the Health
+  page says to manage it at the broker, and when it can be marked as not
+  placed. It used to say that OpenAlgo picks the order up.
 - **Fyers: quotes are read while a chart of many years loads.** The chart uses
   at most 40 of the Standard plan's 50 market data requests a minute.
 - **Zebu: SENSEX and BANKEX are listed** (#271).

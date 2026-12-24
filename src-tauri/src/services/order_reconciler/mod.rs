@@ -423,7 +423,7 @@ pub enum Absence {
 /// The trader-facing text of a held order.
 pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
     format!(
-        "{}: the broker did not confirm the {} {} {} on {}, and it is not in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume.",
+        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
         what, u.action, u.quantity, u.symbol, u.exchange
     )
 }
@@ -595,7 +595,8 @@ impl OrderReconciler {
         let bound = |oid: &str| owned.contains(oid);
         // Tags are not relied on here: any row of the same order counts.
         if !matches!(find_placed(&rows, &u, &bound, false), Found::Absent) {
-            return Err("The broker's order book now shows an order that matches it, so it was not marked. OpenAlgo picks it up from the book; check the order book.".into());
+            // A broker whose book does not return the tag leaves it held.
+            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed.".into());
         }
         let trades = self
             .gateway
@@ -605,7 +606,7 @@ impl OrderReconciler {
                 "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.".to_string()
             })?;
         if Corroboration::from_books(&trades, &Value::Null).trade_seen(&u) {
-            return Err("The broker's trade book shows a matching trade, so it was not marked. Check the position at the broker.".into());
+            return Err("The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.".into());
         }
         Ok(())
     }

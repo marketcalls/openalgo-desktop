@@ -553,10 +553,16 @@ async fn not_placed_is_refused_while_the_books_show_the_order() {
     let (_, body) = a.get("/health/api/held-orders").await;
     let id = body["data"][0]["id"].clone();
     assert!(id.is_string(), "{}", body);
+    // What to do is said for both cases: there, and not there.
+    let told = body["data"][0]["message"].as_str().unwrap();
+    assert!(told.contains("mark it as not placed"), "{}", told);
+    assert!(told.contains("at the broker yourself"), "{}", told);
     let confirm = json!({"owner": "strategy", "id": id});
     let path = "/health/api/held-orders/not-placed";
 
-    // The order now shows in the book.
+    // The order now shows in the book, without the tag it was sent with (an
+    // XTS broker may leave it out): OpenAlgo does not take it for this one,
+    // so the trader is not told that it will.
     *a.mock.order_book.lock() = Some(Ok(vec![Order {
         order_id: "BRK-9".into(),
         exchange_order_id: None,
@@ -586,6 +592,9 @@ async fn not_placed_is_refused_while_the_books_show_the_order() {
         "{}",
         v
     );
+    let told = v["message"].as_str().unwrap();
+    assert!(told.contains("at the broker yourself"), "{}", told);
+    assert!(told.contains("the next trading day"), "{}", told);
 
     // The book cannot be read.
     *a.mock.order_book.lock() = Some(Err("The broker is busy".into()));
