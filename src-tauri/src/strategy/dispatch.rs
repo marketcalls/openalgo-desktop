@@ -17,7 +17,6 @@
 //! * **Broker authorisation is resolved per order**, never cached in run
 //!   state; when it is missing the order is refused and reported.
 
-use crate::brokers::common::outcome::PlaceOutcome;
 use crate::brokers::types::{Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
@@ -196,10 +195,6 @@ impl DispatchResult {
             }
         } else {
             let msg = reply.message();
-            let client_tag = match &reply.placement {
-                Some(PlaceOutcome::Uncertain { client_tag, .. }) => client_tag.clone(),
-                _ => None,
-            };
             Self {
                 ok: false,
                 broker_order_id: orderid,
@@ -210,7 +205,7 @@ impl DispatchResult {
                     msg
                 }),
                 uncertain: reply.is_uncertain(),
-                client_tag,
+                client_tag: reply.client_tag().map(str::to_string),
             }
         }
     }
