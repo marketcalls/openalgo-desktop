@@ -594,6 +594,7 @@ export default function SecurityDashboard() {
     // Refresh stats every 30 seconds
     const interval = setInterval(fetchStats, 30000)
     return () => clearInterval(interval)
+    // react-doctor-disable-next-line react-doctor/exhaustive-deps -- mount-only: the helpers use only state setters and useBookRead's memoised read, which never change
   }, [])
 
   const fetchDashboardData = async () => {
