@@ -439,6 +439,30 @@ fn a_new_day_clears_the_old_one_and_reads_the_close_again_once() {
     assert!(closes_due(&mut f).is_empty());
 }
 
+/// A symbol subscribed before the session has no candle yet, and the close read
+/// then can be the day before's. The day's first candle asks for it once more;
+/// one that comes with the subscription does not.
+#[tokio::test(start_paused = true)]
+async fn a_close_read_before_the_day_began_is_read_again() {
+    let mut early = holding(reliance(FeedMode::Quote));
+    read_close(&mut early, Some(1220.0));
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    early.heard(vec![fast(DAY, 1227.3)]);
+    assert!(closes_due(&mut early).is_empty(), "no day began yet");
+    early.heard(vec![candle(DAY, Some(1230.0), None, None)]);
+    let events = read_close(&mut early, Some(1235.0));
+    assert_eq!(tick(&events).close, 1235.0);
+    tokio::time::sleep(Duration::from_secs(3600)).await;
+    early.heard(vec![candle(DAY, Some(1230.0), None, None)]);
+    assert!(closes_due(&mut early).is_empty(), "once");
+
+    let mut later = holding(reliance(FeedMode::Quote));
+    read_close(&mut later, Some(1235.0));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    later.heard(vec![candle(DAY, Some(1230.0), None, None)]);
+    assert!(closes_due(&mut later).is_empty(), "the day was under way");
+}
+
 #[test]
 fn a_symbol_without_a_previous_close_is_asked_for_once() {
     let mut f = holding(reliance(FeedMode::Quote));

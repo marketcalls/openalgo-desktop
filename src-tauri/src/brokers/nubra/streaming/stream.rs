@@ -6,6 +6,13 @@ use super::market_frames::{Book, Item, Said};
 use crate::brokers::common::streaming::{
     now_ms, FeedEvent, FeedMode, NormalizedDepth, NormalizedTick, QuoteField,
 };
+use std::time::Duration;
+use tokio::time::Instant;
+
+/// A symbol's first candle that comes later than this after its previous close
+/// was asked for may be the beginning of a day. Of one already under way Nubra
+/// sends the candle with the subscription.
+const CURRENT_CANDLE: Duration = Duration::from_secs(60);
 
 /// Ordered as the web sends their commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -130,6 +137,8 @@ pub(super) struct Stream {
     day: Day,
     book: Option<(i64, Book)>,
     previous_close: PreviousClose,
+    /// When the previous close was last asked for.
+    close_asked: Option<Instant>,
 }
 
 impl Stream {
@@ -142,6 +151,7 @@ impl Stream {
             day: Day::default(),
             book: None,
             previous_close: PreviousClose::Due,
+            close_asked: None,
         }
     }
 
@@ -184,6 +194,7 @@ impl Stream {
     pub(super) fn read_close(&mut self) -> Option<Instrument> {
         self.close_due().then(|| {
             self.previous_close = PreviousClose::Reading;
+            self.close_asked = Some(Instant::now());
             self.instrument.clone()
         })
     }
@@ -249,6 +260,8 @@ impl Stream {
                 if is_news(&mut self.day.at, at) {
                     if last != 0 && at > last {
                         self.start_day(at);
+                    } else if last == 0 && self.close_is_older_than_the_day() {
+                        self.previous_close = PreviousClose::Due;
                     }
                     overlay(&mut self.day.open, open);
                     overlay(&mut self.day.high, high);
@@ -268,6 +281,14 @@ impl Stream {
         };
         self.stats.volume = None;
         self.previous_close = PreviousClose::Due;
+    }
+
+    /// Whether the close was asked for before the day whose first candle has
+    /// just come may have begun. It can be the day before's then, and the web
+    /// shows that one until the next connection.
+    fn close_is_older_than_the_day(&self) -> bool {
+        self.close_asked
+            .is_some_and(|asked| asked.elapsed() > CURRENT_CANDLE)
     }
 
     /// What `changed` publishes: the price and quote as far as they are known,
