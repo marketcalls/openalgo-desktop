@@ -1,6 +1,7 @@
 //! Owned tasks, bounded registries, subscriptions released.
 
 use super::*;
+use crate::log_support::{self, Capturing};
 use openalgo_desktop_lib::strategy::tick_feed::{Key, PriceSource, TickFeed};
 use parking_lot::Mutex;
 use std::sync::Arc;
@@ -264,33 +265,12 @@ async fn a_new_broker_session_takes_a_runs_prices_again() {
 #[derive(Clone, Default)]
 struct Logged(Arc<Mutex<Vec<u8>>>);
 
-/// Keeps a `Logged` capture installed.
-struct Capturing {
-    _guard: tracing::subscriber::DefaultGuard,
-    /// While only one subscriber is registered in the process, tracing
-    /// decides whether a log line is wanted from the subscriber of the
-    /// thread that reaches it first, and keeps that answer: a line another
-    /// test's thread logged first (with no subscriber, so "never") was then
-    /// never captured here. With a second one registered it asks on every
-    /// line.
-    _second: tracing::Dispatch,
-}
-
 impl Logged {
     fn capture() -> (Self, Capturing) {
-        let second = tracing::Dispatch::new(tracing::subscriber::NoSubscriber::default());
         let log = Logged::default();
         let writer = log.clone();
-        let subscriber = tracing_subscriber::fmt()
-            .with_max_level(tracing::Level::INFO)
-            .with_ansi(false)
-            .with_writer(move || writer.clone())
-            .finish();
-        let capturing = Capturing {
-            _guard: tracing::subscriber::set_default(subscriber),
-            _second: second,
-        };
-        (log, capturing)
+        let on = log_support::capture(tracing::Level::INFO, move || writer.clone());
+        (log, on)
     }
 
     fn text(&self) -> String {

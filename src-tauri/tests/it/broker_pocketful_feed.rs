@@ -5,6 +5,7 @@
 //! fails, an upgrade refused and an update that cannot be read are each
 //! logged without it. Every line at every level is captured and searched.
 
+use crate::log_support;
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::streaming::{
     FeedMode, FeedSubscription, Message, OrderFeed,
@@ -165,12 +166,7 @@ async fn no_access_token_reaches_a_log() {
     // One thread: every task the managers spawn logs to this subscriber.
     let log = Captured::default();
     let writer = log.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_max_level(tracing::Level::TRACE)
-        .with_ansi(false)
-        .with_writer(move || writer.clone())
-        .finish();
-    let _guard = tracing::subscriber::set_default(subscriber);
+    let _capturing = log_support::capture(tracing::Level::TRACE, move || writer.clone());
 
     let closed = format!("ws://127.0.0.1:{}", closed_port());
     run_feeds(&closed, &["reconnecting"], &log).await;
