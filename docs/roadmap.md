@@ -170,25 +170,24 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 ### Also in 1.0.15
 
+- Done, the Rust left-overs of 1.0.14:
+  - Tests for the strategy kill switch with a run open, the daily loss limit over the runs of a day and Telegram's `/closeall`, and what they found: a run opening as the switch is used is stopped too, a start sends no entry after it, Live and sandbox runs are counted apart for the limit, and a second tap closes nothing again.
+  - A damaged `historify.duckdb` is moved aside and reported, and the app opens; any other failure to open the data is shown in a window, or in the log and the exit code on a server.
+  - An MCX option stays in the live expiry lists until 23:55 on its expiry day; the P&L Tracker says what it could not read; Nubra's margin carries `total_charges`; Live basket legs and splits take fractional crypto sizes.
+  - CoinDCX price snapshots wait their turn, and a late one never replaces a newer live price.
+  - Shutdown waits for the blocking work of a request. The log capture of the tests no longer depends on what another test logged first.
+  - The server half of #2682 for the brokers whose code for an ended session is documented; the others wait for one ([architecture](architecture.md#a-broker-session-that-has-ended)).
 - Follow-ups found while building 1.0.13 ([web-sync/sync-2026-12-16.md](web-sync/sync-2026-12-16.md#left-open-for-a-later-release) has the detail):
-  - Nubra's margin answer leaves out the order's charges (`total_charges`), which the web's carries: the shared margin reply has no field for them.
-  - The server half of #2682: end a stored broker session the broker definitely refused, never on a timeout or a server error. It needs each of the 40 broker adapters to mark a definite session refusal apart from other failures.
-  - Blocking work started from a request (health, account, sign-in, admin, watchlist and device routes) is not yet routed through `AppState::off_runtime`, so shutdown does not wait for it.
   - The Fyers commit `72716df45` passes its tests only together with `91b25d3b6`; a bisect should step over it.
-  - A Pocketful test that no access token reaches a log (`no_access_token_reaches_a_log`) failed once in a loaded run, likely a log-capture race.
 - Left from 1.0.14 (the server build's reviews, 2026-12-20):
-  - A damaged Historify file (`historify.duckdb`) stops the whole app from opening, with no window that says why, unless the damage is only a crash log it cannot replay. It should be moved aside and reported, as that log is, and any other failure to open the data should be shown in a window (`state.rs` `Stores::open`, `desktop.rs`).
-  - An MCX option leaves the live expiry lists at 23:30 on its expiry day, also in the months the evening session runs to 23:55 (`options_service::cutoff`).
-  - The P&L Tracker leaves out what it could not read without saying so: positions carried from earlier days when the position book fails, and a traded symbol whose candles fail. The page should say what is missing (the web does the same).
+  - #262: the Amibroker plugin reads only the first message of each network read. Writing each message by itself was measured (2026-12-24) and does not cure it: messages a few microseconds apart still arrive together (in a burst of 10 the plugin would get 26 of 100 instead of 10; with OpenAlgo web about 50). The cure is in the plugin, which should read every message it was given.
   - CSV files of the order book, trade book, positions and holdings write a negative number as text (`'-120.50`), because the guard against spreadsheet formulas takes the minus sign for one, and are named by the UTC date, so between 00:00 and 05:30 IST by the day before (the web does the same).
   - The four book pages replace the rows last shown with the error when a refresh fails; they should keep them and say when they were read, as the Health page does (PROD-PAR-01).
   - The **Strategies** panel: its Live or Analyzer badge says where a running strategy's orders go from the app's present mode, though a run keeps the side it was started on; and its note speaks of a hidden window and of quitting OpenAlgo on a server too.
-  - Tests the scenarios of `docs/bdd` have none of (`@no-automated-test`), first the strategy kill switch closing an open run (`the_kill_switch_locks_and_flattens` has no open run), the daily loss limit over several runs, and the Telegram `/closeall` confirmation.
-  - Two comments out of date: `order_router::should_route_to_pending` (the web refuses an order whose mode cannot be read since #2702) and `messaging/channels/notice.rs` (the Agent is in the app since 1.0.4).
-  - Four open CodeQL alerts, none a weakness: three sit in the test module of `security/mod.rs` (move it to `security/tests.rs`, which the scan leaves out), one is the empty default of `text` in `device_auth/service/pages.rs`. `serde`'s yanked patch versions move with the next `cargo update`.
+  - Tests for the 9 scenarios of `docs/bdd` still tagged `@no-automated-test`: pages and the server installer; every one a Rust test can prove has its test.
+  - `serde`'s yanked patch versions move with the next `cargo update`.
   - One system user per instance on multi-trader servers (today every instance runs as `openalgo`), and the compose file's fixed UID 1000 documented or made a choice.
-  - CoinDCX (from the 1.0.14 review): price snapshots asked for while more than 32 are in flight are dropped instead of queued, and a late first snapshot can briefly replace a newer live price; INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; its feed corpus cases are worked by hand, though the web's CoinDCX adapter is within the corpus pin since 1.0.15, with no case for the options stream.
-  - Live basket legs and splits refuse fractional crypto sizes, which the web takes.
+  - CoinDCX (from the 1.0.14 review): INR-margined futures are not shown, cancelled or closed (as on the web); a limited read also pauses orders on the same host, for up to 60 s; its feed corpus cases are worked by hand, though the web's CoinDCX adapter is within the corpus pin since 1.0.15, with no case for the options stream.
   - The Straddle PnL Simulator and its `/straddlepnl/api/lotsize` count whole lot sizes only, as the web's do, so a crypto straddle with a lot of 0.01 is simulated with 1; the Agent's lot figures read whole lots too.
   - A web write-up: OpenAlgo web sends the order book's rounded price back from Modify Order, and rounds the order ticket's price to two decimals, whatever the tick.
   - Proven sign-in sources (an address or browser that signed in in the last 30 days) are kept in memory; whether to keep them across a restart.

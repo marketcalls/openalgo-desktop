@@ -41,7 +41,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-13 | `src/pages/Positions.tsx` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-14 | `src/pages/OrderBook.tsx` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-15 | `src/pages/OrderBook.tsx` | [account](../bdd/account.feature) | 1 of 2 |
-| FR-ACC-16 | `src-tauri/src/services/pnl_tracker_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-16 | `src-tauri/src/services/pnl_tracker_service.rs` | [account](../bdd/account.feature) | 2 of 2 |
 | FR-ACC-17 | `src-tauri/src/services/pnl_tracker_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-18 | `src-tauri/src/services/pnl_capital.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-19 | `src/lib/utils.ts` | [account](../bdd/account.feature) | 1 of 1 |
@@ -86,7 +86,7 @@ scenarios that name an automated test; the others are tagged
 | FR-AI-33 | `src-tauri/src/mcp/catalog/mod.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
 | FR-AI-34 | `src-tauri/src/mcp/store.rs` | [mcp](../bdd/mcp.feature) | 3 of 3 |
 | FR-AI-35 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
-| FR-AI-36 | `src-tauri/src/mcp/dispatch.rs` | [mcp](../bdd/mcp.feature) | 1 of 2 |
+| FR-AI-36 | `src-tauri/src/mcp/dispatch.rs` | [mcp](../bdd/mcp.feature) | 2 of 2 |
 | FR-AI-37 | `src-tauri/src/mcp/http.rs` | [mcp](../bdd/mcp.feature) | 2 of 2 |
 | FR-AI-38 | `src-tauri/src/mcp/store.rs` | [mcp](../bdd/mcp.feature) | 2 of 2 |
 | FR-AI-39 | `src-tauri/src/mcp/admin.rs` | [mcp](../bdd/mcp.feature) | 1 of 1 |
@@ -161,7 +161,7 @@ scenarios that name an automated test; the others are tagged
 | FR-BRK-18 | `src-tauri/src/services/broker_switch.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-19 | `src-tauri/src/services/broker_switch.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
 | FR-BRK-20 | `src-tauri/src/services/broker_switch.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
-| FR-BRK-21 | `src-tauri/src/services/broker_auth_service.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
+| FR-BRK-21 | `src-tauri/src/services/broker_auth_service/resume.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-22 | `src-tauri/src/session/mod.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-23 | `src-tauri/src/brokers/catalog.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 2 of 2 |
 | FR-BRK-24 | `src-tauri/src/services/broker_auth_service/pending_revoke.rs` | [broker_sessions](../bdd/broker_sessions.feature) | 1 of 1 |
@@ -287,9 +287,9 @@ scenarios that name an automated test; the others are tagged
 | FR-HIS-27 | `src-tauri/src/historify/import.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-28 | `src-tauri/src/db/duckdb/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-29 | `src-tauri/src/historify/jobs/processor.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
-| FR-HIS-30 | `src-tauri/src/db/duckdb/mod.rs` | [historify](../bdd/historify.feature) | 2 of 2 |
+| FR-HIS-30 | `src-tauri/src/db/duckdb/recovery.rs` | [historify](../bdd/historify.feature) | 2 of 2 |
 | FR-HIS-31 | `src-tauri/src/state.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
-| FR-HIS-32 | `src-tauri/src/db/duckdb/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
+| FR-HIS-32 | `src-tauri/src/db/duckdb/recovery.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-33 | `src-tauri/src/db/duckdb/migrations.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 | FR-HIS-34 | `src-tauri/src/server/routes/historify/mod.rs` | [historify](../bdd/historify.feature) | 1 of 1 |
 
@@ -357,7 +357,7 @@ scenarios that name an automated test; the others are tagged
 | FR-MSG-07 | `src-tauri/src/messaging/telegram/bot.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
 | FR-MSG-08 | `src-tauri/src/messaging/telegram/bot.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
 | FR-MSG-09 | `src-tauri/src/messaging/telegram/bot.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
-| FR-MSG-10 | `src-tauri/src/messaging/telegram/bot.rs` | [messaging](../bdd/messaging.feature) | 0 of 1 |
+| FR-MSG-10 | `src-tauri/src/messaging/telegram/bot/closeall.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
 | FR-MSG-11 | `src-tauri/src/messaging/telegram/reconnect.rs` | [messaging](../bdd/messaging.feature) | 2 of 2 |
 | FR-MSG-12 | `src-tauri/src/messaging/telegram/reconnect.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
 | FR-MSG-13 | `src-tauri/src/messaging/telegram/mod.rs` | [messaging](../bdd/messaging.feature) | 1 of 1 |
@@ -397,13 +397,13 @@ scenarios that name an automated test; the others are tagged
 | FR-OSC-17 | `src-tauri/src/trading/runner/ending.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
 | FR-OSC-18 | `src-tauri/src/trading/runner/ending.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 2 of 2 |
 | FR-OSC-19 | `src-tauri/src/trading/runner/identity.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 2 of 2 |
-| FR-OSC-20 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 2 |
+| FR-OSC-20 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 2 of 2 |
 | FR-OSC-21 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
 | FR-OSC-22 | `src-tauri/src/trading/runner/embedded/limits.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
 | FR-OSC-23 | `src-tauri/src/trading/runner/embedded/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
 | FR-OSC-24 | `src-tauri/src/trading/runner/schedule.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 2 of 2 |
 | FR-OSC-25 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
-| FR-OSC-26 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 0 of 1 |
+| FR-OSC-26 | `src-tauri/src/trading/runner/mod.rs` | [openscript_live_runs](../bdd/openscript_live_runs.feature) | 1 of 1 |
 
 ## [Options and analysis tools](options-and-analysis-tools.md)
 
@@ -470,7 +470,7 @@ scenarios that name an automated test; the others are tagged
 | FR-ORD-13 | `src-tauri/src/services/order_service.rs` | [orders](../bdd/orders.feature) | 2 of 2 |
 | FR-ORD-14 | `src-tauri/src/services/schemas.rs` | [orders](../bdd/orders.feature) | 1 of 1 |
 | FR-ORD-15 | `src-tauri/src/services/order_service.rs` | [gtt_orders](../bdd/gtt_orders.feature), [orders](../bdd/orders.feature) | 3 of 3 |
-| FR-ORD-16 | `src-tauri/src/services/order_service.rs` | [gtt_orders](../bdd/gtt_orders.feature), [orders](../bdd/orders.feature) | 3 of 3 |
+| FR-ORD-16 | `src-tauri/src/services/order_service.rs` | [gtt_orders](../bdd/gtt_orders.feature), [orders](../bdd/orders.feature) | 4 of 4 |
 | FR-ORD-17 | `src-tauri/src/brokers/common/outcome.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
 | FR-ORD-18 | `src-tauri/src/services/order_service.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 2 of 2 |
 | FR-ORD-19 | `src-tauri/src/brokers/common/outcome.rs` | [order_outcomes](../bdd/order_outcomes.feature) | 1 of 1 |
@@ -718,7 +718,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-18 | `src-tauri/src/risk/position.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-19 | `src-tauri/src/risk/aggregate.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-20 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-21 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 2 |
+| FR-RMS-21 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-22 | `src-tauri/src/strategy/engine/ticks.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-23 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-24 | `src-tauri/src/strategy/engine/exits.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
@@ -729,7 +729,7 @@ scenarios that name an automated test; the others are tagged
 | FR-RMS-29 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-30 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-31 | `src-tauri/src/strategy/engine/stop.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
-| FR-RMS-32 | `src-tauri/src/server/routes/strategy_module.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 2 |
+| FR-RMS-32 | `src-tauri/src/strategy/engine/kill_switch.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 3 of 3 |
 | FR-RMS-33 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 2 of 2 |
 | FR-RMS-34 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |
 | FR-RMS-35 | `src-tauri/src/strategy/scheduler.rs` | [strategy_module_rms](../bdd/strategy_module_rms.feature) | 1 of 1 |

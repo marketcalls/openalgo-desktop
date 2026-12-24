@@ -53,6 +53,21 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   and the file is named by the date in India.
 - **Each running strategy shows the side it was started on**, Live or
   Analyzer, whatever mode the app is in now.
+- **The strategy kill switch also stops a run that is just opening**, and a
+  strategy of several legs sends no further entry once a stop was asked for.
+- **A strategy's daily loss limit counts Live and Analyzer runs apart.** A
+  profit in sandbox mode no longer lets a Live run lose more before it is
+  closed.
+- **A second tap on Telegram's "Yes, close all" does nothing**, so positions
+  the first tap is closing are not closed twice.
+- **The P&L Tracker says what it could not read**, a symbol without candles or
+  the positions carried from before, where it left them out silently.
+- **An MCX option stays in the expiry lists until its evening session ends**
+  on the day it expires.
+- **A damaged Historify file no longer keeps the app from opening.** It is set
+  aside, never deleted, and the Health page says where it is. If the app's
+  data cannot be opened for another reason, a window says which file and why.
+- **Crypto baskets and split orders take a fraction of a coin** in Live mode.
 
 ### OpenAlgo on your own server
 
@@ -110,6 +125,13 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   own way ("14th JAN27"), and OpenAlgo stored these contracts under names
   nothing could find. The names are right after the next contract
   download; remove the old entries from your watchlist and add them again.
+- **A broker session that has ended is noticed after you sign in**
+  (openalgo#2682), for the brokers that say so with a code they document. A
+  timeout or a fault at the broker never signs you out of it.
+- **Nubra and Arrow: the margin calculator's reply carries the charges**, as
+  OpenAlgo web's does.
+- **CoinDCX: first prices are no longer skipped** when many symbols are
+  watched at once, and a late one never replaces a newer live price.
 
 ## 1.0.14
 
