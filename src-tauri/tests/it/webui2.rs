@@ -1543,7 +1543,9 @@ async fn pnl_tracker_shapes() {
             "pnl_series",
             "drawdown_series",
             "capital",
-            "capital_basis"
+            "capital_basis",
+            "positions_read",
+            "symbols_left_out"
         ])
     );
     *h.mock.trade_book.lock() = Some(Ok(vec![Trade {
@@ -1567,6 +1569,41 @@ async fn pnl_tracker_shapes() {
     assert_eq!(d["max_mtm_time"], "09:20");
     assert_eq!(d["pnl_series"][0]["value"], 0.0, "09:15 is zero-filled");
     assert_eq!(keys(&d["pnl_series"][0]), set(&["time", "value"]));
+}
+
+/// A position book or a contract's candles that cannot be read do not stop
+/// the tracker, and the reply says what its figures leave out (the web
+/// leaves it out silently).
+#[tokio::test]
+async fn pnl_tracker_says_what_it_could_not_read() {
+    let h = H::new(true).await;
+    let (s, v) = h.post("/pnltracker/api/pnl", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "{}", v);
+    assert_eq!(v["data"]["positions_read"], true);
+    assert_eq!(v["data"]["symbols_left_out"], json!([]));
+
+    *h.mock.trade_book.lock() = Some(Ok(vec![Trade {
+        order_tag: None,
+        order_id: "1".into(),
+        trade_id: "T1".into(),
+        symbol: "SBIN".into(),
+        exchange: "NSE".into(),
+        product: "MIS".into(),
+        side: "BUY".into(),
+        quantity: 10,
+        average_price: 100.0,
+        trade_value: 1000.0,
+        timestamp: "2026-10-05 09:16:00".into(),
+    }]));
+    *h.mock.positions.lock() = Some(Err("The broker did not answer".into()));
+    *h.mock.history.lock() = Some(Err("Too many requests".into()));
+    let (s, v) = h.post("/pnltracker/api/pnl", json!({})).await;
+    assert_eq!(s, StatusCode::OK, "the page still loads: {}", v);
+    assert_eq!(v["data"]["positions_read"], false);
+    assert_eq!(
+        v["data"]["symbols_left_out"],
+        json!([{"symbol": "SBIN", "exchange": "NSE"}])
+    );
 }
 
 /// docs-49, a deliberate deviation: the web shows the MTM as a percentage

@@ -48,7 +48,7 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 
 ### P&L Tracker
 
-- **FR-ACC-16** The PnL Tracker draws the day's P&L minute by minute from today's trades, the open and carried positions and 1-minute candles, with its highest and lowest point and the drawdown. (`src-tauri/src/services/pnl_tracker_service.rs`)
+- **FR-ACC-16** The PnL Tracker draws the day's P&L minute by minute from today's trades, the open and carried positions and 1-minute candles, with its highest and lowest point and the drawdown. What it could not read, the carried positions or the candles of a symbol, it names on the page and in the reply. (`src-tauri/src/services/pnl_tracker_service.rs`)
 - **FR-ACC-17** Each position is counted once: a carried one, a converted one and an intraday trade in the same contract are neither merged nor doubled. (`src-tauri/src/services/pnl_tracker_service.rs`)
 - **FR-ACC-18** The day's percentage is read against the account's margin in Live mode and the sandbox capital in analyzer mode; when neither is known, no percentage is shown. (`src-tauri/src/services/pnl_capital.rs`)
 
@@ -76,6 +76,9 @@ mode keeps its account ([Sandbox mode](sandbox.md)), the strategies' own books
 - The P&L Tracker reads its percentage against the account's real capital; the
   web always divides by 1,00,000.
 - The P&L Tracker keeps two products in one contract apart; the web merges them.
+- The P&L Tracker says what it could not read, on the page and in two added
+  fields of its reply (`positions_read`, `symbols_left_out`); the web leaves it
+  out without a word.
 
 ## Related
 

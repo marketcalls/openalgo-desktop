@@ -28,6 +28,7 @@ import { fetchCSRFToken } from '@/api/client'
 import { BookBand, StatCell, StatStrip } from '@/components/books-a/BookParts'
 import { BAND_BUTTON, MISSING, RULE, signTone } from '@/components/books-a/bookStyles'
 import { type CapitalBasis, MtmPercentOfCapital } from '@/components/desktop/MtmPercentOfCapital'
+import { type PnlLeftOut, PnlLeftOutNote } from '@/components/desktop/PnlLeftOutNote'
 import { Button } from '@/components/ui/button'
 import { Spinner } from '@/components/ui/page-loader'
 import { useRequestGeneration } from '@/hooks/useRequestGeneration'
@@ -110,6 +111,8 @@ interface PnLData {
   drawdown_series: PnLDataPoint[]
   capital?: number | null
   capital_basis?: CapitalBasis | null
+  positions_read?: boolean
+  symbols_left_out?: PnlLeftOut['symbols']
 }
 
 /** The four summary figures, as the last successful read sent them. */
@@ -122,6 +125,7 @@ interface PnLMetrics {
   maxDrawdown: number
   capital: number | null
   capitalBasis: CapitalBasis | null
+  leftOut: PnlLeftOut
 }
 
 /** What a high or low time reads when the server did not send one. */
@@ -274,6 +278,10 @@ export default function PnLTracker() {
           maxDrawdown: data.max_drawdown,
           capital: data.capital ?? null,
           capitalBasis: data.capital_basis ?? null,
+          leftOut: {
+            positionsRead: data.positions_read ?? true,
+            symbols: data.symbols_left_out ?? [],
+          },
         })
 
         // Update chart. Milliseconds to seconds, still real UTC: see the
@@ -549,6 +557,8 @@ export default function PnLTracker() {
             caption="Peak to trough"
           />
         </StatStrip>
+
+        <PnlLeftOutNote leftOut={metrics?.leftOut ?? null} />
 
         {/* Chart Container */}
         <section aria-labelledby="pnl-curve-heading" className="flex min-w-0 flex-col">

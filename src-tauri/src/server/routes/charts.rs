@@ -73,15 +73,13 @@ pub async fn pnl(State(ctx): Ctx) -> Response {
     }
     let trades = rows(&tradebook);
     let positions_reply = account_service::positionbook(&ctx).await;
-    let positions = if positions_reply.is_success() {
-        rows(&positions_reply)
-    } else {
+    let positions = positions_reply.is_success().then(|| rows(&positions_reply));
+    if positions.is_none() {
         tracing::warn!(
             "P&L tracker: positions unavailable ({})",
             positions_reply.message()
         );
-        Vec::new()
-    };
+    }
     let c = ctx.clone();
     let history = move |symbol: String, exchange: String, date: NaiveDate| {
         let c = c.clone();
@@ -103,7 +101,8 @@ pub async fn pnl(State(ctx): Ctx) -> Response {
             )
         }
     };
-    let mut body = pnl_tracker_service::compute(&trades, &positions, ctx.now(), history).await;
+    let mut body =
+        pnl_tracker_service::compute(&trades, positions.as_deref(), ctx.now(), history).await;
     pnl_capital::attach(&ctx, &mut body).await;
     ok(body)
 }
