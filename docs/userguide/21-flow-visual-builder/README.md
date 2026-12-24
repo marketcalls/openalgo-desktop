@@ -237,7 +237,8 @@ never places an order of 1. On other nodes an unresolved `{{...}}` stays in the
 text as written, which shows up in the log.
 
 The Indicator node's latest bar is usually the one still forming; use
-`{{name.previous.*}}` (or **Offset Bars** 1) for the last closed bar.
+`{{name.previous.*}}` for the last closed bar. For an older bar, set **Value N
+Bars Back** on the node and read `{{name.at_offset.value}}`.
 
 ## Triggers in detail
 
@@ -249,7 +250,13 @@ The Indicator node's latest bar is usually the one still forming; use
 | **Daily** | Runs every day at a time, or only on the days you tick |
 | **Weekly** | Runs on the days you tick at a time |
 | **Interval** | Runs every N seconds, minutes or hours, on the clock: every 5 minutes is 09:15:02, 09:20:02 and so on, wherever you activated it |
-| **Market hours only** | Skips runs outside the exchange's session; weekends and trading holidays stay shut whatever the times say. Choose the exchange you trade so MCX and crypto get their own hours |
+| **Only during market hours** | Skips runs outside **Start** and **End**; weekends and trading holidays of the exchange in **Calendar** stay shut whatever the times say |
+
+**Check Start and End before you activate.** On a new Schedule node **Only during
+market hours** is on, from 09:15 to 15:15, with the NSE calendar. A run at 15:20
+is therefore skipped, and so is every evening run on MCX. Choosing another
+**Calendar** does not move the two times: for MCX or crypto set **End** yourself,
+or switch **Only during market hours** off.
 
 Every time is India time (IST), whatever time zone your computer uses.
 Schedules run only while OpenAlgo Desktop is open: a run that falls due while
@@ -398,7 +405,7 @@ its own branch from the trigger.
 | You are signed in but no broker is logged in (not yet, or after the 03:00 IST session end) | The workflow runs. In analyzer mode its orders and account reads go to the sandbox (quotes and fills still need your broker's prices). In live mode each node that needs the broker fails with a message that no broker is logged in, and its branch stops; alerts, HTTP requests, variables and time checks still run. Log in to your broker from **Select Broker** |
 | You sign out or quit while a run is going | The run stops where it is. One cut off by quitting is recorded at the next start as "OpenAlgo closed while this run was in progress; it did not finish." Check your orders and positions |
 | The app was closed when a schedule fell due | Skipped, unless the app was back within a minute |
-| Outside market hours, with **Market hours only** on | The schedule skips that run |
+| Outside **Start** and **End**, or on a holiday, with **Only during market hours** on | The schedule skips that run |
 
 The run history keeps the newest 500 runs of each workflow, up to 30 days.
 
@@ -498,8 +505,8 @@ The full list is in the three dots menu, **Keyboard Shortcuts**.
 {{webhook.action}} {{webhook.symbol}}: {{order.orderid}}" (with the Place
 Order's output variable set to `order`).
 
-**RSI entry on a schedule.** Schedule (Interval, 5 minutes, Market hours
-only), Indicator (RELIANCE, interval D, rsi, `{"period": 14}`, output `rsi`),
+**RSI entry on a schedule.** Schedule (Interval, 5 minutes, Only during market
+hours), Indicator (RELIANCE, interval D, rsi, `{"period": 14}`, output `rsi`),
 Var Condition (`{{rsi.latest.value}}` `<` `30`), true branch to Position Check
 (RELIANCE, not exists), true branch to Place Order. The position check stops a
 second entry on the next run.
@@ -512,7 +519,7 @@ Positions (no symbol: everything), Telegram "Squared off at {{time}}".
 | Problem | Check |
 | --- | --- |
 | Activate says a field is missing | The message names the node and field; open the node and fill it |
-| The workflow never runs on schedule | Active? **Market hours only** on outside the session? Signed in? The app open at that time? |
+| The workflow never runs on schedule | Active? **Only during market hours** on, and the time outside its **Start** and **End**? Signed in? The app open at that time? |
 | Orders fail, saying no broker is logged in | Log in to your broker (again after 03:00 IST) from **Select Broker** |
 | TradingView alerts do nothing | Webhook switched on, workflow active, the tunnel online, the address copied after the tunnel came online, `secret` in the message |
 | "Invalid webhook secret" | The secret in the alert differs from the dialog's; after several, the webhook locks for 15 minutes |
