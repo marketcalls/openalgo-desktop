@@ -139,6 +139,8 @@ pub(super) struct Stream {
     previous_close: PreviousClose,
     /// When the previous close was last asked for.
     close_asked: Option<Instant>,
+    /// Whether its book waits for a price (`hold_book`).
+    book_held: bool,
 }
 
 impl Stream {
@@ -152,7 +154,27 @@ impl Stream {
             book: None,
             previous_close: PreviousClose::Due,
             close_asked: None,
+            book_held: false,
         }
+    }
+
+    /// Whether its last price is known, or was on the connection before and is
+    /// still to come on this one.
+    pub(super) fn had_price(&self) -> bool {
+        self.trades.ltp.is_some() || self.book_held
+    }
+
+    /// Publish no book before the first price. Its Depth holders have had
+    /// prices, and a frame that says `ltp` 0 between two of them reads as one.
+    pub(super) fn hold_book(&mut self) {
+        self.book_held = true;
+    }
+
+    /// The price did not come: the book as it is.
+    pub(super) fn release_book(&mut self) -> Option<FeedEvent> {
+        let held = std::mem::take(&mut self.book_held);
+        let (_, book) = self.book.as_ref().filter(|_| held)?;
+        Some(FeedEvent::Depth(self.depth(book)))
     }
 
     /// What Nubra calls the symbol: its ref id, or an index's possible names.
@@ -235,6 +257,10 @@ impl Stream {
                 if is_news(&mut self.trades.at, at) {
                     overlay(&mut self.trades.ltp, ltp);
                     changed.trades = true;
+                    if self.book_held && self.trades.ltp.is_some() {
+                        self.book_held = false;
+                        changed.book = true;
+                    }
                 }
             }
             Said::Stats {
@@ -307,7 +333,7 @@ impl Stream {
         if let Some((_, book)) = &self.book {
             // A tick without a price is published to nobody, and what it
             // brought belongs in the Depth frame.
-            if changed.book || (changed.trades && !priced) {
+            if !self.book_held && (changed.book || (changed.trades && !priced)) {
                 events.push(FeedEvent::Depth(self.depth(book)));
             }
         }

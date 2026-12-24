@@ -11,4 +11,6 @@
 {"step": "http_polled", "path": "/marketdata/v2/entity/quotes", "times": 2, "note": "The previous close, which no channel carries, read over REST."}
 {"step": "silence", "client": "a", "note": "The answer reaches the feed before the first price."}
 {"step": "push", "frame": "frames/book_after.hex"}
+{"step": "silence", "client": "a", "web": {"symbol": "RELIANCE", "exchange": "NSE", "mode": 3}, "note": "The book waits for the price of this connection."}
+{"step": "push", "frame": "frames/fast_after.hex"}
 {"step": "receive", "client": "a", "frame": "expected/depth_after.json"}

@@ -1,6 +1,6 @@
 {
   "broker": "nubra",
-  "summary": "Nubra drops the socket after a priced book: everything is asked for again on the new connection, and the first book on it, before a price, reaches the Depth holder with ltp 0 and nothing from before the drop.",
+  "summary": "Nubra drops the socket after a priced book: everything is asked for again on the new connection. The first book on it comes before a price and waits for it: the Depth holder's next frame has both, and nothing from before the drop.",
   "scenarios": [
     "reconnect",
     "depth-update",
@@ -262,15 +262,19 @@
       ]
     },
     {
-      "key": "ltp",
+      "key": "missing-frame",
       "kind": "web-defect",
-      "reason": "The web keeps the last price from before the outage and sends it as current; the desktop starts afresh, and a Depth frame has ltp 0 before the first price.",
-      "ref": "nubra_adapter.py _Stream (kept over a reconnect)",
+      "reason": "The web keeps the last price from before the outage and sends the new connection's first book with it, as current. The desktop starts afresh: the book waits, five seconds at most, for the price Nubra sends for the new subscription.",
+      "ref": "nubra_adapter.py _Stream (kept over a reconnect); nubra/streaming/stream.rs hold_book",
       "approval": "merge-restart-on-reconnect",
       "allows": [
         [
-          1301.25,
-          0.0
+          {
+            "symbol": "RELIANCE",
+            "exchange": "NSE",
+            "mode": 3
+          },
+          "<absent>"
         ]
       ]
     },

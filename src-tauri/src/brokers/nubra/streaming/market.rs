@@ -53,6 +53,10 @@ const PING_INTERVAL: Duration = Duration::from_secs(20);
 /// reloading its instruments.
 const ASK_AGAIN: Duration = Duration::from_secs(60);
 
+/// How long after a reconnect a book waits for its symbol's price, which Nubra
+/// sends when `fast` is subscribed.
+const PRICE_WAIT: Duration = Duration::from_secs(5);
+
 /// The items asked for on each channel.
 type Asked = BTreeMap<Channel, BTreeSet<Item>>;
 
@@ -89,6 +93,17 @@ fn command(verb: &str, channel: Channel, items: &BTreeSet<Item>) -> Option<Messa
     )))
 }
 
+/// Whether `wait` has just ended; it is taken off then.
+fn over(wait: &mut Option<Pin<Box<Sleep>>>, cx: &mut Context<'_>) -> bool {
+    let ended = wait
+        .as_mut()
+        .is_some_and(|until| until.as_mut().poll(cx).is_ready());
+    if ended {
+        *wait = None;
+    }
+    ended
+}
+
 pub struct NubraFeed {
     api: Api,
     auth: AuthToken,
@@ -97,6 +112,11 @@ pub struct NubraFeed {
     streams: BTreeMap<QuoteKey, Stream>,
     by_item: HashMap<Item, QuoteKey>,
     asked: Asked,
+    /// The symbols that had a price on the last connection and are not asked for
+    /// again yet on this one.
+    had_price: BTreeSet<QuoteKey>,
+    /// When their books stop waiting for one.
+    price_wait: Option<Pin<Box<Sleep>>>,
     closes: Closes,
     /// When to ask for everything again (`refused`).
     ask_again: Option<Pin<Box<Sleep>>>,
@@ -111,6 +131,8 @@ impl NubraFeed {
             streams: BTreeMap::new(),
             by_item: HashMap::new(),
             asked: Asked::new(),
+            had_price: BTreeSet::new(),
+            price_wait: None,
             closes: Closes::default(),
             ask_again: None,
         }
@@ -128,6 +150,9 @@ impl NubraFeed {
             .entry(key.clone())
             .or_insert_with(|| Stream::new(instrument, sub.mode));
         stream.set_mode(sub.mode);
+        if self.had_price.remove(&key) {
+            stream.hold_book();
+        }
         if stream.close_due() {
             self.closes.subscribed();
         }
@@ -253,7 +278,11 @@ impl BrokerFeed for NubraFeed {
     }
 
     fn on_connected(&mut self) -> Vec<Message> {
-        self.streams.clear();
+        let last = std::mem::take(&mut self.streams).into_iter();
+        let priced = last.filter(|(_, stream)| stream.had_price());
+        self.had_price.extend(priced.map(|(key, _)| key));
+        self.price_wait =
+            (!self.had_price.is_empty()).then(|| Box::pin(tokio::time::sleep(PRICE_WAIT)));
         self.by_item.clear();
         self.asked.clear();
         self.closes = Closes::default();
@@ -315,9 +344,12 @@ impl BrokerFeed for NubraFeed {
     }
 
     fn poll_aside(&mut self, cx: &mut Context<'_>) -> Poll<Vec<FeedEvent>> {
-        let wait = self.ask_again.as_mut().map(|at| at.as_mut().poll(cx));
-        if wait.is_some_and(|wait| wait.is_ready()) {
-            self.ask_again = None;
+        if over(&mut self.price_wait, cx) {
+            self.had_price.clear();
+            let streams = self.streams.values_mut();
+            return Poll::Ready(streams.filter_map(Stream::release_book).collect());
+        }
+        if over(&mut self.ask_again, cx) {
             self.asked.clear();
             let commands = self.changes().into_iter().map(FeedEvent::Reply);
             return Poll::Ready(commands.collect());

@@ -119,6 +119,14 @@ fn tick_and_book(events: &[FeedEvent]) -> (&NormalizedTick, &NormalizedDepth) {
     (tick, depth)
 }
 
+/// What the feed says of its own accord within so many seconds.
+async fn aside(f: &mut NubraFeed, within: u64) -> Option<Vec<FeedEvent>> {
+    let aside = std::future::poll_fn(|cx| f.poll_aside(cx));
+    tokio::time::timeout(Duration::from_secs(within), aside)
+        .await
+        .ok()
+}
+
 /// The symbols whose previous close is due, being read from now on.
 fn closes_due(feed: &mut NubraFeed) -> Vec<String> {
     let due = feed.streams.values_mut().filter_map(Stream::read_close);
@@ -231,8 +239,8 @@ fn only_what_changed_is_sent() {
 }
 
 /// A new connection streams nothing yet and knows nothing yet.
-#[test]
-fn a_new_connection_asks_for_everything_and_starts_afresh() {
+#[tokio::test]
+async fn a_new_connection_asks_for_everything_and_starts_afresh() {
     let mut f = holding(reliance(FeedMode::Quote));
     f.heard(vec![
         fast(DAY + 2, 1227.3),
@@ -344,6 +352,64 @@ fn a_book_before_the_first_price_reaches_depth_without_one() {
     let events = f.heard(vec![stats(DAY + 1, Some(9), None, None)]);
     let (t, d) = tick_and_book(&events);
     assert_eq!((t.volume, d.buy.len()), (9, 1));
+}
+
+/// A price, then a new connection that has asked for everything again.
+fn reconnected(mode: FeedMode) -> NubraFeed {
+    let mut f = holding(reliance(mode));
+    f.heard(vec![fast(DAY, 1301.25), book(DAY)]);
+    f.on_connected();
+    f.subscribe_frames(&[reliance(mode)]);
+    f
+}
+
+/// The Depth holders of a symbol have had its price: a book that comes first on
+/// the next connection waits for it instead of saying `ltp` 0 in between. The
+/// web says the last connection's price.
+#[tokio::test(start_paused = true)]
+async fn a_book_after_a_reconnect_waits_for_the_price() {
+    let mut f = reconnected(FeedMode::Depth);
+    assert!(f.heard(vec![book(DAY + 1)]).is_empty());
+    // What else comes is kept, and is no reason to publish the book either.
+    let events = f.heard(vec![stats(DAY + 1, Some(9), None, None)]);
+    assert!(!tick(&events).knows(QuoteField::Ltp));
+    // A second drop before the price changes nothing.
+    f.on_connected();
+    f.subscribe_frames(&[reliance(FeedMode::Depth)]);
+    assert!(f.heard(vec![book(DAY + 2)]).is_empty());
+
+    let events = f.heard(vec![fast(DAY + 3, 1302.0)]);
+    let (t, d) = tick_and_book(&events);
+    assert_eq!(
+        (t.ltp, d.ltp, d.buy.as_slice()),
+        (1302.0, 1302.0, &[BID][..])
+    );
+    let events = f.heard(vec![book(DAY + 4)]);
+    assert!(matches!(events[..], [FeedEvent::Depth(_)]), "{:?}", events);
+}
+
+/// No price came: the book is not kept back for good.
+#[tokio::test(start_paused = true)]
+async fn a_book_waits_five_seconds_for_the_price() {
+    let mut f = reconnected(FeedMode::Depth);
+    f.heard(vec![book(DAY + 1)]);
+    let closes = std::mem::take(&mut f.closes);
+    assert_eq!(aside(&mut f, 4).await, None);
+    let events = aside(&mut f, 2).await.unwrap();
+    let [FeedEvent::Depth(d)] = &events[..] else {
+        panic!("the book: {:?}", events)
+    };
+    assert!(d.absent.contains(QuoteField::Ltp));
+    assert_eq!(d.buy, [BID]);
+    let events = f.heard(vec![book(DAY + 2)]);
+    assert!(matches!(events[..], [FeedEvent::Depth(_)]), "{:?}", events);
+    drop(closes);
+
+    // A symbol taken later is new to its holders.
+    f.unsubscribe_frames(&[reliance(FeedMode::Depth)]);
+    f.subscribe_frames(&[reliance(FeedMode::Depth)]);
+    let events = f.heard(vec![book(DAY + 3)]);
+    assert!(matches!(events[..], [FeedEvent::Depth(_)]), "{:?}", events);
 }
 
 #[test]
@@ -576,12 +642,6 @@ fn a_frame_that_cannot_be_read_is_skipped() {
 /// instruments, everything is asked for again after a minute, once.
 #[tokio::test(start_paused = true)]
 async fn symbols_are_asked_for_again_when_nubra_was_reloading_them() {
-    async fn aside(f: &mut NubraFeed, within: u64) -> Option<Vec<FeedEvent>> {
-        let aside = std::future::poll_fn(|cx| f.poll_aside(cx));
-        tokio::time::timeout(Duration::from_secs(within), aside)
-            .await
-            .ok()
-    }
     let mut f = holding(reliance(FeedMode::Ltp));
     assert!(f.parse(&Message::Text("invalid request".into())).is_empty());
     assert_eq!(aside(&mut f, 3600).await, None);
