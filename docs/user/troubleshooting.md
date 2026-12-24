@@ -402,8 +402,8 @@ OpenAlgo password. Nothing is kept in your computer's keychain.
   - **Phones and TVs** signed in with a code: approve each one again.
 
   What stays: the addresses of your strategy, Chartink and Flow webhooks, and
-  your AI client tokens. Strategy and Chartink alerts work again once the tunnel
-  they come through is back.
+  your AI client tokens. Strategy and Chartink alerts work again once your
+  broker is logged in and the tunnel they come through is online.
 - **First sign-in after upgrading from an earlier build.** Earlier builds kept
   the keys in your computer's keychain. The first sign-in in the OpenAlgo
   Desktop window reads them from there one last time, moves them into
