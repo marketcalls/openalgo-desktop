@@ -51,9 +51,11 @@ vi.mock('@/components/scalping/ScalpChart', () => ({ ScalpChart: () => null }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: (select: (s: { apiKey: string }) => unknown) => select({ apiKey: 'test-key' }),
 }))
-vi.mock('@/stores/themeStore', () => ({
-  useThemeStore: (select: (s: { appMode: string }) => unknown) => select({ appMode: 'live' }),
-}))
+vi.mock('@/stores/themeStore', () => {
+  const state = { appMode: 'live' }
+  const useThemeStore = (select: (s: typeof state) => unknown) => select(state)
+  return { useThemeStore: Object.assign(useThemeStore, { getState: () => state }) }
+})
 
 function leg(symbol: string) {
   return { symbol, lotsize: 75, tick_size: 0.05, exists: true }
