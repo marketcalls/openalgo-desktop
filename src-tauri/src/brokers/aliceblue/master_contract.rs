@@ -17,6 +17,9 @@
 //! symbol is `SENSEX14thJAN2775800CE`, and a monthly contract's has no year.
 //! Here BFO is built like the other exchanges (`SENSEX14JAN2775800CE`,
 //! `SENSEX28JAN27FUT`), as docs/prompt/symbol-format.md gives it (#273).
+//!
+//! An option's strike is the one its `Formatted Ins Name` ends with
+//! (`printed_strike`), where the web reads the `Strike Price` column.
 
 use super::AliceBlueBroker;
 use crate::brokers::common::http;
@@ -123,6 +126,7 @@ struct Cols {
     strike: Option<usize>,
     inst_name: Option<usize>,
     trading: Option<usize>,
+    formatted: Option<usize>,
     expiry: Option<usize>,
     lot: Option<usize>,
     tick: Option<usize>,
@@ -141,6 +145,7 @@ impl Cols {
             strike: h.index("Strike Price"),
             inst_name: h.index("Instrument Name"),
             trading: h.index("Trading Symbol"),
+            formatted: h.index("Formatted Ins Name"),
             expiry: h.index("Expiry Date"),
             lot: h.index("Lot Size"),
             tick: h.index("Tick Size"),
@@ -155,6 +160,19 @@ fn get(f: &[String], i: Option<usize>) -> &str {
 
 fn f64_of(s: &str) -> Option<f64> {
     s.trim().parse::<f64>().ok().filter(|x| x.is_finite())
+}
+
+/// The strike an option's `Formatted Ins Name` ends with: 112.5 of
+/// `CANBK 31st DEC 112.5 CE`. The `Strike Price` column is not to be used
+/// where this can be read: it drops the fraction in BFO (112 for that
+/// contract, and for its neighbour at 112) and every ".0" in CDS (15 for
+/// EURUSD 1.05).
+fn printed_strike(formatted: &str, side: &str) -> Option<f64> {
+    let mut words = formatted.split_whitespace().rev();
+    if words.next() != Some(side) {
+        return None;
+    }
+    words.next().and_then(f64_of).filter(|s| *s > 0.0)
 }
 
 /// The columns every row made from one CSV line shares.
@@ -245,6 +263,16 @@ pub fn parse_exchange_csv(file: &str, csv: &str) -> Vec<SymbolData> {
                 let mut strike = f64_of(get(&f, c.strike));
                 if file == "BCD" && itype == "FUTCUR" {
                     strike = Some(1.0);
+                }
+                if matches!(opt.as_str(), "CE" | "PE") {
+                    match printed_strike(get(&f, c.formatted), &opt) {
+                        Some(s) => strike = Some(s),
+                        // Two BFO contracts could share the name the column
+                        // gives, and an exit would sell the other one: a
+                        // contract left out is refused instead.
+                        None if file == "BFO" => continue,
+                        None => {}
+                    }
                 }
                 let expiry = parse_expiry(get(&f, c.expiry));
                 let compact = expiry

@@ -466,6 +466,9 @@ fn master_derivatives() {
     let cds = parse_exchange_csv("CDS", fixture!("CDS.csv"));
     assert_eq!(cds[0].symbol, "USDINR26OCTFUT");
     assert_eq!(cds[1].symbol, "USDINR29OCT2683.25CE");
+    // The column reads 15 for this one.
+    assert_eq!(cds[2].symbol, "EURUSD29DEC261.05CE");
+    assert_eq!(cds[2].strike, 1.05);
 
     let mcx = parse_exchange_csv("MCX", fixture!("MCX.csv"));
     let syms: Vec<&str> = mcx.iter().map(|r| r.symbol.as_str()).collect();
@@ -483,8 +486,14 @@ fn master_derivatives() {
             "SENSEX14JAN2775800CE",
             "APLAPOLLO31DEC261340CE",
             "APLAPOLLO25FEB27FUT",
+            "CANBK31DEC26112CE",
+            "CANBK31DEC26112.5CE",
         ]
     );
+    // AliceBlue's Strike Price column reads 112 for both CANBK contracts.
+    // Under one name, closing the 112.5 would have sold the 112.
+    assert_eq!((bfo[4].token.as_str(), bfo[4].strike), ("1160705", 112.0));
+    assert_eq!((bfo[5].token.as_str(), bfo[5].strike), ("1145689", 112.5));
     assert_eq!(bfo[1].brsymbol, "SENSEX2711475800CE");
     assert_eq!((bfo[1].strike, bfo[1].lot_size), (75800.0, 25));
     assert_eq!(bfo[1].expiry, "14-JAN-27");
@@ -492,6 +501,28 @@ fn master_derivatives() {
     let bcd = parse_exchange_csv("BCD", fixture!("BCD.csv"));
     assert_eq!(bcd[0].symbol, "EURINR26OCTFUT");
     assert_eq!(bcd[0].strike, 1.0);
+}
+
+/// A BSE option whose own name gives no strike is left out: its column can
+/// name another contract.
+#[test]
+fn a_bse_option_without_a_readable_strike_is_left_out() {
+    let head = fixture!("BFO.csv").lines().next().unwrap();
+    let row = |formatted: &str| {
+        format!(
+            "{head}\nBFO,bse_fo,CANBK,1145689,SO,CE,112,CANB,CANBK26DEC112.5CE,{formatted},2026-12-31,6750,0.05,\n"
+        )
+    };
+    assert_eq!(
+        parse_exchange_csv("BFO", &row("CANBK 31st DEC 112.5 CE")).len(),
+        1
+    );
+    for unreadable in ["", "CANBK 31st DEC CE", "CANBK 31st DEC 112.5 PE"] {
+        assert!(
+            parse_exchange_csv("BFO", &row(unreadable)).is_empty(),
+            "{unreadable}"
+        );
+    }
 }
 
 #[test]
