@@ -110,6 +110,7 @@ Keeping the key in an environment variable keeps it out of your script files.
 | --- | --- |
 | You are signed in to OpenAlgo and your broker is logged in | The normal answer |
 | OpenAlgo Desktop has just started, or you logged out | "Sign in to OpenAlgo to use the API. The API is off after OpenAlgo starts and after you log out, until you sign in again." (HTTP 503) |
+| You are signed in to OpenAlgo but no broker is logged in, as every morning after the broker session ends at about 03:00 IST (most brokers) | "Invalid openalgo apikey" (HTTP 403) for everything that needs your broker, as on OpenAlgo web. The key is not the problem: log in to your broker |
 | The key is wrong or was regenerated | "Invalid openalgo apikey" (HTTP 403) |
 | Too many requests | HTTP 429. Limits, each counted per endpoint: 10 a second for placing, changing and cancelling orders and for smart orders, 30 a minute for option Greeks, Telegram and WhatsApp, 100 a second for the other calls. Also HTTP 429, with a sentence saying so, when your broker's own rate limit would have kept a request waiting more than 10 seconds: nothing was sent, try again in a few seconds |
 | OpenAlgo Desktop is closed | No answer: the connection is refused |
@@ -190,7 +191,7 @@ access their token has.
 
 | Problem | Check |
 | --- | --- |
-| "Invalid openalgo apikey" | Copy the key again from the API Key page (no spaces). Was it regenerated, or your password reset? |
+| "Invalid openalgo apikey" | First, is a broker logged in? The answer is the same when none is: log in from **Select Broker**. If one is, copy the key again from the API Key page (no spaces). Was it regenerated, or your password reset? |
 | "Sign in to OpenAlgo to use the API." | Sign in to OpenAlgo Desktop. The key is not the problem |
 | An order waits instead of being placed | Order Execution Mode is Semi-Auto: open **Books**, **Action Center** |
 | "... is not allowed in Semi-Auto mode" | Switch to **Auto Mode** to modify, cancel or close from the API |

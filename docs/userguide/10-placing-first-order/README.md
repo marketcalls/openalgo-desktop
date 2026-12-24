@@ -181,18 +181,30 @@ the order book.
 
 | Message | Cause | Fix |
 | --- | --- | --- |
-| `Symbol X not found on NSE` | Wrong symbol or exchange, or the master contract is not loaded | Find the symbol in **Data**, **Search**; wait for **Master Contract: Ready** |
-| `Quantity must be in multiples of lot size 65` | F&O quantity is not a whole number of lots | Use a multiple of the lot size (Search shows it) |
-| `LIMIT orders require price` | A LIMIT order with price 0 | Set `price` |
-| `SL orders require trigger_price` | An SL order with no trigger | Set `trigger_price` |
+| `Symbol X not found on NSE` (live: `Symbol X was not found on NSE. ...`) | Wrong symbol or exchange, or the master contract is not loaded | Find the symbol in **Data**, **Search**; wait for **Master Contract: Ready** |
 | `{'strategy': ['Missing data for required field.']}` | A required field is missing | Add the field named |
-| `Invalid openalgo apikey` | Wrong or regenerated key | Copy the key from the API Key page |
+| `Invalid openalgo apikey` | No broker is logged in (the broker session ends every day at about 03:00 IST for most brokers), or the key is wrong or was regenerated | Log in to your broker first. If one is logged in, copy the key again from the API Key page |
 | `Sign in to OpenAlgo to use the API. ...` | OpenAlgo was restarted or you logged out | Sign in to OpenAlgo |
+
+These come from analyzer mode only:
+
+| Message | Cause | Fix |
+| --- | --- | --- |
+| `Quantity must be in multiples of lot size 65` | F&O quantity is not a whole number of lots | Use a multiple of the lot size (Search shows it) |
+| `LIMIT orders require price` | A LIMIT order with no price, or price 0 | Set `price` |
+| `SL orders require trigger_price` | An SL order with no trigger, or trigger 0 | Set `trigger_price` |
+| `Cannot sell X in CNC. ...` | Selling shares you do not hold as delivery | Check **Books**, **Holdings**, or use `MIS` |
 | `Insufficient funds. Required: ...` | Not enough sandbox funds for the margin | Reduce the quantity, or close positions that hold margin |
 
-The lot size in the second row is an example: lot sizes change; check yours.
-Live, your broker's own refusals (margin, market closed, a blocked
-instrument) come back in the broker's words.
+The lot size in the first row is an example: lot sizes change; check yours.
+
+**Live, do not count on OpenAlgo to catch these.** It does not check your
+holdings or your funds, and it checks the lot size and the trigger price only
+for some brokers. A price you leave out goes to your broker as 0. Your broker
+decides, and its refusals (margin, market closed, a blocked instrument, a wrong
+lot) come back in the broker's words. So a program that trades live must always
+send `price` for LIMIT and SL orders, and `trigger_price` for SL and SL-M
+orders.
 
 ## Practice exercises (analyzer mode)
 

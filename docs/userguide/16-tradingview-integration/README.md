@@ -288,9 +288,9 @@ tunnel set up it is ready to paste (for example
 | TradingView says the webhook failed | Is the tunnel running? Is OpenAlgo Desktop open? Does the Webhook URL start with the current tunnel address? |
 | "Request blocked." | The tunnel's address is not the **Host Server URL**. Enter it and save |
 | "Sign in to OpenAlgo to use the API. ..." | The app was restarted or you logged out. Sign in |
-| "Invalid openalgo apikey" | The key in the message is old (regenerated, or a password reset). Copy the JSON again from the TradingView page |
+| "Invalid openalgo apikey" | Is a broker logged in? OpenAlgo answers this way when none is, as every morning after the broker session ends at about 03:00 IST (most brokers): log in to your broker. If one is logged in, the key in the message is old (regenerated, or a password reset): copy the JSON again from the TradingView page |
 | "Symbol X not found on NSE" | Wrong symbol or exchange in the message, or the master contract is not loaded |
-| "Quantity must be in multiples of lot size ..." | F&O quantity is not a whole number of lots |
+| "Quantity must be in multiples of lot size ..." | F&O quantity is not a whole number of lots. This check is analyzer mode's; live, your broker refuses a wrong quantity in its own words |
 | Order waits instead of being placed | Order Execution Mode is Semi-Auto: approve it in **Books**, **Action Center** |
 | Nothing arrives after the tunnel restarted | Free tunnel addresses change: update **Host Server URL** and every alert's webhook URL |
 | Works in analyzer mode, not live | Broker logged in? Funds and margin? Your broker's static IP rules? Check **Live Logs** |

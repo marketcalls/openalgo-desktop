@@ -63,7 +63,9 @@ In live mode your broker makes that decision.
 If `pricetype` is left out, `MARKET` is used. `price` and `trigger_price`
 default to `0` and must not be negative. In analyzer mode a missing price or
 trigger is refused ("LIMIT orders require price", "SL orders require
-trigger_price"); in live mode the broker refuses it.
+trigger_price"). In live mode do not rely on a refusal: OpenAlgo refuses a
+missing trigger only for some brokers, and otherwise the `0` goes to the broker,
+which decides. Always send the prices the table names.
 
 ## Action
 
