@@ -145,7 +145,7 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: rust-test-${{ matrix.os }}
           cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
@@ -226,7 +226,7 @@ jobs:
         uses: ./.github/actions/clang-for-ring
       - name: Frontend dist placeholder
         run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - name: Unit and integration tests (nextest)
@@ -295,7 +295,7 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: rust-coverage-ubuntu-22.04
           cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-llvm-cov,cargo-nextest
       - name: Run tests with coverage instrumentation
@@ -423,7 +423,7 @@ jobs:
           workspaces: src-tauri -> target
           shared-key: server-build-${{ matrix.os }}
           cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+      - uses: taiki-e/install-action@501bf3595e5fdb7b77ce4ef5d2296dfecfe6602c # v2.91.3
         with:
           tool: cargo-nextest
       - name: No window crate in the server build, on any target
@@ -895,7 +895,7 @@ jobs:
       # signs these very files for in-app updates and attaches them, it does
       # not build again. Renaming one means renaming it there.
       - name: Build bundles (no publishing)
-        uses: tauri-apps/tauri-action@1deb371b0cd8bd54025b384f1cd735e725c4060f # v1.0.0
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1.0.1
         with:
           tauriScript: npx tauri
           # updater-artifacts.conf.json: the in-app update bundles too (the
