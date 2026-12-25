@@ -1,7 +1,7 @@
 name: Lane test
 
 # TEMPORARY, on this branch only and never merged: the macOS start-up check
-# of install-smoke.yml on the installers CI run 51689487212 already built.
+# of install-smoke.yml, on Intel Macs, on the Intel installer CI run 51689487212 already built.
 
 on:
   workflow_dispatch:
@@ -20,9 +20,13 @@ defaults:
 
 jobs:
   macos:
-    name: macos (aarch64)
-    runs-on: macos-latest
-    timeout-minutes: 15
+    name: intel (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -34,7 +38,7 @@ jobs:
       - name: Download the bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundles-macos-aarch64
+          name: bundles-macos-x86_64
           path: bundles
           run-id: 51689487212
           github-token: ${{ github.token }}
@@ -63,30 +67,10 @@ jobs:
       - name: The installed binary is not the E2E test build
         # src-tauri/src/e2e.rs: no shipped binary carries its strings.
         run: python3 scripts/ci/check_no_e2e_build.py "$APP_BIN"
-      - name: Download the Intel bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: bundles-macos-x86_64
-          path: bundles-x64
-          run-id: 51689487212
-          github-token: ${{ github.token }}
-      - name: Both apps start on the oldest macOS they claim
-        # PLATFORM-03: README "Supported systems" says macOS 13.3
-        # (tauri.conf.json minimumSystemVersion). The Intel app is checked
-        # here though no Intel Mac runs it.
+      - name: This is an Intel Mac and an Intel app
         run: |
-          set -euo pipefail
-          shopt -s nullglob
-          dmgs=(bundles-x64/dmg/*.dmg)
-          if [ "${#dmgs[@]}" -ne 1 ]; then
-            echo "::error::Expected one Intel .dmg, found ${#dmgs[@]}."
-            exit 1
-          fi
-          mnt=$(mktemp -d)
-          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "${dmgs[0]}"
-          trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || true' EXIT
-          intel=("$mnt"/*.app)
-          python3 scripts/ci/check_macos_min.py "$(dirname "$(dirname "$(dirname "$APP_BIN")")")" "${intel[0]}"
+          test "$(uname -m)" = x86_64
+          lipo -archs "$APP_BIN" | grep -qx x86_64
       - name: Start the app (window and all), create the account and sign in
         # The runner's own home is kept (the runner is fresh, so the data
         # folder is empty). The app makes no keychain call (KEY-01): its keys
