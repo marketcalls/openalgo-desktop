@@ -18,7 +18,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::JoinHandle;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 use tower::ServiceExt;
 use webui_support::*;
 
@@ -113,12 +113,12 @@ async fn latency_reports_over_a_large_log_do_not_hold_the_runtime() {
 }
 
 /// Queue a traffic record and save the queue every 20 ms until `stop`, on
-/// a thread of its own as the monitor's writer does; returns the slowest
-/// save and how many records were sent. The harness runs no writer task,
-/// so `drain_now` saves with the writer's own `save_batch`.
-fn traffic_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<(Duration, i64)> {
+/// a thread of its own as the monitor's writer does; returns how many
+/// records were sent. The harness runs no writer task, so `drain_now` saves
+/// with the writer's own `save_batch`.
+fn traffic_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<i64> {
     std::thread::spawn(move || {
-        let (mut slowest, mut sent) = (Duration::ZERO, 0);
+        let mut sent = 0;
         while !stop.load(Ordering::Relaxed) {
             ctx.monitor.send(Record::Traffic(TrafficRow {
                 timestamp: monitor_store::ts(ctx.now()),
@@ -131,21 +131,21 @@ fn traffic_probe(ctx: Arc<AppState>, stop: Arc<AtomicBool>) -> JoinHandle<(Durat
                 error: None,
             }));
             sent += 1;
-            let t = Instant::now();
             ctx.monitor.drain_now(&ctx);
-            slowest = slowest.max(t.elapsed());
             std::thread::sleep(Duration::from_millis(20));
         }
-        (slowest, sent)
+        sent
     })
 }
 
 /// Four Latency page refreshes and an export leave the logs database's
 /// writers a connection: every traffic record saved meanwhile is written,
-/// none waiting long. When each refresh computed its own report, the four
-/// held all four of the logs pool's connections for the whole report
-/// (seconds in a debug build): a save waited for one to finish, and failed
-/// once that outlasted the pool's 10 s wait.
+/// and with the save's own connection one of the pool's four still stays
+/// free. When each refresh computed its own report, the four held all four
+/// for the whole report (seconds in a debug build): a save waited for one to
+/// finish, and failed once that outlasted the pool's 10 s wait. The
+/// connections are counted, not the time a save takes, which a busy CI
+/// runner stretched past a second.
 #[tokio::test]
 async fn traffic_is_logged_while_latency_reports_run() {
     let (h, c, _) = signed_in();
@@ -153,9 +153,11 @@ async fn traffic_is_logged_while_latency_reports_run() {
     let app = app(&h);
     let stop = Arc::new(AtomicBool::new(false));
     let probe = traffic_probe(h.ctx.clone(), stop.clone());
+    let in_use = logs_in_use_probe(h.ctx.clone(), stop.clone());
     let (stats, (s, _)) = refreshes_and_export(&h, &app, &c).await;
     stop.store(true, Ordering::Relaxed);
-    let (slowest, sent) = probe.join().unwrap();
+    let sent = probe.join().unwrap();
+    let most = in_use.join().unwrap();
     assert!(stats.iter().all(|r| r.0 == StatusCode::OK));
     assert_eq!(s, StatusCode::OK);
     let saved: i64 = h
@@ -172,9 +174,9 @@ async fn traffic_is_logged_while_latency_reports_run() {
     assert_eq!(saved, sent, "every traffic record saved");
     assert_eq!(h.ctx.monitor.lost(), 0);
     assert!(
-        slowest < Duration::from_secs(1),
-        "a traffic save waited {:?} for the logs database",
-        slowest
+        most < 4,
+        "the reports and the traffic log held all {} logs connections",
+        most
     );
 }
 
