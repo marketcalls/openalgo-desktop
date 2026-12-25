@@ -1,6 +1,6 @@
 name: Lane test
 
-# TEMPORARY, on this branch only and never merged: the Windows start-up check
+# TEMPORARY, on this branch only and never merged: the macOS start-up check
 # of install-smoke.yml on the installers CI run 51689487212 already built.
 
 on:
@@ -19,27 +19,10 @@ defaults:
     shell: bash
 
 jobs:
-  windows:
-    # Windows Server 2022 and 2025 with Desktop Experience are supported
-    # systems (maintainer, 2026-10-12), and so is Windows 11 on ARM64
-    # (maintainer, 2026-12: the ARM64 setup on a native ARM runner): each
-    # is installed, started and signed in on every run, by the same steps.
-    # The job names are in smoke_gate.py too.
-    name: windows (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+  macos:
+    name: macos (aarch64)
+    runs-on: macos-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        # arch: the build installed (the bundles-windows-<arch> artifact),
-        # which the processor check below expects.
-        include:
-          - os: windows-2022
-            arch: x86_64
-          - os: windows-2025
-            arch: x86_64
-          - os: windows-11-arm
-            arch: aarch64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,59 +34,63 @@ jobs:
       - name: Download the bundles
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          name: bundles-windows-${{ matrix.arch }}
+          name: bundles-macos-aarch64
           path: bundles
           run-id: 51689487212
           github-token: ${{ github.token }}
-      - name: Install silently, per user
-        shell: pwsh
+      - name: Copy the app out of the .dmg
         run: |
-          $setup = Get-ChildItem bundles/nsis/*.exe
-          if (@($setup).Count -ne 1) { throw "Expected one NSIS installer, found $(@($setup).Count)." }
-          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
-          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
-          $exe = Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter 'openalgo-desktop.exe' -ErrorAction SilentlyContinue |
-            Select-Object -First 1
-          if (-not $exe) { throw "openalgo-desktop.exe was not found under $env:LOCALAPPDATA after the install." }
-          Write-Host "Installed: $($exe.FullName)"
-          "APP_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=(bundles/dmg/*.dmg)
+          if [ "${#dmgs[@]}" -ne 1 ]; then
+            echo "::error::Expected one .dmg, found ${#dmgs[@]}."
+            exit 1
+          fi
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "${dmgs[0]}"
+          trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || true' EXIT
+          apps=("$mnt"/*.app)
+          if [ "${#apps[@]}" -ne 1 ]; then
+            echo "::error::Expected one app in the .dmg, found ${#apps[@]}."
+            exit 1
+          fi
+          # As a trader drags it to Applications.
+          ditto "${apps[0]}" "${RUNNER_TEMP}/Applications/$(basename "${apps[0]}")"
+          bin="${RUNNER_TEMP}/Applications/$(basename "${apps[0]}")/Contents/MacOS/openalgo-desktop"
+          test -x "$bin"
+          echo "APP_BIN=${bin}" >> "$GITHUB_ENV"
       - name: The installed binary is not the E2E test build
-        # src-tauri/src/e2e.rs: the test-only build opens a WebView2
-        # debugging port and signs in to a scripted broker; a shipped binary
-        # carries none of their strings.
-        run: python scripts/ci/check_no_e2e_build.py "$APP_EXE"
-      - name: The installed app is built for this processor and needs only DLLs that Windows ships
-        # The runner has the Visual C++ runtime a trader's PC may lack, so
-        # the start below cannot show it is not needed; the import tables
-        # can (scripts/ci/check_windows_dlls.py). Windows on ARM runs an x64
-        # app under emulation, so there only the processor type read here
-        # tells the ARM64 build from the x64 one.
-        env:
-          ARCH: ${{ matrix.arch }}
-        run: python scripts/ci/check_windows_dlls.py --machine "$ARCH" "$APP_EXE"
-      - name: Windows version
-        shell: pwsh
+        # src-tauri/src/e2e.rs: no shipped binary carries its strings.
+        run: python3 scripts/ci/check_no_e2e_build.py "$APP_BIN"
+      - name: Download the Intel bundle
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundles-macos-x86_64
+          path: bundles-x64
+          run-id: 51689487212
+          github-token: ${{ github.token }}
+      - name: Both apps start on the oldest macOS they claim
+        # PLATFORM-03: README "Supported systems" says macOS 13.3
+        # (tauri.conf.json minimumSystemVersion). The Intel app is checked
+        # here though no Intel Mac runs it.
         run: |
-          $os = Get-CimInstance Win32_OperatingSystem
-          Write-Host "$($os.Caption) $($os.Version), $(Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' InstallationType)"
-      - name: Launch the installed app, create the account and sign in
-        # The runner's own profile (the runner is fresh): the app keeps its
-        # data in the roaming AppData known folder, which the ACL check
-        # below reads.
-        run: python scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_EXE"
-      - name: The data folder is private to this user
-        # PLATFORM-04: the app sets no ACL of its own on Windows and relies
-        # on the profile's inherited one; check it on this system, after
-        # showing that the check fails on a folder open to Everyone.
-        shell: pwsh
-        run: |
-          $probe = Join-Path $env:RUNNER_TEMP 'acl-probe'
-          New-Item -ItemType Directory -Force -Path $probe | Out-Null
-          icacls $probe /grant '*S-1-1-0:(OI)(CI)R' | Out-Null
-          pwsh -NoProfile -File scripts/ci/check_windows_acl.ps1 -Folder $probe
-          if ($LASTEXITCODE -ne 1) { throw "The ACL check passed a folder open to Everyone." }
-          pwsh -NoProfile -File scripts/ci/check_windows_acl.ps1
-          if ($LASTEXITCODE -ne 0) { exit 1 }
-      - name: MCP over piped stdio (installed GUI-subsystem executable)
-        run: python scripts/ci/mcp_stdio_smoke.py "$APP_EXE"
-
+          set -euo pipefail
+          shopt -s nullglob
+          dmgs=(bundles-x64/dmg/*.dmg)
+          if [ "${#dmgs[@]}" -ne 1 ]; then
+            echo "::error::Expected one Intel .dmg, found ${#dmgs[@]}."
+            exit 1
+          fi
+          mnt=$(mktemp -d)
+          hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "${dmgs[0]}"
+          trap 'hdiutil detach "$mnt" >/dev/null 2>&1 || true' EXIT
+          intel=("$mnt"/*.app)
+          python3 scripts/ci/check_macos_min.py "$(dirname "$(dirname "$(dirname "$APP_BIN")")")" "${intel[0]}"
+      - name: Start the app (window and all), create the account and sign in
+        # The runner's own home is kept (the runner is fresh, so the data
+        # folder is empty). The app makes no keychain call (KEY-01): its keys
+        # are locked with the password in openalgo.db.
+        run: python3 scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_BIN"
+      - name: MCP over piped stdio (installed binary)
+        run: python3 scripts/ci/mcp_stdio_smoke.py "$APP_BIN"
