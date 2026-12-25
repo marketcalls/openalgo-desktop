@@ -94,5 +94,40 @@ class OrderBookCheck(unittest.TestCase):
             self.assertNotEqual(problems(book), [], f"{field}={value!r}")
 
 
+# The row's text in the DOM, as the Windows run of 2026-12-25 read it: the
+# quantity and trigger cells carry their phone-only labels.
+DOM_ROW = [
+    "NIFTY05JAN2725000CE",
+    "NFO",
+    "BUY",
+    "Qty 65",
+    "\u20b9130.00",
+    "Trigger --",
+    "MARKET",
+    "NRML",
+    "26122535251303",
+    "complete",
+    "10:28:52 pm",
+    "",
+    "",
+]
+
+
+class OrderBookRow(unittest.TestCase):
+    def test_the_row_passes_without_its_phone_labels(self):
+        cells = [sandbox.cell_value(c) for c in DOM_ROW]
+        self.assertEqual(cells[3], "65")
+        self.assertEqual(cells[5], "--")
+        self.assertEqual(sandbox.row_problems(cells), [])
+
+    def test_another_quantity_or_status_is_refused(self):
+        for i, text, lacks in ((3, "Qty 130", "'65'"), (3, "Qty 6", "'65'"), (9, "rejected", "'complete'")):
+            row = list(DOM_ROW)
+            row[i] = text
+            found = sandbox.row_problems([sandbox.cell_value(c) for c in row])
+            self.assertEqual(len(found), 1, text)
+            self.assertIn(f"lacks {lacks}", found[0])
+
+
 if __name__ == "__main__":
     unittest.main()

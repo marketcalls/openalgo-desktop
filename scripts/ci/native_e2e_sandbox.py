@@ -58,6 +58,25 @@ fetch(arguments[0], {credentials: 'include', headers: {Accept: 'application/json
 """
 
 
+# Labels the Order Book's cells carry for phones only (PhoneLabel in
+# src/components/books-b/BookParts.tsx). The app's window hides them, but the
+# DOM's text has them: "Qty 65".
+PHONE_LABELS = ("Qty ", "Trigger ")
+
+
+def cell_value(text: str) -> str:
+    """An Order Book cell's text as the app's window shows it."""
+    for label in PHONE_LABELS:
+        text = text.removeprefix(label)
+    return text.strip()
+
+
+def row_problems(cells: list[str]) -> list[str]:
+    """What the Order Book's row lacks of the order placed."""
+    wanted = ("NFO", "BUY", str(LOT), "MARKET", "NRML", "complete")
+    return [f"the order book row lacks {want!r}: {cells}" for want in wanted if want not in cells]
+
+
 def keys(d: dict) -> list[str]:
     return sorted(d.keys())
 
@@ -212,16 +231,14 @@ def run(session, wait, base: str, path) -> list[str]:
         session.get(base + "/orderbook")
         cells_xpath = f"//tbody/tr[td[1][contains(normalize-space(), '{symbol}')]]/td"
         wait.until(ec.visibility_of_element_located((By.XPATH, cells_xpath)))
-        cells = [text_of(c) for c in session.find_elements(By.XPATH, cells_xpath)]
+        cells = [cell_value(text_of(c)) for c in session.find_elements(By.XPATH, cells_xpath)]
         ids = [c for c in cells if re.fullmatch(r"\d{14}", c)]
         if len(ids) != 1:
             problems.append(f"the order book row has no sandbox order id: {cells}")
             orderid = ""
         else:
             orderid = ids[0]
-        for want in ("NFO", "BUY", str(LOT), "MARKET", "NRML", "complete"):
-            if want not in cells:
-                problems.append(f"the order book row lacks {want!r}: {cells}")
+        problems += row_problems(cells)
         print(f"order book row: {cells}")
 
         # 6. The same order, as an API client reads it.
