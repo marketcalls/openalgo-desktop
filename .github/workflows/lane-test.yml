@@ -1,29 +1,14 @@
 name: Lane test
 
-# A quick Linux-only check of one branch, for parallel lanes that would
-# otherwise wait for the one shared build slot on the maintainer's Mac.
-# It is not a release gate: ci-ok (ci.yml) still runs the full matrix.
-#
-#   gh workflow run lane-test.yml --ref pr/<lane> -f filter='flow::' -f clippy=true
-#
-# `filter` is a nextest filter expression; the default runs every test
-# whose name starts with flow::.
+# TEMPORARY, on this branch only and never merged: the Windows start-up check
+# of install-smoke.yml on the installers CI run 51689487212 already built.
 
 on:
   workflow_dispatch:
-    inputs:
-      filter:
-        description: nextest filter expression
-        required: false
-        default: "test(/^flow::/)"
-      clippy:
-        description: also run clippy --all-targets -D warnings
-        type: boolean
-        required: false
-        default: true
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -33,48 +18,92 @@ defaults:
   run:
     shell: bash
 
-env:
-  CARGO_TERM_COLOR: always
-  CARGO_INCREMENTAL: 0
-  CARGO_NET_RETRY: 10
-  RUST_BACKTRACE: 1
-  CARGO_PROFILE_DEV_DEBUG: line-tables-only
-  CARGO_PROFILE_TEST_DEBUG: line-tables-only
-
 jobs:
-  lane-test:
-    name: lane-test (ubuntu, ${{ inputs.filter }})
-    runs-on: ubuntu-22.04
-    timeout-minutes: 90
-    env:
-      RUSTFLAGS: -D warnings
+  windows:
+    # Windows Server 2022 and 2025 with Desktop Experience are supported
+    # systems (maintainer, 2026-10-12), and so is Windows 11 on ARM64
+    # (maintainer, 2026-12: the ARM64 setup on a native ARM runner): each
+    # is installed, started and signed in on every run, by the same steps.
+    # The job names are in smoke_gate.py too.
+    name: windows (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # arch: the build installed (the bundles-windows-<arch> artifact),
+        # which the processor check below expects.
+        include:
+          - os: windows-2022
+            arch: x86_64
+          - os: windows-2025
+            arch: x86_64
+          - os: windows-11-arm
+            arch: aarch64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: ./.github/actions/linux-tauri-deps
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
-        with:
-          toolchain: 1.99.1
-          components: clippy
-      - name: Frontend dist placeholder
-        run: mkdir -p dist && test -f dist/index.html || echo '<!doctype html><title>ci</title>' > dist/index.html
-      # Reads master's warm cache (rust-test on the same OS); saves its own
-      # per branch.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: src-tauri -> target
-          shared-key: rust-test-ubuntu-22.04
-          cache-on-failure: true
-      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
-        with:
-          tool: cargo-nextest
-      - name: Clippy
-        if: inputs.clippy
-        working-directory: src-tauri
-        run: cargo clippy --all-targets --locked -- -D warnings
-      - name: Tests (nextest, filtered)
-        working-directory: src-tauri
+      - name: Commit under test
         env:
-          FILTER: ${{ inputs.filter }}
-        run: cargo nextest run --locked --all-targets --config-file ../.github/nextest.toml --profile ci --no-tests=fail -E "$FILTER"
+          HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: bash scripts/ci/tested_commit.sh
+      - name: Download the bundles
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bundles-windows-${{ matrix.arch }}
+          path: bundles
+          run-id: 51689487212
+          github-token: ${{ github.token }}
+      - name: Install silently, per user
+        shell: pwsh
+        run: |
+          $setup = Get-ChildItem bundles/nsis/*.exe
+          if (@($setup).Count -ne 1) { throw "Expected one NSIS installer, found $(@($setup).Count)." }
+          $p = Start-Process -FilePath $setup.FullName -ArgumentList '/S' -Wait -PassThru
+          if ($p.ExitCode -ne 0) { throw "The installer exited with $($p.ExitCode)." }
+          $exe = Get-ChildItem -Path $env:LOCALAPPDATA -Recurse -Filter 'openalgo-desktop.exe' -ErrorAction SilentlyContinue |
+            Select-Object -First 1
+          if (-not $exe) { throw "openalgo-desktop.exe was not found under $env:LOCALAPPDATA after the install." }
+          Write-Host "Installed: $($exe.FullName)"
+          "APP_EXE=$($exe.FullName)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+      - name: The installed binary is not the E2E test build
+        # src-tauri/src/e2e.rs: the test-only build opens a WebView2
+        # debugging port and signs in to a scripted broker; a shipped binary
+        # carries none of their strings.
+        run: python scripts/ci/check_no_e2e_build.py "$APP_EXE"
+      - name: The installed app is built for this processor and needs only DLLs that Windows ships
+        # The runner has the Visual C++ runtime a trader's PC may lack, so
+        # the start below cannot show it is not needed; the import tables
+        # can (scripts/ci/check_windows_dlls.py). Windows on ARM runs an x64
+        # app under emulation, so there only the processor type read here
+        # tells the ARM64 build from the x64 one.
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: python scripts/ci/check_windows_dlls.py --machine "$ARCH" "$APP_EXE"
+      - name: Windows version
+        shell: pwsh
+        run: |
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host "$($os.Caption) $($os.Version), $(Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' InstallationType)"
+      - name: Launch the installed app, create the account and sign in
+        # The runner's own profile (the runner is fresh): the app keeps its
+        # data in the roaming AppData known folder, which the ACL check
+        # below reads.
+        run: python scripts/ci/launch_smoke.py --first-sign-in --real-home --window --mcp-bridge "$APP_EXE"
+      - name: The data folder is private to this user
+        # PLATFORM-04: the app sets no ACL of its own on Windows and relies
+        # on the profile's inherited one; check it on this system, after
+        # showing that the check fails on a folder open to Everyone.
+        shell: pwsh
+        run: |
+          $probe = Join-Path $env:RUNNER_TEMP 'acl-probe'
+          New-Item -ItemType Directory -Force -Path $probe | Out-Null
+          icacls $probe /grant '*S-1-1-0:(OI)(CI)R' | Out-Null
+          pwsh -NoProfile -File scripts/ci/check_windows_acl.ps1 -Folder $probe
+          if ($LASTEXITCODE -ne 1) { throw "The ACL check passed a folder open to Everyone." }
+          pwsh -NoProfile -File scripts/ci/check_windows_acl.ps1
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+      - name: MCP over piped stdio (installed GUI-subsystem executable)
+        run: python scripts/ci/mcp_stdio_smoke.py "$APP_EXE"
+
