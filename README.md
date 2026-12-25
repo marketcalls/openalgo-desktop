@@ -1,25 +1,25 @@
 # OpenAlgo Desktop downloads
 
-How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2026-12-24 (UTC). Updated every 6 hours.
+How many times the files of each [OpenAlgo Desktop](https://github.com/marketcalls/openalgo-desktop) release were downloaded from GitHub, read on 2026-12-25 (UTC). Updated every 6 hours.
 
 ## Totals
 
 | | Downloads |
 | --- | ---: |
-| All time | 10,283 |
-| Last 30 days | 5,831 |
-| Windows | 7,447 |
-| macOS | 1,825 |
-| Linux | 1,011 |
+| All time | 10,301 |
+| Last 30 days | 5,664 |
+| Windows | 7,461 |
+| macOS | 1,826 |
+| Linux | 1,014 |
 
-Update checks, which are not downloads and are in no total: 40,030.
+Update checks, which are not downloads and are in no total: 40,140.
 
 ## By release
 
 | Release | Published | Windows | macOS installer | macOS update | Linux AppImage | Linux .deb | Total | Update checks |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v1.0.14 | 2026-12-23 | 293 | 52 | 21 | 17 | 31 | 414 | 1,684 |
-| v1.0.13 | 2026-12-17 | 663 | 122 | 26 | 26 | 46 | 883 | 3,907 |
+| v1.0.14 | 2026-12-23 | 306 | 53 | 21 | 17 | 34 | 431 | 1,794 |
+| v1.0.13 | 2026-12-17 | 664 | 122 | 26 | 26 | 46 | 884 | 3,907 |
 | v1.0.12 | 2026-12-09 | 978 | 153 | 38 | 38 | 42 | 1,249 | 6,661 |
 | v1.0.11 | 2026-12-07 | 319 | 26 | 16 | 9 | 15 | 385 | 1,702 |
 | v1.0.10 | 2026-11-26 | 1,575 | 205 | 30 | 48 | 87 | 1,945 | 8,112 |
@@ -40,16 +40,16 @@ Update checks, which are not downloads and are in no total: 40,030.
 | --- | --- | --- | ---: |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_aarch64.AppImage` | a person or the in-app update | 7 |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_aarch64.app.tar.gz` | the in-app update | 13 |
-| v1.0.14 | `OpenAlgo.Desktop_1.0.14_aarch64.dmg` | a person (release page) | 35 |
+| v1.0.14 | `OpenAlgo.Desktop_1.0.14_aarch64.dmg` | a person (release page) | 36 |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_amd64.AppImage` | a person or the in-app update | 10 |
-| v1.0.14 | `OpenAlgo.Desktop_1.0.14_amd64.deb` | a person (release page) | 14 |
-| v1.0.14 | `OpenAlgo.Desktop_1.0.14_arm64-setup.exe` | a person or the in-app update | 30 |
+| v1.0.14 | `OpenAlgo.Desktop_1.0.14_amd64.deb` | a person (release page) | 16 |
+| v1.0.14 | `OpenAlgo.Desktop_1.0.14_arm64-setup.exe` | a person or the in-app update | 32 |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_arm64.deb` | a person (release page) | 5 |
-| v1.0.14 | `OpenAlgo.Desktop_1.0.14_x64-setup.exe` | a person or the in-app update | 263 |
+| v1.0.14 | `OpenAlgo.Desktop_1.0.14_x64-setup.exe` | a person or the in-app update | 274 |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_x64.app.tar.gz` | the in-app update | 8 |
 | v1.0.14 | `OpenAlgo.Desktop_1.0.14_x64.dmg` | a person (release page) | 17 |
-| v1.0.14 | `latest.json` | update checks (not a download) | 1,684 |
-| v1.0.14 | `openalgo-server_1.0.14_amd64.deb` | a person (release page) | 8 |
+| v1.0.14 | `latest.json` | update checks (not a download) | 1,794 |
+| v1.0.14 | `openalgo-server_1.0.14_amd64.deb` | a person (release page) | 9 |
 | v1.0.14 | `openalgo-server_1.0.14_arm64.deb` | a person (release page) | 4 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_aarch64.AppImage` | a person or the in-app update | 8 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_aarch64.app.tar.gz` | the in-app update | 20 |
@@ -58,7 +58,7 @@ Update checks, which are not downloads and are in no total: 40,030.
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_amd64.deb` | a person (release page) | 37 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_arm64-setup.exe` | a person or the in-app update | 77 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_arm64.deb` | a person (release page) | 9 |
-| v1.0.13 | `OpenAlgo.Desktop_1.0.13_x64-setup.exe` | a person or the in-app update | 586 |
+| v1.0.13 | `OpenAlgo.Desktop_1.0.13_x64-setup.exe` | a person or the in-app update | 587 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_x64.app.tar.gz` | the in-app update | 6 |
 | v1.0.13 | `OpenAlgo.Desktop_1.0.13_x64.dmg` | a person (release page) | 19 |
 | v1.0.13 | `latest.json` | update checks (not a download) | 3,907 |
