@@ -55,6 +55,7 @@ SYSTEM_DLLS = frozenset(
         "iphlpapi.dll",
         "kernel32.dll",
         "kernelbase.dll",
+        "msimg32.dll",
         "ntdll.dll",
         "ole32.dll",
         "oleaut32.dll",

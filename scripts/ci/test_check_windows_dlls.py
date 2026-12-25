@@ -119,6 +119,12 @@ class Main(unittest.TestCase):
         self.assertEqual(code, 0, out)
         self.assertIn("OK: built for x86_64, and every DLL", out)
 
+    def test_passes_the_gdi_blending_dll_the_dark_menu_bar_draws_with(self):
+        # muda 0.22 (Tauri 2.13) imports AlphaBlend from it; part of Windows
+        # since 2000.
+        code, out = run(pe(["GDI32.dll", "MSIMG32.dll"]))
+        self.assertEqual(code, 0, out)
+
     def test_refuses_the_visual_cpp_runtime(self):
         code, out = run(pe(["KERNEL32.dll", "MSVCP140.dll"], ["VCRUNTIME140_1.dll"]))
         self.assertEqual(code, 1)
