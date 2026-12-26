@@ -29,9 +29,10 @@
 
 use crate::state::AppState;
 use crate::strategy::dispatch::{OrderGateway, RunMode};
+use serde::{Deserialize, Serialize};
 
 /// The broker session a Live obligation was opened on.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct LiveOwner {
     /// The broker id (`zerodha`); blank when it was not recorded.
     pub broker: String,
@@ -40,6 +41,7 @@ pub struct LiveOwner {
     /// For a live session told by its saved keys: what its login could have
     /// named instead, as digests (`session_account::Told`). Empty otherwise,
     /// and on a recorded owner.
+    #[serde(skip)]
     pub placeholders: Vec<String>,
 }
 

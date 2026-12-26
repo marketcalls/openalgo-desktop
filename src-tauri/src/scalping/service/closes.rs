@@ -1,0 +1,164 @@
+//! The trader's Close: a row, Close All and F6 on the page. All of them go
+//! through the monitor (`monitor::closing`), which sends one exit per
+//! position; here its outcome becomes the page's answer.
+
+use super::orders::OrderFields;
+use super::{err, mode_name};
+use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
+use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
+use crate::scalping::unconfirmed::{self, NOT_CONFIRMED};
+use crate::services::core::Reply;
+use crate::state::AppState;
+use serde_json::{json, Value};
+use std::sync::Arc;
+
+const LIST_UNREAD: &str = "The scalping list could not be read just now. Nothing was closed. Try again in a moment, or close your positions one by one.";
+
+/// Close one row of the page.
+pub(super) async fn close_row(ctx: &AppState, analyze: bool, f: &OrderFields) -> Reply {
+    let mode = mode_name(analyze);
+    let monitor = &ctx.scalping.monitor;
+    let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
+    if let Some(r) = refuse_repeat(ctx, &leg) {
+        return r;
+    }
+    let ask = Ask {
+        action: f.action.clone(),
+        quantity: f.quantity,
+    };
+    match monitor.close(&leg, Some(&ask), None).await {
+        Ok(sent) => answer(&leg, &sent),
+        Err(why) => not_closed(why),
+    }
+}
+
+/// Close every open position of the scalping list, one after another. Only
+/// what was sent whole counts as closed; the rest is named with what is
+/// still open and why.
+pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
+    let mode = mode_name(analyze);
+    let read = ctx.blocking(move |c| c.scalping.store.tracked(Some(mode)));
+    let tracked = match read.await {
+        Ok(t) => t,
+        Err(e) => {
+            tracing::error!("Scalping list could not be read: {}", e);
+            return err(500, LIST_UNREAD);
+        }
+    };
+    if tracked.is_empty() {
+        return Reply::ok(json!({
+            "status": "success",
+            "message": "No scalping positions to close",
+            "results": [],
+        }));
+    }
+    let monitor = &ctx.scalping.monitor;
+    let mut book = match monitor.positions(mode).await {
+        Ok(b) => b,
+        Err(why) => return err(502, format!("Could not fetch positions to close: {}", why)),
+    };
+    let (mut results, mut open, mut closed) = (Vec::new(), Vec::new(), 0);
+    for t in tracked {
+        let leg = monitor.exit_leg(mode, &t.symbol, &t.exchange, &t.product);
+        let Some(r) = close_one_listed(ctx, &leg, &mut book).await else {
+            continue;
+        };
+        let ok = r.is_success();
+        results.push(json!({
+            "symbol": t.symbol,
+            "status": if ok { "success" } else { "error" },
+            "message": r.body.get("message").cloned().unwrap_or(Value::Null),
+        }));
+        if ok {
+            closed += 1;
+        } else {
+            open.push(format!("{}: {}", t.symbol, r.message()));
+        }
+    }
+    let done = format!("Closed {} scalping position(s)", closed);
+    let (status, message) = if open.is_empty() {
+        ("success", done)
+    } else {
+        ("error", format!("{}. Not closed: {}", done, open.join(" ")))
+    };
+    Reply::ok(json!({"status": status, "message": message, "results": results}))
+}
+
+/// One leg of Close All; `None` when it holds nothing.
+async fn close_one_listed(ctx: &AppState, leg: &ExitLeg, book: &mut Positions) -> Option<Reply> {
+    if let Some(r) = refuse_repeat(ctx, leg) {
+        return Some(r);
+    }
+    let monitor = &ctx.scalping.monitor;
+    match monitor.close(leg, None, Some(book)).await {
+        Ok(sent) => Some(answer(leg, &sent)),
+        Err(NotClosed::Flat(_)) => None,
+        // Traded earlier and closed since; one with a stop should be there.
+        Err(NotClosed::Missing(_)) if !monitor.manages(leg).await => None,
+        Err(why) => Some(not_closed(why)),
+    }
+}
+
+fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
+    unconfirmed::refuse_repeat(ctx, &leg.mode, &leg.symbol, &leg.exchange, &leg.product)
+}
+
+fn not_closed(why: NotClosed) -> Reply {
+    match why {
+        NotClosed::Flat(msg) | NotClosed::Missing(msg) => err(409, msg),
+        NotClosed::Refused(status, msg) => err(status, msg),
+    }
+}
+
+/// The page's answer to orders that were sent: a success only when the
+/// broker accepted all of them. One order answers with its id, more with
+/// the split's rows.
+fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
+    let open = sent.wanted - sent.quantity();
+    if sent.parts.last().is_some_and(|p| !p.confirmed) {
+        let rest = if open > 0 {
+            format!(" The other {} was not sent.", open)
+        } else {
+            String::new()
+        };
+        return err(500, format!("{}{}", NOT_CONFIRMED, rest));
+    }
+    if open > 0 {
+        let (went, sym) = (sent.quantity(), &leg.symbol);
+        let part = if went > 0 {
+            format!(
+                "{} of {} was sent and {} is still open",
+                went, sent.wanted, open
+            )
+        } else {
+            format!("{} is still open", open)
+        };
+        return match &sent.halt {
+            Some(Halt::Refused(why)) => err(400, format!("{}: {}. The order was refused: {}", sym, part, why)),
+            _ => err(500, format!(
+                "{}: {}. The Close could not be saved, so no more was sent. Check the disk and the app's data folder, then check the order book at the broker.",
+                sym, part
+            )),
+        };
+    }
+    let mut body = match sent.parts.as_slice() {
+        [one] => json!({"status": "success", "orderid": one.order_id}),
+        parts => {
+            let row = |(i, p): (usize, &crate::scalping::monitor::Part)| {
+                json!({"order_num": i + 1, "quantity": p.quantity,
+                    "status": "success", "orderid": p.order_id})
+            };
+            let rows: Vec<Value> = parts.iter().enumerate().map(row).collect();
+            json!({
+                "status": "success",
+                "total_quantity": sent.wanted,
+                "split_size": parts.first().map(|p| p.quantity),
+                "results": rows,
+            })
+        }
+    };
+    if leg.mode == MODE_ANALYZE {
+        body["mode"] = json!(MODE_ANALYZE);
+    }
+    Reply::ok(body)
+}

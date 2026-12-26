@@ -8,13 +8,16 @@
 //! * The rules are not here: every tick is judged by `crate::risk`
 //!   (`evaluate_position`). This module translates a leg to the core's input
 //!   and its decision back; it does not decide.
-//! * **Claim under the same lock that checks.** A breach is claimed (the
-//!   in-flight marker and the retry clock) in the same hold that found it, so
-//!   concurrent ticks produce exactly one exit. A refused exit releases the
-//!   claim and leaves the leg managed; it is retried after a short cooldown.
+//! * **One sender per position, claimed under the same lock that checks.** A
+//!   breach is claimed (the in-flight marker and the retry clock) in the same
+//!   hold that found it, so concurrent ticks produce exactly one exit. The
+//!   trader's Close holds the same claim, so a stop and a Close, or two
+//!   Closes, never send beside each other. A refused exit releases the claim
+//!   and leaves the leg managed; it is retried after a short cooldown.
 //! * **Protection stays until the position is flat** (LOG-05, a deliberate
 //!   departure: the web clears on acceptance). An exit is an attempt with
-//!   child orders, recorded in memory and on the stop's row. The stop, its
+//!   child orders, a Close's included, recorded in memory and on the leg's
+//!   row, where it outlives the stop. The stop, its
 //!   row and its price subscription stay while any child works; the order
 //!   reconciler follows the children in the broker's order book, and the leg
 //!   is cleared only once every child has ended and the position book shows
@@ -45,15 +48,18 @@
 //! task per exit in flight (bounded by the managed legs) and per trailed
 //! stop being saved (one per leg per PERSIST_THROTTLE_MS), all in one
 //! `JoinSet`, aborted by `stop`. `stop` also releases every price
-//! subscription. Every map is keyed by a managed leg and pruned with it.
+//! subscription. Every map is keyed by a leg with a stop or with exit orders
+//! and pruned with it; exit orders end with the session at the latest.
 //!
 //! Here: the monitor, its lifecycle, sync and ticks. `consumer`: the owned
 //! task that judges ticks and runs syncs beside them; `writes`: a leg's
 //! writes to its row, outside the monitor's lock; `attempt`: what proves a
-//! leg flat and the exit attempt; `exits`: placing and clearing;
-//! `reconcile`: following exit orders in the broker's book.
+//! leg flat and the exit attempt; `record`: the attempts read back and kept;
+//! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
+//! clearing; `sending`: an exit's orders; `reconcile`: following them in the
+//! broker's book.
 
-use super::store::{SlState, Store, MODE_LIVE};
+use super::store::{ExitLeg, SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::clock::Clock;
 use crate::events::subscribers::socketio::UiEmitter;
@@ -76,14 +82,22 @@ use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
 
 mod attempt;
+mod closing;
 mod consumer;
 mod exits;
 mod reconcile;
+mod record;
+mod sending;
 mod writes;
 
 pub use attempt::*;
+pub use closing::{Ask, NotClosed, Positions, CLOSE_UNDER_WAY};
 pub use consumer::STOPS_UNREAD;
 pub use reconcile::ScalpingOrders;
+pub use record::Entry;
+pub use sending::{Halt, Part, Sent};
+
+use record::LegExit;
 
 /// Rate limit on trailing-stop writes (bounds restart staleness).
 pub const PERSIST_THROTTLE_MS: i64 = 1500;
@@ -237,14 +251,17 @@ struct Leg {
 struct Inner {
     states: HashMap<String, Leg>,
     subscribed: HashSet<Key>,
-    /// Exit workers running. Only a worker removes its own marker: a sync
-    /// that drops or replaces the stop never frees it.
-    inflight: HashSet<String>,
+    /// The legs someone is sending for, a stop's exit worker or a Close.
+    /// Only its `closing::Claim` removes the marker: a sync that drops or
+    /// replaces the stop never frees it.
+    inflight: HashMap<String, SentBy>,
     /// Exit orders sent and not answered yet (`child_key`), each kept by its
     /// `OnItsWay`.
     on_their_way: HashSet<String>,
-    /// The exit attempt each leg has in flight.
-    attempts: HashMap<String, ExitAttempt>,
+    /// The exit attempt each leg has in flight, with a stop or without.
+    attempts: HashMap<String, LegExit>,
+    /// The attempts were read back from the rows since the start.
+    loaded: bool,
     last_exit: HashMap<String, DateTime<Utc>>,
     last_persist: HashMap<String, DateTime<Utc>>,
     last_emit: HashMap<String, DateTime<Utc>>,
@@ -253,13 +270,18 @@ struct Inner {
     broken: HashSet<String>,
     /// Alerts already raised, per leg and reason (once each).
     alerted: HashSet<String>,
-    /// When a leg with no exit orders first read as a zero row: a fresh
-    /// entry's row can lag the book, so zero is flat only after
-    /// BOOK_LAG_GRACE_MS of zero reads (review P1-4).
-    zero_since: HashMap<String, DateTime<Utc>>,
-    /// Legs cleared so far (`clear`). A sync installs a read of the stops
-    /// only if none was cleared while it ran (see `install`).
+    /// When a leg its stop's own exit orders did not close first read as a
+    /// zero row, and for which stop: a fresh entry's row can lag the book, so
+    /// zero is flat only after BOOK_LAG_GRACE_MS of zero reads (review P1-4),
+    /// which start again for a stop saved since.
+    zero_since: HashMap<String, (Gen, DateTime<Utc>)>,
+    /// Legs cleared and attempts ended so far. A sync installs a read of the
+    /// rows only if there was none while it ran (see `install`).
     clears: u64,
+    /// Claims taken and given back, and attempts ended, so far: whether a
+    /// position book read earlier may be behind what was sent since
+    /// (`closing::Positions`).
+    moves: u64,
     /// Each leg's writer locks (`writes`), kept while anyone holds or
     /// awaits them.
     writers: HashMap<String, Arc<writes::LegWriters>>,
@@ -275,16 +297,19 @@ impl Inner {
 
     fn prune(&mut self) {
         let keys: HashSet<String> = self.states.keys().cloned().collect();
-        self.attempts.retain(|k, _| keys.contains(k));
         self.last_exit.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.last_emit.retain(|k, _| keys.contains(k));
         self.broken.retain(|k| keys.contains(k));
         self.zero_since.retain(|k, _| keys.contains(k));
+        // Exit orders outlive their stop.
+        let sent = &self.attempts;
         self.writers
-            .retain(|k, w| keys.contains(k) || Arc::strong_count(w) > 1);
-        self.alerted
-            .retain(|k| keys.contains(k.split('|').next().unwrap_or_default()));
+            .retain(|k, w| keys.contains(k) || sent.contains_key(k) || Arc::strong_count(w) > 1);
+        self.alerted.retain(|k| {
+            let leg = k.split('|').next().unwrap_or_default();
+            keys.contains(leg) || sent.contains_key(leg)
+        });
     }
 }
 
@@ -303,24 +328,11 @@ struct StopsRead {
 }
 
 /// What installing a read of the stops changed: the price subscriptions to
-/// add and drop, the legs whose stored exit orders could not be read back,
-/// and the legs (key and row) whose restored exit orders were ended and are
-/// to be saved again.
+/// add and drop, and what reading their exit orders back found.
 struct Installed {
     add: Vec<Key>,
     remove: Vec<Key>,
-    unreadable: Vec<(String, String)>,
-    ended: Vec<(String, i64)>,
-}
-
-/// What restoring a leg's exit attempt from its row found.
-enum Restored {
-    /// No attempt, or one restored as it was saved.
-    AsSaved,
-    /// Orders from an earlier session were ended: the row is to be saved.
-    Ended,
-    /// The attempt cannot be read back; true when newly so.
-    Unreadable(bool),
+    restored: record::Restored,
 }
 
 pub struct RiskMonitor {
@@ -343,6 +355,7 @@ pub struct RiskMonitor {
     /// Reads that missed an unconfirmed exit order (pruned every pass).
     absence: AbsenceTracker,
     alert: std::sync::OnceLock<MonitorAlert>,
+    pass_request: std::sync::OnceLock<record::PassRequest>,
     /// Reads of the saved stops done, counted on the thread that read.
     stop_reads: Arc<AtomicU64>,
     /// Trailed stops being saved (`writes::TrailSave`).
@@ -352,6 +365,13 @@ pub struct RiskMonitor {
 fn elapsed_ms(now: DateTime<Utc>, then: Option<&DateTime<Utc>>) -> i64 {
     then.map(|t| (now - *t).num_milliseconds())
         .unwrap_or(i64::MAX)
+}
+
+/// Why a book could not be read, from the reply that said so.
+fn read_error(reply: &Value) -> String {
+    let why = reply.get("message").and_then(Value::as_str);
+    why.unwrap_or("The position book could not be read")
+        .to_string()
 }
 
 /// Fold one book row into a child order.
@@ -389,6 +409,7 @@ impl RiskMonitor {
             sync_lock: tokio::sync::Mutex::new(()),
             absence: AbsenceTracker::new(),
             alert: std::sync::OnceLock::new(),
+            pass_request: std::sync::OnceLock::new(),
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
         })
@@ -424,24 +445,16 @@ impl RiskMonitor {
     async fn read_leg(
         &self,
         mode: RunMode,
-        sl: &SlState,
+        leg: &ExitLeg,
         attempt: Option<&ExitAttempt>,
     ) -> Result<(LegPosition, Flatness), String> {
         let mut reads = 0;
         loop {
-            let book = match self.gateway.book(mode, Book::Positions).await {
-                Ok(b) => b,
-                Err(body) => {
-                    // Never treated as flat: an unreadable book is not a
-                    // closed position.
-                    return Err(body
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .unwrap_or("The position book could not be read")
-                        .to_string());
-                }
-            };
-            let pos = leg_position(&book, &sl.symbol, &sl.exchange, &sl.product);
+            // A failed read is never treated as flat: an unreadable book is
+            // not a closed position.
+            let book = self.gateway.book(mode, Book::Positions).await;
+            let book = book.map_err(|reply| read_error(&reply))?;
+            let pos = leg_position(&book, &leg.symbol, &leg.exchange, &leg.product);
             let f = flatness(pos, attempt);
             if f != Flatness::Unknown || reads >= POSITION_REREADS {
                 return Ok((pos, f));
@@ -512,7 +525,8 @@ impl RiskMonitor {
 
     /// Stop every owned task, release every price subscription and forget
     /// the in-memory legs (the stored rows, exit attempts included, stay;
-    /// the next start reloads them). Idempotent.
+    /// the next start reloads them). A Close still being sent is a request's,
+    /// not a task here: it keeps its claim and its attempt. Idempotent.
     pub async fn stop(&self) {
         if let Some(t) = self.running.lock().take() {
             t.cancel();
@@ -523,11 +537,15 @@ impl RiskMonitor {
         let held: Vec<Key> = {
             let mut inner = self.inner.lock();
             inner.states.clear();
-            inner.inflight.clear();
+            let Inner {
+                attempts, inflight, ..
+            } = &mut *inner;
+            attempts.retain(|k, _| inflight.contains_key(k));
+            inner.loaded = false;
             inner.prune();
             inner.subscribed.drain().collect()
         };
-        self.absence.retain(&HashSet::new());
+        self.forget_absent_of_others();
         if let (Some(src), false) = (&self.prices, held.is_empty()) {
             src.unsubscribe(&held).await;
         }
@@ -596,7 +614,15 @@ impl RiskMonitor {
             .lock()
             .attempts
             .get(&slkey(mode, symbol, exchange, product))
-            .cloned()
+            .map(|e| e.attempt.clone())
+    }
+
+    /// Exit orders missing from a book are the trader's to decide only while
+    /// their leg is held here.
+    fn forget_absent_of_others(&self) {
+        let sent: HashSet<String> = self.inner.lock().attempts.keys().cloned().collect();
+        self.absence
+            .retain_by(|k| sent.contains(k.split('#').next().unwrap_or_default()));
     }
 
     /// Entries across every per-leg map (bounded by the managed legs).
@@ -633,59 +659,6 @@ impl RiskMonitor {
 
     // ------------------------------------------------------------ sync
 
-    /// A leg's exit attempt restored from its row. A day order from an
-    /// earlier session is ended (review P1-5), and the caller saves that
-    /// once the monitor's lock is released; an attempt that cannot be read
-    /// back marks the leg broken (fail closed).
-    fn restore_attempt(&self, inner: &mut Inner, key: &str, sl: &SlState) -> Restored {
-        match sl.exit_attempt.as_deref().filter(|t| !t.trim().is_empty()) {
-            None => {
-                inner.broken.remove(key);
-                Restored::AsSaved
-            }
-            Some(t) => match serde_json::from_str::<ExitAttempt>(t) {
-                Ok(mut a) => {
-                    inner.broken.remove(key);
-                    // A day order from an earlier session cannot still be
-                    // working (review P1-5).
-                    let since = session_start(self.clock.now());
-                    let mut ended = false;
-                    for c in a.children.iter_mut().filter(|c| !c.terminal()) {
-                        if c.placed_at < since {
-                            c.state = ChildState::Dead;
-                            ended = true;
-                        }
-                    }
-                    if ended {
-                        tracing::warn!(
-                            "Scalping exit orders for {} from an earlier session were ended",
-                            sl.symbol
-                        );
-                        if !a.working() && a.settled_at.is_none() {
-                            a.settled_at = Some(self.clock.now());
-                        }
-                    }
-                    inner.attempts.insert(key.to_string(), a);
-                    if ended {
-                        Restored::Ended
-                    } else {
-                        Restored::AsSaved
-                    }
-                }
-                Err(e) => {
-                    // Exit orders were sent and cannot be read back: never
-                    // assume none (fail closed).
-                    tracing::error!(
-                        "Stored scalping exit orders for {} could not be read: {}",
-                        sl.symbol,
-                        e
-                    );
-                    Restored::Unreadable(inner.broken.insert(key.to_string()))
-                }
-            },
-        }
-    }
-
     /// Reconcile the managed legs and the price subscriptions with the
     /// stored stops (every mode: a live leg stays protected while analyzer
     /// mode is on, and the other way round). Answers whether the stops
@@ -713,34 +686,15 @@ impl RiskMonitor {
         let Some(Installed {
             add,
             remove,
-            unreadable,
-            ended,
+            restored,
         }) = installed
         else {
             tracing::warn!("Scalping stops kept being cleared while they were read; reading them again shortly");
             self.request_sync();
             return true;
         };
-        for (key, row_id) in ended {
-            self.update_attempt(&key, row_id, |_| {}).await;
-        }
-        // Held exits of a stop that is gone are no longer the trader's to
-        // decide here.
-        {
-            let legs: HashSet<String> = self.inner.lock().states.keys().cloned().collect();
-            self.absence
-                .retain_by(|k| legs.contains(k.split('#').next().unwrap_or_default()));
-        }
-        for (key, symbol) in unreadable {
-            self.alert_once(
-                &key,
-                "unreadable",
-                format!(
-                    "Scalping stop for {}: the exit orders sent for it earlier could not be read back. No further exit is sent for it automatically. Check the position and the order book at the broker, then remove and set the stop again.",
-                    symbol
-                ),
-            );
-        }
+        self.after_restore(restored).await;
+        self.forget_absent_of_others();
         if let Some(src) = &self.prices {
             if !add.is_empty() {
                 let taken = src.subscribe(&add).await;
@@ -758,13 +712,14 @@ impl RiskMonitor {
         true
     }
 
-    /// The saved stops, read on the blocking pool; `None` when they could
-    /// not be read (the legs held stay as they are).
+    /// The saved stops and the legs with exit orders, read on the blocking
+    /// pool; `None` when they could not be read (the legs held stay as they
+    /// are).
     async fn read_stops(&self) -> Option<StopsRead> {
         let clears = self.inner.lock().clears;
         let (store, reads) = (self.store.clone(), self.stop_reads.clone());
         let read = tokio::task::spawn_blocking(move || {
-            let rows = store.active_sl(None);
+            let rows = store.legs(None);
             reads.fetch_add(1, Ordering::SeqCst);
             rows
         })
@@ -794,8 +749,8 @@ impl RiskMonitor {
             return None;
         }
         let mut states = HashMap::with_capacity(read.rows.len());
-        let (mut unreadable, mut ended) = (Vec::new(), Vec::new());
-        for mut sl in read.rows {
+        let restored = self.restore_attempts(&mut inner, &read.rows);
+        for mut sl in read.rows.into_iter().filter(|sl| sl.is_active) {
             let key = slkey(&sl.mode, &sl.symbol, &sl.exchange, &sl.product);
             let gen = (sl.id, sl.version);
             if let Some(held) = inner.states.get(&key).filter(|l| l.gen == gen) {
@@ -803,19 +758,10 @@ impl RiskMonitor {
                 sl.highest_price = held.sl.highest_price;
                 sl.lowest_price = held.sl.lowest_price;
             }
-            // An attempt survives a restart on its row; the one in memory
-            // is newer while the monitor runs.
-            if !inner.attempts.contains_key(&key) {
-                match self.restore_attempt(&mut inner, &key, &sl) {
-                    Restored::AsSaved | Restored::Unreadable(false) => {}
-                    Restored::Ended => ended.push((key.clone(), sl.id)),
-                    Restored::Unreadable(true) => unreadable.push((key.clone(), sl.symbol.clone())),
-                }
-            }
             states.insert(key, Leg { gen, sl });
         }
         inner.states = states;
-        // `inflight` is the workers' own: never pruned here (LOG-06).
+        // `inflight` is the senders' own: never pruned here (LOG-06).
         inner.prune();
         let wanted = inner.wanted();
         let add: Vec<Key> = wanted.difference(&inner.subscribed).cloned().collect();
@@ -829,8 +775,7 @@ impl RiskMonitor {
         Some(Installed {
             add,
             remove,
-            unreadable,
-            ended,
+            restored,
         })
     }
 
@@ -842,7 +787,7 @@ impl RiskMonitor {
             return;
         }
         let now = self.clock.now();
-        let mut exits = Vec::new();
+        let (mut breached, mut exits, mut alerts) = (Vec::new(), Vec::new(), Vec::new());
         let mut persists: Vec<(String, Gen, bool)> = Vec::new();
         {
             let mut guard = self.inner.lock();
@@ -861,33 +806,7 @@ impl RiskMonitor {
                     continue;
                 }
                 if decision.breached {
-                    // The claim: in-flight marker and retry clock, written in
-                    // the same hold as the check.
-                    if inner.inflight.contains(key) || self.exiting.is_closed() {
-                        continue;
-                    }
-                    // Its earlier exit orders cannot be read: never sent
-                    // again blindly (the trader was alerted).
-                    if inner.broken.contains(key) {
-                        continue;
-                    }
-                    // Exit orders already cover the whole position: nothing
-                    // to decide until they end.
-                    if inner
-                        .attempts
-                        .get(key)
-                        .is_some_and(|a| a.working() && a.unexited() == 0)
-                    {
-                        continue;
-                    }
-                    if elapsed_ms(now, inner.last_exit.get(key)) < EXIT_RETRY_COOLDOWN_MS {
-                        continue;
-                    }
-                    inner.inflight.insert(key.clone());
-                    inner.last_exit.insert(key.clone(), now);
-                    let sending = self.exiting.token();
-                    let claim = (key.clone(), leg.gen, leg.sl.clone(), decision.reason);
-                    exits.push((claim, sending));
+                    breached.push((key.clone(), leg.gen, leg.sl.clone(), decision.reason));
                     continue;
                 }
                 let moved = decision.stop_price != leg.sl.current_sl
@@ -909,14 +828,20 @@ impl RiskMonitor {
                     }
                 }
             }
+            // The claim, written in the same hold as the check.
+            for (key, gen, sl, reason) in breached {
+                alerts.extend(inner.close_unanswered(&key, &sl, now));
+                if let Some(claim) = self.claim_breach(inner, &key, &sl, now) {
+                    exits.push((claim, gen, sl, reason));
+                }
+            }
+        }
+        for (key, reason, message) in alerts {
+            self.alert_once(&key, &reason, message);
         }
         // Decided under the lock; the work it calls for happens after.
-        for ((key, gen, sl, reason), sending) in exits {
-            let me = self.clone();
-            self.spawn(async move {
-                let _sending = sending;
-                me.run_exit(key, gen, sl, reason, ltp).await;
-            });
+        for (claim, gen, sl, reason) in exits {
+            self.spawn(self.clone().run_exit(claim, gen, sl, reason, ltp));
         }
         // A save is never awaited here (DB-01, PROD-REL-02): a write waits
         // for any other writer of the database, and the consumer judges the

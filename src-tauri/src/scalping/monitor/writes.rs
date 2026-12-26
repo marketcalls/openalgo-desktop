@@ -1,4 +1,4 @@
-//! The monitor's writes to a stop's row: its exit attempt and its trailed
+//! The monitor's writes to a leg's row: its exit attempt and its trailed
 //! stop. Each is written on the blocking pool, after the monitor's lock is
 //! released and never awaited by the tick that called for it (PROD-REL-02):
 //! a busy database (another writer, no free pooled connection) holds
@@ -6,7 +6,8 @@
 //! take turns under that leg's writer lock (`LegWriters`), so the row ends
 //! as memory has it.
 
-use super::{update_payload, ExitAttempt, Gen, RiskMonitor, SL_UPDATE_EVENT};
+use super::{update_payload, ExitAttempt, Gen, LegExit, RiskMonitor, SL_UPDATE_EVENT};
+use crate::scalping::store::{ExitLeg, Store};
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -14,8 +15,17 @@ use std::sync::Arc;
 /// a trail save never delays an exit's.
 #[derive(Default)]
 pub(super) struct LegWriters {
-    attempt: tokio::sync::Mutex<()>,
+    pub(super) attempt: tokio::sync::Mutex<()>,
     trail: tokio::sync::Mutex<()>,
+}
+
+/// Whether an exit attempt reached the leg's row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Saved {
+    Yes,
+    /// The stop it was for was removed meanwhile.
+    StopGone,
+    Failed,
 }
 
 /// A trail save in flight, counted until it ends, aborted or not
@@ -43,7 +53,7 @@ impl Drop for TrailSave {
 impl RiskMonitor {
     /// The locks that order one leg's writes (kept while anyone holds or
     /// awaits them; pruned with the leg).
-    fn writers(&self, key: &str) -> Arc<LegWriters> {
+    pub(super) fn writers(&self, key: &str) -> Arc<LegWriters> {
         self.inner
             .lock()
             .writers
@@ -52,64 +62,105 @@ impl RiskMonitor {
             .clone()
     }
 
-    /// Change a leg's attempt in memory and write it to the stop's row, in
+    /// Change a leg's attempt in memory and write it to the leg's row, in
     /// turn with every other change of that leg's attempt, so two writers (a
     /// reconcile pass folding fills, an exit adding an order, the trader's
     /// "not placed", a restored attempt saved again) never overwrite each
     /// other's orders: the row always ends as memory has it. The turn is
-    /// the leg's writer lock, never the monitor's. Answers the attempt as it
-    /// now stands and whether the row was written (memory has the change
+    /// the leg's writer lock, never the monitor's. An attempt left without
+    /// orders is over and leaves the row. `stop` names the row whose stop
+    /// must still be there (an order of that stop). Answers the attempt as
+    /// it now stands and whether the row was written (memory has the change
     /// either way).
     pub(super) async fn update_attempt(
         &self,
-        key: &str,
-        row_id: i64,
+        leg: &ExitLeg,
+        stop: Option<i64>,
         change: impl FnOnce(&mut Option<ExitAttempt>),
-    ) -> (Option<ExitAttempt>, bool) {
-        let writers = self.writers(key);
-        let _turn = writers.attempt.lock().await;
-        let slot = {
-            let mut inner = self.inner.lock();
-            let mut slot = inner.attempts.remove(key);
-            change(&mut slot);
-            if let Some(a) = &slot {
-                inner.attempts.insert(key.to_string(), a.clone());
-            }
-            slot
+    ) -> (Option<ExitAttempt>, Saved) {
+        let key = leg.key();
+        let (slot, saved) = {
+            let writers = self.writers(&key);
+            let _turn = writers.attempt.lock().await;
+            let (slot, had) = {
+                let mut inner = self.inner.lock();
+                let mut slot = inner.attempts.get(&key).map(|e| e.attempt.clone());
+                let had = slot.is_some();
+                change(&mut slot);
+                let slot = slot.filter(|a| !a.children.is_empty());
+                if let Some(attempt) = slot.clone() {
+                    let leg = leg.clone();
+                    inner.attempts.insert(key.clone(), LegExit { leg, attempt });
+                }
+                (slot, had)
+            };
+            let saved = match (&slot, had) {
+                (Some(a), _) => self.persist_attempt(leg, stop, a).await,
+                (None, true) => self.end_attempt(&key, leg).await,
+                (None, false) => Saved::Yes,
+            };
+            (slot, saved)
         };
-        let saved = match &slot {
-            Some(a) => self.persist_attempt(row_id, a).await,
-            None => true,
-        };
+        if slot.is_none() {
+            // Nothing of a leg without a stop is kept past its orders.
+            self.inner.lock().prune();
+        }
         (slot, saved)
     }
 
-    /// Write a leg's attempt to its row; false when it could not be saved
-    /// (then no further exit order is sent for it).
-    async fn persist_attempt(&self, row_id: i64, a: &ExitAttempt) -> bool {
+    /// An attempt is over: gone from the row, then from memory in the hold
+    /// that tells a sync reading the rows to read again (`install`), or it
+    /// would bring the attempt back. One the row could not lose is forgotten
+    /// here all the same and read back at the next start.
+    async fn end_attempt(&self, key: &str, leg: &ExitLeg) -> Saved {
+        let ended = {
+            let leg = leg.clone();
+            self.write_row(move |s| s.end_exit_attempt(&leg)).await
+        };
+        let mut inner = self.inner.lock();
+        inner.attempts.remove(key);
+        inner.clears += 1;
+        inner.moves += 1;
+        ended.map_or(Saved::Failed, |()| Saved::Yes)
+    }
+
+    /// Write a leg's attempt to its row; on anything but `Yes` no further
+    /// exit order is sent for it.
+    async fn persist_attempt(&self, leg: &ExitLeg, stop: Option<i64>, a: &ExitAttempt) -> Saved {
         let Some(text) = a.to_json() else {
             tracing::error!("Scalping exit orders for a leg could not be encoded");
-            return false;
+            return Saved::Failed;
         };
-        let store = self.store.clone();
-        let written =
-            tokio::task::spawn_blocking(move || store.set_exit_attempt(row_id, Some(&text))).await;
+        let leg = leg.clone();
+        let written = self
+            .write_row(move |s| match stop {
+                Some(row) => s.set_exit_attempt(row, Some(&text)),
+                None => s.keep_exit_attempt(&leg, &text).map(|()| true),
+            })
+            .await;
         match written {
-            Ok(Ok(true)) => true,
-            Ok(Ok(false)) => {
-                tracing::warn!(
-                    "Scalping stop row {} is gone; its exit orders were not saved",
-                    row_id
-                );
-                false
-            }
-            Ok(Err(e)) => {
-                tracing::error!("Scalping exit orders for a leg could not be saved: {}", e);
-                false
-            }
+            Some(true) => Saved::Yes,
+            Some(false) => Saved::StopGone,
+            None => Saved::Failed,
+        }
+    }
+
+    /// A write of a leg's exit orders on the blocking pool; `None`, and
+    /// logged, when it failed.
+    pub(super) async fn write_row<T: Send + 'static>(
+        &self,
+        write: impl FnOnce(&Store) -> crate::error::Result<T> + Send + 'static,
+    ) -> Option<T> {
+        let store = self.store.clone();
+        let written = tokio::task::spawn_blocking(move || write(&store)).await;
+        match written
+            .map_err(|e| e.to_string())
+            .and_then(|w| w.map_err(|e| e.to_string()))
+        {
+            Ok(t) => Some(t),
             Err(e) => {
                 tracing::error!("Scalping exit orders for a leg could not be saved: {}", e);
-                false
+                None
             }
         }
     }

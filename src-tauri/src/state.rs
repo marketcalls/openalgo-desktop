@@ -601,6 +601,12 @@ impl AppState {
                     crate::services::health_service::scalping_alert(&ctx, message);
                 }
             }));
+        let passes = Arc::downgrade(&ctx.reconciler);
+        ctx.scalping.monitor.set_pass_request(Arc::new(move || {
+            if let Some(reconciler) = passes.upgrade() {
+                reconciler.request_pass();
+            }
+        }));
         ctx.reconciler
             .watch_feed(ctx.runtime.order_ws.watch_status());
         ctx.reconciler.watch_feed(ctx.websocket.watch_status());

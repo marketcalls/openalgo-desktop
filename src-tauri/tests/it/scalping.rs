@@ -16,7 +16,8 @@ use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
 use openalgo_desktop_lib::scalping::monitor::{
-    chunks, ChildState, ExitAttempt, MonitorDeps, RiskMonitor, ScalpingOrders, BOOK_LAG_GRACE_MS,
+    chunks, ChildState, ExitAttempt, ExitChild, MonitorDeps, RiskMonitor, ScalpingOrders,
+    BOOK_LAG_GRACE_MS,
 };
 use openalgo_desktop_lib::scalping::store::{SlUpsert, Store};
 use openalgo_desktop_lib::services::order_reconciler::{
@@ -32,6 +33,9 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
+
+mod closes;
+mod exit_record;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 
@@ -493,6 +497,7 @@ async fn close_all_flattens_only_the_scalping_list_freeze_safe() {
 #[tokio::test]
 async fn close_leg_validates_and_refuses_part_lots() {
     let h = H::new().await;
+    *h.mock.positions.lock() = Some(Ok(vec![pos(OPT, "NFO", "NRML", 65)]));
     let (cookie, csrf) = session(&h);
     let (s, b) = call(
         &h,
@@ -2038,10 +2043,12 @@ async fn an_ambiguous_unconfirmed_exit_alerts_the_trader_once() {
     assert_eq!(m.gw.placed.lock().len(), 1, "never sent again");
 }
 
-/// LOG-08 review: a stop the trader removes takes its held exits with it,
-/// so the Health page does not keep offering them.
+/// A:A6. An exit order the broker did not confirm may still fill after the
+/// trader removed its stop, so it stays on the Health page until it is
+/// settled. (It left with the stop, and a new stop or a Close then sold the
+/// position again.)
 #[tokio::test]
-async fn a_removed_stop_takes_its_held_exits_with_it() {
+async fn a_removed_stop_leaves_its_held_exit_to_be_settled() {
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let m = monitor();
     m.store.upsert_sl(&leg("live")).unwrap();
@@ -2058,7 +2065,13 @@ async fn a_removed_stop_takes_its_held_exits_with_it() {
     assert_eq!(m.mon.held_orders().len(), 1);
     m.store.delete_sl(OPT, "NFO", "MIS", Some("live")).unwrap();
     m.mon.sync().await;
+    assert_eq!(m.mon.leg_count(), 0);
+    let held = m.mon.held_orders();
+    assert_eq!(held.len(), 1);
+    assert_eq!(m.mon.confirm_not_placed(&held[0].id).await, Ok(true));
     assert!(m.mon.held_orders().is_empty());
+    assert!(m.mon.exit_attempt("live", OPT, "NFO", "MIS").is_none());
+    assert_eq!(m.mon.tracked_entries(), 0);
 }
 
 /// NEW-REL-05: ticks the monitor's reader skipped because it fell behind
@@ -2691,8 +2704,8 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
 /// LOG-08 with a freeze-split exit from the scalping page: the first
 /// chunk's answer is lost. The split sends nothing after it, the
 /// chunk is recorded as unconfirmed with its own quantity, and the order
-/// book settles it. A broker that shows the tag of each order finds it by
-/// that alone.
+/// book settles it: the next Close sends the rest. A broker that shows the
+/// tag of each order finds it by that alone.
 #[tokio::test]
 async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
     for shows_tags in [false, true] {
@@ -2703,6 +2716,7 @@ async fn a_split_exit_records_the_chunk_the_broker_did_not_confirm() {
 async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
     let h = H::new().await;
     *h.mock.tags_orders.lock() = shows_tags;
+    *h.mock.positions.lock() = Some(Ok(vec![pos(OPT, "NFO", "NRML", 65 * 60)]));
     h.ctx.reconciler.stop();
     let (cookie, csrf) = session(&h);
     h.mock.after_send.lock().push_back((
@@ -2725,9 +2739,10 @@ async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
     };
     let (s, b) = call(&h, close()).await;
     assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}", b);
-    assert_eq!(
-        b["message"],
-        openalgo_desktop_lib::scalping::unconfirmed::NOT_CONFIRMED
+    let said = b["message"].as_str().unwrap();
+    assert!(
+        said.starts_with(openalgo_desktop_lib::scalping::unconfirmed::NOT_CONFIRMED),
+        "{said}"
     );
     let sent = placed(&h);
     assert_eq!(sent.len(), 1, "nothing after the first chunk: {:?}", sent);
@@ -2738,26 +2753,29 @@ async fn split_exit_settled_from_the_order_book(shows_tags: bool) {
         "a freeze-sized chunk: {}",
         first
     );
-    let pending =
-        openalgo_desktop_lib::scalping::unconfirmed::pending(&h.ctx.sqlite, "live").unwrap();
-    assert_eq!(pending.len(), 1);
-    assert_eq!(
-        (pending[0].kind.as_str(), pending[0].quantity),
-        ("exit", first)
+    let rest = 65 * 60 - first;
+    assert!(
+        said.contains(&rest.to_string()),
+        "what was not sent: {said}"
     );
+    let chunks = || {
+        let mon = &h.ctx.scalping.monitor;
+        let record = mon.exit_attempt("live", OPT, "NFO", "NRML").unwrap();
+        let state = |c: &ExitChild| (c.qty, c.state == ChildState::Unconfirmed);
+        record.children.iter().map(state).collect::<Vec<_>>()
+    };
+    assert_eq!(chunks(), [(first, true)]);
     let (s, _) = call(&h, close()).await;
     assert_eq!(s, StatusCode::CONFLICT);
     assert_eq!(placed(&h).len(), 1, "nothing more reached the broker");
 
-    // The book shows the chunk: settled, and the page can exit again.
+    // The book shows the chunk: settled, and the page can exit the rest.
     h.ctx.reconciler.pass().await;
-    assert!(
-        openalgo_desktop_lib::scalping::unconfirmed::pending(&h.ctx.sqlite, "live")
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(chunks(), [(first, false)]);
     let (s, b) = call(&h, close()).await;
     assert_eq!(s, StatusCode::OK, "{}", b);
+    let sold: i64 = placed(&h).iter().map(|(_, q)| q).sum();
+    assert_eq!(sold, 65 * 60, "each lot once");
 }
 
 /// DB-01: a tick that moves a trailing stop saves it off the async

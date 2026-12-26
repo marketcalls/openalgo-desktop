@@ -6,7 +6,7 @@
 //! Orders go through the `/api/v1` services with `Route::INTERNAL`: the
 //! trader is acting in the app, so Semi-Auto never queues them, and the
 //! analyzer toggle routes them to the sandbox exactly as it does every other
-//! page action. The order routes are `orders`.
+//! page action. The order routes are `orders`, a Close is `closes`.
 
 use super::monitor::LEG_EXCHANGES;
 use super::store::{SlUpsert, MODE_ANALYZE, MODE_LIVE};
@@ -19,6 +19,7 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod closes;
 mod orders;
 
 pub use orders::*;

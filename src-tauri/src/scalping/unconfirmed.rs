@@ -1,11 +1,13 @@
 //! Scalping page orders the destination did not confirm (LOG-08).
 //!
-//! An entry or a risk-reducing exit sent from the scalping page whose
-//! answer is neither an acceptance nor a refusal may be at the broker. The
-//! page used to get the raw error back, and a click to retry sent it again.
-//! Now it is recorded here as unconfirmed, the trader is told to check the
-//! order book, and every further order for that contract from the page is
-//! refused until the order book settles it:
+//! An entry sent from the scalping page whose answer is neither an
+//! acceptance nor a refusal may be at the broker. The page used to get the
+//! raw error back, and a click to retry sent it again. Now it is recorded
+//! here as unconfirmed, the trader is told to check the order book, and
+//! every further order for that contract from the page is refused until the
+//! order book settles it. (A Close is recorded with the leg's other exit
+//! orders before it is sent, `monitor::closing`; `exit` rows are from
+//! versions that recorded it here, and settle the same way.)
 //!
 //! * **found** in the book ([`BookSnapshot::find`]: by the client tag it was
 //!   sent with where the broker reports tags, else by its fields and shape
@@ -34,13 +36,16 @@ use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use rusqlite::{params, Connection, OptionalExtension};
-use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::{Arc, Weak};
 
 /// What the page is told when its order was not confirmed.
 pub const NOT_CONFIRMED: &str =
     "The broker did not confirm this order. Check the order book before placing it again.";
+
+/// What the page is told while its earlier orders cannot be read.
+pub const ORDERS_UNREAD: &str =
+    "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.";
 
 /// What a repeat is told while an order for the contract is unconfirmed.
 pub fn repeat_refusal(symbol: &str) -> String {
@@ -64,10 +69,7 @@ pub(crate) fn refuse_repeat(
         Ok(true) => Some(Reply::error(409, repeat_refusal(symbol))),
         Err(e) => {
             tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
-            Some(Reply::error(
-                500,
-                "The scalping orders could not be read just now, so nothing was sent. Try again in a moment.",
-            ))
+            Some(Reply::error(500, ORDERS_UNREAD))
         }
     }
 }
@@ -86,22 +88,6 @@ pub(crate) fn note(ctx: &AppState, p: &NewPending) -> Reply {
     }
     ctx.reconciler.request_pass();
     Reply::error(500, NOT_CONFIRMED)
-}
-
-/// The quantity of the split chunk with no definite answer: the last one
-/// sent, as the chunks after it are reported not sent.
-pub(crate) fn uncertain_chunk(r: &Reply) -> Option<i64> {
-    r.body
-        .get("results")?
-        .as_array()?
-        .iter()
-        .rev()
-        .find(|row| {
-            row.get("message").and_then(Value::as_str)
-                != Some(crate::services::batch_order_service::SPLIT_HELD)
-        })?
-        .get("quantity")?
-        .as_i64()
 }
 
 /// Migration `085_scalping_unconfirmed`.

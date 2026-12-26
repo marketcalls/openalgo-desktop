@@ -2,7 +2,10 @@
 //! the main SQLite database with the web's table and column names:
 //!
 //! * `scalping_sl_state`: one row per leg whose stop loss, target or trailing
-//!   stop is managed, unique on `(symbol, exchange, product, mode)`;
+//!   stop is managed, unique on `(symbol, exchange, product, mode)`. The row
+//!   also holds the leg's exit orders and outlives the stop while there are
+//!   any: a leg without a stop then has an inactive row (`is_active = 0`)
+//!   with no prices, which no list of stops shows;
 //! * `scalping_tracked_symbol`: the instruments the terminal has traded (its
 //!   "scalping list"), unique on the same key, which scopes Close All.
 //!
@@ -129,6 +132,34 @@ pub struct SlState {
     pub owner: LiveOwner,
 }
 
+/// The leg an exit order belongs to, whether or not a stop is set on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExitLeg {
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+    pub mode: String,
+    /// The broker session a Live leg's exit goes through (LOG-07).
+    pub owner: LiveOwner,
+}
+
+impl ExitLeg {
+    /// The leg `sl` protects.
+    pub fn of(sl: &SlState) -> Self {
+        Self {
+            symbol: sl.symbol.clone(),
+            exchange: sl.exchange.clone(),
+            product: sl.product.clone(),
+            mode: sl.mode.clone(),
+            owner: sl.owner.clone(),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        super::monitor::slkey(&self.mode, &self.symbol, &self.exchange, &self.product)
+    }
+}
+
 impl SlState {
     pub fn to_dict(&self) -> Value {
         json!({
@@ -237,7 +268,8 @@ impl Store {
         Self { db }
     }
 
-    /// Create or update one leg's row and return it as stored.
+    /// Create or update one leg's row and return it as stored. A row kept
+    /// for exit orders alone becomes a stop again.
     pub fn upsert_sl(&self, u: &SlUpsert) -> Result<SlState> {
         let conn = self.db.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
@@ -272,7 +304,7 @@ impl Store {
                 lowest_price = COALESCE(?9, lowest_price),
                 current_sl = COALESCE(?10, current_sl),
                 target = COALESCE(?11, target),
-                is_active = COALESCE(?12, is_active),
+                is_active = COALESCE(?12, CASE WHEN exit_attempt IS NULL THEN is_active ELSE 1 END),
                 broker = COALESCE(?13, broker),
                 broker_account = COALESCE(?14, broker_account),
                 version = version + 1,
@@ -318,8 +350,27 @@ impl Store {
         Ok(rows)
     }
 
-    /// Remove one leg's row (scoped to `mode` when given). True when a row
-    /// went.
+    /// Every leg with a stop or with exit orders on its row, optionally of
+    /// one mode only.
+    pub fn legs(&self, mode: Option<&str>) -> Result<Vec<SlState>> {
+        let conn = self.db.conn()?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM scalping_sl_state
+             WHERE (is_active = 1 OR exit_attempt IS NOT NULL) AND (?1 IS NULL OR mode = ?1)
+             ORDER BY id",
+            SL_COLUMNS
+        ))?;
+        let rows = stmt
+            .query_map([mode], SlState::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Remove one leg's stop (scoped to `mode` when given). True when a stop
+    /// went. Exit orders already sent outlive it: the row stays without its
+    /// stop, so a stop saved again, a Close or a restart still knows them.
+    /// Orders that cannot be read back go with the stop: removing it and
+    /// setting it again is the trader's way out of them.
     pub fn delete_sl(
         &self,
         symbol: &str,
@@ -328,12 +379,38 @@ impl Store {
         mode: Option<&str>,
     ) -> Result<bool> {
         let conn = self.db.conn()?;
-        let n = conn.execute(
-            "DELETE FROM scalping_sl_state
-             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND (?4 IS NULL OR mode = ?4)",
-            params![symbol, exchange, product, mode],
-        )?;
-        Ok(n > 0)
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let rows: Vec<(i64, bool, Option<String>)> = tx
+            .prepare(
+                "SELECT id, is_active, exit_attempt FROM scalping_sl_state
+                 WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND (?4 IS NULL OR mode = ?4)",
+            )?
+            .query_map(params![symbol, exchange, product, mode], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut removed = false;
+        for (id, active, attempt) in rows {
+            let sent = attempt.is_some_and(|t| super::monitor::ExitAttempt::sent_orders(&t));
+            if !sent {
+                tx.execute("DELETE FROM scalping_sl_state WHERE id = ?1", [id])?;
+            } else if active {
+                tx.execute(
+                    "UPDATE scalping_sl_state SET
+                        side = 'BUY', entry_price = 0, quantity = 0, initial_sl = NULL,
+                        trailing_enabled = 0, trailing_step = NULL, highest_price = NULL,
+                        lowest_price = NULL, current_sl = NULL, target = NULL, is_active = 0,
+                        version = version + 1, updated_at = datetime('now')
+                     WHERE id = ?1",
+                    [id],
+                )?;
+            } else {
+                continue;
+            }
+            removed = true;
+        }
+        tx.commit()?;
+        Ok(removed)
     }
 
     /// Remove exactly this row at this version: a stop edited or replaced
@@ -347,15 +424,59 @@ impl Store {
         Ok(n > 0)
     }
 
-    /// Record the exit attempt a leg has in flight (`None` clears it). By
-    /// row id only: the child orders are real whatever the stop now says.
+    /// Record the exit attempt of the stop on row `id`; false when that stop
+    /// was removed.
     pub fn set_exit_attempt(&self, id: i64, attempt: Option<&str>) -> Result<bool> {
         let conn = self.db.conn()?;
         let n = conn.execute(
-            "UPDATE scalping_sl_state SET exit_attempt = ?2 WHERE id = ?1",
+            "UPDATE scalping_sl_state SET exit_attempt = ?2 WHERE id = ?1 AND is_active = 1",
             params![id, attempt],
         )?;
         Ok(n > 0)
+    }
+
+    /// Record a leg's exit attempt whether or not it has a stop: the orders
+    /// are real either way.
+    pub fn keep_exit_attempt(&self, leg: &ExitLeg, attempt: &str) -> Result<()> {
+        let conn = self.db.conn()?;
+        conn.execute(
+            "INSERT INTO scalping_sl_state
+                (symbol, exchange, product, mode, is_active, exit_attempt, broker, broker_account)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)
+             ON CONFLICT (symbol, exchange, product, mode)
+             DO UPDATE SET exit_attempt = excluded.exit_attempt",
+            params![
+                leg.symbol,
+                leg.exchange,
+                leg.product,
+                leg.mode,
+                attempt,
+                leg.owner.broker,
+                leg.owner.account
+            ],
+        )?;
+        Ok(())
+    }
+
+    /// A leg's exit attempt is over: its stop stays, and a row kept for the
+    /// attempt alone goes.
+    pub fn end_exit_attempt(&self, leg: &ExitLeg) -> Result<()> {
+        let conn = self.db.conn()?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let key = params![leg.symbol, leg.exchange, leg.product, leg.mode];
+        tx.execute(
+            "UPDATE scalping_sl_state SET exit_attempt = NULL
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+            key,
+        )?;
+        tx.execute(
+            "DELETE FROM scalping_sl_state
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4
+                AND is_active = 0 AND initial_sl IS NULL AND current_sl IS NULL AND target IS NULL",
+            key,
+        )?;
+        tx.commit()?;
+        Ok(())
     }
 
     /// Write a trailed stop back. An update only: a leg cleared meanwhile is
