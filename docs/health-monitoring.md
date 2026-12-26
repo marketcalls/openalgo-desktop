@@ -167,6 +167,7 @@ never offers it).
 | `openscript_orders` | fail | A Live OpenScript run's orders have had no answer for over a minute | By itself, once the answer comes |
 | `scheduled_start_missed_*` | fail | An OpenScript strategy was not started at its scheduled time; the message says why. One alert per strategy | When that strategy starts, or with **Resolve** |
 | `scalping_protection` | fail | A scalping stop needs you: its exits could not be saved or read back, the position book does not show the position, or it was set on another broker account ([Scalping](scalping.md#the-protection-rules)) | Not by itself |
+| `scalping_not_watched` | fail | The live prices of one or more scalping stops do not come: your broker's feed did not take the contract, the instrument list is not loaded, the feed is down for over a minute, or the broker refused or ended it. The message names the contracts and what to do ([Scalping](scalping.md#what-watches-your-stops)) | By itself, once the prices are back |
 | `market_data_port_in_use`, `market_data_feed_failed` | fail | The market data feed for your apps (port 8765) could not start | By itself, once it starts |
 | `master_contract_unavailable` | fail | The day's symbol list could not be loaded | By itself, once it loads |
 | `records_not_saved` | warn | Order, analyzer, traffic, latency or security records were not saved (a full queue or a failed write) | Not by itself: the counts only grow until OpenAlgo restarts |
