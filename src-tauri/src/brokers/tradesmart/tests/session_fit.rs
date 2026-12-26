@@ -18,9 +18,8 @@ fn full_quote() -> Value {
     json!({"stat": "Ok", "o": "100.00", "h": "101.00", "l": "99.00", "lp": "100.50", "v": "1200"})
 }
 
-/// Web `test_today_candle_left_out_when_the_quote_lacks_a_price`; the other
-/// members keep building the bar from whatever the quote gives, as their
-/// web code does.
+/// Web `test_today_candle_left_out_when_the_quote_lacks_a_price`, for every
+/// Noren member: the web leaves the bar out for TradeSmart alone.
 #[test]
 fn today_candle_left_out_when_the_quote_lacks_a_price() {
     assert_eq!(
@@ -45,10 +44,13 @@ fn today_candle_left_out_when_the_quote_lacks_a_price() {
     let mut q = full_quote();
     q["l"] = json!("inf");
     assert_eq!(today_candle(config(), &q, 7), None);
-    let mut q = full_quote();
-    q["o"] = json!("0.00");
+    let mut before_the_open = full_quote();
+    for price in ["o", "h", "l"] {
+        before_the_open[price] = json!("0.00");
+    }
     for cfg in [shoonya::config(), flattrade::config(), zebu::config()] {
-        assert!(today_candle(cfg, &q, 7).is_some(), "{}", cfg.id);
+        assert!(today_candle(cfg, &full_quote(), 7).is_some(), "{}", cfg.id);
+        assert_eq!(today_candle(cfg, &before_the_open, 7), None, "{}", cfg.id);
     }
 }
 

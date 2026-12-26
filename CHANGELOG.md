@@ -3,6 +3,15 @@
 All notable changes to OpenAlgo Desktop are recorded here. Versions follow
 [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+### Brokers
+
+- **Flattrade, Shoonya and Zebu: today's bar on a daily chart no longer drops
+  to zero.** Before the market opens, the quote has no open, high or low yet,
+  and OpenAlgo drew them as 0. Today's bar now waits for a full quote, as it
+  already did for TradeSmart (#243, thanks to Kalaiviswa).
+
 ## 1.0.15
 
 **On a Mac, this version needs macOS 13.3 or later. Do not install it on an
