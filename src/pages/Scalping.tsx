@@ -37,6 +37,7 @@ import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
 import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
+import { MISSING } from '@/lib/classes'
 import {
   currentEntryPrice,
   PREDEFINED_STOP_NOT_SET,
@@ -44,7 +45,7 @@ import {
   predefinedLevels,
 } from '@/lib/scalpingPredefinedStop'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import { BOOK_EVENTS, buildPositionRows } from '@/lib/scalpingRows'
+import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { arrowMayTrade } from '@/lib/trading/orderKeys'
 import { closeMode, onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
@@ -457,7 +458,7 @@ export default function Scalping() {
   })
   // Memoised so an empty book is the same array from one render to the next,
   // and the memos built on it only recompute when a reply changes it.
-  const positions = useMemo(() => posResp?.data ?? [], [posResp])
+  const positions = useMemo(() => readPositions(posResp?.data ?? []), [posResp])
   const orders = useMemo(() => ordResp?.data?.orders ?? [], [ordResp])
   const trades = useMemo(() => trdResp?.data ?? [], [trdResp])
   const trackedKeys = useMemo(
@@ -649,7 +650,11 @@ export default function Scalping() {
   )
   // Summary reflects the displayed rows (scalping book), not raw account totals.
   const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
-  const mtm = positionRows.reduce((a, r) => a + r.totalPnl, 0)
+  // Desktop: a sum without one of its rows is not the MTM, so it shows as --.
+  const mtm = positionRows.reduce<number | null>(
+    (a, r) => (a === null || r.totalPnl === null ? null : a + r.totalPnl),
+    0
+  )
 
   // Set-SL dialog targets one (symbol, exchange, product) leg at a time. The
   // product is carried on the target so a per-row SL edits the correct MIS/NRML SL.
@@ -666,14 +671,14 @@ export default function Scalping() {
           p.product === slDialogTarget.product
       )
     : undefined
-  const slDialogEntry = slDialogPos?.average_price ?? slDialogTick?.ltp ?? 0
   // A stop-loss is only meaningful for an actual open position — qty is 0 when
   // flat, which blocks the dialog's Save (prevents an SL that would open a fresh
   // naked position on "exit").
-  const slDialogQty = slDialogPos ? Math.abs(slDialogPos.quantity) : 0
+  const slDialogNet = slDialogPos?.quantity ?? 0
+  const slDialogQty = Math.abs(slDialogNet)
   // Side is derived from the actual open position: a short (qty < 0) stops out
   // when price RISES, a long when price FALLS — the SL engine needs this right.
-  const slDialogSide: ScalpingAction = slDialogPos && slDialogPos.quantity < 0 ? 'SELL' : 'BUY'
+  const slDialogSide: ScalpingAction = slDialogNet < 0 ? 'SELL' : 'BUY'
   const slDialogLeg: SelectedLeg | null = slDialogTarget
     ? {
         symbol: slDialogTarget.symbol,
@@ -844,7 +849,7 @@ export default function Scalping() {
     // Desktop (#253): what the terminal holds and the mode it is closed in, as it is sent.
     const held = positions.filter(
       (p) =>
-        Number(p.quantity) !== 0 &&
+        p.quantity &&
         trackedKeys.has(`${p.exchange}:${p.symbol}:${(p.product || '').toUpperCase()}`)
     )
     const mode = closeMode()
@@ -1489,8 +1494,8 @@ export default function Scalping() {
       </span>
       <span className="text-xs whitespace-nowrap text-text-2">
         MTM:{' '}
-        <span className={cn('font-mono text-lg font-semibold tabular-nums', signTone(mtm))}>
-          {mtm.toFixed(2)}
+        <span className={cn('font-mono text-lg font-semibold tabular-nums', signTone(mtm ?? 0))}>
+          {mtm?.toFixed(2) ?? MISSING}
         </span>
       </span>
     </div>
@@ -1810,7 +1815,7 @@ export default function Scalping() {
         leg={slDialogLeg}
         product={slDialogTarget?.product ?? product}
         side={slDialogSide}
-        entryPrice={slDialogEntry}
+        entryPrice={slDialogPos?.average_price}
         quantity={slDialogQty}
         ltp={slDialogTick?.ltp}
         existing={slDialogExisting}

@@ -49,6 +49,9 @@ function tradeAvgPrice(t: Trade): string {
   return avg ? avg.toFixed(priceDecimals(t.exchange)) : MISSING
 }
 
+/** The colour of a P&L figure, muted while it is not known. */
+const figureTone = (value: number | null) => (value === null ? 'text-text-3' : signTone(value))
+
 /** A position's side; a flat row has none. */
 function PositionSide({ side }: { side: ScalpingPositionRow['side'] }) {
   if (side === '-') {
@@ -175,11 +178,11 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
               <TableCell className={cn(NUM, 'py-1', signTone(r.realizedPnl))}>
                 {r.realizedPnl.toFixed(2)}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.unrealizedPnl))}>
-                {r.unrealizedPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1', figureTone(r.unrealizedPnl))}>
+                {r.unrealizedPnl?.toFixed(2) ?? MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1 font-semibold', signTone(r.totalPnl))}>
-                {r.totalPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1 font-semibold', figureTone(r.totalPnl))}>
+                {r.totalPnl?.toFixed(2) ?? MISSING}
               </TableCell>
               <TableCell className="py-1">
                 {open ? (
@@ -237,11 +240,11 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
               <span
                 className={cn(
                   'font-mono text-sm font-semibold whitespace-nowrap tabular-nums',
-                  signTone(r.totalPnl)
+                  figureTone(r.totalPnl)
                 )}
               >
                 <span className="sr-only">P&amp;L </span>
-                {r.totalPnl.toFixed(2)}
+                {r.totalPnl?.toFixed(2) ?? MISSING}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
@@ -279,8 +282,8 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
               <Fig label="R. P&L" className={signTone(r.realizedPnl)}>
                 {r.realizedPnl.toFixed(2)}
               </Fig>
-              <Fig label="UR. P&L" className={signTone(r.unrealizedPnl)}>
-                {r.unrealizedPnl.toFixed(2)}
+              <Fig label="UR. P&L" className={figureTone(r.unrealizedPnl)}>
+                {r.unrealizedPnl?.toFixed(2) ?? MISSING}
               </Fig>
               <Fig label="Buy Qty">{r.buyQty}</Fig>
               <Fig label="Buy Price">{r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}</Fig>

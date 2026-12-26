@@ -1,5 +1,6 @@
 // Types for the /scalping keyboard-driven options scalping terminal.
 // Order constants mirror OpenAlgo (docs/prompt/order-constants.md).
+import type { Position } from './trading'
 
 export type OptionType = 'CE' | 'PE'
 export type ScalpingProduct = 'MIS' | 'NRML' | 'CNC'
@@ -109,6 +110,12 @@ export interface ScalpingSLState {
   is_active: boolean
 }
 
+type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
+
+/** Desktop: a position whose figures are numbers. One that is not known is undefined. */
+export type ScalpingPosition = Omit<Position, PositionFigure> &
+  Partial<Pick<Position, PositionFigure>>
+
 export interface SLStatesResponse {
   status: string
   data: ScalpingSLState[]
@@ -124,14 +131,14 @@ export interface ScalpingPositionRow {
   product: ScalpingProduct
   side: 'BUY' | 'SELL' | '-'
   netQty: number
-  ltp: number
+  ltp: number | null // null = no price known
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
   realizedPnl: number
-  unrealizedPnl: number
-  totalPnl: number
-  avgPrice: number
+  unrealizedPnl: number | null // null = the LTP or the average is not known
+  totalPnl: number | null
+  avgPrice: number | null
   buyQty: number
   buyAvg: number
   sellQty: number

@@ -39,6 +39,8 @@ function dialog(props: {
   onSave: (sl: SLState) => Promise<boolean>
   onClear?: () => Promise<boolean>
   existing?: SLState
+  entryPrice?: number
+  ltp?: number
 }) {
   const onOpenChange = vi.fn()
   render(
@@ -83,5 +85,23 @@ describe('SetSLDialog waits for the server', () => {
     await waitFor(() => expect(onClear).toHaveBeenCalledTimes(1))
     await waitFor(() => expect(screen.getByRole('button', { name: 'Clear SL' })).toBeEnabled())
     expect(onOpenChange).not.toHaveBeenCalledWith(false)
+  })
+})
+
+describe('SetSLDialog without an average price', () => {
+  it('measures the stop from the last price, as the average is not known', async () => {
+    const onSave = vi.fn().mockResolvedValue(true)
+    dialog({ onSave, entryPrice: undefined })
+    await userEvent.type(screen.getByLabelText('Stop-loss price'), '90')
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ entry: 100 })
+  })
+
+  it('waits for a price when there is none at all, and says so', async () => {
+    dialog({ onSave: vi.fn(), entryPrice: undefined, ltp: undefined })
+    await userEvent.type(screen.getByLabelText('Stop-loss price'), '90')
+    expect(screen.getByText(/No price is known for this leg yet/)).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled()
   })
 })

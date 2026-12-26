@@ -33,7 +33,8 @@ interface SetSLDialogProps {
   leg: SelectedLeg | null
   product: ScalpingProduct
   side: ScalpingAction
-  entryPrice: number
+  /** Undefined when the broker gave no average price. */
+  entryPrice: number | undefined
   quantity: number
   ltp?: number
   existing?: SLState
@@ -85,7 +86,7 @@ export function SetSLDialog({
 
   // Reference price for validating stop direction: prefer live LTP, else entry.
   const slNum = Number(stoploss)
-  const refPrice = ltp != null && ltp > 0 ? ltp : entryPrice
+  const refPrice = ltp != null && ltp > 0 ? ltp : (entryPrice ?? 0)
   let directionError = ''
   if (Number.isFinite(slNum) && slNum > 0 && refPrice > 0) {
     if (side === 'BUY' && slNum >= refPrice) {
@@ -113,8 +114,11 @@ export function SetSLDialog({
       ? 'Trailing step must be greater than 0'
       : ''
 
+  // Desktop: an entry of 0 would start trailing a long at once.
+  const entry = [entryPrice, ltp, existing?.entry].find((price) => price != null && price > 0)
+
   const handleSave = async () => {
-    if (!leg) return
+    if (!leg || entry === undefined) return
     const sl = Number(stoploss)
     if (!Number.isFinite(sl) || sl <= 0) return
     if (quantity <= 0) return
@@ -122,7 +126,6 @@ export function SetSLDialog({
     if (directionError || targetError || trailingError) return
     const step = Number(trailingStep)
     const tgt = Number(targetPrice)
-    const entry = entryPrice > 0 ? entryPrice : (ltp ?? 0)
     setSaving(true)
     // Reset in finally: a save that throws must not leave Save disabled.
     let saved = false
@@ -172,7 +175,7 @@ export function SetSLDialog({
           <KeyValueList
             columns={2}
             items={[
-              { label: 'Entry', value: entryPrice > 0 ? entryPrice.toFixed(decimals) : undefined },
+              { label: 'Entry', value: entry?.toFixed(decimals) },
               { label: 'LTP', value: ltp != null ? ltp.toFixed(decimals) : undefined },
               { label: 'Side', value: side, tone: side === 'BUY' ? 'buy' : 'sell' },
               { label: 'Qty', value: quantity },
@@ -183,6 +186,12 @@ export function SetSLDialog({
             <p className="text-xs leading-4 text-loss">
               No quantity for this leg yet — open a position (or wait for chain data) before setting
               a stop-loss.
+            </p>
+          )}
+
+          {quantity > 0 && entry === undefined && (
+            <p className="text-xs leading-4 text-loss">
+              No price is known for this leg yet. Wait for one before setting a stop-loss.
             </p>
           )}
 
@@ -272,6 +281,7 @@ export function SetSLDialog({
             disabled={
               saving ||
               quantity <= 0 ||
+              entry === undefined ||
               !stoploss ||
               !!directionError ||
               !!targetError ||
