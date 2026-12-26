@@ -25,6 +25,7 @@ const mocks = vi.hoisted(() => ({
   closeAllPositions: vi.fn(),
   getOrders: vi.fn(),
   warning: vi.fn(),
+  toastError: vi.fn(),
 }))
 
 vi.mock('@/api/trading', () => ({
@@ -47,7 +48,7 @@ vi.mock('@/stores/themeStore', () => ({
 }))
 
 vi.mock('@/utils/toast', () => ({
-  showToast: { success: vi.fn(), error: vi.fn(), warning: mocks.warning },
+  showToast: { success: vi.fn(), error: mocks.toastError, warning: mocks.warning },
 }))
 
 // The live-price hook owns the WebSocket. Pass the positions straight through
@@ -224,6 +225,66 @@ describe('Positions close button', () => {
     await renderPositions([CLOSED_POSITION])
 
     expect(screen.getByRole('button', { name: /Close All/ })).toBeDisabled()
+  })
+})
+
+describe('what a failed close says', () => {
+  const advice = 'The order may have been placed. Check the order book before sending it again.'
+  const answered = (message: unknown) => ({
+    response: { status: 500, data: { status: 'error', message } },
+  })
+  const refused = answered(advice)
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    localStorage.clear()
+    mocks.getOrders.mockResolvedValue({ status: 'success', data: { orders: [] } })
+  })
+
+  async function closeAll(error: unknown) {
+    mocks.closeAllPositions.mockRejectedValue(error)
+    await renderPositions([OPEN_POSITION])
+    await userEvent.click(screen.getByRole('button', { name: /Close All/ }))
+    await userEvent.click(
+      within(await screen.findByRole('dialog')).getByRole('button', { name: 'Close All' })
+    )
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledTimes(1))
+    return mocks.toastError.mock.calls[0]
+  }
+
+  it.each([
+    [refused, advice],
+    [new Error('Network Error'), 'Failed to close all positions'],
+    [answered('<!DOCTYPE html><h1>502</h1>'), 'Failed to close all positions'],
+    [answered({ quantity: ['Not a number.'] }), 'Failed to close all positions'],
+    [answered(''), 'Failed to close all positions'],
+  ])(
+    'Close All shows the words of the server, and its own only without them',
+    async (error, said) => {
+      expect(await closeAll(error)).toEqual([said, 'positions'])
+    }
+  )
+
+  // Desktop: the server names every position it could not close, so its
+  // message can be long. The start says how many and what to do.
+  it('Close All shortens a long message and keeps its start', async () => {
+    const each = `NIFTY06OCT2622000CE (NFO): ${advice}`
+    const all = `9 position(s) could not be squared off and are still open: ${Array(9).fill(each).join('; ')}`
+    const [said] = await closeAll(answered(all))
+    expect(said.length).toBeLessThanOrEqual(400)
+    expect(said).toMatch(/^9 position\(s\) could not be squared off/)
+    expect(said).toContain(advice)
+  })
+
+  it('Close on a row shows the words of the server', async () => {
+    mocks.closePosition.mockRejectedValue(refused)
+    await renderPositions([OPEN_POSITION])
+
+    await userEvent.click(
+      screen.getByRole('button', { name: `Close ${OPEN_POSITION.symbol} position` })
+    )
+
+    await waitFor(() => expect(mocks.toastError).toHaveBeenCalledWith(advice, 'positions'))
   })
 })
 

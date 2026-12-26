@@ -52,6 +52,7 @@ import { usePageVisibility } from '@/hooks/usePageVisibility'
 import { useSupportedExchanges } from '@/hooks/useSupportedExchanges'
 import { PHONE_QUERY } from '@/lib/breakpoints'
 import { csvFileName } from '@/lib/csvFileName'
+import { closeFailure } from '@/lib/trading/closeFailure'
 import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
 import { cn, makeFormatCurrency, sanitizeCSV } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
@@ -467,8 +468,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close position', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close position', 'positions')
+    } catch (error) {
+      showToast.error(closeFailure(error, 'Failed to close position'), 'positions')
     }
   }
 
@@ -481,8 +482,8 @@ export default function Positions() {
       } else {
         showToast.error(response.message || 'Failed to close all positions', 'positions')
       }
-    } catch (_err) {
-      showToast.error('Failed to close all positions', 'positions')
+    } catch (error) {
+      showToast.error(closeFailure(error, 'Failed to close all positions'), 'positions')
     }
   }
 
