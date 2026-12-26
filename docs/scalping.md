@@ -144,17 +144,18 @@ caught up, OpenAlgo goes by the orders it sent itself, also after you removed th
 stop, saved it again or restarted OpenAlgo.
 
 A stop does not stay behind when you close its position yourself on the
-page (**Close**, **Close All Positions** or F6): OpenAlgo then reads the
-position book every 10 seconds for up to 3 minutes, and removes the stop once
-the book has shown the position at zero for 30 seconds. An order you place in
-the same contract meanwhile keeps the stop. Some brokers drop a closed
-position from the book instead of showing it at zero; that does not prove it
-closed, so the stop stays. The next order protects you from it: when the
-price is already beyond an old stop, it is removed before the order goes out
-if the book shows the old position closed, and otherwise the order is not
-sent and the message says how to clear the old stop. A position closed
-elsewhere (at the broker, or by another program) is not followed; clear its
-stop yourself.
+page (**Close**, **Close All Positions** or F6). A Close is followed in the order
+book like the stop's own exit, and the stop goes once the Close has filled and the
+position book agrees. Some brokers drop a closed position from the book instead
+of showing it at zero: that counts as closed when your Close filled all of it,
+and proves nothing otherwise. An order you place in the same contract meanwhile
+keeps the stop.
+
+A position closed elsewhere (at the broker, or by another program) is not
+followed; clear its stop yourself. Your next order in that contract protects you
+from it: when the price is already beyond an old stop, it is removed before the
+order goes out if the book shows the old position closed, and otherwise the
+order is not sent and the message says how to clear the old stop.
 
 ## The protection rules
 
@@ -330,7 +331,7 @@ positions in Live mode.
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
 | A stop the database could not remove | Answered as removed | Answered as an error; the stop stays on the page |
 | A contract the feed refuses | Asked for again when the feed connects again or a stop is saved; logged | Asked for again after 5, 10, 30 and then every 60 seconds, and a `scalping_not_watched` alert |
-| A stop after its position is closed by hand | Stays until its price is hit | Removed once the book shows the position flat |
+| A stop after its position is closed by hand | Stays until its price is hit | Removed once the Close has filled and the book shows the position flat |
 | A stop on an expired contract | Stays | Removed |
 | A refused exit | Tried again every 3 seconds, logged (being changed on the web) | Tried again ever later, up to a minute apart; you are told once per cause |
 | Problems | Logged (being changed on the web) | A message on every page, on your alert channels and on the Health page |
@@ -344,6 +345,6 @@ positions in Live mode.
 | Service | `src-tauri/src/scalping/service/` (resolution, entries, freeze-safe exits, the scalping list, stops) |
 | Stop list fields | `GET /scalping/api/sl` adds to the web's row `watched` (the contract's prices are followed now) and `last_price_at` (epoch milliseconds of its last price, or null) |
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's own unconfirmed orders; `scalping/expiry.rs` for stops on expired contracts |
-| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, stops whose position was closed by hand; `attempt.rs` for exit attempts and flatness, `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`, `reconcile.rs`; `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
+| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`; `consumer.rs`, ticks and syncs; `watch.rs`, keeping the prices coming and the not-watched alert; `writes.rs`, saving trails and exit attempts; `leftover.rs`, an entry that meets the stop of a position closed before; `attempt.rs` for exit attempts and flatness, `record.rs`, `closing.rs`, `exits.rs`, `sending.rs`, `reconcile.rs`; `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
 | Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`) and `tests/it/scalping/` (`watched.rs`, `trails.rs`, `leftover.rs`), `useTrailingSL.ack.test.ts`, `StopsUnavailable.test.tsx` |

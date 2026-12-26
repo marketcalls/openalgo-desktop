@@ -47,18 +47,17 @@
 //!
 //! Hygiene: one owned consumer task (ticks and sync requests) and one
 //! watcher plus one owned task per exit in flight (bounded by the managed
-//! legs), per trailed stop being saved or waiting to be (one each per leg)
-//! and one while closed legs are followed, all in one `JoinSet`, aborted by
-//! `stop`. `stop` also saves the trailing moves not written yet and
-//! releases every price subscription. Every map is keyed by a leg with a
+//! legs) and per trailed stop being saved or waiting to be (one each per
+//! leg), all in one `JoinSet`, aborted by `stop`. `stop` also saves the
+//! trailing moves not written yet and releases every price subscription. Every map is keyed by a leg with a
 //! stop or with exit orders, or by its contract, and pruned with it; exit
 //! orders end with the session at the latest.
 //!
 //! Here: the monitor, its lifecycle, sync and ticks. `consumer`: the owned
 //! task that judges ticks and runs syncs beside them; `watch`: the owned
 //! task that keeps the stops' prices coming, or tells the trader; `writes`:
-//! a leg's writes to its row, outside the monitor's lock; `leftover`: stops
-//! whose position was closed otherwise; `attempt`: what proves a leg flat
+//! a leg's writes to its row, outside the monitor's lock; `leftover`: an entry
+//! that meets the stop of a position closed before; `attempt`: what proves a leg flat
 //! and the exit attempt; `record`: the attempts read back and kept;
 //! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
 //! clearing; `sending`: an exit's orders; `reconcile`: following them in the
@@ -274,8 +273,8 @@ struct Inner {
     subscribed: HashSet<Key>,
     /// What is missing of the contracts the legs need (`watch`).
     watch: watch::Watches,
-    /// Legs closed or entered from the page (`leftover`).
-    closes: leftover::Closes,
+    /// When an entry last went out on a leg that has a stop (`leftover`).
+    entered: HashMap<String, DateTime<Utc>>,
     /// The saved stops were read, and the last read did not fail.
     stops_read: bool,
     /// The legs someone is sending for, a stop's exit worker or a Close.
@@ -332,7 +331,7 @@ impl Inner {
         self.tries.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.owed.retain(|k| keys.contains(k));
-        self.closes.prune(|k| keys.contains(k));
+        self.entered.retain(|k, _| keys.contains(k));
         let wanted = self.wanted();
         self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
@@ -556,7 +555,6 @@ impl RiskMonitor {
             attempts.retain(|k, _| inflight.contains_key(k));
             inner.loaded = false;
             inner.prune();
-            inner.closes.end();
             inner.stops_read = false;
             let asked = inner.watch.end();
             inner.subscribed.drain().chain(asked).collect()
@@ -654,7 +652,7 @@ impl RiskMonitor {
             + i.owed.len()
             + i.writers.len()
             + i.watch.len()
-            + i.closes.len()
+            + i.entered.len()
             + self.absence.len()
     }
 

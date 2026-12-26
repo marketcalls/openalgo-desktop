@@ -7,7 +7,7 @@
 //! trader is acting in the app, so Semi-Auto never queues them, and the
 //! analyzer toggle routes them to the sandbox exactly as it does every other
 //! page action. The order routes are `orders`, a Close is `closes`;
-//! `leftover` looks after a stop already on the leg.
+//! `leftover` looks after a stop an entry finds on the leg.
 
 use super::monitor::{slkey, LEG_EXCHANGES};
 use super::store::{SlState, SlUpsert, MODE_ANALYZE, MODE_LIVE};
@@ -25,7 +25,7 @@ mod leftover;
 mod orders;
 
 pub(crate) use closes::close_managed;
-pub use leftover::{close_all, close_leg, place};
+pub use leftover::place;
 pub use orders::*;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];
