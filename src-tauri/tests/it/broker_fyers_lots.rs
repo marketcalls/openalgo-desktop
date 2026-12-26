@@ -323,6 +323,29 @@ async fn an_order_whose_answer_was_lost_is_found_in_the_book() {
     app.shutdown().await;
 }
 
+/// A fill of one lot that Fyers gave as 100: its size is in doubt, so no
+/// strategy is told of it, and the trader reads why and what to do.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_fill_of_doubtful_size_reaches_no_strategy() {
+    let app = app(100).await;
+    let book = json!({"s": "ok", "code": 200, "orderBook": [
+        {"id": "26100300000012", "symbol": "MCX:CRUDEOIL26OCTFUT", "exchange": 11, "segment": 20,
+         "side": 1, "type": 2, "status": 2, "qty": 1, "filledQty": 100, "remainingQuantity": 0,
+         "tradedPrice": 9001.0, "productType": "MARGIN", "orderDateTime": "03-Oct-2026 09:42:05"},
+    ]});
+    app.fake.route("/api/v3/orders", 200, &book.to_string());
+    let why = "Fyers reports more filled on order 26100300000012 (CRUDEOIL19OCT26FUT) than was ordered, so OpenAlgo cannot tell how much was traded and does not show the order book. A strategy that placed this order may have no stop on it. Check the position in the Fyers app, and close it there if you need to.";
+    let gateway = AppGateway::new(Arc::downgrade(&app.ctx));
+    let rows = gateway.order_book_rows(RunMode::Live).await;
+    assert_eq!(rows.unwrap_err(), why);
+    let status = gateway.order_status(RunMode::Live, "26100300000012").await;
+    assert_eq!((status.ok, status.error.as_deref()), (false, Some(why)));
+    let (status, v) = app.post("/api/v1/orderbook", json!({})).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{}", v);
+    assert_eq!(message(&v), why);
+    app.shutdown().await;
+}
+
 #[tokio::test]
 async fn gtt_and_margin_requests_carry_lots_or_are_not_sent() {
     let f = fake().await;

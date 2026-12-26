@@ -411,11 +411,15 @@ pub fn round2(v: f64) -> f64 {
     crate::brokers::common::mpp::py_round(v, 2)
 }
 
-/// web `transform_order_data`.
+/// web `transform_order_data`. A fill whose size is in doubt fails the read
+/// (`lots::check_fill`), like any row that does not read: an order left out
+/// would look like one that was never placed.
 pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Result<Vec<Order>> {
     rows.into_iter()
         .map(|o| {
             let row = Listed::of(&o.symbol, o.exchange, o.segment, symbols)?;
+            let sizes = (o.qty, o.filled_qty);
+            lots::check_fill(row.units_each, sizes, (&o.id, &row.symbol))?;
             let status = order_status(o.status);
             if status == "unknown" {
                 tracing::warn!("Unknown Fyers order status {} for {}", o.status, o.id);
@@ -461,7 +465,8 @@ pub fn map_orders(rows: Vec<FyersOrder>, symbols: &SymbolResolver) -> Result<Vec
         .collect()
 }
 
-/// web `transform_tradebook_data`. `tradeValue` is Fyers' own rupee figure.
+/// web `transform_tradebook_data`. `tradeValue` is passed on as Fyers sent
+/// it: whether a commodity's carries the multiplier is not known.
 pub fn map_trades(rows: Vec<FyersTrade>, symbols: &SymbolResolver) -> Result<Vec<Trade>> {
     rows.into_iter()
         .map(|t| {

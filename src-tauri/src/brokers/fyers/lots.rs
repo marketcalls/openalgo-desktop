@@ -8,11 +8,12 @@
 //!
 //! Each quantity crosses here once in each direction: [`to_fyers`] for what
 //! a request carries, [`units_each`] for what a book, a GTT or an order
-//! update says. Prices and averages are per unit on both sides, and the
-//! values and the P&L in Fyers' books already carry the multiplier, so none
-//! of them is scaled.
+//! update says. Nothing else is scaled: prices and averages are per unit on
+//! both sides, and the values and the P&L of Fyers' positions already carry
+//! the multiplier. Whether the trade book's `tradeValue` does is not known;
+//! it is passed on as it came.
 
-use crate::brokers::common::symbols::{SymToken, SymbolResolver};
+use crate::brokers::common::symbols::{SymToken, SymbolGeneration, SymbolResolver};
 use crate::error::{AppError, Result};
 
 /// Whether Fyers counts quantities on this OpenAlgo exchange in lots. BCD
@@ -55,12 +56,12 @@ pub(super) fn to_fyers(units: i64, row: &SymToken, field: &str) -> Result<i64> {
 pub(super) fn known_units_each(
     exchange: &str,
     brsymbol: &str,
-    symbols: &SymbolResolver,
+    master: &SymbolGeneration,
 ) -> Option<i64> {
     if !counted_in_lots(exchange) {
         return Some(1);
     }
-    symbols
+    master
         .by_brsymbol(exchange, brsymbol)
         .map(|row| i64::from(row.lot_size))
         .filter(|lot| *lot > 0)
@@ -72,8 +73,12 @@ pub(super) fn known_units_each(
 /// lot would read as one unit, and an order's fill would be recorded wrong,
 /// so the row waits.
 pub(super) fn units_each(exchange: &str, brsymbol: &str, symbols: &SymbolResolver) -> Option<i64> {
-    let known = known_units_each(exchange, brsymbol, symbols);
-    if known.is_some() || !master_loaded(symbols) {
+    // One list for both questions. Fyers' list can be loaded between two
+    // reads: the contract is missing from the empty one, the new one is
+    // Fyers', and one lot would read as one unit.
+    let master = symbols.snapshot();
+    let known = known_units_each(exchange, brsymbol, &master);
+    if known.is_some() || !is_fyers_master(&master) {
         return known;
     }
     tracing::warn!(
@@ -84,10 +89,29 @@ pub(super) fn units_each(exchange: &str, brsymbol: &str, symbols: &SymbolResolve
     Some(1)
 }
 
-/// Whether the symbols in memory are Fyers' own.
-fn master_loaded(symbols: &SymbolResolver) -> bool {
-    let master = symbols.snapshot();
+/// Whether the list is loaded, and Fyers' own.
+fn is_fyers_master(master: &SymbolGeneration) -> bool {
     !master.is_empty() && master.broker().is_none_or(|b| b == "fyers")
+}
+
+/// Refuses a fill that looks like units already: more than the order, and
+/// whole lots as units. Fyers' documents do not say what a fill counts.
+/// Should it ever be units, one lot would be recorded as a hundred, and a
+/// strategy's exit would sell a hundred lots to close one. More filled than
+/// ordered is not enough on its own: `qty` is "the original order qty", and
+/// the order may have been made larger since.
+pub(super) fn check_fill(
+    units_each: i64,
+    (qty, filled): (i64, i64),
+    (order_id, symbol): (&str, &str),
+) -> Result<()> {
+    if units_each > 1 && filled > qty && filled % units_each == 0 {
+        return Err(AppError::Broker(format!(
+            "Fyers reports more filled on order {} ({}) than was ordered, so OpenAlgo cannot tell how much was traded and does not show the order book. A strategy that placed this order may have no stop on it. Check the position in the Fyers app, and close it there if you need to.",
+            order_id, symbol
+        )));
+    }
+    Ok(())
 }
 
 /// What a trader reads when a book cannot be shown for want of the master.

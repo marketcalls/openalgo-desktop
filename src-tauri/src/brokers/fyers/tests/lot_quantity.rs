@@ -124,6 +124,16 @@ fn commodity_and_currency_quantities_go_out_in_lots() {
     }
 }
 
+/// A quantity that is whole lots is always units. A script that counted in
+/// lots before gets no refusal for such a number: its 10 was ten lots of
+/// CRUDEOILM, and is one now (docs/user/troubleshooting.md says so).
+#[test]
+fn an_old_count_of_lots_that_is_a_whole_lot_goes_out_as_one() {
+    let mut o = order(CRUDE, "MCX", 10, 0);
+    o.instrument.lot_size = 10;
+    assert_eq!(place_order_body(&o).unwrap()["qty"], 1);
+}
+
 /// NSE, BSE, NFO and BFO go out as they are, whatever the lot size; a
 /// quantity that is no whole lot is the exchange's to refuse, as before.
 #[test]
@@ -254,9 +264,11 @@ fn the_books_show_lots_as_units() {
     assert_eq!((g[0].legs[0].price, g[0].legs[1].price), (9200.0, 8900.0));
 }
 
-/// A real position as Fyers reports it (its community forum, July 2023: a
-/// short lot of a NATURALGAS put). The quantities are lots; the values and
-/// the P&L are already in rupees for 1250 units and stay as they are.
+/// The sell side is a real position as Fyers reported it (thread 19390 of
+/// its community forum, July 2023: a short lot of a NATURALGAS put); the
+/// contract is one of the test master's, and the buy side, which was
+/// garbage in that answer, is 0. The quantities are lots; the values and the
+/// P&L are already in rupees for 1250 units and stay as they are.
 #[test]
 fn a_position_is_shown_in_units_with_fyers_own_values() {
     let v = json!({"netPositions": [
@@ -331,6 +343,55 @@ fn an_order_update_is_in_units() {
     assert_eq!(counts("NSE:SBIN-EQ", 10, 10), (5, 2, 3));
 }
 
+/// Fyers' documents do not say what a fill counts. Should it ever come in
+/// units, one lot would be recorded as a hundred, and a strategy's exit
+/// would sell a hundred lots to close one. A fill that is more than the
+/// order and whole lots as units is therefore not read at all.
+#[test]
+fn a_fill_that_looks_like_units_is_not_counted_as_lots() {
+    let r = master();
+    let row = |symbol: &str, exchange: i64, segment: i64, (qty, filled): (i64, i64)| {
+        json!({"id": "26100300000012", "symbol": symbol, "exchange": exchange,
+               "segment": segment, "side": 1, "type": 2, "status": 2, "org_ord_status": 2,
+               "qty": qty, "filledQty": filled, "productType": "MARGIN"})
+    };
+    let book = |o: &Value| {
+        let v = json!({ "orderBook": [o] });
+        map_orders(rows_of(&v, "orderBook"), &r)
+    };
+    let update = |o: &Value| parse_order_update(&json!({"orders": o, "s": "ok"}).to_string(), &r);
+
+    let crude = "MCX:CRUDEOIL26OCTFUT";
+    for (symbol, exchange, segment, sizes) in [
+        (crude, 11, 20, (1, 100)),
+        (crude, 11, 20, (5, 200)),
+        ("NSE:USDINR26OCTFUT", 10, 12, (3, 3000)),
+    ] {
+        let o = row(symbol, exchange, segment, sizes);
+        let said = book(&o).unwrap_err().client_message();
+        assert!(
+            said.starts_with("Fyers reports more filled on order 26100300000012 ("),
+            "{}",
+            said
+        );
+        assert!(said.contains("in the Fyers app"), "{}", said);
+        assert!(update(&o).is_none(), "{} {:?}", symbol, sizes);
+    }
+    // Read as before: a full fill, a fill above "the original order qty" of
+    // an order that was made larger, and the segments counted in units.
+    for (symbol, exchange, segment, sizes, filled) in [
+        (crude, 11, 20, (100, 100), 10_000),
+        (crude, 11, 20, (1, 3), 300),
+        ("NSE:NIFTY26OCTFUT", 10, 11, (65, 130), 130),
+        ("NSE:SBIN-EQ", 10, 10, (1, 100), 100),
+    ] {
+        let o = row(symbol, exchange, segment, sizes);
+        assert_eq!(book(&o).unwrap()[0].filled_quantity, filled, "{}", symbol);
+        let u = update(&o).unwrap();
+        assert_eq!(u.filled_quantity, i64::from(filled), "{}", symbol);
+    }
+}
+
 /// One commodity and one share, as each book lists them.
 fn mixed_book(commodity: &str) -> Value {
     json!({"orderBook": [
@@ -385,4 +446,28 @@ fn before_the_master_is_loaded_a_lot_is_never_shown_as_a_unit() {
     assert_eq!((o[0].quantity, o[0].filled_quantity), (200, 100));
     let u = parse_order_update(&update, &stamped("fyers", rows())).unwrap();
     assert_eq!(u.filled_quantity, 200);
+}
+
+/// The list can be loaded at any moment of a read. Whichever list the read
+/// sees, one lot is a lot or not known: never one unit, which is what the
+/// lot of the empty list beside the arrival of the new one gave.
+#[test]
+fn a_list_loaded_during_the_read_never_makes_a_lot_a_unit() {
+    let r = SymbolResolver::new();
+    let row = row_of(CRUDE, "MCX");
+    let read_all = std::sync::atomic::AtomicBool::new(false);
+    let wrong = std::thread::scope(|s| {
+        s.spawn(|| {
+            while !read_all.load(std::sync::atomic::Ordering::SeqCst) {
+                r.clear();
+                r.load(vec![row.clone()]);
+            }
+        });
+        let wrong = (0..300_000)
+            .map(|_| lots::units_each("MCX", "MCX:CRUDEOIL26OCTFUT", &r))
+            .find(|units| !matches!(units, None | Some(100)));
+        read_all.store(true, std::sync::atomic::Ordering::SeqCst);
+        wrong
+    });
+    assert_eq!(wrong, None, "one lot of 100 was read as this many units");
 }

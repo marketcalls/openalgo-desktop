@@ -155,7 +155,7 @@ pub async fn get_open_position(
         return Ok(0);
     };
     let ex = mapping::exchange_name(p.exchange, p.segment).unwrap_or(exchange.as_str());
-    match lots::known_units_each(ex, &p.symbol, b.resolver()) {
+    match lots::known_units_each(ex, &p.symbol, &b.resolver().snapshot()) {
         Some(each) => Ok(p.net_qty.saturating_mul(each)),
         None if p.net_qty == 0 => Ok(0),
         None => Err(lots::unknown_position(symbol, ex)),

@@ -61,8 +61,9 @@ fn pick<'a>(d: &'a Value, names: &[&str]) -> Option<&'a Value> {
 
 /// web `_unwrap_order_record` + `normalize`, with the quantities in OpenAlgo
 /// units (`lots`). An update that arrives before the master with the lot
-/// sizes is left out: the order book gives the order's state once it can be
-/// read, and a wrong fill would already have been recorded.
+/// sizes, or whose fill is in doubt (`lots::check_fill`), is left out: the
+/// order book gives the order's state once it can be read, and a wrong fill
+/// would already have been recorded.
 pub fn parse_order_update(text: &str, symbols: &SymbolResolver) -> Option<OrderUpdate> {
     let msg: Value = serde_json::from_str(text).ok()?;
     if !msg.is_object() {
@@ -103,14 +104,23 @@ pub fn parse_order_update(text: &str, symbols: &SymbolResolver) -> Option<OrderU
         );
         return None;
     };
-    let units = |names: &[&str]| (num(names) as i64).saturating_mul(units_each);
-    let qty = units(&["qty"]);
-    let filled = units(&["qty_filled", "filledQty"]);
+    let orderid = text_of(pick(d, &["id"]));
+    let symbol = symbols.oa_symbol_or_raw(&br, &exchange);
+    let (qty, filled) = (
+        num(&["qty"]) as i64,
+        num(&["qty_filled", "filledQty"]) as i64,
+    );
+    if let Err(e) = lots::check_fill(units_each, (qty, filled), (&orderid, &symbol)) {
+        tracing::warn!("A Fyers order update was left out. {}", e);
+        return None;
+    }
+    let qty = qty.saturating_mul(units_each);
+    let filled = filled.saturating_mul(units_each);
     let side = pick(d, &["tran_side", "side"]);
     let pt = pick(d, &["ord_type", "type"]);
     Some(OrderUpdate {
-        orderid: text_of(pick(d, &["id"])),
-        symbol: symbols.oa_symbol_or_raw(&br, &exchange),
+        orderid,
+        symbol,
         exchange,
         action: match side.and_then(Value::as_i64) {
             Some(1) => "BUY".into(),
