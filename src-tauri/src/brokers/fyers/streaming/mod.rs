@@ -20,7 +20,10 @@
 //! * Prices: `value / (10^precision * multiplier)`, the official SDK's
 //!   formula, rounded to the precision (`fyers_mapping.py` `_price_scale`).
 //!   Precision is per instrument: 2 for equity, F&O and commodity, 4 for
-//!   currency. Index frames carry neither field, so they divide by 100.
+//!   currency. An index's first answer cut short before them divides by 100.
+//! * Several first answers come in one message, each with the same trailing
+//!   part, an index's too (`Cursor::trailing`): unread, it hid every symbol
+//!   after the index (web openalgo#2932).
 //! * HSM has no selective unsubscribe (web `unsubscribe_symbols`); an
 //!   unsubscribed topic is dropped locally and is gone after a reconnect.
 //! * A subscribe frame carries at most 100 topics and 2048 bytes
@@ -307,6 +310,20 @@ impl<'a> Cursor<'a> {
     fn skip(&mut self, n: usize) {
         self.off = (self.off + n).min(self.b.len());
     }
+    /// The part every first answer ends with: two unused bytes, the
+    /// multiplier, the precision and three strings (exchange, exchange token,
+    /// symbol). The two numbers when both are there, and whether the part is
+    /// whole: only then is the next record's place known.
+    fn trailing(&mut self) -> (Option<(u16, u8)>, bool) {
+        self.skip(2);
+        let scale = self.u16_be().zip(self.u8());
+        let whole = scale.is_some()
+            && (0..3).all(|_| {
+                self.u8()
+                    .is_some_and(|len| self.bytes(usize::from(len)).is_some())
+            });
+        (scale, whole)
+    }
     fn values(&mut self, count: usize) -> Vec<Option<i32>> {
         (0..count)
             .map_while(|_| self.i32_be())
@@ -473,29 +490,13 @@ impl HsmFeed {
         let mut values = c.values(count as usize);
         values.resize(kind.field_len().max(values.len()), None);
         values.truncate(kind.field_len());
-        // web `_price_scale` defaults: index frames carry neither field.
-        let (mut multiplier, mut precision) = (1u16, 2u8);
-        if kind != Topic::Index {
-            c.skip(2);
-            match (c.u16_be(), c.u8()) {
-                (Some(m), Some(p)) => {
-                    multiplier = m;
-                    precision = p;
-                }
-                _ => return false,
-            }
-            // exchange, exchange token, symbol
-            for _ in 0..3 {
-                match c.u8() {
-                    Some(n) => {
-                        if c.bytes(n as usize).is_none() {
-                            return false;
-                        }
-                    }
-                    None => return false,
-                }
-            }
+        let (scale, whole) = c.trailing();
+        // An index cut short here still gives its price, as on the web.
+        if !whole && kind != Topic::Index {
+            return false;
         }
+        // web `_price_scale` defaults.
+        let (multiplier, precision) = scale.unwrap_or((1, 2));
         let state = TopicState {
             name,
             kind,
@@ -521,7 +522,7 @@ impl HsmFeed {
         if let Some(depth) = first_quote.and_then(|n| self.sibling(&n, "sf|", "dp|")) {
             self.emit(depth, SNAPSHOT, out);
         }
-        true
+        whole
     }
 
     /// The live state of the scrip's other feed (`sf|<seg>|<token>` and

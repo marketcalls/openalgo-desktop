@@ -27,6 +27,8 @@ macro_rules! fixture {
     };
 }
 
+/// Web test/test_fyers_hsm_index_first_answer.py (openalgo#2932).
+mod hsm_index_first_answer;
 /// Web test/test_fyers_hsm_subscribe_chunks.py (openalgo#2735).
 mod hsm_subscribe_chunks;
 /// Web test/test_fyers_hsm_update_merge.py (openalgo#2318, #2323).
@@ -973,8 +975,8 @@ fn vals(v: &[i32]) -> Vec<u8> {
 }
 
 /// Snapshot record (`_parse_snapshot_data`): 83, topic id (host order),
-/// name; then for sf/dp the fields, 2 skipped bytes, multiplier, precision
-/// and three length-prefixed strings.
+/// name, the fields; then 2 skipped bytes, multiplier, precision and three
+/// length-prefixed strings (`None`: a message that ends before them).
 fn snapshot(id: u16, name: &str, fields: &[i32], mult_prec: Option<(u16, u8)>) -> Vec<u8> {
     let mut r = vec![83u8];
     r.extend(id.to_le_bytes());
@@ -1058,7 +1060,7 @@ fn hsm_snapshot_and_update_frames_parse_with_scaling() {
             NA,
             NA,
         ],
-        None,
+        Some((1, 2)),
     );
     let mut depth_fields = vec![NA; 32];
     for i in 0..5 {
