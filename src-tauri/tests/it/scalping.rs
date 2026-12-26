@@ -34,6 +34,7 @@ use std::time::Duration;
 use tokio::sync::broadcast;
 
 mod leftover;
+mod trails;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 

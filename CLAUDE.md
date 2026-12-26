@@ -1227,6 +1227,9 @@ Every flaky test found so far was a race, not a slow machine:
   `RiskMonitor::wait_idle`); a read that fails is tried again with a capped
   backoff, and the trader is told when it keeps failing (a stop saved
   meanwhile is not watched yet).
+- A write read from memory names the row and version it was read from. A
+  trail save that waited for the database put the old level over the stop
+  the trader had just moved (`scalping::store::write_trail`).
 - The order reconciler asks every owner which of a book's orders are
   already theirs once per read, on the blocking pool
   (`BookSnapshot::owned_by`), and matching reads that from memory; an owner

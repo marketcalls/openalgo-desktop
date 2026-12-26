@@ -85,7 +85,8 @@ pub use attempt::*;
 pub use consumer::STOPS_UNREAD;
 pub use reconcile::ScalpingOrders;
 
-/// Rate limit on trailing-stop writes (bounds restart staleness).
+/// Least time between two writes of one trailed stop. A move inside it is
+/// written once it is over, and at once when the monitor stops.
 pub const PERSIST_THROTTLE_MS: i64 = 1500;
 /// Debounce on browser pushes of a trailing move.
 pub const EMIT_THROTTLE_MS: i64 = 1000;
@@ -231,6 +232,8 @@ type Gen = (i64, i64);
 struct Leg {
     gen: Gen,
     sl: SlState,
+    /// The trail its row holds: what `sl` has beyond it is not saved yet.
+    saved: writes::Trail,
 }
 
 #[derive(Default)]
@@ -247,6 +250,9 @@ struct Inner {
     attempts: HashMap<String, ExitAttempt>,
     last_exit: HashMap<String, DateTime<Utc>>,
     last_persist: HashMap<String, DateTime<Utc>>,
+    /// Legs whose trail moved since its last write, each with a task that
+    /// writes it once the time between two writes is over.
+    owed: HashSet<String>,
     last_emit: HashMap<String, DateTime<Utc>>,
     /// Legs whose stored exit orders could not be read: no exit is sent
     /// until the trader reconciles them (fail closed).
@@ -278,6 +284,7 @@ impl Inner {
         self.attempts.retain(|k, _| keys.contains(k));
         self.last_exit.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
+        self.owed.retain(|k| keys.contains(k));
         self.last_emit.retain(|k, _| keys.contains(k));
         self.broken.retain(|k| keys.contains(k));
         self.zero_since.retain(|k, _| keys.contains(k));
@@ -338,6 +345,8 @@ pub struct RiskMonitor {
     /// The exits begun, each from its claim until its orders are sent and
     /// recorded. A quit closes it, and no exit begins after that.
     exiting: TaskTracker,
+    /// OpenAlgo is closing: a trailed stop waiting to be saved is saved now.
+    closing: CancellationToken,
     /// Serialises syncs so subscription diffs never interleave.
     sync_lock: tokio::sync::Mutex<()>,
     /// Reads that missed an unconfirmed exit order (pruned every pass).
@@ -386,6 +395,7 @@ impl RiskMonitor {
             tasks: Mutex::new(JoinSet::new()),
             running: Mutex::new(None),
             exiting: TaskTracker::new(),
+            closing: CancellationToken::new(),
             sync_lock: tokio::sync::Mutex::new(()),
             absence: AbsenceTracker::new(),
             alert: std::sync::OnceLock::new(),
@@ -489,8 +499,8 @@ impl RiskMonitor {
     }
 
     /// A quit, once every other owner of orders has finished: no exit
-    /// begins from here on, and the ones on their way go on until
-    /// `deadline`.
+    /// begins from here on, and the ones on their way, and the trailed
+    /// stops not saved yet, have until `deadline`.
     pub async fn finish(&self, deadline: tokio::time::Instant) {
         {
             // Under the lock an exit is claimed in: none is claimed later.
@@ -500,6 +510,7 @@ impl RiskMonitor {
         if let Some(t) = self.running.lock().take() {
             t.cancel();
         }
+        self.closing.cancel();
         let sent = tokio::time::timeout_at(deadline, self.exiting.wait()).await;
         if sent.is_err() {
             tracing::error!(
@@ -510,9 +521,10 @@ impl RiskMonitor {
         drain::finish_tasks(&mut tasks, deadline).await;
     }
 
-    /// Stop every owned task, release every price subscription and forget
-    /// the in-memory legs (the stored rows, exit attempts included, stay;
-    /// the next start reloads them). Idempotent.
+    /// Stop every owned task, save the trailing moves not written yet,
+    /// release every price subscription and forget the in-memory legs (the
+    /// stored rows, exit attempts included, stay; the next start reloads
+    /// them). Idempotent.
     pub async fn stop(&self) {
         if let Some(t) = self.running.lock().take() {
             t.cancel();
@@ -520,6 +532,7 @@ impl RiskMonitor {
         let mut tasks = std::mem::take(&mut *self.tasks.lock());
         tasks.abort_all();
         while tasks.join_next().await.is_some() {}
+        self.save_trails().await;
         let held: Vec<Key> = {
             let mut inner = self.inner.lock();
             inner.states.clear();
@@ -609,6 +622,7 @@ impl RiskMonitor {
             + i.last_exit.len()
             + i.last_persist.len()
             + i.last_emit.len()
+            + i.owed.len()
             + i.writers.len()
             + self.absence.len()
     }
@@ -620,7 +634,7 @@ impl RiskMonitor {
     }
 
     /// Wait until no exit is in flight and no trailed stop is being saved
-    /// (tests).
+    /// (tests). One waiting for its turn to be saved is not waited for.
     pub async fn wait_idle(&self) {
         for _ in 0..2000 {
             if self.inner.lock().inflight.is_empty() && self.trail_saves.load(Ordering::SeqCst) == 0
@@ -800,10 +814,12 @@ impl RiskMonitor {
         for mut sl in read.rows {
             let key = slkey(&sl.mode, &sl.symbol, &sl.exchange, &sl.product);
             let gen = (sl.id, sl.version);
+            let mut saved = writes::trail(&sl);
             if let Some(held) = inner.states.get(&key).filter(|l| l.gen == gen) {
                 sl.current_sl = held.sl.current_sl;
                 sl.highest_price = held.sl.highest_price;
                 sl.lowest_price = held.sl.lowest_price;
+                saved = held.saved;
             }
             // An attempt survives a restart on its row; the one in memory
             // is newer while the monitor runs.
@@ -814,7 +830,7 @@ impl RiskMonitor {
                     Restored::Unreadable(true) => unreadable.push((key.clone(), sl.symbol.clone())),
                 }
             }
-            states.insert(key, Leg { gen, sl });
+            states.insert(key, Leg { gen, sl, saved });
         }
         inner.states = states;
         // `inflight` is the workers' own: never pruned here (LOG-06).
@@ -846,6 +862,7 @@ impl RiskMonitor {
         let now = self.clock.now();
         let mut exits = Vec::new();
         let mut persists: Vec<(String, Gen, bool)> = Vec::new();
+        let mut owed: Vec<(String, Gen, i64)> = Vec::new();
         {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
@@ -899,9 +916,14 @@ impl RiskMonitor {
                     leg.sl.current_sl = decision.stop_price;
                     leg.sl.highest_price = decision.highest_price;
                     leg.sl.lowest_price = decision.lowest_price;
-                    let persist =
-                        elapsed_ms(now, inner.last_persist.get(key)) >= PERSIST_THROTTLE_MS;
-                    if persist {
+                    let since = elapsed_ms(now, inner.last_persist.get(key));
+                    if since < PERSIST_THROTTLE_MS {
+                        // Nothing else may come: written once the time
+                        // between two writes is over.
+                        if inner.owed.insert(key.clone()) {
+                            owed.push((key.clone(), leg.gen, PERSIST_THROTTLE_MS - since));
+                        }
+                    } else {
                         inner.last_persist.insert(key.clone(), now);
                         let emit = elapsed_ms(now, inner.last_emit.get(key)) >= EMIT_THROTTLE_MS;
                         if emit {
@@ -924,8 +946,10 @@ impl RiskMonitor {
         // for any other writer of the database, and the consumer judges the
         // next tick meanwhile.
         for (key, gen, emit) in persists {
-            let save = writes::TrailSave::new(self.clone());
-            self.spawn(save.run(key, gen, emit));
+            self.spawn(writes::TrailSave::new(self.clone()).run(key, gen, emit));
+        }
+        for (key, gen, wait) in owed {
+            self.spawn(self.clone().save_owed(key, gen, wait));
         }
     }
 }

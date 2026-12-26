@@ -4,18 +4,37 @@
 //! a busy database (another writer, no free pooled connection) holds
 //! neither the ticks nor another leg's breach. A leg's writes of one kind
 //! take turns under that leg's writer lock (`LegWriters`), so the row ends
-//! as memory has it.
+//! as memory has it. A trailing move is never left unwritten: one inside
+//! the time between two writes is written when that is over (`save_owed`),
+//! and what is left when the monitor stops is written then (`save_trails`).
 
-use super::{update_payload, ExitAttempt, Gen, RiskMonitor, SL_UPDATE_EVENT};
+use super::{
+    slkey, update_payload, ExitAttempt, Gen, RiskMonitor, PERSIST_THROTTLE_MS, SL_UPDATE_EVENT,
+};
+use crate::scalping::store::SlState;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
+use std::time::Duration;
+
+/// What trailing moves on a stop: its level and the best prices seen.
+pub(super) type Trail = (Option<f64>, Option<f64>, Option<f64>);
+
+pub(super) fn trail(sl: &SlState) -> Trail {
+    (sl.current_sl, sl.highest_price, sl.lowest_price)
+}
+
+/// Longest wait for the last trailing moves to be written when the monitor
+/// stops: a sign-out waits for it.
+const LAST_SAVES: Duration = Duration::from_secs(5);
 
 /// The locks that order one leg's writes, a kind apart from the other so
 /// a trail save never delays an exit's.
 #[derive(Default)]
 pub(super) struct LegWriters {
     attempt: tokio::sync::Mutex<()>,
-    trail: tokio::sync::Mutex<()>,
+    /// Held by the write itself until it has ended: one whose task was
+    /// aborted still writes, and a later one must not go before it.
+    trail: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// A trail save in flight, counted until it ends, aborted or not
@@ -28,9 +47,16 @@ impl TrailSave {
         Self(monitor)
     }
 
-    /// Save the leg's trailed stop (`RiskMonitor::save_trail`).
+    /// Save the leg's trailed stop (`RiskMonitor::save_trail`); one that
+    /// could not be written is tried again.
     pub(super) async fn run(self, key: String, gen: Gen, emit: bool) {
-        self.0.save_trail(&key, gen, emit).await;
+        if self.0.save_trail(&key, gen, emit).await {
+            return;
+        }
+        if self.0.inner.lock().owed.insert(key.clone()) {
+            let again = self.0.clone().save_owed(key, gen, PERSIST_THROTTLE_MS);
+            self.0.spawn(again);
+        }
     }
 }
 
@@ -117,28 +143,110 @@ impl RiskMonitor {
     /// Save a leg's trailed stop as memory has it when its turn comes, then
     /// push it to the terminal when `emit`. A later move may have overtaken
     /// the one that asked: the newest is written, never an older one over
-    /// it, and nothing for a stop replaced or cleared meanwhile.
-    async fn save_trail(&self, key: &str, gen: Gen, emit: bool) {
-        let writers = self.writers(key);
-        let _turn = writers.trail.lock().await;
+    /// it, and nothing for a stop replaced or cleared meanwhile, in memory
+    /// or in its row. False when the row could not be written.
+    async fn save_trail(&self, key: &str, gen: Gen, emit: bool) -> bool {
+        let turn = self.writers(key).trail.clone().lock_owned().await;
         let newest = self
             .inner
             .lock()
             .states
             .get(key)
-            .filter(|l| l.gen == gen)
+            .filter(|l| l.gen == gen && trail(&l.sl) != l.saved)
             .map(|l| l.sl.clone());
         let Some(sl) = newest else {
-            return;
+            return true;
         };
         let (store, row) = (self.store.clone(), sl.clone());
-        match tokio::task::spawn_blocking(move || store.update_trail(&row)).await {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => tracing::debug!("Trailing stop for {} not saved: {}", sl.symbol, e),
-            Err(e) => tracing::debug!("Trailing stop for {} not saved: {}", sl.symbol, e),
+        let written = tokio::task::spawn_blocking(move || {
+            let _turn = turn;
+            store.update_trail(&row)
+        })
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|w| w.map_err(|e| e.to_string()));
+        match &written {
+            Ok(true) => {
+                let mut inner = self.inner.lock();
+                if let Some(leg) = inner.states.get_mut(key).filter(|l| l.gen == gen) {
+                    leg.saved = trail(&sl);
+                }
+            }
+            // The trader changed or removed the stop meanwhile: the page
+            // has that stop, not this one.
+            Ok(false) => return true,
+            Err(e) => tracing::debug!("Trailing stop for {} not saved yet: {}", sl.symbol, e),
         }
         if emit {
             self.ui.emit(SL_UPDATE_EVENT, update_payload(&sl)).await;
         }
+        written.is_ok()
+    }
+
+    /// Save and push, after `wait` milliseconds, what trailing moved since
+    /// the leg's last save, and again until it is written. At once when
+    /// OpenAlgo closes. One such task per leg (`Inner::owed`).
+    pub(super) async fn save_owed(self: Arc<Self>, key: String, gen: Gen, wait: i64) {
+        let mut wait = Duration::from_millis(wait.max(0).unsigned_abs());
+        loop {
+            let closing = tokio::select! {
+                _ = self.closing.cancelled() => true,
+                _ = tokio::time::sleep(wait) => false,
+            };
+            let _saving = TrailSave::new(self.clone());
+            {
+                let now = self.clock.now();
+                let mut inner = self.inner.lock();
+                // From here on a move owes a save of its own.
+                inner.owed.remove(&key);
+                if inner.states.get(&key).is_none_or(|l| l.gen != gen) {
+                    return;
+                }
+                inner.last_persist.insert(key.clone(), now);
+                inner.last_emit.insert(key.clone(), now);
+            }
+            if self.save_trail(&key, gen, true).await || closing {
+                return;
+            }
+            if !self.inner.lock().owed.insert(key.clone()) {
+                return;
+            }
+            wait = Duration::from_millis(PERSIST_THROTTLE_MS.unsigned_abs());
+        }
+    }
+
+    /// Write every trailing move not written yet (the monitor stops). What
+    /// cannot be written in time is lost with the leg: the next start has
+    /// the level saved before.
+    pub(super) async fn save_trails(&self) {
+        let unsaved: Vec<(String, Gen)> = {
+            let inner = self.inner.lock();
+            let moved = inner.states.iter().filter(|(_, l)| trail(&l.sl) != l.saved);
+            moved.map(|(k, l)| (k.clone(), l.gen)).collect()
+        };
+        let saves = async {
+            for (key, gen) in &unsaved {
+                if !self.save_trail(key, *gen, false).await {
+                    tracing::warn!("The last trailing move of a scalping stop was not saved");
+                }
+            }
+        };
+        if tokio::time::timeout(LAST_SAVES, saves).await.is_err() {
+            tracing::warn!("The last trailing moves of the scalping stops were not all saved");
+        }
+    }
+
+    /// This leg's stop with a trailing move its row may not have yet, so a
+    /// change of the stop is made on the level enforced now.
+    pub fn trailed(
+        &self,
+        mode: &str,
+        symbol: &str,
+        exchange: &str,
+        product: &str,
+    ) -> Option<SlState> {
+        let inner = self.inner.lock();
+        let leg = inner.states.get(&slkey(mode, symbol, exchange, product))?;
+        (trail(&leg.sl) != leg.saved).then(|| leg.sl.clone())
     }
 }
