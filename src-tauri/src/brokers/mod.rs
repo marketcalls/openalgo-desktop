@@ -388,6 +388,16 @@ pub trait Broker: Send + Sync {
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>>;
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>>;
 
+    /// The position book, and the exchanges whose positions the broker did
+    /// not return this time: a position missing there may still be open.
+    /// Most brokers answer the whole book or none of it.
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+        Ok((self.get_positions(auth).await?, &[]))
+    }
+
     /// Whether this adapter tags every order with its own client tag and
     /// says in `get_order_book_tagged` which row has it. Only then is a tag
     /// the way to find an unconfirmed order (LOG-08 P1-4); the reader never

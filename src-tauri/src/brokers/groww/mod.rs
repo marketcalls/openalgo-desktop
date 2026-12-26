@@ -456,6 +456,13 @@ impl Broker for GrowwBroker {
         orders::get_positions(&self.core, auth).await
     }
 
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+        orders::get_positions_and_unread(&self.core, auth).await
+    }
+
     async fn get_holdings(&self, auth: &AuthToken) -> Result<Vec<Holding>> {
         orders::get_holdings(&self.core, auth).await
     }

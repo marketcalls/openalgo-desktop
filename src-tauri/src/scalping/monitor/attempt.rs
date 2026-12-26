@@ -22,7 +22,8 @@ pub enum LegPosition {
     /// No row for the leg: an empty or lagging book (right after an entry),
     /// or a broker that drops closed rows. Never read as flat on its own.
     Missing,
-    /// A row whose quantity cannot be read.
+    /// A row whose quantity cannot be read, or no row on an exchange whose
+    /// positions the broker did not return this time.
     Unreadable,
 }
 
@@ -55,7 +56,13 @@ pub fn leg_position(book: &Value, symbol: &str, exchange: &str, product: &str) -
             };
         }
     }
-    LegPosition::Missing
+    let unread = book.get("unread").and_then(Value::as_array);
+    let not_returned = |e: &Value| e.as_str().is_some_and(|e| e.eq_ignore_ascii_case(exchange));
+    if unread.is_some_and(|u| u.iter().any(not_returned)) {
+        LegPosition::Unreadable
+    } else {
+        LegPosition::Missing
+    }
 }
 
 /// What the position book and a leg's exit orders together prove.

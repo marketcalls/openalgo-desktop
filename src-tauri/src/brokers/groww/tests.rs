@@ -2460,8 +2460,10 @@ mod http_round_trip {
     async fn failed_fno_positions_block_open_position() {
         let (b, _) = broker(true).await;
         let auth = AuthToken::new("good");
-        // The book still shows cash positions.
+        // The book still shows cash positions, and which are missing.
         assert_eq!(b.get_positions(&auth).await.unwrap().len(), 2);
+        let (rows, unread) = b.get_positions_and_unread(&auth).await.unwrap();
+        assert_eq!((rows.len(), unread), (2, &["NFO", "BFO"][..]));
         assert_eq!(
             b.get_open_position(&auth, "SBIN", Exchange::Nse, Product::Cnc)
                 .await

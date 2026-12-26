@@ -179,6 +179,8 @@ pub struct MockBroker {
     pub order_book: Mutex<Option<Scripted<Vec<Order>>>>,
     pub trade_book: Mutex<Option<Scripted<Vec<Trade>>>>,
     pub positions: Mutex<Option<Scripted<Vec<Position>>>>,
+    /// Exchanges whose positions the broker leaves out of the book.
+    pub unread_positions: Mutex<&'static [&'static str]>,
     pub holdings: Mutex<Option<Scripted<Vec<Holding>>>>,
     /// Portfolio totals the broker reports with its holdings (Angel).
     pub holdings_totals: Mutex<Option<PortfolioStats>>,
@@ -300,6 +302,7 @@ impl MockBroker {
             order_book: Mutex::new(None),
             trade_book: Mutex::new(None),
             positions: Mutex::new(None),
+            unread_positions: Mutex::new(&[]),
             holdings: Mutex::new(None),
             holdings_totals: Mutex::new(None),
             funds: Mutex::new(None),
@@ -685,6 +688,14 @@ impl Broker for MockBroker {
     async fn get_positions(&self, _: &AuthToken) -> Result<Vec<Position>> {
         self.record(MockCall::Positions);
         out(&self.positions, Vec::new)
+    }
+
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+        let rows = self.get_positions(auth).await?;
+        Ok((rows, *self.unread_positions.lock()))
     }
     async fn get_holdings(&self, _: &AuthToken) -> Result<Vec<Holding>> {
         self.record(MockCall::Holdings);

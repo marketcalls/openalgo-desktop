@@ -581,8 +581,8 @@ pub(crate) async fn live_prices(
 /// The position book (web `get_positions`).
 pub(crate) struct PositionRead {
     pub rows: Vec<Position>,
-    /// Segments a strict read could not read (FNO only; a CASH failure in a
-    /// strict read is an error).
+    /// Segments that could not be read (FNO only; a CASH failure is an
+    /// error).
     pub failed: Vec<&'static str>,
 }
 
@@ -624,9 +624,8 @@ async fn segment_positions(
 }
 
 /// Both segments' positions (web `get_positions(strict, include_ltp)`).
-/// `strict` (the smart-order read) reports an unreadable CASH segment as an
-/// error and an unreadable FNO segment in `failed`; otherwise a refused
-/// segment is logged and left out. `include_ltp` adds live prices and P&L.
+/// An unreadable CASH segment is an error, in the smart-order read's words
+/// when `strict`; a refused FNO segment is in `failed`. `include_ltp` adds live prices and P&L.
 pub(crate) async fn read_positions(
     core: &GrowwCore,
     auth: &AuthToken,
@@ -654,9 +653,7 @@ pub(crate) async fn read_positions(
         Ok(rows) => raw.extend(rows.into_iter().map(|p| (p, SEGMENT_FNO))),
         Err(why) => {
             tracing::warn!("Groww FNO positions could not be read: {}", why);
-            if strict {
-                failed.push(SEGMENT_FNO);
-            }
+            failed.push(SEGMENT_FNO);
         }
     }
     let mut rows: Vec<Position> = raw
@@ -711,6 +708,20 @@ fn position_unread(strict: bool) -> AppError {
 
 pub async fn get_positions(core: &GrowwCore, auth: &AuthToken) -> Result<Vec<Position>> {
     Ok(read_positions(core, auth, false, true).await?.rows)
+}
+
+/// The position book, and the exchanges of a segment Groww refused.
+pub async fn get_positions_and_unread(
+    core: &GrowwCore,
+    auth: &AuthToken,
+) -> Result<(Vec<Position>, &'static [&'static str])> {
+    let read = read_positions(core, auth, false, true).await?;
+    let unread: &[&str] = if read.failed.is_empty() {
+        &[]
+    } else {
+        &["NFO", "BFO"]
+    };
+    Ok((read.rows, unread))
 }
 
 /// Square off every open position at MARKET (web `close_all_positions`):

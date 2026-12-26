@@ -441,6 +441,23 @@ async fn close_all_says_when_its_list_cannot_be_read() {
     assert_eq!(p.sold(OPT), 0);
 }
 
+/// B:B9. The broker left its F&O positions out of the book (Groww refuses
+/// that read on its own when it is asked too often): not "Closed 0" with
+/// success.
+#[tokio::test]
+async fn close_all_says_when_the_broker_left_positions_out() {
+    let p = Page::open().await;
+    p.holds(&[]);
+    p.lists(&[OPT], "live");
+    *p.h.mock.unread_positions.lock() = &["NFO", "BFO"];
+    let (_, b) = p.close_all().await;
+    assert_ne!(b["status"], "success", "{b}");
+    assert!(
+        message(&b).contains(OPT) && message(&b).contains("did not return"),
+        "{b}"
+    );
+}
+
 /// B:B9. A listed position with a stop that the broker's book does not show
 /// is named, not passed over.
 #[tokio::test]
