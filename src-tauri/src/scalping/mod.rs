@@ -4,6 +4,7 @@
 //! | File | Concern |
 //! |---|---|
 //! | `store` | `scalping_sl_state` and `scalping_tracked_symbol` |
+//! | `expiry` | stops on contracts that have expired |
 //! | `monitor` | the tick-driven stop / target / trailing monitor |
 //! | `service` | what the `/scalping/api` routes do (validation, orders, exits) |
 //!
@@ -26,6 +27,7 @@
 //! bus subscriber, and on app shutdown, once the exits on their way are sent
 //! (`RiskMonitor::finish`).
 
+pub mod expiry;
 pub mod monitor;
 pub mod service;
 pub mod store;

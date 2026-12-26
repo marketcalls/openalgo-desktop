@@ -428,6 +428,40 @@ async fn switch_row1_live_scalping_protection_refuses_the_switch_until_it_is_rem
     switched(&a, switch_to_angel(&a).await);
 }
 
+/// Row 1: a Live stop on a contract that has expired protects nothing and
+/// cannot be removed on the page, which no longer lists the contract: it
+/// does not hold the switch. One that expires today does.
+#[tokio::test]
+async fn switch_row1_a_stop_on_an_expired_contract_does_not_refuse_the_switch() {
+    use openalgo_desktop_lib::scalping::store::SlUpsert;
+    let a = app();
+    let stop = |symbol: &str| SlUpsert {
+        symbol: symbol.into(),
+        exchange: "NFO".into(),
+        product: "NRML".into(),
+        mode: "live".into(),
+        side: Some("BUY".into()),
+        entry_price: Some(100.0),
+        quantity: Some(65),
+        initial_sl: Some(5.0),
+        is_active: Some(true),
+        ..Default::default()
+    };
+    // The app's day is 7 October 2026.
+    let store = &a.ctx.scalping.store;
+    store.upsert_sl(&stop("NIFTY06OCT2624500CE")).unwrap();
+    store.upsert_sl(&stop("NIFTY07OCT2624500CE")).unwrap();
+    refused(
+        &a,
+        switch_to_angel(&a).await,
+        &["Zerodha still has 1 position under scalping protection"],
+    );
+    store
+        .delete_sl("NIFTY07OCT2624500CE", "NFO", "NRML", Some("live"))
+        .unwrap();
+    switched(&a, switch_to_angel(&a).await);
+}
+
 /// Row 2: an exit whose answer was lost refuses the switch until the order
 /// reconciler settles it from the broker's book.
 #[tokio::test]

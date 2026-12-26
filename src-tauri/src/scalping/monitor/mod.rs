@@ -758,13 +758,15 @@ impl RiskMonitor {
         true
     }
 
-    /// The saved stops, read on the blocking pool; `None` when they could
-    /// not be read (the legs held stay as they are).
+    /// The saved stops, read on the blocking pool, less those on expired
+    /// contracts, which are removed; `None` when they could not be read
+    /// (the legs held stay as they are).
     async fn read_stops(&self) -> Option<StopsRead> {
         let clears = self.inner.lock().clears;
         let (store, reads) = (self.store.clone(), self.stop_reads.clone());
+        let now = self.clock.now();
         let read = tokio::task::spawn_blocking(move || {
-            let rows = store.active_sl(None);
+            let rows = store.active_sl_less_expired(now);
             reads.fetch_add(1, Ordering::SeqCst);
             rows
         })
