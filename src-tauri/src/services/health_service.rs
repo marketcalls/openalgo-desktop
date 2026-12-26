@@ -423,6 +423,19 @@ pub fn scalping_notice(ctx: &AppState, notice: &StopNotice) {
     }
 }
 
+/// Alert type and metric of scalping stops whose prices do not come.
+pub const SCALPING_WATCH_ALERT: &str = "scalping_not_watched";
+
+/// Raise or withdraw the alert of stops that are not watched, with the
+/// monitor's trader text.
+pub fn scalping_watch_notice(ctx: &AppState, notice: crate::scalping::monitor::WatchNotice) {
+    use crate::scalping::monitor::WatchNotice::{NotWatched, Watched};
+    match notice {
+        NotWatched(message) => raise_fail(ctx, SCALPING_WATCH_ALERT, SCALPING_WATCH_ALERT, message),
+        Watched => resolve_quietly(ctx, SCALPING_WATCH_ALERT),
+    }
+}
+
 /// Alert type and metric of an OpenScript run whose page has had no answer
 /// to an order for over a minute: its exits are held back meanwhile
 /// (NEW-TR-04).
@@ -753,6 +766,7 @@ fn resolves_itself(metric: &str) -> bool {
             ORDER_FACTS_METRIC,
             ORDER_HELD_METRIC,
             OPENSCRIPT_ALERT,
+            SCALPING_WATCH_ALERT,
             crate::services::strategy_ticks::SLOW_EXITS_ALERT,
             crate::feed::FEED_ALERT_METRIC,
             crate::services::master_contract_service::MASTER_ALERT_METRIC,
@@ -869,6 +883,7 @@ mod tests {
             ORDER_FACTS_METRIC,
             ORDER_HELD_METRIC,
             OPENSCRIPT_ALERT,
+            SCALPING_WATCH_ALERT,
             "strategy_exits_slow",
             "market_data_feed",
             "master_contract",

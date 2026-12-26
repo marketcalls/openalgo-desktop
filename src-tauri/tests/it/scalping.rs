@@ -37,7 +37,10 @@ use tokio::sync::broadcast;
 
 mod closes;
 mod exit_record;
+mod leftover;
 mod told;
+mod trails;
+mod watched;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 
@@ -605,7 +608,13 @@ async fn stop_loss_states_round_trip_with_validation() {
         req(Method::GET, "/scalping/api/sl", None, Some(&cookie), None),
     )
     .await;
-    assert_eq!(b, json!({"status": "success", "data": [want]}));
+    // The row as the web lists it, with what this page alone shows
+    // (`scalping::watched`).
+    let mut listed = b.clone();
+    let row = listed["data"][0].as_object_mut().unwrap();
+    assert!(row.remove("watched").unwrap().is_boolean());
+    assert_eq!(row.remove("last_price_at"), Some(Value::Null));
+    assert_eq!(listed, json!({"status": "success", "data": [want]}));
     // Another mode does not see it.
     h.analyze(true);
     let (_, b) = call(
@@ -2143,7 +2152,7 @@ async fn ticks_flow_through_the_owned_task_and_stop_releases_everything() {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
     assert_eq!(m.prices.held.lock().len(), 1);
-    // The consumer, and the renewer of what an ended broker session held.
+    // The consumer, and the watcher of the stops' prices.
     assert_eq!(m.mon.task_count(), 2);
     // A tick on the source drives the exit.
     let tick = openalgo_desktop_lib::brokers::common::streaming::NormalizedTick {
@@ -2307,6 +2316,8 @@ async fn the_monitor_follows_the_broker_session() {
     h.ctx.scalping.store.upsert_sl(&leg("live")).unwrap();
     h.ctx.scalping.monitor.request_sync();
     wait_for(|| h.ctx.scalping.monitor.leg_count() == 1).await;
+    // Its price is asked for beside the sync.
+    wait_for(|| h.ctx.scalping.monitor.subscribed().len() == 1).await;
     assert_eq!(h.ctx.scalping.monitor.subscribed().len(), 1);
     openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService::revoke(
         &h.ctx,

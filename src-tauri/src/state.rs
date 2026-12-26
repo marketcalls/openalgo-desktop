@@ -606,6 +606,12 @@ impl AppState {
                 reconciler.request_pass();
             }
         }));
+        let alerts = Arc::downgrade(ctx);
+        ctx.scalping.monitor.set_watch_sink(Arc::new(move |notice| {
+            if let Some(ctx) = alerts.upgrade() {
+                crate::services::health_service::scalping_watch_notice(&ctx, notice);
+            }
+        }));
         ctx.reconciler
             .watch_feed(ctx.runtime.order_ws.watch_status());
         ctx.reconciler.watch_feed(ctx.websocket.watch_status());

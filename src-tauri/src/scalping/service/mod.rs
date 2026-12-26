@@ -6,10 +6,11 @@
 //! Orders go through the `/api/v1` services with `Route::INTERNAL`: the
 //! trader is acting in the app, so Semi-Auto never queues them, and the
 //! analyzer toggle routes them to the sandbox exactly as it does every other
-//! page action. The order routes are `orders`, a Close is `closes`.
+//! page action. The order routes are `orders`, a Close is `closes`;
+//! `leftover` looks after a stop already on the leg.
 
-use super::monitor::LEG_EXCHANGES;
-use super::store::{SlUpsert, MODE_ANALYZE, MODE_LIVE};
+use super::monitor::{slkey, LEG_EXCHANGES};
+use super::store::{SlState, SlUpsert, MODE_ANALYZE, MODE_LIVE};
 use crate::brokers::common::symbols::SymToken;
 use crate::services::core::{analyze_mode, broker_handle, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -20,9 +21,11 @@ use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
 mod closes;
+mod leftover;
 mod orders;
 
 pub(crate) use closes::close_managed;
+pub use leftover::{close_all, close_leg, place};
 pub use orders::*;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];
@@ -618,6 +621,18 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 /// What the page reads when the saved stops cannot be read.
 pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
 
+/// A stop as the page lists it: the web's fields, whether its prices are
+/// followed now (`watched`), and when the last one came (`last_price_at`,
+/// epoch milliseconds or null).
+fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
+    let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
+    let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
+    let mut row = s.to_dict();
+    row["watched"] = json!(watched);
+    row["last_price_at"] = json!(last_price_at);
+    row
+}
+
 /// `GET /scalping/api/sl`. A read that fails is an error, never an empty
 /// list: the web answers success with no stops, which reads as "nothing is
 /// protected" while the monitor keeps the stops it holds (re-audit
@@ -630,7 +645,7 @@ pub fn get_sl(ctx: &AppState) -> Reply {
     match ctx.scalping.store.active_sl(Some(mode)) {
         Ok(rows) => Reply::ok(json!({
             "status": "success",
-            "data": rows.iter().map(|s| s.to_dict()).collect::<Vec<_>>(),
+            "data": rows.iter().map(|s| listed_stop(ctx, s)).collect::<Vec<_>>(),
         })),
         Err(e) => {
             tracing::error!("Scalping stops could not be read: {}", e);
@@ -722,7 +737,9 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     if let Some(v) = body.get("is_active") {
         u.is_active = Some(truthy(v));
     }
-    match ctx.scalping.store.upsert_sl(&u) {
+    let monitor = &ctx.scalping.monitor;
+    let trailed = monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
+    match ctx.scalping.store.upsert_trailed_sl(&u, trailed.as_ref()) {
         Ok(row) => {
             ctx.scalping.monitor.request_sync();
             Reply::ok(json!({"status": "success", "data": row.to_dict()}))
@@ -734,7 +751,12 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     }
 }
 
-/// `DELETE /scalping/api/sl`.
+/// What the page reads when a stop could not be removed.
+pub const STOP_NOT_REMOVED: &str = "The stop-loss was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
+
+/// `DELETE /scalping/api/sl`. A removal the database refused is an error:
+/// the web answers success, and the page then drops a stop that is still
+/// enforced.
 pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let symbol = text(body, "symbol");
     let exchange = text(body, "exchange").to_uppercase();
@@ -757,7 +779,7 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(d) => d,
         Err(e) => {
             tracing::error!("Scalping stop for {} could not be removed: {}", symbol, e);
-            false
+            return err(500, STOP_NOT_REMOVED);
         }
     };
     ctx.scalping.monitor.request_sync();

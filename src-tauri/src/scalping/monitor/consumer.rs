@@ -31,7 +31,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// What the trader is told once the stops are read again.
 const STOPS_READ_AGAIN: &str =
-    "OpenAlgo can read the scalping stops again. Every saved stop is watched.";
+    "OpenAlgo can read the scalping stops again, and every saved stop is enforced.";
 
 /// What the trader is told when the stops keep failing to be read.
 pub const STOPS_UNREAD: &str = "Scalping stops could not be read from OpenAlgo's data folder, so a stop saved or changed recently may not be watched yet. Stops already watched stay in place, and OpenAlgo keeps trying. Check that the disk has free space; if this lasts, watch your open positions yourself and restart OpenAlgo.";
@@ -112,7 +112,7 @@ impl RiskMonitor {
     /// [`SYNC_ALERT_AFTER`] failures in a row the trader is told once.
     async fn sync_until_read(self: Arc<Self>) {
         let mut failures = 0u32;
-        while !self.sync().await {
+        while !self.reread().await {
             failures = failures.saturating_add(1);
             if failures == SYNC_ALERT_AFTER {
                 self.tell_of_all(STOPS_UNREAD, true);
@@ -122,6 +122,8 @@ impl RiskMonitor {
                 _ = self.sync_wanted.notified() => {}
             }
         }
+        // Their prices are asked for beside this, never waited for here.
+        self.watch_wanted.notify_one();
         if failures >= SYNC_ALERT_AFTER {
             self.tell_of_all(STOPS_READ_AGAIN, false);
         }

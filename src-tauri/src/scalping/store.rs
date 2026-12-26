@@ -258,6 +258,25 @@ const SL_COLUMNS: &str = "symbol, exchange, product, mode, side, entry_price, qu
      initial_sl, trailing_enabled, trailing_step, highest_price, lowest_price, current_sl, \
      target, is_active, id, version, exit_attempt, broker, broker_account";
 
+/// Write `s`'s trail to exactly the row and version it was read from. A
+/// late write never brings back a leg cleared meanwhile, and never puts an
+/// old level over the one the trader has just saved.
+fn write_trail(conn: &Connection, s: &SlState) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE scalping_sl_state
+         SET current_sl = ?3, highest_price = ?4, lowest_price = ?5, updated_at = datetime('now')
+         WHERE id = ?1 AND version = ?2",
+        params![
+            s.id,
+            s.version,
+            s.current_sl,
+            s.highest_price,
+            s.lowest_price
+        ],
+    )?;
+    Ok(n > 0)
+}
+
 #[derive(Clone)]
 pub struct Store {
     db: Arc<SqliteDb>,
@@ -271,8 +290,18 @@ impl Store {
     /// Create or update one leg's row and return it as stored. A row kept
     /// for exit orders alone becomes a stop again.
     pub fn upsert_sl(&self, u: &SlUpsert) -> Result<SlState> {
+        self.upsert_trailed_sl(u, None)
+    }
+
+    /// `upsert_sl` on a stop the monitor has trailed further than its row
+    /// says (`trailed`): that move is written first, in one transaction, so
+    /// what the request leaves unset keeps the level enforced now.
+    pub fn upsert_trailed_sl(&self, u: &SlUpsert, trailed: Option<&SlState>) -> Result<SlState> {
         let conn = self.db.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
+        if let Some(s) = trailed {
+            write_trail(&tx, s)?;
+        }
         let id: Option<i64> = tx
             .query_row(
                 "SELECT id FROM scalping_sl_state
@@ -479,25 +508,9 @@ impl Store {
         Ok(())
     }
 
-    /// Write a trailed stop back. An update only: a leg cleared meanwhile is
-    /// never brought back by a late write.
-    pub fn update_trail(&self, s: &SlState) -> Result<()> {
-        let conn = self.db.conn()?;
-        conn.execute(
-            "UPDATE scalping_sl_state
-             SET current_sl = ?5, highest_price = ?6, lowest_price = ?7, updated_at = datetime('now')
-             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
-            params![
-                s.symbol,
-                s.exchange,
-                s.product,
-                s.mode,
-                s.current_sl,
-                s.highest_price,
-                s.lowest_price
-            ],
-        )?;
-        Ok(())
+    /// Write a trailed stop back; false when its row is gone or changed.
+    pub fn update_trail(&self, s: &SlState) -> Result<bool> {
+        write_trail(&*self.db.conn()?, s)
     }
 
     /// Put an instrument on the scalping list (idempotent).
@@ -591,5 +604,33 @@ mod tests {
         assert_eq!(row.initial_sl, Some(790.0));
         assert!(t.elapsed() >= hold / 2, "it waited for the other writer");
         assert_eq!(store.active_sl(None).unwrap().len(), 1);
+    }
+
+    /// C-V1: a trailing save that waited behind the trader's own save of the
+    /// stop wrote the old trail over the new one.
+    #[test]
+    fn a_trail_read_from_an_earlier_version_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(Arc::new(
+            SqliteDb::new(&dir.path().join("openalgo.db")).unwrap(),
+        ));
+        let stop = |current_sl: f64| SlUpsert {
+            symbol: "NIFTY06OCT2622000CE".into(),
+            exchange: "NFO".into(),
+            product: "MIS".into(),
+            mode: MODE_LIVE.into(),
+            current_sl: Some(current_sl),
+            is_active: Some(true),
+            ..Default::default()
+        };
+        let mut old = store.upsert_sl(&stop(100.0)).unwrap();
+        let new = store.upsert_sl(&stop(122.0)).unwrap();
+        old.current_sl = Some(105.0);
+        store.update_trail(&old).unwrap();
+        assert_eq!(store.active_sl(None).unwrap(), std::slice::from_ref(&new));
+        let mut moved = new;
+        moved.current_sl = Some(124.0);
+        store.update_trail(&moved).unwrap();
+        assert_eq!(store.active_sl(None).unwrap()[0].current_sl, Some(124.0));
     }
 }

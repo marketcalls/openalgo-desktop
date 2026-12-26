@@ -5,6 +5,7 @@
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
 use openalgo_desktop_lib::sandbox::Tick;
+use openalgo_desktop_lib::services::order_service::{close_one_position, Route};
 
 const PUT: &str = "NIFTY06OCT2622000PE";
 const FAR: &str = "NIFTY06OCT2622100CE";
@@ -15,6 +16,41 @@ pub(super) struct Page {
     pub(super) h: H,
     cookie: String,
     csrf: String,
+}
+
+/// What the broker's order book shows for the test contract (MIS).
+pub(super) fn order_book(h: &H, rows: &[(&str, &str, i64, &str)]) {
+    use openalgo_desktop_lib::brokers::types::Order;
+    let rows = rows
+        .iter()
+        .map(|(id, side, qty, status)| {
+            let qty = i32::try_from(*qty).unwrap();
+            let filled = if *status == "complete" { qty } else { 0 };
+            Order {
+                order_id: id.to_string(),
+                exchange_order_id: None,
+                symbol: OPT.into(),
+                exchange: "NFO".into(),
+                side: side.to_string(),
+                quantity: qty,
+                filled_quantity: filled,
+                pending_quantity: qty - filled,
+                price: 0.0,
+                trigger_price: 0.0,
+                average_price: 94.0,
+                order_type: "MARKET".into(),
+                product: "MIS".into(),
+                status: status.to_string(),
+                validity: "DAY".into(),
+                order_timestamp: "2026-10-03 09:42:05".into(),
+                exchange_timestamp: None,
+                rejection_reason: None,
+                order_tag: None,
+                reported_filled_quantity: None,
+            }
+        })
+        .collect();
+    *h.mock.order_book.lock() = Some(Ok(rows));
 }
 
 impl Page {
@@ -37,37 +73,7 @@ impl Page {
     }
 
     fn order_book(&self, rows: &[(&str, &str, i64, &str)]) {
-        use openalgo_desktop_lib::brokers::types::Order;
-        let rows = rows
-            .iter()
-            .map(|(id, side, qty, status)| {
-                let qty = i32::try_from(*qty).unwrap();
-                let filled = if *status == "complete" { qty } else { 0 };
-                Order {
-                    order_id: id.to_string(),
-                    exchange_order_id: None,
-                    symbol: OPT.into(),
-                    exchange: "NFO".into(),
-                    side: side.to_string(),
-                    quantity: qty,
-                    filled_quantity: filled,
-                    pending_quantity: qty - filled,
-                    price: 0.0,
-                    trigger_price: 0.0,
-                    average_price: 94.0,
-                    order_type: "MARKET".into(),
-                    product: "MIS".into(),
-                    status: status.to_string(),
-                    validity: "DAY".into(),
-                    order_timestamp: "2026-10-03 09:42:05".into(),
-                    exchange_timestamp: None,
-                    rejection_reason: None,
-                    order_tag: None,
-                    reported_filled_quantity: None,
-                }
-            })
-            .collect();
-        *self.h.mock.order_book.lock() = Some(Ok(rows));
+        order_book(&self.h, rows);
     }
 
     async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
@@ -476,7 +482,6 @@ async fn close_all_names_a_protected_position_the_book_does_not_show() {
 /// Positions page and a Flow's Close Position sell nothing more.
 #[tokio::test]
 async fn the_other_ways_to_close_one_position_ask_the_stop_too() {
-    use openalgo_desktop_lib::services::order_service::{close_one_position, Route};
     let p = Page::open().await;
     p.holds(&[(OPT, 65)]);
     p.save_stop("live").await;

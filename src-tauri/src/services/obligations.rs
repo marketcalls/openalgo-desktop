@@ -72,7 +72,7 @@ fn held_brokers(state: &AppState) -> Result<Vec<String>> {
             hold(&run.destination.owner);
         }
     }
-    for sl in state.scalping.store.legs(Some(MODE_LIVE))? {
+    for sl in state.scalping.store.open_legs(MODE_LIVE, state.now())? {
         match exit_orders(&sl) {
             // No stop, only exit orders: they need their broker while one
             // of them may fill. Ones that cannot be read may too.
@@ -146,8 +146,9 @@ pub fn open_live_obligations(state: &AppState, broker_id: &str) -> Result<OpenOb
         .count());
 
     // Scalping: active Live stops, and the exit orders recorded with a stop
-    // or, for a Close or a stop removed since, without one.
-    for sl in state.scalping.store.legs(Some(MODE_LIVE))? {
+    // or, for a Close or a stop removed since, without one. Nothing on an
+    // expired contract: it protects nothing and no order of it can fill.
+    for sl in state.scalping.store.open_legs(MODE_LIVE, state.now())? {
         o.scalping_stops += u32::from(sl.is_active);
         let Some(orders) = exit_orders(&sl) else {
             continue;
