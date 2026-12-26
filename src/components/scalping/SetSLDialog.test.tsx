@@ -88,6 +88,82 @@ describe('SetSLDialog waits for the server', () => {
   })
 })
 
+describe('SetSLDialog and a stop that has trailed', () => {
+  // Bought at 100 with the stop at 95 and a step of 5; the price reached 125.
+  const trailed: SLState = {
+    ...existing,
+    initialSl: 95,
+    currentSl: 120,
+    highestPrice: 125,
+    trailingEnabled: true,
+    trailingStep: 5,
+  }
+  const open = (over: Partial<Parameters<typeof SetSLDialog>[0]> = {}) => (
+    <SetSLDialog
+      open
+      onOpenChange={() => {}}
+      leg={leg}
+      product="NRML"
+      side="BUY"
+      entryPrice={100}
+      quantity={75}
+      ltp={121}
+      existing={trailed}
+      onSave={async () => true}
+      {...over}
+    />
+  )
+  const field = () => screen.getByLabelText('Stop-loss price')
+  const retype = async (value: string) => {
+    await userEvent.clear(field())
+    await userEvent.type(field(), value)
+  }
+  const trailing = () => screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' })
+
+  it('says before Save that the stop goes back, with both prices', async () => {
+    const onSave = vi.fn().mockResolvedValue(true)
+    render(open({ onSave }))
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Saving puts the stop-loss back from 120.00 to 95.00, the price it was first set at, and it trails again from the next price. To keep it at 120.00, enter 120.00 as the stop-loss price.'
+    )
+    await userEvent.click(trailing())
+    expect(screen.getByRole('alert')).toHaveTextContent(
+      'Saving puts the stop-loss back from 120.00 to 95.00, the price it was first set at. To keep it at 120.00, enter 120.00 as the stop-loss price.'
+    )
+    // As it says: 95 now, or 120 once that is entered.
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    expect(onSave.mock.calls[0][0]).toMatchObject({ trailingEnabled: false, currentSl: 95 })
+    await retype('120')
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(2))
+    expect(onSave.mock.calls[1][0]).toMatchObject({ trailingEnabled: false, currentSl: 120 })
+  })
+
+  it.each([
+    ['has not trailed yet', { existing: { ...trailed, currentSl: 95 } }],
+    ['was set for the other side', { side: 'SELL' as const }],
+  ])('says nothing of going back when the stop %s', async (_name, over) => {
+    render(open(over))
+    await userEvent.click(trailing())
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+  })
+
+  it('keeps what the trader is changing while the stop trails on', async () => {
+    const { rerender } = render(open())
+    await retype('119')
+    await userEvent.click(trailing())
+    rerender(open({ existing: { ...trailed, currentSl: 121, highestPrice: 126 } }))
+    expect(field()).toHaveValue(119)
+    expect(trailing()).not.toBeChecked()
+    // The stop itself was changed elsewhere: the fields follow it.
+    rerender(open({ existing: { ...trailed, initialSl: 110 } }))
+    expect(field()).toHaveValue(110)
+    expect(trailing()).toBeChecked()
+  })
+})
+
 describe('SetSLDialog without an average price', () => {
   it('measures the stop from the last price, as the average is not known', async () => {
     const onSave = vi.fn().mockResolvedValue(true)
