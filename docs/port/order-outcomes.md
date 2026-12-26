@@ -299,12 +299,25 @@ monitor (`scalping/monitor`):
   know the orders. How much may be sent is the smaller of what the record has
   left and what the position book shows less what still works (`attempt::due`).
 - **An order without a definite answer** holds the position: a Close is refused
-  until the order book settles it, and the trader is alerted when a stop is hit
-  meanwhile.
+  until the order book settles it, and the trader is told after 10 seconds
+  (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
+  read) and once more when it is settled.
+- **Two orders in the book that could be the unanswered one** are told apart by
+  nothing. The exit is held (listed under Unconfirmed Orders) until every one of
+  them has filled: then it makes no difference which one it was, and the first is
+  taken (`matching::filled_alike`). A stop saved meanwhile for a new position
+  says at once that it does not fire yet. "Not placed" stays refused while such
+  an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 30
   to 45 seconds after the last of them ended. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only
   after 30 seconds of a zero position.
+
+**What the trader is told** is one event, `Event::ScalpingStop`, once per cause
+(`Inner::alerted`), and once more when it is over. Three subscribers carry it: a
+message on every page, the alert channels, and the Health page. The monitor
+publishes and never waits, so a database that cannot be written holds none of
+the first two back.
 
 These ask for the same claim:
 

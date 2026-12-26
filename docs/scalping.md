@@ -150,10 +150,21 @@ be left with nothing watching it.
 - **A book that cannot be read refuses the exit.** The position stays
   managed; the web read an unreadable book as flat and cleared the stop.
 - **An exit is saved before it is sent.** If an exit order cannot be written
-  to the database, it is not sent ("its exit could not be saved, so ... was
-  not sent"), and the remaining parts of that exit stop. If a stored exit
-  cannot be read back, no further exit is sent for that position
-  automatically.
+  to the database, it is not sent, and the remaining parts of that exit stop.
+  You are told at once, with what to do; it is tried again every 3 seconds
+  while the price is beyond the stop. If a stored exit cannot be read back, no
+  further exit is sent for that position automatically.
+- **A refused exit is tried again, ever later.** While the price stays beyond
+  the stop, the pauses are 3, 6, 12, 24, 48 and then 60 seconds. They start
+  again at 3 seconds after a fill and after you changed the stop. An exit the
+  broker accepted and then rejected or cancelled counts as refused.
+- **An exit that rests is not sent twice.** Some brokers turn a market order
+  into a limit order, which can stay open. If it has not filled after 10
+  seconds with the price still beyond the stop, you are told its number and
+  quantity. If you cancel it, the stop sends a new exit.
+- **A part you add while the exit is on its way waits.** The stop sells it about
+  half a minute after that exit has ended, once the position book can be
+  trusted. You are told that it waits.
 - **A decision is acted on only for the stop it was made on.** Each stop has
   a version; the monitor checks the stop's row and version before placing an
   exit and before clearing, so a stop you edited or cleared a moment earlier
@@ -161,21 +172,47 @@ be left with nothing watching it.
 - **A stop closes only the side it was set for.** If the position has turned
   (a stop left from a long position meets a short one), nothing is sent and you
   are told to remove the stop or set it again.
-- **An order the broker did not confirm holds the position.** While your Close
-  has no answer, a stop that is hit does not send that quantity again, and you
-  are alerted. Check the order book; if the order is not there, mark it as not
-  placed on the Health page.
+- **An order the broker did not confirm holds the position.** While a stop's
+  exit or your Close has no answer, that quantity is not sent again. You are
+  told after 10 seconds, and again when it is settled. Check the order book; if
+  the order is not there, mark it as not placed on the Health page. When two
+  orders in the book could be it, a stop on that contract sends nothing until
+  both have filled or the next trading day begins, and says so when you save it.
 - **An exit goes only through the account the stop was set on.** A Live stop
   records the broker and account. If OpenAlgo is signed in to another broker
   or account, the exit is not sent there; the stop stays and you are alerted.
-- **Each problem is reported once.** Alerts appear on the Health page as
-  `scalping_protection` ([Health monitoring](health-monitoring.md#alerts)),
-  not repeated on every tick.
+- **Each problem is reported once**, not on every price, and once more when it is
+  over. See [How you are told](#how-you-are-told).
 
 An exit the broker accepted but whose order the book no longer shows is
 judged like any unconfirmed order: in Live it is held until it is found or you
 mark it on the Health page
 ([Unconfirmed orders](health-monitoring.md#unconfirmed-orders)).
+
+## How you are told
+
+When a stop or a Close needs you, OpenAlgo tells you in three places:
+
+- **On every page**, as a message that stays until you close it, also with
+  alerts switched off. The next message about the same position takes its place.
+- **On your alert channels** (Telegram, WhatsApp, Slack, Discord), so also with
+  the browser closed: "Stop Needs You", and "Stop No Longer Needs You" when it is
+  over. Every channel that is on and receives at least one group of alerts gets
+  it; there is no separate switch.
+- **On the Health page**, one alert per position, which goes away when it is over
+  ([Health monitoring](health-monitoring.md#alerts)).
+
+The message says what happened and what to do next. For example, when the broker
+refuses an exit:
+
+> Scalping stop for NIFTY06OCT2622000CE NFO: the broker refused its exit:
+> Insufficient margin. The position is still open. It is tried again while the
+> price is beyond the stop. If you close it in your broker's app, remove the stop
+> here first.
+
+The same refusal is not repeated until there was a fill, you changed the stop, or
+the stop is hit again after ten quiet minutes. A page you open later does not show
+an earlier message; the Health page does.
 
 ## When the stop list cannot be read
 
@@ -258,7 +295,8 @@ positions in Live mode.
 | A Close while a stop's exit or another Close is on its way | Sent beside it (being changed on the web) | Refused; nothing is sent twice |
 | Exit orders | Sent | Saved first; an exit that cannot be saved is not sent |
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
-| Problems | Logged | A `scalping_protection` alert on the Health page |
+| A refused exit | Tried again every 3 seconds, logged (being changed on the web) | Tried again ever later, up to a minute apart; you are told once per cause |
+| Problems | Logged (being changed on the web) | A message on every page, on your alert channels and on the Health page |
 
 ## Developer reference
 
@@ -268,6 +306,6 @@ positions in Live mode.
 | Routes | `src-tauri/src/server/routes/scalping.rs` (`/scalping/api/*`, the web's paths and bodies) |
 | Service | `src-tauri/src/scalping/service/` (resolution, entries, freeze-safe exits, the scalping list, stops) |
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's own unconfirmed orders |
-| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`, `attempt.rs` for exit attempts and flatness, `exits.rs`, `reconcile.rs`) |
+| Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`, `attempt.rs` for exit attempts and flatness, `exits.rs`, `reconcile.rs`, `retries.rs` for the pauses, `telling.rs` for what the trader is told); a notice travels as `Event::ScalpingStop` to `events/subscribers/socketio.rs`, `messaging/channels/stop_exit.rs` and `scalping/health.rs` |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |
 | Tests | `src-tauri/tests/it/scalping.rs` (including `an_unreadable_stop_list_is_unavailable_not_empty`), `useTrailingSL.ack.test.ts`, `StopsUnavailable.test.tsx` |
