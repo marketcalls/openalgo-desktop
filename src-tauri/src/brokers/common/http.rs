@@ -193,9 +193,7 @@ pub async fn read_json<T: DeserializeOwned>(
 ) -> Result<(reqwest::StatusCode, T)> {
     let status = resp.status();
     let bytes = resp.bytes().await?;
-    if status.is_server_error() {
-        super::outcome::note_server_error();
-    }
+    super::outcome::note_answer(status.as_u16(), &bytes);
     if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
         super::session_refusal::note_undecided();
     }

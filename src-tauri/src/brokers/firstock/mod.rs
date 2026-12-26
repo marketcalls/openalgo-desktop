@@ -188,10 +188,8 @@ impl FirstockBroker {
                 .send()
                 .await?;
             let status = resp.status();
-            if status.is_server_error() {
-                outcome::note_server_error();
-            }
             let bytes = resp.bytes().await?;
+            outcome::note_answer(status.as_u16(), &bytes);
             let text = String::from_utf8_lossy(&bytes);
             if text.to_ascii_lowercase().contains("rate limit")
                 && !text.trim_start().starts_with('{')

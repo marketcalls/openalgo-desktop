@@ -185,10 +185,8 @@ impl IiflCapitalBroker {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<f64>().ok());
-            if status.is_server_error() {
-                crate::brokers::common::outcome::note_server_error();
-            }
             let bytes = resp.bytes().await?;
+            crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
             let data: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
                 let mut v = serde_json::json!({
                     "status": "error",

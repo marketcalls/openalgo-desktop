@@ -233,6 +233,7 @@ impl SamcoBroker {
         let resp = req.send().await.map_err(redact::http)?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(redact::http)?;
+        crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
         if status == StatusCode::UNAUTHORIZED {
             return Err(session_expired());
         }

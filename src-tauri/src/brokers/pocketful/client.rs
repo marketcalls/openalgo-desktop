@@ -243,14 +243,12 @@ impl PocketfulBroker {
     }
 }
 
-/// The status and the body (parsed when it is JSON). A server error is
-/// noted for the placement in progress (LOG-08).
+/// The status and the body (parsed when it is JSON), noted for the
+/// placement in progress (LOG-08).
 async fn read(resp: reqwest::Response) -> Result<Answer> {
     let status = resp.status();
     let bytes = resp.bytes().await.map_err(|e| super::redact(e.into()))?;
-    if status.is_server_error() {
-        outcome::note_server_error();
-    }
+    outcome::note_answer(status.as_u16(), &bytes);
     let body = serde_json::from_slice::<Value>(&bytes).ok();
     if body.is_none() {
         tracing::warn!(

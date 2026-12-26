@@ -310,6 +310,7 @@ impl MotilalBroker {
         let resp = rb.send().await.map_err(redact::http)?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(redact::http)?;
+        crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
         if bytes.is_empty() {
             tracing::warn!(
                 status = status.as_u16(),

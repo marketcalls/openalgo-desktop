@@ -5,6 +5,7 @@ use super::{angel_error, session_expired, AngelBroker, Category};
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::de::string_lenient;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::outcome;
 use crate::brokers::common::position_read::unread;
 use crate::brokers::common::redact::url_safe_error;
 use crate::brokers::types::*;
@@ -94,10 +95,35 @@ pub fn reconcile_by_tag<'a>(
     hits.next().is_none().then_some(first)
 }
 
+/// What an answer to `placeOrder` says, or that nothing was placed: Angel
+/// refused it at the gateway, for the session or for too many requests.
+fn read_place_reply(status: StatusCode, bytes: &[u8]) -> Result<PlaceOutcome> {
+    let said = classify_place_reply(bytes);
+    if said != PlaceOutcome::Ambiguous {
+        return Ok(said);
+    }
+    if outcome::answer::is_rate_limit(status.as_u16(), bytes) {
+        return Err(outcome::refusal(
+            "Angel One is limiting requests right now. Wait a moment and try again.",
+        ));
+    }
+    let rate = || {
+        String::from_utf8_lossy(bytes)
+            .to_ascii_lowercase()
+            .contains("rate")
+    };
+    if status == StatusCode::UNAUTHORIZED || (status == StatusCode::FORBIDDEN && !rate()) {
+        return Err(session_expired());
+    }
+    Ok(PlaceOutcome::Ambiguous)
+}
+
 /// Place one order. The POST is never retried: an answer that does not say
 /// clearly whether the order was taken is settled by looking the order up by
 /// its tag in the order book, so a lost reply is neither reported as a
-/// failure nor retried into a duplicate (web #2176).
+/// failure nor retried into a duplicate (web #2176). So is an error that
+/// Angel has answered for an order it had taken, like "Something Went Wrong,
+/// Please Try After Sometime" (AB1004; web openalgo#2909).
 pub async fn place_order(
     b: &AngelBroker,
     auth: &AuthToken,
@@ -112,34 +138,22 @@ pub async fn place_order(
         .json(&body)
         .send()
         .await;
-    let outcome = match sent {
+    let said = match sent {
         Ok(resp) => {
             let status = resp.status();
-            if status.is_server_error() {
-                crate::brokers::common::outcome::note_server_error();
-            }
             match resp.bytes().await {
-                Ok(bytes) => match classify_place_reply(&bytes) {
-                    PlaceOutcome::Ambiguous
-                        if status == StatusCode::UNAUTHORIZED
-                            || (status == StatusCode::FORBIDDEN
-                                && !String::from_utf8_lossy(&bytes)
-                                    .to_ascii_lowercase()
-                                    .contains("rate")) =>
-                    {
-                        // Refused at the gateway for the session: not placed.
-                        return Err(session_expired());
-                    }
-                    PlaceOutcome::Ambiguous => {
+                Ok(bytes) => {
+                    outcome::note_answer(status.as_u16(), &bytes);
+                    let said = read_place_reply(status, &bytes)?;
+                    if said == PlaceOutcome::Ambiguous {
                         tracing::warn!(
                             status = status.as_u16(),
                             "Ambiguous Angel One order reply; looking up tag {}",
                             ordertag
                         );
-                        PlaceOutcome::Ambiguous
                     }
-                    other => other,
-                },
+                    said
+                }
                 Err(e) => {
                     tracing::warn!("Angel One order reply was cut off: {}", url_safe_error(&e));
                     PlaceOutcome::Ambiguous
@@ -151,16 +165,16 @@ pub async fn place_order(
                 "Angel One order request failed in transit: {}",
                 url_safe_error(&e)
             );
-            if !crate::brokers::common::outcome::after_send(&e) {
+            if !outcome::after_send(&e) {
                 // The connection never opened: nothing was sent.
-                return Err(crate::brokers::common::outcome::refusal(
+                return Err(outcome::refusal(
                     "Could not reach Angel One to place the order. Check your internet connection and try again.",
                 ));
             }
             PlaceOutcome::Ambiguous
         }
     };
-    match outcome {
+    match said {
         PlaceOutcome::Placed(id) => Ok(OrderResponse {
             order_id: id,
             message: None,
@@ -168,23 +182,31 @@ pub async fn place_order(
         PlaceOutcome::Refused { errorcode, message } => {
             tracing::warn!(code = %errorcode, "Angel One refused the order: {}", message);
             // `status: false` is Angel's definite refusal (LOG-08), unless
-            // it came with a server error.
-            Err(crate::brokers::common::outcome::definite(angel_error(
-                &errorcode, &message,
-            )))
+            // it came with a server error, or says only that something
+            // broke: then the order is looked up, and Angel's words stay
+            // the answer when it is not found.
+            match angel_error(&errorcode, &message) {
+                AppError::Broker(said) if outcome::order_may_exist() => {
+                    settle_by_tag(b, auth, &ordertag, &body, &said).await
+                }
+                e => Err(outcome::definite(e)),
+            }
         }
-        PlaceOutcome::Ambiguous => settle_by_tag(b, auth, &ordertag, &body).await,
+        PlaceOutcome::Ambiguous => settle_by_tag(b, auth, &ordertag, &body, UNCONFIRMED).await,
     }
 }
 
+const UNCONFIRMED: &str = "Angel One did not confirm this order and it was not found in the order book yet. It may have been placed: check the order book before placing it again.";
+
 /// An order whose reply was lost or ambiguous: found in the order book by
-/// its tag, or unconfirmed (LOG-08; the book can lag the order, so absence
-/// is not proof it was not placed).
+/// its tag, or unconfirmed, with `unconfirmed` as its text (LOG-08; the book
+/// can lag the order, so absence is not proof it was not placed).
 async fn settle_by_tag(
     b: &AngelBroker,
     auth: &AuthToken,
     ordertag: &str,
     body: &Value,
+    unconfirmed: &str,
 ) -> Result<OrderResponse> {
     let rows = match raw_orders(b, auth).await {
         Ok(rows) => rows,
@@ -214,10 +236,7 @@ async fn settle_by_tag(
             // outcome is unknown and the reconciler keeps looking
             // for this tag (LOG-08).
             tracing::error!("Angel One order with tag {} is unconfirmed", ordertag);
-            Err(AppError::uncertain(
-                "Angel One did not confirm this order and it was not found in the order book yet. It may have been placed: check the order book before placing it again.",
-                Some(ordertag.to_string()),
-            ))
+            Err(AppError::uncertain(unconfirmed, Some(ordertag.to_string())))
         }
     }
 }

@@ -318,6 +318,37 @@ impl JsonFix {
     }
 }
 
+/// Exit all is one request for every position. An answer that may belong
+/// to exits already on their way leaves each of them unknown; a stated
+/// reason refuses them (scalping review A:A1).
+#[tokio::test]
+async fn an_unclear_answer_to_exit_all_leaves_every_exit_unknown() {
+    let fake = Fake::default();
+    fake.on("GET", "/api/v3/positions", fx!("positions.json"));
+    let b = broker(&fake.serve().await);
+    for (said, unknown) in [
+        (
+            json!({"s": "error", "code": -99, "message": "Something went wrong"}),
+            true,
+        ),
+        (json!({"s": "error", "code": -99, "message": " "}), true),
+        (
+            json!({"s": "error", "code": -50, "message": "The market is closed"}),
+            false,
+        ),
+    ] {
+        fake.on("DELETE", "/api/v3/positions", &said.to_string());
+        let r = b.close_all_positions(&auth()).await.unwrap();
+        assert!(r.placed.is_empty(), "{said}: {r:?}");
+        assert_eq!(r.failed.len(), 2, "{said}: {r:?}");
+        assert_eq!(
+            r.uncertain.len(),
+            if unknown { 2 } else { 0 },
+            "{said}: {r:?}"
+        );
+    }
+}
+
 #[tokio::test]
 async fn books_cancel_all_close_all_and_open_position() {
     let fake = Fake::default();

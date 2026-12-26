@@ -122,14 +122,15 @@ pub(super) async fn send_order(
             None,
         ));
     }
-    // Only IIFL Capital's explicit failure (a failure status at the top or
-    // on the order's row) is a refusal (LOG-08).
+    // Only IIFL Capital's explicit failure (a failure status or its error
+    // code at the top or on the order's row) is a refusal (LOG-08), and not
+    // for a code it has answered for a placed order (`outcome::answer`).
     let failure = |v: Option<&Value>| {
         v.and_then(Value::as_str).is_some_and(|s| {
             matches!(
                 s.trim().to_ascii_lowercase().as_str(),
                 "error" | "failure" | "failed" | "fail" | "not ok" | "not_ok" | "rejected"
-            )
+            ) || crate::brokers::common::outcome::answer::is_error_code(s)
         })
     };
     let failed = failure(data.get("status")) || failure(first.get("status"));

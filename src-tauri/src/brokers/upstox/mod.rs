@@ -200,6 +200,7 @@ impl UpstoxBroker {
                 .map(str::to_string);
             let status = resp.status();
             let bytes = resp.bytes().await?;
+            crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
             let parsed: Option<Value> = serde_json::from_slice(&bytes).ok();
             let limited = status == StatusCode::TOO_MANY_REQUESTS
                 || parsed
@@ -277,7 +278,6 @@ fn non_json_error(status: StatusCode) -> AppError {
         );
     }
     if status.is_server_error() {
-        crate::brokers::common::outcome::note_server_error();
         return AppError::Broker(
             "Upstox's servers are not responding normally. Try again shortly.".into(),
         );

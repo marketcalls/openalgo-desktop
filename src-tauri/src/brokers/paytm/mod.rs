@@ -151,6 +151,7 @@ impl PaytmBroker {
         let resp = req.send().await.map_err(|e| redact(e.into()))?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(|e| redact(e.into()))?;
+        crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
         // `None`: the answer could not be read.
         let env = serde_json::from_slice::<PaytmEnvelope>(&bytes).ok();
         Ok((status, env))
