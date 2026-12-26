@@ -119,6 +119,16 @@ It does not run while OpenAlgo is closed or the computer sleeps: see
    sandbox position's exit goes to the sandbox.
 4. The stop is cleared only when the position is flat (see the rules below).
 
+**Close and stops never sell the same position twice.** A stop that is hit while
+your Close is on its way sends nothing, and a Close pressed while a stop's exit
+or another Close is on its way is refused:
+
+> Your Close is already under way. Nothing was sent for this one.
+
+The broker's position book is often a few seconds behind an order. Until it has
+caught up, OpenAlgo goes by the orders it sent itself, also after you removed the
+stop, saved it again or restarted OpenAlgo.
+
 ## The protection rules
 
 These are deliberate departures from the web, which clears a stop as soon as
@@ -148,6 +158,13 @@ be left with nothing watching it.
   a version; the monitor checks the stop's row and version before placing an
   exit and before clearing, so a stop you edited or cleared a moment earlier
   is never acted on with old values.
+- **A stop closes only the side it was set for.** If the position has turned
+  (a stop left from a long position meets a short one), nothing is sent and you
+  are told to remove the stop or set it again.
+- **An order the broker did not confirm holds the position.** While your Close
+  has no answer, a stop that is hit does not send that quantity again, and you
+  are alerted. Check the order book; if the order is not there, mark it as not
+  placed on the Health page.
 - **An exit goes only through the account the stop was set on.** A Live stop
   records the broker and account. If OpenAlgo is signed in to another broker
   or account, the exit is not sent there; the stop stays and you are alerted.
@@ -181,11 +198,23 @@ terminal has traded (the scalping list), since a broker position carries no
 tag saying where it came from. Each position row has **Close** (a
 freeze-safe exit for that row) and **Risk**.
 
-- **Close All Positions** (F6) closes the positions in the scalping list.
+- **Close** sells what the position book shows now, at most the quantity of the
+  row, less what earlier exits already cover. A Close in several orders counts as
+  done only when the broker accepted all of them; otherwise the message says how
+  much is still open and why.
+- **Close All Positions** (F6) closes the positions in the scalping list and
+  names each one it could not close, with the reason.
 - **Cancel All Orders** (F7) cancels every open order, not only the
   scalping list's, as the API's cancel-all does.
 
-Both work in the mode you are in: sandbox positions in analyzer mode, broker
+The Positions page's **Close** and a Flow that closes one symbol check with the
+stop first, as Close does here. Other ways to close (the Positions page's Close
+All, `closeposition` from an API client, Telegram, a chart order, the Sell key)
+do not: right after a stop was hit or a Close was pressed, wait for the position
+to go before you use one of them, or it can be sold twice. OpenAlgo web has the
+same limit ([order outcomes](port/order-outcomes.md#one-sender-per-scalping-position)).
+
+Close All and Cancel All work in the mode you are in: sandbox positions in analyzer mode, broker
 positions in Live mode.
 
 ## Sandbox and Live
@@ -226,6 +255,7 @@ positions in Live mode.
 | Unreadable position book | Read as flat; stop cleared | Exit refused; stop kept |
 | Modes watched | The current mode only; a mode change between breach and exit skips the exit | Both modes; each position exits in its own mode |
 | Live exits | Through the order path | `force_live`, never the Action Center, only through the account the stop was set on |
+| A Close while a stop's exit or another Close is on its way | Sent beside it (being changed on the web) | Refused; nothing is sent twice |
 | Exit orders | Sent | Saved first; an exit that cannot be saved is not sent |
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
 | Problems | Logged | A `scalping_protection` alert on the Health page |

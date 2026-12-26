@@ -68,9 +68,9 @@ It looks the order up in the broker's order book (`find_placed`, P1-4):
   be read is never taken. Several candidates are never guessed between.
 
 Whoever keeps an uncertain order keeps its tag with it: a strategy, the
-scalping page and its stops, and an OpenScript run. That holds too for the
-chunk of a split exit the scalping page keeps (`SplitRows::placement`; the
-rest is held back, so there is one at most), and for a run's order approved in
+scalping page and its stops, and an OpenScript run. That holds too for each
+order of a scalping Close, which is recorded with the position's exit orders
+([below](#one-sender-per-scalping-position)), and for a run's order approved in
 the Action Center: its record keeps the tag
 (`pending_orders.client_tag`, migration `109_pending_orders_client_tag`) and
 the run takes it from there at the next pass (`store::adopt_client_tags`).
@@ -254,8 +254,8 @@ Before the books are read, it is refused while the order's request has not
 been answered (`OrderOwner::not_placed_refusal`): an order is held after 20
 seconds and a request may take 30, so the order could arrive after the
 trader's word and a second one be sent beside it. Two owners know an order
-before its answer: a stop's exit (`Inner::on_their_way` in `scalping/monitor`)
-and an OpenScript order approved in the Action Center
+before its answer: a scalping exit, a stop's or a Close's
+(`Inner::on_their_way` in `scalping/monitor`), and an OpenScript order approved in the Action Center
 (`AppState::approvals_on_their_way`; its record says `submitting` also when
 there was no definite answer, so the record alone does not tell). The others
 mark an order unconfirmed only once it is answered. Neither mark outlives its
@@ -280,6 +280,63 @@ In the order book:
   without a tag counts, because at HDFC Sky, HDFC Securities, 5paisa and Nuvama
   a refused cancel reads as rejected (the web's word) while the order works on.
 - **An XTS row judged to be another order** never counts.
+
+## One sender per scalping position
+
+A stop's exit and the trader's Close are two ways to send the same order. Each
+used to read the position book and send what it showed, and the book is a few
+seconds behind, so a stop hit just after a Close (or a second Close) sold the
+position twice and left the opposite one open. Now both go through the scalping
+monitor (`scalping/monitor`):
+
+- **One claim per position** (mode, exchange, symbol, product), taken under the
+  lock that checks it (`closing::Claim`). A stop hit while a Close is being sent
+  sends nothing; a Close meeting another sender is refused with 409 and told
+  who is at work.
+- **One record** (`ExitAttempt`, on the position's row in `scalping_sl_state`):
+  every exit order is written to it before it is sent, whoever sends it. The
+  row outlives the stop, so a removed stop, one saved again and a restart still
+  know the orders. How much may be sent is the smaller of what the record has
+  left and what the position book shows less what still works (`attempt::due`).
+- **An order without a definite answer** holds the position: a Close is refused
+  until the order book settles it, and the trader is alerted when a stop is hit
+  meanwhile.
+- **The record ends** when the position book shows what the orders left, or 30
+  to 45 seconds after the last of them ended. A stop saved while an exit was on
+  its way is for a position these orders say nothing about: it is cleared only
+  after 30 seconds of a zero position.
+
+These ask for the same claim:
+
+| Way to close | How |
+| --- | --- |
+| Stop, target, trailing stop | the monitor |
+| Close on a row, Close All and F6 on the scalping page | `scalping/service/closes.rs` |
+| Close on the Positions page and in the terminal's dock | `ui_order_service::close_position`, for a position with a scalping stop or exit orders under way |
+| Flow's Close Positions node with a symbol | `order_service::close_one_position`, the same |
+
+**These do not**, as on the web (#2909, "Not changed"). Each reads the position
+book, or is given a quantity, and sends without asking the monitor, so used
+within the seconds a stop's exit or a Close is on its way it can sell a position
+twice:
+
+- `/api/v1/closeposition`, Close All on the Positions page and in the dock,
+  Telegram's and WhatsApp's close-all, Flow's Close Positions without a symbol,
+  the Agent's and MCP's close-all: the broker's own close-all, or the adapter's
+  over the whole book.
+- Any order with a quantity of its own: `/api/v1/placeorder`, smart, basket and
+  split orders, chart and order-ticket orders, the scalping page's Sell key, a
+  strategy, an OpenScript run, an order placed at the broker.
+
+The stop's side of it is safe afterwards: a position that turned the other way
+is never closed by a stop set for the old one (the trader is told), and a flat
+one is cleared. An entry from the scalping page during an exit is followed in
+the same record, so the new position is protected as soon as the order book
+shows the entry filled; one placed elsewhere is protected once the position book
+has shown the old position closed, or 30 seconds after the exit ended.
+
+The sandbox's square-off reads and closes under the position's lock, and an exit
+that no longer reduces a position is refused there.
 
 ## Per adapter
 
