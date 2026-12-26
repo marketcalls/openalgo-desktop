@@ -4,7 +4,7 @@ What the next OpenAlgo Desktop releases will carry. Each item points at the Open
 
 The plan changes as the web changes. It is updated at each web sync, and each release's web sync record lands in [web-sync/](web-sync/). This page says what is planned, not what has shipped: shipped changes are in [CHANGELOG.md](../CHANGELOG.md).
 
-Last updated 2026-12-17. Web triaged up to `e8f98bfda` (2026-12-17).
+Last updated 2026-12-26. Web triaged up to `1c8cb665d` (2026-12-25).
 
 ## Released
 
@@ -207,13 +207,21 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 - **The 2025 rows of the market calendar are wrong**, as on the web they came from. The MCX evening sessions of ten days have wrong times (2025-02-26 reads 11:20 to 02:15 the next day), Diwali's rows carry times of 2024, and some festivals are on the wrong date. Monthly charts of MCX contracts across those days can be refused, and bars of those evenings left out. It needs the exchanges' 2025 circulars and an update of calendars already stored, without touching a day the trader edited.
 - **Nubra:** a second client on a symbol already streamed waits for the next price (as with every broker), and a symbol list downloaded during a session does not change the id of a symbol already streamed (every broker).
 
-## 1.0.16: the AI Agent
+## 1.0.16: the AI Agent's chat and bots
+
+**Order of work (maintainer, 2026-12-26):**
+1. The scalping stops, checked against web #2909 and #2925. A problem the desktop has too is fixed here without waiting for the web.
+2. The items under [Left for a later release](#left-for-a-later-release).
+3. [Chat](#part-1-chat), then [bots](#part-2-bots).
+
+The engines move to [1.0.17](#1017-the-ai-agents-engines).
+
 
 1.0.16 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
 
-It is one release in three parts, built in this order.
+It was planned as one release in three parts. The first two are 1.0.16.
 
 ### Part 1: chat
 
@@ -266,9 +274,9 @@ It is one release in three parts, built in this order.
   - Talk to your bots from Telegram and WhatsApp.
 - **More:** export and import everything; a backtesting skill; the /trading panel runs the default agent.
 
-### Part 3: engines
+## 1.0.17: the AI Agent's engines
 
-The engine work needs a design note the maintainer approves before it is built.
+Moved out of 1.0.16 on 2026-12-26: engines run other companies' programs on the trader's computer, and the web is still changing how they are set up. The engine work needs a design note the maintainer approves before it is built.
 - **Engines:** Claude Code, Codex and OpenCode as engines, and Sign in with ChatGPT.
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
