@@ -1,5 +1,6 @@
 //! Orders and books (web `api/order_api.py`).
 
+use super::lots;
 use super::mapping::{self, product_code, FyersHolding, FyersOrder, FyersPosition, FyersTrade};
 use super::{code_message, fyers_error, is_ok, FyersBroker};
 use crate::brokers::common::book_read::{self, Book};
@@ -25,7 +26,7 @@ pub async fn place_order(
     auth: &AuthToken,
     o: &ResolvedOrder,
 ) -> Result<OrderResponse> {
-    let body = mapping::place_order_body(o);
+    let body = mapping::place_order_body(o)?;
     let v = b.call(Method::POST, ORDERS_SYNC, auth, Some(&body)).await?;
     let id = order_id(&v);
     if id.is_empty() {
@@ -45,7 +46,7 @@ pub async fn modify_order(
     auth: &AuthToken,
     m: &ResolvedModify,
 ) -> Result<OrderResponse> {
-    let body = mapping::modify_order_body(m);
+    let body = mapping::modify_order_body(m)?;
     let v = b
         .call(Method::PATCH, ORDERS_SYNC, auth, Some(&body))
         .await?;
@@ -131,7 +132,9 @@ pub async fn cancel_all_orders(b: &FyersBroker, auth: &AuthToken) -> Result<Canc
 }
 
 /// web `get_open_position`: match the Fyers symbol and Fyers product on the
-/// raw net positions, return `netQty`.
+/// raw net positions, return `netQty` in OpenAlgo units. A position whose
+/// lot size is not known is an unread one: an order sized from it would be
+/// wrong by the size of the lot.
 pub async fn get_open_position(
     b: &FyersBroker,
     auth: &AuthToken,
@@ -144,12 +147,19 @@ pub async fn get_open_position(
         .br_symbol(symbol, exchange.as_str())
         .unwrap_or_else(|| symbol.to_string());
     let want = product_code(product);
-    Ok(strict_positions(b, auth)
+    let Some(p) = strict_positions(b, auth)
         .await?
         .into_iter()
         .find(|p| p.symbol == br && p.product_type == want)
-        .map(|p| p.net_qty)
-        .unwrap_or(0))
+    else {
+        return Ok(0);
+    };
+    let ex = mapping::exchange_name(p.exchange, p.segment).unwrap_or(exchange.as_str());
+    match lots::known_units_each(ex, &p.symbol, b.resolver()) {
+        Some(each) => Ok(p.net_qty.saturating_mul(each)),
+        None if p.net_qty == 0 => Ok(0),
+        None => Err(lots::unknown_position(symbol, ex)),
+    }
 }
 
 /// web `close_all_positions`: one `DELETE /api/v3/positions {"exit_all": 1}`.
@@ -225,25 +235,19 @@ pub async fn close_all_positions(b: &FyersBroker, auth: &AuthToken) -> Result<Cl
 }
 
 pub async fn get_order_book(b: &FyersBroker, auth: &AuthToken) -> Result<Vec<Order>> {
-    Ok(mapping::map_orders(
-        raw_orders(b, auth).await?,
-        b.resolver(),
-    ))
+    mapping::map_orders(raw_orders(b, auth).await?, b.resolver())
 }
 
 pub async fn get_trade_book(b: &FyersBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let v = b.call(Method::GET, "/api/v3/tradebook", auth, None).await?;
-    Ok(mapping::map_trades(
+    mapping::map_trades(
         mapping::rows::<FyersTrade>(&v, "tradeBook", Book::Trades)?,
         b.resolver(),
-    ))
+    )
 }
 
 pub async fn get_positions(b: &FyersBroker, auth: &AuthToken) -> Result<Vec<Position>> {
-    Ok(mapping::map_positions(
-        raw_positions(b, auth).await?,
-        b.resolver(),
-    ))
+    mapping::map_positions(raw_positions(b, auth).await?, b.resolver())
 }
 
 pub async fn get_holdings(b: &FyersBroker, auth: &AuthToken) -> Result<Vec<Holding>> {

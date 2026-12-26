@@ -18,6 +18,7 @@ mod data;
 mod funds;
 mod gtt;
 mod history_window;
+mod lots;
 pub mod mapping;
 pub mod master_contract;
 mod orders;

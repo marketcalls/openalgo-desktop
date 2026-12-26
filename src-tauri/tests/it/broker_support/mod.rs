@@ -4,11 +4,13 @@
 
 pub mod app;
 
+use axum::body::Bytes;
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
 use parking_lot::Mutex;
+use serde_json::Value;
 use std::sync::Arc;
 
 /// What the fake answers.
@@ -33,6 +35,9 @@ pub struct Fake {
     pub routes: Arc<Mutex<Vec<(&'static str, Answer)>>>,
     /// The path and query of every request, in order.
     pub calls: Arc<Mutex<Vec<String>>>,
+    /// The JSON body of every request (`null` without one), in order: one
+    /// for each of `calls`.
+    pub bodies: Arc<Mutex<Vec<Value>>>,
     pub base: String,
     task: tokio::task::JoinHandle<()>,
 }
@@ -61,6 +66,17 @@ impl Fake {
     pub fn sent(&self, key: &str) -> usize {
         self.calls.lock().iter().filter(|c| c.contains(key)).count()
     }
+
+    /// The JSON bodies sent to a path and query containing `key`, in order.
+    pub fn bodies_to(&self, key: &str) -> Vec<Value> {
+        let calls = self.calls.lock();
+        calls
+            .iter()
+            .zip(self.bodies.lock().iter())
+            .filter(|(c, b)| c.contains(key) && !b.is_null())
+            .map(|(_, b)| b.clone())
+            .collect()
+    }
 }
 
 pub async fn fake() -> Fake {
@@ -70,12 +86,24 @@ pub async fn fake() -> Fake {
     }));
     let routes: Arc<Mutex<Vec<(&'static str, Answer)>>> = Arc::default();
     let calls: Arc<Mutex<Vec<String>>> = Arc::default();
-    let (a, r, c) = (answer.clone(), routes.clone(), calls.clone());
-    let app = Router::new().fallback(move |uri: Uri| {
+    let bodies: Arc<Mutex<Vec<Value>>> = Arc::default();
+    let (a, r, c, b) = (
+        answer.clone(),
+        routes.clone(),
+        calls.clone(),
+        bodies.clone(),
+    );
+    let app = Router::new().fallback(move |uri: Uri, body: Bytes| {
         let target = uri
             .path_and_query()
             .map_or_else(|| uri.path().to_string(), |p| p.to_string());
-        c.lock().push(target.clone());
+        {
+            // Both under one lock, so a call and its body keep one place.
+            let mut calls = c.lock();
+            calls.push(target.clone());
+            b.lock()
+                .push(serde_json::from_slice(&body).unwrap_or(Value::Null));
+        }
         let a = r
             .lock()
             .iter()
@@ -101,6 +129,7 @@ pub async fn fake() -> Fake {
         answer,
         routes,
         calls,
+        bodies,
         base,
         task,
     }

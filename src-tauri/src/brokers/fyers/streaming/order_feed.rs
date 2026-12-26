@@ -1,6 +1,7 @@
 //! The order-update socket (web `fyers_order_adapter.py`,
 //! `wss://socket.fyers.in/trade/v3`): order statuses mapped to OpenAlgo's.
 
+use super::super::lots;
 use super::super::mapping::exchange_name;
 use super::request_with_auth;
 use crate::brokers::common::streaming::{
@@ -58,7 +59,10 @@ fn pick<'a>(d: &'a Value, names: &[&str]) -> Option<&'a Value> {
         .find(|v| !v.is_null())
 }
 
-/// web `_unwrap_order_record` + `normalize`.
+/// web `_unwrap_order_record` + `normalize`, with the quantities in OpenAlgo
+/// units (`lots`). An update that arrives before the master with the lot
+/// sizes is left out: the order book gives the order's state once it can be
+/// read, and a wrong fill would already have been recorded.
 pub fn parse_order_update(text: &str, symbols: &SymbolResolver) -> Option<OrderUpdate> {
     let msg: Value = serde_json::from_str(text).ok()?;
     if !msg.is_object() {
@@ -90,10 +94,18 @@ pub fn parse_order_update(text: &str, symbols: &SymbolResolver) -> Option<OrderU
         Some(c) => order_feed_status(c),
         None => text_of(raw_status),
     };
-    let qty = num(&["qty"]) as i64;
-    let filled = num(&["qty_filled", "filledQty"]) as i64;
     let exchange = order_feed_exchange(d);
     let br = text_of(pick(d, &["symbol"]));
+    let Some(units_each) = lots::units_each(&exchange, &br, symbols) else {
+        tracing::warn!(
+            "A Fyers order update for {} came before the symbol list was loaded; the order book will show it",
+            br
+        );
+        return None;
+    };
+    let units = |names: &[&str]| (num(names) as i64).saturating_mul(units_each);
+    let qty = units(&["qty"]);
+    let filled = units(&["qty_filled", "filledQty"]);
     let side = pick(d, &["tran_side", "side"]);
     let pt = pick(d, &["ord_type", "type"]);
     Some(OrderUpdate {

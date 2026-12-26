@@ -57,8 +57,8 @@
   {
    "id": "26100300000003",
    "exchOrdId": "",
-   "qty": 100,
-   "remainingQuantity": 100,
+   "qty": 1,
+   "remainingQuantity": 1,
    "filledQty": 0,
    "limitPrice": 9050,
    "stopPrice": 0,
