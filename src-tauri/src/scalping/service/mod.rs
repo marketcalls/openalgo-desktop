@@ -6,7 +6,8 @@
 //! Orders go through the `/api/v1` services with `Route::INTERNAL`: the
 //! trader is acting in the app, so Semi-Auto never queues them, and the
 //! analyzer toggle routes them to the sandbox exactly as it does every other
-//! page action. The order routes are `orders`.
+//! page action. The order routes are `orders`; `leftover` looks after a
+//! stop already on the leg.
 
 use super::monitor::{slkey, LEG_EXCHANGES};
 use super::store::{SlState, SlUpsert, MODE_ANALYZE, MODE_LIVE};
@@ -19,8 +20,10 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod leftover;
 mod orders;
 
+pub use leftover::{close_all, close_leg, place};
 pub use orders::*;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];

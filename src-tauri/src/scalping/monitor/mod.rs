@@ -43,15 +43,17 @@
 //!
 //! Hygiene: one owned consumer task (ticks and sync requests) and one
 //! watcher plus one owned task per exit in flight (bounded by the managed
-//! legs) and per trailed stop being saved or waiting to be (one each per
-//! leg), all in one `JoinSet`, aborted by `stop`. `stop` also saves the trailing moves not written yet and
+//! legs), per trailed stop being saved or waiting to be (one each per leg)
+//! and one while closed legs are followed, all in one `JoinSet`, aborted by
+//! `stop`. `stop` also saves the trailing moves not written yet and
 //! releases every price subscription. Every map is keyed by a managed leg
 //! or its contract and pruned with it.
 //!
 //! Here: the monitor, its lifecycle, sync and ticks. `consumer`: the owned
 //! task that judges ticks and runs syncs beside them; `watch`: the owned
 //! task that keeps the stops' prices coming, or tells the trader; `writes`:
-//! a leg's writes to its row, outside the monitor's lock; `attempt`: what proves a leg flat
+//! a leg's writes to its row, outside the monitor's lock; `leftover`: stops
+//! whose position was closed otherwise; `attempt`: what proves a leg flat
 //! and the exit attempt; `exits`: placing and clearing; `reconcile`:
 //! following exit orders in the broker's book.
 
@@ -80,12 +82,14 @@ use tokio_util::task::TaskTracker;
 mod attempt;
 mod consumer;
 mod exits;
+mod leftover;
 mod reconcile;
 mod watch;
 mod writes;
 
 pub use attempt::*;
 pub use consumer::STOPS_UNREAD;
+pub use leftover::InTheWay;
 pub use reconcile::ScalpingOrders;
 pub use watch::{WatchNotice, WatchSink};
 
@@ -238,6 +242,8 @@ struct Leg {
     sl: SlState,
     /// The trail its row holds: what `sl` has beyond it is not saved yet.
     saved: writes::Trail,
+    /// When this version of the stop was installed.
+    since: DateTime<Utc>,
     /// The last price of its contract, and when it came.
     priced: Option<(DateTime<Utc>, f64)>,
 }
@@ -249,6 +255,8 @@ struct Inner {
     subscribed: HashSet<Key>,
     /// What is missing of the contracts the legs need (`watch`).
     watch: watch::Watches,
+    /// Legs closed or entered from the page (`leftover`).
+    closes: leftover::Closes,
     /// The saved stops were read, and the last read did not fail.
     stops_read: bool,
     /// Exit workers running. Only a worker removes its own marker: a sync
@@ -296,6 +304,7 @@ impl Inner {
         self.last_exit.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.owed.retain(|k| keys.contains(k));
+        self.closes.prune(|k| keys.contains(k));
         let wanted = self.wanted();
         self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
@@ -550,6 +559,7 @@ impl RiskMonitor {
             inner.states.clear();
             inner.inflight.clear();
             inner.prune();
+            inner.closes.end();
             inner.stops_read = false;
             let asked = inner.watch.end();
             inner.subscribed.drain().chain(asked).collect()
@@ -639,6 +649,7 @@ impl RiskMonitor {
             + i.owed.len()
             + i.writers.len()
             + i.watch.len()
+            + i.closes.len()
             + self.absence.len()
     }
 
@@ -822,13 +833,14 @@ impl RiskMonitor {
             let key = slkey(&sl.mode, &sl.symbol, &sl.exchange, &sl.product);
             let gen = (sl.id, sl.version);
             let mut saved = writes::trail(&sl);
+            let mut since = self.clock.now();
             let held = inner.states.get(&key);
             let priced = held.and_then(|l| l.priced);
             if let Some(held) = held.filter(|l| l.gen == gen) {
                 sl.current_sl = held.sl.current_sl;
                 sl.highest_price = held.sl.highest_price;
                 sl.lowest_price = held.sl.lowest_price;
-                saved = held.saved;
+                (saved, since) = (held.saved, held.since);
             }
             // An attempt survives a restart on its row; the one in memory
             // is newer while the monitor runs.
@@ -843,6 +855,7 @@ impl RiskMonitor {
                 gen,
                 sl,
                 saved,
+                since,
                 priced,
             };
             states.insert(key, leg);

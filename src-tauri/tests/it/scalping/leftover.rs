@@ -1,10 +1,227 @@
-//! Stops that outlived their position: one on a contract that has expired.
+//! Stops that outlived their position: one closed by hand, one on a
+//! contract that has expired, and one whose removal the database refused.
 
 use super::*;
+use openalgo_desktop_lib::brokers::types::Quote;
 use openalgo_desktop_lib::services::obligations::open_live_obligations;
+
+fn holds(h: &H, qty: Option<i32>) {
+    let rows = qty.map(|q| pos(OPT, "NFO", "MIS", q)).into_iter().collect();
+    *h.mock.positions.lock() = Some(Ok(rows));
+}
+
+/// `secs` seconds pass on every clock.
+async fn pass(h: &H, secs: u32) {
+    for _ in 0..secs {
+        h.clock.advance(chrono::Duration::seconds(1));
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+}
+
+/// The running app with a Live stop at 95 on 65 long, set a while ago.
+async fn with_a_live_stop() -> (H, (String, String)) {
+    let h = H::new().await;
+    let who = session(&h);
+    holds(&h, Some(65));
+    wait_for(|| h.ctx.scalping.monitor.is_running()).await;
+    h.ctx.scalping.store.upsert_sl(&leg("live")).unwrap();
+    h.ctx.scalping.monitor.request_sync();
+    wait_for(|| h.ctx.scalping.monitor.leg_count() == 1).await;
+    pass(&h, 60).await;
+    (h, who)
+}
+
+async fn post(h: &H, who: &(String, String), path: &str, action: &str) -> (StatusCode, Value) {
+    let body = json!({"symbol": OPT, "exchange": "NFO", "action": action, "product": "MIS",
+        "quantity": 65});
+    let r = req(Method::POST, path, Some(body), Some(&who.0), Some(&who.1));
+    call(h, r).await
+}
 
 fn stops(h: &H) -> usize {
     h.ctx.scalping.store.active_sl(None).unwrap().len()
+}
+
+/// C-X1: the trader closes the position with Close. Nothing removed its
+/// stop, so it waited for the next position in the contract. It goes once
+/// the position book has shown the leg flat for 30 s, with no price
+/// through it.
+#[tokio::test(start_paused = true)]
+async fn a_stop_goes_once_its_position_was_closed_from_the_page() {
+    let (h, who) = with_a_live_stop().await;
+    let (s, b) = post(&h, &who, "/scalping/api/close_leg", "SELL").await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    // The book still shows the position, then no quantity.
+    pass(&h, 12).await;
+    assert_eq!(stops(&h), 1, "still open in the book");
+    holds(&h, Some(0));
+    pass(&h, 15).await;
+    assert_eq!(stops(&h), 1, "one late row at zero is not flat yet");
+    pass(&h, 45).await;
+    assert_eq!(stops(&h), 0, "flat: the stop is gone");
+    assert_eq!(h.ctx.scalping.monitor.leg_count(), 0);
+    assert_eq!(placed(&h), vec![("SELL".to_string(), 65)], "only the Close");
+    h.shutdown().await;
+}
+
+/// The same after Close All (and F6).
+#[tokio::test(start_paused = true)]
+async fn a_stop_goes_once_close_all_made_its_position_flat() {
+    let (h, who) = with_a_live_stop().await;
+    let store = &h.ctx.scalping.store;
+    store.track(OPT, "NFO", "MIS", "live").unwrap();
+    let (s, b) = post(&h, &who, "/scalping/api/close_all", "SELL").await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    holds(&h, Some(0));
+    pass(&h, 60).await;
+    assert_eq!(stops(&h), 0, "flat: the stop is gone");
+    h.shutdown().await;
+}
+
+/// A position the book does not list is not proven closed: the stop stays.
+#[tokio::test(start_paused = true)]
+async fn a_closed_position_the_book_no_longer_lists_keeps_its_stop() {
+    let (h, who) = with_a_live_stop().await;
+    post(&h, &who, "/scalping/api/close_leg", "SELL").await;
+    holds(&h, None);
+    pass(&h, 60).await;
+    assert_eq!(stops(&h), 1);
+    h.shutdown().await;
+}
+
+/// Quitting while a closed leg is followed does not wait for its book.
+#[tokio::test(start_paused = true)]
+async fn a_quit_does_not_wait_for_a_leg_that_is_followed() {
+    let (h, who) = with_a_live_stop().await;
+    post(&h, &who, "/scalping/api/close_leg", "SELL").await;
+    pass(&h, 2).await;
+    let start = tokio::time::Instant::now();
+    let deadline = start + Duration::from_secs(60);
+    h.ctx.scalping.monitor.finish(deadline).await;
+    assert!(start.elapsed().as_secs() < 1, "{:?}", start.elapsed());
+    assert_eq!(stops(&h), 1, "kept for the next start");
+    h.shutdown().await;
+}
+
+/// A new entry in the same contract during those 30 s keeps the stop: it
+/// protects the new position.
+#[tokio::test(start_paused = true)]
+async fn an_entry_after_a_close_keeps_the_stop() {
+    let (h, who) = with_a_live_stop().await;
+    quote(&h, 100.0);
+    post(&h, &who, "/scalping/api/close_leg", "SELL").await;
+    holds(&h, Some(0));
+    pass(&h, 20).await;
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    pass(&h, 15).await;
+    assert_eq!(stops(&h), 1);
+    h.shutdown().await;
+}
+
+fn quote(h: &H, ltp: f64) {
+    h.mock.set_quote(Quote {
+        symbol: OPT.into(),
+        exchange: "NFO".into(),
+        ltp,
+        close: ltp,
+        ..Default::default()
+    });
+}
+
+/// C-X1: next day the book has no row for the contract, its price is 80
+/// and yesterday's stop at 95 is still active. The entry's first price sold
+/// the new position at once. Nothing proves the old position closed, so
+/// the entry is refused with what to do, and nothing is sent at all.
+#[tokio::test(start_paused = true)]
+async fn an_entry_an_old_stop_would_exit_at_once_is_refused() {
+    let (h, who) = with_a_live_stop().await;
+    holds(&h, None);
+    quote(&h, 80.0);
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    holds(&h, Some(65));
+    let mon = &h.ctx.scalping.monitor;
+    mon.process_tick(OPT, "NFO", 80.0).await;
+    mon.wait_idle().await;
+    let sent = placed(&h);
+    assert!(
+        !(s.is_success() && sent.contains(&("SELL".to_string(), 65))),
+        "the old stop sold the new position: {:?}",
+        sent
+    );
+    assert_eq!(s, StatusCode::CONFLICT, "{}", b);
+    let why = b["message"].as_str().unwrap_or_default();
+    assert!(
+        why.contains("stop-loss") && why.contains("Nothing was sent"),
+        "{}",
+        why
+    );
+    h.shutdown().await;
+}
+
+/// C-X1: the book shows the old position closed: its stop is removed first
+/// and the entry goes; the next price exits nothing.
+#[tokio::test(start_paused = true)]
+async fn an_entry_on_a_flat_leg_removes_the_old_stop_it_would_hit() {
+    let (h, who) = with_a_live_stop().await;
+    holds(&h, Some(0));
+    quote(&h, 80.0);
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    holds(&h, Some(65));
+    let mon = &h.ctx.scalping.monitor;
+    mon.process_tick(OPT, "NFO", 80.0).await;
+    mon.wait_idle().await;
+    assert_eq!(placed(&h), vec![("BUY".to_string(), 65)], "only the entry");
+    assert_eq!(stops(&h), 0);
+    h.shutdown().await;
+}
+
+/// The old stop cannot be removed: the entry is refused, nothing is sent.
+#[tokio::test(start_paused = true)]
+async fn an_entry_is_refused_while_the_old_stop_cannot_be_removed() {
+    let (h, who) = with_a_live_stop().await;
+    refuse_removals(&h);
+    holds(&h, Some(0));
+    quote(&h, 80.0);
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    assert!(placed(&h).is_empty(), "{:?}", placed(&h));
+    assert_eq!(s, StatusCode::SERVICE_UNAVAILABLE, "{}", b);
+    assert_eq!(stops(&h), 1);
+    h.shutdown().await;
+}
+
+/// What stays as it was: an entry that adds to an open position, and one
+/// the stop would not hit, keep the stop and go out at once.
+#[tokio::test(start_paused = true)]
+async fn an_entry_beside_a_stop_that_still_protects_goes_as_before() {
+    let (h, who) = with_a_live_stop().await;
+    quote(&h, 80.0);
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    assert_eq!(s, StatusCode::OK, "adds to 65 held: {}", b);
+    // A stop set before its entry, not reached by the price.
+    pass(&h, 1).await;
+    h.clock.advance(chrono::Duration::seconds(60));
+    holds(&h, None);
+    quote(&h, 100.0);
+    let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
+    assert_eq!(s, StatusCode::OK, "{}", b);
+    assert_eq!(placed(&h).len(), 2);
+    assert_eq!(stops(&h), 1);
+    h.shutdown().await;
+}
+
+/// The database refuses every removal of a stop.
+fn refuse_removals(h: &H) {
+    h.ctx
+        .sqlite
+        .conn()
+        .unwrap()
+        .execute_batch(
+            "CREATE TRIGGER keep_stops BEFORE DELETE ON scalping_sl_state
+             BEGIN SELECT RAISE(ABORT, 'disk full'); END;",
+        )
+        .unwrap();
 }
 
 /// C7: a stop on a contract that expired (29 September) stayed active for
