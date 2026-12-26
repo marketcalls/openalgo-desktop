@@ -19,7 +19,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
-import { RULE } from './scalpLook'
+import { OFF, RULE } from './scalpLook'
 
 interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
@@ -33,6 +33,8 @@ interface ScalpBooksProps {
   onRisk: (row: ScalpingPositionRow) => void
   /** Closes a row (the Action column's Close). */
   onClose: (row: ScalpingPositionRow) => void
+  /** Whether a row's own Close is being sent: its button is off until the answer. */
+  isClosing: (row: ScalpingPositionRow) => boolean
 }
 
 // Figures are mono 12 in the tables; the first column stays in view while the
@@ -100,14 +102,12 @@ const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 const PHONE_TAB =
   'max-md:rounded-sm max-md:border max-md:border-transparent max-md:after:hidden max-md:data-[state=active]:border-line max-md:data-[state=active]:bg-surface'
 
-interface PositionsProps {
+interface PositionsProps extends Pick<ScalpBooksProps, 'onRisk' | 'onClose' | 'isClosing'> {
   rows: ScalpingPositionRow[]
-  onRisk: (row: ScalpingPositionRow) => void
-  onClose: (row: ScalpingPositionRow) => void
 }
 
 /** The positions book as a table, its symbol column pinned. */
-function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
+function PositionsTable({ rows, onRisk, onClose, isClosing }: PositionsProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -186,7 +186,13 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
               </TableCell>
               <TableCell className="py-1">
                 {open ? (
-                  <Button variant="danger-outline" size="xs" onClick={() => onClose(r)}>
+                  <Button
+                    variant="danger-outline"
+                    size="xs"
+                    className={OFF}
+                    aria-disabled={isClosing(r)}
+                    onClick={() => onClose(r)}
+                  >
                     Close
                   </Button>
                 ) : (
@@ -220,7 +226,7 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
 }
 
 /** The positions book as list rows, below 768. */
-function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
+function PositionsList({ rows, onRisk, onClose, isClosing }: PositionsProps) {
   return rows.length === 0 ? (
     <Empty>No positions or trades today</Empty>
   ) : (
@@ -271,7 +277,13 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
                   <Button variant="outline" size="touch" onClick={() => onRisk(r)}>
                     {r.sl != null || r.target != null ? 'Edit' : 'Set'}
                   </Button>
-                  <Button variant="danger-outline" size="touch" onClick={() => onClose(r)}>
+                  <Button
+                    variant="danger-outline"
+                    size="touch"
+                    className={OFF}
+                    aria-disabled={isClosing(r)}
+                    onClick={() => onClose(r)}
+                  >
                     Close
                   </Button>
                 </span>
@@ -448,7 +460,9 @@ export function ScalpBooks({
   totals,
   onRisk,
   onClose,
+  isClosing,
 }: ScalpBooksProps) {
+  const positions = { rows: positionRows, onRisk, onClose, isClosing }
   return (
     <Tabs defaultValue="positions" className="gap-0 bg-surface">
       <div
@@ -472,11 +486,7 @@ export function ScalpBooks({
       </div>
 
       <TabsContent value="positions">
-        {phone ? (
-          <PositionsList rows={positionRows} onRisk={onRisk} onClose={onClose} />
-        ) : (
-          <PositionsTable rows={positionRows} onRisk={onRisk} onClose={onClose} />
-        )}
+        {phone ? <PositionsList {...positions} /> : <PositionsTable {...positions} />}
       </TabsContent>
       <TabsContent value="orders">
         {phone ? <OrdersList orders={orders} /> : <OrdersTable orders={orders} />}

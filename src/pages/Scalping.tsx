@@ -35,7 +35,8 @@ import { Switch } from '@/components/ui/switch'
 import { useMarketData } from '@/hooks/useMarketData'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { useOrderEventRefresh } from '@/hooks/useOrderEventRefresh'
-import { findLegSL, type SLState, useTrailingSL } from '@/hooks/useTrailingSL'
+import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTrailingSL'
+import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { MISSING } from '@/lib/classes'
 import {
@@ -88,6 +89,8 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
   MCX: 'CRUDEOIL',
   CDS: 'USDINR',
 }
+
+const rowKey = (row: ScalpingPositionRow) => slKey(row.symbol, row.exchange, row.product)
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
 
@@ -881,7 +884,7 @@ export default function Scalping() {
   }, [refreshBooks, appMode])
 
   // Close a single position-book row (risk-reducing, opposite side, live net qty).
-  const doCloseRow = useCallback(
+  const closeRow = useCallback(
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
@@ -905,6 +908,13 @@ export default function Scalping() {
       refreshBooks()
     },
     [refreshBooks, appMode]
+  )
+  // Desktop: a row's Close is off until it is answered, so a second press does
+  // not sell the position again. Close All (F6) is never held up.
+  const { underWay: closing, track: trackClose } = useUnderWay()
+  const doCloseRow = useCallback(
+    (row: ScalpingPositionRow) => trackClose(rowKey(row), () => closeRow(row)),
+    [trackClose, closeRow]
   )
 
   // Global keyboard handler: arrows fire orders, F6 close-all, F7 cancel-all.
@@ -1779,6 +1789,7 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
+        isClosing={(r) => closing.has(rowKey(r))}
       />
 
       {phone && (

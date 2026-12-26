@@ -1,11 +1,11 @@
 /**
  * The scalping page on a real position book: a Live broker sends its average
- * price as text.
+ * price as text, and a row's Close is sent once while it has no answer.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useThemeStore } from '@/stores/themeStore'
-import { render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import { act, fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
 import Scalping from './Scalping'
 
 const CE = 'NIFTY28OCT2625000CE'
@@ -72,6 +72,17 @@ const held = (quantity: number, over: object = {}) => ({
   ...over,
 })
 
+/** An answer that comes when the test says so. */
+function later() {
+  let answer: (value: object) => void = () => {}
+  let refuse: (reason: unknown) => void = () => {}
+  const promise = new Promise((resolve, reject) => {
+    answer = resolve
+    refuse = reject
+  })
+  return { promise, answer, refuse }
+}
+
 async function openPage(positions: unknown[] = []) {
   trading.getPositions.mockResolvedValue(ok(positions))
   render(
@@ -91,6 +102,9 @@ const press = async (name: RegExp | string) =>
 
 beforeEach(() => {
   vi.clearAllMocks()
+  for (const request of [scalping.closeLeg, scalping.closeAll, scalping.cancelAll]) {
+    request.mockReset()
+  }
   localStorage.setItem('scalping.armed', '1')
   useThemeStore.setState({ appMode: 'live' })
   scalping.getAllUnderlyings.mockResolvedValue(ok(['NIFTY']))
@@ -145,5 +159,42 @@ describe('A Live position', () => {
     expect(within(row as HTMLElement).getAllByText('--')).toHaveLength(8)
     expect(within(row as HTMLElement).queryByText(/-\d/)).not.toBeInTheDocument()
     expect(screen.getByText('MTM:')).toHaveTextContent('MTM: --')
+  })
+})
+
+describe('Close on a row', () => {
+  it('is off until it is answered, so a second press sends nothing', async () => {
+    await openPage([held(75)])
+    const close = later()
+    scalping.closeLeg.mockReturnValueOnce(close.promise)
+    const button = await screen.findByRole('button', { name: 'Close' })
+    button.focus()
+    await userEvent.keyboard('{Enter}{Enter}')
+    expect(scalping.closeLeg).toHaveBeenCalledTimes(1)
+    expect(button).toHaveAttribute('aria-disabled', 'true')
+    // F6 is never held up.
+    scalping.closeAll.mockResolvedValue({ status: 'success', results: [] })
+    fireEvent.keyDown(button, { key: 'F6' })
+    expect(scalping.closeAll).toHaveBeenCalledTimes(1)
+    await act(async () => close.answer({ status: 'error', message: 'Not enough margin' }))
+    expect(button).toHaveAttribute('aria-disabled', 'false')
+    scalping.closeLeg.mockResolvedValue({ status: 'success' })
+    await userEvent.keyboard('{Enter}')
+    expect(scalping.closeLeg).toHaveBeenCalledTimes(2)
+  })
+
+  it('is on again after a request that failed, and holds no other row up', async () => {
+    scalping.getTracked.mockResolvedValue(
+      ok([CE, PE].map((symbol) => ({ symbol, exchange: 'NFO', product: 'NRML' })))
+    )
+    await openPage([held(75), held(75, { symbol: PE })])
+    const close = later()
+    scalping.closeLeg.mockReturnValueOnce(close.promise).mockResolvedValue({ status: 'success' })
+    const [call, put] = await screen.findAllByRole('button', { name: 'Close' })
+    await userEvent.click(call)
+    await userEvent.click(put)
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.symbol)).toEqual([CE, PE])
+    await act(async () => close.refuse(new Error('Network Error')))
+    expect(call).toHaveAttribute('aria-disabled', 'false')
   })
 })
