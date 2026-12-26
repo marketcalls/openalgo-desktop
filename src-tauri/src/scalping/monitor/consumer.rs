@@ -101,7 +101,7 @@ impl RiskMonitor {
     /// [`SYNC_ALERT_AFTER`] failures in a row the trader is told once.
     async fn sync_until_read(self: Arc<Self>) {
         let mut failures = 0u32;
-        while !self.sync().await {
+        while !self.reread().await {
             failures = failures.saturating_add(1);
             if failures == SYNC_ALERT_AFTER {
                 self.alert(STOPS_UNREAD.to_string());
@@ -111,9 +111,11 @@ impl RiskMonitor {
                 _ = self.sync_wanted.notified() => {}
             }
         }
+        // Their prices are asked for beside this, never waited for here.
+        self.watch_wanted.notify_one();
         if failures >= SYNC_ALERT_AFTER {
             tracing::info!(
-                "Scalping stops were read again after {} failed reads; every saved stop is watched",
+                "Scalping stops were read again after {} failed reads; every saved stop is enforced again",
                 failures
             );
         }

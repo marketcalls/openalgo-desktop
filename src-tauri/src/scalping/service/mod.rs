@@ -8,8 +8,8 @@
 //! analyzer toggle routes them to the sandbox exactly as it does every other
 //! page action. The order routes are `orders`.
 
-use super::monitor::LEG_EXCHANGES;
-use super::store::{SlUpsert, MODE_ANALYZE, MODE_LIVE};
+use super::monitor::{slkey, LEG_EXCHANGES};
+use super::store::{SlState, SlUpsert, MODE_ANALYZE, MODE_LIVE};
 use crate::brokers::common::symbols::SymToken;
 use crate::services::core::{analyze_mode, broker_handle, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -616,6 +616,18 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 /// What the page reads when the saved stops cannot be read.
 pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
 
+/// A stop as the page lists it: the web's fields, whether its prices are
+/// followed now (`watched`), and when the last one came (`last_price_at`,
+/// epoch milliseconds or null).
+fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
+    let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
+    let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
+    let mut row = s.to_dict();
+    row["watched"] = json!(watched);
+    row["last_price_at"] = json!(last_price_at);
+    row
+}
+
 /// `GET /scalping/api/sl`. A read that fails is an error, never an empty
 /// list: the web answers success with no stops, which reads as "nothing is
 /// protected" while the monitor keeps the stops it holds (re-audit
@@ -628,7 +640,7 @@ pub fn get_sl(ctx: &AppState) -> Reply {
     match ctx.scalping.store.active_sl(Some(mode)) {
         Ok(rows) => Reply::ok(json!({
             "status": "success",
-            "data": rows.iter().map(|s| s.to_dict()).collect::<Vec<_>>(),
+            "data": rows.iter().map(|s| listed_stop(ctx, s)).collect::<Vec<_>>(),
         })),
         Err(e) => {
             tracing::error!("Scalping stops could not be read: {}", e);

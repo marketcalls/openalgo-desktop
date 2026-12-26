@@ -25,7 +25,9 @@
 //! Lifecycle: the monitor starts when a broker session starts and stops
 //! (task aborted, subscriptions released, legs forgotten) when it ends, by a
 //! bus subscriber, and on app shutdown, once the exits on their way are sent
-//! (`RiskMonitor::finish`).
+//! (`RiskMonitor::finish`). The same subscriber hears that the instrument
+//! list was loaded: at a sign-in the monitor starts before it, and a stop's
+//! contract cannot be asked for until then (`RiskMonitor::look_again`).
 
 pub mod expiry;
 pub mod monitor;
@@ -59,8 +61,9 @@ impl Scalping {
     }
 }
 
-/// Starts the monitor with a broker session and stops it when the session
-/// ends (logout, the daily boundary).
+/// Starts the monitor with a broker session, has it look again when the
+/// instrument list was loaded, and stops it when the session ends (logout,
+/// the daily boundary).
 struct Lifecycle {
     monitor: Weak<RiskMonitor>,
 }
@@ -72,7 +75,11 @@ impl Subscriber for Lifecycle {
     }
 
     fn topics(&self) -> Vec<Topic> {
-        vec![Topic::BrokerConnected, Topic::BrokerSessionEnded]
+        vec![
+            Topic::BrokerConnected,
+            Topic::CacheLoaded,
+            Topic::BrokerSessionEnded,
+        ]
     }
 
     async fn handle(&self, event: Arc<Event>) {
@@ -81,6 +88,7 @@ impl Subscriber for Lifecycle {
         };
         match event.as_ref() {
             Event::BrokerConnected { .. } => m.start(),
+            Event::CacheLoaded { .. } => m.look_again(),
             Event::BrokerSessionEnded { .. } => m.stop().await,
             _ => {}
         }

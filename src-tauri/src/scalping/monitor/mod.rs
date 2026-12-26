@@ -2,9 +2,9 @@
 //! server-side, event-driven stop loss, target and trailing stop for the legs
 //! the terminal manages.
 //!
-//! * Prices arrive as live ticks; each tick drives one evaluation. The watched
-//!   set changes only when a stop is saved or deleted (`request_sync`), never
-//!   on a timer.
+//! * Prices arrive as live ticks; each tick drives one evaluation. What is
+//!   watched follows the saved stops (`request_sync`); every two seconds the
+//!   watcher looks whether the feed still carries it (`watch`).
 //! * The rules are not here: every tick is judged by `crate::risk`
 //!   (`evaluate_position`). This module translates a leg to the core's input
 //!   and its decision back; it does not decide.
@@ -41,17 +41,19 @@
 //! * Trailing moves and clears are pushed as `scalping_sl_update` with the
 //!   web payload.
 //!
-//! Hygiene: one owned consumer task (ticks and sync requests) plus one owned
-//! task per exit in flight (bounded by the managed legs) and per trailed
-//! stop being saved (one per leg per PERSIST_THROTTLE_MS), all in one
-//! `JoinSet`, aborted by `stop`. `stop` also releases every price
-//! subscription. Every map is keyed by a managed leg and pruned with it.
+//! Hygiene: one owned consumer task (ticks and sync requests) and one
+//! watcher plus one owned task per exit in flight (bounded by the managed
+//! legs) and per trailed stop being saved or waiting to be (one each per
+//! leg), all in one `JoinSet`, aborted by `stop`. `stop` also saves the trailing moves not written yet and
+//! releases every price subscription. Every map is keyed by a managed leg
+//! or its contract and pruned with it.
 //!
 //! Here: the monitor, its lifecycle, sync and ticks. `consumer`: the owned
-//! task that judges ticks and runs syncs beside them; `writes`: a leg's
-//! writes to its row, outside the monitor's lock; `attempt`: what proves a
-//! leg flat and the exit attempt; `exits`: placing and clearing;
-//! `reconcile`: following exit orders in the broker's book.
+//! task that judges ticks and runs syncs beside them; `watch`: the owned
+//! task that keeps the stops' prices coming, or tells the trader; `writes`:
+//! a leg's writes to its row, outside the monitor's lock; `attempt`: what proves a leg flat
+//! and the exit attempt; `exits`: placing and clearing; `reconcile`:
+//! following exit orders in the broker's book.
 
 use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -79,11 +81,13 @@ mod attempt;
 mod consumer;
 mod exits;
 mod reconcile;
+mod watch;
 mod writes;
 
 pub use attempt::*;
 pub use consumer::STOPS_UNREAD;
 pub use reconcile::ScalpingOrders;
+pub use watch::{WatchNotice, WatchSink};
 
 /// Least time between two writes of one trailed stop. A move inside it is
 /// written once it is over, and at once when the monitor stops.
@@ -234,12 +238,19 @@ struct Leg {
     sl: SlState,
     /// The trail its row holds: what `sl` has beyond it is not saved yet.
     saved: writes::Trail,
+    /// The last price of its contract, and when it came.
+    priced: Option<(DateTime<Utc>, f64)>,
 }
 
 #[derive(Default)]
 struct Inner {
     states: HashMap<String, Leg>,
+    /// The contracts the feed took for this monitor.
     subscribed: HashSet<Key>,
+    /// What is missing of the contracts the legs need (`watch`).
+    watch: watch::Watches,
+    /// The saved stops were read, and the last read did not fail.
+    stops_read: bool,
     /// Exit workers running. Only a worker removes its own marker: a sync
     /// that drops or replaces the stop never frees it.
     inflight: HashSet<String>,
@@ -285,6 +296,8 @@ impl Inner {
         self.last_exit.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.owed.retain(|k| keys.contains(k));
+        let wanted = self.wanted();
+        self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
         self.broken.retain(|k| keys.contains(k));
         self.zero_since.retain(|k, _| keys.contains(k));
@@ -309,13 +322,10 @@ struct StopsRead {
     clears: u64,
 }
 
-/// What installing a read of the stops changed: the price subscriptions to
-/// add and drop, the legs whose stored exit orders could not be read back,
-/// and the legs (key and row) whose restored exit orders were ended and are
-/// to be saved again.
+/// What installing a read of the stops found: the legs whose stored exit
+/// orders could not be read back, and the legs (key and row) whose restored
+/// exit orders were ended and are to be saved again.
 struct Installed {
-    add: Vec<Key>,
-    remove: Vec<Key>,
     unreadable: Vec<(String, String)>,
     ended: Vec<(String, i64)>,
 }
@@ -340,6 +350,8 @@ pub struct RiskMonitor {
     freeze: FreezeLimits,
     inner: Mutex<Inner>,
     sync_wanted: Notify,
+    /// The watcher is to look now.
+    watch_wanted: Notify,
     tasks: Mutex<JoinSet<()>>,
     running: Mutex<Option<CancellationToken>>,
     /// The exits begun, each from its claim until its orders are sent and
@@ -347,11 +359,12 @@ pub struct RiskMonitor {
     exiting: TaskTracker,
     /// OpenAlgo is closing: a trailed stop waiting to be saved is saved now.
     closing: CancellationToken,
-    /// Serialises syncs so subscription diffs never interleave.
+    /// Serialises syncs, so an older read is never installed over a newer.
     sync_lock: tokio::sync::Mutex<()>,
     /// Reads that missed an unconfirmed exit order (pruned every pass).
     absence: AbsenceTracker,
     alert: std::sync::OnceLock<MonitorAlert>,
+    watch_sink: std::sync::OnceLock<WatchSink>,
     /// Reads of the saved stops done, counted on the thread that read.
     stop_reads: Arc<AtomicU64>,
     /// Trailed stops being saved (`writes::TrailSave`).
@@ -392,6 +405,7 @@ impl RiskMonitor {
             freeze: deps.freeze,
             inner: Mutex::new(Inner::default()),
             sync_wanted: Notify::new(),
+            watch_wanted: Notify::new(),
             tasks: Mutex::new(JoinSet::new()),
             running: Mutex::new(None),
             exiting: TaskTracker::new(),
@@ -399,6 +413,7 @@ impl RiskMonitor {
             sync_lock: tokio::sync::Mutex::new(()),
             absence: AbsenceTracker::new(),
             alert: std::sync::OnceLock::new(),
+            watch_sink: std::sync::OnceLock::new(),
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
         })
@@ -463,11 +478,11 @@ impl RiskMonitor {
 
     // ------------------------------------------------------------ lifecycle
 
-    /// Start the owned consumer (idempotent) and reconcile with the stored
-    /// stops. Beside it, what the stops' prices held from a broker session
-    /// that ended is taken again (`tick_feed::keep_renewed`): a new session
-    /// for the same broker does not end this one's run, so the sync alone
-    /// would never ask for them again. Not once OpenAlgo is closing.
+    /// Start the owned consumer and the watcher (idempotent) and reconcile
+    /// with the stored stops. The watcher also takes again what the stops'
+    /// prices held from a broker session that ended: a new session for the
+    /// same broker does not end this one's run. Not once OpenAlgo is
+    /// closing.
     pub fn start(self: &Arc<Self>) {
         {
             let mut running = self.running.lock();
@@ -489,10 +504,7 @@ impl RiskMonitor {
                 token.clone(),
             ));
             if let Some(prices) = &self.prices {
-                self.spawn(crate::strategy::tick_feed::keep_renewed(
-                    prices.clone(),
-                    token,
-                ));
+                self.spawn(watch::watch(Arc::downgrade(self), prices.clone(), token));
             }
         }
         self.sync_wanted.notify_one();
@@ -538,7 +550,9 @@ impl RiskMonitor {
             inner.states.clear();
             inner.inflight.clear();
             inner.prune();
-            inner.subscribed.drain().collect()
+            inner.stops_read = false;
+            let asked = inner.watch.end();
+            inner.subscribed.drain().chain(asked).collect()
         };
         self.absence.retain(&HashSet::new());
         if let (Some(src), false) = (&self.prices, held.is_empty()) {
@@ -624,6 +638,7 @@ impl RiskMonitor {
             + i.last_emit.len()
             + i.owed.len()
             + i.writers.len()
+            + i.watch.len()
             + self.absence.len()
     }
 
@@ -700,11 +715,23 @@ impl RiskMonitor {
         }
     }
 
-    /// Reconcile the managed legs and the price subscriptions with the
-    /// stored stops (every mode: a live leg stays protected while analyzer
-    /// mode is on, and the other way round). Answers whether the stops
-    /// could be read; when not, the legs held stay as they are and the
-    /// consumer tries again (`consumer`).
+    /// Reconcile the managed legs with the stored stops, and wait for one
+    /// round of asking for their prices. Answers whether the stops could be
+    /// read. A running monitor does the two apart (`consumer`, `watch`).
+    pub async fn sync(&self) -> bool {
+        let read = self.reread().await;
+        if read {
+            self.watch_once().await;
+        }
+        read
+    }
+
+    /// Reconcile the managed legs with the stored stops (every mode: a live
+    /// leg stays protected while analyzer mode is on, and the other way
+    /// round). Answers whether the stops could be read; when not, the legs
+    /// held stay as they are and the consumer tries again (`consumer`).
+    /// Their prices are the watcher's to ask for: a broker slow to answer
+    /// holds up no stop saved, moved or removed.
     ///
     /// The stops are read on the blocking pool and outside the monitor's
     /// lock (PROD-REL-02): a busy pool or a slow disk holds neither the
@@ -712,7 +739,7 @@ impl RiskMonitor {
     /// read that a clear overtook is read again, never installed. Exit
     /// orders of an earlier session that the install ended are saved after
     /// it, outside the lock.
-    pub async fn sync(&self) -> bool {
+    async fn reread(&self) -> bool {
         let _serial = self.sync_lock.lock().await;
         let mut installed = None;
         for _ in 0..SYNC_READS {
@@ -724,13 +751,7 @@ impl RiskMonitor {
                 break;
             }
         }
-        let Some(Installed {
-            add,
-            remove,
-            unreadable,
-            ended,
-        }) = installed
-        else {
+        let Some(Installed { unreadable, ended }) = installed else {
             tracing::warn!("Scalping stops kept being cleared while they were read; reading them again shortly");
             self.request_sync();
             return true;
@@ -755,20 +776,6 @@ impl RiskMonitor {
                 ),
             );
         }
-        if let Some(src) = &self.prices {
-            if !add.is_empty() {
-                let taken = src.subscribe(&add).await;
-                // What was refused holds nothing to release later (X6);
-                // the next sync asks for it again.
-                let mut inner = self.inner.lock();
-                for k in add.iter().filter(|k| !taken.contains(k)) {
-                    inner.subscribed.remove(k);
-                }
-            }
-            if !remove.is_empty() {
-                src.unsubscribe(&remove).await;
-            }
-        }
         true
     }
 
@@ -784,11 +791,11 @@ impl RiskMonitor {
             reads.fetch_add(1, Ordering::SeqCst);
             rows
         })
-        .await;
-        match read
-            .map_err(|e| e.to_string())
-            .and_then(|r| r.map_err(|e| e.to_string()))
-        {
+        .await
+        .map_err(|e| e.to_string())
+        .and_then(|r| r.map_err(|e| e.to_string()));
+        self.inner.lock().stops_read = read.is_ok();
+        match read {
             Ok(rows) => Some(StopsRead { rows, clears }),
             Err(e) => {
                 tracing::error!("Scalping stops could not be loaded: {}", e);
@@ -815,7 +822,9 @@ impl RiskMonitor {
             let key = slkey(&sl.mode, &sl.symbol, &sl.exchange, &sl.product);
             let gen = (sl.id, sl.version);
             let mut saved = writes::trail(&sl);
-            if let Some(held) = inner.states.get(&key).filter(|l| l.gen == gen) {
+            let held = inner.states.get(&key);
+            let priced = held.and_then(|l| l.priced);
+            if let Some(held) = held.filter(|l| l.gen == gen) {
                 sl.current_sl = held.sl.current_sl;
                 sl.highest_price = held.sl.highest_price;
                 sl.lowest_price = held.sl.lowest_price;
@@ -830,26 +839,18 @@ impl RiskMonitor {
                     Restored::Unreadable(true) => unreadable.push((key.clone(), sl.symbol.clone())),
                 }
             }
-            states.insert(key, Leg { gen, sl, saved });
+            let leg = Leg {
+                gen,
+                sl,
+                saved,
+                priced,
+            };
+            states.insert(key, leg);
         }
         inner.states = states;
         // `inflight` is the workers' own: never pruned here (LOG-06).
         inner.prune();
-        let wanted = inner.wanted();
-        let add: Vec<Key> = wanted.difference(&inner.subscribed).cloned().collect();
-        let remove: Vec<Key> = inner.subscribed.difference(&wanted).cloned().collect();
-        for k in &add {
-            inner.subscribed.insert(k.clone());
-        }
-        for k in &remove {
-            inner.subscribed.remove(k);
-        }
-        Some(Installed {
-            add,
-            remove,
-            unreadable,
-            ended,
-        })
+        Some(Installed { unreadable, ended })
     }
 
     // ------------------------------------------------------------ ticks
@@ -870,6 +871,7 @@ impl RiskMonitor {
                 if leg.sl.symbol != symbol || leg.sl.exchange != exchange {
                     continue;
                 }
+                leg.priced = Some((now, ltp));
                 let has_sl = leg.sl.current_sl.is_some() || leg.sl.initial_sl.is_some();
                 let has_target = leg.sl.target.is_some_and(|t| t > 0.0);
                 if !has_sl && !has_target {
