@@ -10,6 +10,10 @@ pub struct TaggedOrder {
     pub order: Order,
     pub client_tag: Option<String>,
     pub standing: Standing,
+    /// The broker refused the last cancel or change of this order and shows
+    /// that as the order's status, which reads as rejected (as on the web).
+    /// The order itself works on.
+    pub still_working: bool,
 }
 
 impl TaggedOrder {
@@ -19,8 +23,40 @@ impl TaggedOrder {
             order,
             client_tag,
             standing: Standing::Unjudged,
+            still_working: false,
         }
     }
+
+    /// A row of a broker that shows a refused cancel or change as the
+    /// order's status: `shown` is the broker's own word for it.
+    pub fn shown_as(order: Order, shown: &str) -> Self {
+        Self {
+            still_working: is_refused_change(shown),
+            ..Self::unjudged(order, None)
+        }
+    }
+
+    /// The status by which the order is followed: the row's own, except for
+    /// an order that works on behind a refused cancel or change.
+    pub fn followed_status(&self) -> &str {
+        let o = &self.order;
+        match self.still_working {
+            false => &o.status,
+            true if o.quantity > 0 && o.filled_quantity >= o.quantity => "complete",
+            true => "open",
+        }
+    }
+}
+
+/// Whether a broker's status says that a cancel or a change was refused
+/// ("CANCEL_REJECTED", "Modification Rejected By Exch"), and not the order:
+/// "Rejected By 5P" and "BRACKET_ORDER_REJECTED" are the order's own end.
+fn is_refused_change(shown: &str) -> bool {
+    let shown = shown.to_ascii_lowercase();
+    shown.contains("reject")
+        && shown.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {
+            word.starts_with("modif") || matches!(word, "cancel" | "cancellation" | "cancelation")
+        })
 }
 
 /// Whose order a book row is, as far as its adapter knows, for finding an

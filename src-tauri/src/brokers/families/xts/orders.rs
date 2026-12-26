@@ -245,6 +245,7 @@ pub(crate) async fn get_order_book_tagged(
             order,
             client_tag,
             standing,
+            still_working: false,
         })
         .collect())
 }

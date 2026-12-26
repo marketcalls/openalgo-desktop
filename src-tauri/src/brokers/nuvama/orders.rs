@@ -81,6 +81,18 @@ pub async fn get_order_book(b: &NuvamaBroker, auth: &AuthToken) -> Result<Vec<Or
         .collect())
 }
 
+/// The order book for the order reconciler: Nuvama shows a refused
+/// cancel or change as the order's status (`TaggedOrder::still_working`).
+pub(crate) async fn get_order_book_tagged(
+    b: &NuvamaBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    let rows = read_book(b, auth, NuvamaBook::Orders).await?;
+    let row =
+        |r: &Value| TaggedOrder::shown_as(books::order_row(r, b.resolver()), &text(r.get("sts")));
+    Ok(rows.iter().map(row).collect())
+}
+
 pub async fn get_trade_book(b: &NuvamaBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let rows = read_book(b, auth, NuvamaBook::Trades).await?;
     Ok(rows

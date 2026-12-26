@@ -133,6 +133,20 @@ plugin's 502 "check the GTT list" sentences, and another broker's unknown
 answer (Zerodha's or Upstox's 2xx with neither marker) keeps the 500
 `Failed to place GTT due to internal error` (`UNKNOWN_GTT_ANSWERED_502`).
 
+**A refused cancel or change is not the order's end.** HDFC Sky, HDFC
+Securities, 5paisa and Nuvama write it as the order's own status
+("CANCEL_REJECTED", "Modification Rejected By Exch"), which reads as
+`rejected` in the books, as on the web, while the order works on. Those
+adapters say so beside the row (`TaggedOrder::still_working`, by the broker's
+own word), and the reconciler reads it as `open`, or as `complete` once it has
+filled (`BookOrder::from_tagged`): a stop's exit is not sent a second time,
+an unconfirmed order beside it is not released, and a strategy's or an
+OpenScript run's order stays working. The scalping monitor tells the trader
+once. How long each broker leaves that status on a row is not documented, so
+an order that ended after a refused cancel may read as open too; nothing is
+sent for it then. A single order's status read (`OrderGateway::order_status`)
+and the pushed order updates keep the web's word.
+
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.
 
@@ -297,8 +311,9 @@ In the order book:
   filled does not count by its details: nothing of it works, whichever order it
   is. One that filled in part counts, and so does one with the order's own tag.
   A fill that the order book leaves out is seen in the trade book. Such a row
-  without a tag counts, because at HDFC Sky, HDFC Securities, 5paisa and Nuvama
-  a refused cancel reads as rejected (the web's word) while the order works on.
+  without a tag counts, because "rejected" is not that certain at every broker:
+  a refused cancel may be shown that way while the order works on. At HDFC Sky,
+  HDFC Securities, 5paisa and Nuvama such a row reads as open.
 - **An XTS row judged to be another order** never counts.
 
 ## Per adapter

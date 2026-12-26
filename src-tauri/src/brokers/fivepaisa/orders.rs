@@ -456,6 +456,19 @@ pub async fn get_order_book(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec
         .collect())
 }
 
+/// The order book for the order reconciler: 5paisa shows a refused
+/// cancel or change as the order's status (`TaggedOrder::still_working`).
+pub(crate) async fn get_order_book_tagged(
+    b: &FivepaisaBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    let s = session(auth)?;
+    let rows = order_book_raw(b, &s).await?;
+    let row =
+        |r| TaggedOrder::shown_as(mapping::to_order(b.resolver(), r), &text(r, "OrderStatus"));
+    Ok(rows.iter().map(row).collect())
+}
+
 pub async fn get_trade_book(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let s = session(auth)?;
     let v = b.post(TRADE_BOOK, client_body(&s), &s).await?;

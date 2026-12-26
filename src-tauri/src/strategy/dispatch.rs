@@ -234,6 +234,10 @@ pub struct BookOrder {
     pub client_tag: Option<String>,
     /// Whose order the row is, as far as the broker's adapter knows.
     pub standing: Standing,
+    /// The broker shows a refused cancel or change as the order's status;
+    /// `status` and `row` say that the order works on
+    /// (`TaggedOrder::still_working`).
+    pub change_refused: bool,
     /// The row in the shape `order_status` returns, for the fill fold.
     pub row: Value,
 }
@@ -274,13 +278,15 @@ impl BookOrder {
             trigger_price: n("trigger_price"),
             client_tag: None,
             standing: Standing::Unjudged,
+            change_refused: false,
             row: row.clone(),
         })
     }
 
     /// A Live row with its exact prices and fills. A complete order the book
     /// reports without a price takes it from the trade book.
-    pub fn from_tagged(t: TaggedOrder, trades: &[Trade]) -> Option<Self> {
+    pub fn from_tagged(mut t: TaggedOrder, trades: &[Trade]) -> Option<Self> {
+        t.order.status = t.followed_status().to_string();
         let o = &t.order;
         let mut average_price = o.average_price;
         if average_price <= 0.0 && o.status.eq_ignore_ascii_case("complete") {
@@ -294,6 +300,7 @@ impl BookOrder {
         Some(Self {
             client_tag: t.client_tag,
             standing: t.standing,
+            change_refused: t.still_working,
             ..Self::from_row(&row)?
         })
     }
@@ -710,7 +717,7 @@ impl OrderGateway for AppGateway {
         // A complete order the book reports without a price takes it from
         // the trade book, read at most once per pass.
         let needs_trades = tagged.iter().any(|t| {
-            t.order.average_price <= 0.0 && t.order.status.eq_ignore_ascii_case("complete")
+            t.order.average_price <= 0.0 && t.followed_status().eq_ignore_ascii_case("complete")
         });
         let trades = if needs_trades {
             h.broker.get_trade_book(&h.auth).await.unwrap_or_default()

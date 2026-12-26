@@ -1,9 +1,12 @@
 //! A stop-loss exit whose answer may belong to a placed order is sent once,
-//! whatever words the broker chose for it (scalping review A:A1).
+//! whatever words or status the broker chose for it (scalping review A:A1
+//! and A:X5).
 
 use super::*;
 use crate::broker_support::{fake, Fake};
 use openalgo_desktop_lib::brokers::angel::AngelBroker;
+use openalgo_desktop_lib::brokers::hdfcsky::HdfcSkyBroker;
+use openalgo_desktop_lib::brokers::types::AuthToken;
 use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
 use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
 use openalgo_desktop_lib::services::auth_service::AuthService;
@@ -96,4 +99,79 @@ async fn an_exit_refused_for_a_stated_reason_is_sent_again_after_the_cooldown() 
     }))
     .await;
     assert_eq!(sent, 3, "one exit for each breach after the cooldown");
+}
+
+/// HDFC Sky's order book for the exit order X1, as the reconciler reads it.
+async fn hdfcsky_book(status: &str, now: chrono::DateTime<chrono::Utc>) -> BookSnapshot {
+    let f = fake().await;
+    let none = r#"{"status":"success","data":{"orders":[]}}"#;
+    f.route("type=completed", 200, none);
+    let row = json!({
+        "oms_order_id": "X1", "order_status": status, "exchange": "NFO",
+        "trading_symbol": OPT, "order_side": "SELL", "order_type": "MARKET",
+        "product": "MIS", "quantity": 65, "filled_quantity": 0, "pending_quantity": 65,
+    });
+    let body = json!({"status": "success", "data": {"orders": [row]}});
+    f.reply(200, &body.to_string());
+    let b = HdfcSkyBroker::with_base_url(
+        SymbolResolver::new(),
+        &f.base,
+        format!("{}/master.zip", f.base),
+        "ws://127.0.0.1:1",
+    );
+    let auth = AuthToken::new("APPKEY:eyJhbGciOiJIUzI1NiJ9.e30.signature");
+    let rows = b.get_order_book_tagged(&auth).await.unwrap();
+    let rows = rows
+        .into_iter()
+        .filter_map(|t| BookOrder::from_tagged(t, &[]));
+    BookSnapshot::new(rows.collect(), now)
+}
+
+/// A:X5: the trader changed or cancelled the working exit at HDFC Sky, and
+/// the exchange refused that. The order works on, so no second exit is
+/// sent, and the trader is told once why the stop waits.
+#[tokio::test]
+async fn an_exit_whose_change_or_cancel_was_refused_is_not_sent_again() {
+    for status in ["MODIFY_REJECTED", "CANCEL_REJECTED"] {
+        let m = monitor();
+        m.store.upsert_sl(&leg("live")).unwrap();
+        m.mon.sync().await;
+        m.mon.process_tick(OPT, "NFO", 94.0).await;
+        m.mon.wait_idle().await;
+        assert_eq!(m.gw.placed.lock().len(), 1);
+        for ltp in [93.0, 92.0] {
+            let book = hdfcsky_book(status, m.clock.now()).await;
+            m.mon.reconcile_book(RunMode::Live, &book).await;
+            let a = m.mon.exit_attempt("live", OPT, "NFO", "MIS").unwrap();
+            assert_eq!(a.children[0].state, ChildState::Working, "{status}");
+            m.clock.advance(chrono::Duration::seconds(4));
+            m.mon.process_tick(OPT, "NFO", ltp).await;
+            m.mon.wait_idle().await;
+            assert_eq!(m.gw.placed.lock().len(), 1, "{status}: no second exit");
+        }
+        let told = m.alerts.lock().clone();
+        assert_eq!(told.len(), 1, "{status}: {told:?}");
+        assert!(
+            told[0].contains("X1") && told[0].contains("not sent again"),
+            "{told:?}"
+        );
+    }
+}
+
+/// The order's own rejection still ends the exit, and the next breach sends
+/// it again.
+#[tokio::test]
+async fn an_exit_the_broker_rejected_is_sent_again() {
+    let m = monitor();
+    m.store.upsert_sl(&leg("live")).unwrap();
+    m.mon.sync().await;
+    m.mon.process_tick(OPT, "NFO", 94.0).await;
+    m.mon.wait_idle().await;
+    let book = hdfcsky_book("REJECTED", m.clock.now()).await;
+    m.mon.reconcile_book(RunMode::Live, &book).await;
+    m.clock.advance(chrono::Duration::seconds(4));
+    m.mon.process_tick(OPT, "NFO", 93.0).await;
+    m.mon.wait_idle().await;
+    assert_eq!(m.gw.placed.lock().len(), 2);
+    assert!(m.alerts.lock().is_empty());
 }

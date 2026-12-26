@@ -1086,14 +1086,13 @@ mod tests {
         }
     }
 
-    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
-    /// web, but the order works on: it may be the one, so it stays held.
-    #[test]
-    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+    /// A 75 BUY that HDFC Sky shows with this status, as the reconciler
+    /// reads it.
+    fn at_hdfcsky(status: &str) -> BookOrder {
         use crate::brokers::common::symbols::SymbolResolver;
         use crate::brokers::types::TaggedOrder;
         let shown = json!({
-            "oms_order_id": "1", "order_status": "CANCEL_REJECTED", "exchange": "NFO",
+            "oms_order_id": "1", "order_status": status, "exchange": "NFO",
             "trading_symbol": "NIFTY24500CE", "order_side": "BUY", "order_type": "MARKET",
             "product": "NRML", "quantity": 75, "filled_quantity": 0, "pending_quantity": 75,
         });
@@ -1102,7 +1101,14 @@ mod tests {
             (order.status.as_str(), order.filled_quantity),
             ("rejected", 0)
         );
-        let book = [BookOrder::from_tagged(TaggedOrder::unjudged(order, None), &[]).unwrap()];
+        BookOrder::from_tagged(TaggedOrder::shown_as(order, status), &[]).unwrap()
+    }
+
+    /// HDFC Sky's word for a cancel it refused reads as rejected, as on the
+    /// web, but the order works on: it may be the one, so it stays held.
+    #[test]
+    fn an_order_whose_cancel_was_refused_keeps_an_order_held() {
+        let book = [at_hdfcsky("CANCEL_REJECTED")];
         assert!(may_be_placed(&book, &u(None), &|_| false));
     }
 
@@ -1580,6 +1586,9 @@ mod tests {
         };
         let mut working = row("9", "NIFTY24500CE", "BUY", 75, None, "");
         working.status = "open".into();
+        // Shown as rejected: a cancel or a change was, the order works on
+        // (scalping review A:X5).
+        let refused = ["CANCEL_REJECTED", "MODIFY_REJECTED"].map(at_hdfcsky);
         let live = AbsenceTracker::new();
         // Flat before the order was sent, flat now.
         let order = Unconfirmed {
@@ -1591,13 +1600,17 @@ mod tests {
             live.judge("l", "7", RunMode::Live, &b, &order).await;
         }
         let late = LIVE_RELEASE_SECS + 60;
+        for shown in [working].into_iter().chain(refused) {
+            let b = at(late, vec![shown]);
+            assert_eq!(
+                live.judge("l", "7", RunMode::Live, &b, &order).await,
+                Absence::Hold { alert: false }
+            );
+        }
+        // The order's own rejection holds nothing.
+        let ended = vec![at_hdfcsky("REJECTED")];
         assert_eq!(
-            live.judge("l", "7", RunMode::Live, &at(late, vec![working]), &order)
-                .await,
-            Absence::Hold { alert: false }
-        );
-        assert_eq!(
-            live.judge("l", "7", RunMode::Live, &at(late + 30, vec![]), &order)
+            live.judge("l", "7", RunMode::Live, &at(late + 30, ended), &order)
                 .await,
             Absence::NotPlaced
         );
