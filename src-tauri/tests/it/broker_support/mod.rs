@@ -2,6 +2,8 @@
 //! the cross-adapter tables (`broker_order_outcomes`,
 //! `broker_malformed_replies`, `broker_unread_routes`).
 
+pub mod app;
+
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
