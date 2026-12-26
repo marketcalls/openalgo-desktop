@@ -82,7 +82,10 @@ size:
 - In analyzer mode the sandbox checks it on `NFO`, `BFO`, `CDS`, `BCD`, `MCX`,
   `NCDEX` and `CRYPTO`, and answers HTTP 400 with "Quantity must be in
   multiples of lot size 65" (same as the web).
-- In live mode your broker checks it and refuses a wrong multiple.
+- In live mode your broker checks it and refuses a wrong multiple. Where the
+  broker counts in lots or contracts, OpenAlgo converts your units, refuses a
+  part of a lot itself with HTTP 400, and sends nothing: Fyers on `MCX` and
+  `CDS`, Zerodha and Rupeezy on `MCX`, and Motilal Oswal on derivatives.
 
 Neither the sandbox nor the web's sandbox checks `NCO` quantities against the
 lot size.
@@ -94,6 +97,16 @@ MCX quantities in contracts. The desktop, like the web, stores the real lot
 (for example 100 for CRUDEOIL) and converts your units back to contracts when
 it talks to Zerodha. You always send units: `"quantity": 100` is one CRUDEOIL
 lot.
+
+### MCX and currency lots with Fyers
+
+Fyers counts `MCX` and `CDS` quantities in lots. The desktop converts your units
+to lots in orders, modifications, GTTs and margins, and converts the order,
+trade, position and GTT books and the live order updates back to units. You
+always send units: `"quantity": 100` is one CRUDEOIL lot, `"quantity": 1000` one
+USDINR lot. A part of a lot is refused before anything is sent, for example:
+"Quantity 1 is not a whole number of lots of CRUDEOIL19OCT26FUT. One lot is 100,
+so send 100 for one lot or 200 for two. This was not sent to Fyers."
 
 ### Crypto
 

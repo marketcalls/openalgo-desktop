@@ -195,10 +195,15 @@ of it. A script can read it as `lotsize` from the
 
 **1.0.15 and earlier sent the units to Fyers as if they were lots**: an order for
 100 GOLD was 100 lots. If you worked around that by sending 1 for one lot, change
-the script to send 100. Check before you update that you hold no commodity or
-currency position at Fyers: a stop, a strategy or a script that opened one with
-an earlier version still has the old number, and cannot close all of it. If you
-do hold one, close it from the Positions page or in the Fyers app.
+the script to send 100. **Not every old quantity is refused.** A script that sent
+10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot, without a
+message. Change every script that counted commodities or currency in lots before
+you update.
+
+Check before you update that you hold no commodity or currency position at Fyers:
+a strategy or a script that opened one with an earlier version still has the old
+number, and cannot close all of it. If you do hold one, close it from the
+Positions page or in the Fyers app.
 
 ## Historify says some changes could not be recovered
 
