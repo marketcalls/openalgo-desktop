@@ -224,6 +224,30 @@ fn refuse_removals(h: &H) {
         .unwrap();
 }
 
+/// C8: a removal the database refused was answered as a success, and the
+/// page dropped a stop that is still enforced.
+#[tokio::test(start_paused = true)]
+async fn a_removal_the_database_refused_is_an_error_and_the_stop_stays() {
+    let (h, who) = with_a_live_stop().await;
+    refuse_removals(&h);
+    let body = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+    let r = req(
+        Method::DELETE,
+        "/scalping/api/sl",
+        Some(body),
+        Some(&who.0),
+        Some(&who.1),
+    );
+    let (s, b) = call(&h, r).await;
+    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{}", b);
+    assert_eq!(b["status"], "error");
+    let why = b["message"].as_str().unwrap_or_default();
+    assert!(why.contains("still active"), "{}", why);
+    assert_eq!(stops(&h), 1);
+    assert_eq!(h.ctx.scalping.monitor.leg_count(), 1);
+    h.shutdown().await;
+}
+
 /// C7: a stop on a contract that expired (29 September) stayed active for
 /// ever. The monitor removes it at its start; one that expires today stays.
 #[tokio::test]

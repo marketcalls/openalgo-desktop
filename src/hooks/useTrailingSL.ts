@@ -229,8 +229,8 @@ export function useTrailingSL(reloadSignal?: unknown) {
         delete next[key]
         return next
       })
-      // The server also answers success when it could not remove the row, so
-      // read the stops back: one it still enforces shows again.
+      // Read the stops back: the list is the server's, and one it still
+      // enforces shows again.
       loadStates()
       return true
     },

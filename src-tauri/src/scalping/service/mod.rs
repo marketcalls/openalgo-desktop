@@ -749,7 +749,12 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     }
 }
 
-/// `DELETE /scalping/api/sl`.
+/// What the page reads when a stop could not be removed.
+pub const STOP_NOT_REMOVED: &str = "The stop-loss was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
+
+/// `DELETE /scalping/api/sl`. A removal the database refused is an error:
+/// the web answers success, and the page then drops a stop that is still
+/// enforced.
 pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let symbol = text(body, "symbol");
     let exchange = text(body, "exchange").to_uppercase();
@@ -772,7 +777,7 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(d) => d,
         Err(e) => {
             tracing::error!("Scalping stop for {} could not be removed: {}", symbol, e);
-            false
+            return err(500, STOP_NOT_REMOVED);
         }
     };
     ctx.scalping.monitor.request_sync();
