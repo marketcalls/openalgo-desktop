@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.16.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.17.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -106,7 +106,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
 | --- | --- |
 | A newer release shown in the dashboard header (#2778) | The desktop has its own updater. An alert-channel notice of a new version is a possible later addition. |
 | The web's evals framework (#2696) and its Python test and CI changes (#2739, #2745, #2747, #2752, #2790, #2791, #2796, #2801) | The web's Python test setup. The desktop takes the reference cases only (#2719, above). |
-| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.16 with the Agent. |
+| Docker and nginx changes (#2713, and the Docker parts of #2787 and #2799) | The desktop is not deployed with Docker. The engine changes in #2787 and #2799 go to 1.0.18 with the Agent's engines. |
 | The web's design standard and UI audit (#2697) | Kept as a reference for screens ported from the web. |
 | Release chores (2.0.4.2) and the web's coding-rules docs (#2793) | Web only. |
 
@@ -207,21 +207,21 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 - **The 2025 rows of the market calendar are wrong**, as on the web they came from. The MCX evening sessions of ten days have wrong times (2025-02-26 reads 11:20 to 02:15 the next day), Diwali's rows carry times of 2024, and some festivals are on the wrong date. Monthly charts of MCX contracts across those days can be refused, and bars of those evenings left out. It needs the exchanges' 2025 circulars and an update of calendars already stored, without touching a day the trader edited.
 - **Nubra:** a second client on a symbol already streamed waits for the next price (as with every broker), and a symbol list downloaded during a session does not change the id of a symbol already streamed (every broker).
 
-## 1.0.16: the AI Agent's chat and bots
+## 1.0.16: scalping stops
 
-**Order of work (maintainer, 2026-12-26):**
-1. The scalping stops, checked against web #2909 and #2925. A problem the desktop has too is fixed here without waiting for the web.
-2. The items under [Left for a later release](#left-for-a-later-release).
-3. [Chat](#part-1-chat), then [bots](#part-2-bots).
+A check of the Scalping page's stops against web #2909 and #2925 found that a stop and a Close could both sell the same position, that a stop could stand without being watched after a sign-in, and that the stop window did not open for a Live position. On 2026-12-26 the maintainer gave these fixes a release of their own, before the AI Agent:
+1. The scalping stops. A problem the desktop has too is fixed here without waiting for the web.
+2. Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
 
-The engines move to [1.0.17](#1017-the-ai-agents-engines).
+## 1.0.17: the AI Agent's chat and bots
 
+The engines are [1.0.18](#1018-the-ai-agents-engines).
 
-1.0.16 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
+1.0.17 carries the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, and on 2026-12-26 to 1.0.17, so that the web's new look ships first. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
 - The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
 
-It was planned as one release in three parts. The first two are 1.0.16.
+It was planned as one release in three parts. The first two are 1.0.17.
 
 ### Part 1: chat
 
@@ -274,9 +274,9 @@ It was planned as one release in three parts. The first two are 1.0.16.
   - Talk to your bots from Telegram and WhatsApp.
 - **More:** export and import everything; a backtesting skill; the /trading panel runs the default agent.
 
-## 1.0.17: the AI Agent's engines
+## 1.0.18: the AI Agent's engines
 
-Moved out of 1.0.16 on 2026-12-26: engines run other companies' programs on the trader's computer, and the web is still changing how they are set up. The engine work needs a design note the maintainer approves before it is built.
+Separated from chat and bots on 2026-12-26: engines run other companies' programs on the trader's computer, and the web is still changing how they are set up. The engine work needs a design note the maintainer approves before it is built.
 - **Engines:** Claude Code, Codex and OpenCode as engines, and Sign in with ChatGPT.
 - **The OpenAlgo bridge:** engines read OpenAlgo, and every order waits for the trader's approval.
 - **Within a chat:** a backup model when an engine cannot answer, messages taken mid-answer, /context and /compact.
