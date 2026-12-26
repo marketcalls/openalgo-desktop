@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { io, type Socket } from 'socket.io-client'
 import { toast } from 'sonner'
+import { noticeType, type OrderNotice, showUntilClosed } from '@/lib/orderNotice'
 import { type AlertCategories, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -223,39 +224,18 @@ export function useSocket() {
     })
 
     // Generic order notification handler
-    socket.on(
-      'order_notification',
-      (data: { symbol?: string; status?: string; message?: string }) => {
-        playAlertSound('orders')
+    socket.on('order_notification', (data: OrderNotice) => {
+      playAlertSound('orders')
 
-        let type: 'success' | 'error' | 'warning' | 'info' = 'info'
-        if (data.status && typeof data.status === 'string') {
-          if (data.status.toLowerCase().includes('success')) {
-            type = 'success'
-          } else if (
-            data.status.toLowerCase().includes('error') ||
-            data.status.toLowerCase().includes('reject')
-          ) {
-            type = 'error'
-          } else if (data.status.toLowerCase().includes('pending')) {
-            type = 'warning'
-          }
-        }
-
-        let message = ''
-        if (data.symbol) {
-          message += `${data.symbol}: `
-        }
-        if (data.status) {
-          message += data.status
-        }
-        if (data.message) {
-          message += data.message
-        }
-
+      const type = noticeType(data.status)
+      const text = data.message || data.status
+      const message = [data.symbol, text].filter(Boolean).join(': ')
+      if (data.id && data.stays) {
+        showUntilClosed(data.id, type, message)
+      } else {
         showCategoryToast(type, message, 'orders')
       }
-    )
+    })
 
     // Active sessions update (event-driven, no polling)
     socket.on('active_sessions_update', (data: { count: number }) => {
