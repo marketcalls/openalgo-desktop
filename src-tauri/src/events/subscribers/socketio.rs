@@ -284,6 +284,28 @@ fn batch_event(event: &Event) -> Option<(&'static str, Value)> {
     }
 }
 
+/// A scalping stop or Close that needs the trader, or no longer does: one
+/// message per leg on every page, which stays until the trader closes it
+/// (web openalgo#2909). The text names the contract itself.
+fn stop_event(event: &Event) -> Option<(&'static str, Value)> {
+    let Event::ScalpingStop(notice) = event else {
+        return None;
+    };
+    let id = match notice.leg() {
+        Some(leg) => format!("stop-exit:{}", leg),
+        None => "stop-exit".to_string(),
+    };
+    let status = if notice.needs_trader {
+        "error"
+    } else {
+        "success"
+    };
+    Some((
+        "order_notification",
+        json!({"status": status, "message": notice.text, "id": id, "stays": true}),
+    ))
+}
+
 /// GTT, order updates, the master contract, caches, sessions, pending
 /// orders and Historify.
 fn other_event(event: &Event) -> Option<(&'static str, Value)> {
@@ -369,6 +391,7 @@ pub fn translate(event: &Event) -> Option<(&'static str, Value)> {
     }
     order_event(event)
         .or_else(|| batch_event(event))
+        .or_else(|| stop_event(event))
         .or_else(|| other_event(event))
 }
 
@@ -417,6 +440,7 @@ impl Subscriber for SocketIoSubscriber {
             Topic::PendingOrderCreated,
             Topic::PendingOrderUpdated,
             Topic::Historify,
+            Topic::ScalpingStopExit,
         ]
     }
 
@@ -532,6 +556,35 @@ mod tests {
             meta: meta(Mode::Live),
         };
         assert_eq!(translate(&e).unwrap().0, "analyzer_update");
+    }
+
+    #[test]
+    fn a_stop_that_needs_the_trader_stays_on_every_page_until_it_is_closed() {
+        let sub = SocketIoSubscriber::new(Arc::new(SocketEmitter::default()));
+        assert!(sub.topics().contains(&Topic::ScalpingStopExit));
+        let mut notice = crate::events::StopNotice {
+            mode: "analyze".into(),
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            product: "MIS".into(),
+            text: "The sandbox refused its exit.".into(),
+            needs_trader: true,
+        };
+        let (name, p) = translate(&Event::ScalpingStop(notice.clone())).unwrap();
+        assert_eq!(name, "order_notification");
+        let id = "stop-exit:analyze:NSE:SBIN:MIS";
+        assert_eq!(
+            p,
+            json!({"status": "error", "message": "The sandbox refused its exit.",
+                   "id": id, "stays": true})
+        );
+        // The word that it is over takes its place.
+        notice.needs_trader = false;
+        let (_, p) = translate(&Event::ScalpingStop(notice)).unwrap();
+        assert_eq!((&p["status"], &p["id"]), (&json!("success"), &json!(id)));
+        let every = crate::events::StopNotice::default();
+        let (_, p) = translate(&Event::ScalpingStop(every)).unwrap();
+        assert_eq!(p["id"], "stop-exit");
     }
 
     #[test]

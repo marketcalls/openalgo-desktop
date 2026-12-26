@@ -133,33 +133,57 @@ pub fn find_placed<'a>(
     bound: &dyn Fn(&str) -> bool,
     tags_reported: bool,
 ) -> Found<'a> {
-    let tag = tag_of(u.client_tag);
-    let count = |hits: Vec<&'a BookOrder>| match hits.len() {
-        0 => Found::Absent,
-        1 => Found::Order(hits[0]),
-        n => Found::Ambiguous(n),
-    };
-    if let (Some(tag), true) = (tag, tags_reported) {
-        return count(
-            book.iter()
-                .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag))
-                .filter(|r| match r.standing {
-                    Standing::Tied(TiedBy::Tag) => true,
-                    Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
-                    _ => same_order(u, r),
-                })
-                .collect(),
-        );
+    match candidates(book, u, bound, tags_reported).as_slice() {
+        [] => Found::Absent,
+        [one] => Found::Order(one),
+        several => Found::Ambiguous(several.len()),
     }
-    count(
-        book.iter()
-            .filter(|r| r.standing == Standing::Unjudged && same_order(u, r))
-            .filter(|r| !bound(&r.order_id))
-            // Another order's tag is never this one's.
-            .filter(|r| tag_of(r.client_tag.as_deref()).is_none_or(|t| Some(t) == tag))
-            .filter(|r| late_enough(u, r) == Some(true))
-            .collect(),
-    )
+}
+
+/// Every row that could be the placement, by the rules of [`find_placed`].
+fn candidates<'a>(
+    book: &'a [BookOrder],
+    u: &Unconfirmed<'_>,
+    bound: &dyn Fn(&str) -> bool,
+    tags_reported: bool,
+) -> Vec<&'a BookOrder> {
+    let tag = tag_of(u.client_tag);
+    if let (Some(tag), true) = (tag, tags_reported) {
+        return book
+            .iter()
+            .filter(|r| tag_of(r.client_tag.as_deref()) == Some(tag))
+            .filter(|r| match r.standing {
+                Standing::Tied(TiedBy::Tag) => true,
+                Standing::Tied(TiedBy::Details) => !bound(&r.order_id),
+                _ => same_order(u, r),
+            })
+            .collect();
+    }
+    book.iter()
+        .filter(|r| r.standing == Standing::Unjudged && same_order(u, r))
+        .filter(|r| !bound(&r.order_id))
+        // Another order's tag is never this one's.
+        .filter(|r| tag_of(r.client_tag.as_deref()).is_none_or(|t| Some(t) == tag))
+        .filter(|r| late_enough(u, r) == Some(true))
+        .collect()
+}
+
+/// When several rows could be the placement and each of them has filled
+/// completely, the first of them: they are the same order in every detail,
+/// and nothing of any of them can still fill, so which one it is makes no
+/// difference.
+pub(super) fn filled_alike<'a>(
+    book: &'a [BookOrder],
+    u: &Unconfirmed<'_>,
+    bound: &dyn Fn(&str) -> bool,
+    tags_reported: bool,
+) -> Option<&'a BookOrder> {
+    let rows = candidates(book, u, bound, tags_reported);
+    let filled = |r: &&BookOrder| {
+        matches!(r.status.trim(), "complete" | "completed" | "filled")
+            && r.filled_quantity >= r.quantity
+    };
+    rows.iter().all(filled).then(|| rows.first().copied())?
 }
 
 /// Whether a row reads as refused or taken back. That is no proof that the
@@ -237,6 +261,35 @@ struct Miss {
     reads: u32,
     /// Live: held for the trader, with its description.
     held: Option<HeldOrder>,
+}
+
+impl Miss {
+    /// Hold the order for the trader. True the first time.
+    fn hold(&mut self, id: &str, u: &Unconfirmed<'_>) -> bool {
+        let tag = tag_of(u.client_tag).map(str::to_string);
+        if let Some(held) = &mut self.held {
+            // Held before its request was answered: the tag came with the
+            // answer.
+            if tag.is_some() {
+                held.client_tag = tag;
+            }
+            return false;
+        }
+        self.held = Some(HeldOrder {
+            owner: String::new(),
+            id: id.to_string(),
+            symbol: u.symbol.to_string(),
+            exchange: u.exchange.to_string(),
+            action: u.action.to_string(),
+            quantity: u.quantity,
+            since: self.since,
+            message: String::new(),
+            product: u.product.map(str::to_string),
+            client_tag: tag,
+            placed_at: u.placed_at,
+        });
+        true
+    }
 }
 
 /// Counts reads that missed an unconfirmed placement and holds Live ones
@@ -327,33 +380,26 @@ impl AbsenceTracker {
                 return Absence::NotPlaced;
             }
         }
-        let mut m = self.misses.lock();
-        let Some(e) = m.get_mut(key) else {
-            return Absence::Wait;
-        };
-        let tag = tag_of(u.client_tag).map(str::to_string);
-        if let Some(held) = &mut e.held {
-            // Held before its request was answered: the tag came with the
-            // answer.
-            if tag.is_some() {
-                held.client_tag = tag;
-            }
-            return Absence::Hold { alert: false };
+        match self.misses.lock().get_mut(key) {
+            Some(e) => Absence::Hold {
+                alert: e.hold(id, u),
+            },
+            None => Absence::Wait,
         }
-        e.held = Some(HeldOrder {
-            owner: String::new(),
-            id: id.to_string(),
-            symbol: u.symbol.to_string(),
-            exchange: u.exchange.to_string(),
-            action: u.action.to_string(),
-            quantity: u.quantity,
-            since: e.since,
-            message: String::new(),
-            product: u.product.map(str::to_string),
-            client_tag: tag,
-            placed_at: u.placed_at,
+    }
+
+    /// Hold a Live order for the trader: a read at `now` shows several that
+    /// could be it. True the first time. Such a read did not miss the order,
+    /// so an absence begins anew after it.
+    pub fn hold(&self, key: &str, id: &str, u: &Unconfirmed<'_>, now: DateTime<Utc>) -> bool {
+        let mut m = self.misses.lock();
+        let e = m.entry(key.to_string()).or_insert(Miss {
+            since: now,
+            reads: 0,
+            held: None,
         });
-        Absence::Hold { alert: true }
+        (e.since, e.reads) = (now, 0);
+        e.hold(id, u)
     }
 
     /// Describe a held order (after the owner raised its alert).

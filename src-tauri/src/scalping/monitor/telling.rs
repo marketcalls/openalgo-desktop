@@ -1,0 +1,440 @@
+//! What the trader is told about a leg's stop or Close: a message on every
+//! page, on the alert channels and on the Health page (`StopNotice` on the
+//! event bus; the monitor knows none of the three). Each cause is told once,
+//! never once per price, and one word follows when it is over.
+
+use super::{child_key, ChildState, ExitAttempt, ExitChild, Inner, MonitorAlert};
+use super::{RiskMonitor, SentBy};
+use crate::events::StopNotice;
+use crate::scalping::store::{SlState, MODE_LIVE};
+use chrono::{DateTime, Utc};
+
+/// How long an exit order may be without an answer, or without a fill while
+/// the price stays beyond the stop, before the trader is told.
+const LATE_MS: i64 = 10_000;
+/// Different refusals of one leg told before a fill or a changed stop.
+const CAUSES_TOLD: usize = 3;
+/// The longest part of a broker's own words that is passed on.
+const REASON_CHARS: usize = 300;
+
+/// Alerts about one hit of a stop, by the first word of their reason: told
+/// again at a later hit, after a fill and for a changed stop.
+pub(super) const PER_HIT: &[&str] = &[
+    "refused",
+    "unknown_position",
+    "too_many_orders",
+    "owner",
+    "persist",
+];
+/// Alerts about an order the broker gave no definite answer to.
+const UNANSWERED: &[&str] = &["no_answer", "held", "ambiguous", "close_unconfirmed"];
+
+/// A leg's key, the reason an alert is raised once for, and its text.
+pub(super) type Alert = (String, String, String);
+
+/// The notice about the leg `key` (`slkey`).
+fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
+    let mut parts = key.splitn(3, ':').map(str::to_string);
+    let mut next = || parts.next().unwrap_or_default();
+    let (mode, exchange, rest) = (next(), next(), next());
+    let (symbol, product) = rest.rsplit_once(':').unwrap_or_default();
+    StopNotice {
+        mode,
+        exchange,
+        symbol: symbol.to_string(),
+        product: product.to_string(),
+        text,
+        needs_trader,
+    }
+}
+
+/// What a message about an order of `by` begins with.
+fn subject(key: &str, by: SentBy) -> String {
+    let leg = notice(key, String::new(), true);
+    let what = match by {
+        SentBy::Close => "Your scalping Close of",
+        _ => "Scalping stop for",
+    };
+    format!("{} {} {}", what, leg.symbol, leg.exchange)
+}
+
+/// The other end of the leg's orders.
+pub(super) fn taker(key: &str) -> &'static str {
+    if key.starts_with(MODE_LIVE) {
+        "the broker"
+    } else {
+        "the sandbox"
+    }
+}
+
+/// A reason in somebody else's words, to go inside a sentence.
+fn quoted(why: &str) -> String {
+    let why = why.trim().trim_end_matches('.');
+    why.chars().take(REASON_CHARS).collect()
+}
+
+/// The names of `orders` as the order book shows them.
+fn named<'a>(orders: impl Iterator<Item = &'a ExitChild>) -> String {
+    let ids: Vec<&str> = orders.filter_map(|c| c.order_id.as_deref()).collect();
+    match ids.as_slice() {
+        [one] => format!("order {}", one),
+        ids => format!("orders {}", ids.join(", ")),
+    }
+}
+
+fn late(c: &ExitChild, now: DateTime<Utc>) -> bool {
+    (now - c.placed_at).num_milliseconds() >= LATE_MS
+}
+
+impl Inner {
+    /// Forget that alerts of these kinds were raised for the leg, so that
+    /// they can be raised again. Answers whether there was one.
+    pub(super) fn forget_told(&mut self, key: &str, kinds: &[&str]) -> bool {
+        let before = self.alerted.len();
+        self.alerted.retain(|told| match told.split_once('|') {
+            Some((leg, reason)) if leg == key => {
+                !kinds.contains(&reason.split(' ').next().unwrap_or_default())
+            }
+            _ => true,
+        });
+        self.alerted.len() < before
+    }
+
+    fn raised(&self, key: &str, reason: &str) -> bool {
+        self.alerted.contains(&format!("{}|{}", key, reason))
+    }
+
+    /// Whether an alert of one of these kinds was raised for the leg.
+    fn was_told(&self, key: &str, kinds: &[&str]) -> bool {
+        self.alerted.iter().any(|told| {
+            told.split_once('|').is_some_and(|(leg, reason)| {
+                leg == key && kinds.contains(&reason.split(' ').next().unwrap_or_default())
+            })
+        })
+    }
+
+    /// The stop is hit and an exit order placed a while ago has not filled:
+    /// no second one is sent beside it, and the trader is told once per
+    /// order (a market order can rest as a limit order at some brokers).
+    pub(super) fn exit_rests(&self, key: &str, sl: &SlState, now: DateTime<Utc>) -> Option<Alert> {
+        let a = &self
+            .attempts
+            .get(key)
+            .filter(|_| self.covered(key, sl))?
+            .attempt;
+        let rests = |c: &&ExitChild| {
+            c.state == ChildState::Working && c.by != SentBy::Entry && late(c, now)
+        };
+        let first = a.children.iter().find(rests)?;
+        let reason = format!("resting {}", first.order_id.as_deref()?);
+        if self.raised(key, &reason) {
+            return None;
+        }
+        let resting = || a.children.iter().filter(rests);
+        let open: i64 = resting().map(ExitChild::open_qty).sum();
+        let what = match first.by {
+            SentBy::Close => "your Close",
+            _ => "its exit",
+        };
+        let message = format!(
+            "{}: the price is beyond the stop and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel it there, the stop sends a new exit while the price is beyond it.",
+            subject(key, SentBy::Stop), what, named(resting()), open
+        );
+        Some((key.to_string(), reason, message))
+    }
+}
+
+impl RiskMonitor {
+    /// Send trader notices here (set once, by the app).
+    pub fn set_alert_sink(&self, sink: MonitorAlert) {
+        let _ = self.alert.set(sink);
+    }
+
+    fn tell(&self, notice: StopNotice) {
+        if notice.needs_trader {
+            tracing::error!("{}", notice.text);
+        } else {
+            tracing::info!("{}", notice.text);
+        }
+        if let Some(tell) = self.alert.get() {
+            tell(notice);
+        }
+    }
+
+    /// Raise a trader alert once per leg and reason.
+    pub(super) fn alert_once(&self, key: &str, reason: &str, message: String) {
+        {
+            let mut inner = self.inner.lock();
+            if !inner.alerted.insert(format!("{}|{}", key, reason)) {
+                return;
+            }
+            inner.troubled.insert(key.to_string());
+        }
+        self.tell(notice(key, message, true));
+    }
+
+    /// Tell the trader something about every stop: a problem, or that it is
+    /// over.
+    pub(super) fn tell_of_all(&self, message: &str, needs_trader: bool) {
+        self.tell(StopNotice {
+            text: message.to_string(),
+            needs_trader,
+            ..StopNotice::default()
+        });
+    }
+
+    /// The position of a leg the trader was alerted about is closed.
+    pub(super) fn tell_closed(&self, key: &str, had_stop: bool) {
+        let what = if had_stop {
+            "Scalping stop for"
+        } else {
+            "Scalping position in"
+        };
+        let leg = notice(key, String::new(), false);
+        let text = format!(
+            "{} {} {}: the position is closed. Nothing more is sent for it.",
+            what, leg.symbol, leg.exchange
+        );
+        self.tell(StopNotice { text, ..leg });
+    }
+
+    /// An exit did not get through: told once per `cause`, and at most
+    /// `CAUSES_TOLD` of them until a fill or a changed stop. Numbers do not
+    /// make another cause (a broker's text can carry the time or the price).
+    fn tell_cause(&self, key: &str, cause: &str, message: String) {
+        let numberless = |c: &char| !c.is_ascii_digit();
+        let cause: String = cause.chars().filter(numberless).take(120).collect();
+        let reason = format!("refused {}", cause.trim().to_lowercase());
+        let mine = format!("{}|refused ", key);
+        let told = {
+            let inner = self.inner.lock();
+            let causes = inner.alerted.iter().filter(|a| a.starts_with(&mine));
+            causes.count()
+        };
+        if told < CAUSES_TOLD {
+            self.alert_once(key, &reason, message);
+        }
+    }
+
+    /// An exit order of `by` was refused, or could not be sent: `what`
+    /// happened, for `cause`.
+    pub(super) fn tell_not_closed(&self, key: &str, by: SentBy, cause: &str, what: &str) {
+        let has_stop = self.inner.lock().states.contains_key(key);
+        let next = match by {
+            SentBy::Close => "Press Close again if you want to be out.",
+            _ if !has_stop => "It has no stop any more: close it yourself if you want to be out.",
+            _ if key.starts_with(MODE_LIVE) => "It is tried again while the price is beyond the stop. If you close it in your broker's app, remove the stop here first.",
+            _ => "It is tried again while the price is beyond the stop. If you close it yourself, remove the stop here first.",
+        };
+        let message = format!(
+            "{}: {}. The position is still open. {}",
+            subject(key, by),
+            quoted(what),
+            next
+        );
+        self.tell_cause(key, cause, message);
+    }
+
+    /// The stop was hit and the position book could not be read: whether
+    /// the position is still open is not known.
+    pub(super) fn tell_book_unread(&self, key: &str, why: &str) {
+        let message = format!(
+            "{}: the position book could not be read, so no exit was sent: {}. The position may still be open. The stop tries again while the price is beyond it. Check the position yourself.",
+            subject(key, SentBy::Stop),
+            quoted(why)
+        );
+        self.tell_cause(key, why, message);
+    }
+
+    /// The broker refused a Close after the trader was told that it had no
+    /// answer: whoever pressed it may not be looking at the page any more.
+    pub(super) fn tell_late_refusal(&self, key: &str, why: &str) {
+        if self.inner.lock().troubled.contains(key) {
+            let what = format!("{} refused it: {}", taker(key), why);
+            self.tell_not_closed(key, SentBy::Close, why, &what);
+        }
+    }
+
+    /// More is held than the exit orders under way, or just filled, were
+    /// for: that part waits until they have ended and the position book has
+    /// caught up, which the trader cannot see.
+    pub(super) fn tell_waiting_part(
+        &self,
+        key: &str,
+        a: &ExitAttempt,
+        waiting: i64,
+        (net, now): (i64, DateTime<Utc>),
+    ) {
+        if waiting <= 0 {
+            return;
+        }
+        let added = net.abs() - a.most(net.signum());
+        let ended = a.settled_at.filter(|_| !a.working());
+        let what = if added > 0 {
+            format!(
+                "the position is now {}, {} more than its exit is for. The stop closes the added {}",
+                net.abs(), added, added
+            )
+        } else if ended.is_some_and(|t| (now - t).num_milliseconds() >= LATE_MS) {
+            format!(
+                "its exit has filled, but the position book still shows {}. If you added to the position, the stop closes that part",
+                net.abs()
+            )
+        } else {
+            return;
+        };
+        let message = format!(
+            "{}: {} about half a minute after that exit has ended, if the price is still beyond the stop.",
+            subject(key, SentBy::Stop), what
+        );
+        self.alert_once(key, &format!("added {}", a.id), message);
+    }
+
+    /// Tell the trader of exits the broker has not answered for a while.
+    /// Asked for every second and after each pass, so also while the order
+    /// book cannot be read. Not when the same order was told of already.
+    pub(super) fn tell_unanswered(&self) {
+        let now = self.clock.now();
+        let waiting: Vec<(String, SentBy, usize)> = {
+            let inner = self.inner.lock();
+            let legs = inner.attempts.iter().filter_map(|(key, e)| {
+                let lost = |c: &&ExitChild| {
+                    c.state == ChildState::Unconfirmed && c.by != SentBy::Entry && late(c, now)
+                };
+                let first = e.attempt.children.iter().find(lost)?;
+                let n = e.attempt.children.iter().filter(lost).count();
+                (!inner.was_told(key, UNANSWERED)).then(|| (key.clone(), first.by, n))
+            });
+            legs.collect()
+        };
+        for (key, by, n) in waiting {
+            let orders = if n == 1 { "order" } else { "orders" };
+            let message = format!(
+                "{}: no answer from {} yet for {} {} of this exit. Check the order book. Wait for the next message before you close anything yourself.",
+                subject(&key, by), taker(&key), n, orders
+            );
+            self.alert_once(&key, "no_answer", message);
+        }
+    }
+
+    /// Once no order of the leg is without a definite answer any more: if
+    /// the trader was told of one, how it ended. A refusal and a closed
+    /// position have messages of their own.
+    pub(super) fn tell_answered(&self, key: &str) {
+        let said = {
+            let mut inner = self.inner.lock();
+            let Some(e) = inner.attempts.get(key) else {
+                inner.forget_told(key, UNANSWERED);
+                return;
+            };
+            let a = &e.attempt;
+            if self.unsettled(key, a).is_some() {
+                return;
+            }
+            let last = a.children.iter().rfind(|c| c.by != SentBy::Entry);
+            let by = last.map_or(SentBy::Stop, |c| c.by);
+            let named = named(a.children.iter().filter(|c| c.open_qty() > 0));
+            let how = if a.working() {
+                Some(format!(
+                    "{} has confirmed it: {} is placed",
+                    taker(key),
+                    named
+                ))
+            } else if a.filled() > 0 {
+                (a.expected() != 0).then(|| format!("the order was found: {} filled", a.filled()))
+            } else if a.children.iter().any(|c| c.order_id.is_some()) {
+                None
+            } else if inner.states.contains_key(key) {
+                Some("the order without an answer was not placed. The stop protects all of the position again".to_string())
+            } else {
+                Some("the order without an answer was not placed".to_string())
+            };
+            let told = inner.forget_told(key, UNANSWERED);
+            how.filter(|_| told).map(|how| (by, how))
+        };
+        if let Some((by, how)) = said {
+            let text = format!("{}: {}.", subject(key, by), how);
+            self.inner.lock().troubled.remove(key);
+            self.tell(notice(key, text, false));
+        }
+    }
+
+    /// The answer to an order was a refusal, which has a message of its own.
+    /// Had the trader been told that there was no answer yet, it is said
+    /// even when the same refusal was told before: they wait for it.
+    pub(super) fn refused_after_all(&self, key: &str) {
+        let mut inner = self.inner.lock();
+        if inner.forget_told(key, UNANSWERED) {
+            inner.forget_told(key, &["refused"]);
+        }
+    }
+
+    /// The exit order of the leg that waits for a definite answer, or is
+    /// held for the trader.
+    pub(super) fn unsettled<'a>(&self, key: &str, a: &'a ExitAttempt) -> Option<&'a ExitChild> {
+        let mut each = a.children.iter().enumerate();
+        let open = |i: usize, c: &ExitChild| {
+            c.state == ChildState::Unconfirmed
+                || self.absence.held_key(&child_key(key, &a.id, i)).is_some()
+        };
+        each.find(|(i, c)| c.by != SentBy::Entry && !c.terminal() && open(*i, c))
+            .map(|(_, c)| c)
+    }
+
+    /// A stop saved after an exit order that is now held for the trader does
+    /// not fire until that order is settled: said once per saved stop.
+    pub(super) fn held_back(&self, inner: &Inner, key: &str, sl: &SlState) -> Option<Alert> {
+        let gen = (sl.id, sl.version);
+        let e = inner.attempts.get(key).filter(|_| inner.covered(key, sl))?;
+        let reason = format!("held_back {}", gen.1);
+        // Its own exit: the held order's alert says so.
+        if e.attempt.stop == Some(gen) || inner.raised(key, &reason) {
+            return None;
+        }
+        // The sandbox holds no list of such orders: only the alert knows.
+        let unclear = inner.raised(key, "ambiguous");
+        let held = |i: usize, c: &ExitChild| {
+            let id = child_key(key, &e.attempt.id, i);
+            (unclear && c.state == ChildState::Unconfirmed) || self.absence.held_key(&id).is_some()
+        };
+        let mut each = e.attempt.children.iter().enumerate();
+        let (_, order) = each.find(|(i, c)| !c.terminal() && held(*i, c))?;
+        let message = format!(
+            "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an exit of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
+            subject(key, SentBy::Stop), order.qty
+        );
+        Some((key.to_string(), reason, message))
+    }
+
+    /// Say it of every stop at once (after a stop was saved).
+    pub(super) fn tell_held_back(&self) {
+        let alerts: Vec<Alert> = {
+            let inner = self.inner.lock();
+            let legs = inner.states.iter();
+            legs.filter_map(|(key, l)| self.held_back(&inner, key, &l.sl))
+                .collect()
+        };
+        for (key, reason, message) in alerts {
+            self.alert_once(&key, &reason, message);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scalping::monitor::slkey;
+
+    #[test]
+    fn a_notice_names_the_leg_its_key_does() {
+        let key = slkey(MODE_LIVE, "NIFTY06OCT2622000CE", "NFO", "MIS");
+        let n = notice(&key, "Hello".into(), true);
+        assert_eq!(
+            (n.symbol.as_str(), n.exchange.as_str()),
+            ("NIFTY06OCT2622000CE", "NFO")
+        );
+        assert_eq!((n.mode.as_str(), n.product.as_str()), (MODE_LIVE, "MIS"));
+        assert_eq!(n.leg().as_deref(), Some(key.as_str()));
+        assert_eq!(StopNotice::default().leg(), None);
+    }
+}

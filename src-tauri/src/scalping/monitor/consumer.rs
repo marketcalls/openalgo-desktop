@@ -26,6 +26,13 @@ const SYNC_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Failed reads of the stops in a row before the trader is told.
 const SYNC_ALERT_AFTER: u32 = 3;
 
+/// How often exits without an answer are looked at (`tell_unanswered`).
+const LOOK_EVERY: Duration = Duration::from_secs(1);
+
+/// What the trader is told once the stops are read again.
+const STOPS_READ_AGAIN: &str =
+    "OpenAlgo can read the scalping stops again. Every saved stop is watched.";
+
 /// What the trader is told when the stops keep failing to be read.
 pub const STOPS_UNREAD: &str = "Scalping stops could not be read from OpenAlgo's data folder, so a stop saved or changed recently may not be watched yet. Stops already watched stay in place, and OpenAlgo keeps trying. Check that the disk has free space; if this lasts, watch your open positions yourself and restart OpenAlgo.";
 
@@ -41,6 +48,8 @@ pub(super) async fn consume(
     token: CancellationToken,
 ) {
     let mut syncing: Option<SyncFuture> = None;
+    let mut look = tokio::time::interval(LOOK_EVERY);
+    look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         let Some(m) = weak.upgrade() else { break };
         tokio::select! {
@@ -51,6 +60,8 @@ pub(super) async fn consume(
                 syncing = Some(Box::pin(m.clone().sync_until_read()));
             }
             _ = in_flight(&mut syncing), if syncing.is_some() => syncing = None,
+            // A timer, not a pass: the order book may be unreadable too.
+            _ = look.tick() => m.tell_unanswered(),
             ev = recv(&mut ticks) => match ev {
                 Ok(ev) => {
                     let FeedEvent::Tick(t) = ev.as_ref() else { continue };
@@ -104,7 +115,7 @@ impl RiskMonitor {
         while !self.sync().await {
             failures = failures.saturating_add(1);
             if failures == SYNC_ALERT_AFTER {
-                self.alert(STOPS_UNREAD.to_string());
+                self.tell_of_all(STOPS_UNREAD, true);
             }
             tokio::select! {
                 _ = tokio::time::sleep(retry_after(failures)) => {}
@@ -112,10 +123,7 @@ impl RiskMonitor {
             }
         }
         if failures >= SYNC_ALERT_AFTER {
-            tracing::info!(
-                "Scalping stops were read again after {} failed reads; every saved stop is watched",
-                failures
-            );
+            self.tell_of_all(STOPS_READ_AGAIN, false);
         }
     }
 }

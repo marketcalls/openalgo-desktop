@@ -230,6 +230,8 @@ pub struct BookOrder {
     pub pricetype: String,
     pub price: f64,
     pub trigger_price: f64,
+    /// Why the order was rejected, in the broker's words (empty: not said).
+    pub reason: String,
     /// The client tag the order was sent with, where the broker reports it.
     pub client_tag: Option<String>,
     /// Whose order the row is, as far as the broker's adapter knows.
@@ -272,6 +274,7 @@ impl BookOrder {
             pricetype: s("pricetype").to_ascii_uppercase(),
             price: n("price"),
             trigger_price: n("trigger_price"),
+            reason: s("rejection_reason"),
             client_tag: None,
             standing: Standing::Unjudged,
             row: row.clone(),
@@ -294,6 +297,7 @@ impl BookOrder {
         Some(Self {
             client_tag: t.client_tag,
             standing: t.standing,
+            reason: o.rejection_reason.clone().unwrap_or_default(),
             ..Self::from_row(&row)?
         })
     }
@@ -702,12 +706,14 @@ impl OrderGateway for AppGateway {
             .upgrade()
             .ok_or_else(|| "OpenAlgo is shutting down".to_string())?;
         if mode == RunMode::Sandbox {
-            let body = sandbox_reply(ctx.sandbox.orderbook().await).body;
-            let rows = body["data"]["orders"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            return Ok(rows.iter().filter_map(BookOrder::from_row).collect());
+            // A book that could not be read is not an empty one: its orders
+            // would read as never placed.
+            let reply = sandbox_reply(ctx.sandbox.orderbook().await);
+            let rows = reply.body["data"]["orders"].as_array();
+            return match rows.filter(|_| reply.is_success()) {
+                Some(rows) => Ok(rows.iter().filter_map(BookOrder::from_row).collect()),
+                None => Err(reply.message()),
+            };
         }
         let h = broker_handle(&ctx).map_err(|_| NO_BROKER_SESSION.to_string())?;
         let tagged = h

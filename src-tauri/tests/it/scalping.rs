@@ -15,6 +15,7 @@ use openalgo_desktop_lib::clock::Clock;
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::{checkouts, SqliteDb};
 use openalgo_desktop_lib::events::subscribers::socketio::UiEmitter;
+use openalgo_desktop_lib::events::StopNotice;
 use openalgo_desktop_lib::scalping::monitor::{
     chunks, ChildState, ExitAttempt, ExitChild, MonitorDeps, RiskMonitor, ScalpingOrders,
     BOOK_LAG_GRACE_MS,
@@ -36,6 +37,7 @@ use tokio::sync::broadcast;
 
 mod closes;
 mod exit_record;
+mod told;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
 
@@ -673,6 +675,14 @@ struct FakeGateway {
     placing: tokio::sync::Notify,
     /// While set, every placement waits on it before it is answered.
     answer: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// While set, the second placement waits on it before it is answered.
+    second: Mutex<Option<Arc<tokio::sync::Notify>>>,
+    /// Why the position book cannot be read.
+    unread: Mutex<Option<&'static str>>,
+    /// Why nothing can be sent at all.
+    signed_out: Mutex<Option<&'static str>>,
+    /// Positions in the book beside `OPT`'s.
+    also: Mutex<Vec<(&'static str, i64)>>,
 }
 
 impl FakeGateway {
@@ -704,6 +714,10 @@ impl OrderGateway for FakeGateway {
         self.placing.notify_one();
         let answer = self.answer.lock().clone();
         if let Some(a) = answer {
+            a.notified().await;
+        }
+        let second = self.second.lock().clone();
+        if let Some(a) = second.filter(|_| self.placed.lock().len() == 1) {
             a.notified().await;
         }
         let d = *self.delay_ms.lock();
@@ -752,7 +766,7 @@ impl OrderGateway for FakeGateway {
         OrderStatusResult::default()
     }
     fn authorised(&self, _: RunMode) -> Result<(), String> {
-        Ok(())
+        self.signed_out.lock().map_or(Ok(()), |why| Err(why.into()))
     }
     fn broker_name(&self, _: RunMode) -> String {
         "fake".into()
@@ -772,12 +786,17 @@ impl OrderGateway for FakeGateway {
             self.entered.notify_one();
             g.notified().await;
         }
+        if let Some(why) = *self.unread.lock() {
+            return Err(json!({"status": "error", "message": why}));
+        }
         if *self.empty.lock() {
             return Ok(json!({"status": "success", "data": []}));
         }
-        Ok(json!({"status": "success", "data": [
-            {"symbol": OPT, "exchange": "NFO", "product": "MIS", "quantity": *self.net.lock()}
-        ]}))
+        let mut held = vec![(OPT, *self.net.lock())];
+        held.extend(self.also.lock().iter().copied());
+        let row = |(symbol, quantity): (&str, i64)| json!({"symbol": symbol, "exchange": "NFO", "product": "MIS", "quantity": quantity});
+        let rows: Vec<Value> = held.into_iter().map(row).collect();
+        Ok(json!({"status": "success", "data": rows}))
     }
     async fn ltp(&self, _: &str, _: &str) -> Result<f64, String> {
         Err("unused".into())
@@ -840,6 +859,8 @@ struct M {
     db: Arc<SqliteDb>,
     /// Trader alerts the monitor raised.
     alerts: Arc<Mutex<Vec<String>>>,
+    /// What it said once they were over.
+    over: Arc<Mutex<Vec<String>>>,
     gw: Arc<FakeGateway>,
     prices: Arc<FakePrices>,
     ui: Arc<Ui>,
@@ -868,13 +889,18 @@ fn monitor() -> M {
         freeze: Default::default(),
     });
     let alerts = Arc::new(Mutex::new(Vec::new()));
-    let sink = alerts.clone();
-    mon.set_alert_sink(Arc::new(move |m: String| sink.lock().push(m)));
+    let over = Arc::new(Mutex::new(Vec::new()));
+    let (sink, ended) = (alerts.clone(), over.clone());
+    mon.set_alert_sink(Arc::new(move |n: StopNotice| {
+        let said = if n.needs_trader { &sink } else { &ended };
+        said.lock().push(n.text);
+    }));
     M {
         mon,
         store,
         db,
         alerts,
+        over,
         gw,
         prices,
         ui,

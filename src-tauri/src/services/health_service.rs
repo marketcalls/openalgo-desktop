@@ -10,6 +10,7 @@
 
 use crate::db::sqlite::monitor::{self as store, AlertRow, HealthRow};
 use crate::error::Result;
+use crate::events::StopNotice;
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Map, Value};
@@ -402,14 +403,24 @@ pub fn order_facts_alert(ctx: &AppState, a: crate::services::order_reconciler::F
     }
 }
 
-/// Alert type and metric of a scalping stop left in place because its
-/// position or exit orders could not be judged safely.
-pub const SCALPING_ALERT: &str = "scalping_protection";
-pub const SCALPING_METRIC: &str = "scalping_protection";
+/// Alert type and metric of a scalping stop or Close that needs the trader:
+/// one per leg, so that two of them are two alerts, or one about every stop.
+fn stop_alert(notice: &StopNotice) -> String {
+    match notice.leg() {
+        Some(leg) => format!("scalping_protection_{}", leg),
+        None => "scalping_protection".to_string(),
+    }
+}
 
-/// Raise the scalping protection alert with the monitor's trader text.
-pub fn scalping_alert(ctx: &AppState, message: String) {
-    raise_fail(ctx, SCALPING_ALERT, SCALPING_METRIC, message);
+/// Raise the alert of a stop or Close with the monitor's trader text, or
+/// resolve it once it is over.
+pub fn scalping_notice(ctx: &AppState, notice: &StopNotice) {
+    let kind = stop_alert(notice);
+    if notice.needs_trader {
+        raise_fail(ctx, &kind, &kind, notice.text.clone());
+    } else {
+        resolve_quietly(ctx, &kind);
+    }
 }
 
 /// Alert type and metric of an OpenScript run whose page has had no answer
@@ -870,7 +881,7 @@ mod tests {
             "automatic_bans",
             "banned_devices_on_network",
             "historify_recovery",
-            SCALPING_METRIC,
+            stop_alert(&StopNotice::default()).as_str(),
             missed_start_alert("openscript_a").as_str(),
         ] {
             assert!(!resolves_itself(m), "{}", m);

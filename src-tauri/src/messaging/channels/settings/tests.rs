@@ -303,3 +303,25 @@ fn every_channel_that_is_on_receives_a_whatsapp_logout_whatever_its_groups() {
         );
     }
 }
+
+/// Web test/test_scalping_stop_alerts.py: a stop that did not close its
+/// position goes to every channel that receives any group.
+#[test]
+fn a_stops_exit_goes_to_every_channel_that_is_on_with_any_group() {
+    for (enabled, groups, expected) in [
+        (true, BTreeSet::from(["gtt_orders"]), true),
+        (true, BTreeSet::new(), false),
+        (false, BTreeSet::from(["gtt_orders"]), false),
+    ] {
+        let channel = ChannelSettings {
+            enabled,
+            categories: groups,
+        };
+        assert_eq!(
+            channel.receives(categories::STOP_EXIT),
+            expected,
+            "{:?}",
+            channel
+        );
+    }
+}

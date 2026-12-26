@@ -254,6 +254,26 @@ impl ExitAttempt {
         self.exits().map(|c| c.signed(c.open_qty())).sum()
     }
 
+    /// The most of a position on `side` (1 long, -1 short) the position book
+    /// can show by what is known here: the one the first exit was sent for,
+    /// and the page's entries since.
+    pub(super) fn most(&self, side: i64) -> i64 {
+        let entries = self.children.iter().filter(|c| c.by == SentBy::Entry);
+        let added = entries.map(|c| (c.signed(c.qty) * side).max(0));
+        (self.net0 * side).max(0) + added.sum::<i64>()
+    }
+
+    /// The part of a position of `net` that neither a working order nor what
+    /// is due now closes: it waits until these orders have no more say.
+    pub(super) fn waiting(&self, net: i64, due: Due) -> i64 {
+        let sent = match due {
+            Due::Send { anew: true, .. } | Due::Flat => return 0,
+            Due::Send { quantity, .. } => quantity,
+            Due::Covered => 0,
+        };
+        ((net + self.open()) * net.signum()).max(0) - sent
+    }
+
     /// The part of the position no exit order was sent for: what may still
     /// be sent.
     pub fn left(&self) -> i64 {

@@ -6,6 +6,7 @@
 //! | `store` | `scalping_sl_state` and `scalping_tracked_symbol` |
 //! | `monitor` | the tick-driven stop / target / trailing monitor |
 //! | `service` | what the `/scalping/api` routes do (validation, orders, exits) |
+//! | `health` | the Health page's alert of a stop that needs the trader |
 //!
 //! Departures from the web, deliberate:
 //!
@@ -26,12 +27,14 @@
 //! bus subscriber, and on app shutdown, once the exits on their way are sent
 //! (`RiskMonitor::finish`).
 
+mod health;
 pub mod monitor;
 pub mod service;
 pub mod store;
 pub mod unconfirmed;
 
-use crate::events::{Event, EventBus, Lane, Subscriber, Topic};
+use crate::events::{Event, Lane, Subscriber, Topic};
+use crate::state::AppState;
 use std::sync::{Arc, Weak};
 
 pub use monitor::{MonitorDeps, RiskMonitor};
@@ -85,11 +88,17 @@ impl Subscriber for Lifecycle {
     }
 }
 
-/// Subscribe the monitor's lifecycle on the bus.
-pub fn register(bus: &EventBus, scalping: &Arc<Scalping>) {
-    bus.subscribe(
+/// Subscribe the monitor's lifecycle and its Health page alerts on the bus.
+pub fn register(ctx: &Arc<AppState>) {
+    ctx.bus.subscribe(
         Arc::new(Lifecycle {
-            monitor: Arc::downgrade(&scalping.monitor),
+            monitor: Arc::downgrade(&ctx.scalping.monitor),
+        }),
+        Lane::Critical,
+    );
+    ctx.bus.subscribe(
+        Arc::new(health::HealthAlerts {
+            ctx: Arc::downgrade(ctx),
         }),
         Lane::Critical,
     );

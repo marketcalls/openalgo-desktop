@@ -121,7 +121,7 @@ impl BookSnapshot {
     /// placement is matched to it in this pass, and the broker's adapter is
     /// told, so that it no longer looks for the order.
     pub fn claim(&self, order_id: &str) {
-        self.owned.lock().insert(order_id.to_string());
+        self.keep(order_id);
         let row = self.rows.iter().find(|r| r.order_id == order_id);
         let tag = row.and_then(|r| r.client_tag.as_deref());
         if let (Some((gateway, RunMode::Live)), Some(tag)) = (&self.source, tag) {

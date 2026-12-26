@@ -6,10 +6,11 @@
 //! ([`due`]). It covers legs without a stop too. It never waits for another
 //! sender: the trader is told who is at work, and nothing is sent.
 
-use super::sending::{Sending, Sent};
+use super::sending::{Halt, Sending, Sent};
+use super::telling::Alert;
 use super::{
-    chunks, due, elapsed_ms, exit_chunk, leg_position, read_error, run_mode, Due, ExitAttempt,
-    Inner, LegExit, LegPosition, RiskMonitor, SentBy, EXIT_RETRY_COOLDOWN_MS,
+    chunks, due, exit_chunk, leg_position, read_error, run_mode, Due, ExitAttempt, Inner, LegExit,
+    LegPosition, RiskMonitor, SentBy,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
@@ -29,7 +30,7 @@ const BOOK_GOOD_MS: i64 = 3_000;
 /// meanwhile tells the trader.
 const ANSWER_WAIT_MS: i64 = 5_000;
 /// The longest a Close waits for the position book.
-const BOOK_WAIT: Duration = Duration::from_secs(5);
+pub(super) const BOOK_WAIT: Duration = Duration::from_secs(5);
 
 /// The right to send exit orders for one leg. Given back when dropped,
 /// however its holder ends; a quit waits for it.
@@ -61,10 +62,18 @@ impl Claim {
     }
 }
 
-/// A leg's key, the reason an alert is raised once for, and its text.
-type Alert = (String, String, String);
-
 impl Inner {
+    /// Exit orders under way cover all of the position the stop `sl`
+    /// protects, so it sends nothing beside them.
+    pub(super) fn covered(&self, key: &str, sl: &SlState) -> bool {
+        let short = sl.side.eq_ignore_ascii_case("SELL");
+        // Orders of another session cover nothing of this stop's position. A
+        // stop saved before sessions were recorded is any session's.
+        let own = |e: &LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
+        let sent = self.attempts.get(key);
+        sent.is_some_and(|e| own(e) && e.attempt.covers(short))
+    }
+
     /// A stop was hit while the broker has not confirmed the Close of its
     /// leg: nothing is sent beside it, and the trader is told once per
     /// Close. Not in the first seconds, when the answer is just on its way.
@@ -106,19 +115,15 @@ impl RiskMonitor {
         now: DateTime<Utc>,
     ) -> Option<Claim> {
         let busy = inner.inflight.contains_key(key) || self.exiting.is_closed();
-        let short = sl.side.eq_ignore_ascii_case("SELL");
-        // Orders of another session cover nothing of this stop's position. A
-        // stop saved before sessions were recorded is any session's.
-        let own = |e: &LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
-        let covered = |e: &LegExit| own(e) && e.attempt.covers(short);
+        let gen = (sl.id, sl.version);
         if busy
             || inner.broken.contains(key)
-            || inner.attempts.get(key).is_some_and(covered)
-            || elapsed_ms(now, inner.last_exit.get(key)) < EXIT_RETRY_COOLDOWN_MS
+            || inner.covered(key, sl)
+            || !inner.may_try(key, gen, now)
         {
             return None;
         }
-        inner.last_exit.insert(key.to_string(), now);
+        inner.begin_try(key, gen, now);
         Some(Claim::take(self, inner, key, SentBy::Stop))
     }
 }
@@ -323,9 +328,14 @@ impl RiskMonitor {
             stop,
             net,
         };
+        // Pressed anew: a refusal told before may be told again.
+        self.inner.lock().forget_told(&leg.key(), &["refused"]);
         let sent = self
             .send_exit(&sending, known.filter(|_| !anew), &parts)
             .await;
+        if let Some(Halt::Refused(why)) = &sent.halt {
+            self.tell_late_refusal(&leg.key(), why);
+        }
         self.ask_for_a_pass();
         Ok(sent)
     }

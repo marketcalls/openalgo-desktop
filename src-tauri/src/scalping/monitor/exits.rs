@@ -3,6 +3,7 @@
 
 use super::closing::Claim;
 use super::sending::{Halt, Sending};
+use super::telling::taker;
 use super::{
     chunks, due, exit_chunk, run_mode, Due, ExitAttempt, ExitOutcome, Flatness, Gen, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
@@ -12,8 +13,20 @@ use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
 use crate::strategy::dispatch::RunMode;
 use crate::strategy::tick_feed::Key;
+use chrono::{DateTime, Utc};
 use serde_json::json;
 use std::sync::Arc;
+
+/// Zero rows this far apart do not count together: the position may have
+/// been opened and closed in between.
+const ZERO_GAP_MS: i64 = 120_000;
+
+/// The zero rows read for a leg, for one saved stop.
+pub(super) struct ZeroRows {
+    gen: Gen,
+    first: DateTime<Utc>,
+    last: DateTime<Utc>,
+}
 
 impl RiskMonitor {
     pub(super) async fn run_exit(
@@ -62,7 +75,7 @@ impl RiskMonitor {
                 );
             }
             ExitOutcome::Refused(msg) => {
-                tracing::error!(
+                tracing::warn!(
                     "Scalping {} exit for {} was refused and the position is still open; it stays protected and will be retried: {}",
                     why,
                     sl.symbol,
@@ -76,7 +89,7 @@ impl RiskMonitor {
                     sl.symbol
                 );
                 // Nothing went out: the new stop decides without a cooldown.
-                self.inner.lock().last_exit.remove(&key);
+                self.inner.lock().tries.remove(&key);
             }
         }
         drop(claim);
@@ -121,15 +134,17 @@ impl RiskMonitor {
             return false;
         }
         let now = self.clock.now();
-        let since = inner
+        // Zero for an earlier stop, or long ago, says nothing about the
+        // position this stop protects now.
+        let first = match inner.zero_since.get(key) {
+            Some(z) if z.gen == gen && (now - z.last).num_milliseconds() < ZERO_GAP_MS => z.first,
+            _ => now,
+        };
+        let last = now;
+        inner
             .zero_since
-            .entry(key.to_string())
-            .or_insert((gen, now));
-        if since.0 != gen {
-            // Zero for an earlier stop says nothing about this one's position.
-            *since = (gen, now);
-        }
-        (now - since.1).num_milliseconds() < BOOK_LAG_GRACE_MS
+            .insert(key.to_string(), ZeroRows { gen, first, last });
+        (now - first).num_milliseconds() < BOOK_LAG_GRACE_MS
     }
 
     /// Exit orders were sent but could not be saved: the trader is told,
@@ -176,6 +191,12 @@ impl RiskMonitor {
     /// (LOG-07), or exit orders sent earlier that could not be read back.
     fn exit_blocked(&self, key: &str, sl: &SlState, mode: RunMode) -> Option<String> {
         if let Err(e) = self.gateway.authorised(mode) {
+            self.tell_not_closed(
+                key,
+                SentBy::Stop,
+                &e,
+                &format!("its exit was not sent: {}", e),
+            );
             return Some(e);
         }
         if let Some(why) = self.owner_refusal(key, sl) {
@@ -212,7 +233,11 @@ impl RiskMonitor {
     /// become hundreds of orders.
     fn exit_orders(&self, key: &str, sl: &SlState, qty: i64) -> Result<Vec<i64>, ExitOutcome> {
         let chunk = exit_chunk(&self.symbols, &self.freeze, &sl.symbol, &sl.exchange, qty)
-            .map_err(ExitOutcome::Refused)?;
+            .map_err(|why| {
+                let what = format!("its exit of {} was not sent: {}", qty, why);
+                self.tell_not_closed(key, SentBy::Stop, &why, &what);
+                ExitOutcome::Refused(why)
+            })?;
         chunks(qty, chunk).map_err(|why| {
             self.alert_once(
                 key,
@@ -253,7 +278,10 @@ impl RiskMonitor {
         let read_at = self.clock.now();
         let (pos, flat) = match self.read_leg(mode, &leg, known.as_ref()).await {
             Ok(r) => r,
-            Err(msg) => return ExitOutcome::Refused(msg),
+            Err(why) => {
+                self.tell_book_unread(key, &why);
+                return ExitOutcome::Refused(why);
+            }
         };
         // This stop's own orders closed it, or zero has to last.
         let own = known.as_ref().is_some_and(|a| a.closed_for(gen));
@@ -276,7 +304,11 @@ impl RiskMonitor {
         if self.other_side(key, gen, sl, net) {
             return ExitOutcome::Refused("The position is on the other side of this stop".into());
         }
-        let (quantity, anew) = match due(known.as_ref(), net, read_at) {
+        let due = due(known.as_ref(), net, read_at);
+        if let Some(a) = &known {
+            self.tell_waiting_part(key, a, a.waiting(net, due), (net, read_at));
+        }
+        let (quantity, anew) = match due {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
                 // What covers it may have ended: ask the order book now.
@@ -309,7 +341,22 @@ impl RiskMonitor {
                 orders: sent.accepted(),
                 unconfirmed: sent.parts.len() - sent.accepted(),
             },
-            Some(Halt::Refused(msg)) => ExitOutcome::Refused(msg),
+            Some(Halt::Refused(ref why)) => {
+                self.inner.lock().exit_refused(key);
+                let what = if first {
+                    format!("{} refused its exit: {}", taker(key), why)
+                } else {
+                    format!(
+                        "{} of {} went out and {} refused the rest: {}",
+                        sent.quantity(),
+                        sent.wanted,
+                        taker(key),
+                        why
+                    )
+                };
+                self.tell_not_closed(key, SentBy::Stop, why, &what);
+                ExitOutcome::Refused(why.clone())
+            }
             Some(Halt::StopGone) if first => ExitOutcome::Stale,
             Some(Halt::StopGone) => {
                 self.alert_once(
@@ -329,7 +376,7 @@ impl RiskMonitor {
                     key,
                     "persist",
                     format!(
-                        "Scalping stop for {}: its exit could not be saved, so {} was not sent. The stop stays; check the disk and the app's data folder, then check the order book at the broker.",
+                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is tried again while the price is beyond the stop. If it does not go through, close the position yourself, a Live one in your broker's app.",
                         sl.symbol,
                         if first { "it" } else { "the rest of it" }
                     ),
@@ -387,8 +434,9 @@ impl RiskMonitor {
             }
         }
         let symkey: Key = (leg.symbol.clone(), leg.exchange.clone());
-        let forgotten = {
+        let (forgotten, troubled) = {
             let mut inner = self.inner.lock();
+            let troubled = inner.troubled.remove(key);
             if inner.states.get(key).map(|l| l.gen) == Some(gen) {
                 inner.states.remove(key);
                 // Its orders ended, and went with its row.
@@ -402,12 +450,12 @@ impl RiskMonitor {
             drop(writers);
             inner.prune();
             let needed = inner.wanted().contains(&symkey);
-            if !needed && inner.subscribed.remove(&symkey) {
-                Some(symkey)
-            } else {
-                None
-            }
+            let unsubscribe = !needed && inner.subscribed.remove(&symkey);
+            (unsubscribe.then_some(symkey), troubled)
         };
+        if troubled {
+            self.tell_closed(key, true);
+        }
         if let (Some(src), Some(k)) = (&self.prices, forgotten) {
             src.unsubscribe(std::slice::from_ref(&k)).await;
         }

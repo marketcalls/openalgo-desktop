@@ -11,14 +11,14 @@ const FAR: &str = "NIFTY06OCT2622100CE";
 const UNDER_WAY: &str = "Your Close is already under way. Nothing was sent for this one.";
 
 /// The app with the trader signed in, order books read only when asked for.
-struct Page {
-    h: H,
+pub(super) struct Page {
+    pub(super) h: H,
     cookie: String,
     csrf: String,
 }
 
 impl Page {
-    async fn open() -> Self {
+    pub(super) async fn open() -> Self {
         let h = H::new().await;
         h.ctx.reconciler.stop();
         let mon = h.ctx.scalping.monitor.clone();
@@ -28,7 +28,7 @@ impl Page {
     }
 
     /// What the broker's position book shows (MIS).
-    fn holds(&self, rows: &[(&str, i64)]) {
+    pub(super) fn holds(&self, rows: &[(&str, i64)]) {
         let rows = rows
             .iter()
             .map(|(s, q)| pos(s, "NFO", "MIS", i32::try_from(*q).unwrap()))
@@ -99,13 +99,13 @@ impl Page {
     }
 
     /// The test contract's stop at 95 is saved.
-    async fn save_stop(&self, mode: &str) {
+    pub(super) async fn save_stop(&self, mode: &str) {
         let scalping = &self.h.ctx.scalping;
         scalping.store.upsert_sl(&leg(mode)).unwrap();
         scalping.monitor.sync().await;
     }
 
-    async fn price(&self, ltp: f64) {
+    pub(super) async fn price(&self, ltp: f64) {
         let mon = &self.h.ctx.scalping.monitor;
         mon.process_tick(OPT, "NFO", ltp).await;
         mon.wait_idle().await;
@@ -160,9 +160,8 @@ impl Page {
     /// The scalping alerts raised on the Health page.
     fn alerts(&self) -> Vec<String> {
         let conn = self.h.ctx.logs.conn().unwrap();
-        let mut st = conn
-            .prepare("SELECT message FROM health_alerts WHERE alert_type = 'scalping_protection'")
-            .unwrap();
+        let sql = "SELECT message FROM health_alerts WHERE alert_type LIKE 'scalping_protection%'";
+        let mut st = conn.prepare(sql).unwrap();
         let rows = st.query_map([], |r| r.get(0)).unwrap();
         rows.map(Result::unwrap).collect()
     }
@@ -354,6 +353,7 @@ async fn a_stop_waits_for_a_close_the_broker_did_not_confirm() {
     p.price_after(6, 94.0).await;
     p.price_after(4, 93.0).await;
     assert_eq!(p.sold(OPT), 65);
+    assert!(within(Duration::from_secs(10), || !p.alerts().is_empty()).await);
     let alerts = p.alerts();
     assert_eq!(alerts.len(), 1, "{alerts:?}");
     assert!(

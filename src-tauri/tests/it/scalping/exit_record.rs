@@ -6,7 +6,7 @@ use super::*;
 
 impl M {
     /// The quantity of every order sent so far, sells negative.
-    fn sent(&self) -> Vec<i64> {
+    pub(super) fn sent(&self) -> Vec<i64> {
         let signed = |o: &OrderPayload| match o.action.as_str() {
             "BUY" => o.quantity,
             _ => -o.quantity,
@@ -20,14 +20,14 @@ impl M {
     }
 
     /// A price `secs` later, judged to the end.
-    async fn price_after(&self, secs: i64, ltp: f64) {
+    pub(super) async fn price_after(&self, secs: i64, ltp: f64) {
         self.clock.advance(chrono::Duration::seconds(secs));
         self.mon.process_tick(OPT, "NFO", ltp).await;
         self.mon.wait_idle().await;
     }
 
     /// The stop saved (again), as the page does it.
-    async fn save_stop(&self) {
+    pub(super) async fn save_stop(&self) {
         self.store.upsert_sl(&leg("live")).unwrap();
         self.mon.sync().await;
     }
@@ -40,7 +40,7 @@ impl M {
     }
 
     /// One order-book read with these rows.
-    async fn order_book(&self, rows: Vec<Value>) {
+    pub(super) async fn order_book(&self, rows: Vec<Value>) {
         self.mon
             .reconcile_book(RunMode::Live, &book(rows, self.clock.now()))
             .await;

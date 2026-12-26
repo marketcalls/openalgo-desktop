@@ -273,6 +273,21 @@ impl BookSnapshot {
         found
     }
 
+    /// When several orders of this read could be the placement and all of
+    /// them have filled: one of them, no matter which (`filled_alike`).
+    pub fn filled_alike<'a>(
+        &'a self,
+        u: &Unconfirmed<'_>,
+        bound: &dyn Fn(&str) -> bool,
+    ) -> Option<&'a BookOrder> {
+        matching::filled_alike(&self.rows, u, bound, self.tags_reported)
+    }
+
+    /// This book order belongs to an order its owner knows by its number.
+    pub(crate) fn keep(&self, order_id: &str) {
+        self.owned.lock().insert(order_id.to_string());
+    }
+
     /// A read whose trade book and positions are already known (tests).
     pub fn with_corroboration(self, c: Corroboration) -> Self {
         let cell = tokio::sync::OnceCell::new();
@@ -1601,6 +1616,33 @@ mod tests {
                 .await,
             Absence::NotPlaced
         );
+    }
+
+    /// An order several rows could be is held, and those reads did not miss
+    /// it: a book read empty for a moment long after does not release it.
+    #[tokio::test]
+    async fn an_unclear_order_is_not_released_by_a_short_absence_later() {
+        let t0 = Utc.with_ymd_and_hms(2026, 10, 7, 4, 30, 0).unwrap();
+        let flat = Corroboration::from_books(
+            &json!({"data": []}),
+            &json!({"data": [{"symbol": "NIFTY24500CE", "exchange": "NFO", "product": "NRML", "quantity": 0}]}),
+        );
+        let at = |s: i64| t0 + chrono::Duration::seconds(s);
+        let live = AbsenceTracker::new();
+        let order = Unconfirmed {
+            net_before: Some(0),
+            ..u(None)
+        };
+        assert!(live.hold("l", "7", &order, at(0)));
+        let late = LIVE_RELEASE_SECS + 60;
+        assert!(!live.hold("l", "7", &order, at(late)), "told once");
+        for i in 1..=ABSENT_READS {
+            let read = at(late + i64::from(i) * ABSENT_SPAN_SECS);
+            let b = BookSnapshot::new(vec![], read).with_corroboration(flat.clone());
+            let verdict = live.judge("l", "7", RunMode::Live, &b, &order).await;
+            assert_ne!(verdict, Absence::NotPlaced);
+        }
+        assert_eq!(live.held()[0].since, at(0));
     }
 
     /// Review P1-2: a Live release needs the broker's position to be what

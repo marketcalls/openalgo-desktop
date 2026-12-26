@@ -251,6 +251,10 @@ impl RiskMonitor {
             // says nothing now, and the trader has nothing to decide.
             self.absence.forget(&akey);
         }
+        match state {
+            Some(_) => self.tell_answered(&leg.key()),
+            None => self.refused_after_all(&leg.key()),
+        }
         saved == Saved::Yes
     }
 

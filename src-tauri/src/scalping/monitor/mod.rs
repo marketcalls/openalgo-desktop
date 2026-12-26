@@ -13,7 +13,8 @@
 //!   hold that found it, so concurrent ticks produce exactly one exit. The
 //!   trader's Close holds the same claim, so a stop and a Close, or two
 //!   Closes, never send beside each other. A refused exit releases the claim
-//!   and leaves the leg managed; it is retried after a short cooldown.
+//!   and leaves the leg managed; it is retried after a pause that grows from
+//!   3 seconds to a minute, and the trader is told once per cause.
 //! * **Protection stays until the position is flat** (LOG-05, a deliberate
 //!   departure: the web clears on acceptance). An exit is an attempt with
 //!   child orders, a Close's included, recorded in memory and on the leg's
@@ -57,7 +58,8 @@
 //! leg flat and the exit attempt; `record`: the attempts read back and kept;
 //! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
 //! clearing; `sending`: an exit's orders; `reconcile`: following them in the
-//! broker's book.
+//! broker's book; `retries`: the pauses between tries; `telling`: what the
+//! trader hears.
 
 use super::store::{ExitLeg, SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -87,7 +89,9 @@ mod consumer;
 mod exits;
 mod reconcile;
 mod record;
+mod retries;
 mod sending;
+mod telling;
 mod writes;
 
 pub use attempt::*;
@@ -103,7 +107,8 @@ use record::LegExit;
 pub const PERSIST_THROTTLE_MS: i64 = 1500;
 /// Debounce on browser pushes of a trailing move.
 pub const EMIT_THROTTLE_MS: i64 = 1000;
-/// Retry spacing for a leg whose exit keeps being refused.
+/// The pause before an exit is tried again; it grows while the orders are
+/// refused (`retries`).
 pub const EXIT_RETRY_COOLDOWN_MS: i64 = 3000;
 /// How long a leg whose exit orders have all filled waits for the position
 /// book to show it before the book is taken as it stands.
@@ -262,7 +267,8 @@ struct Inner {
     attempts: HashMap<String, LegExit>,
     /// The attempts were read back from the rows since the start.
     loaded: bool,
-    last_exit: HashMap<String, DateTime<Utc>>,
+    /// Each stop's tries since it was hit (`retries`).
+    tries: HashMap<String, retries::Tries>,
     last_persist: HashMap<String, DateTime<Utc>>,
     last_emit: HashMap<String, DateTime<Utc>>,
     /// Legs whose stored exit orders could not be read: no exit is sent
@@ -270,11 +276,12 @@ struct Inner {
     broken: HashSet<String>,
     /// Alerts already raised, per leg and reason (once each).
     alerted: HashSet<String>,
-    /// When a leg its stop's own exit orders did not close first read as a
-    /// zero row, and for which stop: a fresh entry's row can lag the book, so
-    /// zero is flat only after BOOK_LAG_GRACE_MS of zero reads (review P1-4),
-    /// which start again for a stop saved since.
-    zero_since: HashMap<String, (Gen, DateTime<Utc>)>,
+    /// Legs the trader was alerted about and not yet told that it is over.
+    troubled: HashSet<String>,
+    /// The zero rows of a leg its stop's own exit orders did not close: a
+    /// fresh entry's row can lag the book, so zero is flat only after
+    /// BOOK_LAG_GRACE_MS of zero reads (review P1-4).
+    zero_since: HashMap<String, exits::ZeroRows>,
     /// Legs cleared and attempts ended so far. A sync installs a read of the
     /// rows only if there was none while it ran (see `install`).
     clears: u64,
@@ -297,7 +304,7 @@ impl Inner {
 
     fn prune(&mut self) {
         let keys: HashSet<String> = self.states.keys().cloned().collect();
-        self.last_exit.retain(|k, _| keys.contains(k));
+        self.tries.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.last_emit.retain(|k, _| keys.contains(k));
         self.broken.retain(|k| keys.contains(k));
@@ -310,11 +317,13 @@ impl Inner {
             let leg = k.split('|').next().unwrap_or_default();
             keys.contains(leg) || sent.contains_key(leg)
         });
+        self.troubled
+            .retain(|k| keys.contains(k) || sent.contains_key(k));
     }
 }
 
-/// Where the monitor's trader alerts go (the Health page in the app).
-pub type MonitorAlert = Arc<dyn Fn(String) + Send + Sync>;
+/// Where the monitor's trader notices go (the event bus in the app).
+pub type MonitorAlert = Arc<dyn Fn(crate::events::StopNotice) + Send + Sync>;
 
 /// How many reads of the stops one sync makes while legs keep being
 /// cleared under it, before it leaves the rest to the next sync.
@@ -413,31 +422,6 @@ impl RiskMonitor {
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
         })
-    }
-
-    /// Send trader alerts here (set once, by the app).
-    pub fn set_alert_sink(&self, sink: MonitorAlert) {
-        let _ = self.alert.set(sink);
-    }
-
-    /// Raise a trader alert once per leg and reason.
-    fn alert_once(&self, key: &str, reason: &str, message: String) {
-        if self
-            .inner
-            .lock()
-            .alerted
-            .insert(format!("{}|{}", key, reason))
-        {
-            self.alert(message);
-        }
-    }
-
-    /// Raise a trader alert.
-    fn alert(&self, message: String) {
-        tracing::error!("{}", message);
-        if let Some(a) = self.alert.get() {
-            a(message);
-        }
     }
 
     /// The position book for `mode`, read again (bounded) while it does
@@ -632,7 +616,7 @@ impl RiskMonitor {
             + i.inflight.len()
             + i.on_their_way.len()
             + i.attempts.len()
-            + i.last_exit.len()
+            + i.tries.len()
             + i.last_persist.len()
             + i.last_emit.len()
             + i.writers.len()
@@ -695,6 +679,7 @@ impl RiskMonitor {
         };
         self.after_restore(restored).await;
         self.forget_absent_of_others();
+        self.tell_held_back();
         if let Some(src) = &self.prices {
             if !add.is_empty() {
                 let taken = src.subscribe(&add).await;
@@ -831,6 +816,8 @@ impl RiskMonitor {
             // The claim, written in the same hold as the check.
             for (key, gen, sl, reason) in breached {
                 alerts.extend(inner.close_unanswered(&key, &sl, now));
+                alerts.extend(inner.exit_rests(&key, &sl, now));
+                alerts.extend(self.held_back(inner, &key, &sl));
                 if let Some(claim) = self.claim_breach(inner, &key, &sl, now) {
                     exits.push((claim, gen, sl, reason));
                 }
