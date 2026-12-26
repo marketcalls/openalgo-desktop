@@ -455,6 +455,22 @@ async fn close_all_names_a_protected_position_the_book_does_not_show() {
     assert_eq!(p.sold(PUT), 65);
 }
 
+/// B:B10. The stop's exit is accepted and the book is late: Close on the
+/// Positions page and a Flow's Close Position sell nothing more.
+#[tokio::test]
+async fn the_other_ways_to_close_one_position_ask_the_stop_too() {
+    use openalgo_desktop_lib::services::order_service::{close_one_position, Route};
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65)]);
+    p.save_stop("live").await;
+    p.price(94.0).await;
+    let position = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "strategy": "t"});
+    let r = close_one_position(&p.h.ctx, &position, Route::API).await;
+    assert_eq!(p.sold(OPT), 65, "{}", r.body);
+    let (_, b) = p.post("/close_position", position).await;
+    assert_eq!(p.sold(OPT), 65, "{b}");
+}
+
 /// B:X2. A Close that made the position flat takes its stop with it: no
 /// price beyond the stop is needed, and no later position meets it.
 #[tokio::test]

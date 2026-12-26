@@ -1,13 +1,15 @@
-//! The trader's Close: a row, Close All and F6 on the page. All of them go
+//! The trader's Close: a row, Close All and F6 on the page, and a Close from
+//! elsewhere in the app of a position the terminal manages. All of them go
 //! through the monitor (`monitor::closing`), which sends one exit per
 //! position; here its outcome becomes the page's answer.
 
 use super::orders::OrderFields;
-use super::{err, mode_name};
+use super::{err, is_order_exchange, mode_name};
 use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
 use crate::scalping::unconfirmed::{self, NOT_CONFIRMED};
 use crate::services::core::Reply;
+use crate::services::order_service::NO_OPEN_POSITION;
 use crate::state::AppState;
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -97,6 +99,43 @@ async fn close_one_listed(ctx: &AppState, leg: &ExitLeg, book: &mut Positions) -
         Err(NotClosed::Missing(_)) if !monitor.manages(leg).await => None,
         Err(why) => Some(not_closed(why)),
     }
+}
+
+/// Close one position asked for elsewhere in the app (the Positions page, a
+/// Flow) when the terminal manages it: it has a stop here, or exit orders of
+/// it are still followed. Answered as a smart order to zero is. `None`: the
+/// terminal has nothing to do with it.
+pub(crate) async fn close_managed(
+    ctx: &AppState,
+    analyze: bool,
+    (symbol, exchange, product): (&str, &str, &str),
+) -> Option<Reply> {
+    let (exchange, product) = (exchange.to_uppercase(), product.to_uppercase());
+    if !is_order_exchange(&exchange) {
+        return None;
+    }
+    let monitor = &ctx.scalping.monitor;
+    let leg = monitor.exit_leg(mode_name(analyze), symbol, &exchange, &product);
+    if !monitor.manages(&leg).await {
+        return None;
+    }
+    if let Some(r) = refuse_repeat(ctx, &leg) {
+        return Some(r);
+    }
+    Some(match monitor.close(&leg, None, None).await {
+        Ok(sent) => {
+            let mut r = answer(&leg, &sent);
+            let first = sent.parts.first().and_then(|p| p.order_id.clone());
+            if let (true, Some(id), Some(body)) = (r.is_success(), first, r.body.as_object_mut()) {
+                body.insert("orderid".into(), json!(id));
+            }
+            r
+        }
+        Err(NotClosed::Flat(_)) => {
+            Reply::ok(json!({"status": "success", "message": NO_OPEN_POSITION}))
+        }
+        Err(why) => not_closed(why),
+    })
 }
 
 fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {

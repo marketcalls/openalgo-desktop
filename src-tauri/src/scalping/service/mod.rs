@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 mod closes;
 mod orders;
 
+pub(crate) use closes::close_managed;
 pub use orders::*;
 
 pub const VALID_ACTIONS: &[&str] = &["BUY", "SELL"];
