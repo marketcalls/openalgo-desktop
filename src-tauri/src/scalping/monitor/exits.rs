@@ -255,11 +255,14 @@ impl RiskMonitor {
     /// The leg a stop's exit is for. A Live one's orders are the session's
     /// they go through now, whose stop it is (`owner_refusal`): the row names
     /// no account, or another name for the same one, when it was saved before
-    /// accounts were recorded as they are now.
+    /// accounts were recorded as they are now. A session that names no
+    /// account itself takes nothing away from what the row says: the books
+    /// of another account must not settle this stop (LOG-07).
     fn leg_of_stop(&self, sl: &SlState) -> ExitLeg {
         let mut leg = ExitLeg::of(sl);
         let session = LiveOwner::active(self.gateway.as_ref());
-        if let Some(session) = session.filter(|_| sl.mode == MODE_LIVE) {
+        let named = |s: &LiveOwner| sl.mode == MODE_LIVE && !s.account.is_empty();
+        if let Some(session) = session.filter(named) {
             leg.owner = session;
         }
         leg
