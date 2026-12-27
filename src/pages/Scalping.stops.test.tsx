@@ -108,6 +108,18 @@ const held = (quantity: number, over: object = {}) => ({
   ...over,
 })
 
+/** A trade of today as the trade book gives it. */
+const fill = (symbol: string, action: string, quantity: number, average_price: string) => ({
+  symbol,
+  exchange: 'NFO',
+  product: 'NRML',
+  action,
+  quantity,
+  average_price,
+  orderid: `${symbol}-${action}`,
+  timestamp: '',
+})
+
 /** An answer that is an error, as the page's requests throw it. */
 const failure = (status: number, data: object) => ({
   message: `Request failed with status code ${status}`,
@@ -481,16 +493,6 @@ describe('The book a row comes from', () => {
 })
 
 describe('The trades of the day, while they are not read', () => {
-  const fill = (symbol: string, action: string, quantity: number, average_price: string) => ({
-    symbol,
-    exchange: 'NFO',
-    product: 'NRML',
-    action,
-    quantity,
-    average_price,
-    orderid: `${symbol}-${action}`,
-    timestamp: '',
-  })
   // Half of the call is still held, and the put is flat: -1780.50 and -2250.00
   // are booked, and 102.00 is open.
   const fills = [
@@ -596,6 +598,8 @@ describe('Positions that could not be read', () => {
     new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 60_000 } } })
   const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   const closeButton = () => screen.queryByRole('button', { name: 'Close' })
+  const shortestWait = (asked: number[]) =>
+    Math.min(...asked.slice(1).map((at, i) => at - asked[i]))
 
   /** The page, opened again while `read` fails, and the times at which it was asked. */
   async function openedAgainFailing(read: typeof trading.getPositions) {
@@ -623,8 +627,7 @@ describe('Positions that could not be read', () => {
     const { asked } = await openedAgainFailing(read)
     await pass(16_000)
     expect(asked.length).toBeGreaterThanOrEqual(3)
-    const waits = asked.slice(1).map((at, i) => at - asked[i])
-    expect(Math.min(...waits)).toBeGreaterThanOrEqual(5_000)
+    expect(shortestWait(asked)).toBeGreaterThanOrEqual(5_000)
     expect(screen.getByText(NOT_READ)).toBeInTheDocument()
     expect(closeButton()).not.toBeInTheDocument()
 
@@ -641,6 +644,68 @@ describe('Positions that could not be read', () => {
     const calls = read.mock.calls.length
     await pass(20_000)
     expect(read).toHaveBeenCalledTimes(calls)
+  })
+
+  it.each([
+    ['positions', trading.getPositions],
+    ['scalping list', scalping.getTracked],
+  ])('are never shown with older trades once the %s is there', async (_name, read) => {
+    const mtm = () => screen.getByText('MTM:')
+    const fills = [fill(CE, 'BUY', 150, '83.74'), fill(CE, 'SELL', 75, '60.00')]
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openedAgainFailing(read)
+    await pass(1_000)
+    const [trades, orders] = [trading.getTrades, trading.getOrders].map((list) => list.mock.calls)
+    const [tradesBefore, ordersBefore] = [trades.length, orders.length]
+
+    // The other half is sold in the broker's own app, and no event tells the page.
+    const slow = later()
+    trading.getTrades.mockReturnValue(slow.promise)
+    nowHeld()
+    nowTracked(CE)
+    await pass(6_000)
+    // A Close sells what its row shows, so there is none for what is sold.
+    expect(closeButton()).not.toBeInTheDocument()
+    expect(mtm()).toHaveTextContent('MTM: --')
+    expect(screen.getByText('No open positions. Reading your trades')).toBeInTheDocument()
+    expect([trades.length, orders.length]).toEqual([tradesBefore + 1, ordersBefore + 1])
+
+    // Nor does a read that fails bring the older ones back.
+    trading.getTrades.mockRejectedValue(new Error('Network Error'))
+    await act(async () => slow.refuse(new Error('Network Error')))
+    await pass(2_000)
+    expect(screen.getByText(/^No open positions\. Your trades could not be read/)).toBeVisible()
+    expect(mtm()).toHaveTextContent('MTM: --')
+
+    trading.getTrades.mockImplementation(async () =>
+      book([...fills, { ...fill(CE, 'SELL', 75, '50.00'), orderid: 'at the broker' }])
+    )
+    await act(async () => events.readBooks())
+    await pass(1_000)
+    // Bought for 12561.00, sold for 4500.00 and 3750.00.
+    expect(mtm()).toHaveTextContent('MTM: -4311.00')
+  })
+
+  it('are not asked for sooner when the scalping list comes back first', async () => {
+    const list = scalping.getTracked.getMockImplementation()
+    scalping.getTracked.mockRejectedValue(new Error('Network Error'))
+    if (list) scalping.getTracked.mockImplementationOnce(list)
+    const { asked } = await openedAgainFailing(trading.getPositions)
+    await pass(1_000)
+    nowTracked(CE)
+    await pass(10_000)
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    expect(shortestWait(asked)).toBeGreaterThanOrEqual(5_000)
+  })
+
+  it('are the only ones that have the other lists read twice', async () => {
+    await openPage([held(75)], retryingCache())
+    await screen.findByRole('button', { name: 'Close' })
+    await pause()
+    const { getPositions, getOrders, getTrades } = trading
+    for (const read of [getPositions, getOrders, getTrades, scalping.getTracked]) {
+      expect(read).toHaveBeenCalledTimes(1)
+    }
   })
 
   it('are not read again once the page is left', async () => {

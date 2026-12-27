@@ -203,7 +203,9 @@ close. If they cannot be read it says so, never that you hold nothing, and asks
 for them again by itself, at most every 5 seconds, until they are read or you
 leave the page. F6 is no way around this: it closes what the same position book
 shows, so while that cannot be read F6 closes nothing. If a position cannot
-wait, close it in your broker's own app.
+wait, close it in your broker's own app. When the positions come back, the page
+reads the orders and the trades again too, as those from before do not have such
+a close. Until the trades are there, R. P&L and the MTM show `--`.
 
 The Order Book and Trade Book tabs say "Reading your orders" and "Reading your
 trades" in the same way, and say so when they could not be read. Open the page

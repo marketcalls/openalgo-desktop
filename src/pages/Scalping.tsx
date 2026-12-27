@@ -473,30 +473,39 @@ export default function Scalping() {
   // Desktop: a Close is sent from these rows, so they are only ever this mode's
   // (bookOf) and read since the page has shown it (useModePeriod).
   const period = useModePeriod(appMode)
+  const listKey = (list: string) => ['scalping', list, appMode, period]
   const positionsRead = useQuery({
-    ...readUntilKnown(queryClient, ['scalping', 'positions', appMode, period]),
-    queryFn: async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
+    ...readUntilKnown(
+      queryClient,
+      listKey('positions'),
+      async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
+      [listKey('orders'), listKey('trades')]
+    ),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
   const ordersRead = useQuery({
-    queryKey: ['scalping', 'orders', appMode, period],
+    queryKey: listKey('orders'),
     queryFn: async () => bookOf(await tradingApi.getOrders(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
   const tradesRead = useQuery({
-    queryKey: ['scalping', 'trades', appMode, period],
+    queryKey: listKey('trades'),
     queryFn: async () => bookOf(await tradingApi.getTrades(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
   // The scalping list: instruments this terminal has traded (scopes the book to
   // the scalping strategy, since broker positions carry no strategy tag).
-  const trackedRead = useQuery({
-    ...readUntilKnown(queryClient, ['scalping', 'tracked', appMode, period]),
-    queryFn: async () => bookOf(await scalpingApi.getTracked(), appMode),
-  })
+  const trackedRead = useQuery(
+    readUntilKnown(
+      queryClient,
+      listKey('tracked'),
+      async () => bookOf(await scalpingApi.getTracked(), appMode),
+      [listKey('positions'), listKey('orders'), listKey('trades')]
+    )
+  )
   const { data: posResp } = positionsRead
   const { data: ordResp } = ordersRead
   const { data: trdResp } = tradesRead
