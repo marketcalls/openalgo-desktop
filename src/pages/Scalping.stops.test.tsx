@@ -588,6 +588,81 @@ describe('The trades of the day, while they are not read', () => {
   })
 })
 
+describe('Positions that could not be read', () => {
+  const NOT_READ =
+    "Your positions could not be read, so none are shown. OpenAlgo tries again every few seconds. If a position cannot wait, close it in your broker's own app."
+  /** With the app's own retry, one second after a read that failed. */
+  const retryingCache = () =>
+    new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 60_000 } } })
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const closeButton = () => screen.queryByRole('button', { name: 'Close' })
+
+  /** The page, opened again while `read` fails, and the times at which it was asked. */
+  async function openedAgainFailing(read: typeof trading.getPositions) {
+    const cache = retryingCache()
+    const before = await openPage([held(75)], cache)
+    await screen.findByRole('button', { name: 'Close' })
+    before.unmount()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const asked: number[] = []
+    read.mockImplementation(async () => {
+      asked.push(Date.now())
+      throw new Error('Network Error')
+    })
+    return { asked, page: await showPage(cache) }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['positions', trading.getPositions, () => nowHeld(held(75))],
+    ['scalping list', scalping.getTracked, () => nowTracked(CE)],
+  ])('are read again by themselves until the %s is there', async (_name, read, answers) => {
+    const { asked } = await openedAgainFailing(read)
+    await pass(16_000)
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    const waits = asked.slice(1).map((at, i) => at - asked[i])
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(5_000)
+    expect(screen.getByText(NOT_READ)).toBeInTheDocument()
+    expect(closeButton()).not.toBeInTheDocument()
+
+    // What to do stays on the page while they are asked for again.
+    const slow = later()
+    read.mockReturnValue(slow.promise)
+    await pass(6_000)
+    expect(screen.getByText(NOT_READ)).toBeInTheDocument()
+
+    answers()
+    await act(async () => slow.refuse(new Error('Network Error')))
+    await pass(6_000)
+    expect(closeButton()).toBeInTheDocument()
+    const calls = read.mock.calls.length
+    await pass(20_000)
+    expect(read).toHaveBeenCalledTimes(calls)
+  })
+
+  it('are not read again once the page is left', async () => {
+    const { asked, page } = await openedAgainFailing(trading.getPositions)
+    await pass(6_000)
+    expect(asked.length).toBeGreaterThanOrEqual(2)
+    page.unmount()
+    const before = asked.length
+    await pass(20_000)
+    expect(asked).toHaveLength(before)
+  })
+
+  it('are not looked for at the broker in Analyzer', async () => {
+    bothIn('analyzer')
+    trading.getPositions.mockRejectedValue(new Error('Network Error'))
+    await showPage(appCache())
+    expect(await screen.findByText(/^Your positions could not be read/)).toHaveTextContent(
+      /tries again every few seconds\.$/
+    )
+  })
+})
+
 describe('Close on a row', () => {
   it('holds up no Close of the same contract in the other mode', async () => {
     await openPage([held(75)])

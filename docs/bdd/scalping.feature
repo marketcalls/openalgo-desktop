@@ -293,6 +293,17 @@ Feature: The scalping terminal
     When its positions cannot be read
     Then the page says so and does not say that there are no positions
 
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are read again by themselves until the %s is there"
+  # Test: src/pages/Scalping.stops.test.tsx "are not read again once the page is left"
+  # Test: src/pages/Scalping.stops.test.tsx "are not looked for at the broker in Analyzer"
+  @FR-SCL-43
+  Scenario: Positions that could not be read are asked for again
+    Given the page is opened while the broker's position book cannot be read
+    When the trader waits on the page
+    Then the positions are asked for again, at most every 5 seconds, until they are read
+    And the page says meanwhile to close a position that cannot wait in the broker's own app
+
   # Setting stops
 
   # Source: src/lib/scalpingPredefinedStop.ts

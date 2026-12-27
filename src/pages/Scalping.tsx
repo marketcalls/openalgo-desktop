@@ -55,7 +55,7 @@ import {
   predefinedLevels,
 } from '@/lib/scalpingPredefinedStop'
 import { priceDecimals } from '@/lib/scalpingPrice'
-import { notRead } from '@/lib/scalpingReads'
+import { notRead, readUntilKnown } from '@/lib/scalpingReads'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { bookOf } from '@/lib/trading/bookMode'
@@ -108,6 +108,8 @@ const closeName = (mode: AppMode, row: ScalpingPositionRow) =>
   `${mode}:${slKey(row.symbol, row.exchange, row.product)}`
 // Desktop: what the trader can do about a list that could not be read.
 const OPEN_AGAIN = 'Open this page again to try once more.'
+const TRIED_AGAIN = 'OpenAlgo tries again every few seconds.'
+const CLOSE_AT_BROKER = " If a position cannot wait, close it in your broker's own app."
 const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
@@ -472,7 +474,7 @@ export default function Scalping() {
   // (bookOf) and read since the page has shown it (useModePeriod).
   const period = useModePeriod(appMode)
   const positionsRead = useQuery({
-    queryKey: ['scalping', 'positions', appMode, period],
+    ...readUntilKnown(queryClient, ['scalping', 'positions', appMode, period]),
     queryFn: async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
@@ -492,7 +494,7 @@ export default function Scalping() {
   // The scalping list: instruments this terminal has traded (scopes the book to
   // the scalping strategy, since broker positions carry no strategy tag).
   const trackedRead = useQuery({
-    queryKey: ['scalping', 'tracked', appMode, period],
+    ...readUntilKnown(queryClient, ['scalping', 'tracked', appMode, period]),
     queryFn: async () => bookOf(await scalpingApi.getTracked(), appMode),
   })
   const { data: posResp } = positionsRead
@@ -501,7 +503,11 @@ export default function Scalping() {
   const { data: trackedResp } = trackedRead
   // Desktop: what has not been read is not known, never "none". Each list is
   // scoped to the scalping list, so without that one none of them is known.
-  const positionsUnread = notRead('positions', [positionsRead, trackedRead], OPEN_AGAIN)
+  const positionsUnread = notRead(
+    'positions',
+    [positionsRead, trackedRead],
+    TRIED_AGAIN + (appMode === 'live' ? CLOSE_AT_BROKER : '')
+  )
   const ordersUnread = notRead('orders', [ordersRead, trackedRead], OPEN_AGAIN)
   const tradesUnread = notRead('trades', [tradesRead, trackedRead], OPEN_AGAIN)
   const positionsKnown = positionsUnread === null
