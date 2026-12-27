@@ -5,23 +5,30 @@
 //! a credential only as a `{{placeholder}}` the trader fills in there. What
 //! counts as one written out:
 //!
-//! - a value under a credential's name (`password`, `X-Api-Key`,
-//!   `Authorization`), or the value a node gives a variable of such a name;
+//! - a value under a credential's name ([`names`]), the value a node gives a
+//!   variable of such a name, or one inside an object of such a name;
 //! - a value shaped like a key, wherever it is;
 //! - either of those inside text: JSON written as a string, as an
 //!   httpRequest's `headers` and `body` are, `api_key=...` in an address,
 //!   or a password before the `@` of one.
 //!
-//! A node's own id and its connections are left alone: the editor makes
-//! long ones, and they are names, not values.
+//! A placeholder excuses only itself: what is written beside it is judged
+//! like any other value. A node's own id and its connections are left alone:
+//! the editor makes long ones, and they are names, not values.
 
-use crate::agent::redact::{holds_key_shape, is_credential, is_secret_key, REDACTED};
-use regex::Regex;
+use crate::agent::redact::{holds_key_shape, REDACTED};
+use names::Named;
+use regex::{Captures, Regex};
 use serde_json::{Map, Value};
+use std::borrow::Cow;
 use std::sync::LazyLock;
 
+mod names;
+#[cfg(test)]
+mod tests;
+
 /// A node's and a connection's own names in the graph.
-const WIRING: [&str; 6] = [
+const WIRING: &[&str] = &[
     "id",
     "type",
     "source",
@@ -31,75 +38,245 @@ const WIRING: [&str; 6] = [
 ];
 
 /// What names a `value` it stands beside, a variable node's first.
-const NAMED_BY: [&str; 3] = ["variableName", "name", "key"];
+const NAMED_BY: &[&str] = &["variableName", "name", "key"];
 
 /// How many layers of JSON written as text are read inside one another.
 const MAX_TEXT_LAYERS: usize = 4;
 
-/// `name=value`, `name: value` and `"name": "value"` in text, the name
-/// holding a word a credential's does and the value long enough to be one.
-static NAMED_VALUE: LazyLock<Option<Regex>> = LazyLock::new(|| {
-    Regex::new(
-        r#"(?ix)
-        ( [a-z0-9_.\-]{0,64}
-          (?: api[_-]?key | secret | token | passw | pwd | credential
-            | authorization | cookie | passphrase | totp | jkey | mpin )
-          [a-z0-9_.\-]{0,64} )
-        ["']? \s* [=:] \s*
-        (?: (?: basic | bearer | digest | token ) \s+ )?
-        (?: "([^"\n]{6,})" | '([^'\n]{6,})' | ([^\s"'&,;]{6,}) )"#,
-    )
-    .ok()
-});
+/// The longest value read after a name in text, in bytes.
+const MAX_VALUE_BYTES: usize = 4096;
+
+/// Stands for a whole placeholder in text being searched.
+const FILLED_IN: char = '\u{FFFC}';
+
+type Pattern = LazyLock<Option<Regex>>;
+
+/// A complete placeholder, as Flow reads one.
+static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[^{}]+\}\}").ok());
+
+/// A quoted string of JSON, or a placeholder outside one.
+static QUOTED_OR_PLACEHOLDER: Pattern =
+    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*"|\{\{[^{}]+\}\}"#).ok());
+
+/// The words before the value of an `Authorization`.
+static SCHEME: Pattern =
+    LazyLock::new(|| Regex::new(r"(?i)^(?:\s*(?:basic|bearer|digest|token)\b[\s:]*)+").ok());
+
+/// A name and what joins it to its value: `name=`, `name: `, `"name": `.
+static NAME: Pattern =
+    LazyLock::new(|| Regex::new(r#"(?i)([a-z_][a-z0-9_.\-]{0,63})["']?[ \t]*[=:][ \t]*"#).ok());
+
+/// The value after a name: quoted, or one word with a known scheme before it.
+static VALUE: Pattern =
+    LazyLock::new(|| value_after(r#"(?:(?:basic|bearer|digest|token)[ \t]+)?[^\s"'&,;]+"#));
+
+/// The value of an `Authorization`, which opens with any scheme.
+static AUTHORIZATION: Pattern = LazyLock::new(|| value_after(r#"(?:[a-z\-]+[ \t]+)?[^\s"'&,;]+"#));
+
+/// The value of a `Cookie`: the rest of the line.
+static COOKIE: Pattern = LazyLock::new(|| value_after(r"[^\r\n]+"));
 
 /// A password in an address: `scheme://user:password@host`.
-static ADDRESS_PASSWORD: LazyLock<Option<Regex>> =
-    LazyLock::new(|| Regex::new(r"://[^/\s:@]+:([^/\s@]+)@").ok());
+static ADDRESS_PASSWORD: Pattern = LazyLock::new(|| Regex::new(r"://[^/\s:@]*:([^/\s@]+)@").ok());
+
+/// An address up to its path, and the path.
+static ADDRESS_PATH: Pattern =
+    LazyLock::new(|| Regex::new(r#"(://[^/\s"'<>?#]*)(/[^\s"'<>?#]*)"#).ok());
+
+/// A value where the text starts: quoted, or `bare`.
+fn value_after(bare: &str) -> Option<Regex> {
+    Regex::new(&format!(r#"(?i)^(?:"([^"\n]*)|'([^'\n]*)|({}))"#, bare)).ok()
+}
 
 /// Replace every credential written out in a workflow with `[redacted]`.
 /// Answers where each one was, such as `nodes[1].data.headers.Authorization`.
 pub fn take_out(workflow: &mut Map<String, Value>) -> Vec<String> {
     let mut search = Search::default();
-    for part in ["description", "nodes", "edges"] {
-        match workflow.get_mut(part) {
-            Some(Value::Array(items)) => {
+    for (part, value) in workflow {
+        match value {
+            Value::Array(items) if part == "nodes" || part == "edges" => {
                 for (i, item) in items.iter_mut().enumerate() {
                     search.item(item, &format!("{}[{}]", part, i));
                 }
             }
-            Some(other) => search.walk(other, part, part),
-            None => {}
+            other => search.walk(other, part, names::kind(part)),
         }
     }
     search.found
 }
 
-/// Whether text that could not be read as a workflow holds one.
+/// Whether text that is not JSON holds one.
 pub fn in_text(text: &str) -> bool {
-    let named = NAMED_VALUE.as_ref().is_some_and(|p| {
-        p.captures_iter(text).any(|c| {
-            let value = c
-                .get(2)
-                .or(c.get(3))
-                .or(c.get(4))
-                .map_or("", |m| m.as_str());
-            // `Bearer {{ api_token }}`: the scheme's own word is no value.
-            let scheme = ["bearer", "digest"]
-                .iter()
-                .any(|w| value.eq_ignore_ascii_case(w));
-            !scheme && written_out(&c[1], value)
-        })
+    let text = replaced(&PLACEHOLDER, text, |_| FILLED_IN.to_string());
+    let address = ADDRESS_PASSWORD.as_ref().is_some_and(|p| {
+        p.captures_iter(&text)
+            .any(|c| written_out(Named::Credential, &c[1]))
     });
-    let address = ADDRESS_PASSWORD
-        .as_ref()
-        .is_some_and(|p| p.captures_iter(text).any(|c| !c[1].contains("{{")));
-    named || address || holds_key_shape(text)
+    address || beside_its_name(&text) || holds_key_shape(&without_path_ids(&text))
 }
 
-/// Whether `value` under `name` is a credential in full rather than a
+/// `text` with each match of `pattern` replaced.
+fn replaced<'t>(
+    pattern: &Pattern,
+    text: &'t str,
+    with: impl Fn(&Captures<'_>) -> String,
+) -> Cow<'t, str> {
+    match pattern.as_ref() {
+        Some(p) => p.replace_all(text, |c: &Captures<'_>| with(c)),
+        None => Cow::Borrowed(text),
+    }
+}
+
+/// Whether text gives a credential's name a value: `app_key=...`. A value
+/// that is let through is read again for names: `url: https://x?app_key=...`.
+fn beside_its_name(text: &str) -> bool {
+    let Some(pattern) = NAME.as_ref() else {
+        return false;
+    };
+    let mut from = 0;
+    // Where the last cookie's line ends: a cookie inside it is judged.
+    let mut cookies_until = 0;
+    while let Some(found) = pattern.captures_at(text, from) {
+        from = found.get(0).map_or(text.len(), |whole| whole.end());
+        let name = found[1].to_ascii_lowercase();
+        let named = names::kind(&found[1]);
+        let is_cookie = name.contains("cookie");
+        if named == Named::Data || (is_cookie && from < cookies_until) {
+            continue;
+        }
+        let shape = if is_cookie {
+            &COOKIE
+        } else if name.contains("authorization") {
+            &AUTHORIZATION
+        } else {
+            &VALUE
+        };
+        let value = value_at(shape, &text[from..]);
+        if is_long(value) && written_out(named, value) {
+            return true;
+        }
+        if is_cookie {
+            cookies_until = from + value.len();
+        }
+    }
+    false
+}
+
+/// The value `text` starts with.
+fn value_at<'t>(shape: &Pattern, text: &'t str) -> &'t str {
+    shape
+        .as_ref()
+        .and_then(|p| p.captures(opening(text)))
+        .and_then(|c| c.get(1).or(c.get(2)).or(c.get(3)))
+        .map_or("", |value| value.as_str())
+}
+
+/// `text` without the parts of an address's path that are one hex number: a
+/// file's or a commit's id, where the same number elsewhere may be a key.
+fn without_path_ids(text: &str) -> Cow<'_, str> {
+    let is_id = |part: &str| {
+        let stem = part.split('.').next().unwrap_or(part);
+        !stem.is_empty() && stem.chars().all(|c| c.is_ascii_hexdigit())
+    };
+    replaced(&ADDRESS_PATH, text, |c| {
+        let named: Vec<&str> = c[2].split('/').filter(|part| !is_id(part)).collect();
+        format!("{}{}", &c[1], named.join("/"))
+    })
+}
+
+/// The first [`MAX_VALUE_BYTES`] of `text`.
+fn opening(text: &str) -> &str {
+    let mut end = text.len().min(MAX_VALUE_BYTES);
+    while !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    &text[..end]
+}
+
+fn is_long(value: &str) -> bool {
+    value.chars().count() >= names::SHORTEST
+}
+
+/// Letters and spaces only, such as `failed` or `not found`.
+fn is_plain_words(value: &str) -> bool {
+    value
+        .chars()
+        .all(|c| c.is_ascii_alphabetic() || c.is_whitespace())
+}
+
+/// A price, a time or a date, such as `24500.55` or `2026-12-27`.
+fn is_figure(value: &str) -> bool {
+    value.contains(|c: char| c.is_ascii_digit())
+        && value.contains(['.', ':', '-', '/'])
+        && value
+            .chars()
+            .all(|c| c.is_ascii_digit() || matches!(c, '.' | ':' | '-' | '/' | ' '))
+}
+
+/// Whether `value` under a name of this kind is a credential in full, not a
 /// placeholder for one.
-fn written_out(name: &str, value: &str) -> bool {
-    !value.trim().is_empty() && !value.contains("{{") && is_credential(name, value)
+fn written_out(named: Named, value: &str) -> bool {
+    let value = replaced(&PLACEHOLDER, value, |_| FILLED_IN.to_string());
+    let value = after_scheme(&value).trim();
+    if value.contains(FILLED_IN) {
+        beside_a_placeholder(named, value)
+    } else {
+        named.is_credential(value)
+    }
+}
+
+/// `value` without the scheme it opens with: a known one, or any one word
+/// before a placeholder (`ApiKey {{key}}`).
+fn after_scheme(value: &str) -> &str {
+    if let Some(scheme) = SCHEME.as_ref().and_then(|p| p.find(value)) {
+        return &value[scheme.end()..];
+    }
+    match value.trim_start().split_once(char::is_whitespace) {
+        Some((word, rest)) if is_plain_words(word) && rest.trim_start().starts_with(FILLED_IN) => {
+            rest
+        }
+        _ => value,
+    }
+}
+
+/// Whether what is written beside a placeholder is a credential: each piece
+/// on its own, a cookie's by its value (`theme=dark; session={{session}}`).
+fn beside_a_placeholder(named: Named, value: &str) -> bool {
+    let between = |c: char| c == FILLED_IN || c.is_whitespace() || matches!(c, ';' | ',' | '&');
+    value
+        .split(between)
+        .any(|piece| match piece.split_once('=') {
+            Some((_, value)) if value != "=" => {
+                is_long(value) && !is_plain_words(value) && named.is_credential(value)
+            }
+            _ => is_long(piece) && named.is_credential(piece),
+        })
+}
+
+/// JSON text with each placeholder that stands where a value would, as in
+/// `{"quantity": {{quantity}}}`, read as null.
+fn json_in(text: &str) -> Option<Value> {
+    if !text.trim_start().starts_with(['{', '[']) {
+        return None;
+    }
+    serde_json::from_str(text).ok().or_else(|| {
+        let filled = replaced(&QUOTED_OR_PLACEHOLDER, text, |c| match &c[0] {
+            quoted if quoted.starts_with('"') => quoted.to_string(),
+            _ => "null".to_string(),
+        });
+        serde_json::from_str(&filled).ok()
+    })
+}
+
+/// What a variable's name makes of its value. The trader names a variable in
+/// their own words, so plain words and figures under a doubtful name are
+/// data: `rsi_pass = failed`.
+fn variable_kind(name: &str, value: &Value) -> Named {
+    let plain = |text: &str| is_plain_words(text) || is_figure(text);
+    match names::kind(name) {
+        Named::Token | Named::Key if value.as_str().is_some_and(plain) => Named::Data,
+        named => named,
+    }
 }
 
 #[derive(Default)]
@@ -113,44 +290,41 @@ impl Search {
     /// One node or connection.
     fn item(&mut self, item: &mut Value, path: &str) {
         let Value::Object(fields) = item else {
-            return self.walk(item, path, "");
+            return self.walk(item, path, Named::Data);
         };
         for (field, value) in fields {
             if !WIRING.contains(&field.as_str()) {
-                self.walk(value, &format!("{}.{}", path, field), field);
+                self.walk(value, &format!("{}.{}", path, field), names::kind(field));
             }
         }
     }
 
-    /// Look through `value`, which stands under `name`.
-    fn walk(&mut self, value: &mut Value, path: &str, name: &str) {
+    /// Look through `value`, whose name is of the kind `named`.
+    fn walk(&mut self, value: &mut Value, path: &str, named: Named) {
         let written = match value {
-            Value::Object(fields) => {
-                let named = NAMED_BY
-                    .iter()
-                    .find_map(|n| fields.get(*n).and_then(Value::as_str))
-                    .map(str::to_string);
-                for (field, item) in fields {
-                    let name = named.as_deref().filter(|_| field == "value");
-                    self.walk(item, &format!("{}.{}", path, field), name.unwrap_or(field));
-                }
-                return;
-            }
+            Value::Object(fields) => return self.fields(fields, path, named),
             Value::Array(items) => {
                 for (i, item) in items.iter_mut().enumerate() {
-                    self.walk(item, &format!("{}[{}]", path, i), name);
+                    self.walk(item, &format!("{}[{}]", path, i), named);
                 }
                 return;
             }
-            // A number under a token's name is a count (`maxTokens`).
-            Value::Number(_) => is_secret_key(name) && !name.to_lowercase().contains("token"),
+            // A number under a token's name is a count or an instrument's, and
+            // a decimal under a key's a setting: `highPass: 0.0125`.
+            Value::Number(n) => match named {
+                Named::Data | Named::Token => false,
+                Named::Key => !n.is_f64() && named.is_credential(&n.to_string()),
+                Named::Credential => true,
+            },
             Value::String(text) => {
-                if !written_out(name, text) && self.json_text(text, path, name) {
+                if let Some(holds_one) = self.json_text(text, path, named) {
                     // Already named, by its place inside the text.
-                    *value = Value::String(REDACTED.into());
+                    if holds_one {
+                        *value = Value::String(REDACTED.into());
+                    }
                     return;
                 }
-                written_out(name, text) || in_text(text)
+                written_out(named, text) || in_text(text)
             }
             Value::Null | Value::Bool(_) => false,
         };
@@ -160,114 +334,37 @@ impl Search {
         }
     }
 
-    /// Look through JSON written as text. True when it holds a credential.
-    fn json_text(&mut self, text: &str, path: &str, name: &str) -> bool {
-        if self.layers >= MAX_TEXT_LAYERS || !text.trim_start().starts_with(['{', '[']) {
-            return false;
+    /// Look through an object. One under a credential's name hands that name
+    /// down to its fields: `{"password": {"value": "..."}}`.
+    fn fields(&mut self, fields: &mut Map<String, Value>, path: &str, under: Named) {
+        let variable = NAMED_BY.iter().copied().find_map(|label| {
+            let name = fields.get(label)?.as_str()?;
+            Some((label, variable_kind(name, fields.get("value")?)))
+        });
+        for (field, item) in fields {
+            let named = match variable {
+                Some((label, _)) if field == label => Named::Data,
+                Some((_, kind)) if field == "value" && kind != Named::Data => kind,
+                _ => match names::kind(field) {
+                    Named::Data if !names::describes(field) => under,
+                    own => own,
+                },
+            };
+            self.walk(item, &format!("{}.{}", path, field), named);
         }
-        let Ok(mut inner) = serde_json::from_str::<Value>(text) else {
-            return false;
-        };
+    }
+
+    /// Look through JSON written as text: whether it holds a credential,
+    /// named by its place inside the text. `None` when it is not JSON.
+    fn json_text(&mut self, text: &str, path: &str, named: Named) -> Option<bool> {
+        if self.layers >= MAX_TEXT_LAYERS {
+            return None;
+        }
+        let mut inner = json_in(text)?;
         let before = self.found.len();
         self.layers += 1;
-        self.walk(&mut inner, path, name);
+        self.walk(&mut inner, path, named);
         self.layers -= 1;
-        self.found.len() > before
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    /// Where credentials were found in one node carrying `data`, and the
-    /// node as it is left.
-    fn search(data: Value) -> (Vec<String>, Value) {
-        let mut wf = json!({"nodes": [{"id": "n", "type": "httpRequest", "data": data}]});
-        let found = take_out(wf.as_object_mut().unwrap());
-        (found, wf["nodes"][0]["data"].clone())
-    }
-
-    // Assembled here so the secret scan does not read the source as a key.
-    fn secret() -> String {
-        ["hunter", "2pass"].concat()
-    }
-
-    #[test]
-    fn a_credential_is_found_wherever_it_is_written() {
-        let s = secret();
-        let random = ["aB3dE5gH7jK9mN1p", "Q3rS5tU7vW9xY1zA", "2bC4dE6fG8h"].concat();
-        for (data, place) in [
-            (json!({"password": s}), "password"),
-            (
-                json!({"headers": {"X-Api-Key": "abc123"}}),
-                "headers.X-Api-Key",
-            ),
-            (json!({"body": {"pin": 1, "mpin": 1234}}), "body.mpin"),
-            (json!({"variableName": "api_token", "value": s}), "value"),
-            (
-                json!({"list": [{"name": "secret", "value": s}]}),
-                "list[0].value",
-            ),
-            (json!({"token": s}), "token"),
-            (json!({"message": random}), "message"),
-            (json!({"message": format!("password: {}", s)}), "message"),
-            (
-                json!({"message": format!("Authorization: Basic {}", s)}),
-                "message",
-            ),
-            (
-                json!({"url": format!("https://me:{}@example.com/x", s)}),
-                "url",
-            ),
-            (
-                json!({"url": format!("https://example.com/x?a=1&access_token={}", s)}),
-                "url",
-            ),
-            (
-                json!({"body": json!({"a": [{"client_secret": s}]}).to_string()}),
-                "body.a[0].client_secret",
-            ),
-        ] {
-            let (found, left) = search(data.clone());
-            assert_eq!(found, [format!("nodes[0].data.{}", place)], "{}", data);
-            let left = left.to_string();
-            assert!(!left.contains(&s) && !left.contains(&random), "{}", left);
-            assert!(left.contains(REDACTED), "{}", left);
-        }
-        let (found, _) = search(json!({"password": s, "body": format!("token={}", s)}));
-        assert_eq!(found.len(), 2, "every one is taken out: {:?}", found);
-    }
-
-    #[test]
-    fn placeholders_and_ordinary_values_are_left_alone() {
-        for data in [
-            json!({"headers": "{\"Authorization\": \"Bearer {{ api_token }}\"}"}),
-            json!({"body": "{\"password\": \"{{pwd}}\", \"qty\": {{q}}}"}),
-            json!({"url": "https://{{user}}:{{password}}@example.com/x?api_key={{k}}&token={{t}}"}),
-            json!({"message": "Authorization: Bearer {{ api_token }}"}),
-            json!({"variableName": "api_token", "value": "{{webhook.token}}"}),
-            json!({"password": "", "secret": null}),
-            json!({"token": "2885", "symboltoken": "408065", "maxTokens": 4096}),
-            json!({"message": "Stop hit: NIFTY24DEC2624500CE at 145.50, key level 24500"}),
-            json!({"url": "https://example.com/api/v2/orders/NIFTY/CE/Intraday/5minute/notify"}),
-            json!({"message": "No password or token is needed for this"}),
-        ] {
-            let (found, left) = search(data.clone());
-            assert!(found.is_empty(), "{}: {:?}", data, found);
-            assert_eq!(left, data);
-        }
-    }
-
-    /// The editor's own ids run long and mix letters and digits.
-    #[test]
-    fn a_nodes_id_and_connections_are_names_not_values() {
-        let id = "placeOrder_1730000000001-condition_1730000000002-true";
-        let mut wf = json!({
-            "nodes": [{"id": id, "type": "log", "data": {}}],
-            "edges": [{"id": id, "source": id, "target": id, "sourceHandle": id}],
-        });
-        assert!(take_out(wf.as_object_mut().unwrap()).is_empty());
+        Some(self.found.len() > before)
     }
 }

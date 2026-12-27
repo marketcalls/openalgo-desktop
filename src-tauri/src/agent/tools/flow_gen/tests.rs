@@ -1123,7 +1123,7 @@ async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
         ),
         (
             json!({"body": format!("{{\"qty\": {{{{q}}}}, \"password\": \"{}\"}}", secret)}),
-            "nodes[2].data.body",
+            "nodes[2].data.body.password",
         ),
     ] {
         let wf = calling_out(data);

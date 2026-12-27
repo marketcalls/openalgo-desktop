@@ -35,8 +35,6 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "private",
     "passphrase",
     "totp",
-    "jkey",
-    "mpin",
 ];
 
 /// Names that contain a marker but are not secrets (token counts, an
@@ -64,7 +62,13 @@ const SAFE_KEY_NAMES: &[&str] = &[
 
 /// Value shapes that are secrets whatever they are called: a provider key,
 /// a bearer token, a JWT (a broker's access token is often one), a long
-/// pure-hex string (every generated key here).
+/// pure-hex string (every generated key here), and the published prefixes of
+/// the common services' keys, as the web lists them: AWS (`AKIA`, `ASIA`),
+/// Slack (`xox?-`), Google (`AIza`), GitLab (`glpat-`), GitHub (`ghp_` and
+/// kin, `github_pat_`), with a Telegram bot's token, which its address
+/// carries. A share is spared: `ASIANPAINT28MAR26FUT` has the
+/// length and the letters of an `ASIA` key, so one starting `ASIANP` is not
+/// read as a key (the web hides that symbol).
 static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     [
         r"\bsk-[A-Za-z0-9_\-]{16,}",
@@ -72,6 +76,14 @@ static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
         r"\beyJ[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]{4,}\.[A-Za-z0-9_\-]*",
         r"\b[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}\.[A-Za-z0-9_\-]{16,}",
         r"(?i)\b[0-9a-f]{32,}\b",
+        r"\bAKIA[0-9A-Z]{16}\b",
+        r"\bASIA(?:[0-9A-MO-Z][0-9A-Z]|N[0-9A-OQ-Z])[0-9A-Z]{14}\b",
+        r"\bxox[abposr]-[A-Za-z0-9\-]{10,}",
+        r"\bAIza[0-9A-Za-z_\-]{35}",
+        r"\bglpat-[A-Za-z0-9_\-]{20,}",
+        r"\bgh[pousr]_[A-Za-z0-9]{20,}",
+        r"\bgithub_pat_[A-Za-z0-9_]{20,}",
+        r"[0-9]{8,10}:[A-Za-z0-9_\-]{34,}",
     ]
     .iter()
     .filter_map(|p| Regex::new(p).ok())
@@ -107,32 +119,19 @@ pub fn is_secret_key(key: &str) -> bool {
 /// The longest instrument token kept under a bare `token` key.
 const MAX_INSTRUMENT_TOKEN_DIGITS: usize = 12;
 
-/// Whether a bare `token` field's value is an instrument's number: a short
-/// run of digits.
-fn is_instrument_token(text: &str) -> bool {
-    !text.is_empty()
-        && text.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
-        && text.chars().all(|c| c.is_ascii_digit())
-}
-
-/// Whether `value` under the name `key` is a credential: the name marks one,
-/// and a bare `token` is not an instrument's number.
-pub fn is_credential(key: &str, value: &str) -> bool {
-    let bare = key.trim().to_lowercase();
-    if bare == "token" || bare == "tokens" {
-        return !is_instrument_token(value.trim());
-    }
-    is_secret_key(key)
-}
-
 /// A bare `token` or `tokens` field: kept only when it is an instrument
 /// token (a short run of digits, or such a number); anything else is
 /// treated as the credential it may be (security review, 2026-10-27: the
 /// web safelisted the name and let a broker auth token through).
 fn redact_token(value: &Value) -> Value {
+    let short_digits = |s: &str| {
+        !s.is_empty()
+            && s.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
+            && s.chars().all(|c| c.is_ascii_digit())
+    };
     match value {
-        Value::Number(n) if n.is_u64() && is_instrument_token(&n.to_string()) => value.clone(),
-        Value::String(s) if is_instrument_token(s.trim()) => value.clone(),
+        Value::Number(n) if n.is_u64() && short_digits(&n.to_string()) => value.clone(),
+        Value::String(s) if short_digits(s.trim()) => value.clone(),
         Value::Array(items) => {
             Value::Array(items.iter().take(MAX_ITEMS).map(redact_token).collect())
         }
@@ -141,19 +140,33 @@ fn redact_token(value: &Value) -> Value {
     }
 }
 
+/// The fewest characters of a key between two of its `-` and `_`.
+const UNBROKEN_CHARS: usize = 16;
+
 /// Whether `text` holds a value shaped like a key. Narrower than
-/// [`redact_secrets`] on a long random run, which must hold three digits and
-/// no slash: a web address's path is not a key.
+/// [`redact_secrets`], because a workflow that holds one is not saved: words
+/// joined into a long name (`ORB_Nifty_Breakout_15min_v2_2026`), an
+/// address's path and dotted names are not keys.
 pub fn holds_key_shape(text: &str) -> bool {
+    let has_digit = |t: &str| t.contains(|c: char| c.is_ascii_digit());
     let random = |run: &str| {
         run.len() >= LONG_RUN_CHARS
-            && looks_random(run)
             && run.chars().filter(char::is_ascii_digit).count() >= 3
+            && run
+                .split(['-', '_'])
+                .any(|part| part.len() >= UNBROKEN_CHARS && looks_random(part))
     };
-    SECRET_VALUES.iter().any(|p| p.is_match(text))
-        || text
-            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-')))
-            .any(random)
+    SECRET_VALUES.iter().any(|p| {
+        p.find_iter(text)
+            .any(|key| !key.as_str().contains('.') || has_digit(key.as_str()))
+    }) || text.split_whitespace().any(|word| {
+        // A slash is base64's too, but parts an address's path.
+        let slash = !word.contains("://");
+        word.split(|c: char| {
+            !(c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-') || (slash && c == '/'))
+        })
+        .any(random)
+    })
 }
 
 /// Remove secret-shaped substrings and cap the length.
@@ -313,6 +326,63 @@ mod tests {
         assert_eq!(r["hex"], "id [redacted] end");
         assert_eq!(r["symbol"], "NIFTY28MAR2420800CE");
         assert_eq!(r["path"], "/agent/api/conversations/12/messages/40");
+    }
+
+    /// The published prefixes the web hides (openalgo#2743), one by one.
+    #[test]
+    fn a_services_key_is_removed_by_its_published_prefix() {
+        // Assembled here so the secret scan does not read the source as a key.
+        for (prefix, rest) in [
+            ("AKIA", "IOSFODNN7EXAMPLE"),
+            ("ASIA", "IOSFODNN7EXAMPLE"),
+            ("xoxb", "-1234567890-abcdefghij"),
+            ("AIza", "SyA1234567890abcdefghijklmnopqrstuv"),
+            ("glpat", "-abcdefghij1234567890"),
+            ("ghp", "_abcdefghij1234567890"),
+            ("github", "_pat_abcdefghij1234567890"),
+            ("123456789", ":AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
+        ] {
+            let key = [prefix, rest].concat();
+            assert!(holds_key_shape(&key), "{}", prefix);
+            assert_eq!(
+                redact_text(&format!("use {} now", key)),
+                "use [redacted] now",
+                "{}",
+                prefix
+            );
+        }
+        for text in [
+            "ASIANPAINT28MAR26FUT",
+            "ASIAN PAINTS",
+            "AKIA",
+            "xox-y",
+            "github_path_of_the_file",
+        ] {
+            assert!(!holds_key_shape(text), "{}", text);
+            assert_eq!(redact_text(text), text);
+        }
+    }
+
+    /// Names a trader or a model gives a node run long and hold digits.
+    #[test]
+    fn a_long_name_has_no_key_shape() {
+        for name in [
+            "ORB_Nifty_Opening_Range_Breakout_15min_v2_2026",
+            "Strategy-BankNifty-Straddle-0920-Exit-1515-SL-30pct",
+            "https://example.com/NiftyBreakoutAlert-2026-15min-strategy-v2-live",
+            "https://example.com/Nifty50/weekly/report/2026/12/expiry/list",
+            "Run-550e8400-e29b-41d4-a716-446655440000",
+            "services_flow_executor.execute_place_order.validate_quantity",
+        ] {
+            assert!(!holds_key_shape(name), "{}", name);
+        }
+        // Assembled here so the secret scan does not read the source as a key.
+        for key in [
+            ["aB3dE5gH7jK9mN1pQ3r-", "S5tU7vW9xY1zA2bC_4dE6fG8h"].concat(),
+            ["aB3dE5gH/7jK9mN1pQ3r", "S5tU7v+W9xY1zA2/bC4dE6"].concat(),
+        ] {
+            assert!(holds_key_shape(&key), "{}", key);
+        }
     }
 
     #[test]
