@@ -12,7 +12,7 @@ import { Message } from './Message'
 
 const SOURCE = `${Array.from({ length: 300 }, (_, line) => `value_${line} = ${line} // line ${line} of the study`).join('\n')}\n`
 const HIDDEN =
-  'The source holds an invisible character that changes the order the text reads in (U+202E on line 2). It is written out here, and it cannot be saved: reject this and ask for the source without it.'
+  'The source holds an invisible character (U+202E on line 2), so it may not do what it seems to say. It is written out here, and it cannot be saved: reject this and ask for the source without it.'
 
 function save(overrides: Partial<ConfirmRequirement> = {}): ConfirmRequirement {
   return {

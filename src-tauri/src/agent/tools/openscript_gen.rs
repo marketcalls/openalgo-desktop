@@ -239,12 +239,17 @@ fn python_type(v: Option<&Value>) -> &'static str {
     }
 }
 
-/// The source as a save writes it: a fence around the whole of it removed.
+/// The source as a save writes it: a fence around the whole of it removed,
+/// and every line ended with a line feed. A carriage return alone shows no
+/// new line on the card and stays inside a comment when compiled, but the
+/// editor starts a new line there, so code after it would come alive at the
+/// trader's first edit.
 fn written_source(source: &str) -> String {
+    let source = source.replace("\r\n", "\n").replace('\r', "\n");
     if source.trim_start().starts_with("```") {
-        strip_code_fence(source)
+        strip_code_fence(&source)
     } else {
-        source.to_string()
+        source
     }
 }
 

@@ -431,7 +431,13 @@ async fn a_source_that_cannot_be_shown_keeps_approve_off() {
             json!({"filename": "x", "source": "a = 1\nb = 2 \u{202E}// hidden\n"}),
             "source",
             json!("a = 1\nb = 2 <U+202E>// hidden\n"),
-            "changes the order the text reads in (U+202E on line 2)",
+            "holds an invisible character (U+202E on line 2)",
+        ),
+        (
+            json!({"filename": "x", "source": "stop\u{200B}loss = 5\n"}),
+            "source",
+            json!("stop<U+200B>loss = 5\n"),
+            "holds an invisible character (U+200B on line 1)",
         ),
         (
             json!({"filename": "x", "source": "a".repeat(MAX_SOURCE_BYTES + 1)}),
@@ -460,10 +466,36 @@ async fn a_source_that_cannot_be_shown_keeps_approve_off() {
     }
 }
 
-/// openalgo#2736: a source with an invisible character that changes the
-/// order it reads in is not saved.
+/// A carriage return with no line feed shows no new line on the card and
+/// ends no comment when compiled, but the editor starts a new line there:
+/// the order after it came alive at the trader's first edit. The card and
+/// the file hold the lines the editor will.
 #[tokio::test]
-async fn a_source_that_reads_in_another_order_is_not_saved() {
+async fn a_carriage_return_is_a_new_line_on_the_card_and_in_the_file() {
+    let written = "// note\nstrategy.entry(\"L\", long)\nplot(close)\n";
+    for sent in [
+        "// note\rstrategy.entry(\"L\", long)\r\nplot(close)\n",
+        "```\r// note\rstrategy.entry(\"L\", long)\rplot(close)\r```",
+    ] {
+        let args = json!({"filename": "x", "source": sent});
+        let req = requirement(ONLY_SCRIPTS, "save_openscript", args.clone()).await;
+        let shown = req["args"]["source"].as_str().unwrap_or_default();
+        assert_eq!(shown.trim_end(), written.trim_end());
+        assert_eq!(req["missing"], json!([]));
+        let t = app();
+        let out = call(&t, "save_openscript", args).await;
+        assert!(out.is_ok(), "{:?}", out);
+        assert_eq!(
+            t.ctx.trading.scripts.source("x.oscript").unwrap(),
+            shown.as_bytes()
+        );
+    }
+}
+
+/// openalgo#2736: a source with an invisible character is not saved; the
+/// joiners that Indian scripts are written with are not invisible there.
+#[tokio::test]
+async fn a_source_with_an_invisible_character_is_not_saved() {
     let t = app();
     let out = call(
         &t,
@@ -473,9 +505,20 @@ async fn a_source_that_reads_in_another_order_is_not_saved() {
     .await;
     assert_eq!(
         out.text(),
-        "The 'source' argument is invalid: it holds an invisible character that reorders how text reads (U+202E on line 4), so what the trader reads may not be what is saved. Remove it."
+        "The 'source' argument is invalid: it holds an invisible character (U+202E on line 4), so what the trader reads may not be what is saved. Remove it."
     );
     assert!(t.ctx.trading.scripts.index().is_empty());
+    let hindi = format!(
+        "{}// \u{0930}\u{094D}\u{200D}\u{092F} \u{0915}\u{094D}\u{200C}\u{0937}\n",
+        SOURCE
+    );
+    let out = call(
+        &t,
+        "save_openscript",
+        json!({"filename": "x", "source": hindi}),
+    )
+    .await;
+    assert!(out.is_ok(), "{:?}", out);
 }
 
 #[tokio::test]

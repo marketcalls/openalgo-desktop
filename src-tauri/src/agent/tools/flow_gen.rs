@@ -26,7 +26,7 @@
 //! for the trader's approval (its spec's `needs_approval`), and the approval
 //! card shows the whole workflow as it will be stored ([`save_card`]). A
 //! workflow with a password, key or token written in it ([`secrets`]), or
-//! with characters that change the order it reads in, is not saved.
+//! with characters that cannot be seen, is not saved.
 //!
 //! Desktop departures, each recorded in the lane report: JSON that does not
 //! parse is described in our own words with the line and the column in
@@ -403,8 +403,8 @@ fn written_text(payload: &Map<String, Value>) -> String {
     format!("{:#}", stored)
 }
 
-/// Refuse a workflow whose stored text reads in another order than it is
-/// saved in, or has a password, key or token written in it.
+/// Refuse a workflow whose stored text holds a character that cannot be
+/// seen, or a password, key or token written in it.
 fn refuse_unsafe_text(payload: &Map<String, Value>) -> Result<(), ToolOutcome> {
     reordering::refuse("workflow_json", &written_text(payload))?;
     match secrets::take_out(&mut payload.clone()).first() {

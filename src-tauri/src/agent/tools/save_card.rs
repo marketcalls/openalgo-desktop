@@ -32,8 +32,8 @@ impl SaveCard {
         }
     }
 
-    /// `text` as the card shows it: any character that changes the order it
-    /// reads in is written out, and keeps Approve off.
+    /// `text` as the card shows it: any character that cannot be seen is
+    /// written out, and keeps Approve off.
     pub fn legible(&mut self, field: &str, text: &str) -> String {
         let Some(place) = reordering::first(text) else {
             return text.to_string();
@@ -41,7 +41,7 @@ impl SaveCard {
         self.hide(
             field,
             format!(
-                "The {} holds an invisible character that changes the order the text reads in ({}). It is written out here, and it cannot be saved: reject this and ask for the {} without it.",
+                "The {} holds an invisible character ({}), so it may not do what it seems to say. It is written out here, and it cannot be saved: reject this and ask for the {} without it.",
                 field, place, field
             ),
         );

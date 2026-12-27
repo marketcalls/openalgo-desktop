@@ -1059,10 +1059,10 @@ async fn a_workflow_that_cannot_be_shown_keeps_approve_off() {
     assert!(out.text().contains("over the 400000 limit"), "{:?}", out);
 }
 
-/// openalgo#2736: an invisible character that changes the order text reads
-/// in is written out on the card, keeps Approve off, and is never saved.
+/// openalgo#2736: an invisible character is written out on the card, keeps
+/// Approve off, and is never saved.
 #[tokio::test]
-async fn a_workflow_that_reads_in_another_order_is_not_saved() {
+async fn a_workflow_with_an_invisible_character_is_not_saved() {
     let mut wf = webhook_entry();
     wf["nodes"][0]["data"]["label"] = json!("TV \u{202E}alert");
     let req = flow_card("Entry\u{2066}", wf.clone()).await;
@@ -1090,7 +1090,7 @@ async fn a_workflow_that_reads_in_another_order_is_not_saved() {
         .await;
         assert!(!out.is_ok(), "{:?}", out);
         assert!(
-            out.text().contains(field) && out.text().contains("reorders how text reads"),
+            out.text().contains(field) && out.text().contains("holds an invisible character"),
             "{:?}",
             out
         );
