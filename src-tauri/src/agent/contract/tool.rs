@@ -255,6 +255,13 @@ pub trait AgentTool: Send + Sync {
     fn card(&self, args: &Map<String, Value>) -> Card {
         Card::redacted(args)
     }
+
+    /// The arguments as the chat's list of tool calls shows and keeps them,
+    /// every secret removed and every size bounded. A tool that knows where
+    /// else a secret may stand takes it out first.
+    fn listed_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
+        crate::agent::redact::redact_map(args)
+    }
 }
 
 /// Everything a tool knows about the run it serves (the web's

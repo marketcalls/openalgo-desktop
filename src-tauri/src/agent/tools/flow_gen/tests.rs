@@ -1044,6 +1044,16 @@ async fn a_workflow_that_cannot_be_shown_keeps_approve_off() {
     assert_eq!(req["missing"], json!(["workflow"]));
     assert!(only_reason(&req).contains("cannot be read"));
 
+    for sent in [json!([1, 2]), json!(5)] {
+        let req = flow_card("A", sent).await;
+        assert_eq!(req["args"]["workflow"], "");
+        assert_eq!(req["missing"], json!(["workflow"]));
+        assert_eq!(
+            only_reason(&req),
+            "The workflow did not arrive as text or as an object, so there is nothing to show or save. Reject this and ask again."
+        );
+    }
+
     let huge = json!({"nodes": [{"id": "n", "type": "log", "data": {"message": "x".repeat(MAX_JSON_CHARS)}}], "edges": []});
     let req = flow_card("A", huge.clone()).await;
     assert_eq!(req["args"]["workflow"], "");
@@ -1154,6 +1164,61 @@ async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
         assert!(sent.contains("[redacted]"));
     }
     assert!(rows(&t).is_empty());
+}
+
+/// A name that holds one is neither shown nor saved.
+#[tokio::test]
+async fn a_name_with_a_credential_in_it_is_not_shown() {
+    let secret = ["hunter", "2pass"].concat();
+    let name = format!("Hook password={}", secret);
+    let req = flow_card(&name, webhook_entry()).await;
+    assert_eq!(req["missing"], json!(["name"]));
+    assert_eq!(req["args"]["name"], "[redacted]");
+    assert!(only_reason(&req).contains("ask for another name"));
+    assert!(!req.to_string().contains(&secret), "{}", req);
+    let t = app();
+    let args = json!({"name": name, "workflow_json": webhook_entry()});
+    let out = call(&t, "save_flow", args).await;
+    assert!(!out.is_ok(), "{:?}", out);
+    assert!(rows(&t).is_empty());
+}
+
+/// The chat lists each call with what it was given, and is kept: a
+/// credential in a workflow the Agent checks or saves is not in the stream,
+/// nor in the conversation when it is opened again.
+#[tokio::test]
+async fn the_chat_does_not_keep_a_credential_from_a_workflow() {
+    keep_every_log_line_reachable();
+    let secret = ["hunter", "2pass"].concat();
+    let body = json!({"credentials": {"user": "me", "pass": secret}, "qty": 7});
+    let wf = calling_out(json!({"body": body.to_string()}));
+    let unreadable = format!("{{\"nodes\": [{{\"password\": \"{}\"", secret);
+    let of = |workflow: Value| json!({"workflow_json": workflow}).to_string();
+    let h = harness(vec![
+        Reply::Calls(vec![
+            ("c1", "validate_flow", of(json!(wf.to_string()))),
+            ("c2", "validate_flow", of(wf)),
+            ("c3", "validate_flow", of(json!(unreadable))),
+            ("c4", "validate_flow", of(webhook_entry())),
+        ]),
+        Reply::Text(vec!["Checked."]),
+    ])
+    .await;
+    h.ctx().agent.set_toolkits(ONLY_FLOW);
+    let (_, f, raw) = h
+        .chat("/agent/api/chat/stream", json!({"message": "check it"}))
+        .await;
+    let conversation = format!("/agent/api/conversations/{}", f[0]["conversation_id"]);
+    let (status, kept) = h.json("GET", &conversation, None).await;
+    assert_eq!(status, StatusCode::OK);
+    for text in [raw, kept.to_string()] {
+        assert!(!text.contains(&secret), "{}", text);
+        assert_eq!(text.matches("[redacted]").count(), 3, "{}", text);
+        assert!(text.contains("TV alert"), "the rest is as it was sent");
+    }
+    let started: Vec<&Value> = f.iter().filter(|x| x["type"] == "tool_start").collect();
+    assert_eq!(started.len(), 4);
+    assert_eq!(started[3]["args"]["workflow_json"], webhook_entry());
 }
 
 /// The placeholder the refusal asks for is shown, approved and saved.

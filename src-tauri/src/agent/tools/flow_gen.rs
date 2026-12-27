@@ -42,7 +42,7 @@ use crate::agent::contract::tool::{
     AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
 use crate::agent::prompts::untrusted::wrap_tool_result;
-use crate::agent::redact::REDACTED;
+use crate::agent::redact::{redact_map, REDACTED};
 use crate::agent::reordering;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::flow::contract::pyfmt;
@@ -609,11 +609,7 @@ async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
 /// (web `approval_views.py:flow_card`).
 fn save_card(args: &Map<String, Value>) -> Card {
     let mut card = SaveCard::default();
-    let given = args.get("name").and_then(Value::as_str).unwrap_or_default();
-    let mut name = card.legible("name", validator::py::strip(given));
-    if !name.is_empty() {
-        name.push_str(IMPORT_SUFFIX);
-    }
+    let name = name_shown(&mut card, args.get("name"));
     card.show("name", name);
     let sent = args.get("workflow_json").unwrap_or(&Value::Null);
     let workflow = match prepare(Some(sent)) {
@@ -622,6 +618,23 @@ fn save_card(args: &Map<String, Value>) -> Card {
     };
     card.show("workflow", workflow);
     card.done()
+}
+
+/// The name as it is stored, unless it holds a credential.
+fn name_shown(card: &mut SaveCard, given: Option<&Value>) -> String {
+    let given = given.and_then(Value::as_str).unwrap_or_default();
+    if secrets::in_text(given) {
+        card.hide(
+            "name",
+            "The name seems to hold a password, key or token, so it is not shown here and cannot be saved. Reject this and ask for another name.".into(),
+        );
+        return REDACTED.into();
+    }
+    let mut name = card.legible("name", validator::py::strip(given));
+    if !name.is_empty() {
+        name.push_str(IMPORT_SUFFIX);
+    }
+    name
 }
 
 /// The text a save stores. A credential written out in it is taken out of
@@ -653,7 +666,13 @@ fn unreadable_card(card: &mut SaveCard, sent: &Value) -> String {
         card.too_long("workflow", chars, MAX_JSON_CHARS, "characters");
         return String::new();
     }
-    let text = sent.as_str().unwrap_or_default();
+    let Some(text) = sent.as_str() else {
+        card.hide(
+            "workflow",
+            "The workflow did not arrive as text or as an object, so there is nothing to show or save. Reject this and ask again.".into(),
+        );
+        return String::new();
+    };
     if secrets::in_text(text) {
         card.hide(
             "workflow",
@@ -668,6 +687,41 @@ fn unreadable_card(card: &mut SaveCard, sent: &Value) -> String {
     card.legible("workflow", text)
 }
 
+/// The arguments as the chat lists them: a credential written in the
+/// workflow is taken out wherever it stands, not only where its own shape
+/// gives it away, because the chat is kept.
+fn listed(args: &Map<String, Value>) -> Map<String, Value> {
+    let mut args = args.clone();
+    for (name, value) in &mut args {
+        if name == "workflow_json" {
+            take_out_of(value);
+        } else if value.as_str().is_some_and(secrets::in_text) {
+            *value = REDACTED.into();
+        }
+    }
+    redact_map(&args)
+}
+
+/// Take every credential out of a workflow as it was sent. One without any
+/// stays as it is, and text that cannot be read goes whole.
+fn take_out_of(sent: &mut Value) {
+    match parse(Some(sent)) {
+        Ok(mut workflow) => {
+            if secrets::take_out(&mut workflow).is_empty() {
+                return;
+            }
+            let clean = Value::Object(workflow);
+            *sent = if sent.is_string() {
+                clean.to_string().into()
+            } else {
+                clean
+            };
+        }
+        Err(_) if sent.as_str().is_some_and(secrets::in_text) => *sent = REDACTED.into(),
+        Err(_) => {}
+    }
+}
+
 #[async_trait]
 impl AgentTool for FlowTool {
     fn spec(&self) -> &ToolSpec {
@@ -679,6 +733,10 @@ impl AgentTool for FlowTool {
             Kind::Save => save_card(args),
             Kind::Validate => Card::redacted(args),
         }
+    }
+
+    fn listed_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
+        listed(args)
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {

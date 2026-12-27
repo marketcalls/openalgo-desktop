@@ -13,7 +13,7 @@ use super::output::FrameOut;
 use super::TOOL_CALL_LIMIT;
 use crate::agent::contract::frames::{Frame, Requirement};
 use crate::agent::contract::tool::{AgentTool, ToolCtx, ToolOutcome};
-use crate::agent::redact::{redact, redact_map};
+use crate::agent::redact::redact;
 use crate::agent::tool_guard::{self, read_arguments};
 use futures_util::FutureExt;
 use genai::chat::{ToolCall, ToolResponse};
@@ -114,7 +114,7 @@ impl Calls<'_> {
         out.send(Frame::ToolStart {
             id: call_id.into(),
             name: spec.name.into(),
-            args: redact_map(&args),
+            args: tool.listed_args(&args),
         })
         .await;
         let started = Instant::now();
