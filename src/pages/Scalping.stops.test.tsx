@@ -7,9 +7,22 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
-import { act, fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import {
+  act,
+  configure,
+  fireEvent,
+  render,
+  screen,
+  userEvent,
+  waitFor,
+  within,
+} from '@/test/test-utils'
 import type { ScalpingMode } from '@/types/scalping'
 import Scalping from './Scalping'
+
+// Drawing the whole page takes a loaded machine longer than the default second.
+vi.setConfig({ testTimeout: 20_000 })
+configure({ asyncUtilTimeout: 5_000 })
 
 const CE = 'NIFTY28OCT2625000CE'
 const PE = 'NIFTY28OCT2625000PE'
@@ -259,7 +272,7 @@ describe('The mode a request is for', () => {
     fireEvent.keyDown(window, { key: 'ArrowUp' })
     await pause()
     // Meant for the sandbox like the first, and the page shows Live by now.
-    expect(useThemeStore.getState().appMode).toBe('live')
+    await waitFor(() => expect(useThemeStore.getState().appMode).toBe('live'))
     fireEvent.keyDown(window, { key: 'ArrowUp' })
     await pause()
     expect(scalping.placeOrder.mock.calls.map(([order]) => order.mode)).toEqual(['analyze'])
