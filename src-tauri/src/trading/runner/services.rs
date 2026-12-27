@@ -105,6 +105,9 @@ pub trait RunnerServices: Send + Sync {
     fn alert(&self, message: String);
     /// That alert is over: no run is held back any more.
     fn alert_cleared(&self);
+    /// Tell the trader on the Health page that the order `orderid` may work
+    /// on behind a refused cancel or change.
+    fn change_refused(&self, orderid: &str, message: String);
     /// Tell the trader on the Health page that a deployment's scheduled
     /// start did not happen, and why.
     fn start_missed(&self, run_id: &str, message: String);
@@ -360,6 +363,12 @@ impl RunnerServices for AppServices {
     fn alert_cleared(&self) {
         if let Some(ctx) = self.ctx.upgrade() {
             crate::services::health_service::openscript_alert_resolved(&ctx);
+        }
+    }
+
+    fn change_refused(&self, orderid: &str, message: String) {
+        if let Some(ctx) = self.ctx.upgrade() {
+            crate::services::health_service::refused_change_alert(&ctx, orderid, message);
         }
     }
 

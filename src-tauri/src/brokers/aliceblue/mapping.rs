@@ -476,6 +476,7 @@ pub fn order_update_from(v: &Value, symbols: &SymbolResolver) -> Option<OrderUpd
         } else {
             String::new()
         },
+        ..OrderUpdate::default()
     })
 }
 

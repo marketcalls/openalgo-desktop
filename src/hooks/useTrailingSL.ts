@@ -15,9 +15,17 @@
  * port mirror its logic). Long legs (BUY) trail with the stop below price; short
  * legs (SELL) mirror it.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
-import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
+import { followStoredMode, MODE_NAME, modeRefusal, requestMode } from '@/lib/scalpingMode'
+import { isBookOf } from '@/lib/trading/bookMode'
+import type { AppMode } from '@/stores/themeStore'
+import type {
+  ScalpingAction,
+  ScalpingMode,
+  ScalpingProduct,
+  ScalpingSLState,
+} from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 import { useRequestGeneration } from './useRequestGeneration'
@@ -25,6 +33,12 @@ import { useRequestGeneration } from './useRequestGeneration'
 const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
 const SL_NOT_SAVED = 'Stop-loss not saved. This position is not protected. Try again.'
 const SL_NOT_REMOVED = 'Stop-loss not removed. It is still active. Try again.'
+const STAY = { duration: Number.POSITIVE_INFINITY }
+
+/** Desktop: the order went out in `entry` mode, and its stop was refused in `now`. */
+function entryUnprotected(symbol: string, entry: ScalpingMode, now: ScalpingMode): string {
+  return `Order placed in ${MODE_NAME[entry]} mode, but OpenAlgo is in ${MODE_NAME[now]} mode now, so its stop-loss was not saved. The position in ${symbol} is not protected. Switch back to ${MODE_NAME[entry]} mode and set the stop-loss from the position's row.`
+}
 
 export interface SLState {
   symbol: string
@@ -142,13 +156,22 @@ export function evaluateTrail(
   }
 }
 
-// `reloadSignal` (e.g. the app's Analyze/Live mode) re-loads the SL states when
-// it changes, so the displayed SLs match the active trading mode.
-export function useTrailingSL(reloadSignal?: unknown) {
+// `shown` (the app's Analyze/Live mode) re-loads the SL states when it changes,
+// so the displayed SLs match the active trading mode. Desktop: a save and a
+// removal name it too, and the server refuses them in the other mode, which
+// `follow` then shows.
+export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
   const [slMap, setSlMap] = useState<Record<string, SLState>>({})
   // Desktop change (re-audit NEW-TR-07): a list that could not be read keeps
   // the stops last shown and is marked out of date, never shown as empty.
   const [slUnavailable, setSlUnavailable] = useState(false)
+
+  // Desktop: the mode the page shows by the time an answer arrives. A stop of
+  // the other one protects nothing on it.
+  const shownRef = useRef(shown)
+  useInsertionEffect(() => {
+    shownRef.current = shown
+  })
 
   const warnedRef = useRef(false)
   const requests = useRequestGeneration()
@@ -161,7 +184,7 @@ export function useTrailingSL(reloadSignal?: unknown) {
       .getSLStates()
       .then((resp) => {
         if (!requests.isCurrent(token)) return
-        if (resp.status !== 'success') {
+        if (resp.status !== 'success' || !isBookOf(resp, shownRef.current)) {
           setSlUnavailable(true)
           return
         }
@@ -182,15 +205,15 @@ export function useTrailingSL(reloadSignal?: unknown) {
       })
   }, [requests])
 
-  // Reload on mount and whenever the reload signal (trading mode) changes.
-  // reloadSignal is a deliberate re-run trigger (not used inside the effect).
-  // biome-ignore lint/correctness/useExhaustiveDependencies: reloadSignal is an intentional refresh trigger
+  // Reload on mount and whenever the trading mode changes.
+  // shown is a deliberate re-run trigger (not used inside the effect).
+  // biome-ignore lint/correctness/useExhaustiveDependencies: shown is an intentional refresh trigger
   useEffect(() => {
     // Desktop: the other mode's stops go first. Kept while the read below
     // fails, a sandbox stop would show on a live position nothing protects.
     setSlMap({})
     loadStates()
-  }, [loadStates, reloadSignal])
+  }, [loadStates, shown])
 
   useOrderEventRefresh(loadStates, {
     events: ['scalping_sl_update', 'order_event', 'analyzer_update', 'close_position_event'],
@@ -201,26 +224,42 @@ export function useTrailingSL(reloadSignal?: unknown) {
   // server has saved it, and a save or a removal that fails says so. The web
   // showed the stop first and dropped the error, so a trader could watch a
   // stop that nothing enforced. The promise tells the dialog whether to close.
-  const setSL = useCallback(async (sl: SLState): Promise<boolean> => {
-    try {
-      const resp = await scalpingApi.saveSL(toBackend(sl))
-      if (resp.status !== 'success') throw new Error(resp.message)
-      const saved = resp.data ? fromBackend(resp.data) : sl
-      setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: saved }))
-      return true
-    } catch {
-      showToast.error(SL_NOT_SAVED, undefined, { duration: Number.POSITIVE_INFINITY })
-      return false
-    }
-  }, [])
+  // `entry` is the mode of the order the stop is for, when it follows one: the
+  // mode can have been switched since, and the stop must never go to the other.
+  const setSL = useCallback(
+    async (sl: SLState, entry?: ScalpingMode): Promise<boolean> => {
+      const mode = entry ?? requestMode(shown)
+      try {
+        const resp = await scalpingApi.saveSL({ ...toBackend(sl), mode })
+        if (resp.status !== 'success') throw new Error(resp.message)
+        if (mode !== requestMode(shownRef.current)) return true
+        const saved = resp.data ? fromBackend(resp.data) : sl
+        setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: saved }))
+        return true
+      } catch (e) {
+        const refused = modeRefusal(e, mode)
+        let reason = SL_NOT_SAVED
+        if (refused) {
+          const { mode: now, message } = refused
+          reason = (entry ? entryUnprotected(sl.symbol, entry, now) : message) + follow(now)
+        }
+        showToast.error(reason, undefined, STAY)
+        return false
+      }
+    },
+    [shown, follow]
+  )
 
   const clearSL = useCallback(
     async (symbol: string, exchange: string, product: string): Promise<boolean> => {
+      const mode = requestMode(shown)
       try {
-        const resp = await scalpingApi.deleteSL(symbol, exchange, product)
+        const resp = await scalpingApi.deleteSL(symbol, exchange, product, mode)
         if (resp.status !== 'success') throw new Error('not removed')
-      } catch {
-        showToast.error(SL_NOT_REMOVED, undefined, { duration: Number.POSITIVE_INFINITY })
+      } catch (e) {
+        const refused = modeRefusal(e, mode)
+        const reason = refused ? refused.message + follow(refused.mode) : SL_NOT_REMOVED
+        showToast.error(reason, undefined, STAY)
         return false
       }
       const key = slKey(symbol, exchange, product)
@@ -234,7 +273,7 @@ export function useTrailingSL(reloadSignal?: unknown) {
       loadStates()
       return true
     },
-    [loadStates]
+    [loadStates, shown, follow]
   )
 
   return { slMap, slUnavailable, setSL, clearSL }

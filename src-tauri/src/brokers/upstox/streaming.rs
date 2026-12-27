@@ -618,6 +618,7 @@ pub fn normalize_order_update(v: &Value, symbols: &SymbolResolver) -> Option<Ord
         pending_quantity: pending,
         average_price: f("average_price"),
         rejection_reason,
+        ..OrderUpdate::default()
     })
 }
 

@@ -301,6 +301,7 @@ async fn the_order_detail_supplies_symbol_and_prices() {
             pricetype: "SL-M".into(),
             product: "CNC".into(),
             average_price: 14.55,
+            ..OrderUpdate::default()
         }
     );
 }

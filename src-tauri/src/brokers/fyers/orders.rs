@@ -2,7 +2,7 @@
 
 use super::lots;
 use super::mapping::{self, product_code, FyersHolding, FyersOrder, FyersPosition, FyersTrade};
-use super::{code_message, fyers_error, is_ok, FyersBroker};
+use super::FyersBroker;
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::common::position_read::unread;
@@ -180,8 +180,9 @@ pub async fn close_all_positions(b: &FyersBroker, auth: &AuthToken) -> Result<Cl
         return Ok(result);
     }
     let body = json!({ "exit_all": 1 });
-    // One request exits everything: an answer lost after sending, or a
-    // server error, leaves every position's exit unknown (LOG-08 P1-5).
+    // One request exits everything: an answer lost after sending, a server
+    // error, or an error that says only that something broke leaves every
+    // position's exit unknown (LOG-08 P1-5; `common::outcome`).
     let unknown = |result: &mut CloseAllResult, open: Vec<String>| {
         for l in open {
             result.failed.push(format!(
@@ -192,44 +193,21 @@ pub async fn close_all_positions(b: &FyersBroker, auth: &AuthToken) -> Result<Cl
             result.uncertain.push(l);
         }
     };
-    let sent = crate::brokers::common::outcome::placing(b.raw(
-        Method::DELETE,
-        "/api/v3/positions",
-        auth,
-        Some(&body),
-    ))
-    .await;
-    let (status, v) = match sent {
-        Ok(x) => x,
+    // Judged like a placement: Fyers' stated reason is a refusal.
+    let sent = b.call(Method::DELETE, "/api/v3/positions", auth, Some(&body));
+    match crate::brokers::common::outcome::placing(sent).await {
+        Ok(_) => result.placed = open,
         Err(e) if crate::brokers::common::outcome::uncertain_cause(&e).is_some() => {
             tracing::error!("Fyers exit-all has no definite answer: {}", e.code());
             unknown(&mut result, open);
-            return Ok(result);
+        }
+        Err(AppError::Refused(reason)) => {
+            result.failed = open
+                .into_iter()
+                .map(|l| format!("{}: {}", l, reason))
+                .collect();
         }
         Err(e) => return Err(e),
-    };
-    if status.is_server_error() {
-        tracing::error!(
-            status = status.as_u16(),
-            "Fyers exit-all answered a server error"
-        );
-        unknown(&mut result, open);
-        return Ok(result);
-    }
-    if is_ok(&v) {
-        result.placed = open;
-    } else {
-        let (code, message) = code_message(&v);
-        let err = fyers_error(status.as_u16(), code, &message);
-        if matches!(err, AppError::Auth(_)) {
-            return Err(err);
-        }
-        tracing::warn!(code, "Fyers exit-all refused: {}", message);
-        let reason = err.client_message();
-        result.failed = open
-            .into_iter()
-            .map(|l| format!("{}: {}", l, reason))
-            .collect();
     }
     Ok(result)
 }

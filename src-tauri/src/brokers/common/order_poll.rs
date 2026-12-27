@@ -18,7 +18,7 @@
 
 use crate::brokers::common::mpp::py_round;
 use crate::brokers::common::streaming::OrderUpdate;
-use crate::brokers::types::Order;
+use crate::brokers::types::{Order, TaggedOrder};
 use crate::error::{AppError, Result};
 use std::collections::HashMap;
 use std::future::Future;
@@ -81,7 +81,7 @@ impl OrderPoller {
     ) -> Result<(Self, mpsc::Receiver<OrderUpdate>)>
     where
         F: Fn() -> Fut + Send + 'static,
-        Fut: Future<Output = Result<Vec<Order>>> + Send + 'static,
+        Fut: Future<Output = Result<Vec<TaggedOrder>>> + Send + 'static,
     {
         let handle = tokio::runtime::Handle::try_current()
             .map_err(|_| AppError::Internal("Order updates need the async runtime".into()))?;
@@ -189,20 +189,31 @@ pub fn to_update(o: &Order) -> OrderUpdate {
         pending_quantity: i64::from(o.pending_quantity),
         average_price: py_round(o.average_price, 2),
         rejection_reason: rejection_reason(o),
+        still_working: false,
     }
 }
 
 pub type Snapshot = HashMap<String, (String, i32)>;
 
-/// Changes between two polls; returns the new snapshot.
-pub fn diff(previous: Option<&Snapshot>, book: &[Order]) -> (Snapshot, Vec<OrderUpdate>) {
+/// Changes between two polls; returns the new snapshot. An order that works
+/// on behind a refused cancel or change keeps the book's word for it and is
+/// marked so. The mark is not compared: an order that is itself rejected
+/// afterwards shows the same word, and sending it twice would start an
+/// every-time Flow trigger twice and give WebSocket clients an update the web
+/// does not send. Whoever waits for its end has it from the order reconciler,
+/// which reads the book every few seconds.
+pub fn diff(previous: Option<&Snapshot>, book: &[TaggedOrder]) -> (Snapshot, Vec<OrderUpdate>) {
     let mut next = Snapshot::with_capacity(book.len());
     let mut changed = Vec::new();
-    for o in book {
+    for row in book {
+        let o = &row.order;
         let state = (o.status.clone(), o.filled_quantity);
         if let Some(prev) = previous {
             if prev.get(&o.order_id) != Some(&state) {
-                changed.push(to_update(o));
+                changed.push(OrderUpdate {
+                    still_working: row.still_working,
+                    ..to_update(o)
+                });
             }
         }
         next.insert(o.order_id.clone(), state);
@@ -240,6 +251,10 @@ mod tests {
             order_tag: None,
             reported_filled_quantity: None,
         }
+    }
+
+    fn row(id: &str, status: &str, filled: i32) -> TaggedOrder {
+        TaggedOrder::unjudged(order(id, status, filled), None)
     }
 
     /// Web `PollingOrderUpdateAdapter` publishes rows of its order book
@@ -292,13 +307,13 @@ mod tests {
     /// end stops it.
     #[tokio::test(start_paused = true)]
     async fn a_failed_read_backs_off_and_only_a_session_end_stops() {
-        type Read = Result<Vec<Order>>;
+        type Read = Result<Vec<TaggedOrder>>;
         let script: Arc<Mutex<VecDeque<Read>>> = Arc::new(Mutex::new(VecDeque::from(vec![
-            Ok(vec![order("1", "open", 0)]),
+            Ok(vec![row("1", "open", 0)]),
             Err(AppError::Broker("down".into())),
             Err(AppError::Auth("refused from this IP".into())),
-            Ok(vec![order("1", "complete", 10)]),
-            Ok(vec![order("1", "complete", 10)]),
+            Ok(vec![row("1", "complete", 10)]),
+            Ok(vec![row("1", "complete", 10)]),
             Err(AppError::Auth("session expired".into())),
         ])));
         let reads = Arc::new(Mutex::new(0u32));

@@ -171,6 +171,106 @@ Feature: The scalping terminal
       | 1 second  | the live price   |
       | 9 seconds | the polled quote |
 
+  # Source: src/lib/scalpingRows.ts
+  # Test: src/pages/Scalping.stops.test.tsx "gets a stop from its row although its average price is text"
+  @FR-SCL-41
+  Scenario: A stop can be set on a Live position
+    Given a Live position of 75 bought at 83.74
+    When the trader sets a stop at 78 from its row
+    Then the stop is saved for the position
+
+  # Source: src/lib/scalpingRows.ts
+  # Test: src/pages/Scalping.stops.test.tsx "has no P&L, and the total no MTM, while its last price is not known"
+  # Test: src/lib/scalpingRows.test.ts "shows no P&L with %s, never a loss against 0"
+  @FR-SCL-41
+  Scenario: A P&L without a price is not a loss
+    Given a long position whose contract has no price yet
+    When the trader looks at the position table
+    Then its P&L and the MTM show "--"
+
+  # Source: src/components/scalping/SetSLDialog.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "without an average is measured from the last price its row shows"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "measures the stop from the last price, as the average is not known"
+  @FR-SCL-41
+  Scenario: A stop on a position whose average is not known
+    Given a Live position whose average the broker did not give, with 110 as its row's last price
+    When the trader opens the stop dialog from its row
+    Then the dialog shows "--" as the entry and 110 as the last price
+    And a stop at 100 can be saved
+
+  # Source: src/hooks/useUnderWay.ts
+  # Test: src/pages/Scalping.stops.test.tsx "is off until it is answered, so a second press sends nothing"
+  # Test: src/pages/Scalping.stops.test.tsx "is on again after a request that failed, and holds no other row up"
+  @FR-SCL-40
+  Scenario: A second press on Close before the answer sends nothing
+    Given a long position of 75
+    When the trader presses Close twice before the first press is answered
+    Then one exit of 75 is sent
+    And Close is on again once it is answered
+    And F6 works all the while
+
+  # Source: src-tauri/src/scalping/service/mode.rs
+  # Test: src-tauri/tests/it/scalping_page.rs "a_request_from_a_page_showing_the_other_mode_sends_and_saves_nothing"
+  # Test: src/pages/Scalping.stops.test.tsx "is sent with a Close, and a refusal is shown and the page follows"
+  @FR-SCL-39
+  Scenario: A page that shows the other mode sends nothing
+    Given the page shows Analyzer and OpenAlgo was switched to Live elsewhere
+    When the trader presses Close on a position
+    Then no order is sent to the broker
+    And the page says OpenAlgo is in Live mode and shows Live
+
+  # Source: src-tauri/src/scalping/service/mode.rs
+  # Test: src-tauri/tests/it/scalping_page.rs "the_stop_of_a_live_entry_is_never_saved_for_the_sandbox"
+  # Test: src/pages/Scalping.stops.test.tsx "of an entry goes with its stop, and a stop that was not saved is told"
+  @FR-SCL-39
+  Scenario: The stop of a Live entry is never saved for the sandbox
+    Given a predefined stop is on and an entry is on its way to the broker
+    When OpenAlgo is switched to analyzer mode before the entry is answered
+    Then no stop is saved for the sandbox
+    And a message stays on screen saying the Live position is not protected
+
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "turns One-Click off when it was the wrong one, so the next key press is no order"
+  @FR-SCL-39
+  Scenario: The key press after a refusal is not an order
+    Given the page shows Analyzer with One-Click on and OpenAlgo was switched to Live elsewhere
+    When the trader presses the Buy Call key twice
+    Then no order is sent to the broker
+    And the page says that One-Click is off now
+
+  # Source: src/lib/trading/bookMode.ts
+  # Test: src/pages/Scalping.stops.test.tsx "is never the sandbox under Live, so its Close is no real order"
+  # Test: src/pages/Scalping.stops.test.tsx "has no %s of the other mode"
+  # Test: src/pages/Scalping.stops.test.tsx "is not widened by the scalping list of the other mode"
+  # Test: src/hooks/useTrailingSL.ack.test.ts "never takes the list of the other mode, not even an empty one"
+  # Test: src-tauri/tests/it/scalping_page.rs "the_scalping_list_and_the_stops_name_their_mode"
+  @FR-SCL-43
+  Scenario: A sandbox position never stands on the page in Live mode
+    Given OpenAlgo was switched to Analyzer elsewhere while the page still shows Live
+    When the page reads its positions and is told of the switch only afterwards
+    And OpenAlgo goes back to Live, where nothing is held
+    Then the sandbox position is not on the page
+    And no order is sent to the broker
+
+  # Source: src/hooks/useModePeriod.ts
+  # Test: src/pages/Scalping.stops.test.tsx "is read again after a mode change before a Close is possible"
+  # Test: src/pages/Scalping.stops.test.tsx "is read again after a refusal of %s"
+  # Test: src/pages/Scalping.stops.test.tsx "is read again when the page opens, as the mode can have changed meanwhile"
+  @FR-SCL-43
+  Scenario: After a mode change the positions are read again before a Close
+    Given a Live position of 75 on the page, sold down to 30 at the broker while the page showed Analyzer
+    When the page shows Live again
+    Then no position can be closed from its row until the positions have been read
+    And Close then sends an exit of 30
+
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "says so when it could not be read, and not that nothing is held"
+  @FR-SCL-43
+  Scenario: Positions that could not be read are not shown as none
+    Given the page changes to Live mode
+    When its positions cannot be read
+    Then the page says so and does not say that there are no positions
+
   # Setting stops
 
   # Source: src/lib/scalpingPredefinedStop.ts
@@ -229,6 +329,14 @@ Feature: The scalping terminal
     Then it is refused
     When a stop is saved for a Live NFO position
     Then the Live list shows it and the sandbox list does not
+
+  # Source: src/components/scalping/SetSLDialog.tsx
+  # Test: src/components/scalping/SetSLDialog.test.tsx "says before Save that the stop goes back, with both prices"
+  @FR-SCL-42
+  Scenario: The dialog says when Save moves the stop back
+    Given a long position's stop was set at 95 and has trailed to 120
+    When the trader opens the dialog and unticks trailing
+    Then the dialog says that saving puts the stop back from 120 to 95
 
   # Watching
 

@@ -373,6 +373,7 @@ pub struct Envelope {
 async fn read_envelope(resp: reqwest::Response, path: &str) -> Result<Envelope> {
     let status = resp.status();
     let bytes = resp.bytes().await?;
+    outcome::note_answer(status.as_u16(), &bytes);
     let parsed = serde_json::from_slice::<Envelope>(&bytes);
     match (status, parsed) {
         (StatusCode::UNAUTHORIZED, parsed) => {

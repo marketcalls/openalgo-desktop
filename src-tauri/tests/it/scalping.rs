@@ -33,6 +33,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::broadcast;
 
+mod answers;
+
 const OPT: &str = "NIFTY06OCT2622000CE";
 
 /// The whole-lot exit chunk the monitor uses for `OPT` (NIFTY, lot 65): the
@@ -400,7 +402,7 @@ async fn an_entry_is_placed_and_tracked_in_its_mode() {
     .await;
     assert_eq!(
         b,
-        json!({"status": "success", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
+        json!({"status": "success", "mode": "live", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
     );
     // The sandbox list is separate.
     h.analyze(true);
@@ -598,7 +600,10 @@ async fn stop_loss_states_round_trip_with_validation() {
         req(Method::GET, "/scalping/api/sl", None, Some(&cookie), None),
     )
     .await;
-    assert_eq!(b, json!({"status": "success", "data": [want]}));
+    assert_eq!(
+        b,
+        json!({"status": "success", "mode": "live", "data": [want]})
+    );
     // Another mode does not see it.
     h.analyze(true);
     let (_, b) = call(

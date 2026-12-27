@@ -173,6 +173,24 @@ pub async fn get_order_book(b: &HdfcSecuritiesBroker, auth: &AuthToken) -> Resul
     Ok(mapping::map_orders(&rows, b.resolver()))
 }
 
+/// The order book for the order reconciler: HDFC Securities shows a refused
+/// cancel or change as the order's status (`TaggedOrder::still_working`).
+pub(crate) async fn get_order_book_tagged(
+    b: &HdfcSecuritiesBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    let rows = raw_list(b, auth, "/oapi/v1/orders", None, unreadable(Book::Orders)).await?;
+    let shown = rows
+        .iter()
+        .filter(|r| r.is_object())
+        .map(|r| s(r, "status"));
+    Ok(mapping::map_orders(&rows, b.resolver())
+        .into_iter()
+        .zip(shown)
+        .map(|(order, shown)| TaggedOrder::shown_as(order, &shown))
+        .collect())
+}
+
 pub async fn get_trade_book(b: &HdfcSecuritiesBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let rows = raw_list(b, auth, "/oapi/v1/trades", None, unreadable(Book::Trades)).await?;
     Ok(mapping::map_trades(&rows, b.resolver()))

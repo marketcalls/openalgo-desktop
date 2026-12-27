@@ -267,12 +267,11 @@ impl OrderGateway for FakeGateway {
             Some(v) => OrderStatusResult {
                 ok: true,
                 order: v.clone(),
-                error: None,
+                ..Default::default()
             },
             None => OrderStatusResult {
-                ok: false,
-                order: Value::Null,
                 error: Some("unknown".into()),
+                ..Default::default()
             },
         }
     }

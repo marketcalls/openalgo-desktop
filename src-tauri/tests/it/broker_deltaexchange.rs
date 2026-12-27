@@ -409,6 +409,47 @@ async fn fractional_spot_sizes_reach_delta_exactly() {
     assert_eq!(m.all().len(), before);
 }
 
+/// An error that may belong to a placed order leaves it unconfirmed; a
+/// stated reason is a refusal (scalping review A:A1).
+#[tokio::test]
+async fn an_error_that_only_says_something_broke_is_never_a_refusal() {
+    use openalgo_desktop_lib::brokers::common::outcome::{classify, placing};
+    for (status, error, unknown) in [
+        (
+            400,
+            json!({"code": "server_error", "message": "Something went wrong"}),
+            true,
+        ),
+        (
+            200,
+            json!({"code": "", "message": "Order status not known"}),
+            true,
+        ),
+        (408, json!({"code": "insufficient_margin"}), true),
+        (400, json!({"code": "insufficient_margin"}), false),
+        (
+            400,
+            json!({"code": "out_of_bankruptcy", "message": "Price is out of the band"}),
+            false,
+        ),
+        (
+            400,
+            json!({"code": "too_many_requests", "message": "Too many requests"}),
+            false,
+        ),
+    ] {
+        let m = Mock::default();
+        let body = json!({"success": false, "error": error});
+        m.on("POST", "/v2/orders", status, body.to_string());
+        let s = serve(&m).await;
+        let b = broker(&s);
+        let o = resolved(b.symbols().unwrap(), "BTCUSDFUT", "SELL", "MARKET", 0.0);
+        let done = classify(&placing(b.place_order(&auth(), &o)).await);
+        assert_eq!(done.is_uncertain(), unknown, "{status} {body}: {done:?}");
+        assert_eq!(m.calls("POST", "/v2/orders").len(), 1);
+    }
+}
+
 #[tokio::test]
 async fn order_errors_carry_deltas_reason() {
     let m = Mock::default();

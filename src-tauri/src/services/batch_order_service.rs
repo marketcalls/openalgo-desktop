@@ -42,12 +42,27 @@ pub const SPLIT_PAUSE: Duration = Duration::from_millis(100);
 /// A split chunk not sent because an earlier one has no definite answer.
 pub const SPLIT_HELD: &str = "Not sent: an earlier order of this split has no definite answer from the broker and may have been placed. Check the order book before sending the rest.";
 
-/// The rows of a split sent chunk by chunk, one row per chunk. After a
-/// chunk with no definite answer the rest are held back: it may have been
-/// placed, so nothing more is sent until the order book says (LOG-08 P1-5;
-/// the web keeps sending). Each held chunk still gets its row.
+/// After which chunk a split holds back the ones it has not sent.
+#[derive(Clone, Copy)]
+pub(crate) enum HoldAfter {
+    /// Any chunk that may be at the broker, whatever the broker said of it:
+    /// the exits of the scalping page.
+    AnyDoubt,
+    /// A chunk whose answer was lost, or says nothing about the order. An
+    /// error the broker stated lets the rest go out, unclear or not, as up
+    /// to 1.0.15 (`UncertainOrder::stated_error`): `/api/v1`, and what the
+    /// app sends the same way. The web never holds back.
+    LostAnswer,
+}
+
+/// The rows of a split sent chunk by chunk, one row per chunk. A chunk with
+/// no definite answer may have been placed, so after it (which ones:
+/// [`HoldAfter`]) nothing more is sent until the order book says (LOG-08
+/// P1-5). Each held chunk still gets its row.
 pub(crate) struct SplitRows {
     chunks: usize,
+    after: HoldAfter,
+    holding: bool,
     pub(crate) results: Vec<Value>,
     /// The chunks with no definite answer, for `uncertain_legs`.
     pub(crate) uncertain: Vec<String>,
@@ -56,21 +71,25 @@ pub(crate) struct SplitRows {
 }
 
 impl SplitRows {
-    pub(crate) fn new(chunks: usize) -> Self {
+    pub(crate) fn new(chunks: usize, after: HoldAfter) -> Self {
         Self {
             chunks,
+            after,
+            holding: false,
             results: Vec::with_capacity(chunks),
             uncertain: Vec::new(),
             client_tag: None,
         }
     }
 
-    /// What the split did when a chunk has no definite answer, with the tag
-    /// that chunk was sent with: whoever keeps the chunk finds it by that.
-    /// There is one such chunk at most, as the rest are held back.
+    /// What the split did when a chunk has no definite answer. When that is
+    /// one chunk, with the tag it was sent with: whoever keeps the chunk
+    /// finds it by that.
     pub(crate) fn placement(&self) -> Option<PlaceOutcome> {
         let mut outcome = uncertain_legs(&self.uncertain)?;
-        if let PlaceOutcome::Uncertain { client_tag, .. } = &mut outcome {
+        if let (PlaceOutcome::Uncertain { client_tag, .. }, [_]) =
+            (&mut outcome, &self.uncertain[..])
+        {
             client_tag.clone_from(&self.client_tag);
         }
         Some(outcome)
@@ -78,7 +97,7 @@ impl SplitRows {
 
     /// Whether chunk `order_num` is held back; if so its row says why.
     pub(crate) fn hold(&mut self, order_num: usize, qty: &Value) -> bool {
-        if self.uncertain.is_empty() {
+        if !self.holding {
             return false;
         }
         self.results
@@ -89,10 +108,19 @@ impl SplitRows {
 
     /// The row for a chunk that was sent.
     pub(crate) fn record(&mut self, order_num: usize, qty: &Value, r: &Reply) {
-        if r.is_uncertain() {
+        if let Some(PlaceOutcome::Uncertain {
+            client_tag,
+            stated_error,
+            ..
+        }) = &r.placement
+        {
             self.uncertain
                 .push(format!("order {} of {} ({})", order_num, self.chunks, qty));
-            self.client_tag = r.client_tag().map(str::to_string);
+            self.client_tag.clone_from(client_tag);
+            self.holding |= match self.after {
+                HoldAfter::AnyDoubt => true,
+                HoldAfter::LostAnswer => !stated_error,
+            };
         }
         self.results.push(if r.is_success() {
             json!({"order_num": order_num, "quantity": qty, "status": "success",
@@ -374,17 +402,28 @@ pub async fn split_order(ctx: &AppState, req: &Value, route: Route) -> Reply {
         Ok(a) => a,
         Err(r) => return r,
     };
-    split_order_decided(ctx, req, route, analyze).await
+    split(ctx, req, route, (analyze, HoldAfter::LostAnswer)).await
 }
 
-/// `splitorder` to a destination the caller decided once (`analyze`: the
-/// sandbox), so every chunk goes to that side whatever the toggle does
-/// while they are sent.
+/// A split that takes a position off, for the scalping page, to a
+/// destination the caller decided once (`analyze`: the sandbox), so every
+/// chunk goes to that side whatever the toggle does while they are sent. It
+/// stops after any chunk that may be at the broker: the rest would be sized
+/// by a position that chunk may have reduced already.
 pub async fn split_order_decided(
     ctx: &AppState,
     req: &Value,
     route: Route,
     analyze: bool,
+) -> Reply {
+    split(ctx, req, route, (analyze, HoldAfter::AnyDoubt)).await
+}
+
+async fn split(
+    ctx: &AppState,
+    req: &Value,
+    route: Route,
+    (analyze, after): (bool, HoldAfter),
 ) -> Reply {
     if let Some(r) = route_to_pending(ctx, "splitorder", req, route)
         .or_else(|| fractional_refusal_for(req, analyze))
@@ -417,7 +456,7 @@ pub async fn split_order_decided(
     if analyze {
         split_to_sandbox(ctx, req, &chunks, &total, size).await
     } else {
-        split_to_broker(ctx, req, &chunks, &total, size).await
+        split_to_broker(ctx, req, (&chunks, &total, size), after).await
     }
 }
 
@@ -473,15 +512,14 @@ async fn split_to_sandbox(
 async fn split_to_broker(
     ctx: &AppState,
     req: &Value,
-    chunks: &[Value],
-    total: &Value,
-    size: i64,
+    (chunks, total, size): (&[Value], &Value, i64),
+    after: HoldAfter,
 ) -> Reply {
     let h = match broker_handle(ctx) {
         Ok(h) => h,
         Err(r) => return r,
     };
-    let mut rows = SplitRows::new(chunks.len());
+    let mut rows = SplitRows::new(chunks.len(), after);
     for (k, qty) in chunks.iter().enumerate() {
         // The remainder chunk is numbered total_orders, as on the web.
         let order_num = k + 1;
@@ -505,6 +543,62 @@ async fn split_to_broker(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One split of three chunks: which are held back after `answers`, and
+    /// whether the reply can name one order by its tag.
+    fn held(after: HoldAfter, answers: &[Option<bool>]) -> (Vec<bool>, Option<bool>) {
+        let mut rows = SplitRows::new(3, after);
+        for (n, answer) in answers.iter().enumerate() {
+            if rows.hold(n + 1, &json!(65)) {
+                continue;
+            }
+            let r = match answer {
+                None => Reply::error(400, "RMS:Margin Exceeds"),
+                Some(stated_error) => Reply::error(400, "Something went wrong").with_placement(
+                    PlaceOutcome::Uncertain {
+                        client_tag: Some(format!("oa{n}")),
+                        reason: String::new(),
+                        stated_error: *stated_error,
+                    },
+                ),
+            };
+            rows.record(n + 1, &json!(65), &r);
+        }
+        let held = rows.results.iter().map(|r| r["message"] == SPLIT_HELD);
+        let held = held.collect();
+        let tagged = rows.placement().map(|p| match p {
+            PlaceOutcome::Uncertain { client_tag, .. } => client_tag.is_some(),
+            _ => false,
+        });
+        (held, tagged)
+    }
+
+    /// An unclear error the broker stated holds back a scalping exit and not
+    /// an API split; a lost answer holds back both, wherever it comes.
+    #[test]
+    fn a_split_holds_back_after_the_answers_its_caller_names() {
+        use HoldAfter::{AnyDoubt, LostAnswer};
+        let (refused, stated, lost) = (None, Some(true), Some(false));
+        let none = vec![false; 3];
+        let cases = [
+            (AnyDoubt, [refused; 3], none.clone(), None),
+            (LostAnswer, [refused; 3], none.clone(), None),
+            (AnyDoubt, [stated; 3], vec![false, true, true], Some(true)),
+            (LostAnswer, [stated; 3], none.clone(), Some(false)),
+            (AnyDoubt, [lost; 3], vec![false, true, true], Some(true)),
+            (LostAnswer, [lost; 3], vec![false, true, true], Some(true)),
+            (
+                LostAnswer,
+                [stated, lost, refused],
+                vec![false, false, true],
+                Some(false),
+            ),
+            (LostAnswer, [refused, stated, refused], none, Some(true)),
+        ];
+        for (n, (after, answers, want, tagged)) in cases.into_iter().enumerate() {
+            assert_eq!(held(after, &answers), (want, tagged), "case {n}");
+        }
+    }
 
     #[test]
     fn split_aggregation() {

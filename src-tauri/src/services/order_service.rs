@@ -404,6 +404,7 @@ pub fn uncertain_legs(labels: &[String]) -> Option<PlaceOutcome> {
         return None;
     }
     Some(PlaceOutcome::Uncertain {
+        stated_error: false,
         client_tag: None,
         reason: format!(
             "{} order(s) have no definite answer from the broker and may have been placed: {}. Check the order book before sending them again.",
@@ -681,10 +682,20 @@ fn all_cancelled_event(mode: Mode, request: Value, reply: &Reply) -> Event {
 
 /// `cancelallorder`.
 pub async fn cancel_all_orders(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    match route.analyze(ctx) {
+        Ok(analyze) => cancel_all_orders_decided(ctx, req, route, analyze).await,
+        Err(r) => r,
+    }
+}
+
+/// `cancel_all_orders` on the side the caller decided (`analyze`: the
+/// sandbox).
+pub async fn cancel_all_orders_decided(
+    ctx: &AppState,
+    req: &Value,
+    route: Route,
+    analyze: bool,
+) -> Reply {
     if let Some(reply) = route.semi_auto_refusal(
         ctx,
         analyze,

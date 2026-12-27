@@ -380,6 +380,7 @@ impl IndmoneyBroker {
                 );
             }
             let bytes = resp.bytes().await?;
+            crate::brokers::common::outcome::note_answer(status, &bytes);
             let json = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
             let text: String = String::from_utf8_lossy(&bytes[..bytes.len().min(2000)]).into();
             return Ok(Reply { status, json, text });

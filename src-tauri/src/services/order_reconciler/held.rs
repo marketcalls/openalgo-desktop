@@ -66,6 +66,18 @@ pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
     )
 }
 
+/// The trader-facing text, said once, of an order followed as working behind
+/// a refused cancel or change (`BookOrder::change_refused`). The broker may
+/// leave that word on the row after the order has ended, which cannot be told
+/// from here, and whoever waits for the order then waits for good:
+/// `meanwhile` says what does not happen until it ends.
+pub fn refused_change_message(whose: &str, order: &str, meanwhile: &str) -> String {
+    format!(
+        "{}: the broker refused a cancel or a change of {} and shows the order as rejected, but it may still be working. {} Check the order at the broker: if it has ended and the position is still open, close the position yourself.",
+        whose, order, meanwhile
+    )
+}
+
 impl OrderReconciler {
     /// Every Live unconfirmed order held for the trader, across owners.
     pub fn held_orders(&self) -> Vec<HeldOrder> {

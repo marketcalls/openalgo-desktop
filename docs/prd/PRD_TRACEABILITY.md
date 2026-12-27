@@ -617,6 +617,11 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-36 | `src-tauri/src/scalping/monitor/mod.rs` | [scalping](../bdd/scalping.feature) | 4 of 4 |
 | FR-SCL-37 | `src-tauri/src/services/broker_switch.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-38 | `src-tauri/src/services/update/warning.rs` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-39 | `src-tauri/src/scalping/service/mode.rs` | [scalping](../bdd/scalping.feature) | 3 of 3 |
+| FR-SCL-40 | `src/hooks/useUnderWay.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-41 | `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
+| FR-SCL-42 | `src/components/scalping/SetSLDialog.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-43 | `src/lib/trading/bookMode.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 
 ## [The server build](server-build.md)
 

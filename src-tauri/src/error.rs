@@ -139,6 +139,11 @@ pub struct UncertainOrder {
     /// error in the same placement (review P2-4): the order service
     /// answers it as the session error it reads as (403, `message`).
     pub session: bool,
+    /// The broker did answer that the order failed, and only its words
+    /// ("Something went wrong") or a status like 408 leave open that the
+    /// order is placed (`outcome::answer`). Up to 1.0.15 such an answer was
+    /// a refusal, and a split through `/api/v1` still goes on after it.
+    pub stated_error: bool,
 }
 
 impl AppError {
@@ -158,6 +163,7 @@ impl AppError {
             internal: false,
             unanswered: false,
             session: false,
+            stated_error: false,
         }))
     }
 }

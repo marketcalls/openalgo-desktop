@@ -38,9 +38,9 @@ struct Fake {
     seen: Mutex<Vec<Seen>>,
     quote_calls: AtomicUsize,
     /// How `placeOrder` answers: "" (success), "empty502", "partial",
-    /// "cutoff" (the body breaks off mid-reply), "refused". With a non-empty
-    /// mode the order book holds the placed
-    /// order under its tag when `book_has_order` is set.
+    /// "cutoff" (the body breaks off mid-reply), "broke" (Angel's AB1004),
+    /// "refused". With a non-empty mode the order book holds the placed order
+    /// under its tag when `book_has_order` is set.
     place_mode: Mutex<&'static str>,
     book_has_order: AtomicBool,
 }
@@ -91,6 +91,7 @@ fn route(fake: &Fake, path: &str, body: &Value) -> Response {
                 )
                     .into_response()
             }
+            "broke" => ok(r#"{"status":false,"message":"Something Went Wrong, Please Try After Sometime","errorcode":"AB1004","data":null}"#),
             "refused" => ok(r#"{"status":false,"message":"Order rejected by RMS","errorcode":"AB4008","data":null}"#),
             _ => ok(r#"{"status":true,"message":"SUCCESS","errorcode":"","data":{"script":"SBIN-EQ","orderid":"261003000000099","uniqueorderid":"u"}}"#),
         },
@@ -607,6 +608,33 @@ async fn explicit_rejection_does_not_query_the_order_book() {
         .unwrap_err();
     assert!(e.client_message().contains("Order rejected by RMS"));
     assert!(fake.bodies("getOrderBook").is_empty());
+}
+
+/// Angel One has answered "Something Went Wrong" (AB1004) for an order that
+/// it had taken. The order book shows the order with the tag it was sent
+/// with, so the placement answers its id; another order's tag is not taken
+/// for it.
+#[tokio::test]
+async fn an_order_answered_with_something_went_wrong_is_found_by_its_tag() {
+    use openalgo_desktop_lib::brokers::common::outcome::{classify, placing, PlaceOutcome};
+    for in_book in [true, false] {
+        let (b, fake, auth) = setup().await;
+        *fake.place_mode.lock() = "broke";
+        fake.book_has_order.store(in_book, Ordering::SeqCst);
+        let r = classify(&placing(b.place_order(&auth, &order("SBIN", "NSE", "LIMIT"))).await);
+        let sent = fake.bodies("placeOrder");
+        assert_eq!(sent.len(), 1, "never sent again");
+        assert_eq!(fake.bodies("getOrderBook").len(), 1);
+        match r {
+            PlaceOutcome::Accepted { order_id } if in_book => {
+                assert_eq!(order_id, "261003000000777");
+            }
+            PlaceOutcome::Uncertain { client_tag, .. } if !in_book => {
+                assert_eq!(client_tag.as_deref(), sent[0]["ordertag"].as_str());
+            }
+            other => panic!("in the book: {in_book}: {other:?}"),
+        }
+    }
 }
 
 /// Web test_angel_ambiguous_order_reconciliation.py::test_transport_error_reconciles_without_retry.

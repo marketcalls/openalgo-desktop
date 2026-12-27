@@ -233,6 +233,7 @@ impl SamcoBroker {
         let resp = req.send().await.map_err(redact::http)?;
         let status = resp.status();
         let bytes = resp.bytes().await.map_err(redact::http)?;
+        crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
         if status == StatusCode::UNAUTHORIZED {
             return Err(session_expired());
         }
@@ -577,7 +578,11 @@ impl SamcoBroker {
             interval,
             move || {
                 let (core, auth) = (core.clone(), auth.clone());
-                async move { orders::get_order_book(&core, &auth).await }
+                async move {
+                    let row = |o| TaggedOrder::unjudged(o, None);
+                    let book = orders::get_order_book(&core, &auth).await;
+                    book.map(|rows| rows.into_iter().map(row).collect())
+                }
             },
             poll_error,
         )?;

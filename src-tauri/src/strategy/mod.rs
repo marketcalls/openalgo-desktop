@@ -79,6 +79,10 @@ pub use dispatch::{OrderGateway, RunMode};
 pub use engine::StartResult;
 pub use store::Store;
 
+/// Where the module's alerts about one order go: the order's number at the
+/// broker and the trader's text.
+pub type OrderAlert = Arc<dyn Fn(&str, String) + Send + Sync>;
+
 /// Everything the module needs from the app, injectable for tests.
 pub struct Deps {
     pub db: Arc<SqliteDb>,
@@ -139,8 +143,10 @@ pub struct StrategyModule {
     cut_off_starts: Mutex<Vec<(i64, String)>>,
     /// Reads that missed each unconfirmed order row (pruned every pass).
     pub(crate) reconcile_absence: crate::services::order_reconciler::AbsenceTracker,
-    /// Unconfirmed rows already reported as ambiguous (pruned every pass).
-    pub(crate) reconcile_ambiguous: Mutex<HashSet<String>>,
+    /// What was said once of an open order: that several orders in the book
+    /// match it, or that its cancel or change was refused (pruned every pass).
+    pub(crate) reconcile_told: Mutex<HashSet<String>>,
+    order_alert: std::sync::OnceLock<OrderAlert>,
     /// What decides whether new entries may be placed now (the order
     /// reconciler while a gap in order facts is open).
     entry_gate: std::sync::OnceLock<Arc<dyn crate::services::order_reconciler::EntryGate>>,
@@ -186,10 +192,16 @@ impl StrategyModule {
             shutdown: CancellationToken::new(),
             exiting: TaskTracker::new(),
             reconcile_absence: crate::services::order_reconciler::AbsenceTracker::new(),
-            reconcile_ambiguous: Mutex::new(HashSet::new()),
+            reconcile_told: Mutex::new(HashSet::new()),
+            order_alert: std::sync::OnceLock::new(),
             entry_gate: std::sync::OnceLock::new(),
             fold_gate: tokio::sync::Mutex::new(()),
         })
+    }
+
+    /// Send the alerts about one order here (set once, by the app).
+    pub fn set_order_alert_sink(&self, sink: OrderAlert) {
+        let _ = self.order_alert.set(sink);
     }
 
     /// Gate new entries on `gate` (set once, by the app).

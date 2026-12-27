@@ -480,6 +480,50 @@ async fn only_an_explicit_failure_over_http_200_is_a_refusal() {
     }
 }
 
+/// An error that may belong to a placed order leaves it unconfirmed, and it
+/// is sent once; a stated reason is a refusal (scalping review A:A1).
+#[tokio::test]
+async fn an_error_that_only_says_something_broke_is_never_a_refusal() {
+    for (status, reply, unknown) in [
+        (
+            400,
+            json!({"message": "Something went wrong", "code": 400}),
+            true,
+        ),
+        (
+            200,
+            json!({"message": "Please try again later", "status": "error"}),
+            true,
+        ),
+        (
+            408,
+            json!({"message": "Insufficient funds", "code": 408}),
+            true,
+        ),
+        (
+            400,
+            json!({"message": "Insufficient funds", "code": 400}),
+            false,
+        ),
+        (
+            422,
+            json!({"message": "Price is out of range", "code": 422}),
+            false,
+        ),
+        (
+            400,
+            json!({"message": "Too many requests", "code": 400}),
+            false,
+        ),
+    ] {
+        let m = Mock::default();
+        m.json("POST", CREATE, status, reply.clone());
+        let done = placed(&m).await;
+        assert_eq!(done.is_uncertain(), unknown, "{status} {reply}: {done:?}");
+        assert_eq!(m.calls(CREATE).len(), 1, "{status} {reply}");
+    }
+}
+
 /// A cancel, a price change or an exit that met a server error or a web
 /// page is sent once and says it may have been made.
 #[tokio::test]

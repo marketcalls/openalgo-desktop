@@ -29,9 +29,7 @@ async fn write(
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(super::session_expired());
     }
-    if status.is_server_error() {
-        outcome::note_server_error();
-    }
+    outcome::note_answer(status.as_u16(), txt.as_bytes());
     match serde_json::from_str::<Value>(&txt) {
         Ok(v) => Ok(v),
         Err(_) => {
