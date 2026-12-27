@@ -9,6 +9,10 @@
 //!
 //! Desktop difference (D-003): the web keeps this in memory, so a restart
 //! forgot the cap and the window; here it is persisted.
+//!
+//! The window spans the trader's chats (openalgo#2621): the order a chat
+//! was just allowed is refused from another one too, unless one of the two
+//! goes to the sandbox and the other to the broker.
 
 use super::intent::Intent;
 use super::num::one_decimal;
@@ -40,8 +44,18 @@ pub struct Book {
     pub orders_claimed: i64,
     /// Fingerprint to the time its order was allowed.
     pub recent: BTreeMap<String, DateTime<Utc>>,
+    /// Fingerprint to whether that order went to the sandbox. One without
+    /// an entry (the toggle could not be read, or an earlier version wrote
+    /// the book) may have gone to either.
+    #[serde(default)]
+    pub sandbox: BTreeMap<String, bool>,
     /// Claim token to its claim.
     pub claims: BTreeMap<String, Claim>,
+    /// The books of the trader's other chats, read with this one to check an
+    /// order against them (`counters::with_other_chats`) and never saved in
+    /// it.
+    #[serde(skip)]
+    pub other_chats: Vec<Book>,
 }
 
 /// What the claim step decided.
@@ -53,12 +67,15 @@ pub enum Claimed {
 }
 
 impl Book {
-    /// Rules 8 and 9 and the claim itself (the web's `_claim`). `token` is
-    /// the claim's identity, or `None` for a dry run that claims nothing.
+    /// Rules 8 and 9 and the claim itself (the web's `_claim`). `sandbox`
+    /// says where the order goes, `None` when that could not be read;
+    /// `token` is the claim's identity, or `None` for a dry run that claims
+    /// nothing.
     pub fn claim(
         &mut self,
         intents: &[Intent],
         limits: &RiskLimits,
+        sandbox: Option<bool>,
         now: DateTime<Utc>,
         token: Option<&str>,
     ) -> Result<Claimed, Verdict> {
@@ -79,7 +96,7 @@ impl Book {
             ));
         }
         if window > 0 {
-            self.check_duplicates(intents, window, now)?;
+            self.check_duplicates(intents, sandbox, window, now)?;
         }
         let Some(token) = token else {
             return Ok(Claimed::DryRun);
@@ -91,6 +108,10 @@ impl Book {
             .collect();
         for f in &fingerprints {
             self.recent.insert(f.clone(), now);
+            match sandbox {
+                Some(on) => self.sandbox.insert(f.clone(), on),
+                None => self.sandbox.remove(f),
+            };
         }
         self.orders_claimed += needed;
         self.claims.insert(
@@ -105,9 +126,26 @@ impl Book {
         Ok(Claimed::Token(token.to_string()))
     }
 
+    /// Seconds since this book allowed `fingerprint`, when that is inside
+    /// the window.
+    fn allowed_ago(&self, fingerprint: &str, window: i64, now: DateTime<Utc>) -> Option<f64> {
+        let age = seconds_between(*self.recent.get(fingerprint)?, now);
+        (age >= 0.0 && age < window as f64).then_some(age)
+    }
+
+    /// Whether an order going to `sandbox` may be the one this book allowed
+    /// under `fingerprint`: both go the same way, or one is not known.
+    fn may_repeat(&self, fingerprint: &str, sandbox: Option<bool>) -> bool {
+        match (self.sandbox.get(fingerprint), sandbox) {
+            (Some(earlier), Some(now)) => *earlier == now,
+            _ => true,
+        }
+    }
+
     fn check_duplicates(
         &self,
         intents: &[Intent],
+        sandbox: Option<bool>,
         window: i64,
         now: DateTime<Utc>,
     ) -> Result<(), Verdict> {
@@ -128,25 +166,46 @@ impl Book {
                 ));
             }
             seen.insert(fingerprint.clone(), index);
-            if let Some(previous) = self.recent.get(&fingerprint) {
-                let age = seconds_between(*previous, now);
-                if age >= 0.0 && age < window as f64 {
-                    let (text, rounded) = one_decimal(age);
-                    return Err(blocked(
-                        RiskCode::DuplicateOrder,
-                        format!(
-                            "An identical order ({}) was allowed {}s ago, inside the {}s duplicate window. Wait, or change the order.",
-                            intent.describe(),
-                            text,
-                            window
-                        ),
-                        json!({
-                            "symbol": intent.symbol,
-                            "seconds_ago": rounded,
-                            "window_seconds": window,
-                        }),
-                    ));
-                }
+            if let Some(age) = self.allowed_ago(&fingerprint, window, now) {
+                let (text, rounded) = one_decimal(age);
+                return Err(blocked(
+                    RiskCode::DuplicateOrder,
+                    format!(
+                        "An identical order ({}) was allowed {}s ago, inside the {}s duplicate window. Wait, or change the order.",
+                        intent.describe(),
+                        text,
+                        window
+                    ),
+                    json!({
+                        "symbol": intent.symbol,
+                        "seconds_ago": rounded,
+                        "window_seconds": window,
+                    }),
+                ));
+            }
+            let elsewhere = self
+                .other_chats
+                .iter()
+                .filter(|chat| chat.may_repeat(&fingerprint, sandbox))
+                .filter_map(|chat| chat.allowed_ago(&fingerprint, window, now))
+                .min_by(f64::total_cmp);
+            if let Some(age) = elsewhere {
+                let (text, rounded) = one_decimal(age);
+                return Err(blocked(
+                    RiskCode::DuplicateOrder,
+                    format!(
+                        "An identical order ({}) was allowed {}s ago in another chat, inside the {}s duplicate window. Wait, or change the order.",
+                        intent.describe(),
+                        text,
+                        window
+                    ),
+                    json!({
+                        "symbol": intent.symbol,
+                        "seconds_ago": rounded,
+                        "window_seconds": window,
+                        "other_chat": true,
+                    }),
+                ));
             }
         }
         Ok(())
@@ -162,6 +221,9 @@ impl Book {
         };
         self.orders_claimed = (self.orders_claimed - record.fingerprints.len() as i64).max(0);
         for fingerprint in record.fingerprints {
+            // An earlier stamp is past the window, so where that order went
+            // no longer matters.
+            self.sandbox.remove(&fingerprint);
             match record.previous.get(&fingerprint) {
                 Some(stamp) => {
                     self.recent.insert(fingerprint, *stamp);
@@ -198,6 +260,8 @@ impl Book {
                 self.recent.remove(fingerprint);
             }
         }
+        let recent = &self.recent;
+        self.sandbox.retain(|f, _| recent.contains_key(f));
         if self.claims.len() > MAX_PENDING_CLAIMS {
             let mut by_age: Vec<(String, DateTime<Utc>)> = self
                 .claims

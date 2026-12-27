@@ -8,7 +8,9 @@
 //! back inside one `BEGIN IMMEDIATE` transaction: the write lock taken at
 //! the start is the lock the check and the claim share, across every
 //! connection, so two approvals racing cannot both pass the same cap or
-//! the same duplicate window.
+//! the same duplicate window. An order's check reads the trader's other
+//! chats in the same transaction ([`with_other_chats`]), so two chats racing
+//! send the same order once (openalgo#2621).
 //!
 //! Same lifetime as the web's cache: a session's book lasts six hours from
 //! its first check (`_GUARD_TTL_SECONDS`), after which it starts again,
@@ -51,6 +53,19 @@ pub fn with_book<T>(
     now: DateTime<Utc>,
     decide: impl FnOnce(&mut Book) -> T,
 ) -> Result<T> {
+    with_other_chats(conn, session_id, now, 0, decide)
+}
+
+/// [`with_book`], the book also carrying what the trader's other chats were
+/// allowed in the last `window` seconds. A book of theirs that cannot be
+/// read is an error, never "no such order".
+pub fn with_other_chats<T>(
+    conn: &Connection,
+    session_id: &str,
+    now: DateTime<Utc>,
+    window: i64,
+    decide: impl FnOnce(&mut Book) -> T,
+) -> Result<T> {
     let tx = write_transaction(conn)?;
     let cutoff = stamp(now - SESSION_TTL);
     tx.execute(
@@ -69,7 +84,9 @@ pub fn with_book<T>(
         None => (Book::default(), stamp(now)),
     };
     let mut book = before.clone();
+    book.other_chats = other_chats(&tx, session_id, now, window)?;
     let out = decide(&mut book);
+    book.other_chats.clear();
     if book != before {
         let text = serde_json::to_string(&book)?;
         tx.execute(
@@ -81,6 +98,33 @@ pub fn with_book<T>(
     }
     tx.commit()?;
     Ok(out)
+}
+
+/// The books of every other session changed in the last `window` seconds;
+/// allowing an order changes its session's.
+fn other_chats(
+    conn: &Connection,
+    session_id: &str,
+    now: DateTime<Utc>,
+    window: i64,
+) -> Result<Vec<Book>> {
+    if window <= 0 {
+        return Ok(Vec::new());
+    }
+    // A window too long to subtract reaches back to every book kept.
+    let since = Duration::try_seconds(window).map_or(SESSION_TTL, |w| w.min(SESSION_TTL));
+    let mut statement = conn.prepare_cached(
+        "SELECT book FROM ag_risk_session WHERE session_id != ?1 AND updated_at >= ?2",
+    )?;
+    let texts = statement
+        .query_map(params![session_id, stamp(now - since)], |r| {
+            r.get::<_, String>(0)
+        })?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    texts
+        .iter()
+        .map(|text| Ok(serde_json::from_str(text)?))
+        .collect()
 }
 
 /// A stored book that cannot be read fails closed for the cap: it is
@@ -168,6 +212,63 @@ mod tests {
         .unwrap();
         let count = with_book(&c, "s", now, |b| b.orders_claimed).unwrap();
         assert!(count > 1_000_000);
+    }
+
+    fn chats_seen(c: &Connection, session: &str, now: DateTime<Utc>) -> Result<Vec<Book>> {
+        with_other_chats(c, session, now, 10, |b| b.other_chats.clone())
+    }
+
+    /// Only the other chats' recent books come with a check, and they are
+    /// not saved into this chat's.
+    #[test]
+    fn a_check_reads_the_other_chats_changed_inside_the_window() {
+        let c = db();
+        let now = Utc::now();
+        with_book(&c, "old", now - Duration::seconds(11), claimed(1)).unwrap();
+        with_book(&c, "new", now - Duration::seconds(9), claimed(2)).unwrap();
+        with_other_chats(&c, "mine", now, 10, claimed(3)).unwrap();
+        let seen = chats_seen(&c, "mine", now).unwrap();
+        assert_eq!(seen.len(), 1);
+        assert_eq!(seen[0].orders_claimed, 2);
+        let mine = with_book(&c, "mine", now, |b| b.clone()).unwrap();
+        assert_eq!((mine.orders_claimed, mine.other_chats.len()), (3, 0));
+    }
+
+    /// Another chat's book that cannot be read is an error, so the order is
+    /// not placed: it is never read as "no such order".
+    #[test]
+    fn another_chats_unreadable_book_is_an_error() {
+        let c = db();
+        let now = Utc::now();
+        c.execute(
+            "INSERT INTO ag_risk_session VALUES ('s', 'not json', ?1, ?1)",
+            [stamp(now)],
+        )
+        .unwrap();
+        assert!(chats_seen(&c, "mine", now).is_err());
+        assert!(chats_seen(&c, "mine", now + Duration::seconds(11)).is_ok());
+    }
+
+    /// A book an earlier version wrote reads as before; it does not say
+    /// where its orders went.
+    #[test]
+    fn a_book_from_an_earlier_version_is_read() {
+        let c = db();
+        let now = Utc::now();
+        let text = serde_json::json!({
+            "orders_claimed": 1, "recent": {"f": now}, "claims": {}
+        })
+        .to_string();
+        c.execute(
+            "INSERT INTO ag_risk_session VALUES ('s', ?1, ?2, ?2)",
+            [text, stamp(now)],
+        )
+        .unwrap();
+        let b = with_book(&c, "s", now, |b| b.clone()).unwrap();
+        assert_eq!(
+            (b.orders_claimed, b.recent.len(), b.sandbox.len()),
+            (1, 1, 0)
+        );
     }
 
     /// The migration on a populated database: rows written before it ran

@@ -6,7 +6,8 @@
 //!
 //! One book per Agent session (the web's
 //! `get_guard(session_id or conversation_id or "default")`), so the cap
-//! and the duplicate window span a whole conversation, not one message.
+//! spans a whole conversation, not one message. The duplicate window spans
+//! the trader's other conversations as well.
 
 use super::risk::{self, Gate, Verdict};
 use super::{counters, kill_switch, limits};
@@ -59,7 +60,8 @@ pub async fn check_order(
             let now = ctx.now();
             let token = uuid::Uuid::new_v4().simple().to_string();
             let conn = ctx.sqlite.conn()?;
-            counters::with_book(&conn, &session, now, |book| {
+            let window = limits.duplicate_order_window_seconds;
+            counters::with_other_chats(&conn, &session, now, window, |book| {
                 risk::check_order(&limits, &gate, book, &args, now, Some(&token))
             })
         })

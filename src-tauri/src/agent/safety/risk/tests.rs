@@ -522,3 +522,45 @@ fn a_restated_order_is_still_a_duplicate() {
     assert!(check_order(&l, &open, &mut book, &limit(100.0), now, Some("a")).allowed);
     assert!(check_order(&l, &open, &mut book, &limit(100.5), now, Some("b")).allowed);
 }
+
+/// openalgo#2621: an order another chat was just allowed is refused here
+/// when both go the same way, or when where either went is not known; the
+/// smallest age is the one told.
+#[test]
+fn another_chats_order_counts_unless_it_went_the_other_way() {
+    let mut l = RiskLimits::defaults(std::path::Path::new("/data"));
+    l.trading_enabled = true;
+    l.require_analyzer_mode = false;
+    let now = Utc::now();
+    let args = obj(
+        &json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"}),
+    );
+    let gate = |analyzer_mode| Gate {
+        kill_switch_file_present: false,
+        analyzer_mode,
+    };
+    for (theirs, mine, refused) in [
+        (Some(false), Some(false), true),
+        (Some(true), Some(true), true),
+        (Some(true), Some(false), false),
+        (Some(false), Some(true), false),
+        (None, Some(false), true),
+        (Some(true), None, true),
+    ] {
+        let mut other = Book::default();
+        let sent = now - Duration::seconds(4);
+        let v = check_order(&l, &gate(theirs), &mut other, &args, sent, Some("a"));
+        assert!(v.allowed, "{:?}", v);
+        let mut book = Book {
+            other_chats: vec![other],
+            ..Book::default()
+        };
+        let v = check_order(&l, &gate(mine), &mut book, &args, now, Some("b"));
+        assert_eq!(!v.allowed, refused, "{:?} then {:?}: {:?}", theirs, mine, v);
+        if refused {
+            assert_eq!(v.code, RiskCode::DuplicateOrder);
+            assert_eq!(v.details["seconds_ago"], 4.0);
+            assert_eq!(v.details["other_chat"], true);
+        }
+    }
+}

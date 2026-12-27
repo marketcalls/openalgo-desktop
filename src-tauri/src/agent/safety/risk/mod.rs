@@ -18,7 +18,7 @@
 //! 6. product
 //! 7. quantity
 //! 8. session order cap
-//! 9. duplicate-order window
+//! 9. duplicate-order window, in this chat and across the trader's others
 //! 10. notional cap and limit-price deviation (fail open without a price)
 //! 11. affordability against available funds (fails open)
 //!
@@ -501,7 +501,8 @@ pub fn check_order(
     {
         return refused;
     }
-    let claimed = match book.claim(std::slice::from_ref(&intent), limits, now, token) {
+    let sandbox = gate_in.analyzer_mode;
+    let claimed = match book.claim(std::slice::from_ref(&intent), limits, sandbox, now, token) {
         Ok(c) => c,
         Err(refused) => return refused,
     };
@@ -560,7 +561,7 @@ pub fn check_basket(
         Ok(i) => i,
         Err(refused) => return refused,
     };
-    let claimed = match book.claim(&intents, limits, now, token) {
+    let claimed = match book.claim(&intents, limits, gate_in.analyzer_mode, now, token) {
         Ok(c) => c,
         Err(refused) => return refused,
     };
