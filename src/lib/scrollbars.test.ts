@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { MOUSE_CHECK_MS, SCROLLBAR_HIDE_MS, showScrollbarsInUse } from './scrollbars'
 
@@ -124,4 +125,14 @@ describe('showScrollbarsInUse', () => {
     list.dispatchEvent(new Event('scroll'))
     expect(shown(list)).toBe(false)
   })
+})
+
+// Neither jsdom nor Chromium draws this: Chromium follows scrollbar-color, and
+// Safari's engine styles the page's own bar from <body>, not from the marked <html>.
+it("the rule that draws a bar in use also names the page's own bar for Safari", () => {
+  const css = readFileSync('src/index.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+  const drawn = /([^{}]*)\{\s*background: rgb\(113 122 143 \/ 0\.6\)/.exec(css)?.[1] ?? ''
+  const selectors = drawn.split(',').map((selector) => selector.trim())
+  expect(selectors).toContain('[data-scrolling]::-webkit-scrollbar-thumb')
+  expect(selectors).toContain('[data-scrolling] > body::-webkit-scrollbar-thumb')
 })

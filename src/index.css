@@ -872,7 +872,10 @@
   border-radius: 999px;
 }
 
+/* The page's own bar: the mark is on <html>, but Safari's engine (the Mac app's
+   window) takes that bar's style from <body>. */
 [data-scrolling]::-webkit-scrollbar-thumb,
+[data-scrolling] > body::-webkit-scrollbar-thumb,
 *::-webkit-scrollbar-thumb:hover {
   background: rgb(113 122 143 / 0.6);
   background-clip: content-box;
