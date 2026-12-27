@@ -9,40 +9,58 @@
 
 use super::contract::tool::ToolOutcome;
 
-/// Never seen, whatever stands around it.
+/// Never seen, whatever stands around it: what Unicode calls default
+/// ignorable (`Default_Ignorable_Code_Point`, Unicode 16), which takes in the
+/// reading order's marks, zero-width spaces, fillers and tags; with line and
+/// paragraph ends, annotation marks and control characters. The four that
+/// have a use beside certain letters and emojis are in [`has_a_use`].
 fn unseen(c: char) -> bool {
     matches!(c,
-        // The order text reads in.
-        '\u{202A}'..='\u{202E}' | '\u{200E}' | '\u{200F}' | '\u{061C}'
-        // The same, and operators that take no room (U+2060 to U+206F).
-        | '\u{2060}'..='\u{206F}'
-        // A space that takes none, a byte order mark, line and paragraph
-        // ends, and tags, which spell text nobody sees.
-        | '\u{200B}' | '\u{FEFF}' | '\u{2028}' | '\u{2029}'
-        | '\u{E0000}'..='\u{E007F}')
+        '\u{00AD}' | '\u{034F}' | '\u{061C}' | '\u{115F}' | '\u{1160}'
+        | '\u{17B4}' | '\u{17B5}' | '\u{180B}'..='\u{180F}'
+        | '\u{200B}' | '\u{200E}' | '\u{200F}' | '\u{2028}'..='\u{202E}'
+        | '\u{2060}'..='\u{206F}' | '\u{3164}' | '\u{FE00}'..='\u{FE0D}'
+        | '\u{FEFF}' | '\u{FFA0}' | '\u{FFF0}'..='\u{FFFB}'
+        | '\u{1BCA0}'..='\u{1BCA3}' | '\u{1D173}'..='\u{1D17A}'
+        | '\u{E0000}'..='\u{E0FFF}')
         || (c.is_control() && !matches!(c, '\n' | '\t'))
 }
 
-/// U+200C and U+200D shape the letters of Indian and Arabic scripts, and
-/// U+200D joins two emojis; after anything else they are only unseen.
-fn joins(before: Option<char>) -> bool {
-    matches!(
-        before,
-        Some(
-            '\u{0600}'..='\u{0DFF}'
-            | '\u{2600}'..='\u{27BF}'
-            | '\u{FE0F}'
-            | '\u{1F000}'..='\u{1FAFF}',
-        )
-    )
+/// A sign or an emoji that is drawn as a picture.
+fn is_picture(c: char) -> bool {
+    matches!(c,
+        '\u{00A9}' | '\u{00AE}' | '\u{203C}' | '\u{2049}' | '\u{2122}' | '\u{2139}'
+        | '\u{2190}'..='\u{21FF}' | '\u{2300}'..='\u{23FF}' | '\u{24C2}'
+        | '\u{25A0}'..='\u{27BF}' | '\u{2900}'..='\u{297F}' | '\u{2B00}'..='\u{2BFF}'
+        | '\u{3030}' | '\u{303D}' | '\u{3297}' | '\u{3299}' | '\u{1F000}'..='\u{1FAFF}')
+}
+
+/// Whether a joiner (U+200C, U+200D) or an emoji's selector (U+FE0E, U+FE0F)
+/// does its work where it stands. A joiner shapes the letters of the Arabic
+/// and Indian scripts, and U+200D makes one emoji of two; a selector says how
+/// an emoji is drawn, or the digit of a keycap.
+fn has_a_use(before: Option<char>, c: char, after: Option<char>) -> bool {
+    let after_picture = before.is_some_and(is_picture);
+    if matches!(c, '\u{FE0E}' | '\u{FE0F}') {
+        let digit = matches!(before, Some('0'..='9' | '#' | '*'));
+        return after_picture || (digit && after == Some('\u{20E3}'));
+    }
+    let in_letters = matches!(before, Some('\u{0600}'..='\u{0DFF}'));
+    let joins_two = (after_picture || before == Some('\u{FE0F}')) && after.is_some_and(is_picture);
+    in_letters || (c == '\u{200D}' && joins_two)
 }
 
 /// `text`'s characters with where each stands and whether it goes unseen.
 fn marked(text: &str) -> impl Iterator<Item = (usize, char, bool)> + '_ {
     let mut before = None;
     text.char_indices().map(move |(at, c)| {
-        let joiner = matches!(c, '\u{200C}' | '\u{200D}');
-        let hidden = unseen(c) || (joiner && !joins(before));
+        let hidden = match c {
+            '\u{200C}' | '\u{200D}' | '\u{FE0E}' | '\u{FE0F}' => {
+                let after = text[at + c.len_utf8()..].chars().next();
+                !has_a_use(before, c, after)
+            }
+            _ => unseen(c),
+        };
         before = Some(c);
         (at, c, hidden)
     })
@@ -121,6 +139,24 @@ mod tests {
             '\u{E007F}',
             '\u{200C}',
             '\u{200D}',
+            '\u{00AD}',
+            '\u{034F}',
+            '\u{115F}',
+            '\u{1160}',
+            '\u{17B4}',
+            '\u{180B}',
+            '\u{180E}',
+            '\u{3164}',
+            '\u{FE00}',
+            '\u{FE0E}',
+            '\u{FE0F}',
+            '\u{FFA0}',
+            '\u{FFF0}',
+            '\u{FFF9}',
+            '\u{FFFB}',
+            '\u{1BCA0}',
+            '\u{1D173}',
+            '\u{E0100}',
         ] {
             let text = format!("stop{}loss", c);
             let code = format!("U+{:04X}", u32::from(c));
@@ -138,12 +174,39 @@ mod tests {
             // Hindi, Malayalam and Urdu words that need their joiners.
             "\u{0930}\u{094D}\u{200D}\u{092F} \u{0D28}\u{0D4D}\u{200D} \u{06A9}\u{06CC}\u{200C}\u{06C1}",
             // Two emojis joined into one, as a Telegram message may hold.
-            "\u{1F468}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}\u{200D}\u{1F525}",
+            "\u{1F468}\u{200D}\u{1F4BB} \u{2764}\u{FE0F}\u{200D}\u{1F525} \u{1F44D}\u{1F3FD}",
+            "\u{26A0}\u{FE0F} 1\u{FE0F}\u{20E3} buy \u{2714}\u{FE0E}",
             "a = 1\n\tb = \"\u{20B9} 5\u{00A0}000\"\n",
         ] {
             assert_eq!(first(text), None, "{}", text);
             assert_eq!(visible(text), text);
             assert!(refuse("source", text).is_ok());
+        }
+    }
+
+    /// The list against Unicode's own, as the regex crate carries it.
+    #[test]
+    fn every_character_unicode_calls_ignorable_is_covered() {
+        let ignorable = regex::Regex::new(r"^\p{Default_Ignorable_Code_Point}$").unwrap();
+        let missed: Vec<String> = ('\0'..=char::MAX)
+            .filter(|c| ignorable.is_match(c.encode_utf8(&mut [0; 4])))
+            .filter(|c| first(&format!("a{}b", c)).is_none())
+            .map(|c| format!("U+{:04X}", u32::from(c)))
+            .collect();
+        assert!(missed.is_empty(), "{:?}", missed);
+    }
+
+    /// A joiner or a selector is ordinary only where it does its work.
+    #[test]
+    fn a_joiner_or_a_selector_out_of_its_place_is_refused() {
+        for (text, place) in [
+            ("qty = 5\u{FE0F}0", "U+FE0F"),
+            ("\u{1F468}\u{200D}stop", "U+200D"),
+            ("\u{1F468}\u{200C}\u{1F4BB}", "U+200C"),
+            ("\u{0930}\u{094D}\u{200D}\u{200D}", "U+200D"),
+            ("\u{2764}\u{FE0F}\u{FE0F}", "U+FE0F"),
+        ] {
+            assert_eq!(first(text), Some(format!("{} on line 1", place)));
         }
     }
 }
