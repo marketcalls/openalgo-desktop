@@ -12,9 +12,12 @@
 //! chats in the same transaction ([`with_other_chats`]), so two chats racing
 //! send the same order once (openalgo#2621).
 //!
-//! Same lifetime as the web's cache: a session's book lasts six hours from
-//! its first check (`_GUARD_TTL_SECONDS`), after which it starts again,
-//! and rows past that age are deleted, so the table stays bounded.
+//! Same lifetime as the web's cache: a session's order count lasts six hours
+//! from its first check (`_GUARD_TTL_SECONDS`), after which it starts again.
+//! The orders it was just allowed stay, as the web keeps them apart from the
+//! count: a chat still trading as its book turns six hours old would
+//! otherwise be forgotten seconds after an order. A book nothing changed for
+//! six hours is deleted, so the table stays bounded.
 
 use super::risk::book::Book;
 use crate::db::sqlite::write_transaction;
@@ -45,8 +48,8 @@ fn stamp(t: DateTime<Utc>) -> String {
 }
 
 /// Run `decide` on a session's book and keep what it changed, all in one
-/// write transaction. The book a session had before is loaded first; a
-/// book past [`SESSION_TTL`] starts again empty.
+/// write transaction. The book a session had before is loaded first; past
+/// [`SESSION_TTL`] its order count starts again.
 pub fn with_book<T>(
     conn: &Connection,
     session_id: &str,
@@ -69,7 +72,7 @@ pub fn with_other_chats<T>(
     let tx = write_transaction(conn)?;
     let cutoff = stamp(now - SESSION_TTL);
     tx.execute(
-        "DELETE FROM ag_risk_session WHERE created_at <= ?1",
+        "DELETE FROM ag_risk_session WHERE created_at <= ?1 AND updated_at <= ?1",
         [&cutoff],
     )?;
     let stored: Option<(String, String)> = tx
@@ -80,7 +83,12 @@ pub fn with_other_chats<T>(
         )
         .optional()?;
     let (before, created_at) = match stored {
-        Some((text, created)) => (parse(&text, session_id), created),
+        Some((text, created)) if created > cutoff => (parse(&text, session_id), created),
+        Some((text, _)) => {
+            let mut earlier = parse(&text, session_id);
+            earlier.orders_claimed = 0;
+            (earlier, stamp(now))
+        }
         None => (Book::default(), stamp(now)),
     };
     let mut book = before.clone();
@@ -92,7 +100,8 @@ pub fn with_other_chats<T>(
         tx.execute(
             "INSERT INTO ag_risk_session (session_id, book, created_at, updated_at)
              VALUES (?1, ?2, ?3, ?4)
-             ON CONFLICT (session_id) DO UPDATE SET book = ?2, updated_at = ?4",
+             ON CONFLICT (session_id) DO UPDATE
+             SET book = ?2, created_at = ?3, updated_at = ?4",
             params![session_id, text, created_at, stamp(now)],
         )?;
     }
@@ -176,7 +185,7 @@ mod tests {
     }
 
     #[test]
-    fn a_book_lasts_six_hours_from_its_first_check() {
+    fn an_order_count_lasts_six_hours_from_its_first_check() {
         let c = db();
         let t0 = Utc::now();
         with_book(&c, "s", t0, claimed(3)).unwrap();
@@ -195,10 +204,36 @@ mod tests {
             with_book(&c, "s", t0 + Duration::hours(6), |b| b.orders_claimed).unwrap(),
             0
         );
+        // The next count has its own six hours.
+        let again = t0 + Duration::hours(6);
+        with_book(&c, "s", again, claimed(2)).unwrap();
+        let count = |at| with_book(&c, "s", at, |b| b.orders_claimed).unwrap();
+        assert_eq!(count(again + Duration::hours(5)), 2);
+        assert_eq!(count(again + Duration::hours(6)), 0);
         let rows: i64 = c
             .query_row("SELECT COUNT(*) FROM ag_risk_session", [], |r| r.get(0))
             .unwrap();
-        assert_eq!(rows, 0, "an expired book is deleted, not kept");
+        assert_eq!(rows, 0, "a book left alone for six hours is deleted");
+    }
+
+    /// openalgo#2621: a chat still trading as its book turns six hours old
+    /// had its last order forgotten with the book, so the same order from
+    /// another chat, or from itself, was sent seconds later.
+    #[test]
+    fn an_order_is_still_known_as_its_chats_book_turns_six_hours_old() {
+        let c = db();
+        let first = Utc::now();
+        let last = first + SESSION_TTL - Duration::seconds(2);
+        with_book(&c, "a", first, claimed(1)).unwrap();
+        with_book(&c, "a", last, |b| b.recent.insert("f".into(), last)).unwrap();
+        let now = last + Duration::seconds(4);
+        for chat in ["b", "c"] {
+            let seen = chats_seen(&c, chat, now).unwrap();
+            assert_eq!(seen.len(), 1, "{}", chat);
+            assert_eq!(seen[0].recent.get("f"), Some(&last));
+        }
+        let own = with_book(&c, "a", now, |b| b.clone()).unwrap();
+        assert_eq!((own.orders_claimed, own.recent.get("f")), (0, Some(&last)));
     }
 
     #[test]
