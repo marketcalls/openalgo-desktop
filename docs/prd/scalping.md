@@ -41,6 +41,9 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-11** Closing part of a position is refused unless the quantity is a whole number of lots. (`src-tauri/src/scalping/service/orders.rs`)
 - **FR-SCL-12** The quantity shown is the broker's position book's, so a leg that was closed reads flat even when the day's trades do not balance. (`src/lib/scalpingRows.ts`)
 - **FR-SCL-13** The page shows a live price while it is less than 5 seconds old, and a polled quote after that. (`src/lib/scalpingTick.ts`)
+- **FR-SCL-39** An order, a Close, Close All, Cancel All and the save or removal of a stop act only in the mode the page showed; when OpenAlgo is in the other mode nothing is sent or saved, the page says so and shows that mode, and One-Click goes off. (`src-tauri/src/scalping/service/mode.rs`)
+- **FR-SCL-40** A second press of a row's Close before the first one is answered sends nothing, and other rows and F6 are not held up. (`src/hooks/useUnderWay.ts`)
+- **FR-SCL-41** A price, an average or a P&L that is not known shows as `--` and never as 0. (`src/lib/scalpingRows.ts`)
 
 ### Setting a stop, a target and a trail
 
@@ -49,6 +52,7 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-16** An entry is not sent while a predefined stop or target is switched on without a usable value. (`src/lib/scalpingPredefinedStop.ts`)
 - **FR-SCL-17** A stop is shown only after OpenAlgo has saved it, and a save or a removal that fails says so and leaves the dialog open. (`src/hooks/useTrailingSL.ts`)
 - **FR-SCL-18** Stops are kept for NFO, BFO, MCX and CDS positions; one for a stock on NSE or BSE is refused. (`src-tauri/src/scalping/service/mod.rs`)
+- **FR-SCL-42** Before a save that puts a stop that has trailed back to the price it was set at, the dialog says so with both prices. (`src/components/scalping/SetSLDialog.tsx`)
 
 ### Watching the stop
 

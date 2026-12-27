@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.15: 28 files, 914 scenarios (175 of them outlines with several
+As of 1.0.15: 28 files, 921 scenarios (175 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -53,7 +53,7 @@ examples), 9 without an automated test.
 | [orders.feature](orders.feature) | Placing, changing and cancelling orders | 27 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
-| [scalping.feature](scalping.feature) | The scalping terminal | 45 | 6 | 0 |
+| [scalping.feature](scalping.feature) | The scalping terminal | 52 | 6 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
 | [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 66 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |
