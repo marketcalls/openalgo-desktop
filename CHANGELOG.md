@@ -12,6 +12,14 @@ All notable changes to OpenAlgo Desktop are recorded here. Versions follow
   and OpenAlgo drew them as 0. Today's bar now waits for a full quote, as it
   already did for TradeSmart (#243, thanks to Kalaiviswa).
 
+### Dependencies
+
+- domutils 4.1.2, for three Dependabot alerts (GHSA-42h4-gpjh-8xhf,
+  GHSA-pvqx-4ghw-x6gp, GHSA-qx47-vpjg-465w): before 4.1.0 a deeply nested
+  document could keep it busy for a very long time. It belongs to the SVG
+  optimiser, a development tool, and does not ship in the app. OpenAlgo web
+  has the same override (web #2901).
+
 ## 1.0.15
 
 **On a Mac, this version needs macOS 13.3 or later. Do not install it on an
