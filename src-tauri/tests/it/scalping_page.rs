@@ -181,6 +181,7 @@ async fn a_request_from_a_page_showing_the_other_mode_sends_and_saves_nothing() 
 #[tokio::test]
 async fn a_request_in_the_stored_mode_or_without_one_is_carried_out() {
     let p = Page::open().await;
+    *p.h.mock.positions.lock() = Some(Ok(vec![long(130)]));
     let entry = leg(json!({"action": "BUY", "quantity": 130}));
     let exit = leg(json!({"action": "SELL", "quantity": 65}));
     for (path, body) in [

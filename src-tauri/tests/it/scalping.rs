@@ -625,7 +625,10 @@ async fn stop_loss_states_round_trip_with_validation() {
     .await;
     let mut listed = b.clone();
     page_only(&mut listed["data"][0]);
-    assert_eq!(listed, json!({"status": "success", "mode": "live", "data": [want]}));
+    assert_eq!(
+        listed,
+        json!({"status": "success", "mode": "live", "data": [want]})
+    );
     // Another mode does not see it.
     h.analyze(true);
     let (_, b) = call(
