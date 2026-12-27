@@ -64,7 +64,7 @@
 //! broker's book; `retries`: the pauses between tries; `telling`: what the
 //! trader hears.
 
-use super::store::{ExitLeg, SlState, Store, MODE_LIVE};
+use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
 use crate::clock::Clock;
 use crate::events::subscribers::socketio::UiEmitter;
@@ -73,7 +73,7 @@ use crate::services::batch_order_service::{split_chunks, MAX_SPLIT_ORDERS};
 use crate::services::freeze_qty_service::FreezeLimits;
 use crate::services::lifecycle::drain;
 use crate::services::order_reconciler::AbsenceTracker;
-use crate::strategy::dispatch::{Book, BookOrder, OrderGateway, RunMode};
+use crate::strategy::dispatch::{BookOrder, OrderGateway, RunMode};
 use crate::strategy::tick_feed::{Key, PriceSource};
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
@@ -280,7 +280,12 @@ struct Inner {
     /// The legs someone is sending for, a stop's exit worker or a Close.
     /// Only its `closing::Claim` removes the marker: a sync that drops or
     /// replaces the stop never frees it.
-    inflight: HashMap<String, SentBy>,
+    inflight: HashMap<String, closing::Holder>,
+    /// When a position was last seen closed, or partly closed, by orders
+    /// followed here, kept as long as the page may still show its old row
+    /// (`closing::ROW_OLD_MS`). Not a leg under management, so it is left
+    /// out of `tracked_entries`.
+    last_closed: HashMap<String, DateTime<Utc>>,
     /// Exit orders sent and not answered yet (`child_key`), each kept by its
     /// `OnItsWay`.
     on_their_way: HashSet<String>,
@@ -326,7 +331,8 @@ impl Inner {
             .collect()
     }
 
-    fn prune(&mut self) {
+    fn prune(&mut self, now: DateTime<Utc>) {
+        self.forget_closed(now);
         let keys: HashSet<String> = self.states.keys().cloned().collect();
         self.tries.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
@@ -341,12 +347,12 @@ impl Inner {
         let sent = &self.attempts;
         self.writers
             .retain(|k, w| keys.contains(k) || sent.contains_key(k) || Arc::strong_count(w) > 1);
-        self.alerted.retain(|k| {
-            let leg = k.split('|').next().unwrap_or_default();
-            keys.contains(leg) || sent.contains_key(leg)
-        });
-        self.troubled
-            .retain(|k| keys.contains(k) || sent.contains_key(k));
+        // A Close being sent still has to say what became of it.
+        let sending = &self.inflight;
+        let kept = |k: &str| keys.contains(k) || sent.contains_key(k) || sending.contains_key(k);
+        self.alerted
+            .retain(|k| kept(k.split('|').next().unwrap_or_default()));
+        self.troubled.retain(|k| kept(k));
     }
 }
 
@@ -452,30 +458,6 @@ impl RiskMonitor {
         })
     }
 
-    /// The position book for `mode`, read again (bounded) while it does
-    /// not prove the leg either open or flat.
-    async fn read_leg(
-        &self,
-        mode: RunMode,
-        leg: &ExitLeg,
-        attempt: Option<&ExitAttempt>,
-    ) -> Result<(LegPosition, Flatness), String> {
-        let mut reads = 0;
-        loop {
-            // A failed read is never treated as flat: an unreadable book is
-            // not a closed position.
-            let book = self.gateway.book(mode, Book::Positions).await;
-            let book = book.map_err(|reply| read_error(&reply))?;
-            let pos = leg_position(&book, &leg.symbol, &leg.exchange, &leg.product);
-            let f = flatness(pos, attempt);
-            if f != Flatness::Unknown || reads >= POSITION_REREADS {
-                return Ok((pos, f));
-            }
-            reads += 1;
-            tokio::time::sleep(std::time::Duration::from_millis(POSITION_REREAD_MS)).await;
-        }
-    }
-
     // ------------------------------------------------------------ lifecycle
 
     /// Start the owned consumer and the watcher (idempotent) and reconcile
@@ -554,7 +536,7 @@ impl RiskMonitor {
             } = &mut *inner;
             attempts.retain(|k, _| inflight.contains_key(k));
             inner.loaded = false;
-            inner.prune();
+            inner.prune(self.clock.now());
             inner.stops_read = false;
             let asked = inner.watch.end();
             inner.subscribed.drain().chain(asked).collect()
@@ -786,7 +768,7 @@ impl RiskMonitor {
         }
         inner.states = states;
         // `inflight` is the senders' own: never pruned here (LOG-06).
-        inner.prune();
+        inner.prune(self.clock.now());
         Some(restored)
     }
 

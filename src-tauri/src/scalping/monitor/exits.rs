@@ -40,7 +40,7 @@ impl RiskMonitor {
         ltp: f64,
     ) {
         let key = claim.key().to_string();
-        let outcome = self.execute_exit(&key, gen, &sl).await;
+        let outcome = self.execute_exit(&claim, gen, &sl).await;
         let why = match reason {
             Some(BreachReason::Target) => "target",
             _ => "stop loss",
@@ -84,11 +84,12 @@ impl RiskMonitor {
             }
             ExitOutcome::Stale => {
                 tracing::info!(
-                    "Scalping {} for {} was changed while its exit was being decided; nothing was sent",
+                    "Scalping {} for {}: the stop was changed, or you pressed Close, while its exit was being decided; the stop sent nothing",
                     why,
                     sl.symbol
                 );
-                // Nothing went out: the new stop decides without a cooldown.
+                // Nothing went out: what is there now decides without a
+                // cooldown.
                 self.inner.lock().tries.remove(&key);
             }
         }
@@ -251,22 +252,29 @@ impl RiskMonitor {
         })
     }
 
+    /// The leg a stop's exit is for. A Live one's orders are the session's
+    /// they go through now, whose stop it is (`owner_refusal`): the row names
+    /// no account, or another name for the same one, when it was saved before
+    /// accounts were recorded as they are now.
+    fn leg_of_stop(&self, sl: &SlState) -> ExitLeg {
+        let mut leg = ExitLeg::of(sl);
+        let session = LiveOwner::active(self.gateway.as_ref());
+        if let Some(session) = session.filter(|_| sl.mode == MODE_LIVE) {
+            leg.owner = session;
+        }
+        leg
+    }
+
     /// Exit one leg in the mode it was opened in: read its net position,
     /// then send whole-lot, freeze-safe MARKET orders for what is neither
     /// filled nor still working from earlier exits of this leg.
-    pub async fn execute_exit(&self, key: &str, gen: Gen, sl: &SlState) -> ExitOutcome {
+    async fn execute_exit(&self, claim: &Claim, gen: Gen, sl: &SlState) -> ExitOutcome {
+        let key = claim.key();
         let mode = run_mode(&sl.mode);
         if let Some(why) = self.exit_blocked(key, sl, mode) {
             return ExitOutcome::Refused(why);
         }
-        let mut leg = ExitLeg::of(sl);
-        if leg.owner.account.is_empty() {
-            // Saved before accounts were recorded: its orders are the
-            // session's they go through now.
-            leg.owner = self
-                .exit_leg(&sl.mode, &sl.symbol, &sl.exchange, &sl.product)
-                .owner;
-        }
+        let leg = self.leg_of_stop(sl);
         let known = match self.record_of(&leg) {
             Ok(known) => known,
             Err(why) => {
@@ -276,7 +284,11 @@ impl RiskMonitor {
             }
         };
         let read_at = self.clock.now();
-        let (pos, flat) = match self.read_leg(mode, &leg, known.as_ref()).await {
+        let read = self.read_leg(&leg, known.as_ref()).await;
+        if !claim.holds() {
+            return ExitOutcome::Stale;
+        }
+        let (pos, flat) = match read {
             Ok(r) => r,
             Err(why) => {
                 self.tell_book_unread(key, &why);
@@ -322,6 +334,7 @@ impl RiskMonitor {
             Err(outcome) => return outcome,
         };
         let sending = Sending {
+            claim,
             leg: &leg,
             by: SentBy::Stop,
             stop: Some(gen),
@@ -357,6 +370,7 @@ impl RiskMonitor {
                 self.tell_not_closed(key, SentBy::Stop, why, &what);
                 ExitOutcome::Refused(why.clone())
             }
+            Some(Halt::GaveWay) => ExitOutcome::Stale,
             Some(Halt::StopGone) if first => ExitOutcome::Stale,
             Some(Halt::StopGone) => {
                 self.alert_once(
@@ -434,9 +448,11 @@ impl RiskMonitor {
             }
         }
         let symkey: Key = (leg.symbol.clone(), leg.exchange.clone());
+        let now = self.clock.now();
         let (forgotten, troubled) = {
             let mut inner = self.inner.lock();
             let troubled = inner.troubled.remove(key);
+            inner.note_closed(key, now);
             if inner.states.get(key).map(|l| l.gen) == Some(gen) {
                 inner.states.remove(key);
                 // Its orders ended, and went with its row.
@@ -448,7 +464,7 @@ impl RiskMonitor {
             }
             drop(turn);
             drop(writers);
-            inner.prune();
+            inner.prune(now);
             let needed = inner.wanted().contains(&symkey);
             let unsubscribe = !needed && inner.subscribed.remove(&symkey);
             (unsubscribe.then_some(symkey), troubled)

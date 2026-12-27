@@ -2,6 +2,7 @@
 //! into the leg's attempt and to the database before it is sent, and its
 //! answer after it.
 
+use super::closing::Claim;
 use super::writes::Saved;
 use super::{
     child_key, run_mode, ChildState, ExitAttempt, ExitChild, Gen, RiskMonitor, SentBy,
@@ -12,6 +13,8 @@ use crate::strategy::dispatch::{DispatchResult, OrderPayload};
 
 /// Who sends an exit, for which leg and on what position.
 pub(super) struct Sending<'a> {
+    /// The right to send for the leg.
+    pub claim: &'a Claim,
     pub leg: &'a ExitLeg,
     pub by: SentBy,
     /// The stop the leg has, if any. An order of the stop's own is sent only
@@ -30,6 +33,8 @@ pub struct Part {
 
 /// Why the orders after the last sent one were not sent.
 pub enum Halt {
+    /// Nothing was sent: the trader's Close took over from the stop.
+    GaveWay,
     /// The broker refused this one.
     Refused(String),
     /// The stop was removed meanwhile.
@@ -101,6 +106,10 @@ impl RiskMonitor {
             parts: Vec::with_capacity(parts.len()),
             halt: None,
         };
+        if !s.claim.begin() {
+            sent.halt = Some(Halt::GaveWay);
+            return sent;
+        }
         let mut a = attempt.unwrap_or_else(|| ExitAttempt::new(s.net, s.leg.owner.clone()));
         a.stop = s.stop;
         let action = if s.net > 0 { "SELL" } else { "BUY" };

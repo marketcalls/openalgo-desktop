@@ -4,20 +4,23 @@
 //! A Close is an exit like a stop's: it holds the same claim, writes the
 //! same record before it sends, and sends only what no earlier order covers
 //! ([`due`]). It covers legs without a stop too. It never waits for another
-//! sender: the trader is told who is at work, and nothing is sent.
+//! sender: a stop that has sent nothing yet gives way to it, and of any other
+//! the trader is told who is at work, and nothing is sent.
 
 use super::sending::{Halt, Sending, Sent};
 use super::telling::Alert;
 use super::{
-    chunks, due, exit_chunk, leg_position, read_error, run_mode, Due, ExitAttempt, Inner, LegExit,
-    LegPosition, RiskMonitor, SentBy,
+    chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, Due, ExitAttempt,
+    Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy, POSITION_REREADS,
+    POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
 use crate::services::live_owner::LiveOwner;
-use crate::strategy::dispatch::Book;
+use crate::strategy::dispatch::{Book, RunMode};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
+use std::future::Future;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio_util::task::task_tracker::TaskTrackerToken;
@@ -29,30 +32,48 @@ const BOOK_GOOD_MS: i64 = 3_000;
 /// How long the broker's answer to a Close may take before a stop hit
 /// meanwhile tells the trader.
 const ANSWER_WAIT_MS: i64 = 5_000;
-/// The longest a Close waits for the position book.
+/// The longest anyone waits for the position book.
 pub(super) const BOOK_WAIT: Duration = Duration::from_secs(5);
+/// How long after a position was closed the page may still show its row.
+const ROW_OLD_MS: i64 = 60_000;
+
+/// A read of the position book, in good time or not at all.
+async fn in_good_time<T>(read: impl Future<Output = Result<T, String>>) -> Result<T, String> {
+    let read = tokio::time::timeout(BOOK_WAIT, read).await;
+    read.unwrap_or_else(|_| Err("the broker did not answer in time".into()))
+}
+
+/// Who has the right to send for a leg, and whether they began to.
+pub(super) struct Holder {
+    by: SentBy,
+    /// Tells one claim of the leg from the next.
+    turn: u64,
+    sending: bool,
+}
 
 /// The right to send exit orders for one leg. Given back when dropped,
 /// however its holder ends; a quit waits for it.
 pub(super) struct Claim {
     monitor: Arc<RiskMonitor>,
     key: String,
+    turn: u64,
     _sending: TaskTrackerToken,
 }
 
 impl Claim {
-    /// Takes the leg for `by`, in the hold of the lock that found it free.
-    pub(super) fn take(
-        monitor: &Arc<RiskMonitor>,
-        inner: &mut Inner,
-        key: &str,
-        by: SentBy,
-    ) -> Self {
-        inner.inflight.insert(key.to_string(), by);
+    /// Takes the leg for `by`, in the hold of the lock that found it free,
+    /// or held by a stop that has sent nothing yet.
+    fn take(monitor: &Arc<RiskMonitor>, inner: &mut Inner, key: &str, by: SentBy) -> Self {
         inner.moves += 1;
+        let turn = inner.moves;
+        let sending = false;
+        inner
+            .inflight
+            .insert(key.to_string(), Holder { by, turn, sending });
         Self {
             monitor: monitor.clone(),
             key: key.to_string(),
+            turn,
             _sending: monitor.exiting.token(),
         }
     }
@@ -60,9 +81,53 @@ impl Claim {
     pub(super) fn key(&self) -> &str {
         &self.key
     }
+
+    /// Whether the leg is still this claim's: a Close takes it from a stop
+    /// that has sent nothing yet.
+    pub(super) fn holds(&self) -> bool {
+        let inner = self.monitor.inner.lock();
+        let holder = inner.inflight.get(&self.key);
+        holder.is_some_and(|h| h.turn == self.turn)
+    }
+
+    /// The first order is written and sent next: from here on nobody takes
+    /// the leg over. False when somebody has.
+    pub(super) fn begin(&self) -> bool {
+        let mut inner = self.monitor.inner.lock();
+        let holder = inner.inflight.get_mut(&self.key);
+        let Some(own) = holder.filter(|h| h.turn == self.turn) else {
+            return false;
+        };
+        own.sending = true;
+        true
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        let mut inner = self.monitor.inner.lock();
+        let holder = inner.inflight.get(&self.key);
+        if holder.is_some_and(|h| h.turn == self.turn) {
+            inner.inflight.remove(&self.key);
+            inner.moves += 1;
+            // What was kept for the leg while it was held.
+            inner.prune(self.monitor.clock.now());
+        }
+    }
 }
 
 impl Inner {
+    /// Orders followed here closed the position of a leg, or part of it.
+    pub(super) fn note_closed(&mut self, key: &str, now: DateTime<Utc>) {
+        self.last_closed.insert(key.to_string(), now);
+    }
+
+    /// Forgets the closed positions no page shows any more.
+    pub(super) fn forget_closed(&mut self, now: DateTime<Utc>) {
+        self.last_closed
+            .retain(|_, at| (now - *at).num_milliseconds() < ROW_OLD_MS);
+    }
+
     /// Exit orders under way cover all of the position the stop `sl`
     /// protects, so it sends nothing beside them.
     pub(super) fn covered(&self, key: &str, sl: &SlState) -> bool {
@@ -128,14 +193,6 @@ impl RiskMonitor {
     }
 }
 
-impl Drop for Claim {
-    fn drop(&mut self) {
-        let mut inner = self.monitor.inner.lock();
-        inner.inflight.remove(&self.key);
-        inner.moves += 1;
-    }
-}
-
 /// The row the trader pressed Close on.
 pub struct Ask {
     /// `BUY` / `SELL`.
@@ -189,16 +246,42 @@ impl RiskMonitor {
         !known || inner.states.contains_key(&key) || inner.attempts.contains_key(&key)
     }
 
-    /// The position book for a Close All, read in good time or not at all.
+    /// `mode`'s position book.
+    async fn position_book(&self, mode: RunMode) -> Result<Value, String> {
+        let read = self.gateway.book(mode, Book::Positions).await;
+        read.map_err(|reply| read_error(&reply))
+    }
+
+    /// The position book for several legs, read in good time or not at all.
     pub async fn positions(&self, mode: &str) -> Result<Positions, String> {
         let (at, moves) = (self.clock.now(), self.inner.lock().moves);
-        let read = self.gateway.book(run_mode(mode), Book::Positions);
-        let body = match tokio::time::timeout(BOOK_WAIT, read).await {
-            Ok(Ok(body)) => body,
-            Ok(Err(e)) => return Err(read_error(&e)),
-            Err(_) => return Err("the broker did not answer in time".into()),
-        };
+        let body = in_good_time(self.position_book(run_mode(mode))).await?;
         Ok(Positions { body, at, moves })
+    }
+
+    /// Where one leg stands in the position book, read again (bounded) while
+    /// it does not prove the leg either open or flat, in good time or not at
+    /// all. A failed read is never treated as flat: an unreadable book is
+    /// not a closed position.
+    pub(super) async fn read_leg(
+        &self,
+        leg: &ExitLeg,
+        attempt: Option<&ExitAttempt>,
+    ) -> Result<(LegPosition, Flatness), String> {
+        in_good_time(async {
+            let mut reads = 0;
+            loop {
+                let book = self.position_book(run_mode(&leg.mode)).await?;
+                let pos = leg_position(&book, &leg.symbol, &leg.exchange, &leg.product);
+                let f = flatness(pos, attempt);
+                if f != Flatness::Unknown || reads >= POSITION_REREADS {
+                    return Ok((pos, f));
+                }
+                reads += 1;
+                tokio::time::sleep(Duration::from_millis(POSITION_REREAD_MS)).await;
+            }
+        })
+        .await
     }
 
     /// Close one leg for the trader: `ask` is the row Close was pressed on,
@@ -222,9 +305,9 @@ impl RiskMonitor {
         signed_in.or_else(|why| refused(403, why))?;
         let claim = self.claim_close(leg)?;
         let Some(seen) = seen else {
-            return self.close_claimed(leg, ask, None).await;
+            return self.close_claimed(&claim, leg, ask, None).await;
         };
-        let closed = self.close_claimed(leg, ask, Some(&mut *seen)).await;
+        let closed = self.close_claimed(&claim, leg, ask, Some(&mut *seen)).await;
         drop(claim);
         // Its own claim and release are no reason to read the book again.
         seen.moves += 2;
@@ -232,7 +315,9 @@ impl RiskMonitor {
     }
 
     /// Takes the leg for a Close, unless someone is sending for it, or an
-    /// order of it has no definite answer and may be at the broker.
+    /// order of it has no definite answer and may be at the broker. From a
+    /// stop that has sent nothing yet it is taken over: that one still reads
+    /// the position book, for as long as the broker takes.
     fn claim_close(self: &Arc<Self>, leg: &ExitLeg) -> Result<Claim, NotClosed> {
         let key = leg.key();
         let mut inner = self.inner.lock();
@@ -241,7 +326,8 @@ impl RiskMonitor {
         }
         match inner.inflight.get(&key) {
             None => {}
-            Some(SentBy::Stop) => {
+            Some(h) if h.by == SentBy::Stop && !h.sending => {}
+            Some(h) if h.by == SentBy::Stop => {
                 return refused(409, format!(
                     "The stop for {} was hit and its exit is being sent now. Nothing was sent for this Close.",
                     leg.symbol
@@ -280,9 +366,10 @@ impl RiskMonitor {
         .or_else(|why| refused(400, why))
     }
 
-    /// The Close of a leg this caller holds the claim of.
+    /// The Close of a leg this caller holds `claim` of.
     async fn close_claimed(
         &self,
+        claim: &Claim,
         leg: &ExitLeg,
         ask: Option<&Ask>,
         seen: Option<&mut Positions>,
@@ -290,18 +377,10 @@ impl RiskMonitor {
         let known = self.record_of(leg).or_else(|why| refused(409, why))?;
         let (pos, read_at) = match self.position_now(leg, known.as_ref(), seen).await {
             Ok(read) => read,
-            // Nothing was sent for it and the book cannot be read: the row
-            // the trader pressed says what to close.
-            Err(why) => match ask.filter(|_| known.is_none()) {
-                Some(ask) => {
-                    let sign = if ask.action == "SELL" { 1 } else { -1 };
-                    (LegPosition::Net(sign * ask.quantity), self.clock.now())
-                }
-                None => return refused(502, format!(
-                    "The position book could not be read, so nothing was sent for {}: {}. Try again in a moment.",
-                    leg.symbol, why
-                )),
-            },
+            Err(why) => {
+                let row = self.by_the_row(leg, ask.filter(|_| known.is_none()), &why)?;
+                (row, self.clock.now())
+            }
         };
         let net = held(leg, known.as_ref(), pos)?;
         if ask.is_some_and(|ask| (ask.action == "SELL") != (net > 0)) {
@@ -324,6 +403,7 @@ impl RiskMonitor {
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);
         let sending = Sending {
+            claim,
             leg,
             by: SentBy::Close,
             stop,
@@ -339,6 +419,34 @@ impl RiskMonitor {
         }
         self.ask_for_a_pass();
         Ok(sent)
+    }
+
+    /// The position book cannot be read (`why`): the row the trader pressed
+    /// says what to close, but only while nothing was sent for the leg.
+    /// `ask` is none otherwise. No record is no proof of that just after one
+    /// has ended: the row may be from before it.
+    fn by_the_row(
+        &self,
+        leg: &ExitLeg,
+        ask: Option<&Ask>,
+        why: &str,
+    ) -> Result<LegPosition, NotClosed> {
+        let Some(ask) = ask else {
+            return refused(502, format!(
+                "The position book could not be read, so nothing was sent for {}: {}. Try again in a moment.",
+                leg.symbol, why
+            ));
+        };
+        let mut inner = self.inner.lock();
+        inner.forget_closed(self.clock.now());
+        if inner.last_closed.contains_key(&leg.key()) {
+            return refused(502, format!(
+                "Nothing was sent for {}: the position book could not be read ({}), and a position in it was closed less than a minute ago, so this one may be closed already. Refresh the positions and try again in a moment.",
+                leg.symbol, why
+            ));
+        }
+        let sign = if ask.action == "SELL" { 1 } else { -1 };
+        Ok(LegPosition::Net(sign * ask.quantity))
     }
 
     /// An order of the page the broker did not confirm may be the same sale
@@ -375,11 +483,8 @@ impl RiskMonitor {
         };
         let now = self.clock.now();
         let Some(seen) = seen else {
-            let read = self.read_leg(run_mode(&leg.mode), leg, known);
-            return match tokio::time::timeout(BOOK_WAIT, read).await {
-                Ok(read) => read.map(|(pos, _)| (pos, now)),
-                Err(_) => Err("the broker did not answer in time".into()),
-            };
+            let read = self.read_leg(leg, known).await;
+            return read.map(|(pos, _)| (pos, now));
         };
         // Only this Close's own claim since the read.
         let untouched = self.inner.lock().moves == seen.moves + 1;

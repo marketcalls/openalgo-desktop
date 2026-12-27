@@ -292,7 +292,9 @@ monitor (`scalping/monitor`):
 - **One claim per position** (mode, exchange, symbol, product), taken under the
   lock that checks it (`closing::Claim`). A stop hit while a Close is being sent
   sends nothing; a Close meeting another sender is refused with 409 and told
-  who is at work.
+  who is at work. Only a stop that has sent nothing yet, because it still reads
+  the position book, gives way to a Close (`Claim::begin`). Every read of that
+  book ends after 5 seconds (`closing::in_good_time`).
 - **One record** (`ExitAttempt`, on the position's row in `scalping_sl_state`):
   every exit order is written to it before it is sent, whoever sends it. The
   row outlives the stop, so a removed stop, one saved again and a restart still
@@ -312,6 +314,9 @@ monitor (`scalping/monitor`):
   to 45 seconds after the last of them ended. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only
   after 30 seconds of a zero position.
+- **A record that ended is remembered for a minute** (`Inner::last_closed`): a
+  Close that cannot read the position book goes by the row that was pressed, and
+  that row may be from before the exit.
 
 **What the trader is told** is one event, `Event::ScalpingStop`, once per cause
 (`Inner::alerted`), and once more when it is over. Three subscribers carry it: a

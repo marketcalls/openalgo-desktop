@@ -139,9 +139,17 @@ or another Close is on its way is refused:
 
 > Your Close is already under way. Nothing was sent for this one.
 
+A stop that is hit but still waits for the position book has sent nothing yet: your
+Close takes over from it. Nobody waits for that book longer than 5 seconds.
+
 The broker's position book is often a few seconds behind an order. Until it has
 caught up, OpenAlgo goes by the orders it sent itself, also after you removed the
 stop, saved it again or restarted OpenAlgo.
+
+If the position book cannot be read, **Close** goes by the row you pressed. Not in
+the minute after a position in that contract was closed: the row may be the old
+one, so nothing is sent and the message says so. Refresh the positions and press
+Close again.
 
 A stop does not stay behind when you close its position yourself on the
 page (**Close**, **Close All Positions** or F6). A Close is followed in the order

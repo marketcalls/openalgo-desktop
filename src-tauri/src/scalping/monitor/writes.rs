@@ -108,45 +108,50 @@ impl RiskMonitor {
         let (slot, saved) = {
             let writers = self.writers(&key);
             let _turn = writers.attempt.lock().await;
-            let (slot, had) = {
+            let (slot, before) = {
                 let mut inner = self.inner.lock();
-                let mut slot = inner.attempts.get(&key).map(|e| e.attempt.clone());
-                let had = slot.is_some();
+                let before = inner.attempts.get(&key).map(|e| e.attempt.clone());
+                let mut slot = before.clone();
                 change(&mut slot);
                 let slot = slot.filter(|a| !a.children.is_empty());
                 if let Some(attempt) = slot.clone() {
                     let leg = leg.clone();
                     inner.attempts.insert(key.clone(), LegExit { leg, attempt });
                 }
-                (slot, had)
+                (slot, before)
             };
-            let saved = match (&slot, had) {
+            let saved = match (&slot, before) {
                 (Some(a), _) => self.persist_attempt(leg, stop, a).await,
-                (None, true) => self.end_attempt(&key, leg).await,
-                (None, false) => Saved::Yes,
+                (None, Some(over)) => self.end_attempt(leg, &over).await,
+                (None, None) => Saved::Yes,
             };
             (slot, saved)
         };
         if slot.is_none() {
             // Nothing of a leg without a stop is kept past its orders.
-            self.inner.lock().prune();
+            let now = self.clock.now();
+            self.inner.lock().prune(now);
         }
         (slot, saved)
     }
 
-    /// An attempt is over: gone from the row, then from memory in the hold
-    /// that tells a sync reading the rows to read again (`install`), or it
-    /// would bring the attempt back. One the row could not lose is forgotten
-    /// here all the same and read back at the next start.
-    async fn end_attempt(&self, key: &str, leg: &ExitLeg) -> Saved {
+    /// The attempt `over` is over: gone from the row, then from memory in the
+    /// hold that tells a sync reading the rows to read again (`install`), or
+    /// it would bring the attempt back. One the row could not lose is
+    /// forgotten here all the same and read back at the next start.
+    async fn end_attempt(&self, leg: &ExitLeg, over: &ExitAttempt) -> Saved {
         let ended = {
             let leg = leg.clone();
             self.write_row(move |s| s.end_exit_attempt(&leg)).await
         };
+        let (key, now) = (leg.key(), self.clock.now());
         let mut inner = self.inner.lock();
-        inner.attempts.remove(key);
+        inner.attempts.remove(&key);
         inner.clears += 1;
         inner.moves += 1;
+        if over.filled() > 0 {
+            inner.note_closed(&key, now);
+        }
         ended.map_or(Saved::Failed, |()| Saved::Yes)
     }
 

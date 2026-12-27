@@ -6,6 +6,7 @@ use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
 use openalgo_desktop_lib::events::Event;
 use openalgo_desktop_lib::sandbox::Tick;
+use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_service::{close_one_position, Route};
 
 const PUT: &str = "NIFTY06OCT2622000PE";
@@ -627,4 +628,38 @@ async fn an_alert_from_before_a_restart_ends_with_the_position() {
     p.h.ctx.reconciler.pass().await;
     assert_eq!(p.h.ctx.scalping.monitor.leg_count(), 0);
     assert!(within(Duration::from_secs(10), || open() == 0).await);
+}
+
+/// A stop saved before accounts were told by the saved keys meets a Close
+/// of the same session: the Close's fill counts, though the two rows name
+/// the account differently and the position book is behind.
+#[tokio::test]
+async fn an_old_stop_counts_the_close_of_the_same_session() {
+    use openalgo_desktop_lib::db::sqlite::credentials::{self, CredentialUpdate};
+    let p = Page::open().await;
+    p.holds(&[(OPT, 65)]);
+    let stop = SlUpsert {
+        owner: Some(LiveOwner::new("zerodha", "zerodha")),
+        ..leg("live")
+    };
+    p.h.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    let keys = CredentialUpdate {
+        api_key: Some("kitekey".into()),
+        api_secret: Some("kitesecret".into()),
+        ..Default::default()
+    };
+    {
+        let conn = p.h.ctx.sqlite.conn().unwrap();
+        credentials::save(&conn, &p.h.ctx.security, "zerodha", keys).unwrap();
+    }
+    let mut own = p.h.ctx.get_broker_session().unwrap();
+    own.user_id = String::new();
+    p.h.ctx.set_broker_session(Some(own));
+    p.h.ctx.scalping.monitor.sync().await;
+    let (s, b) = p.close(OPT, 65).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    p.order_book(&[("MOCK-1", "SELL", 65, "complete")]);
+    p.h.ctx.reconciler.pass().await;
+    p.price_after(4, 94.0).await;
+    assert_eq!(p.sold(OPT), 65, "sold twice");
 }
