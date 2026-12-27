@@ -1,7 +1,6 @@
 //! What the scalping page and the server agree on about the mode: a request
-//! acts only in the mode its page showed, an entry's answer names the side it
-//! went to, so that its stop can go to the same one, and a list names the mode
-//! it is for.
+//! acts only in the mode its page showed, an entry's stop is set in the mode
+//! the entry went to, and a list names the mode it is for.
 
 use crate::api_v1_support::H;
 use axum::body::Body;
@@ -209,37 +208,30 @@ async fn a_request_in_the_stored_mode_or_without_one_is_carried_out() {
     p.h.shutdown().await;
 }
 
-/// The predefined stop is saved only after its entry was answered. Saved
-/// for the mode stored at that moment, a Live entry's stop went to the
-/// sandbox when the mode was switched in between, was answered as saved, and
-/// the real position had none.
+/// The mode is switched while a Live entry is at the broker. Its predefined
+/// stop is for the Live position: saved for the mode stored at that moment, it
+/// went to the sandbox, and the real position had none.
 #[tokio::test]
 async fn the_stop_of_a_live_entry_is_never_saved_for_the_sandbox() {
     let p = Page::open().await;
+    *p.h.mock.positions.lock() = Some(Ok(Vec::new()));
     let gate = Arc::new(PlaceGate::default());
     *p.h.mock.place_gate.lock() = Some(gate.clone());
-    let entry = with_mode(leg(json!({"action": "BUY", "quantity": 65})), "live");
+    let levels = json!({"sl": {"value": 5, "unit": "PTS"}, "price": 100});
+    let entry = leg(json!({"action": "BUY", "quantity": 65, "predefined": levels}));
     let switch = async {
         gate.entered.notified().await;
         p.h.analyze(true);
         gate.release.notify_one();
     };
-    let ((s, b), ()) = tokio::join!(p.post("/scalping/api/order", entry), switch);
+    let entry = p.post("/scalping/api/order", with_mode(entry, "live"));
+    let ((s, b), ()) = tokio::join!(entry, switch);
     assert_eq!(s, StatusCode::OK, "{}", b);
-    assert_eq!(b["mode"], "live", "the side the entry went to: {}", b);
-
-    let went_to = b["mode"].as_str().unwrap_or_default();
-    let stop = leg(json!({"side": "BUY", "quantity": 65, "entry_price": 100, "initial_sl": 95}));
-    let (s, b) = p
-        .post("/scalping/api/sl", with_mode(stop.clone(), went_to))
-        .await;
-    assert_eq!(s, StatusCode::CONFLICT, "{}", b);
     assert!(p.stops().await.is_empty(), "nothing saved for the sandbox");
-    // Only the entry's mode prevents it: a save that names none goes to the
-    // stored mode.
-    let (s, b) = p.post("/scalping/api/sl", stop).await;
-    assert_eq!(s, StatusCode::OK, "{}", b);
-    assert_eq!(p.stops().await[0]["mode"], "analyze");
+    p.h.analyze(false);
+    let stops = p.stops().await;
+    assert_eq!(stops.len(), 1, "the Live position has its stop");
+    assert_eq!(stops[0]["initial_sl"], 95.0);
     p.h.shutdown().await;
 }
 

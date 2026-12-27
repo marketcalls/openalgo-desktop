@@ -119,7 +119,7 @@ impl Page {
         mon.wait_idle().await;
     }
 
-    async fn price_after(&self, secs: i64, ltp: f64) {
+    pub(super) async fn price_after(&self, secs: i64, ltp: f64) {
         self.h.clock.advance(chrono::Duration::seconds(secs));
         self.price(ltp).await;
     }
@@ -150,7 +150,7 @@ impl Page {
     }
 
     /// What the orders at the broker sold of `symbol`, less what they bought.
-    fn sold(&self, symbol: &str) -> i64 {
+    pub(super) fn sold(&self, symbol: &str) -> i64 {
         let orders = self.h.mock.calls().into_iter().filter_map(|c| match c {
             MockCall::PlaceOrder(o) if o.symbol == symbol => Some(o),
             _ => None,
@@ -166,7 +166,7 @@ impl Page {
     }
 
     /// The scalping alerts raised on the Health page.
-    fn alerts(&self) -> Vec<String> {
+    pub(super) fn alerts(&self) -> Vec<String> {
         let conn = self.h.ctx.logs.conn().unwrap();
         let sql = "SELECT message FROM health_alerts WHERE alert_type LIKE 'scalping_protection%'";
         let mut st = conn.prepare(sql).unwrap();
