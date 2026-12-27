@@ -304,6 +304,19 @@ Feature: The scalping terminal
     Then the positions are asked for again, at most every 5 seconds, until they are read
     And the page says meanwhile to close a position that cannot wait in the broker's own app
 
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are never shown with older trades once the %s is there"
+  # Test: src/pages/Scalping.stops.test.tsx "are not asked for sooner when the scalping list comes back first"
+  # Test: src/pages/Scalping.stops.test.tsx "are the only ones that have the other lists read twice"
+  @FR-SCL-43
+  Scenario: Positions that come back are not shown with older trades
+    Given half of a Live position of 150 was sold, and the broker's position book cannot be read
+    And the page has read the day's trades
+    When the trader sells the other half in the broker's own app
+    And the positions are read again
+    Then the booked P&L and the MTM show "--" until the trades have been read again too
+    And the MTM then holds the loss of both sales
+
   # Setting stops
 
   # Source: src/lib/scalpingPredefinedStop.ts

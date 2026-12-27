@@ -13,14 +13,40 @@ const READ_AGAIN_MS = 5_000
  * every 5 seconds, so that a broker that limits requests is not pressed. The
  * app's own second try, a second after the first, therefore waits until the
  * list has been read once.
+ *
+ * `shownWith` are the lists it is put together with on the page. They can have
+ * been read while this one failed, and a position can have been closed since, so
+ * when this one comes back they are forgotten and read again too.
  */
-export function readUntilKnown(client: QueryClient, queryKey: QueryKey) {
+export function readUntilKnown<T>(
+  client: QueryClient,
+  queryKey: QueryKey,
+  read: () => Promise<T>,
+  shownWith: QueryKey[]
+) {
   return {
     queryKey,
+    queryFn: async () => {
+      const answer = await read()
+      const before = client.getQueryState(queryKey)
+      if (before?.data === undefined && before?.errorUpdateCount) {
+        for (const list of shownWith) forget(client, list)
+      }
+      return answer
+    },
+    meta: { untilKnown: true },
     retry: (failures: number) => client.getQueryData(queryKey) !== undefined && failures < 1,
     refetchInterval: (query: { state: { data: unknown } }) =>
       query.state.data === undefined ? READ_AGAIN_MS : (false as const),
   }
+}
+
+/** Drops a list and reads it again, unless it is not known and asked for by itself already. */
+function forget(client: QueryClient, queryKey: QueryKey) {
+  void client.resetQueries({
+    queryKey,
+    predicate: ({ meta, state }) => !meta?.untilKnown || state.data !== undefined,
+  })
 }
 
 type Read = Pick<UseQueryResult, 'data' | 'isLoading' | 'errorUpdateCount'>
