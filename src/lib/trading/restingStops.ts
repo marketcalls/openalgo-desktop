@@ -153,7 +153,7 @@ function warnUnchecked(): void {
  * close is sent. Another program can switch the mode while the page is open,
  * so the server is asked, and the page's copy stands only without an answer.
  */
-export async function closeMode(): Promise<AppMode> {
+async function closeMode(): Promise<AppMode> {
   const shown = useThemeStore.getState().appMode
   return (await readServerMode()) ?? shown
 }

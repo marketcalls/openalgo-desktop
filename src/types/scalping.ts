@@ -6,6 +6,8 @@ export type OptionType = 'CE' | 'PE'
 export type ScalpingProduct = 'MIS' | 'NRML' | 'CNC'
 export type ScalpingAction = 'BUY' | 'SELL'
 export type Segment = 'OPTIONS' | 'FUTURES' | 'EQUITY'
+/** Desktop: the mode a request is for, in the server's words. */
+export type ScalpingMode = 'live' | 'analyze'
 
 // A single tradable instrument (equity share or futures contract) from search.
 export interface SearchInstrument {
@@ -81,6 +83,7 @@ export interface ScalpingOrderRequest {
   product: ScalpingProduct
   lots?: number // sent on manual entry so the lot cap is enforced server-side
   ltp?: number // live WS LTP; used as a prefetched quote so sandbox skips its quote fetch
+  mode?: ScalpingMode // desktop: the mode the page shows; nothing is sent in the other one
 }
 
 export interface ScalpingOrderResponse {
@@ -89,6 +92,7 @@ export interface ScalpingOrderResponse {
   message?: string
   // close_all only: what happened to each position of the scalping list.
   results?: { symbol: string; status: 'success' | 'error' }[]
+  mode?: ScalpingMode // desktop, order only: the side the entry went to
 }
 
 // Stop-loss / trailing-SL state persisted per (symbol, exchange, product) leg.

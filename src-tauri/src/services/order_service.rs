@@ -681,10 +681,20 @@ fn all_cancelled_event(mode: Mode, request: Value, reply: &Reply) -> Event {
 
 /// `cancelallorder`.
 pub async fn cancel_all_orders(ctx: &AppState, req: &Value, route: Route) -> Reply {
-    let analyze = match route.analyze(ctx) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
+    match route.analyze(ctx) {
+        Ok(analyze) => cancel_all_orders_decided(ctx, req, route, analyze).await,
+        Err(r) => r,
+    }
+}
+
+/// `cancel_all_orders` on the side the caller decided (`analyze`: the
+/// sandbox).
+pub async fn cancel_all_orders_decided(
+    ctx: &AppState,
+    req: &Value,
+    route: Route,
+    analyze: bool,
+) -> Reply {
     if let Some(reply) = route.semi_auto_refusal(
         ctx,
         analyze,

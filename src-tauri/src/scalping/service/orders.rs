@@ -2,12 +2,12 @@
 //! freeze-safe risk-reducing exits (one leg, every leg, every open order).
 
 use super::{
-    allowed_products, err, is_derivative, is_order_exchange, mode_name, py_int, text,
-    MAX_ORDER_QUANTITY, VALID_ACTIONS,
+    allowed_products, err, is_derivative, is_order_exchange, mode::requested_side, mode_name,
+    py_int, text, MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
 use crate::scalping::monitor::{exit_chunk, MAX_LOTS, SCALPING_STRATEGY};
 use crate::scalping::unconfirmed::{self, NewPending};
-use crate::services::core::{analyze_mode, Reply};
+use crate::services::core::Reply;
 use crate::services::order_service::Route;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
@@ -139,7 +139,7 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     // The side is decided once, before the order goes out, and the list row
     // names that side: read after the await, a toggle flipped while the
     // order was in flight tagged a live entry as a sandbox one (LOG-09).
-    let analyze = match analyze_mode(ctx) {
+    let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -148,7 +148,7 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     {
         return r;
     }
-    let r = crate::services::order_service::place_order_decided(
+    let mut r = crate::services::order_service::place_order_decided(
         ctx,
         &req,
         Route::INTERNAL,
@@ -173,6 +173,10 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     }
     if accepted(&r) {
         let mode = mode_name(analyze);
+        // The page saves the entry's stop for the side the entry went to.
+        if let Some(answer) = r.body.as_object_mut() {
+            answer.insert("mode".into(), json!(mode));
+        }
         if let Err(e) = ctx
             .scalping
             .store
@@ -271,7 +275,7 @@ pub async fn close_leg(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Ok(f) => f,
         Err(r) => return r,
     };
-    let analyze = match analyze_mode(ctx) {
+    let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -288,9 +292,9 @@ pub async fn close_leg(ctx: &AppState, body: &Map<String, Value>) -> Reply {
 }
 
 /// `POST /scalping/api/close_all`: only the scalping list's open positions.
-pub async fn close_all(ctx: &AppState) -> Reply {
+pub async fn close_all(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     // One side for the list, the position book and every exit.
-    let analyze = match analyze_mode(ctx) {
+    let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
         Err(r) => return r,
     };
@@ -352,7 +356,18 @@ pub async fn close_all(ctx: &AppState) -> Reply {
     }))
 }
 
-/// `POST /scalping/api/cancel_all`.
-pub async fn cancel_all(ctx: &AppState) -> Reply {
-    crate::services::order_service::cancel_all_orders(ctx, &json!({}), Route::INTERNAL).await
+/// `POST /scalping/api/cancel_all`: every open order of the mode the page
+/// showed, not only the scalping list's.
+pub async fn cancel_all(ctx: &AppState, body: &Map<String, Value>) -> Reply {
+    let analyze = match requested_side(ctx, body) {
+        Ok(a) => a,
+        Err(r) => return r,
+    };
+    crate::services::order_service::cancel_all_orders_decided(
+        ctx,
+        &json!({}),
+        Route::INTERNAL,
+        analyze,
+    )
+    .await
 }

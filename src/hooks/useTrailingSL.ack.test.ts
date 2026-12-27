@@ -5,7 +5,8 @@
  * enforced, or see one removed that the server still held.
  */
 import { act, renderHook, waitFor } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import { type SLState, useTrailingSL } from './useTrailingSL'
 
 const api = vi.hoisted(() => ({
@@ -165,7 +166,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
   it("never shows one mode's stops in the other, not even when the read after the switch fails", async () => {
     api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
     const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
-      initialProps: { mode: 'analyzer' },
+      initialProps: { mode: 'analyzer' as AppMode },
     })
     await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
 
@@ -184,12 +185,75 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
       })
     )
     const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
-      initialProps: { mode: 'analyzer' },
+      initialProps: { mode: 'analyzer' as AppMode },
     })
     api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
     rerender({ mode: 'live' })
     await waitFor(() => expect(api.getSLStates).toHaveBeenCalledTimes(2))
     await act(async () => late({ status: 'success', data: [savedRow] }))
     expect(result.current.slMap).toEqual({})
+  })
+})
+
+describe('useTrailingSL and the mode the stops are for', () => {
+  const STAY = { duration: Number.POSITIVE_INFINITY }
+  const refusal = {
+    response: {
+      status: 409,
+      data: { status: 'error', message: 'OpenAlgo is in Analyzer mode now.', mode: 'analyze' },
+    },
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    useThemeStore.setState({ appMode: 'live' })
+  })
+
+  afterEach(() => {
+    useThemeStore.setState({ appMode: 'live' })
+  })
+
+  it('names the mode shown when it saves and removes a stop', async () => {
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+    const { result } = renderHook(() => useTrailingSL('analyzer'))
+    api.saveSL.mockResolvedValue({ status: 'success', data: savedRow })
+    api.deleteSL.mockResolvedValue({ status: 'success', deleted: true })
+    await act(async () => {
+      await result.current.setSL(stop)
+      await result.current.clearSL(stop.symbol, 'NFO', 'NRML')
+    })
+    expect(api.saveSL.mock.calls[0][0]).toMatchObject({ mode: 'analyze' })
+    expect(api.deleteSL).toHaveBeenCalledWith(stop.symbol, 'NFO', 'NRML', 'analyze')
+  })
+
+  it("shows the server's reason and follows it when OpenAlgo is in the other mode", async () => {
+    const { result } = await mounted()
+    api.saveSL.mockRejectedValue(refusal)
+    let saved: boolean | undefined
+    await act(async () => {
+      saved = await result.current.setSL(stop)
+    })
+    expect(saved).toBe(false)
+    expect(result.current.slMap[key]).toBeUndefined()
+    expect(toast.error).toHaveBeenCalledWith('OpenAlgo is in Analyzer mode now.', undefined, STAY)
+    expect(useThemeStore.getState().appMode).toBe('analyzer')
+  })
+
+  it('adds what the page did about the refusal to its reason', async () => {
+    const follow = vi.fn(() => ' One-Click is off now.')
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
+    const { result } = renderHook(() => useTrailingSL('live', follow))
+    await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
+    api.saveSL.mockRejectedValue(refusal)
+    api.deleteSL.mockRejectedValue(refusal)
+    await act(async () => {
+      await result.current.setSL(stop)
+      await result.current.clearSL(stop.symbol, 'NFO', 'NRML')
+    })
+    expect(follow.mock.calls).toEqual([['analyze'], ['analyze']])
+    expect(toast.error.mock.calls.map(([message]) => message)).toEqual(
+      Array(2).fill('OpenAlgo is in Analyzer mode now. One-Click is off now.')
+    )
+    expect(result.current.slMap[key]).toBeDefined()
   })
 })

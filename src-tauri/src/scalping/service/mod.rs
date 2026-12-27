@@ -19,6 +19,7 @@ use chrono_tz::Asia::Kolkata;
 use serde_json::{json, Map, Value};
 use std::collections::BTreeMap;
 
+mod mode;
 mod orders;
 
 pub use orders::*;
@@ -676,8 +677,8 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     if !(0..=MAX_ORDER_QUANTITY).contains(&quantity) {
         return err(400, "quantity out of range");
     }
-    let mode = match current_mode(ctx) {
-        Ok(m) => m,
+    let mode = match mode::requested_side(ctx, body) {
+        Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
     let mut u = SlUpsert {
@@ -743,8 +744,8 @@ pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     {
         return err(400, "Invalid symbol/exchange/product");
     }
-    let mode = match current_mode(ctx) {
-        Ok(m) => m,
+    let mode = match mode::requested_side(ctx, body) {
+        Ok(analyze) => mode_name(analyze),
         Err(r) => return r,
     };
     let deleted = match ctx

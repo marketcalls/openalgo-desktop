@@ -1,5 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
 import { signTone } from '@/components/books-a/bookStyles'
@@ -39,6 +40,7 @@ import { findLegSL, type SLState, slKey, useTrailingSL } from '@/hooks/useTraili
 import { useUnderWay } from '@/hooks/useUnderWay'
 import { PHONE_QUERY, XL_UP_QUERY } from '@/lib/breakpoints'
 import { MISSING } from '@/lib/classes'
+import { type FollowMode, followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import {
   currentEntryPrice,
   PREDEFINED_STOP_NOT_SET,
@@ -49,14 +51,15 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { arrowMayTrade } from '@/lib/trading/orderKeys'
-import { closeMode, onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
+import { onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
+import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type {
   OptionChainRow,
   OptionType,
   ScalpingAction,
+  ScalpingMode,
   ScalpingPositionRow,
   ScalpingProduct,
   SearchInstrument,
@@ -91,6 +94,7 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
 }
 
 const rowKey = (row: ScalpingPositionRow) => slKey(row.symbol, row.exchange, row.product)
+const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
 
@@ -190,6 +194,21 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
+}
+
+/**
+ * Desktop: shows why a request was not carried out. In Analyzer the global
+ * SocketProvider has told of an answered failure already, but not of a request
+ * that was for the other mode: no order was tried, so no event tells of it.
+ */
+function tellFailure(e: unknown, shown: AppMode, follow: FollowMode): void {
+  const refused = modeRefusal(e)
+  if (refused) {
+    showToast.error(refused.message + follow(refused.mode))
+    return
+  }
+  const handledGlobally = shown === 'analyzer' && !!(e as { response?: unknown }).response
+  if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
 }
 
 function buildLeg(
@@ -643,7 +662,18 @@ export default function Scalping() {
   // fires exits runs SERVER-SIDE (services/scalping_risk_monitor_service.py) so
   // stops keep working after you leave /scalping or close the browser. This hook
   // only persists the config and reflects the server's live updates/auto-clears.
-  const { slMap, slUnavailable, setSL, clearSL } = useTrailingSL(appMode)
+  // Desktop: a refused request makes the page show the mode OpenAlgo is in. The
+  // next key press was meant for the other one, so One-Click goes off first.
+  // flushSync draws that before the mode changes: without it both could wait
+  // for the next render, and a key press in between would find the new mode
+  // with One-Click still on.
+  const followMode = useCallback<FollowMode>((now) => {
+    const wasOn = stateRef.current.armed
+    flushSync(() => setArmed(false))
+    followStoredMode(now)
+    return wasOn ? ONE_CLICK_OFF : ''
+  }, [])
+  const { slMap, slUnavailable, setSL, clearSL } = useTrailingSL(appMode, followMode)
 
   // Position book: derived rows from positions + today's trades + SL,
   // with realtime LTP from the live feed (recomputes on each tick).
@@ -731,7 +761,13 @@ export default function Scalping() {
   // Desktop change (UI-03): measured from a fresh price, never skipped silently
   // (lib/scalpingPredefinedStop).
   const attachPredefinedSL = useCallback(
-    async (leg: SelectedLeg, action: ScalpingAction, quantity: number, prod: ScalpingProduct) => {
+    async (
+      leg: SelectedLeg,
+      action: ScalpingAction,
+      quantity: number,
+      prod: ScalpingProduct,
+      mode: ScalpingMode
+    ) => {
       const cfg = predefRef.current
       if (!cfg.slOn && !cfg.tgtOn) return
       const ltp = await currentEntryPrice(
@@ -750,7 +786,7 @@ export default function Scalping() {
         return
       }
       const { initialSl, target } = levels
-      await setSL({
+      const stop = {
         symbol: leg.symbol,
         exchange: leg.exchange,
         product: prod,
@@ -765,7 +801,8 @@ export default function Scalping() {
         currentSl: initialSl,
         target,
         active: true,
-      })
+      }
+      await setSL(stop, mode)
     },
     [setSL, apiKey]
   )
@@ -813,6 +850,7 @@ export default function Scalping() {
       // The live LTP from the WS feed — sent so the sandbox engine can price the fill
       // without its own (slow, retry-prone) per-order quote fetch. Ignored in live mode.
       const legLtp = marketDataRef.current.get(`${leg.exchange}:${leg.symbol}`)?.data?.ltp
+      const mode = requestMode(s.appMode)
       try {
         const res = await scalpingApi.placeOrder({
           symbol: leg.symbol,
@@ -822,10 +860,11 @@ export default function Scalping() {
           product: s.product,
           lots: sentLots,
           ltp: legLtp != null && legLtp > 0 ? legLtp : undefined,
+          mode,
         })
         setLastLatencyMs(Math.round(performance.now() - t0))
         if (res.status === 'success') {
-          attachPredefinedSL(leg, action, quantity, s.product)
+          attachPredefinedSL(leg, action, quantity, s.product, res.mode ?? mode)
           // Books refresh from this order's SocketIO event (order_event / analyzer_update)
           // via useOrderEventRefresh — no manual refetch here, to avoid a double refresh.
         } else if (s.appMode === 'live') {
@@ -833,11 +872,10 @@ export default function Scalping() {
         }
       } catch (e) {
         setLastLatencyMs(Math.round(performance.now() - t0))
-        const handledGlobally = s.appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, s.appMode, followMode)
       }
     },
-    [attachPredefinedSL]
+    [attachPredefinedSL, followMode]
   )
 
   // Note: close-all / cancel-all (F6/F7) and the trailing-SL auto-exit are
@@ -849,46 +887,42 @@ export default function Scalping() {
   // We only surface an error here when the global handler won't (live mode or a
   // transport error), to avoid duplicate notifications.
   const doCloseAll = useCallback(async () => {
-    // Desktop (#253): what the terminal holds and the mode it is closed in, as it is sent.
+    // Desktop (#253): what the terminal holds as the close is sent.
     const held = positions.filter(
       (p) =>
         p.quantity &&
         trackedKeys.has(`${p.exchange}:${p.symbol}:${(p.product || '').toUpperCase()}`)
     )
-    const mode = closeMode()
     try {
-      const res = await scalpingApi.closeAll()
+      const res = await scalpingApi.closeAll(requestMode(appMode))
       const closed = (res.results ?? []).filter((r) => r.status === 'success').map((r) => r.symbol)
-      if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), mode)
+      if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), appMode)
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode, followMode)
     }
     refreshBooks()
-  }, [refreshBooks, appMode, positions, trackedKeys])
+  }, [refreshBooks, appMode, positions, trackedKeys, followMode])
 
   const doCancelAll = useCallback(async () => {
     try {
-      const res = await scalpingApi.cancelAll()
+      const res = await scalpingApi.cancelAll(requestMode(appMode))
       if (res.status !== 'success' && appMode === 'live') {
         showToast.error(res.message ?? 'Cancel all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode, followMode)
     }
     refreshBooks()
-  }, [refreshBooks, appMode])
+  }, [refreshBooks, appMode, followMode])
 
   // Close a single position-book row (risk-reducing, opposite side, live net qty).
   const closeRow = useCallback(
     async (row: ScalpingPositionRow) => {
       if (row.netQty === 0) return
       const action: ScalpingAction = row.netQty > 0 ? 'SELL' : 'BUY'
-      const mode = closeMode()
       try {
         const res = await scalpingApi.closeLeg({
           symbol: row.symbol,
@@ -896,18 +930,18 @@ export default function Scalping() {
           action,
           quantity: Math.abs(row.netQty),
           product: row.product,
+          mode: requestMode(appMode),
         })
-        if (res.status === 'success') void tellRestingStops(onInstrument(row), mode)
+        if (res.status === 'success') void tellRestingStops(onInstrument(row), appMode)
         else if (appMode === 'live') {
           showToast.error(res.message ?? 'Close failed', 'orders')
         }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, appMode, followMode)
       }
       refreshBooks()
     },
-    [refreshBooks, appMode]
+    [refreshBooks, appMode, followMode]
   )
   // Desktop: a row's Close is off until it is answered, so a second press does
   // not sell the position again. Close All (F6) is never held up.

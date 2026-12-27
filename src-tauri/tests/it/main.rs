@@ -272,6 +272,7 @@ mod sandbox_schedule;
 mod sandbox_stop_loss_cancel_modify;
 mod sandbox_web_scenarios;
 mod scalping;
+mod scalping_page;
 mod security_memory;
 #[cfg(feature = "server")]
 mod server_binary;
