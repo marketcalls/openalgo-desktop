@@ -218,6 +218,8 @@ A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) an
 ## 1.0.17: one owner for a scalping stop
 
 - **The server owns a scalping stop and its Close.** Each order of the page is written down before it is sent, a stop and a Close share one record, and a predefined stop is set once the position is proved by the order book or the position book. Today a Close can sell again while the broker's position book is behind, a stop can stand without being watched after a sign-in, and a Sell that takes part of a long off replaces the long's stop.
+- **One Health alert for each order that waits behind a refused change or cancel.** Two scalping stops that wait at the same time share one today, so only one of them is named.
+- **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
 - Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
 
 ## 1.0.18 and later: the AI Agent

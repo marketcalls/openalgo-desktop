@@ -58,7 +58,9 @@ without a message.
   rejected although it still works. OpenAlgo now keeps following it, for
   scalping stops, strategies and OpenScript runs. The order may also have
   ended without the broker saying so. Nothing more is sent for its position
-  until then, so the Health page tells you once what to check.
+  until then, so the Health page tells you once what to check. If two
+  scalping stops wait like this at the same time, it names only one of them:
+  look at your broker's order book for the other.
 - **Firstock: an order goes out once** when the broker answers "rate limit"
   together with a server error. It could go out twice.
 - **The message after an unclear answer says what to do.** When Paytm Money or
@@ -89,7 +91,8 @@ without a message.
   the position twice.
 - **A price, average or P&L your broker has not given shows as `--`**, not as
   0, which could read as a large loss. A stop on such a position is measured
-  from the last price its row shows.
+  from the last price its row shows. The day's P&L and MTM show `--` until
+  your trades have been read.
 - **The stop-loss window says when saving moves a trailed stop back** to the
   price it was set at, with both prices.
 
