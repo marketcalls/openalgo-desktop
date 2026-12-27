@@ -739,8 +739,8 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         u.is_active = Some(truthy(v));
     }
     let monitor = &ctx.scalping.monitor;
-    let trailed = monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
-    match ctx.scalping.store.upsert_trailed_sl(&u, trailed.as_ref()) {
+    let trailed = || monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
+    match ctx.scalping.store.upsert_trailed_sl(&u, trailed) {
         Ok(row) => {
             monitor.request_sync();
             Reply::ok(json!({"status": "success", "data": listed_stop(ctx, &row)}))

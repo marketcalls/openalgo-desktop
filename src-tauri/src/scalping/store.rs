@@ -290,17 +290,22 @@ impl Store {
     /// Create or update one leg's row and return it as stored. A row kept
     /// for exit orders alone becomes a stop again.
     pub fn upsert_sl(&self, u: &SlUpsert) -> Result<SlState> {
-        self.upsert_trailed_sl(u, None)
+        self.upsert_trailed_sl(u, || None)
     }
 
-    /// `upsert_sl` on a stop the monitor has trailed further than its row
-    /// says (`trailed`): that move is written first, in one transaction, so
-    /// what the request leaves unset keeps the level enforced now.
-    pub fn upsert_trailed_sl(&self, u: &SlUpsert, trailed: Option<&SlState>) -> Result<SlState> {
+    /// `upsert_sl` on a stop the monitor may have trailed further than its
+    /// row says (`trailed`, read once this write has its turn): that move is
+    /// written first, in one transaction, so what the request leaves unset
+    /// keeps the level enforced now.
+    pub fn upsert_trailed_sl(
+        &self,
+        u: &SlUpsert,
+        trailed: impl FnOnce() -> Option<SlState>,
+    ) -> Result<SlState> {
         let conn = self.db.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
-        if let Some(s) = trailed {
-            write_trail(&tx, s)?;
+        if let Some(s) = trailed() {
+            write_trail(&tx, &s)?;
         }
         let id: Option<i64> = tx
             .query_row(

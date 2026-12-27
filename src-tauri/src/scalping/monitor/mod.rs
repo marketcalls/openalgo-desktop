@@ -782,7 +782,7 @@ impl RiskMonitor {
         let now = self.clock.now();
         let (mut breached, mut exits, mut alerts) = (Vec::new(), Vec::new(), Vec::new());
         let mut persists: Vec<(String, Gen, bool)> = Vec::new();
-        let mut owed: Vec<(String, Gen, i64)> = Vec::new();
+        let mut owed: Vec<(String, i64)> = Vec::new();
         {
             let mut guard = self.inner.lock();
             let inner = &mut *guard;
@@ -816,7 +816,7 @@ impl RiskMonitor {
                         // Nothing else may come: written once the time
                         // between two writes is over.
                         if inner.owed.insert(key.clone()) {
-                            owed.push((key.clone(), leg.gen, PERSIST_THROTTLE_MS - since));
+                            owed.push((key.clone(), PERSIST_THROTTLE_MS - since));
                         }
                     } else {
                         inner.last_persist.insert(key.clone(), now);
@@ -851,8 +851,8 @@ impl RiskMonitor {
         for (key, gen, emit) in persists {
             self.spawn(writes::TrailSave::new(self.clone()).run(key, gen, emit));
         }
-        for (key, gen, wait) in owed {
-            self.spawn(self.clone().save_owed(key, gen, wait));
+        for (key, wait) in owed {
+            self.spawn(self.clone().save_owed(key, wait));
         }
     }
 }

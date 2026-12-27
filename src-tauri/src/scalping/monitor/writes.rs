@@ -64,7 +64,7 @@ impl TrailSave {
             return;
         }
         if self.0.inner.lock().owed.insert(key.clone()) {
-            let again = self.0.clone().save_owed(key, gen, PERSIST_THROTTLE_MS);
+            let again = self.0.clone().save_owed(key, PERSIST_THROTTLE_MS);
             self.0.spawn(again);
         }
     }
@@ -244,8 +244,10 @@ impl RiskMonitor {
 
     /// Save and push, after `wait` milliseconds, what trailing moved since
     /// the leg's last save, and again until it is written. At once when
-    /// OpenAlgo closes. One such task per leg (`Inner::owed`).
-    pub(super) async fn save_owed(self: Arc<Self>, key: String, gen: Gen, wait: i64) {
+    /// OpenAlgo closes. One such task per leg (`Inner::owed`), so it saves
+    /// the stop as it is then: a version the trader saved during the wait
+    /// has no task of its own.
+    pub(super) async fn save_owed(self: Arc<Self>, key: String, wait: i64) {
         let mut wait = Duration::from_millis(wait.max(0).unsigned_abs());
         loop {
             let closing = tokio::select! {
@@ -253,17 +255,18 @@ impl RiskMonitor {
                 _ = tokio::time::sleep(wait) => false,
             };
             let _saving = TrailSave::new(self.clone());
-            {
+            let gen = {
                 let now = self.clock.now();
                 let mut inner = self.inner.lock();
                 // From here on a move owes a save of its own.
                 inner.owed.remove(&key);
-                if inner.states.get(&key).is_none_or(|l| l.gen != gen) {
+                let Some(gen) = inner.states.get(&key).map(|l| l.gen) else {
                     return;
-                }
+                };
                 inner.last_persist.insert(key.clone(), now);
                 inner.last_emit.insert(key.clone(), now);
-            }
+                gen
+            };
             if self.save_trail(&key, gen, true).await || closing {
                 return;
             }
@@ -296,7 +299,9 @@ impl RiskMonitor {
     }
 
     /// This leg's stop with a trailing move its row may not have yet, so a
-    /// change of the stop is made on the level enforced now.
+    /// change of the stop is made on the level enforced now. Asked once the
+    /// change holds the database (`Store::upsert_trailed_sl`): it may have
+    /// waited for it while the price moved the stop on.
     pub fn trailed(
         &self,
         mode: &str,

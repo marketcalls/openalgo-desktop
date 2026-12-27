@@ -153,3 +153,76 @@ async fn a_target_saved_on_a_trailing_stop_keeps_its_last_move() {
     assert_eq!(held.current_sl, Some(120.0));
     h.shutdown().await;
 }
+
+/// The trader changes the target while a move waits to be saved, and the price
+/// goes on. The waiting save was the old version's and ended with it, and the
+/// new version's move started none of its own: the row and the page kept 120
+/// while 125 was enforced.
+#[tokio::test]
+async fn a_move_waiting_to_be_saved_outlives_a_change_of_the_stop() {
+    let m = monitor();
+    m.store.upsert_sl(&trailing("analyze")).unwrap();
+    m.mon.sync().await;
+    moved_inside_the_window(&m).await;
+    m.store
+        .upsert_sl(&SlUpsert {
+            current_sl: Some(120.0),
+            target: Some(150.0),
+            ..trailing("analyze")
+        })
+        .unwrap();
+    m.mon.sync().await;
+    m.mon.process_tick(OPT, "NFO", 130.0).await;
+    let held = m.mon.leg("analyze", OPT, "NFO", "MIS").unwrap();
+    assert_eq!((held.current_sl, held.target), (Some(125.0), Some(150.0)));
+    let saved = within(Duration::from_secs(3), || saved_stop(&m) == Some(125.0)).await;
+    assert!(saved, "the row holds {:?}", saved_stop(&m));
+    m.mon.wait_idle().await;
+    let pushed = m.ui.events.lock().last().cloned().unwrap();
+    assert_eq!(pushed.1["current_sl"], json!(125.0));
+    assert_eq!(m.mon.task_count(), 0, "nothing is left waiting");
+    m.mon.stop().await;
+}
+
+/// A target is saved while another write holds the database, and the stop
+/// trails on meanwhile. The save took the level from before its wait, and the
+/// stop dropped back to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_target_saved_on_a_busy_database_keeps_the_newest_move() {
+    let h = H::new().await;
+    let (cookie, csrf) = session(&h);
+    let mon = h.ctx.scalping.monitor.clone();
+    wait_for(|| mon.is_running()).await;
+    let store = &h.ctx.scalping.store;
+    store.upsert_sl(&trailing("live")).unwrap();
+    mon.sync().await;
+    mon.process_tick(OPT, "NFO", 110.0).await;
+    mon.wait_idle().await;
+    h.clock.advance(chrono::Duration::milliseconds(800));
+    mon.process_tick(OPT, "NFO", 125.0).await;
+
+    let writer = hold_the_writes(&h.ctx.sqlite, 1000);
+    let prices = mon.clone();
+    let price = tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        prices.process_tick(OPT, "NFO", 145.0).await;
+    });
+    let target = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "side": "BUY",
+        "quantity": 65, "target": 200});
+    let r = req(
+        Method::POST,
+        "/scalping/api/sl",
+        Some(target),
+        Some(&cookie),
+        Some(&csrf),
+    );
+    let (s, b) = call(&h, r).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
+    price.await.unwrap();
+    join(writer).await;
+    assert_eq!(b["data"]["current_sl"], json!(140.0), "{b}");
+    mon.sync().await;
+    let held = mon.leg("live", OPT, "NFO", "MIS").unwrap();
+    assert_eq!((held.current_sl, held.target), (Some(140.0), Some(200.0)));
+    h.shutdown().await;
+}
