@@ -6,7 +6,7 @@
 //! in real time from a fixed trading-day morning so no session boundary
 //! or square-off falls inside a run.
 
-use crate::broker_session_e2e::{free_port, pin_ports, state_from_kite_url};
+use crate::broker_session_e2e::{free_ports, pin_ports, state_from_kite_url};
 use futures_util::{SinkExt, StreamExt};
 use openalgo_desktop_lib::brokers::common::symbols::SymToken;
 use openalgo_desktop_lib::brokers::mock::MockBroker;
@@ -455,7 +455,8 @@ impl Rig {
             .expose()
             .to_string();
 
-        pin_ports(&ctx, free_port().await, free_port().await);
+        let (http, ws) = free_ports();
+        pin_ports(&ctx, http, ws);
         let server = openalgo_desktop_lib::server::start(ctx.clone())
             .await
             .expect("HTTP server starts");

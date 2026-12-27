@@ -2,6 +2,7 @@
 //! analyze mode, desktop server settings (and its alias), leverage,
 //! playground.
 
+use crate::broker_session_e2e::free_ports;
 use crate::webui_support;
 
 use axum::http::{Method, StatusCode};
@@ -97,11 +98,7 @@ async fn server_settings_read_save_and_refuse() {
     assert_eq!(alias, v);
 
     // Free ports chosen by the OS (never 5000/8765).
-    let free = || {
-        let l = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        l.local_addr().unwrap().port()
-    };
-    let (hp, wp) = (free(), free());
+    let (hp, wp) = free_ports();
     let body = json!({"http_host": "127.0.0.1", "http_port": hp, "ws_host": "127.0.0.1", "ws_port": wp, "lan_enabled": false});
     // CSRF is required.
     let (s, _) = h
@@ -169,12 +166,13 @@ async fn server_settings_read_save_and_refuse() {
     // A port another program holds is refused with the reason.
     let held = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
     let taken = held.local_addr().unwrap().port();
+    let (other, _) = free_ports();
     let (s, v) = h
         .json(with(
             req(
                 Method::POST,
                 "/settings/api/server",
-                Some(json!({"http_port": taken, "ws_port": free()})),
+                Some(json!({"http_port": taken, "ws_port": other})),
             ),
             &c,
             Some(&t),
@@ -192,16 +190,10 @@ async fn server_settings_read_save_and_refuse() {
 #[tokio::test]
 async fn lan_toggle_binds_all_interfaces() {
     let (h, c, t) = signed_in();
-    let free = || {
-        std::net::TcpListener::bind(("127.0.0.1", 0))
-            .unwrap()
-            .local_addr()
-            .unwrap()
-            .port()
-    };
+    let (http, ws) = free_ports();
     let (s, v) = h
         .json(with(
-            req(Method::POST, "/api/desktop/settings", Some(json!({"http_host": "127.0.0.1", "ws_host": "127.0.0.1", "http_port": free(), "ws_port": free(), "lan_enabled": true}))),
+            req(Method::POST, "/api/desktop/settings", Some(json!({"http_host": "127.0.0.1", "ws_host": "127.0.0.1", "http_port": http, "ws_port": ws, "lan_enabled": true}))),
             &c,
             Some(&t),
         ))
