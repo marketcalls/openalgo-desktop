@@ -127,10 +127,13 @@ impl Book {
     }
 
     /// Seconds since this book allowed `fingerprint`, when that is inside
-    /// the window.
+    /// the window. A check reads the time and then waits for the database, so
+    /// an order allowed meanwhile carries a later time than the check's own:
+    /// it was allowed just now. A clock set back by more than the window is
+    /// not read that way, or it would hold the order back for as long.
     fn allowed_ago(&self, fingerprint: &str, window: i64, now: DateTime<Utc>) -> Option<f64> {
         let age = seconds_between(*self.recent.get(fingerprint)?, now);
-        (age >= 0.0 && age < window as f64).then_some(age)
+        (age.abs() < window as f64).then_some(age.max(0.0))
     }
 
     /// Whether an order going to `sandbox` may be the one this book allowed

@@ -564,3 +564,44 @@ fn another_chats_order_counts_unless_it_went_the_other_way() {
         }
     }
 }
+
+/// A check reads the time, then waits for the database. The order that went
+/// ahead of it meanwhile carries the later time, and is the same order.
+#[test]
+fn an_order_allowed_while_the_check_waited_is_a_duplicate() {
+    let mut l = RiskLimits::defaults(std::path::Path::new("/data"));
+    l.trading_enabled = true;
+    l.require_analyzer_mode = false;
+    let window = l.duplicate_order_window_seconds;
+    let now = Utc::now();
+    let args = obj(
+        &json!({"symbol": "SBIN", "exchange": "NSE", "action": "BUY", "quantity": 1, "product": "MIS"}),
+    );
+    let live = Gate {
+        kill_switch_file_present: false,
+        analyzer_mode: Some(false),
+    };
+    for (later, refused) in [
+        (Duration::milliseconds(40), true),
+        (Duration::seconds(window) - Duration::milliseconds(1), true),
+        // The clock was set back: not this order's wait.
+        (Duration::seconds(window), false),
+    ] {
+        let mut theirs = Book::default();
+        let v = check_order(&l, &live, &mut theirs, &args, now + later, Some("a"));
+        assert!(v.allowed, "{:?}", v);
+        let own = theirs.clone();
+        let in_another_chat = Book {
+            other_chats: vec![theirs],
+            ..Book::default()
+        };
+        for mut book in [own, in_another_chat] {
+            let v = check_order(&l, &live, &mut book, &args, now, Some("b"));
+            assert_eq!(!v.allowed, refused, "{:?}: {:?}", later, v);
+            if refused {
+                assert_eq!(v.code, RiskCode::DuplicateOrder);
+                assert_eq!(v.details["seconds_ago"], 0.0);
+            }
+        }
+    }
+}
