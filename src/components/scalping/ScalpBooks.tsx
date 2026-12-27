@@ -1,6 +1,5 @@
 import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { signTone } from '@/components/books-a/bookStyles'
 import { statusTone } from '@/components/trading/dock/blotter'
 import { SideTag, STATUS_VARIANT } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
@@ -19,20 +18,28 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
-import { RULE } from './scalpLook'
+import { figureTone, OFF, RULE } from './scalpLook'
 
 interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
   phone: boolean
   positionRows: ScalpingPositionRow[]
+  /** What a table without rows says: nothing is held, or that is not known. */
+  noPositions: string
   orders: Order[]
+  /** What the Order Book without rows says, in the same way. */
+  noOrders: string
   trades: Trade[]
+  /** What the Trade Book without rows says. */
+  noTrades: string
   /** Net Qty and MTM, beside the tabs from 768 up (the phone carries them on its order dock). */
   totals: ReactNode
   /** Opens the SL dialog for a row (the Risk column's Set or Edit). */
   onRisk: (row: ScalpingPositionRow) => void
   /** Closes a row (the Action column's Close). */
   onClose: (row: ScalpingPositionRow) => void
+  /** Whether a row's own Close is being sent: its button is off until the answer. */
+  isClosing: (row: ScalpingPositionRow) => boolean
 }
 
 // Figures are mono 12 in the tables; the first column stays in view while the
@@ -97,14 +104,16 @@ const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 const PHONE_TAB =
   'max-md:rounded-sm max-md:border max-md:border-transparent max-md:after:hidden max-md:data-[state=active]:border-line max-md:data-[state=active]:bg-surface'
 
-interface PositionsProps {
+interface PositionsProps
+  extends Pick<ScalpBooksProps, 'noPositions' | 'onRisk' | 'onClose' | 'isClosing'> {
   rows: ScalpingPositionRow[]
-  onRisk: (row: ScalpingPositionRow) => void
-  onClose: (row: ScalpingPositionRow) => void
 }
 
+type OrdersProps = Pick<ScalpBooksProps, 'orders' | 'noOrders'>
+type TradesProps = Pick<ScalpBooksProps, 'trades' | 'noTrades'>
+
 /** The positions book as a table, its symbol column pinned. */
-function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
+function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: PositionsProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -172,18 +181,24 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
                   <span className="font-mono text-text-3">{MISSING}</span>
                 )}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.realizedPnl))}>
-                {r.realizedPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1', figureTone(r.realizedPnl))}>
+                {r.realizedPnl?.toFixed(2) ?? MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.unrealizedPnl))}>
-                {r.unrealizedPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1', figureTone(r.unrealizedPnl))}>
+                {r.unrealizedPnl?.toFixed(2) ?? MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1 font-semibold', signTone(r.totalPnl))}>
-                {r.totalPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1 font-semibold', figureTone(r.totalPnl))}>
+                {r.totalPnl?.toFixed(2) ?? MISSING}
               </TableCell>
               <TableCell className="py-1">
                 {open ? (
-                  <Button variant="danger-outline" size="xs" onClick={() => onClose(r)}>
+                  <Button
+                    variant="danger-outline"
+                    size="xs"
+                    className={OFF}
+                    aria-disabled={isClosing(r)}
+                    onClick={() => onClose(r)}
+                  >
                     Close
                   </Button>
                 ) : (
@@ -193,21 +208,25 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
               <TableCell className={cn(NUM, 'py-1', !r.avgPrice && 'text-text-3')}>
                 {r.avgPrice ? r.avgPrice.toFixed(dec) : MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.buyQty}</TableCell>
+              <TableCell className={cn(NUM, 'py-1', r.buyQty === null && 'text-text-3')}>
+                {r.buyQty ?? MISSING}
+              </TableCell>
               <TableCell className={cn(NUM, 'py-1', !r.buyAvg && 'text-text-3')}>
                 {r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}
               </TableCell>
               <TableCell className={cn(NUM, 'py-1', !r.sellAvg && 'text-text-3')}>
                 {r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.sellQty}</TableCell>
+              <TableCell className={cn(NUM, 'py-1', r.sellQty === null && 'text-text-3')}>
+                {r.sellQty ?? MISSING}
+              </TableCell>
             </TableRow>
           )
         })}
         {rows.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={18} className="p-0 text-center">
-              <Empty>No positions or trades today</Empty>
+              <Empty>{noPositions}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -217,9 +236,9 @@ function PositionsTable({ rows, onRisk, onClose }: PositionsProps) {
 }
 
 /** The positions book as list rows, below 768. */
-function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
+function PositionsList({ rows, noPositions, onRisk, onClose, isClosing }: PositionsProps) {
   return rows.length === 0 ? (
-    <Empty>No positions or trades today</Empty>
+    <Empty>{noPositions}</Empty>
   ) : (
     <ul>
       {rows.map((r) => {
@@ -237,11 +256,11 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
               <span
                 className={cn(
                   'font-mono text-sm font-semibold whitespace-nowrap tabular-nums',
-                  signTone(r.totalPnl)
+                  figureTone(r.totalPnl)
                 )}
               >
                 <span className="sr-only">P&amp;L </span>
-                {r.totalPnl.toFixed(2)}
+                {r.totalPnl?.toFixed(2) ?? MISSING}
               </span>
             </div>
             <div className="flex items-center justify-between gap-3">
@@ -268,7 +287,13 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
                   <Button variant="outline" size="touch" onClick={() => onRisk(r)}>
                     {r.sl != null || r.target != null ? 'Edit' : 'Set'}
                   </Button>
-                  <Button variant="danger-outline" size="touch" onClick={() => onClose(r)}>
+                  <Button
+                    variant="danger-outline"
+                    size="touch"
+                    className={OFF}
+                    aria-disabled={isClosing(r)}
+                    onClick={() => onClose(r)}
+                  >
                     Close
                   </Button>
                 </span>
@@ -276,16 +301,16 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
             </div>
             {/* The day's fills, on a phone too, at full contrast. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Fig label="R. P&L" className={signTone(r.realizedPnl)}>
-                {r.realizedPnl.toFixed(2)}
+              <Fig label="R. P&L" className={figureTone(r.realizedPnl)}>
+                {r.realizedPnl?.toFixed(2) ?? MISSING}
               </Fig>
-              <Fig label="UR. P&L" className={signTone(r.unrealizedPnl)}>
-                {r.unrealizedPnl.toFixed(2)}
+              <Fig label="UR. P&L" className={figureTone(r.unrealizedPnl)}>
+                {r.unrealizedPnl?.toFixed(2) ?? MISSING}
               </Fig>
-              <Fig label="Buy Qty">{r.buyQty}</Fig>
+              <Fig label="Buy Qty">{r.buyQty ?? MISSING}</Fig>
               <Fig label="Buy Price">{r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}</Fig>
               <Fig label="Sell Price">{r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}</Fig>
-              <Fig label="Sell Qty">{r.sellQty}</Fig>
+              <Fig label="Sell Qty">{r.sellQty ?? MISSING}</Fig>
             </div>
           </li>
         )
@@ -295,7 +320,7 @@ function PositionsList({ rows, onRisk, onClose }: PositionsProps) {
 }
 
 /** Today's orders for the terminal's symbols, as a table. */
-function OrdersTable({ orders }: { orders: Order[] }) {
+function OrdersTable({ orders, noOrders }: OrdersProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -328,7 +353,7 @@ function OrdersTable({ orders }: { orders: Order[] }) {
         {orders.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={6} className="p-0 text-center">
-              <Empty>No orders</Empty>
+              <Empty>{noOrders}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -338,9 +363,9 @@ function OrdersTable({ orders }: { orders: Order[] }) {
 }
 
 /** Today's orders as list rows, below 768. */
-function OrdersList({ orders }: { orders: Order[] }) {
+function OrdersList({ orders, noOrders }: OrdersProps) {
   return orders.length === 0 ? (
-    <Empty>No orders</Empty>
+    <Empty>{noOrders}</Empty>
   ) : (
     <ul>
       {orders.map((o) => (
@@ -370,7 +395,7 @@ function OrdersList({ orders }: { orders: Order[] }) {
 }
 
 /** Today's trades for the terminal's symbols, as a table. */
-function TradesTable({ trades }: { trades: Trade[] }) {
+function TradesTable({ trades, noTrades }: TradesProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -401,7 +426,7 @@ function TradesTable({ trades }: { trades: Trade[] }) {
         {trades.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={5} className="p-0 text-center">
-              <Empty>No trades</Empty>
+              <Empty>{noTrades}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -411,9 +436,9 @@ function TradesTable({ trades }: { trades: Trade[] }) {
 }
 
 /** Today's trades as list rows, below 768. */
-function TradesList({ trades }: { trades: Trade[] }) {
+function TradesList({ trades, noTrades }: TradesProps) {
   return trades.length === 0 ? (
-    <Empty>No trades</Empty>
+    <Empty>{noTrades}</Empty>
   ) : (
     <ul>
       {trades.map((t) => (
@@ -440,12 +465,19 @@ function TradesList({ trades }: { trades: Trade[] }) {
 export function ScalpBooks({
   phone,
   positionRows,
+  noPositions,
   orders,
+  noOrders,
   trades,
+  noTrades,
   totals,
   onRisk,
   onClose,
+  isClosing,
 }: ScalpBooksProps) {
+  const positions = { rows: positionRows, noPositions, onRisk, onClose, isClosing }
+  const orderBook = { orders, noOrders }
+  const tradeBook = { trades, noTrades }
   return (
     <Tabs defaultValue="positions" className="gap-0 bg-surface">
       <div
@@ -469,17 +501,13 @@ export function ScalpBooks({
       </div>
 
       <TabsContent value="positions">
-        {phone ? (
-          <PositionsList rows={positionRows} onRisk={onRisk} onClose={onClose} />
-        ) : (
-          <PositionsTable rows={positionRows} onRisk={onRisk} onClose={onClose} />
-        )}
+        {phone ? <PositionsList {...positions} /> : <PositionsTable {...positions} />}
       </TabsContent>
       <TabsContent value="orders">
-        {phone ? <OrdersList orders={orders} /> : <OrdersTable orders={orders} />}
+        {phone ? <OrdersList {...orderBook} /> : <OrdersTable {...orderBook} />}
       </TabsContent>
       <TabsContent value="trades">
-        {phone ? <TradesList trades={trades} /> : <TradesTable trades={trades} />}
+        {phone ? <TradesList {...tradeBook} /> : <TradesTable {...tradeBook} />}
       </TabsContent>
     </Tabs>
   )

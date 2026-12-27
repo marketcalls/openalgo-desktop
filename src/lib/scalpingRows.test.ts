@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Position, Trade } from '@/types/trading'
-import { BOOK_EVENTS, buildPositionRows } from './scalpingRows'
+import { BOOK_EVENTS, buildPositionRows, readPositions } from './scalpingRows'
 
 const SYM = 'NIFTY16JUN2623600CE'
 
@@ -113,7 +113,7 @@ describe('buildPositionRows', () => {
       orderid: 'o1',
       timestamp: '2026-06-14 10:00:00',
     } as unknown as Trade
-    const r = buildPositionRows([livePos], [liveTrade], {})[0]
+    const r = buildPositionRows(readPositions([livePos]), [liveTrade], {})[0]
     expect(typeof r.avgPrice).toBe('number')
     expect(typeof r.netQty).toBe('number')
     expect(typeof r.ltp).toBe('number')
@@ -121,8 +121,36 @@ describe('buildPositionRows', () => {
     expect(r.netQty).toBe(65)
     expect(r.avgPrice).toBe(90.5)
     expect(r.unrealizedPnl).toBe((110.25 - 90.5) * 65)
-    expect(() => r.avgPrice.toFixed(2)).not.toThrow()
-    expect(r.avgPrice.toFixed(2)).toBe('90.50')
+    expect(r.avgPrice?.toFixed(2)).toBe('90.50')
+  })
+
+  // Text or nothing where a price should be, as `Position` cannot say.
+  it.each([
+    ['no last price', { average_price: '90.50', ltp: 'NA' }, 90.5, null],
+    ['an empty last price', { average_price: '90.50', ltp: '' }, 90.5, null],
+    ['a last price of 0', { average_price: '90.50', ltp: 0 }, 90.5, null],
+    ['no average price', { average_price: null, ltp: '110.25' }, null, 110.25],
+    ['an average price of 0', { average_price: '0.00', ltp: '110.25' }, null, 110.25],
+  ])('shows no P&L with %s, never a loss against 0', (_name, prices, avgPrice, ltp) => {
+    const book = readPositions([{ ...pos({ quantity: 65 }), ...prices } as unknown as Position])
+    const r = buildPositionRows(book, [], {})[0]
+    expect(r).toMatchObject({ netQty: 65, avgPrice, ltp, unrealizedPnl: null, totalPnl: null })
+  })
+
+  it('knows only the open position while the trades of the day are not read', () => {
+    const r = buildPositionRows([pos({ quantity: 75, average_price: 83.74, ltp: 85.1 })], null, {})
+    expect(r).toHaveLength(1)
+    expect(r[0].unrealizedPnl).toBeCloseTo(102)
+    expect(r[0]).toMatchObject({
+      netQty: 75,
+      avgPrice: 83.74,
+      realizedPnl: null,
+      totalPnl: null,
+      buyQty: null,
+      buyAvg: null,
+      sellQty: null,
+      sellAvg: null,
+    })
   })
 
   describe('MTM across partial exits and re-entries (#2434)', () => {
@@ -216,7 +244,7 @@ describe('buildPositionRows', () => {
           const ltp = 50 + tick * 0.05
           const r = buildPositionRows([pos({ ...leg.position, ltp })], leg.trades, {})[0]
           expect(r.realizedPnl).toBe(0)
-          expect(r.realizedPnl.toFixed(2)).toBe('0.00')
+          expect(r.realizedPnl?.toFixed(2)).toBe('0.00')
         }
       }
     })
@@ -234,7 +262,7 @@ describe('buildPositionRows', () => {
         {}
       )[0]
       expect(flat.realizedPnl).toBe(0)
-      expect(flat.totalPnl.toFixed(2)).toBe('0.00')
+      expect(flat.totalPnl?.toFixed(2)).toBe('0.00')
       const paisa = buildPositionRows(
         [],
         [

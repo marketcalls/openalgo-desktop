@@ -415,7 +415,7 @@ async fn an_entry_is_placed_and_tracked_in_its_mode() {
     .await;
     assert_eq!(
         b,
-        json!({"status": "success", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
+        json!({"status": "success", "mode": "live", "data": [{"symbol": OPT, "exchange": "NFO", "product": "NRML", "mode": "live"}]})
     );
     // The sandbox list is separate.
     h.analyze(true);
@@ -625,7 +625,7 @@ async fn stop_loss_states_round_trip_with_validation() {
     .await;
     let mut listed = b.clone();
     page_only(&mut listed["data"][0]);
-    assert_eq!(listed, json!({"status": "success", "data": [want]}));
+    assert_eq!(listed, json!({"status": "success", "mode": "live", "data": [want]}));
     // Another mode does not see it.
     h.analyze(true);
     let (_, b) = call(
