@@ -822,6 +822,7 @@ impl MotilalOrderFeed {
                 String::new()
             },
             exchange,
+            ..OrderUpdate::default()
         })
     }
 }

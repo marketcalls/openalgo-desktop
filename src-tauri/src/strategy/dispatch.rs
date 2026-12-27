@@ -20,7 +20,7 @@
 use crate::brokers::types::{Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
-use crate::services::core::{broker_handle, meta, safe_request, Reply};
+use crate::services::core::{broker_handle, meta, safe_request, BrokerHandle, Reply};
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -306,6 +306,29 @@ impl BookOrder {
     }
 }
 
+/// The live order `id` as its book has it, for whoever follows it: an order
+/// that works on behind a refused cancel or change is a working one
+/// (`BookOrder::change_refused`), while `/api/v1/orderstatus` keeps the
+/// web's word for it. The trade book is read only for a missing price.
+async fn live_order_row(h: &BrokerHandle, id: &str) -> Result<Value, String> {
+    let book = h.broker.get_order_book_tagged(&h.auth).await;
+    let found = book
+        .map_err(|e| e.client_message())?
+        .into_iter()
+        .find(|t| t.order.order_id == id)
+        .ok_or_else(|| format!("Order {id} not found"))?;
+    let complete = found.followed_status().eq_ignore_ascii_case("complete");
+    let trades = if complete && found.order.average_price <= 0.0 {
+        let read = h.broker.get_trade_book(&h.auth).await;
+        read.unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    BookOrder::from_tagged(found, &trades)
+        .map(|o| o.row)
+        .ok_or_else(|| format!("Order {id} not found"))
+}
+
 /// One broker orderbook fact for an order, or why it could not be read.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct OrderStatusResult {
@@ -530,36 +553,16 @@ impl OrderGateway for AppGateway {
                         }
                     }
                 };
-                let orders = match h.broker.get_order_book(&h.auth).await {
-                    Ok(o) => o,
-                    Err(e) => {
-                        return OrderStatusResult {
-                            error: Some(e.client_message()),
-                            ..Default::default()
-                        }
-                    }
-                };
-                let Some(order) = orders.iter().find(|o| o.order_id == broker_order_id) else {
-                    return OrderStatusResult {
-                        error: Some(format!("Order {} not found", broker_order_id)),
+                match live_order_row(&h, broker_order_id).await {
+                    Ok(order) => OrderStatusResult {
+                        ok: true,
+                        order,
+                        error: None,
+                    },
+                    Err(e) => OrderStatusResult {
+                        error: Some(e),
                         ..Default::default()
-                    };
-                };
-                let mut average_price = order.average_price;
-                if average_price <= 0.0 && order.status.eq_ignore_ascii_case("complete") {
-                    if let Ok(trades) = h.broker.get_trade_book(&h.auth).await {
-                        if let Some(p) = traded_average_price(order, &trades) {
-                            average_price = p;
-                        }
-                    }
-                }
-                let mut row = crate::services::account_service::order_row(order);
-                row["average_price"] = json!(average_price);
-                row["filled_quantity"] = json!(order.filled_quantity);
-                OrderStatusResult {
-                    ok: true,
-                    order: row,
-                    error: None,
+                    },
                 }
             }
         }

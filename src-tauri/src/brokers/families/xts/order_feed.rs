@@ -292,6 +292,7 @@ pub(crate) fn order_update(o: &Value, symbols: &SymbolResolver) -> Option<OrderU
             String::new()
         },
         order_status,
+        ..OrderUpdate::default()
     })
 }
 

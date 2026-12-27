@@ -499,7 +499,7 @@ impl FivepaisaBroker {
             interval,
             move || {
                 let (core, auth) = (core.clone(), auth.clone());
-                async move { orders::get_order_book(&core, &auth).await }
+                async move { orders::get_order_book_tagged(&core, &auth).await }
             },
             order_poll::session_ends_on_auth,
         )?;

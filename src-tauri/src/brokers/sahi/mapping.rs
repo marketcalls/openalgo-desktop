@@ -320,6 +320,7 @@ pub fn order_update(row: &Value, symbols: &SymbolResolver) -> Option<OrderUpdate
         pending_quantity: pending,
         average_price: o.average_price,
         rejection_reason: o.rejection_reason.unwrap_or_default(),
+        ..OrderUpdate::default()
     })
 }
 

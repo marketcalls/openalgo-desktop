@@ -152,6 +152,7 @@ impl KotakOrderFeed {
             filled_quantity: filled,
             pending_quantity: pending,
             average_price: n("avgPrc"),
+            ..OrderUpdate::default()
         }));
         out
     }

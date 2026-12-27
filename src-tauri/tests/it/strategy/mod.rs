@@ -24,6 +24,7 @@ mod live_mode;
 mod obligations;
 mod order_facts;
 mod quit;
+mod refused_changes;
 mod request_end;
 mod risk_vectors;
 mod strategy_book;

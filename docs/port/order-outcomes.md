@@ -153,8 +153,12 @@ an unconfirmed order beside it is not released, and a strategy's or an
 OpenScript run's order stays working. The scalping monitor tells the trader
 once. How long each broker leaves that status on a row is not documented, so
 an order that ended after a refused cancel may read as open too; nothing is
-sent for it then. A single order's status read (`OrderGateway::order_status`)
-and the pushed order updates keep the web's word.
+sent for it then. A strategy and an OpenScript run follow it as working through
+every way they learn of an order: that book, their own read of one order
+(`OrderGateway::order_status`), and a pushed or polled update, which carries the
+mark beside the broker's word (`OrderUpdate::still_working`; Nuvama pushes,
+5paisa is polled, the HDFC brokers send none). `/api/v1/orderstatus`, the
+books, the WebSocket and page events and Flow keep the web's word, `rejected`.
 
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.

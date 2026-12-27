@@ -125,6 +125,7 @@ pub(super) fn decode_order_update(raw: &[u8], symbols: &SymbolResolver) -> Optio
         } else {
             String::new()
         },
+        ..OrderUpdate::default()
     })
 }
 

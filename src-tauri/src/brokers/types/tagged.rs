@@ -42,16 +42,25 @@ impl TaggedOrder {
         let o = &self.order;
         match self.still_working {
             false => &o.status,
-            true if o.quantity > 0 && o.filled_quantity >= o.quantity => "complete",
-            true => "open",
+            true => working_status(o.quantity.into(), o.filled_quantity.into()),
         }
+    }
+}
+
+/// The status of an order that works on behind a refused cancel or change,
+/// told by what was filled.
+pub(crate) fn working_status(quantity: i64, filled: i64) -> &'static str {
+    if quantity > 0 && filled >= quantity {
+        "complete"
+    } else {
+        "open"
     }
 }
 
 /// Whether a broker's status says that a cancel or a change was refused
 /// ("CANCEL_REJECTED", "Modification Rejected By Exch"), and not the order:
 /// "Rejected By 5P" and "BRACKET_ORDER_REJECTED" are the order's own end.
-fn is_refused_change(shown: &str) -> bool {
+pub(crate) fn is_refused_change(shown: &str) -> bool {
     let shown = shown.to_ascii_lowercase();
     shown.contains("reject")
         && shown.split(|c: char| !c.is_ascii_alphabetic()).any(|word| {

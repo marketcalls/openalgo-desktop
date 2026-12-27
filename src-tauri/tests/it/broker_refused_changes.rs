@@ -5,10 +5,12 @@
 //! "Not placed" follow the order as working. Read as dead, a stop-loss exit
 //! was sent a second time while the first one still worked.
 
-use crate::broker_support::{fake, symbols, Fake};
+use crate::broker_support::{app, fake, symbols, Fake};
 use openalgo_desktop_lib::brokers::types::*;
 use openalgo_desktop_lib::brokers::Broker;
-use openalgo_desktop_lib::strategy::dispatch::BookOrder;
+use openalgo_desktop_lib::services::account_service;
+use openalgo_desktop_lib::strategy::dispatch::{AppGateway, BookOrder, OrderGateway, RunMode};
+use std::sync::Arc;
 
 /// One broker's order book: its body with `{status}` and `{filled}`.
 struct Case<'a> {
@@ -154,4 +156,68 @@ async fn nuvama() {
         &["rejected", "Rejected By RMS"],
     )
     .await;
+}
+
+/// A strategy and an OpenScript run follow one order through the gateway
+/// (`order_status`): refused changes leave it working there too, while
+/// `/api/v1/orderstatus` keeps the web's word.
+#[tokio::test]
+async fn a_run_reads_its_order_as_working() {
+    use openalgo_desktop_lib::brokers::hdfcsky::HdfcSkyBroker;
+    let f = fake().await;
+    f.route(
+        "type=completed",
+        200,
+        r#"{"status":"success","data":{"orders":[]}}"#,
+    );
+    f.route(
+        "trades",
+        200,
+        r#"{"status":"success","data":[{"oms_order_id":"9001","trade_number":"1","trading_symbol":"SBIN-EQ","exchange":"NSE","order_side":"SELL","product":"MIS","filled_quantity":65,"trade_price":801.5}]}"#,
+    );
+    let symbols = symbols();
+    let b = HdfcSkyBroker::with_base_url(
+        symbols.clone(),
+        &f.base,
+        format!("{}/master.zip", f.base),
+        "ws://127.0.0.1:1",
+    );
+    let app = app(
+        symbols,
+        Arc::new(b),
+        "APPKEY:eyJhbGciOiJIUzI1NiJ9.e30.signature",
+    );
+    let gateway = AppGateway::new(Arc::downgrade(&app.ctx));
+    for (status, filled, followed) in [
+        ("CANCEL_REJECTED", 0, "open"),
+        ("MODIFY_REJECTED", 30, "open"),
+        ("CANCEL_REJECTED", 65, "complete"),
+        ("REJECTED", 0, "rejected"),
+        ("OPEN", 0, "open"),
+    ] {
+        let book = serde_json::json!({"status": "success", "data": {"orders": [{
+            "oms_order_id": "9001", "order_status": status, "exchange": "NSE",
+            "trading_symbol": "SBIN-EQ", "order_side": "SELL", "order_type": "MARKET",
+            "product": "MIS", "quantity": 65, "filled_quantity": filled}]}});
+        f.reply(200, &book.to_string());
+        let read = gateway.order_status(RunMode::Live, "9001").await;
+        assert!(read.ok, "{status}: {read:?}");
+        let row = &read.order;
+        assert_eq!(row["orderid"], "9001", "{status}: {row}");
+        assert_eq!(row["order_status"], followed, "{status}: {row}");
+        assert_eq!(row["filled_quantity"], filled, "{status}: {row}");
+        if followed == "complete" {
+            assert_eq!(row["average_price"], 801.5, "{status}: from the trade book");
+        }
+        let api = account_service::order_status(
+            &app.ctx,
+            &serde_json::json!({"strategy": "t", "orderid": "9001"}),
+        )
+        .await;
+        let shown = if status == "OPEN" { "open" } else { "rejected" };
+        assert_eq!(api.body["data"]["order_status"], shown, "{status}: the API");
+    }
+    let unknown = gateway.order_status(RunMode::Live, "9002").await;
+    assert_eq!(unknown.error.as_deref(), Some("Order 9002 not found"));
+    app.ctx.shutdown().await;
 }
