@@ -49,9 +49,9 @@ pub(crate) enum HoldAfter {
     /// the exits of the scalping page.
     AnyDoubt,
     /// A chunk whose answer was lost, or says nothing about the order. An
-    /// error the broker stated lets the rest go out, unclear or not, as up
-    /// to 1.0.15 (`UncertainOrder::stated_error`): `/api/v1`, and what the
-    /// app sends the same way. The web never holds back.
+    /// error the broker stated lets the rest go out, unclear or not, as on
+    /// the web, which never holds back (`UncertainOrder::stated_error`):
+    /// `/api/v1`, and what the app sends the same way.
     LostAnswer,
 }
 

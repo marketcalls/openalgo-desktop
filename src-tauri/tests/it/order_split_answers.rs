@@ -2,9 +2,9 @@
 //! answered without making clear whether it took it. An exit of the scalping
 //! page stops there, whatever the broker said. A split asked for through
 //! `/api/v1` (`splitorder`, and a `splitsize` on `optionsorder` or a leg of
-//! `optionsmultiorder`) stops only after an answer that was lost, as up to
-//! 1.0.15: after an error the broker did state, unclear as it is, the rest
-//! goes out (the web never stops). Against the whole app at Angel One.
+//! `optionsmultiorder`) stops only after an answer that was lost: after an
+//! error the broker did state, unclear as it is, the rest goes out, as on
+//! the web, which never stops. Against the whole app at Angel One.
 
 use crate::broker_support::{app_at_angel, fake, App, Fake};
 use openalgo_desktop_lib::scalping::service::reducing_exit;
