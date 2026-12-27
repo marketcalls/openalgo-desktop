@@ -67,8 +67,7 @@ type Pattern = LazyLock<Option<Regex>>;
 
 /// A complete placeholder: a name between doubled braces. Flow looks up
 /// anything written there, but only a name says that nothing else is.
-const NAME_IN_BRACES: &str = r"\{\{[\w .\-\[\]]+\}\}";
-static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(NAME_IN_BRACES).ok());
+static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[\w .\-\[\]]+\}\}").ok());
 
 /// The words before the value of an `Authorization`.
 static SCHEME: Pattern =

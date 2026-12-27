@@ -257,6 +257,36 @@ fn a_credential_between_doubled_braces_is_found() {
     }
 }
 
+/// Doubled braces of any kind leave the JSON around them readable, so a short
+/// or nested credential beside them is still found by its place.
+#[test]
+fn braces_that_hold_no_name_do_not_hide_what_is_beside_them() {
+    let s = secret();
+    for braces in ["{{a:b}}", "{{ltp * 1.05}}", r#"{{x["y"]}}"#, r"{{a\b}}"] {
+        for (text, place, secret) in [
+            (
+                format!(
+                    "{{\"q\": {}, \"password\": {{\"value\": \"{}\"}}}}",
+                    braces, s
+                ),
+                "body.password.value",
+                s.as_str(),
+            ),
+            (
+                format!("{{\"q\": {}, \"mpin\": {{\"is\": 1234}}}}", braces),
+                "body.mpin.is",
+                "1234",
+            ),
+        ] {
+            found_at(json!({"body": text}), place, secret);
+        }
+        left_alone(json!({"body": format!("{{\"q\": {}, \"n\": 1}}", braces)}));
+    }
+    // Between the braces themselves, inside JSON.
+    let text = format!("{{\"a\": [{{{{\"password\": \"{}\"}}}}]}}", s);
+    found_at(json!({"body": text}), "body.a[0]", &s);
+}
+
 /// These names are a credential's whatever stands under them: no instrument
 /// is called an access token.
 #[test]
