@@ -29,8 +29,8 @@ use serde_json::{json, Map, Value};
 /// The structure of a card built from named contracts.
 pub const CUSTOM_STRUCTURE: &str = "custom";
 
-/// Exchanges with no spot instrument: the near-month future is the
-/// reference price.
+/// Exchanges with no spot instrument: the future the options are written on
+/// is the reference price.
 const NO_SPOT_EXCHANGES: [&str; 5] = ["MCX", "CDS", "BCD", "NCDEX", "NCO"];
 
 /// One leg of a named structure before it is resolved.
@@ -219,28 +219,40 @@ pub async fn stream_combo(
     named_structure(ctx, args, expiry, width, &mut notices).await
 }
 
-/// The instrument the underlying is quoted on: itself, or the near-month
-/// future where the exchange lists no spot.
+/// The instrument the underlying is quoted on: itself, or, where the
+/// exchange lists no spot, the future the options of `expiry` are written on
+/// (openalgo#2767), as the option chain and the straddle charts read it.
+/// Legs that carry no expiry read the near-month future.
 fn spot_instrument(
     ctx: &ToolCtx,
     base: &str,
     venue: &str,
+    expiry: &str,
 ) -> Result<(String, String), ToolOutcome> {
     if !NO_SPOT_EXCHANGES.contains(&venue) {
         return Ok((base.to_string(), venue.to_string()));
     }
-    options_service::near_future_symbol(&ctx.app, base, venue)
-        .map(|s| (s, venue.to_string()))
-        .ok_or_else(|| {
-            ToolOutcome::invalid_argument(
-                "underlying",
-                &format!(
-                    "{} has no unexpired futures contract on {}, and {} lists no spot instrument",
-                    base, venue, venue
-                ),
-                Some("Check the underlying, or re-download the master contract."),
-            )
-        })
+    let (future, missing) = if expiry.is_empty() {
+        (
+            options_service::near_future_symbol(&ctx.app, base, venue),
+            "no unexpired futures contract".to_string(),
+        )
+    } else {
+        (
+            options_service::option_future_symbol(&ctx.app, base, venue, expiry),
+            format!("no futures contract expiring on or after {}", expiry),
+        )
+    };
+    future.map(|s| (s, venue.to_string())).ok_or_else(|| {
+        ToolOutcome::invalid_argument(
+            "underlying",
+            &format!(
+                "{} has {} on {}, and {} lists no spot instrument",
+                base, missing, venue, venue
+            ),
+            Some("Check the underlying and the expiry, or re-download the master contract."),
+        )
+    })
 }
 
 /// The underlying's last traded price; when `required`, nothing usable is
@@ -357,7 +369,7 @@ async fn named_structure(
             name
         ));
     }
-    let (spot_symbol, spot_exchange) = spot_instrument(ctx, &base, &venue)?;
+    let (spot_symbol, spot_exchange) = spot_instrument(ctx, &base, &venue, &settled)?;
     let spot = spot_price(ctx, &spot_symbol, &spot_exchange, true)
         .await?
         .unwrap_or_default();
@@ -527,9 +539,9 @@ async fn custom_combo(
     }
     let combo_base = base_of(&first);
     let combo_venue = truthy_text(first.get("underlying_exchange"));
-    let (spot_symbol, spot_exchange) = spot_instrument(ctx, &combo_base, &combo_venue)?;
-    let spot = spot_price(ctx, &spot_symbol, &spot_exchange, false).await?;
     let settled = truthy_text(first.get("expiry"));
+    let (spot_symbol, spot_exchange) = spot_instrument(ctx, &combo_base, &combo_venue, &settled)?;
+    let spot = spot_price(ctx, &spot_symbol, &spot_exchange, false).await?;
     let (mut atm_strike, mut interval) = (None, None);
     if let Some(s) = spot.filter(|_| !settled.is_empty() && !combo_base.is_empty()) {
         (atm_strike, interval) = ladder(ctx, &combo_base, &settled, &combo_venue, s);
