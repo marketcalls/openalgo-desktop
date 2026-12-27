@@ -164,6 +164,142 @@ async fn an_exit_whose_change_or_cancel_was_refused_is_not_sent_again() {
     }
 }
 
+// ------------------------------------ the way out after a refused cancel
+
+impl M {
+    /// The stop was hit and its exit X1 is out; the trader cancelled X1, the
+    /// broker refused that, and shows the order as rejected.
+    async fn with_a_refused_cancel() -> Self {
+        let m = monitor();
+        m.save_stop().await;
+        m.price_after(0, 94.0).await;
+        assert_eq!(m.sent(), [-65]);
+        m.cancel_refused().await;
+        m
+    }
+
+    /// One order-book read that shows it so.
+    async fn cancel_refused(&self) {
+        let mut x1 = BookOrder::from_row(&order_row("X1", "SELL", 65, "open")).unwrap();
+        x1.change_refused = true;
+        let read = BookSnapshot::new(vec![x1], self.clock.now());
+        self.mon.reconcile_book(RunMode::Live, &read).await;
+    }
+
+    /// The books are read every 5 seconds for `secs` seconds.
+    async fn cancel_refused_for(&self, secs: i64) {
+        for _ in 0..secs / 5 {
+            self.clock.advance(chrono::Duration::seconds(5));
+            self.cancel_refused().await;
+        }
+    }
+
+    fn x1(&self) -> ChildState {
+        self.mon
+            .exit_attempt("live", OPT, "NFO", "MIS")
+            .map_or(ChildState::Dead, |a| a.children[0].state)
+    }
+}
+
+/// Nothing ever ended an exit whose cancel was refused, so a stop saved for a
+/// later position never fired. It is over once the position book has shown for
+/// half a minute that nothing is left for it to close.
+#[tokio::test]
+async fn an_exit_whose_cancel_was_refused_ends_with_its_position() {
+    for left in [0, -65] {
+        let m = M::with_a_refused_cancel().await;
+        *m.gw.net.lock() = left;
+        m.cancel_refused_for(25).await;
+        assert_eq!(m.x1(), ChildState::Working, "{left}: too early to say");
+        m.cancel_refused_for(15).await;
+        assert_eq!(m.x1(), ChildState::Dead, "{left}");
+        assert!(m.mon.held_orders().is_empty(), "nothing left to decide");
+        assert_eq!(m.over.lock().len(), 1, "{left}: {:?}", m.over.lock());
+        // Entered again, with a stop of its own.
+        *m.gw.net.lock() = 65;
+        m.save_stop().await;
+        m.price_after(1, 94.0).await;
+        assert_eq!(m.sent(), [-65, -65], "{left}: the new stop did not fire");
+    }
+}
+
+/// While its position is there the order may still sell it, however long it
+/// takes: nothing more is sent, and the trader is told once.
+#[tokio::test]
+async fn an_exit_whose_cancel_was_refused_holds_on_while_its_position_is_open() {
+    let m = M::with_a_refused_cancel().await;
+    m.cancel_refused_for(20).await;
+    *m.gw.net.lock() = 0;
+    m.cancel_refused_for(20).await;
+    *m.gw.net.lock() = 65;
+    m.cancel_refused_for(60).await;
+    m.price_after(1, 93.0).await;
+    assert_eq!(m.x1(), ChildState::Working);
+    assert_eq!(m.sent(), [-65]);
+    let told = m.alerts.lock().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    for w in ["X1", "not sent again", "mark it as not placed"] {
+        assert!(told[0].contains(w), "{w}: {told:?}");
+    }
+}
+
+/// The trader looked at the broker and says that X1 is over: it is listed on
+/// the Health page for that, and the stop protects again.
+#[tokio::test]
+async fn the_trader_can_settle_an_exit_whose_cancel_was_refused() {
+    let m = M::with_a_refused_cancel().await;
+    let reconciler = m.reconciler();
+    let held = reconciler.held_orders();
+    assert_eq!(held.len(), 1, "listed on the Health page");
+    assert!(held[0].message.contains("X1"), "{}", held[0].message);
+    // The broker's own order book still lists it, as rejected.
+    *m.gw.orders.lock() = vec![order_row("X1", "SELL", 65, "rejected")];
+    let marked = reconciler.confirm_not_placed("scalping", &held[0].id);
+    assert_eq!(marked.await, Ok(()));
+    let over = m.over.lock().clone();
+    assert_eq!(over.len(), 1, "{over:?}");
+    assert!(over[0].contains("X1"), "{over:?}");
+    m.price_after(4, 93.0).await;
+    assert_eq!(m.sent(), [-65, -65], "the stop protects again");
+    m.cancel_refused().await;
+    assert!(reconciler.held_orders().is_empty(), "not asked again");
+}
+
+/// A stop saved since is held back by X1: said once, with why, not at each
+/// price beyond it, and never with "if you cancel it there".
+#[tokio::test]
+async fn a_new_stop_says_once_that_a_refused_cancel_holds_it_back() {
+    let m = M::with_a_refused_cancel().await;
+    m.save_stop().await;
+    for secs in [4, 12, 12] {
+        m.price_after(secs, 93.0).await;
+        m.cancel_refused().await;
+    }
+    assert_eq!(m.sent(), [-65]);
+    let told = m.alerts.lock().clone();
+    assert_eq!(told.len(), 2, "{told:?}");
+    for w in ["X1", "refused a cancel or a change"] {
+        assert!(told[1].contains(w), "{w}: {told:?}");
+    }
+}
+
+/// Close is refused for it too, and says what to do.
+#[tokio::test]
+async fn a_close_held_back_by_a_refused_cancel_says_what_to_do() {
+    let m = M::with_a_refused_cancel().await;
+    let said = m.close_row(65).await;
+    assert_eq!(m.sent(), [-65], "{said}");
+    for w in [
+        "Nothing was sent",
+        "X1",
+        "refused a cancel or a change",
+        "mark it as not placed",
+        "press Close again",
+    ] {
+        assert!(said.contains(w), "{w}: {said}");
+    }
+}
+
 /// The order's own rejection still ends the exit, and the next breach sends
 /// it again. The trader is told of the rejection, not of a refused cancel.
 #[tokio::test]

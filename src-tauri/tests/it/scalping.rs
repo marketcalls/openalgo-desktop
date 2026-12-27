@@ -703,6 +703,8 @@ struct FakeGateway {
     signed_out: Mutex<Option<&'static str>>,
     /// Positions in the book beside `OPT`'s.
     also: Mutex<Vec<(&'static str, i64)>>,
+    /// The order book's rows, when a test reads it through the gateway.
+    orders: Mutex<Vec<Value>>,
 }
 
 impl FakeGateway {
@@ -808,6 +810,10 @@ impl OrderGateway for FakeGateway {
         }
         if let Some(why) = *self.unread.lock() {
             return Err(json!({"status": "error", "message": why}));
+        }
+        let orders = self.orders.lock().clone();
+        if which == Book::Orders && !orders.is_empty() {
+            return Ok(json!({"status": "success", "data": {"orders": orders}}));
         }
         if *self.empty.lock() {
             return Ok(json!({"status": "success", "data": []}));

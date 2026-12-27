@@ -30,9 +30,9 @@ struct Decided {
     parts: Vec<i64>,
 }
 
-/// The zero rows read for a leg, for one saved stop.
+/// The zero rows read for a leg, for one saved stop or for none.
 pub(super) struct ZeroRows {
-    gen: Gen,
+    gen: Option<Gen>,
     first: DateTime<Utc>,
     last: DateTime<Utc>,
 }
@@ -156,7 +156,7 @@ impl RiskMonitor {
     /// after an entry the book can still carry an earlier, closed row of the
     /// same contract at zero (review P1-4). True while that grace runs; any
     /// other row resets it.
-    pub(super) fn zero_row_too_new(&self, key: &str, gen: Gen, zero_row: bool) -> bool {
+    pub(super) fn zero_row_too_new(&self, key: &str, gen: Option<Gen>, zero_row: bool) -> bool {
         let mut inner = self.inner.lock();
         if !zero_row {
             inner.zero_since.remove(key);
@@ -366,7 +366,7 @@ impl RiskMonitor {
         })?;
         // This stop's own orders closed it, or zero has to last.
         let own = known.is_some_and(|a| a.closed_for(gen));
-        if self.zero_row_too_new(key, gen, flat == Flatness::Flat && !own) {
+        if self.zero_row_too_new(key, Some(gen), flat == Flatness::Flat && !own) {
             return Err(ExitOutcome::Waiting);
         }
         let net = match flat {

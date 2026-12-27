@@ -209,6 +209,11 @@ be left with nothing watching it.
   into a limit order, which can stay open. If it has not filled after 10
   seconds with the price still beyond the stop, you are told its number and
   quantity. If you cancel it, the stop sends a new exit.
+- **An exit whose cancel or change the broker refused** may be shown as rejected
+  while it works on. It is listed under Unconfirmed Orders on the Health page and
+  not sent again, and a stop you save meanwhile says that it waits for it. It is
+  over once the position book has shown for 30 seconds that nothing is left of its
+  position, or when you mark it as not placed.
 - **A part you add while the exit is on its way waits.** The stop sells it about
   half a minute after that exit has ended, once the position book can be
   trusted. You are told that it waits.

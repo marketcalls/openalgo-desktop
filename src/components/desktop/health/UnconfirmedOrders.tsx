@@ -17,8 +17,9 @@ const STILL_HELD =
   "An order OpenAlgo holds stays held and is not sent again. Refresh to try again; until then, check the broker's order book."
 
 /**
- * Desktop: live orders the broker did not confirm and does not show, held
- * for the trader's decision (P0-3). Marking one not placed, after a
+ * Desktop: live orders the broker did not confirm and does not show, or
+ * whose cancel or change it refused while it shows them as rejected, held for
+ * the trader's decision (P0-3). Marking one not placed, after a
  * confirmation, lets its position be managed again; `onResolved` then
  * refreshes the page.
  *
@@ -63,9 +64,9 @@ export function UnconfirmedOrders({
     >
       <div className="space-y-1 border-b border-grid px-(--card-pad) py-2 text-xs leading-4 text-text-2">
         <p>
-          The broker did not confirm these orders and does not show them. They are not sent again.
-          Check the broker's order book and trade book; if an order is not there, mark it as not
-          placed to resume.
+          OpenAlgo cannot tell whether these orders are still working. They are not sent again.
+          Check the broker's order book and trade book; if an order is not there, or has ended
+          without filling, mark it as not placed to resume.
         </p>
         {notRefreshed && (
           <p className="font-medium text-warning">

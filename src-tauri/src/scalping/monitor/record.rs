@@ -220,6 +220,7 @@ impl RiskMonitor {
             placed_at: entry.sent_at,
             net_before: None,
             by: SentBy::Entry,
+            change_refused: false,
         };
         self.update_attempt(&held, None, |slot| {
             let after = |a: &ExitAttempt| {

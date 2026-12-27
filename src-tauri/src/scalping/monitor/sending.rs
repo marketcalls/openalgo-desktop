@@ -184,6 +184,7 @@ impl RiskMonitor {
             placed_at: self.clock.now(),
             net_before: Some(s.net),
             by: s.by,
+            change_refused: false,
         };
         let own_stop = s.stop.filter(|_| s.by == SentBy::Stop).map(|gen| gen.0);
         let (now, saved) = self

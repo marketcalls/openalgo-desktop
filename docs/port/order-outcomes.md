@@ -150,10 +150,13 @@ adapters say so beside the row (`TaggedOrder::still_working`, by the broker's
 own word), and the reconciler reads it as `open`, or as `complete` once it has
 filled (`BookOrder::from_tagged`): a stop's exit is not sent a second time,
 an unconfirmed order beside it is not released, and a strategy's or an
-OpenScript run's order stays working. The scalping monitor tells the trader
-once. How long each broker leaves that status on a row is not documented, so
-an order that ended after a refused cancel may read as open too; nothing is
-sent for it then. A strategy and an OpenScript run follow it as working through
+OpenScript run's order stays working. How long each broker leaves that status on a
+row is not documented, so an order that ended after a refused cancel may read as
+open too; nothing is sent for it then. The scalping monitor therefore holds such
+an exit for the trader (`ExitChild::change_refused`): told once, listed under
+Unconfirmed Orders, over when the trader marks it as not placed or when the
+position book has shown for 30 seconds that nothing is left of the position it was
+sent for (`RiskMonitor::end_hidden_orders`). A strategy and an OpenScript run follow it as working through
 every way they learn of an order: that book, their own read of one order
 (`OrderGateway::order_status`), and a pushed or polled update, which carries the
 mark beside the broker's word (`OrderUpdate::still_working`; Nuvama pushes,

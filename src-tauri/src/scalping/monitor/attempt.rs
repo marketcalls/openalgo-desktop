@@ -150,6 +150,10 @@ pub struct ExitChild {
     pub net_before: Option<i64>,
     #[serde(default)]
     pub by: SentBy,
+    /// The broker refused a cancel or a change of it and shows it as
+    /// rejected since: it may work on, and no order book says when it ends.
+    #[serde(default)]
+    pub change_refused: bool,
 }
 
 impl ExitChild {
@@ -241,6 +245,15 @@ impl ExitAttempt {
     pub(super) fn took(&self) -> bool {
         let took = |c: &ExitChild| c.filled > 0 && c.signed(self.net0) < 0;
         self.children.iter().any(took)
+    }
+
+    /// Some order may still fill, and each of those takes from the position
+    /// the first exit was sent for behind a refused cancel or change: only
+    /// the position itself says that they are over.
+    pub(super) fn only_position_tells(&self) -> bool {
+        let hidden = |c: &ExitChild| c.change_refused && c.signed(self.net0) < 0;
+        let mut open = self.children.iter().filter(|c| !c.terminal()).peekable();
+        open.peek().is_some() && open.all(hidden)
     }
 
     /// The orders that may still take from a position on `side` (1 long, -1

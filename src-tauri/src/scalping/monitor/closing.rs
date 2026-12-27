@@ -517,7 +517,7 @@ impl RiskMonitor {
 fn held(leg: &ExitLeg, known: Option<&ExitAttempt>, pos: LegPosition) -> Result<i64, NotClosed> {
     match pos {
         LegPosition::Net(n) if n != 0 => Ok(n),
-        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg)),
+        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg, known)),
         LegPosition::Net(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))
@@ -540,7 +540,15 @@ fn nothing_open(leg: &ExitLeg) -> String {
     )
 }
 
-fn under_way(leg: &ExitLeg) -> String {
+fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>) -> String {
+    let mut open = known.iter().flat_map(|a| &a.children);
+    let hidden = open.find(|c| c.change_refused && !c.terminal());
+    if let Some(id) = hidden.and_then(|c| c.order_id.as_deref()) {
+        return format!(
+            "Order {} for {} may still close this position: the broker refused a cancel or a change of it and shows it as rejected. Nothing was sent for this Close. Check the order at your broker. If it has ended, mark it as not placed on the Health page, then press Close again.",
+            id, leg.symbol
+        );
+    }
     format!(
         "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",
         leg.symbol
@@ -551,7 +559,7 @@ fn under_way(leg: &ExitLeg) -> String {
 /// `net`.
 fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64) -> String {
     if known.is_some_and(|a| a.taking(net.signum()).next().is_some()) {
-        under_way(leg)
+        under_way(leg, known)
     } else {
         format!(
             "The exit for {} has filled and the position book has not caught up yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",

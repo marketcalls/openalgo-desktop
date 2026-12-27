@@ -96,20 +96,36 @@ impl RiskMonitor {
             .collect()
     }
 
-    /// Fold one book row into an exit order. One that works on behind a
-    /// refused cancel or change keeps the stop waiting, while the trader's
-    /// order book says rejected: they are told once.
-    fn fold_exit(&self, p: &LegPass<'_>, child: &mut ExitChild, b: &BookOrder) {
+    /// Fold one book row into an order of the leg. One that may work on
+    /// behind a refused cancel or change is held for the trader while their
+    /// order book says rejected: nothing in it will say when it ended.
+    fn fold_row(&self, p: &LegPass<'_>, akey: &str, child: &mut ExitChild, b: &BookOrder) {
+        let before = child.change_refused;
         fold_child(child, b);
-        if b.change_refused && child.state == ChildState::Working {
-            self.alert_once(
-                p.key,
-                &format!("change refused {}", b.order_id),
-                format!(
-                    "Scalping stop for {}: the broker refused a cancel or a change of exit order {} and shows the order as rejected, but it may still be working. The exit is not sent again, so that the position is not closed twice. Check the order at the broker: if it has ended and the position is still open, close the position yourself.",
-                    p.leg.symbol, b.order_id
-                ),
-            );
+        if !child.change_refused {
+            self.absence.forget(akey);
+            if child.state == ChildState::Dead && child.by != SentBy::Entry {
+                // `heard` tells of its end.
+                self.forget_order_told(p.key, akey);
+                return;
+            }
+            let how = match child.state {
+                ChildState::Filled => "has filled",
+                ChildState::Dead => "was cancelled or rejected",
+                _ => "is in the order book again",
+            };
+            let how = format!("order {} {}", b.order_id, how);
+            self.tell_order_over(p.key, (child.by, akey), &how);
+            return;
+        }
+        if !before {
+            // Held for another reason until now, if at all.
+            self.absence.forget(akey);
+        }
+        let u = exit_unconfirmed(p.leg, child);
+        if self.absence.hold(akey, akey, &u, p.book.read_at) {
+            let msg = change_refused_message(p.leg, child, &b.order_id);
+            self.tell_held(p, "change", akey, msg);
         }
     }
 
@@ -129,18 +145,13 @@ impl RiskMonitor {
         // An answer recorded since the book was read: no other order without
         // one is taken for this row.
         p.book.keep(id);
+        live.insert(akey.to_string());
         if let Some(b) = p.book.by_id(id) {
-            if child.by == SentBy::Entry && self.absence.held_key(akey).is_some() {
-                let how = format!("order {} is in the order book again", id);
-                self.tell_page_order_over(p.key, &how);
-            }
-            self.absence.forget(akey);
             let before = child.clone();
-            self.fold_exit(p, child, b);
+            self.fold_row(p, akey, child, b);
             f.changed = *child != before;
             return f;
         }
-        live.insert(akey.to_string());
         let u = exit_unconfirmed(p.leg, child);
         match self.absence.judge(akey, akey, p.mode, p.book, &u).await {
             Absence::NotPlaced => {
@@ -161,7 +172,7 @@ impl RiskMonitor {
                         "{} {}: order {} ({} {}) was accepted, but the broker's order book no longer shows it. It is not sent again. Check the order book and trade book; if it is not there, mark it as not placed on the Health page to resume protection.",
                         begins(child.by), p.leg.symbol, id, child.action, child.qty
                     );
-                    self.tell_held(p, (child.by, akey), msg);
+                    self.tell_held(p, held_kind(child.by), akey, msg);
                 }
             }
         }
@@ -193,7 +204,7 @@ impl RiskMonitor {
                 self.absence.forget(akey);
                 p.book.claim(&b.order_id);
                 child.order_id = Some(b.order_id.clone());
-                self.fold_exit(p, child, b);
+                self.fold_row(p, akey, child, b);
                 f.changed = true;
             }
             // A sandbox order waits for a price before it is recorded: until
@@ -226,7 +237,7 @@ impl RiskMonitor {
                                 _ => "Scalping exit for",
                             };
                             let msg = held_message(&format!("{} {}", what, p.leg.symbol), &u);
-                            self.tell_held(p, (child.by, akey), msg);
+                            self.tell_held(p, held_kind(child.by), akey, msg);
                         }
                     }
                 }
@@ -240,7 +251,7 @@ impl RiskMonitor {
                 if p.mode == RunMode::Sandbox {
                     self.alert_once(p.key, "ambiguous", msg);
                 } else if self.absence.hold(akey, akey, &u, p.book.read_at) {
-                    self.tell_held(p, (child.by, akey), msg);
+                    self.tell_held(p, held_kind(child.by), akey, msg);
                 }
             }
         }
@@ -248,14 +259,9 @@ impl RiskMonitor {
     }
 
     /// An order is held for the trader: listed on the Health page, and told.
-    fn tell_held(&self, p: &LegPass<'_>, (by, akey): (SentBy, &str), msg: String) {
+    fn tell_held(&self, p: &LegPass<'_>, kind: &str, akey: &str, msg: String) {
         self.absence.describe(akey, &msg);
         p.book.alert_held(msg.clone());
-        // What `tell_answered` says at the end is about exits.
-        let kind = match by {
-            SentBy::Entry => "page_order",
-            _ => "held",
-        };
         self.alert_once(p.key, &format!("{} {}", kind, akey), msg);
     }
 
@@ -459,44 +465,88 @@ impl RiskMonitor {
             if let Some(a) = slot.as_mut().filter(|a| a.id == attempt_id) {
                 if let Some(c) = a.children.get_mut(idx).filter(|c| !c.terminal()) {
                     c.state = ChildState::Dead;
-                    ended = Some(c.by);
+                    ended = Some(c.clone());
                 }
             }
         })
         .await;
-        let Some(by) = ended else {
+        let Some(order) = ended else {
             return Ok(false);
         };
         tracing::warn!(
             "Trader marked a scalping order for {} as not placed",
             leg.symbol
         );
-        if by == SentBy::Entry {
-            self.tell_page_order_over(key, "you marked it as not placed");
-        }
+        let how = match order.order_id.filter(|_| order.change_refused) {
+            Some(id) => format!("order {} counts as ended, as you marked it", id),
+            None => "you marked it as not placed".to_string(),
+        };
+        self.tell_order_over(key, (order.by, id), &how);
         self.tell_answered(key);
         let mode = run_mode(&leg.mode);
         self.settle_all(mode, vec![(key.to_string(), leg)]).await;
         Ok(true)
     }
 
-    /// The leg's attempt once every order of it has ended and nobody is
-    /// sending for the leg.
-    fn ended_attempt(&self, key: &str) -> Option<ExitAttempt> {
+    /// The leg's attempt once the order book has no more to say about it and
+    /// nobody is sending for the leg.
+    fn quiet_attempt(&self, key: &str) -> Option<ExitAttempt> {
         let inner = self.inner.lock();
-        let ended = inner.attempts.get(key).filter(|e| e.attempt.ended());
-        ended
-            .filter(|_| !inner.inflight.contains_key(key))
+        let quiet = |a: &ExitAttempt| a.ended() || a.only_position_tells();
+        let sent = inner.attempts.get(key).filter(|e| quiet(&e.attempt));
+        sent.filter(|_| !inner.inflight.contains_key(key))
             .map(|e| e.attempt.clone())
     }
 
-    /// Once every order is followed: the legs whose orders have all ended
-    /// are held against one read of `mode`'s position book. It is not read
-    /// once for each of them: brokers limit how often it may be asked for,
-    /// and refuse the reads that follow. A read that hangs is given up, and
-    /// holds back no leg's next exit.
+    /// Orders of `a` work on behind a refused cancel or change, as far as
+    /// anyone can tell. They are over once the position book has shown for
+    /// BOOK_LAG_GRACE_MS that nothing is left of the position they were sent
+    /// for: the attempt without them, and the trader is told. `None`: they
+    /// may still fill.
+    async fn end_hidden_orders(
+        &self,
+        key: &str,
+        leg: &ExitLeg,
+        a: &ExitAttempt,
+        pos: Option<LegPosition>,
+    ) -> Option<ExitAttempt> {
+        let stop = self.inner.lock().states.get(key).map(|l| l.gen);
+        let gone = matches!(pos?, LegPosition::Net(n) if n * a.net0.signum() <= 0);
+        if self.zero_row_too_new(key, stop, gone) || !gone {
+            return None;
+        }
+        let mut over = Vec::new();
+        let (left, _) = self
+            .update_attempt(leg, None, |slot| {
+                let Some(now) = slot.as_mut().filter(|now| *now == a) else {
+                    return;
+                };
+                let open = now.children.iter_mut().enumerate();
+                for (i, c) in open.filter(|(_, c)| !c.terminal()) {
+                    c.state = ChildState::Dead;
+                    over.push((child_key(key, &a.id, i), c.clone()));
+                }
+            })
+            .await;
+        for (akey, c) in &over {
+            self.absence.forget(akey);
+            let how = format!(
+                "the position that order {} was to close is not open any more. The order is not waited for any longer, and a stop on this contract sends its exit again",
+                c.order_id.as_deref().unwrap_or_default()
+            );
+            self.tell_order_over(key, (c.by, akey), &how);
+        }
+        left.filter(|_| !over.is_empty())
+    }
+
+    /// Once every order is followed: the legs whose orders have all ended, or
+    /// cannot be followed in the order book any further, are held against
+    /// one read of `mode`'s position book. It is not read once for each of
+    /// them: brokers limit how often it may be asked for, and refuse the
+    /// reads that follow. A read that hangs is given up, and holds back no
+    /// leg's next exit.
     async fn settle_all(&self, mode: RunMode, mut legs: Vec<(String, ExitLeg)>) {
-        legs.retain(|(key, _)| self.ended_attempt(key).is_some());
+        legs.retain(|(key, _)| self.quiet_attempt(key).is_some());
         if legs.is_empty() {
             return;
         }
@@ -513,14 +563,20 @@ impl RiskMonitor {
     async fn settle(&self, key: &str, leg: &ExitLeg, book: Option<&Value>) {
         let pos = book.map(|b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product));
         // As it stands now: a sender may have begun while the book was read.
-        let Some(a) = self.ended_attempt(key) else {
+        let Some(mut a) = self.quiet_attempt(key) else {
             return;
         };
+        if !a.ended() {
+            let Some(left) = self.end_hidden_orders(key, leg, &a, pos).await else {
+                return;
+            };
+            a = left;
+        }
         let stop = self.inner.lock().states.get(key).map(|l| l.gen);
         let past = past_following(&a, self.clock.now());
         let verdict = settled(&a, stop, pos, past);
         if let (Some(gen), Some(_)) = (stop, pos) {
-            if self.zero_row_too_new(key, gen, verdict == Settled::Zero(gen)) {
+            if self.zero_row_too_new(key, Some(gen), verdict == Settled::Zero(gen)) {
                 self.note_agreed(leg, &a).await;
                 return;
             }
@@ -612,6 +668,27 @@ fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: b
         Some(LegPosition::Net(_) | LegPosition::Missing) if past => Settled::Over,
         _ => Settled::Wait,
     }
+}
+
+/// What kind of alert tells of an order held without an answer: what
+/// `tell_answered` says at the end is about exits.
+fn held_kind(by: SentBy) -> &'static str {
+    match by {
+        SentBy::Entry => "page_order",
+        _ => "held",
+    }
+}
+
+/// What the trader is told of an order behind a refused cancel or change.
+fn change_refused_message(leg: &ExitLeg, child: &ExitChild, id: &str) -> String {
+    let beside = match child.by {
+        SentBy::Entry => "",
+        _ => ", and no other exit is sent beside it, so that the position is not closed twice",
+    };
+    format!(
+        "{} {}: the broker refused a cancel or a change of order {} ({} {}) and shows it as rejected, but it may still be working. It is not sent again{}. Check the order at your broker. If it has ended, mark it as not placed on the Health page.",
+        begins(child.by), leg.symbol, id, child.action, child.qty, beside
+    )
 }
 
 /// Whether `book` has a row for every order of `a` that may still fill.

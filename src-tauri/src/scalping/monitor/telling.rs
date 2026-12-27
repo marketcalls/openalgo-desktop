@@ -135,7 +135,9 @@ impl Inner {
         };
         let resting = || {
             let taking = a.taking(side);
-            taking.filter(move |c| c.state == ChildState::Working && late(c, now))
+            // One behind a refused cancel is told of on its own (`held_back`).
+            let open = |c: &&ExitChild| c.state == ChildState::Working && !c.change_refused;
+            taking.filter(move |c| open(c) && late(c, now))
         };
         let first = resting().next()?;
         let reason = format!("resting {}", first.order_id.as_deref()?);
@@ -214,15 +216,20 @@ impl RiskMonitor {
         self.tell(over);
     }
 
-    /// An order of the page that was held for the trader is settled: `how`.
-    pub(super) fn tell_page_order_over(&self, key: &str, how: &str) {
-        let told = {
-            let mut inner = self.inner.lock();
-            inner.troubled.remove(key);
-            inner.forget_told(key, &["page_order"])
-        };
-        if told {
-            let text = format!("{}: {}.", subject(key, SentBy::Entry), how);
+    /// Forget that the trader was told of the order `akey` itself, not of an
+    /// exit without an answer (`tell_answered`). Answers whether they were.
+    pub(super) fn forget_order_told(&self, key: &str, akey: &str) -> bool {
+        let mut inner = self.inner.lock();
+        let mut forget = |kind: &str| inner.alerted.remove(&format!("{}|{} {}", key, kind, akey));
+        forget("page_order") | forget("change")
+    }
+
+    /// The order `akey` of `by`, told of as held for the trader, is settled:
+    /// `how`.
+    pub(super) fn tell_order_over(&self, key: &str, (by, akey): (SentBy, &str), how: &str) {
+        if self.forget_order_told(key, akey) {
+            self.inner.lock().troubled.remove(key);
+            let text = format!("{}: {}.", subject(key, by), how);
             self.tell(notice(key, text, false));
         }
     }
@@ -399,12 +406,12 @@ impl RiskMonitor {
     }
 
     /// The exit order of the leg that waits for a definite answer, or is
-    /// held for the trader.
+    /// held for the trader without one.
     pub(super) fn unsettled<'a>(&self, key: &str, a: &'a ExitAttempt) -> Option<&'a ExitChild> {
         let mut each = a.children.iter().enumerate();
         let open = |i: usize, c: &ExitChild| {
-            c.state == ChildState::Unconfirmed
-                || self.absence.held_key(&child_key(key, &a.id, i)).is_some()
+            let held = || self.absence.held_key(&child_key(key, &a.id, i)).is_some();
+            c.state == ChildState::Unconfirmed || (!c.change_refused && held())
         };
         each.find(|(i, c)| c.by != SentBy::Entry && !c.terminal() && open(*i, c))
             .map(|(_, c)| c)
@@ -428,10 +435,16 @@ impl RiskMonitor {
         };
         let mut each = e.attempt.children.iter().enumerate();
         let (_, order) = each.find(|(i, c)| !c.terminal() && held(*i, c))?;
-        let message = format!(
-            "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an order of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
-            subject(key, SentBy::Stop), order.qty
-        );
+        let message = match order.order_id.as_deref().filter(|_| order.change_refused) {
+            Some(id) => format!(
+                "{}: this stop does not send an exit until order {} is settled. The broker refused a cancel or a change of that order, and it may still close the position. Check it at your broker. If it has ended, mark it as not placed on the Health page. Until then, watch this position yourself.",
+                subject(key, SentBy::Stop), id
+            ),
+            None => format!(
+                "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an order of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
+                subject(key, SentBy::Stop), order.qty
+            ),
+        };
         Some((key.to_string(), reason, message))
     }
 

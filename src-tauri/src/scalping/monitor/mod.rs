@@ -342,9 +342,10 @@ impl Inner {
         self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
         self.broken.retain(|k| keys.contains(k));
-        self.zero_since.retain(|k, _| keys.contains(k));
         // Exit orders outlive their stop.
         let sent = &self.attempts;
+        self.zero_since
+            .retain(|k, _| keys.contains(k) || sent.contains_key(k));
         self.writers
             .retain(|k, w| keys.contains(k) || sent.contains_key(k) || Arc::strong_count(w) > 1);
         // A Close being sent still has to say what became of it.
@@ -429,6 +430,7 @@ fn fold_child(child: &mut ExitChild, b: &BookOrder) {
         "rejected" | "cancelled" | "canceled" => child.state = ChildState::Dead,
         _ => child.state = ChildState::Working,
     }
+    child.change_refused = b.change_refused && child.state == ChildState::Working;
 }
 
 impl RiskMonitor {
