@@ -371,9 +371,6 @@ monitor (`scalping/monitor`):
   book once for all of them. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only
   after 30 seconds of a zero position.
-- **A record that ended is remembered for a minute** (`Inner::last_closed`): a
-  Close that cannot read the position book goes by the row that was pressed, and
-  that row may be from before the exit.
 - **An entry and the stop on its leg** (`monitor/leftover.rs`): an entry is marked
   before it is sent (`Entering`), in turn with the record's writes, and no stop is
   removed while one is on its way or until the position book had 30 seconds to
@@ -383,6 +380,9 @@ monitor (`scalping/monitor`):
 - **A stop the database does not let go of stays enforced** (`Cleared::Failed`): it
   would come back at the next start. It is tried again at each pass while its exit
   is followed, and the trader is told.
+- **A record that ended is remembered for a minute** (`Inner::last_closed`): a
+  Close that cannot read the position book goes by the row that was pressed, and
+  that row may be from before the exit.
 
 **What the trader is told** is one event, `Event::ScalpingStop`, once per cause
 (`Inner::alerted`), and once more when it is over. Three subscribers carry it: a
