@@ -384,13 +384,20 @@ pub struct StopNotice {
     pub symbol: String,
     pub exchange: String,
     pub product: String,
-    /// The whole message: it names the contract itself.
+    /// The whole message: it names the contract itself. Empty when there is
+    /// nothing to say (`is_quiet`).
     pub text: String,
     /// False for the word that it is over.
     pub needs_trader: bool,
 }
 
 impl StopNotice {
+    /// The position is closed and nobody was told of a problem since the
+    /// start: it only ends an alert the Health page still lists from before.
+    pub fn is_quiet(&self) -> bool {
+        self.text.is_empty() && !self.needs_trader
+    }
+
     /// The leg the notice is about; none when it is about every stop.
     pub fn leg(&self) -> Option<String> {
         (!self.symbol.is_empty()).then(|| {

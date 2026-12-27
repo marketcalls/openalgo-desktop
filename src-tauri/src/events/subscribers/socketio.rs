@@ -291,6 +291,9 @@ fn stop_event(event: &Event) -> Option<(&'static str, Value)> {
     let Event::ScalpingStop(notice) = event else {
         return None;
     };
+    if notice.is_quiet() {
+        return None;
+    }
     let id = match notice.leg() {
         Some(leg) => format!("stop-exit:{}", leg),
         None => "stop-exit".to_string(),
@@ -582,9 +585,16 @@ mod tests {
         notice.needs_trader = false;
         let (_, p) = translate(&Event::ScalpingStop(notice)).unwrap();
         assert_eq!((&p["status"], &p["id"]), (&json!("success"), &json!(id)));
-        let every = crate::events::StopNotice::default();
-        let (_, p) = translate(&Event::ScalpingStop(every)).unwrap();
+        let every = |text: &str| {
+            let text = text.to_string();
+            Event::ScalpingStop(crate::events::StopNotice {
+                text,
+                ..Default::default()
+            })
+        };
+        let (_, p) = translate(&every("Every stop is read.")).unwrap();
         assert_eq!(p["id"], "stop-exit");
+        assert!(translate(&every("")).is_none(), "nothing to say");
     }
 
     #[test]

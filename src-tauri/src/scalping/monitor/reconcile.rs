@@ -513,10 +513,10 @@ impl RiskMonitor {
             Settled::Over => {
                 let none_held = matches!(pos, Some(LegPosition::Net(0) | LegPosition::Missing));
                 let closed = none_held && a.expected() == 0;
-                let troubled = closed && self.inner.lock().troubled.remove(key);
+                let alerted = closed && self.inner.lock().troubled.remove(key);
                 self.end_record(leg, &a.id).await;
-                if troubled {
-                    self.tell_closed(key, false);
+                if closed {
+                    self.tell_closed(key, false, alerted);
                 }
             }
             Settled::Closed(gen) | Settled::Zero(gen) => {

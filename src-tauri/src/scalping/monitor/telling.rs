@@ -153,7 +153,7 @@ impl RiskMonitor {
     fn tell(&self, notice: StopNotice) {
         if notice.needs_trader {
             tracing::error!("{}", notice.text);
-        } else {
+        } else if !notice.is_quiet() {
             tracing::info!("{}", notice.text);
         }
         if let Some(tell) = self.alert.get() {
@@ -183,19 +183,23 @@ impl RiskMonitor {
         });
     }
 
-    /// The position of a leg the trader was alerted about is closed.
-    pub(super) fn tell_closed(&self, key: &str, had_stop: bool) {
+    /// The position of a leg is closed. Said when the trader was alerted
+    /// about it since the start (`alerted`); an alert from before it, which
+    /// the Health page still lists, ends without a word.
+    pub(super) fn tell_closed(&self, key: &str, had_stop: bool, alerted: bool) {
         let what = if had_stop {
             "Scalping stop for"
         } else {
             "Scalping position in"
         };
-        let leg = notice(key, String::new(), false);
-        let text = format!(
-            "{} {} {}: the position is closed. Nothing more is sent for it.",
-            what, leg.symbol, leg.exchange
-        );
-        self.tell(StopNotice { text, ..leg });
+        let mut over = notice(key, String::new(), false);
+        if alerted {
+            over.text = format!(
+                "{} {} {}: the position is closed. Nothing more is sent for it.",
+                what, over.symbol, over.exchange
+            );
+        }
+        self.tell(over);
     }
 
     /// An exit did not get through: told once per `cause`, and at most

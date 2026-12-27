@@ -53,6 +53,7 @@ impl Subscriber for ChannelAlerts {
             Event::WhatsAppLoggedOut { link } => {
                 return super::notice::deliver(&ctx, self.channel, link).await;
             }
+            Event::ScalpingStop(notice) if notice.is_quiet() => return,
             Event::ScalpingStop(notice) => {
                 return super::stop_exit::deliver(&ctx, self.channel, notice).await;
             }

@@ -225,16 +225,21 @@ async fn a_stop_that_needs_the_trader_reaches_a_channel_with_any_group() {
         },
     )
     .unwrap();
-    t.ctx
-        .bus
-        .publish(Event::ScalpingStop(crate::events::StopNotice {
+    let notice = |text: &str, needs_trader| {
+        Event::ScalpingStop(crate::events::StopNotice {
             mode: "live".into(),
             symbol: "SBIN".into(),
             exchange: "NSE".into(),
             product: "MIS".into(),
-            text: "The broker refused its exit: No margin.".into(),
-            needs_trader: true,
-        }));
+            text: text.into(),
+            needs_trader,
+        })
+    };
+    // A position closed with nobody told of a problem: nothing is sent.
+    t.ctx.bus.publish(notice("", false));
+    t.ctx
+        .bus
+        .publish(notice("The broker refused its exit: No margin.", true));
     wait_for(|| p.count(), 1).await;
     let text = p.text(0);
     assert!(text.starts_with("*Stop Needs You*"), "{}", text);

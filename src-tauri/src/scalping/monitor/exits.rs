@@ -453,9 +453,7 @@ impl RiskMonitor {
             let unsubscribe = !needed && inner.subscribed.remove(&symkey);
             (unsubscribe.then_some(symkey), troubled)
         };
-        if troubled {
-            self.tell_closed(key, true);
-        }
+        self.tell_closed(key, true, troubled);
         if let (Some(src), Some(k)) = (&self.prices, forgotten) {
             src.unsubscribe(std::slice::from_ref(&k)).await;
         }

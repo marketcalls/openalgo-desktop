@@ -901,6 +901,9 @@ fn monitor() -> M {
     let over = Arc::new(Mutex::new(Vec::new()));
     let (sink, ended) = (alerts.clone(), over.clone());
     mon.set_alert_sink(Arc::new(move |n: StopNotice| {
+        if n.is_quiet() {
+            return;
+        }
         let said = if n.needs_trader { &sink } else { &ended };
         said.lock().push(n.text);
     }));

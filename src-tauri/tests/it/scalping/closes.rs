@@ -4,6 +4,7 @@
 
 use super::*;
 use openalgo_desktop_lib::brokers::mock::AfterSend;
+use openalgo_desktop_lib::events::Event;
 use openalgo_desktop_lib::sandbox::Tick;
 use openalgo_desktop_lib::services::order_service::{close_one_position, Route};
 
@@ -573,4 +574,34 @@ async fn a_rejected_new_entry_does_not_let_the_stop_sell_the_old_position_again(
     p.h.ctx.reconciler.pass().await;
     p.price_after(4, 93.0).await;
     assert_eq!(p.sold(OPT), 0, "one sell and the rejected buy");
+}
+
+/// The trader was alerted about a stop before OpenAlgo was restarted. The
+/// Health page's alert still ends with the position, not only by hand.
+#[tokio::test]
+async fn an_alert_from_before_a_restart_ends_with_the_position() {
+    let p = Page::open().await;
+    let open = || {
+        let conn = p.h.ctx.logs.conn().unwrap();
+        let sql = "SELECT COUNT(*) FROM health_alerts WHERE alert_type LIKE 'scalping_protection%' AND resolved = 0";
+        conn.query_row(sql, [], |r| r.get::<_, i64>(0)).unwrap()
+    };
+    let earlier = StopNotice {
+        mode: "live".into(),
+        symbol: OPT.into(),
+        exchange: "NFO".into(),
+        product: "MIS".into(),
+        text: "The exit was refused.".into(),
+        needs_trader: true,
+    };
+    p.h.ctx.bus.publish(Event::ScalpingStop(earlier));
+    assert!(within(Duration::from_secs(10), || open() == 1).await);
+    p.holds(&[(OPT, 65)]);
+    p.save_stop("live").await;
+    p.price(94.0).await;
+    p.order_book(&[("MOCK-1", "SELL", 65, "complete")]);
+    p.holds(&[]);
+    p.h.ctx.reconciler.pass().await;
+    assert_eq!(p.h.ctx.scalping.monitor.leg_count(), 0);
+    assert!(within(Duration::from_secs(10), || open() == 0).await);
 }
