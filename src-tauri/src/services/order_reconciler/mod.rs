@@ -62,7 +62,7 @@ mod matching;
 mod owners;
 mod session;
 
-pub use held::{held_message, HeldOrder, STILL_ON_ITS_WAY};
+pub use held::{held_message, refused_change_message, HeldOrder, STILL_ON_ITS_WAY};
 pub use matching::*;
 
 /// How often open orders are checked against the broker's order book.

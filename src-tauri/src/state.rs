@@ -601,6 +601,14 @@ impl AppState {
                     crate::services::health_service::scalping_alert(&ctx, message);
                 }
             }));
+        // So is a strategy that waits for an order whose cancel was refused.
+        let alerts = Arc::downgrade(ctx);
+        ctx.strategy
+            .set_order_alert_sink(Arc::new(move |order: &str, message: String| {
+                if let Some(ctx) = alerts.upgrade() {
+                    crate::services::health_service::refused_change_alert(&ctx, order, message);
+                }
+            }));
         ctx.reconciler
             .watch_feed(ctx.runtime.order_ws.watch_status());
         ctx.reconciler.watch_feed(ctx.websocket.watch_status());

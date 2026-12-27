@@ -605,7 +605,7 @@ impl StrategyModule {
 
     /// A run and its strategy, read on the blocking pool; `None` when
     /// either is gone or cannot be read.
-    async fn run_and_strategy(&self, run_id: i64) -> Option<(RunRow, StrategyRow)> {
+    pub(super) async fn run_and_strategy(&self, run_id: i64) -> Option<(RunRow, StrategyRow)> {
         self.store
             .blocking(move |s| {
                 let Some(run) = s.get_run(run_id)? else {

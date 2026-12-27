@@ -166,7 +166,8 @@ never offers it).
 | `order_unconfirmed_held` | fail | A Live order has no definite outcome (see [Unconfirmed orders](#unconfirmed-orders)) | When the order is found, or marked not placed |
 | `openscript_orders` | fail | A Live OpenScript run's orders have had no answer for over a minute | By itself, once the answer comes |
 | `scheduled_start_missed_*` | fail | An OpenScript strategy was not started at its scheduled time; the message says why. One alert per strategy | When that strategy starts, or with **Resolve** |
-| `scalping_protection` | fail | A scalping stop needs you: its exits could not be saved or read back, the position book does not show the position, or it was set on another broker account ([Scalping](scalping.md#the-protection-rules)) | Not by itself |
+| `scalping_protection` | fail | A scalping stop needs you: its exits could not be saved or read back, the broker refused a cancel or a change of an exit and shows it as rejected although it may still be working, the position book does not show the position, or it was set on another broker account ([Scalping](scalping.md#the-protection-rules)) | Not by itself |
+| `order_change_refused_*` | fail | The broker refused a cancel or a change of an order of a strategy or an OpenScript run and shows the order as rejected, but it may still be working, so OpenAlgo waits for it. The message names the order and says what to check. One alert per order | With **Resolve** |
 | `market_data_port_in_use`, `market_data_feed_failed` | fail | The market data feed for your apps (port 8765) could not start | By itself, once it starts |
 | `master_contract_unavailable` | fail | The day's symbol list could not be loaded | By itself, once it loads |
 | `records_not_saved` | warn | Order, analyzer, traffic, latency or security records were not saved (a full queue or a failed write) | Not by itself: the counts only grow until OpenAlgo restarts |

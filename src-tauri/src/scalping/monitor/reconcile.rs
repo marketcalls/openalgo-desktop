@@ -9,8 +9,8 @@ use super::{
 };
 use crate::scalping::store::{SlState, MODE_LIVE};
 use crate::services::order_reconciler::{
-    held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
-    STILL_ON_ITS_WAY,
+    held_message, refused_change_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner,
+    Unconfirmed, STILL_ON_ITS_WAY,
 };
 use crate::strategy::dispatch::{Book, BookOrder, RunMode};
 use chrono::{DateTime, Utc};
@@ -80,9 +80,10 @@ impl RiskMonitor {
             self.alert_once(
                 p.key,
                 &format!("change refused {}", b.order_id),
-                format!(
-                    "Scalping stop for {}: the broker refused a cancel or a change of exit order {} and shows the order as rejected, but it may still be working. The exit is not sent again, so that the position is not closed twice. Check the order at the broker: if it has ended and the position is still open, close the position yourself.",
-                    p.sl.symbol, b.order_id
+                refused_change_message(
+                    &format!("Scalping stop for {}", p.sl.symbol),
+                    &format!("exit order {}", b.order_id),
+                    "The exit is not sent again, so that the position is not closed twice.",
                 ),
             );
         }

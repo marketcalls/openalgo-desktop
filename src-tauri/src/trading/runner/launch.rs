@@ -13,6 +13,7 @@ use crate::trading::names::names_something;
 use chrono_tz::Asia::Kolkata;
 use parking_lot::Mutex;
 use serde_json::{Map, Value};
+use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
@@ -326,6 +327,7 @@ impl Runner {
             close_pending: AtomicBool::new(false),
             unsaved: Mutex::new(Vec::new()),
             unresolved: AtomicUsize::new(0),
+            change_refused_told: Mutex::new(HashSet::new()),
             page_waiting: AtomicBool::new(false),
             stuck_told: AtomicBool::new(false),
             last_seen: Mutex::new(Instant::now()),

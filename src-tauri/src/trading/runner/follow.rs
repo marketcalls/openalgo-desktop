@@ -4,6 +4,7 @@
 //! became of it.
 
 use super::{identity, orders, store, RunEntry, Runner, Unsaved};
+use crate::services::order_reconciler::refused_change_message;
 use crate::strategy::dispatch::{OrderStatusResult, RunMode};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
@@ -165,8 +166,33 @@ impl Runner {
             }
             if let Some(now) = orders::progress(&read.order, o.quantity) {
                 self.fold_progress(entry, &o, &oid, &now);
+                if read.change_refused && now.status != "filled" {
+                    self.tell_change_refused(entry, &o, &oid);
+                }
             }
         }
+    }
+
+    /// The order works on behind a refused cancel or change, or has ended
+    /// and the broker left that word on its row. It is followed as working,
+    /// so a Stop does not go ahead: said once per order, in the run's log and
+    /// on the Health page.
+    fn tell_change_refused(&self, entry: &RunEntry, o: &store::OrderRow, oid: &str) {
+        if !entry.change_refused_told.lock().insert(o.id) {
+            return;
+        }
+        let info = &entry.info;
+        let message = format!(
+            "{} Then Pause this strategy.",
+            refused_change_message(
+                &format!("OpenScript {} on {}", info.script, info.symbol),
+                &format!("order {} ({} {} {})", oid, o.action, o.quantity, o.symbol),
+                "This strategy follows it as a working order, and Stop closes nothing until it ends.",
+            )
+        );
+        tracing::error!("{}", message);
+        self.write_log(info, std::slice::from_ref(&message));
+        self.services().change_refused(oid, message);
     }
 
     /// Record what the destination now says about one open order, and tell

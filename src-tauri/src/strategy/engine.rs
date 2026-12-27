@@ -79,6 +79,9 @@ pub struct StopOutcome {
     /// (SM-04): an error to answer as such, never "not active" or "not
     /// found".
     pub read_failed: bool,
+    /// What the app's own page says instead of `error`, whose words
+    /// `/api/v1` keeps as the web's.
+    pub page_error: Option<String>,
 }
 
 /// What a trader reads when a stop or a close could not read its own run.
@@ -162,6 +165,13 @@ impl Default for FillOpts {
         }
     }
 }
+
+/// What a Close of a leg that an exit already holds answers on the page.
+const EXIT_UNDER_WAY: &str =
+    "An exit for this leg is already under way. Nothing was sent for this one.";
+/// Its end for a Live run: the exit may have ended at the broker, which
+/// cannot always be told from here.
+const EXIT_NOT_FILLING: &str = " If it does not fill, check the order at your broker: if it has ended and the position is still open, close the position yourself.";
 
 const UNFILLED_EXIT: &str = "The entry for this leg has been accepted but not filled, so there is no confirmed quantity to exit. Retry once it fills.";
 /// Status of an order row whose placement had no definite answer (LOG-08).

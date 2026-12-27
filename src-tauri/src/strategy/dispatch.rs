@@ -310,7 +310,7 @@ impl BookOrder {
 /// that works on behind a refused cancel or change is a working one
 /// (`BookOrder::change_refused`), while `/api/v1/orderstatus` keeps the
 /// web's word for it. The trade book is read only for a missing price.
-async fn live_order_row(h: &BrokerHandle, id: &str) -> Result<Value, String> {
+async fn live_order_row(h: &BrokerHandle, id: &str) -> Result<BookOrder, String> {
     let book = h.broker.get_order_book_tagged(&h.auth).await;
     let found = book
         .map_err(|e| e.client_message())?
@@ -324,9 +324,7 @@ async fn live_order_row(h: &BrokerHandle, id: &str) -> Result<Value, String> {
     } else {
         Vec::new()
     };
-    BookOrder::from_tagged(found, &trades)
-        .map(|o| o.row)
-        .ok_or_else(|| format!("Order {id} not found"))
+    BookOrder::from_tagged(found, &trades).ok_or_else(|| format!("Order {id} not found"))
 }
 
 /// One broker orderbook fact for an order, or why it could not be read.
@@ -335,6 +333,9 @@ pub struct OrderStatusResult {
     pub ok: bool,
     pub order: Value,
     pub error: Option<String>,
+    /// `order` says that it works on behind a refused cancel or change
+    /// (`BookOrder::change_refused`).
+    pub change_refused: bool,
 }
 
 /// Which account book a view reads.
@@ -535,12 +536,11 @@ impl OrderGateway for AppGateway {
                 Ok(r) => OrderStatusResult {
                     ok: true,
                     order: serde_json::to_value(&r.data).unwrap_or(Value::Null),
-                    error: None,
+                    ..Default::default()
                 },
                 Err(e) => OrderStatusResult {
-                    ok: false,
-                    order: Value::Null,
                     error: Some(e.message),
+                    ..Default::default()
                 },
             },
             RunMode::Live => {
@@ -554,9 +554,10 @@ impl OrderGateway for AppGateway {
                     }
                 };
                 match live_order_row(&h, broker_order_id).await {
-                    Ok(order) => OrderStatusResult {
+                    Ok(found) => OrderStatusResult {
                         ok: true,
-                        order,
+                        order: found.row,
+                        change_refused: found.change_refused,
                         error: None,
                     },
                     Err(e) => OrderStatusResult {
