@@ -108,14 +108,15 @@ pub(crate) async fn settled_fds(ctx: &AppState) -> (usize, usize) {
     panic!("descriptors and the database pool never settled");
 }
 
-/// A port that was free a moment ago.
-pub(crate) async fn free_port() -> u16 {
-    TcpListener::bind("127.0.0.1:0")
-        .await
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
+/// Two different ports that were free a moment ago. Both are held until both
+/// are read: asked for one after the other, Linux can give the same one twice.
+pub(crate) fn free_ports() -> (u16, u16) {
+    let hold = || std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let (a, b) = (hold(), hold());
+    (
+        a.local_addr().unwrap().port(),
+        b.local_addr().unwrap().port(),
+    )
 }
 
 /// Pin the test's ports (see `AppState::pin_listener_ports`): a broker
@@ -278,7 +279,8 @@ async fn login_streams_and_logout_tears_everything_down() {
     let key = ApiKeyService::regenerate(&ctx, "alice").unwrap();
 
     // The 8765 feed server, on an ephemeral port.
-    pin_ports(&ctx, free_port().await, free_port().await);
+    let (http, ws) = free_ports();
+    pin_ports(&ctx, http, ws);
     let feed = FeedService::new(ctx.clone());
     assert!(matches!(feed.start().await, ServerStatus::Running { .. }));
     assert!(matches!(
