@@ -18,7 +18,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 
 ```
 +------------+-----------------------------------------------------------+
-| OpenAlgo   | Page title        [broker] [LIVE] (mode) (light/dark) (O) |
+| OpenAlgo < | Page title        [broker] [LIVE] (mode) (light/dark) (O) |
 |            +-----------------------------------------------------------+
 | HOME       |                                                           |
 |  Dashboard |                                                           |
@@ -30,7 +30,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 |  Trading   |                                                           |
 |  ...       |                                                           |
 |            +-----------------------------------------------------------+
-| Collapse   | broker | 1 session      www.openalgo.in  ...    v1.0.15  |
+|            | broker | 1 session      www.openalgo.in  ...    v1.0.15  |
 +------------+-----------------------------------------------------------+
 ```
 
@@ -90,8 +90,14 @@ version.
 
 In a window at least 1280 pixels wide the side menu is open, with names. In a
 narrower window it shows only icons; rest the pointer on an icon to read its
-name. **Collapse** at the bottom of the menu narrows it, and the button in the
-same place opens it again. OpenAlgo remembers your choice.
+name. The button beside the OpenAlgo name at the top of the menu narrows it.
+To open it again, choose the logo in the same place. OpenAlgo remembers your
+choice.
+
+### Scroll bars
+
+A scroll bar shows while you scroll and hides again after a moment. Moving the
+mouse to its place at the edge shows it too, so you can drag it.
 
 ### If you prefer the old bar
 
@@ -121,9 +127,9 @@ Rest the pointer on a button to read what it does: the mode switch says
 ### How to tell the mode at a glance
 
 In Live mode the badge is a solid plate. In analyzer mode the whole window
-changes: it turns to a dark petrol blue with cyan, a striped tape runs along
-the top edge, the lines between the parts are dashed, and the badge reads
-**Analyze**. Look for the tape before you place an order.
+changes: it turns to a dark petrol blue with cyan, the lines between the parts
+are dashed, and the badge reads **Analyze**. Read the badge before you place
+an order.
 
 Switching shows "Switched to Analyze mode" or "Switched to Live mode", and on
 the way into analyzer mode a reminder that it is for testing. See
@@ -198,7 +204,7 @@ app's own window never gets that narrow.
 | API Key, Sandbox, Server Settings, Admin, Profile in the profile menu | Side menu, **System**; still in the account menu |
 | **Check for Updates**, **Logout** in the profile menu | The account menu (your initial, at the top right) |
 | Version and sessions in the footer | The status strip at the bottom |
-| Violet in analyzer mode | Dark petrol and cyan, dashed lines, and a striped tape along the top |
+| Violet in analyzer mode | Dark petrol and cyan, with dashed lines |
 
 ## What each page is for
 

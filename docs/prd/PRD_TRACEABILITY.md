@@ -137,6 +137,7 @@ scenarios that name an automated test; the others are tagged
 | FR-APP-34 | `src/config/navigation.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 2 of 2 |
 | FR-APP-37 | `src/components/layout/AppChrome.tsx` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-38 | `src/components/layout/AppChrome.tsx` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
+| FR-APP-39 | `src/lib/scrollbars.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-35 | `src/stores/themeStore.ts` | [monitoring_and_health](../bdd/monitoring_and_health.feature) | 1 of 1 |
 | FR-APP-36 | `src-tauri/tauri.conf.json` | [app_lifecycle](../bdd/app_lifecycle.feature) | 1 of 1 |
 

@@ -80,7 +80,8 @@ is healthy.
 ### Navigation and theme
 
 - **FR-APP-34** Every signed-in page has the same frame: the side menu lists every page once, in seven groups (Home, Books, Terminals, Tools, Automate, Data, System), and Holdings and Leverage only for a broker that has them. On a phone Dashboard, Orderbook, Positions and Trading sit at the bottom of the screen, with a Menu button that opens the same groups. (`src/config/navigation.ts`)
-- **FR-APP-37** The side menu can be folded to its icons, starts folded on a screen narrower than 1280 pixels, and stays as the trader left it. (`src/components/layout/AppChrome.tsx`)
+- **FR-APP-37** The side menu can be folded to its icons, starts folded on a screen narrower than 1280 pixels, and stays as the trader left it. The button is at the top of the menu; folded, the logo is the button. (`src/components/layout/AppChrome.tsx`, `SideRail.tsx`)
+- **FR-APP-39** A scroll bar shows only while it is in use: while its list scrolls, and while the mouse is on it. It keeps its place, so nothing on the page moves. (`src/lib/scrollbars.ts`)
 - **FR-APP-38** A trader who prefers the menu along the top turns it on under Profile, Theme, Navigation; it leads to the same pages. (`src/components/layout/AppChrome.tsx`)
 - **FR-APP-35** Analyzer mode always looks different from Live: its dark palette is used whatever theme the trader chose. (`src/stores/themeStore.ts`)
 

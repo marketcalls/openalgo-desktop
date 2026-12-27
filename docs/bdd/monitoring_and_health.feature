@@ -240,6 +240,19 @@ Feature: Health, diagnostics and logs
     When they open it and go to another page
     Then it is still open
 
+  # Source: src/lib/scrollbars.ts
+  # Test: src/lib/scrollbars.test.ts
+  # Test: e2e/scrollbars.spec.ts "the page's scrollbar shows while it scrolls and hides again"
+  # Test: e2e/scrollbars.spec.ts "a mouse at the edge finds a hidden scrollbar and keeps it"
+  @FR-APP-39
+  Scenario: A scroll bar shows only while it is in use
+    Given a page longer than the window
+    When the trader scrolls it
+    Then its scroll bar shows
+    And it is hidden again a moment later, without moving the page
+    When they rest the mouse on its place at the edge
+    Then it shows for as long as the mouse is there
+
   # Source: src/components/layout/AppChrome.tsx
   # Test: src/components/layout/AppChrome.test.tsx "draws the classic navbar row and no rail in the top bar style"
   # Test: src/components/layout/AppChrome.test.tsx "draws the side rail and no row of tabs in the rail style"

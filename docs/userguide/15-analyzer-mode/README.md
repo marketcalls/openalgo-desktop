@@ -38,9 +38,8 @@ In a wide window the badge reads **Live Mode** or **Analyze Mode**.
 
 Switching shows "Switched to Analyze mode" or "Switched to Live mode", and on
 the way into analyzer mode a reminder that it is for testing. The whole window
-turns a dark petrol blue with cyan, the lines between its parts are dashed, and
-a striped tape runs along the top edge. No tape means Live: your orders are
-real. The light and dark switch is disabled until you return to Live.
+turns a dark petrol blue with cyan, and the lines between its parts are dashed.
+If the badge reads **Live**, your orders are real. The light and dark switch is disabled until you return to Live.
 
 **From the API**:
 

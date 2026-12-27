@@ -195,8 +195,8 @@ there are no backup codes.
 Before any live order, switch to analyzer mode with the mode switch, beside
 the **Live** badge at the top right. (On a phone: **Menu**, **Switch to
 Analyze mode**.) The badge changes to **Analyze**, the window turns petrol blue
-with a striped tape along the top, and every order goes to the sandbox with 1
-crore of simulated capital. Then place a test order as in
+with dashed lines, and every order goes to the sandbox with 1 crore of
+simulated capital. Then place a test order as in
 [chapter 10](../10-placing-first-order/README.md).
 
 ## Setup checklist
