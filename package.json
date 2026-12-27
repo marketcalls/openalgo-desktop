@@ -1,7 +1,7 @@
 {
   "name": "openalgo-desktop",
   "private": true,
-  "version": "1.0.15",
+  "version": "1.0.16",
   "type": "module",
   "engines": {
     "node": "^22.24.0 || ^24.24.0 || >=26.15.1"
