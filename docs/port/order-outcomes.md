@@ -89,8 +89,8 @@ It looks the order up in the broker's order book (`find_placed`, P1-4):
 
 Whoever keeps an uncertain order keeps its tag with it: a strategy, the
 scalping page and its stops, and an OpenScript run. That holds too for the
-chunk of a split exit the scalping page keeps (`SplitRows::placement`; the
-rest is held back, so there is one at most), and for a run's order approved in
+chunk of a split exit the scalping page keeps (`SplitRows::placement`; there
+the rest is held back, so there is one at most), and for a run's order approved in
 the Action Center: its record keeps the tag
 (`pending_orders.client_tag`, migration `109_pending_orders_client_tag`) and
 the run takes it from there at the next pass (`store::adopt_client_tags`).
@@ -113,7 +113,13 @@ and legs) carry "some order has no definite answer" beside the web's wire
 shape (P1-5). Every close-all override runs each exit inside
 `outcome::placing` and records it with `CloseAllResult::record`. A split, an
 options split included, stops at the first chunk whose answer was lost and
-reports the rest as not sent (the web keeps sending). The legs of a
+reports the rest as not sent (the web keeps sending). An error the broker did
+state, and only its words or a 408 leave open that the chunk was placed
+(`UncertainOrder::stated_error`: "Something went wrong"), holds back nothing in
+`/api/v1` and the options orders, as up to 1.0.15; the reply still names that
+chunk to in-process callers. The exits of the scalping page stop after either
+(`HoldAfter`), as the rest would be sized by a position that chunk may have
+reduced already. The legs of a
 multi-leg options order are independent orders, like a basket's: a lost leg
 holds back nothing, and the reply names it (PROD-TR-02). This is the web's
 behaviour and the maintainer's decision (2026-10-23): the desktop keeps

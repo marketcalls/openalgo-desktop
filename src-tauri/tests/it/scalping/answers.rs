@@ -3,72 +3,40 @@
 //! and A:X5).
 
 use super::*;
-use crate::broker_support::{fake, Fake};
-use openalgo_desktop_lib::brokers::angel::AngelBroker;
+use crate::broker_support::{app_at_angel, fake, App, Fake};
 use openalgo_desktop_lib::brokers::hdfcsky::HdfcSkyBroker;
 use openalgo_desktop_lib::brokers::types::AuthToken;
-use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
-use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
-use openalgo_desktop_lib::services::auth_service::AuthService;
-use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
+use openalgo_desktop_lib::brokers::Broker;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
-use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
 
 /// The app signed in to Angel One, which answers from `f`: 65 of `OPT`
 /// long, an empty order book, and a Live stop at 95.
-async fn app_at_angel(f: &Fake) -> (Arc<AppState>, Arc<ManualClock>, tempfile::TempDir) {
-    let dir = tempfile::tempdir().unwrap();
-    let clock = ManualClock::new(crate::api_v1_support::session_time());
-    let symbols = SymbolResolver::new();
-    let angel: Arc<dyn Broker> = Arc::new(AngelBroker::with_base_url(symbols.clone(), &f.base));
-    let ctx = AppState::open(
-        dir.path(),
-        OpenOptions {
-            keystore: Arc::new(MemoryKeyStore::new()),
-            clock: clock.clone(),
-            brokers: Arc::new(BrokerRegistry::with_symbols(symbols, vec![angel])),
-        },
-    )
-    .unwrap();
-    ctx.load_symbol_cache(crate::api_v1_support::master());
-    AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
-    let session = BrokerSession {
-        broker_id: "angel".into(),
-        auth_token: "myapikey:jwt.token.sig".into(),
-        feed_token: None,
-        user_id: "AB1234".into(),
-        user_name: None,
-        authenticated_at: ctx.now(),
-    };
-    BrokerAuthService::persist(&ctx, &session).unwrap();
-    let contract = ctx.brokers.symbols().by_symbol("NFO", OPT).unwrap();
-    let envelope = |data: Value| {
-        json!({"status": true, "message": "SUCCESS", "errorcode": "", "data": data}).to_string()
-    };
-    let row = json!([{
+async fn a_stop_at_angel(f: &Fake) -> App {
+    let app = app_at_angel(f);
+    let contract = app.ctx.brokers.symbols().by_symbol("NFO", OPT).unwrap();
+    let position = json!({"status": true, "message": "SUCCESS", "errorcode": "", "data": [{
         "tradingsymbol": contract.brsymbol, "symboltoken": contract.token, "exchange": "NFO",
         "producttype": "INTRADAY", "netqty": "65", "buyqty": "65", "sellqty": "0",
-    }]);
-    f.route("getPosition", 200, &envelope(row));
-    f.route("getOrderBook", 200, &envelope(Value::Null));
-    f.route("getTradeBook", 200, &envelope(Value::Null));
+    }]});
+    f.route("getPosition", 200, &position.to_string());
     let mut stop = leg("live");
-    stop.owner = LiveOwner::of_session(&ctx);
-    ctx.scalping.store.upsert_sl(&stop).unwrap();
-    ctx.scalping.monitor.sync().await;
-    (ctx, clock, dir)
+    stop.owner = LiveOwner::of_session(&app.ctx);
+    app.ctx.scalping.store.upsert_sl(&stop).unwrap();
+    app.ctx.scalping.monitor.sync().await;
+    app
 }
 
 /// How many exits Angel One received for ticks at and after the breach,
 /// each past the cooldown, answering every one with `said`.
 async fn exits_sent(said: Value) -> usize {
     let f = fake().await;
-    let (ctx, clock, _dir) = app_at_angel(&f).await;
+    let app = a_stop_at_angel(&f).await;
+    let ctx = &app.ctx;
     f.route("placeOrder", 200, &said.to_string());
     for ltp in [94.0, 93.0, 92.0] {
         ctx.scalping.monitor.process_tick(OPT, "NFO", ltp).await;
         ctx.scalping.monitor.wait_idle().await;
-        clock.advance(chrono::Duration::seconds(4));
+        app.clock.advance(chrono::Duration::seconds(4));
     }
     assert_eq!(ctx.scalping.monitor.leg_count(), 1, "still protected");
     let sent = f.sent("placeOrder");

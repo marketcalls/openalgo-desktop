@@ -185,11 +185,11 @@ pub async fn place_order(
             // it came with a server error, or says only that something
             // broke: then the order is looked up, and Angel's words stay
             // the answer when it is not found.
-            match angel_error(&errorcode, &message) {
+            match outcome::definite(angel_error(&errorcode, &message)) {
                 AppError::Broker(said) if outcome::order_may_exist() => {
                     settle_by_tag(b, auth, &ordertag, &body, &said).await
                 }
-                e => Err(outcome::definite(e)),
+                e => Err(e),
             }
         }
         PlaceOutcome::Ambiguous => settle_by_tag(b, auth, &ordertag, &body, UNCONFIRMED).await,

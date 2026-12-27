@@ -404,6 +404,7 @@ pub fn uncertain_legs(labels: &[String]) -> Option<PlaceOutcome> {
         return None;
     }
     Some(PlaceOutcome::Uncertain {
+        stated_error: false,
         client_tag: None,
         reason: format!(
             "{} order(s) have no definite answer from the broker and may have been placed: {}. Check the order book before sending them again.",

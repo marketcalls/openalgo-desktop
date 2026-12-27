@@ -156,7 +156,9 @@ async fn angel_looks_up_an_order_it_answered_an_unclear_error_for() {
     let empty_book = r#"{"status":true,"message":"SUCCESS","errorcode":"","data":null}"#;
     f.route("getOrderBook", 200, empty_book);
     match classify(&placing(b.place_order(&auth, &order())).await) {
-        PlaceOutcome::Uncertain { client_tag, reason } => {
+        PlaceOutcome::Uncertain {
+            client_tag, reason, ..
+        } => {
             assert!(client_tag.is_some_and(|t| t.starts_with("oa")));
             assert_eq!(reason, "Something Went Wrong, Please Try After Sometime");
         }

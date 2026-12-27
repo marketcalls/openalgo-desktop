@@ -6,6 +6,7 @@ use super::super::{classify, note_answer, placing, refusal, PlaceOutcome};
 use super::*;
 use crate::brokers::types::OrderResponse;
 use crate::error::{AppError, Result};
+use crate::services::order_service::broker_error_reply;
 use serde_json::json;
 
 fn open(status: u16, body: &Value) -> bool {
@@ -290,10 +291,31 @@ async fn a_refusal_is_judged_by_the_answer_it_came_from() {
         refusal("Something went wrong")
     })
     .await;
+    let reply = broker_error_reply(&r, "internal");
     assert_eq!(
-        (r.code(), r.client_message().as_str()),
-        ("BROKER_ERROR", "Something went wrong")
+        (reply.status, reply.message().as_str()),
+        (400, "Something went wrong")
     );
+}
+
+/// A split through the API goes on after an error the broker stated, however
+/// unclear, and not after an answer that was lost: a server error, whatever
+/// came with it or after it.
+#[tokio::test]
+async fn an_unclear_error_the_broker_stated_is_told_from_a_lost_answer() {
+    let broke = r#"{"status":"error","message":"Something went wrong"}"#;
+    for (answers, stated) in [
+        (&[(400, broke)][..], true),
+        (&[(408, broke)], true),
+        (&[(408, "")], true),
+        (&[(503, broke)], false),
+        (&[(503, broke), (400, broke)], false),
+    ] {
+        let PlaceOutcome::Uncertain { stated_error, .. } = placed(answers).await else {
+            panic!("{answers:?} leaves the order open");
+        };
+        assert_eq!(stated_error, stated, "{answers:?}");
+    }
 }
 
 /// Outside a placement nothing is judged: a refused cancel or read is the

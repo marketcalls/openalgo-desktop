@@ -20,7 +20,7 @@
 //! queued reach that path; the public API is not widened.
 
 use super::batch_order_service::{
-    buy_then_sell, split_chunks, too_many_orders, SplitRows, SPLIT_PAUSE,
+    buy_then_sell, split_chunks, too_many_orders, HoldAfter, SplitRows, SPLIT_PAUSE,
 };
 use super::core::{
     analyzer_request, broker_handle, i, meta, mode_of, num, publish, s, safe_request, BrokerHandle,
@@ -55,9 +55,9 @@ fn order_body(req: &Value, leg: &Value, opt: &ResolvedOption, quantity: i64) -> 
 }
 
 /// Place one leg's chunks one after another, to the side decided once
-/// (`analyze`). After a chunk with no definite answer the rest are held
-/// back and answered as `splitorder` answers them (LOG-08 P1-5; the web
-/// keeps sending).
+/// (`analyze`). After a chunk whose answer was lost the rest are held back
+/// and answered as `splitorder` answers them (LOG-08 P1-5; the web keeps
+/// sending).
 async fn place_split(
     ctx: &AppState,
     analyze: bool,
@@ -66,7 +66,7 @@ async fn place_split(
     opt: &ResolvedOption,
     chunks: &[i64],
 ) -> SplitRows {
-    let mut rows = SplitRows::new(chunks.len());
+    let mut rows = SplitRows::new(chunks.len(), HoldAfter::LostAnswer);
     for (k, qty) in chunks.iter().enumerate() {
         let order_num = k + 1;
         if rows.hold(order_num, &json!(qty)) {

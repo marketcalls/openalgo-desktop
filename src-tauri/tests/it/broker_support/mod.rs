@@ -5,7 +5,14 @@
 use axum::http::{StatusCode, Uri};
 use axum::response::{IntoResponse, Response};
 use axum::Router;
+use openalgo_desktop_lib::brokers::angel::AngelBroker;
 use openalgo_desktop_lib::brokers::common::symbols::{SymToken, SymbolResolver};
+use openalgo_desktop_lib::brokers::{Broker, BrokerRegistry};
+use openalgo_desktop_lib::clock::ManualClock;
+use openalgo_desktop_lib::security::keystore::MemoryKeyStore;
+use openalgo_desktop_lib::services::auth_service::AuthService;
+use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
+use openalgo_desktop_lib::state::{AppState, BrokerSession, OpenOptions};
 use parking_lot::Mutex;
 use std::sync::Arc;
 
@@ -126,4 +133,57 @@ pub fn sbin() -> SymToken {
         instrument_type: "EQ".into(),
         tick_size: 0.05,
     }
+}
+
+/// The whole app, and what it needs to stay open.
+pub struct App {
+    pub ctx: Arc<AppState>,
+    pub clock: Arc<ManualClock>,
+    _dir: tempfile::TempDir,
+}
+
+/// The app in Live mode, signed in to `broker` with `auth_token`. The
+/// adapter was built on `symbols`, which now holds `api_v1_support`'s
+/// master.
+pub fn app(symbols: SymbolResolver, broker: Arc<dyn Broker>, auth_token: &str) -> App {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = ManualClock::new(crate::api_v1_support::session_time());
+    let broker_id = broker.id().to_string();
+    let ctx = AppState::open(
+        dir.path(),
+        OpenOptions {
+            keystore: Arc::new(MemoryKeyStore::new()),
+            clock: clock.clone(),
+            brokers: Arc::new(BrokerRegistry::with_symbols(symbols, vec![broker])),
+        },
+    )
+    .unwrap();
+    ctx.load_symbol_cache(crate::api_v1_support::master());
+    ctx.sqlite.set_analyze_mode(false).unwrap();
+    AuthService::setup(&ctx, "trader", "trader@example.com", "Secret@123").unwrap();
+    let session = BrokerSession {
+        broker_id,
+        auth_token: auth_token.into(),
+        feed_token: None,
+        user_id: "AB1234".into(),
+        user_name: None,
+        authenticated_at: ctx.now(),
+    };
+    BrokerAuthService::persist(&ctx, &session).unwrap();
+    App {
+        ctx,
+        clock,
+        _dir: dir,
+    }
+}
+
+/// [`app`] at Angel One, which answers from `f`, with nothing in its order
+/// and trade books.
+pub fn app_at_angel(f: &Fake) -> App {
+    let empty = r#"{"status":true,"message":"SUCCESS","errorcode":"","data":null}"#;
+    f.route("getOrderBook", 200, empty);
+    f.route("getTradeBook", 200, empty);
+    let symbols = SymbolResolver::new();
+    let angel = AngelBroker::with_base_url(symbols.clone(), &f.base);
+    app(symbols, Arc::new(angel), "myapikey:jwt.token.sig")
 }
