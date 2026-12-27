@@ -867,6 +867,8 @@ fn monitor() -> M {
     let alerts = Arc::new(Mutex::new(Vec::new()));
     let sink = alerts.clone();
     mon.set_alert_sink(Arc::new(move |m: String| sink.lock().push(m)));
+    let sink = alerts.clone();
+    mon.set_order_alert_sink(Arc::new(move |_: &str, m: String| sink.lock().push(m)));
     M {
         mon,
         store,

@@ -64,6 +64,7 @@ use crate::services::lifecycle::drain;
 use crate::services::order_reconciler::AbsenceTracker;
 use crate::strategy::dispatch::{Book, BookOrder, OrderGateway, RunMode};
 use crate::strategy::tick_feed::{Key, PriceSource};
+use crate::strategy::OrderAlert;
 use chrono::{DateTime, Utc};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -343,6 +344,7 @@ pub struct RiskMonitor {
     /// Reads that missed an unconfirmed exit order (pruned every pass).
     absence: AbsenceTracker,
     alert: std::sync::OnceLock<MonitorAlert>,
+    order_alert: std::sync::OnceLock<OrderAlert>,
     /// Reads of the saved stops done, counted on the thread that read.
     stop_reads: Arc<AtomicU64>,
     /// Trailed stops being saved (`writes::TrailSave`).
@@ -389,6 +391,7 @@ impl RiskMonitor {
             sync_lock: tokio::sync::Mutex::new(()),
             absence: AbsenceTracker::new(),
             alert: std::sync::OnceLock::new(),
+            order_alert: std::sync::OnceLock::new(),
             stop_reads: Arc::new(AtomicU64::new(0)),
             trail_saves: AtomicUsize::new(0),
         })
@@ -399,16 +402,23 @@ impl RiskMonitor {
         let _ = self.alert.set(sink);
     }
 
+    /// Send the alerts about one exit order here (set once, by the app).
+    pub fn set_order_alert_sink(&self, sink: OrderAlert) {
+        let _ = self.order_alert.set(sink);
+    }
+
     /// Raise a trader alert once per leg and reason.
     fn alert_once(&self, key: &str, reason: &str, message: String) {
-        if self
-            .inner
-            .lock()
-            .alerted
-            .insert(format!("{}|{}", key, reason))
-        {
+        if self.first_told(key, reason) {
             self.alert(message);
         }
+    }
+
+    /// Whether the trader was not told this about the leg yet; from now on
+    /// they were.
+    fn first_told(&self, key: &str, reason: &str) -> bool {
+        let told = format!("{}|{}", key, reason);
+        self.inner.lock().alerted.insert(told)
     }
 
     /// Raise a trader alert.

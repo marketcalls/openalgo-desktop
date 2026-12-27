@@ -458,8 +458,9 @@ pub fn openscript_started(ctx: &AppState, run_id: &str) {
     resolve_quietly(ctx, &missed_start_alert(run_id));
 }
 
-/// Raise the alert of an order that a strategy or an OpenScript run follows
-/// as working behind a refused cancel or change, with its owner's trader text.
+/// Raise the alert of an order that a scalping stop, a strategy or an
+/// OpenScript run follows as working behind a refused cancel or change, with
+/// its owner's trader text.
 /// One per order, as with the missed starts: a second order is not written
 /// over the first. It stays until the trader resolves it.
 pub fn refused_change_alert(ctx: &AppState, order_id: &str, message: String) {

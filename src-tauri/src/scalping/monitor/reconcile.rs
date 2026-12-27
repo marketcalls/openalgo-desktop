@@ -73,19 +73,23 @@ impl RiskMonitor {
 
     /// Fold one book row into an exit order. One that works on behind a
     /// refused cancel or change keeps the stop waiting, while the trader's
-    /// order book says rejected: they are told once.
+    /// order book says rejected: they are told once, in an alert of the
+    /// order's own, as two stops can wait at the same time.
     fn fold_exit(&self, p: &LegPass<'_>, child: &mut ExitChild, b: &BookOrder) {
         fold_child(child, b);
-        if b.change_refused && child.state == ChildState::Working {
-            self.alert_once(
-                p.key,
-                &format!("change refused {}", b.order_id),
-                refused_change_message(
-                    &format!("Scalping stop for {}", p.sl.symbol),
-                    &format!("exit order {}", b.order_id),
-                    "The exit is not sent again, so that the position is not closed twice.",
-                ),
+        if b.change_refused
+            && child.state == ChildState::Working
+            && self.first_told(p.key, &format!("change refused {}", b.order_id))
+        {
+            let message = refused_change_message(
+                &format!("Scalping stop for {}", p.sl.symbol),
+                &format!("exit order {}", b.order_id),
+                "The exit is not sent again, so that the position is not closed twice.",
             );
+            tracing::error!("{}", message);
+            if let Some(alert) = self.order_alert.get() {
+                alert(&b.order_id, message);
+            }
         }
     }
 
