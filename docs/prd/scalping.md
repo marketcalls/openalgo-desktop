@@ -42,9 +42,9 @@ that brings the prices ([market-data.md](market-data.md)).
 - **FR-SCL-12** The quantity shown is the broker's position book's, so a leg that was closed reads flat even when the day's trades do not balance. (`src/lib/scalpingRows.ts`)
 - **FR-SCL-13** The page shows a live price while it is less than 5 seconds old, and a polled quote after that. (`src/lib/scalpingTick.ts`)
 - **FR-SCL-39** An order, a Close, Close All, Cancel All and the save or removal of a stop act only in the mode the page showed; when OpenAlgo is in the other mode nothing is sent or saved, the page says so and shows that mode, and One-Click goes off. (`src-tauri/src/scalping/service/mode.rs`)
-- **FR-SCL-40** A second press of a row's Close before the first one is answered sends nothing, and other rows and F6 are not held up. (`src/hooks/useUnderWay.ts`)
-- **FR-SCL-41** A price, an average or a P&L that is not known shows as `--` and never as 0. (`src/lib/scalpingRows.ts`)
-- **FR-SCL-43** The positions, orders, trades and stops on the page are only ever those of the mode it shows, and after a mode change, or when the page opens, a position can be closed from its row only once the positions have been read again; positions that have not been read are said to be not known, never none. (`src/lib/trading/bookMode.ts`)
+- **FR-SCL-40** A second press of a row's Close before the first one is answered sends nothing, and other rows, the same contract in the other mode and F6 are not held up. (`src/hooks/useUnderWay.ts`)
+- **FR-SCL-41** A price, an average or a P&L that is not known shows as `--` and never as 0; while the day's trades have not been read that holds for the booked P&L, the P&L, the MTM and what was bought and sold, and a position keeps its row and its Close. (`src/lib/scalpingRows.ts`)
+- **FR-SCL-43** The positions, orders, trades and stops on the page are only ever those of the mode it shows, and after a mode change, or when the page opens, a position can be closed from its row only once the positions have been read again; positions that have not been read are said to be not known, never none, and are asked for again, at most every 5 seconds, until they are read, and then the orders and the trades are read again too. (`src/lib/trading/bookMode.ts`)
 
 ### Setting a stop, a target and a trail
 

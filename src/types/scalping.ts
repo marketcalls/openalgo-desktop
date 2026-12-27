@@ -140,12 +140,12 @@ export interface ScalpingPositionRow {
   sl: number | null
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
-  realizedPnl: number
+  realizedPnl: number | null // null = today's trades are not read, as for buy and sell below
   unrealizedPnl: number | null // null = the LTP or the average is not known
   totalPnl: number | null
   avgPrice: number | null
-  buyQty: number
-  buyAvg: number
-  sellQty: number
-  sellAvg: number
+  buyQty: number | null
+  buyAvg: number | null
+  sellQty: number | null
+  sellAvg: number | null
 }

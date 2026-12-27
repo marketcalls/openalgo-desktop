@@ -188,6 +188,19 @@ Feature: The scalping terminal
     When the trader looks at the position table
     Then its P&L and the MTM show "--"
 
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are not known on %s: Close is there, and the MTM is --"
+  # Test: src/pages/Scalping.stops.test.tsx "are not said to be none when nothing is held"
+  # Test: src/pages/Scalping.stops.test.tsx "are not said to be none while the scalping list is not read"
+  # Test: src/lib/scalpingRows.test.ts "knows only the open position while the trades of the day are not read"
+  @FR-SCL-41
+  Scenario: Trades that have not been read are not a P&L of 0
+    Given a Live position of 75 left of 150, with a loss booked today
+    When the page has read its positions, and the day's trades are on their way or could not be read
+    Then the position can be closed from its row
+    And its booked P&L, its P&L, its buy and sell columns and the MTM show "--"
+    And the Trade Book tab says that the trades are being read, or could not be read
+
   # Source: src/components/scalping/SetSLDialog.tsx
   # Test: src/pages/Scalping.stops.test.tsx "without an average is measured from the last price its row shows"
   # Test: src/components/scalping/SetSLDialog.test.tsx "measures the stop from the last price, as the average is not known"
@@ -208,6 +221,15 @@ Feature: The scalping terminal
     Then one exit of 75 is sent
     And Close is on again once it is answered
     And F6 works all the while
+
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "holds up no Close of the same contract in the other mode"
+  @FR-SCL-40
+  Scenario: A Close under way in Live does not hold up the sandbox's
+    Given a Close of a Live position that has no answer yet
+    And a sandbox position in the same contract
+    When the page shows Analyzer and the trader presses Close there
+    Then the sandbox position's exit is sent
 
   # Source: src-tauri/src/scalping/service/mode.rs
   # Test: src-tauri/tests/it/scalping_page.rs "a_request_from_a_page_showing_the_other_mode_sends_and_saves_nothing"
@@ -270,6 +292,30 @@ Feature: The scalping terminal
     Given the page changes to Live mode
     When its positions cannot be read
     Then the page says so and does not say that there are no positions
+
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are read again by themselves until the %s is there"
+  # Test: src/pages/Scalping.stops.test.tsx "are not read again once the page is left"
+  # Test: src/pages/Scalping.stops.test.tsx "are not looked for at the broker in Analyzer"
+  @FR-SCL-43
+  Scenario: Positions that could not be read are asked for again
+    Given the page is opened while the broker's position book cannot be read
+    When the trader waits on the page
+    Then the positions are asked for again, at most every 5 seconds, until they are read
+    And the page says meanwhile to close a position that cannot wait in the broker's own app
+
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are never shown with older trades once the %s is there"
+  # Test: src/pages/Scalping.stops.test.tsx "are not asked for sooner when the scalping list comes back first"
+  # Test: src/pages/Scalping.stops.test.tsx "are the only ones that have the other lists read twice"
+  @FR-SCL-43
+  Scenario: Positions that come back are not shown with older trades
+    Given half of a Live position of 150 was sold, and the broker's position book cannot be read
+    And the page has read the day's trades
+    When the trader sells the other half in the broker's own app
+    And the positions are read again
+    Then the booked P&L and the MTM show "--" until the trades have been read again too
+    And the MTM then holds the loss of both sales
 
   # Setting stops
 

@@ -1,11 +1,13 @@
 /**
  * The scalping page on a real position book: a Live broker sends its average
  * price as text, every request says which mode the page showed, a row comes
- * only from a book of that mode read since the page has shown it, and a row's
- * Close is sent once while it has no answer.
+ * only from a book of that mode read since the page has shown it, a list that
+ * has not been read is not known, and a row's Close is sent once while it has
+ * no answer.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import {
   act,
@@ -106,6 +108,18 @@ const held = (quantity: number, over: object = {}) => ({
   ...over,
 })
 
+/** A trade of today as the trade book gives it. */
+const fill = (symbol: string, action: string, quantity: number, average_price: string) => ({
+  symbol,
+  exchange: 'NFO',
+  product: 'NRML',
+  action,
+  quantity,
+  average_price,
+  orderid: `${symbol}-${action}`,
+  timestamp: '',
+})
+
 /** An answer that is an error, as the page's requests throw it. */
 const failure = (status: number, data: object) => ({
   message: `Request failed with status code ${status}`,
@@ -138,8 +152,12 @@ const nowTracked = (...symbols: string[]) =>
 const appCache = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
 
-async function openPage(positions: unknown[] = [], cache = appCache()) {
+function openPage(positions: unknown[] = [], cache = appCache()) {
   nowHeld(...positions)
+  return showPage(cache)
+}
+
+async function showPage(cache: QueryClient) {
   const page = render(
     <QueryClientProvider client={cache}>
       <Scalping />
@@ -474,7 +492,260 @@ describe('The book a row comes from', () => {
   })
 })
 
+describe('The trades of the day, while they are not read', () => {
+  // Half of the call is still held, and the put is flat: -1780.50 and -2250.00
+  // are booked, and 102.00 is open.
+  const fills = [
+    fill(CE, 'BUY', 150, '83.74'),
+    fill(CE, 'SELL', 75, '60.00'),
+    fill(PE, 'BUY', 75, '90.00'),
+    fill(PE, 'SELL', 75, '60.00'),
+  ]
+  const tab = (name: string) => screen.getByRole('tab', { name })
+  const mtm = () => screen.getByText('MTM:')
+  const matchMedia = window.matchMedia
+
+  afterEach(() => {
+    window.matchMedia = matchMedia
+  })
+
+  /** What a row and the MTM show of the trades: nothing, and Close is on. */
+  function expectNotKnown(close: HTMLElement) {
+    expect(close).toHaveAttribute('aria-disabled', 'false')
+    expect(mtm()).toHaveTextContent('MTM: --')
+    // Not the colour of a figure, not even of 0.
+    expect(within(mtm()).getByText('--')).toHaveClass('text-text-3')
+    const row = within(close.closest('li, tr') as HTMLElement)
+    // The open part is known: 75 at 85.10 against 83.74.
+    expect(row.getByText('102.00')).toBeInTheDocument()
+    expect(row.queryByText('0.00')).not.toBeInTheDocument()
+    expect(row.queryByText('0')).not.toBeInTheDocument()
+    // SL, TP, TSL, R. P&L, P&L, and the quantity and the price of both sides.
+    expect(row.getAllByText('--')).toHaveLength(9)
+  }
+
+  it.each([
+    ['a table', false],
+    ['a phone', true],
+  ])('are not known on %s: Close is there, and the MTM is --', async (_name, phone) => {
+    window.matchMedia = (query) => ({
+      ...matchMedia(query),
+      matches: phone && query === PHONE_QUERY,
+    })
+    nowTracked(CE, PE)
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openPage([held(75)])
+    await waitFor(() => expect(mtm()).toHaveTextContent('MTM: -3928.50'))
+    stored = 'analyze'
+    await pageHears('analyzer')
+
+    const [trades, orders] = [later(), later()]
+    stored = 'live'
+    trading.getTrades.mockReturnValue(trades.promise)
+    trading.getOrders.mockReturnValue(orders.promise)
+    await pageHears('live')
+    expectNotKnown(await screen.findByRole('button', { name: 'Close' }))
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Reading your orders')
+    await userEvent.click(tab('Trade Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Reading your trades')
+
+    await act(async () => {
+      trades.refuse(new Error('Network Error'))
+      orders.refuse(new Error('Network Error'))
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your trades could not be read/)
+    )
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your orders could not be read/)
+    await userEvent.click(tab('Positions'))
+    const close = await screen.findByRole('button', { name: 'Close' })
+    expectNotKnown(close)
+    await userEvent.click(close)
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.quantity)).toEqual([75])
+
+    trading.getTrades.mockResolvedValue(ok(fills))
+    await act(async () => events.readBooks())
+    await waitFor(() => expect(mtm()).toHaveTextContent('MTM: -3928.50'))
+  })
+
+  it('are not said to be none when nothing is held', async () => {
+    trading.getTrades.mockRejectedValue(new Error('Network Error'))
+    await openPage()
+    expect(
+      await screen.findByText(/^No open positions\. Your trades could not be read/)
+    ).toBeVisible()
+    expect(mtm()).toHaveTextContent('MTM: --')
+  })
+
+  it('are not said to be none while the scalping list is not read', async () => {
+    scalping.getTracked.mockRejectedValue(new Error('Network Error'))
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openPage()
+    await userEvent.click(tab('Trade Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your trades could not be read/)
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your orders could not be read/)
+  })
+})
+
+describe('Positions that could not be read', () => {
+  const NOT_READ =
+    "Your positions could not be read, so none are shown. OpenAlgo tries again every few seconds. If a position cannot wait, close it in your broker's own app."
+  /** With the app's own retry, one second after a read that failed. */
+  const retryingCache = () =>
+    new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 60_000 } } })
+  const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+  const closeButton = () => screen.queryByRole('button', { name: 'Close' })
+
+  /** The page, opened again while `read` fails, and the times at which it was asked. */
+  async function openedAgainFailing(read: typeof trading.getPositions) {
+    const cache = retryingCache()
+    const before = await openPage([held(75)], cache)
+    await screen.findByRole('button', { name: 'Close' })
+    before.unmount()
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    const asked: number[] = []
+    read.mockImplementation(async () => {
+      asked.push(Date.now())
+      throw new Error('Network Error')
+    })
+    return { asked, page: await showPage(cache) }
+  }
+
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  it.each([
+    ['positions', trading.getPositions, () => nowHeld(held(75))],
+    ['scalping list', scalping.getTracked, () => nowTracked(CE)],
+  ])('are read again by themselves until the %s is there', async (_name, read, answers) => {
+    const { asked } = await openedAgainFailing(read)
+    await pass(16_000)
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    const waits = asked.slice(1).map((at, i) => at - asked[i])
+    expect(Math.min(...waits)).toBeGreaterThanOrEqual(5_000)
+    expect(screen.getByText(NOT_READ)).toBeInTheDocument()
+    expect(closeButton()).not.toBeInTheDocument()
+
+    // What to do stays on the page while they are asked for again.
+    const slow = later()
+    read.mockReturnValue(slow.promise)
+    await pass(6_000)
+    expect(screen.getByText(NOT_READ)).toBeInTheDocument()
+
+    answers()
+    await act(async () => slow.refuse(new Error('Network Error')))
+    await pass(6_000)
+    expect(closeButton()).toBeInTheDocument()
+    const calls = read.mock.calls.length
+    await pass(20_000)
+    expect(read).toHaveBeenCalledTimes(calls)
+  })
+
+  it.each([
+    ['positions', trading.getPositions],
+    ['scalping list', scalping.getTracked],
+  ])('are never shown with older trades once the %s is there', async (_name, read) => {
+    const mtm = () => screen.getByText('MTM:')
+    const fills = [fill(CE, 'BUY', 150, '83.74'), fill(CE, 'SELL', 75, '60.00')]
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openedAgainFailing(read)
+    await pass(1_000)
+    const [trades, orders] = [trading.getTrades, trading.getOrders].map((list) => list.mock.calls)
+    const [tradesBefore, ordersBefore] = [trades.length, orders.length]
+
+    // The other half is sold in the broker's own app, and no event tells the page.
+    const slow = later()
+    trading.getTrades.mockReturnValue(slow.promise)
+    nowHeld()
+    nowTracked(CE)
+    await pass(6_000)
+    // A Close sells what its row shows, so there is none for what is sold.
+    expect(closeButton()).not.toBeInTheDocument()
+    expect(mtm()).toHaveTextContent('MTM: --')
+    expect(screen.getByText('No open positions. Reading your trades')).toBeInTheDocument()
+    expect([trades.length, orders.length]).toEqual([tradesBefore + 1, ordersBefore + 1])
+
+    // Nor does a read that fails bring the older ones back.
+    trading.getTrades.mockRejectedValue(new Error('Network Error'))
+    await act(async () => slow.refuse(new Error('Network Error')))
+    await pass(2_000)
+    expect(screen.getByText(/^No open positions\. Your trades could not be read/)).toBeVisible()
+    expect(mtm()).toHaveTextContent('MTM: --')
+
+    trading.getTrades.mockImplementation(async () =>
+      book([...fills, { ...fill(CE, 'SELL', 75, '50.00'), orderid: 'at the broker' }])
+    )
+    await act(async () => events.readBooks())
+    await pass(1_000)
+    // Bought for 12561.00, sold for 4500.00 and 3750.00.
+    expect(mtm()).toHaveTextContent('MTM: -4311.00')
+  })
+
+  it('are not asked for sooner when the scalping list comes back first', async () => {
+    const list = scalping.getTracked.getMockImplementation()
+    scalping.getTracked.mockRejectedValue(new Error('Network Error'))
+    if (list) scalping.getTracked.mockImplementationOnce(list)
+    const { asked } = await openedAgainFailing(trading.getPositions)
+    await pass(1_000)
+    nowTracked(CE)
+    await pass(10_000)
+    expect(asked).toHaveLength(3)
+    expect(Math.min(asked[1] - asked[0], asked[2] - asked[1])).toBeGreaterThanOrEqual(5_000)
+  })
+
+  it('are the only ones that have the other lists read twice', async () => {
+    await openPage([held(75)], retryingCache())
+    await screen.findByRole('button', { name: 'Close' })
+    await pause()
+    const { getPositions, getOrders, getTrades } = trading
+    for (const read of [getPositions, getOrders, getTrades, scalping.getTracked]) {
+      expect(read).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('are not read again once the page is left', async () => {
+    const { asked, page } = await openedAgainFailing(trading.getPositions)
+    await pass(6_000)
+    expect(asked.length).toBeGreaterThanOrEqual(2)
+    page.unmount()
+    const before = asked.length
+    await pass(20_000)
+    expect(asked).toHaveLength(before)
+  })
+
+  it('are not looked for at the broker in Analyzer', async () => {
+    bothIn('analyzer')
+    trading.getPositions.mockRejectedValue(new Error('Network Error'))
+    await showPage(appCache())
+    expect(await screen.findByText(/^Your positions could not be read/)).toHaveTextContent(
+      /tries again every few seconds\.$/
+    )
+  })
+})
+
 describe('Close on a row', () => {
+  it('holds up no Close of the same contract in the other mode', async () => {
+    await openPage([held(75)])
+    const live = later()
+    scalping.closeLeg.mockReturnValueOnce(live.promise).mockResolvedValue({ status: 'success' })
+    await press('Close')
+    for (const mode of ['analyzer', 'live'] as const) {
+      stored = mode === 'live' ? 'live' : 'analyze'
+      await pageHears(mode)
+      await press('Close')
+    }
+    // The Live one has no answer yet, so the last press sent nothing.
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.mode)).toEqual(['live', 'analyze'])
+    expect(await screen.findByRole('button', { name: 'Close' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+  })
+
   it('is off until it is answered, so a second press sends nothing', async () => {
     await openPage([held(75)])
     const close = later()

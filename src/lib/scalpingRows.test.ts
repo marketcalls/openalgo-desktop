@@ -137,6 +137,22 @@ describe('buildPositionRows', () => {
     expect(r).toMatchObject({ netQty: 65, avgPrice, ltp, unrealizedPnl: null, totalPnl: null })
   })
 
+  it('knows only the open position while the trades of the day are not read', () => {
+    const r = buildPositionRows([pos({ quantity: 75, average_price: 83.74, ltp: 85.1 })], null, {})
+    expect(r).toHaveLength(1)
+    expect(r[0].unrealizedPnl).toBeCloseTo(102)
+    expect(r[0]).toMatchObject({
+      netQty: 75,
+      avgPrice: 83.74,
+      realizedPnl: null,
+      totalPnl: null,
+      buyQty: null,
+      buyAvg: null,
+      sellQty: null,
+      sellAvg: null,
+    })
+  })
+
   describe('MTM across partial exits and re-entries (#2434)', () => {
     // Buy 1 unit at 100, 110 and 120, sell 1 at 130, later buy 1 more at 105, then sell
     // the remaining 3 at 125. The broker (and the sandbox) carries the open quantity at
@@ -228,7 +244,7 @@ describe('buildPositionRows', () => {
           const ltp = 50 + tick * 0.05
           const r = buildPositionRows([pos({ ...leg.position, ltp })], leg.trades, {})[0]
           expect(r.realizedPnl).toBe(0)
-          expect(r.realizedPnl.toFixed(2)).toBe('0.00')
+          expect(r.realizedPnl?.toFixed(2)).toBe('0.00')
         }
       }
     })

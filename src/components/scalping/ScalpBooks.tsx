@@ -1,6 +1,5 @@
 import { Inbox } from 'lucide-react'
 import type { ReactNode } from 'react'
-import { signTone } from '@/components/books-a/bookStyles'
 import { statusTone } from '@/components/trading/dock/blotter'
 import { SideTag, STATUS_VARIANT } from '@/components/trading/dock/cells'
 import { Badge } from '@/components/ui/badge'
@@ -19,7 +18,7 @@ import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingPositionRow } from '@/types/scalping'
 import type { Order, Trade } from '@/types/trading'
-import { OFF, RULE } from './scalpLook'
+import { figureTone, OFF, RULE } from './scalpLook'
 
 interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
@@ -28,7 +27,11 @@ interface ScalpBooksProps {
   /** What a table without rows says: nothing is held, or that is not known. */
   noPositions: string
   orders: Order[]
+  /** What the Order Book without rows says, in the same way. */
+  noOrders: string
   trades: Trade[]
+  /** What the Trade Book without rows says. */
+  noTrades: string
   /** Net Qty and MTM, beside the tabs from 768 up (the phone carries them on its order dock). */
   totals: ReactNode
   /** Opens the SL dialog for a row (the Risk column's Set or Edit). */
@@ -52,9 +55,6 @@ function tradeAvgPrice(t: Trade): string {
   const avg = Number(t.average_price)
   return avg ? avg.toFixed(priceDecimals(t.exchange)) : MISSING
 }
-
-/** The colour of a P&L figure, muted while it is not known. */
-const figureTone = (value: number | null) => (value === null ? 'text-text-3' : signTone(value))
 
 /** A position's side; a flat row has none. */
 function PositionSide({ side }: { side: ScalpingPositionRow['side'] }) {
@@ -108,6 +108,9 @@ interface PositionsProps
   extends Pick<ScalpBooksProps, 'noPositions' | 'onRisk' | 'onClose' | 'isClosing'> {
   rows: ScalpingPositionRow[]
 }
+
+type OrdersProps = Pick<ScalpBooksProps, 'orders' | 'noOrders'>
+type TradesProps = Pick<ScalpBooksProps, 'trades' | 'noTrades'>
 
 /** The positions book as a table, its symbol column pinned. */
 function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: PositionsProps) {
@@ -178,8 +181,8 @@ function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: Posit
                   <span className="font-mono text-text-3">{MISSING}</span>
                 )}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1', signTone(r.realizedPnl))}>
-                {r.realizedPnl.toFixed(2)}
+              <TableCell className={cn(NUM, 'py-1', figureTone(r.realizedPnl))}>
+                {r.realizedPnl?.toFixed(2) ?? MISSING}
               </TableCell>
               <TableCell className={cn(NUM, 'py-1', figureTone(r.unrealizedPnl))}>
                 {r.unrealizedPnl?.toFixed(2) ?? MISSING}
@@ -205,14 +208,18 @@ function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: Posit
               <TableCell className={cn(NUM, 'py-1', !r.avgPrice && 'text-text-3')}>
                 {r.avgPrice ? r.avgPrice.toFixed(dec) : MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.buyQty}</TableCell>
+              <TableCell className={cn(NUM, 'py-1', r.buyQty === null && 'text-text-3')}>
+                {r.buyQty ?? MISSING}
+              </TableCell>
               <TableCell className={cn(NUM, 'py-1', !r.buyAvg && 'text-text-3')}>
                 {r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}
               </TableCell>
               <TableCell className={cn(NUM, 'py-1', !r.sellAvg && 'text-text-3')}>
                 {r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}
               </TableCell>
-              <TableCell className={cn(NUM, 'py-1')}>{r.sellQty}</TableCell>
+              <TableCell className={cn(NUM, 'py-1', r.sellQty === null && 'text-text-3')}>
+                {r.sellQty ?? MISSING}
+              </TableCell>
             </TableRow>
           )
         })}
@@ -294,16 +301,16 @@ function PositionsList({ rows, noPositions, onRisk, onClose, isClosing }: Positi
             </div>
             {/* The day's fills, on a phone too, at full contrast. */}
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-              <Fig label="R. P&L" className={signTone(r.realizedPnl)}>
-                {r.realizedPnl.toFixed(2)}
+              <Fig label="R. P&L" className={figureTone(r.realizedPnl)}>
+                {r.realizedPnl?.toFixed(2) ?? MISSING}
               </Fig>
               <Fig label="UR. P&L" className={figureTone(r.unrealizedPnl)}>
                 {r.unrealizedPnl?.toFixed(2) ?? MISSING}
               </Fig>
-              <Fig label="Buy Qty">{r.buyQty}</Fig>
+              <Fig label="Buy Qty">{r.buyQty ?? MISSING}</Fig>
               <Fig label="Buy Price">{r.buyAvg ? r.buyAvg.toFixed(dec) : MISSING}</Fig>
               <Fig label="Sell Price">{r.sellAvg ? r.sellAvg.toFixed(dec) : MISSING}</Fig>
-              <Fig label="Sell Qty">{r.sellQty}</Fig>
+              <Fig label="Sell Qty">{r.sellQty ?? MISSING}</Fig>
             </div>
           </li>
         )
@@ -313,7 +320,7 @@ function PositionsList({ rows, noPositions, onRisk, onClose, isClosing }: Positi
 }
 
 /** Today's orders for the terminal's symbols, as a table. */
-function OrdersTable({ orders }: { orders: Order[] }) {
+function OrdersTable({ orders, noOrders }: OrdersProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -346,7 +353,7 @@ function OrdersTable({ orders }: { orders: Order[] }) {
         {orders.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={6} className="p-0 text-center">
-              <Empty>No orders</Empty>
+              <Empty>{noOrders}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -356,9 +363,9 @@ function OrdersTable({ orders }: { orders: Order[] }) {
 }
 
 /** Today's orders as list rows, below 768. */
-function OrdersList({ orders }: { orders: Order[] }) {
+function OrdersList({ orders, noOrders }: OrdersProps) {
   return orders.length === 0 ? (
-    <Empty>No orders</Empty>
+    <Empty>{noOrders}</Empty>
   ) : (
     <ul>
       {orders.map((o) => (
@@ -388,7 +395,7 @@ function OrdersList({ orders }: { orders: Order[] }) {
 }
 
 /** Today's trades for the terminal's symbols, as a table. */
-function TradesTable({ trades }: { trades: Trade[] }) {
+function TradesTable({ trades, noTrades }: TradesProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -419,7 +426,7 @@ function TradesTable({ trades }: { trades: Trade[] }) {
         {trades.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={5} className="p-0 text-center">
-              <Empty>No trades</Empty>
+              <Empty>{noTrades}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -429,9 +436,9 @@ function TradesTable({ trades }: { trades: Trade[] }) {
 }
 
 /** Today's trades as list rows, below 768. */
-function TradesList({ trades }: { trades: Trade[] }) {
+function TradesList({ trades, noTrades }: TradesProps) {
   return trades.length === 0 ? (
-    <Empty>No trades</Empty>
+    <Empty>{noTrades}</Empty>
   ) : (
     <ul>
       {trades.map((t) => (
@@ -460,13 +467,17 @@ export function ScalpBooks({
   positionRows,
   noPositions,
   orders,
+  noOrders,
   trades,
+  noTrades,
   totals,
   onRisk,
   onClose,
   isClosing,
 }: ScalpBooksProps) {
   const positions = { rows: positionRows, noPositions, onRisk, onClose, isClosing }
+  const orderBook = { orders, noOrders }
+  const tradeBook = { trades, noTrades }
   return (
     <Tabs defaultValue="positions" className="gap-0 bg-surface">
       <div
@@ -493,10 +504,10 @@ export function ScalpBooks({
         {phone ? <PositionsList {...positions} /> : <PositionsTable {...positions} />}
       </TabsContent>
       <TabsContent value="orders">
-        {phone ? <OrdersList orders={orders} /> : <OrdersTable orders={orders} />}
+        {phone ? <OrdersList {...orderBook} /> : <OrdersTable {...orderBook} />}
       </TabsContent>
       <TabsContent value="trades">
-        {phone ? <TradesList trades={trades} /> : <TradesTable trades={trades} />}
+        {phone ? <TradesList {...tradeBook} /> : <TradesTable {...tradeBook} />}
       </TabsContent>
     </Tabs>
   )

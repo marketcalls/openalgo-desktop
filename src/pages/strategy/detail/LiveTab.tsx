@@ -258,6 +258,7 @@ export function LiveTab({
     const entry = entryByLeg.get(leg.id)
     const exit = exitByLeg.get(leg.id)
     const isOpen = !!entry && entry.status !== 'rejected' && !exit
+    const isExiting = !!exit && exit.status !== 'complete' && exit.status !== 'cancelled'
     const state =
       legLive?.status ??
       (!entry ? 'configured' : entry.status === 'rejected' ? 'rejected' : exit ? 'closed' : 'open')
@@ -271,13 +272,26 @@ export function LiveTab({
     const qtyUnit =
       resolvedQty != null || leg.lots == null ? null : leg.segment === 'cash' ? 'shares' : 'lots'
     const position = legLive?.position ?? leg.position ?? leg.side ?? '--'
-    return { leg, legLive, isOpen, state, symbol, qty, qtyUnit, position, mtm: legLive?.mtm }
+    return {
+      leg,
+      legLive,
+      isOpen,
+      isExiting,
+      state,
+      symbol,
+      qty,
+      qtyUnit,
+      position,
+      mtm: legLive?.mtm,
+    }
   })
 
   // Why Close leg is unavailable: a tooltip on desktop, a visible line on a
   // phone, where nothing can hover.
-  const closeLegReason = (row: (typeof legRows)[number]) =>
-    !row.isOpen ? 'Leg is not open' : !isRunning ? 'Strategy not running' : undefined
+  const closeLegReason = (row: (typeof legRows)[number]) => {
+    if (row.isExiting) return 'An exit for this leg is already under way'
+    return !row.isOpen ? 'Leg is not open' : !isRunning ? 'Strategy not running' : undefined
+  }
 
   const closeLegButton = (row: (typeof legRows)[number]) => (
     <Button
