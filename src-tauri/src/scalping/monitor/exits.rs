@@ -38,8 +38,19 @@ pub(super) struct ZeroRows {
 }
 
 /// Whether the stop is a short position's.
-fn protects_short(sl: &SlState) -> bool {
+pub(super) fn protects_short(sl: &SlState) -> bool {
     sl.side.eq_ignore_ascii_case("SELL")
+}
+
+/// What became of a stop whose position is closed (`RiskMonitor::clear`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cleared {
+    Yes,
+    /// It stays: the trader has changed it, or an order on its leg may still
+    /// open a position it protects.
+    No,
+    /// It could not be removed from the database, so it is still enforced.
+    Failed,
 }
 
 impl RiskMonitor {
@@ -69,7 +80,7 @@ impl RiskMonitor {
                     why,
                     sl.symbol
                 );
-                self.clear(&key, gen, &ExitLeg::of(&sl)).await;
+                self.clear_closed(&key, gen, &ExitLeg::of(&sl)).await;
             }
             ExitOutcome::Placed {
                 orders,
@@ -455,22 +466,45 @@ impl RiskMonitor {
         }
     }
 
+    /// The position of a leg was just closed, or found closed: its stop goes.
+    /// The trader is told, once, when it cannot be removed.
+    pub(super) async fn clear_closed(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
+        let now = self.clock.now();
+        self.inner.lock().note_closed(key, now);
+        let cleared = self.clear(key, gen, leg).await;
+        if cleared == Cleared::Failed {
+            self.alert_once(
+                key,
+                "not_removed",
+                format!(
+                    "Scalping stop for {} {}: the position is closed, but its stop could not be removed because OpenAlgo could not write to its data folder. The stop is still active and would also close a new position in this contract. Check that the disk has free space. If the stop is still listed after that, remove it yourself.",
+                    leg.symbol, leg.exchange
+                ),
+            );
+        }
+        cleared
+    }
+
     /// Forget a closed leg: its row, its state, its subscription when no
     /// other leg needs the instrument, then tell the terminal. Only for the
     /// stop the exit was decided on: a replacement is never touched, nor the
-    /// row while an order on it may still fill, the page's own included.
-    pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> bool {
-        // In turn with the writes of the leg's exit orders: none is added
-        // to the row while it goes.
+    /// row while an order on it may still fill, the page's own included, nor
+    /// a stop an entry relies on (`leftover::Entering`). One the database
+    /// does not let go of stays enforced: the next start would bring it back.
+    pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
+        // In turn with the writes of the leg's exit orders, and with an entry
+        // about to go out: none is added while the stop goes.
         let writers = self.writers(key);
         let turn = writers.attempt.lock().await;
         {
+            let now = self.clock.now();
             let inner = self.inner.lock();
             let sent = inner.attempts.get(key);
             if inner.states.get(key).map(|l| l.gen) != Some(gen)
                 || sent.is_some_and(|e| !e.attempt.ended())
+                || inner.entry_unseen(key, gen, now)
             {
-                return false;
+                return Cleared::No;
             }
         }
         // On the blocking pool: a busy database holds no async worker.
@@ -482,7 +516,7 @@ impl RiskMonitor {
             Ok(true) => {}
             Ok(false) => {
                 // Edited since: the new stop stays, and decides next tick.
-                return false;
+                return Cleared::No;
             }
             Err(e) => {
                 tracing::error!(
@@ -490,6 +524,7 @@ impl RiskMonitor {
                     leg.symbol,
                     e
                 );
+                return Cleared::Failed;
             }
         }
         let symkey: Key = (leg.symbol.clone(), leg.exchange.clone());
@@ -497,7 +532,6 @@ impl RiskMonitor {
         let (forgotten, troubled) = {
             let mut inner = self.inner.lock();
             let troubled = inner.troubled.remove(key);
-            inner.note_closed(key, now);
             if inner.states.get(key).map(|l| l.gen) == Some(gen) {
                 inner.states.remove(key);
                 // Its orders ended, and went with its row.
@@ -529,6 +563,6 @@ impl RiskMonitor {
                 }),
             )
             .await;
-        true
+        Cleared::Yes
     }
 }

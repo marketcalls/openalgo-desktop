@@ -6,7 +6,8 @@ use super::{
     allowed_products, err, is_derivative, is_order_exchange, mode_name, py_int, text,
     MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
-use crate::scalping::monitor::{Entry, NotClosed, MAX_LOTS, SCALPING_STRATEGY};
+use crate::scalping::monitor::{Entering, Entry, InTheWay, NotClosed, MAX_LOTS, SCALPING_STRATEGY};
+use crate::scalping::store::ExitLeg;
 use crate::scalping::unconfirmed::{self, NewPending};
 use crate::services::core::{analyze_mode, Reply};
 use crate::services::order_service::Route;
@@ -107,25 +108,52 @@ fn accepted(r: &Reply) -> bool {
     r.is_success() && r.body.get("status").and_then(Value::as_str) != Some("error")
 }
 
+/// The fields of an entry, within the lot rules.
+fn entry_fields(ctx: &AppState, body: &Map<String, Value>) -> Result<OrderFields, Reply> {
+    let f = order_fields(body, "MIS")?;
+    if !is_derivative(&f.exchange) {
+        return Ok(f);
+    }
+    if let Some(lots) = body.get("lots").filter(|v| !v.is_null()) {
+        let lots = py_int(Some(lots)).map_err(|_| err(400, "lots must be an integer"))?;
+        if !(1..=MAX_LOTS).contains(&lots) {
+            let why = format!("lots must be between 1 and {}", MAX_LOTS);
+            return Err(err(400, why));
+        }
+    }
+    match validate_quantity(ctx, &f.symbol, &f.exchange, f.quantity) {
+        Some(why) => Err(err(400, why)),
+        None => Ok(f),
+    }
+}
+
+/// Whether an order of the page may go out on `leg` now, or why not: not
+/// while an earlier one has no definite answer, nor while a stop on the leg
+/// would exit the new position at once (`monitor::leftover`). The mark that
+/// it is on its way is held until it is answered.
+async fn may_go(ctx: &AppState, leg: &ExitLeg, action: &str) -> Result<Option<Entering>, Reply> {
+    if let Some(r) = unconfirmed::refuse_repeat(ctx, leg) {
+        return Err(r);
+    }
+    let monitor = &ctx.scalping.monitor;
+    if let Err(NotClosed::Refused(status, why)) = monitor.entry_allowed(leg).await {
+        return Err(err(status, why));
+    }
+    monitor
+        .make_way(leg, action)
+        .await
+        .map_err(|stop| match stop {
+            InTheWay::Unproven(why) => err(409, why),
+            InTheWay::NotRemoved(why) => err(503, why),
+        })
+}
+
 /// `POST /scalping/api/order`: one MARKET entry.
 pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
-    let f = match order_fields(body, "MIS") {
+    let f = match entry_fields(ctx, body) {
         Ok(f) => f,
         Err(r) => return r,
     };
-    if is_derivative(&f.exchange) {
-        if let Some(lots) = body.get("lots").filter(|v| !v.is_null()) {
-            let Ok(lots) = py_int(Some(lots)) else {
-                return err(400, "lots must be an integer");
-            };
-            if !(1..=MAX_LOTS).contains(&lots) {
-                return err(400, format!("lots must be between 1 and {}", MAX_LOTS));
-            }
-        }
-        if let Some(e) = validate_quantity(ctx, &f.symbol, &f.exchange, f.quantity) {
-            return err(400, e);
-        }
-    }
     let req = json!({
         "strategy": SCALPING_STRATEGY,
         "symbol": f.symbol,
@@ -148,12 +176,10 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let mode = mode_name(analyze);
     let monitor = &ctx.scalping.monitor;
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
-    if let Some(r) = unconfirmed::refuse_repeat(ctx, &leg) {
-        return r;
-    }
-    if let Err(NotClosed::Refused(status, why)) = monitor.entry_allowed(&leg).await {
-        return err(status, why);
-    }
+    let on_its_way = match may_go(ctx, &leg, &f.action).await {
+        Ok(mark) => mark,
+        Err(r) => return r,
+    };
     let sent_at = ctx.now();
     let r = crate::services::order_service::place_order_decided(
         ctx,
@@ -192,7 +218,10 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
             quantity: f.quantity,
             sent_at,
         };
+        // Recorded before the mark ends: no stop goes in between.
         monitor.entered(&leg, entry).await;
+    } else if let Some(mark) = on_its_way {
+        mark.refused();
     }
     r
 }

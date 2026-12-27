@@ -19,7 +19,7 @@ fn came_to(closed: Result<Sent, NotClosed>) -> String {
 
 impl M {
     /// Close pressed on a row that shows `quantity` long.
-    async fn close_row(&self, quantity: i64) -> String {
+    pub(super) async fn close_row(&self, quantity: i64) -> String {
         let leg = self.mon.exit_leg("live", OPT, "NFO", "MIS");
         let ask = Ask {
             action: "SELL".into(),

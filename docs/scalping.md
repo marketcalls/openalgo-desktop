@@ -164,10 +164,17 @@ and proves nothing otherwise. An order you place in the same contract meanwhile
 keeps the stop.
 
 A position closed elsewhere (at the broker, or by another program) is not
-followed; clear its stop yourself. Your next order in that contract protects you
+followed; clear its stop yourself. Your next entry in that contract protects you
 from it: when the price is already beyond an old stop, it is removed before the
-order goes out if the book shows the old position closed, and otherwise the
-order is not sent and the message says how to clear the old stop.
+order goes out if the book shows the old position closed. Otherwise the order is
+not sent, and the message says why: the book does not show whether the old
+position is closed, the book could not be read just now, or the stop's own exit
+has just filled and the book is behind it. An order on the other side of the stop
+(the Sell key while you are long) is never held up by it.
+
+While an entry is on its way, no stop on that contract is removed. If a stop cannot
+be removed because OpenAlgo cannot write to its data folder, it stays in force and
+you are told, because it would also close a new position in that contract.
 
 ## The protection rules
 

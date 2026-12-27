@@ -15,6 +15,7 @@
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -130,6 +131,8 @@ pub struct SlState {
     pub exit_attempt: Option<String>,
     /// The broker session a Live stop was set on (LOG-07).
     pub owner: LiveOwner,
+    /// When the row was last written: saved by the trader, or trailed.
+    pub saved_at: Option<DateTime<Utc>>,
 }
 
 /// The leg an exit order belongs to, whether or not a stop is set on it.
@@ -207,6 +210,10 @@ impl SlState {
                 r.get::<_, String>("broker")?,
                 r.get::<_, String>("broker_account")?,
             ),
+            saved_at: r
+                .get::<_, Option<String>>("updated_at")?
+                .and_then(|at| NaiveDateTime::parse_from_str(&at, "%Y-%m-%d %H:%M:%S").ok())
+                .map(|at| at.and_utc()),
         })
     }
 }
@@ -256,7 +263,7 @@ impl Tracked {
 
 const SL_COLUMNS: &str = "symbol, exchange, product, mode, side, entry_price, quantity, \
      initial_sl, trailing_enabled, trailing_step, highest_price, lowest_price, current_sl, \
-     target, is_active, id, version, exit_attempt, broker, broker_account";
+     target, is_active, id, version, exit_attempt, broker, broker_account, updated_at";
 
 /// Write `s`'s trail to exactly the row and version it was read from. A
 /// late write never brings back a leg cleared meanwhile, and never puts an

@@ -4,6 +4,7 @@
 //! and, once its orders ended, clearing a leg that is flat or ending the
 //! attempt the position book agrees with.
 
+use super::exits::Cleared;
 use super::telling::{begins, taker};
 use super::{
     child_key, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Gen, Inner,
@@ -536,11 +537,15 @@ impl RiskMonitor {
                 }
             }
             Settled::Closed(gen) | Settled::Zero(gen) => {
-                if self.clear(key, gen, leg).await {
-                    tracing::info!(
+                match self.clear_closed(key, gen, leg).await {
+                    Cleared::Yes => tracing::info!(
                         "Scalping exit for {} filled and the position is flat; cleared",
                         leg.symbol
-                    );
+                    ),
+                    Cleared::No => {}
+                    // Tried again at the next pass. A position shown until
+                    // then is a new one, and this stop protects it.
+                    Cleared::Failed => self.note_agreed(leg, &a).await,
                 }
             }
         }

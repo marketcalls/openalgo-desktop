@@ -74,28 +74,28 @@ impl Page {
         *self.h.mock.positions.lock() = Some(Ok(rows));
     }
 
-    fn order_book(&self, rows: &[(&str, &str, i64, &str)]) {
+    pub(super) fn order_book(&self, rows: &[(&str, &str, i64, &str)]) {
         order_book(&self.h, rows);
     }
 
-    async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
+    pub(super) async fn post(&self, path: &str, body: Value) -> (StatusCode, Value) {
         let (cookie, csrf) = (Some(&*self.cookie), Some(&*self.csrf));
         call(&self.h, req(Method::POST, path, Some(body), cookie, csrf)).await
     }
 
     /// The row's Close of a long.
-    async fn close(&self, symbol: &str, quantity: i64) -> (StatusCode, Value) {
+    pub(super) async fn close(&self, symbol: &str, quantity: i64) -> (StatusCode, Value) {
         let body = json!({"symbol": symbol, "exchange": "NFO", "product": "MIS",
             "action": "SELL", "quantity": quantity});
         self.post("/scalping/api/close_leg", body).await
     }
 
-    async fn close_all(&self) -> (StatusCode, Value) {
+    pub(super) async fn close_all(&self) -> (StatusCode, Value) {
         self.post("/scalping/api/close_all", json!({})).await
     }
 
     /// On the scalping list, as an entry from the page puts it there.
-    fn lists(&self, symbols: &[&str], mode: &str) {
+    pub(super) fn lists(&self, symbols: &[&str], mode: &str) {
         for s in symbols {
             self.h
                 .ctx
@@ -125,20 +125,20 @@ impl Page {
     }
 
     /// The broker's answers to the next orders: an id, or its refusal.
-    fn answers(&self, script: &[Result<&str, &str>]) {
+    pub(super) fn answers(&self, script: &[Result<&str, &str>]) {
         let owned = |r: &Result<&str, &str>| r.map(str::to_string).map_err(str::to_string);
         *self.h.mock.order_ids.lock() = script.iter().map(owned).collect();
     }
 
     /// The next order waits at the broker for `release`.
-    fn hold_orders(&self) -> Arc<PlaceGate> {
+    pub(super) fn hold_orders(&self) -> Arc<PlaceGate> {
         let gate = Arc::new(PlaceGate::default());
         *self.h.mock.place_gate.lock() = Some(gate.clone());
         gate
     }
 
     /// The first held order is at the broker; the ones after it are not held.
-    async fn first_order_waits(&self, gate: &PlaceGate) {
+    pub(super) async fn first_order_waits(&self, gate: &PlaceGate) {
         self.order_waits(gate).await;
         *self.h.mock.place_gate.lock() = None;
     }

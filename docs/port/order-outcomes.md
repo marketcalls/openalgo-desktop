@@ -371,6 +371,15 @@ monitor (`scalping/monitor`):
 - **A record that ended is remembered for a minute** (`Inner::last_closed`): a
   Close that cannot read the position book goes by the row that was pressed, and
   that row may be from before the exit.
+- **An entry and the stop on its leg** (`monitor/leftover.rs`): an entry is marked
+  before it is sent (`Entering`), in turn with the record's writes, and no stop is
+  removed while one is on its way or until the position book had 30 seconds to
+  show it. A removal that has begun ends before the entry goes. A stop whose
+  position is closed and whose price is already passed is removed first, or the
+  entry is refused.
+- **A stop the database does not let go of stays enforced** (`Cleared::Failed`): it
+  would come back at the next start. It is tried again at each pass while its exit
+  is followed, and the trader is told.
 
 **What the trader is told** is one event, `Event::ScalpingStop`, once per cause
 (`Inner::alerted`), and once more when it is over. Three subscribers carry it: a

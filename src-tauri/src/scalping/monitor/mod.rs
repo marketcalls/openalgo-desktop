@@ -102,7 +102,7 @@ mod writes;
 pub use attempt::*;
 pub use closing::{Ask, NotClosed, Positions, CLOSE_UNDER_WAY};
 pub use consumer::STOPS_UNREAD;
-pub use leftover::InTheWay;
+pub use leftover::{Entering, InTheWay};
 pub use reconcile::ScalpingOrders;
 pub use record::Entry;
 pub use sending::{Halt, Part, Sent};
@@ -260,7 +260,7 @@ struct Leg {
     sl: SlState,
     /// The trail its row holds: what `sl` has beyond it is not saved yet.
     saved: writes::Trail,
-    /// When this version of the stop was installed.
+    /// When this version of the stop was saved.
     since: DateTime<Utc>,
     /// The last price of its contract, and when it came.
     priced: Option<(DateTime<Utc>, f64)>,
@@ -273,8 +273,8 @@ struct Inner {
     subscribed: HashSet<Key>,
     /// What is missing of the contracts the legs need (`watch`).
     watch: watch::Watches,
-    /// When an entry last went out on a leg that has a stop (`leftover`).
-    entered: HashMap<String, DateTime<Utc>>,
+    /// The entries going out on legs that have a stop.
+    entries: HashMap<String, leftover::Entries>,
     /// Whether the last read of the saved stops went well; `None` before it.
     stops_read: Option<bool>,
     /// The legs someone is sending for, a stop's exit worker or a Close.
@@ -337,7 +337,7 @@ impl Inner {
         self.tries.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.owed.retain(|k| keys.contains(k));
-        self.entered.retain(|k, _| keys.contains(k));
+        self.prune_entries();
         let wanted = self.wanted();
         self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
@@ -634,7 +634,7 @@ impl RiskMonitor {
             + i.owed.len()
             + i.writers.len()
             + i.watch.len()
-            + i.entered.len()
+            + i.entries.len()
             + self.absence.len()
     }
 
@@ -748,7 +748,10 @@ impl RiskMonitor {
             let key = slkey(&sl.mode, &sl.symbol, &sl.exchange, &sl.product);
             let gen = (sl.id, sl.version);
             let mut saved = writes::trail(&sl);
-            let mut since = self.clock.now();
+            // Not when it is installed: yesterday's stop is no new one right
+            // after a start.
+            let now = self.clock.now();
+            let mut since = sl.saved_at.map_or(now, |at| at.min(now));
             let held = inner.states.get(&key);
             let priced = held.and_then(|l| l.priced);
             if let Some(held) = held.filter(|l| l.gen == gen) {

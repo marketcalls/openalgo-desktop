@@ -179,6 +179,9 @@ pub struct MockBroker {
     pub order_book: Mutex<Option<Scripted<Vec<Order>>>>,
     pub trade_book: Mutex<Option<Scripted<Vec<Trade>>>>,
     pub positions: Mutex<Option<Scripted<Vec<Position>>>>,
+    /// When set, the next read of the positions waits in it. Taken on first
+    /// use: later reads are not held.
+    pub positions_gate: Mutex<Option<Arc<PlaceGate>>>,
     /// Exchanges whose positions the broker leaves out of the book.
     pub unread_positions: Mutex<&'static [&'static str]>,
     pub holdings: Mutex<Option<Scripted<Vec<Holding>>>>,
@@ -342,6 +345,7 @@ impl MockBroker {
             place_gate: Mutex::new(None),
             master_gate: Mutex::new(None),
             quote_gate: Mutex::new(None),
+            positions_gate: Mutex::new(None),
             strategies: Mutex::new(Vec::new()),
         }
     }
@@ -687,6 +691,11 @@ impl Broker for MockBroker {
     }
     async fn get_positions(&self, _: &AuthToken) -> Result<Vec<Position>> {
         self.record(MockCall::Positions);
+        let gate = self.positions_gate.lock().take();
+        if let Some(g) = gate {
+            g.entered.notify_one();
+            g.release.notified().await;
+        }
         out(&self.positions, Vec::new)
     }
 

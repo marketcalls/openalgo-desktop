@@ -6,13 +6,13 @@ use super::*;
 use openalgo_desktop_lib::brokers::types::Quote;
 use openalgo_desktop_lib::services::obligations::open_live_obligations;
 
-fn holds(h: &H, qty: Option<i32>) {
+pub(super) fn holds(h: &H, qty: Option<i32>) {
     let rows = qty.map(|q| pos(OPT, "NFO", "MIS", q)).into_iter().collect();
     *h.mock.positions.lock() = Some(Ok(rows));
 }
 
 /// `secs` seconds pass on every clock.
-async fn pass(h: &H, secs: u32) {
+pub(super) async fn pass(h: &H, secs: u32) {
     for _ in 0..secs {
         h.clock.advance(chrono::Duration::seconds(1));
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -20,7 +20,7 @@ async fn pass(h: &H, secs: u32) {
 }
 
 /// The running app with a Live stop at 95 on 65 long, set a while ago.
-async fn with_a_live_stop() -> (H, (String, String)) {
+pub(super) async fn with_a_live_stop() -> (H, (String, String)) {
     let h = H::new().await;
     let who = session(&h);
     holds(&h, Some(65));
@@ -32,14 +32,19 @@ async fn with_a_live_stop() -> (H, (String, String)) {
     (h, who)
 }
 
-async fn post(h: &H, who: &(String, String), path: &str, action: &str) -> (StatusCode, Value) {
+pub(super) async fn post(
+    h: &H,
+    who: &(String, String),
+    path: &str,
+    action: &str,
+) -> (StatusCode, Value) {
     let body = json!({"symbol": OPT, "exchange": "NFO", "action": action, "product": "MIS",
         "quantity": 65});
     let r = req(Method::POST, path, Some(body), Some(&who.0), Some(&who.1));
     call(h, r).await
 }
 
-fn stops(h: &H) -> usize {
+pub(super) fn stops(h: &H) -> usize {
     h.ctx.scalping.store.active_sl(None).unwrap().len()
 }
 
@@ -132,7 +137,7 @@ async fn an_entry_after_a_close_keeps_the_stop() {
     h.shutdown().await;
 }
 
-fn quote(h: &H, ltp: f64) {
+pub(super) fn quote(h: &H, ltp: f64) {
     h.mock.set_quote(Quote {
         symbol: OPT.into(),
         exchange: "NFO".into(),
@@ -194,7 +199,7 @@ async fn an_entry_on_a_flat_leg_removes_the_old_stop_it_would_hit() {
 #[tokio::test(start_paused = true)]
 async fn an_entry_is_refused_while_the_old_stop_cannot_be_removed() {
     let (h, who) = with_a_live_stop().await;
-    refuse_removals(&h);
+    refuse_removals(&h.ctx.sqlite);
     holds(&h, Some(0));
     quote(&h, 80.0);
     let (s, b) = post(&h, &who, "/scalping/api/order", "BUY").await;
@@ -225,10 +230,8 @@ async fn an_entry_beside_a_stop_that_still_protects_goes_as_before() {
 }
 
 /// The database refuses every removal of a stop.
-fn refuse_removals(h: &H) {
-    h.ctx
-        .sqlite
-        .conn()
+fn refuse_removals(db: &SqliteDb) {
+    db.conn()
         .unwrap()
         .execute_batch(
             "CREATE TRIGGER keep_stops BEFORE DELETE ON scalping_sl_state
@@ -237,12 +240,61 @@ fn refuse_removals(h: &H) {
         .unwrap();
 }
 
+/// The position is closed and its stop cannot be removed: it is still in
+/// the database, so it still protects, the page is not told that it went, and
+/// the trader is told once why. It was forgotten in memory and listed as
+/// watched, while a new position in the contract had no stop.
+#[tokio::test]
+async fn a_stop_that_cannot_be_removed_goes_on_protecting_and_says_so() {
+    let m = monitor();
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    *m.gw.net.lock() = 0;
+    refuse_removals(&m.db);
+    let sold = || vec![order_row("X1", "SELL", 65, "complete")];
+    for _ in 0..3 {
+        m.order_book(sold()).await;
+        m.clock.advance(chrono::Duration::seconds(5));
+    }
+    assert_eq!(m.mon.leg_count(), 1, "enforced as long as it is saved");
+    assert!(!cleared(&m), "the page is not told that it went");
+    let told = m.alerts.lock().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("could not be removed"), "{told:?}");
+    // The trader enters again: this stop is what protects the position.
+    *m.gw.net.lock() = 65;
+    m.price_after(0, 93.0).await;
+    assert_eq!(m.sent(), [-65, -65]);
+}
+
+/// The removal is tried again until it is written, and its alert then ends.
+#[tokio::test]
+async fn a_stop_that_could_not_be_removed_goes_once_the_database_takes_it() {
+    let m = monitor();
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    *m.gw.net.lock() = 0;
+    refuse_removals(&m.db);
+    let sold = || vec![order_row("X1", "SELL", 65, "complete")];
+    m.order_book(sold()).await;
+    assert_eq!(m.mon.leg_count(), 1);
+    let db = m.db.conn().unwrap();
+    db.execute_batch("DROP TRIGGER keep_stops").unwrap();
+    drop(db);
+    m.clock.advance(chrono::Duration::seconds(5));
+    m.order_book(sold()).await;
+    assert_eq!(m.mon.leg_count(), 0);
+    assert!(m.store.active_sl(None).unwrap().is_empty());
+    assert!(cleared(&m));
+    assert_eq!((m.alerts.lock().len(), m.over.lock().len()), (1, 1));
+}
+
 /// C8: a removal the database refused was answered as a success, and the
 /// page dropped a stop that is still enforced.
 #[tokio::test(start_paused = true)]
 async fn a_removal_the_database_refused_is_an_error_and_the_stop_stays() {
     let (h, who) = with_a_live_stop().await;
-    refuse_removals(&h);
+    refuse_removals(&h.ctx.sqlite);
     let body = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
     let r = req(
         Method::DELETE,
