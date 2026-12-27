@@ -194,16 +194,21 @@ of it. A script can read it as `lotsize` from the
 [Symbol API](../api/symbol-services/symbol.md).
 
 **1.0.15 and earlier sent the units to Fyers as if they were lots**: an order for
-100 GOLD was 100 lots. If you worked around that by sending 1 for one lot, change
-the script to send 100. **Not every old quantity is refused.** A script that sent
-10 for ten lots of CRUDEOILM, where one lot is 10, now trades one lot, without a
-message. Change every script that counted commodities or currency in lots before
-you update.
+100 GOLD was 100 lots. If you trade commodities or currency at Fyers, update in
+this order:
 
-Check before you update that you hold no commodity or currency position at Fyers:
-a strategy or a script that opened one with an earlier version still has the old
-number, and cannot close all of it. If you do hold one, close it from the
-Positions page or in the Fyers app.
+1. **Stop every strategy, Flow and script that trades them.**
+2. **Close your commodity and currency positions, and cancel GTTs that wait**, in
+   the Fyers app. A strategy or a script that opened one with an earlier version
+   still has the old number and cannot close all of it.
+3. **Update OpenAlgo.**
+4. **Change every script that counted in lots to send units**: 100 for one lot of
+   GOLD, not 1. Do not do this before you update: the earlier version would send
+   100 lots.
+5. Start them again.
+
+**Not every old quantity is refused.** A script that still sends 10 for ten lots
+of CRUDEOILM, where one lot is 10, now trades one lot, without a message.
 
 ## Historify says some changes could not be recovered
 

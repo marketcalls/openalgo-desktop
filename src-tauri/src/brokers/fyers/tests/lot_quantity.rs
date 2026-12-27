@@ -346,7 +346,7 @@ fn an_order_update_is_in_units() {
 /// Fyers' documents do not say what a fill counts. Should it ever come in
 /// units, one lot would be recorded as a hundred, and a strategy's exit
 /// would sell a hundred lots to close one. A fill that is more than the
-/// order and whole lots as units is therefore not read at all.
+/// order and whole lots of it as units is therefore not read at all.
 #[test]
 fn a_fill_that_looks_like_units_is_not_counted_as_lots() {
     let r = master();
@@ -382,6 +382,8 @@ fn a_fill_that_looks_like_units_is_not_counted_as_lots() {
     for (symbol, exchange, segment, sizes, filled) in [
         (crude, 11, 20, (100, 100), 10_000),
         (crude, 11, 20, (1, 3), 300),
+        // As units these would be two lots of an order for one.
+        (crude, 11, 20, (1, 200), 20_000),
         ("NSE:NIFTY26OCTFUT", 10, 11, (65, 130), 130),
         ("NSE:SBIN-EQ", 10, 10, (1, 100), 100),
     ] {

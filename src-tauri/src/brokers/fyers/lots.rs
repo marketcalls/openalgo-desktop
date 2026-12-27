@@ -94,18 +94,22 @@ fn is_fyers_master(master: &SymbolGeneration) -> bool {
     !master.is_empty() && master.broker().is_none_or(|b| b == "fyers")
 }
 
-/// Refuses a fill that looks like units already: more than the order, and
-/// whole lots as units. Fyers' documents do not say what a fill counts.
-/// Should it ever be units, one lot would be recorded as a hundred, and a
-/// strategy's exit would sell a hundred lots to close one. More filled than
-/// ordered is not enough on its own: `qty` is "the original order qty", and
-/// the order may have been made larger since.
+/// Refuses a fill that looks like units already: more than the order as it
+/// stands, and whole lots within the order as units. Fyers' documents do not
+/// say what a fill counts. Should it ever be units, one lot would be recorded
+/// as a hundred, and a strategy's exit would sell a hundred lots to close one.
+/// More filled than ordered is not enough on its own: `qty` is "the original
+/// order qty", and the order may have been made larger since. Two limits: an
+/// order raised by exactly its lot size (1 lot of 10 to 10 lots) looks the
+/// same and is refused too, and a small part of a large order (1 lot of 10
+/// filled of 10 or more) passes.
 pub(super) fn check_fill(
     units_each: i64,
     (qty, filled): (i64, i64),
     (order_id, symbol): (&str, &str),
 ) -> Result<()> {
-    if units_each > 1 && filled > qty && filled % units_each == 0 {
+    let whole_lots_of_the_order = filled % units_each == 0 && filled / units_each <= qty;
+    if units_each > 1 && filled > qty && whole_lots_of_the_order {
         return Err(AppError::Broker(format!(
             "Fyers reports more filled on order {} ({}) than was ordered, so OpenAlgo cannot tell how much was traded and does not show the order book. A strategy that placed this order may have no stop on it. Check the position in the Fyers app, and close it there if you need to.",
             order_id, symbol
