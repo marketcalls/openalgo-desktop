@@ -61,7 +61,10 @@ Every adapter `place_order` runs inside `outcome::placing`. In there:
 - **A rate limit (429) on an order is a refusal**: the broker turned it
   away before processing (Groww, INDmoney and the shared `read_json`), and so
   is a 403 that says so (Angel One's "exceeding access rate"), unless the
-  answer says that the order may exist.
+  answer says that the order may exist. Firstock says it in plain text, on
+  any status: that is a refusal too, and the request is sent once more after
+  a second, unless the status is no answer (5xx, 408, 499, 3xx) or the text
+  says that the order may exist.
 - Outside a placement (books, quotes, modify, cancel) a refusal is an
   ordinary `AppError::Broker`, as before.
 
@@ -340,19 +343,19 @@ named.
 | definedge | non-success body on a non-5xx | success without an id, unreadable answer | none |
 | deltaexchange | `success: false` on a non-5xx, 403 IP block, spent quota | success without an id, undecodable `result` | none |
 | dhan | error body on a non-5xx | 2xx without `orderId` | none |
-| firstock | failure body on a non-5xx, plain-text rate limit | success without `orderNumber` (tested) | constant |
+| firstock | failure body on a non-5xx, plain-text rate limit (not on 5xx, 408, 499 or 3xx) | success without `orderNumber` (tested) | constant |
 | fivepaisa | `Status` non-zero, error answers on a non-5xx | success with no or zero `BrokerOrderID` (tested) | constant |
 | fyers | error envelope on a non-5xx, exit-all included | success without an id | constant |
 | groww | readable refusal on a 2xx or 4xx (not 429) | 5xx, unreadable 2xx, success without an id | per order, not read back |
 | hdfcsecurities | error envelope on a non-5xx, connection never opened | transport failure after sending, success without an id | none |
 | hdfcsky | refusal on a non-5xx; LTP read is `before_send` | success without `oms_order_id` | per order, not read back |
-| iiflcapital | refusal on a non-5xx, its error code (`EC` and three digits) in a 2xx | throttle on a write, unreadable answer, success without an id | none |
+| iiflcapital | refusal on a non-5xx, its error code (`EC` and three digits) in a 2xx without an order id (with one it is accepted) | throttle on a write, unreadable answer, 408, success without an id | none |
 | indmoney | readable refusal on a non-5xx; quote read is `before_send` | "no order number", unreadable answer, success without an id | none |
 | kotak | `stat` not Ok on a non-5xx | success without `nOrdNo`, unreadable answer | per order `ig`, read back (`GuiOrdId`); a lost reply looked up by it for 2 s (`tests/it/broker_kotak_recovery.rs`) |
 | motilal | FAILURE envelope on a non-5xx; quote read is `before_send` | success without `uniqueorderid` | none |
 | mstock | `status: false` on a non-5xx | success without an id, empty answer (tested) | empty |
 | nubra | non-2xx on a non-5xx, repeated 429 | 2xx without `intentOrderId` (tested) | constant |
-| paytm | error envelope on a non-5xx | 5xx, unreadable 2xx, success without a number (tested) | none |
+| paytm | error envelope on a non-5xx | 5xx, 408, an answer that cannot be read (a web page), success without a number (tested) | none |
 | pocketful | error envelope on a non-5xx; client id and LTP reads are `before_send` | success without an id | none |
 | samco | Failure on a non-5xx; MPP quote is `before_send` | empty or unreadable answer, Success without `orderNumber` (tested) | none |
 | tradejini | `s` not ok on a non-5xx | `s: ok` without an id (tested) | none |

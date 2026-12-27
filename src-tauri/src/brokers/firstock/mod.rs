@@ -132,6 +132,17 @@ pub fn firstock_error(v: &Value) -> AppError {
     }
 }
 
+/// The requests that can leave an order, or change one, at Firstock.
+const ORDER_WRITES: [&str; 3] = ["/placeOrder", "/modifyOrder", "/cancelOrder"];
+
+const UNCONFIRMED_WRITE: &str = "Firstock did not confirm this request, and it may have been taken. Check the order book before sending it again.";
+
+/// Firstock's "rate limit" answer, which is text and not JSON.
+fn is_plain_rate_limit(body: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(body);
+    text.to_ascii_lowercase().contains("rate limit") && !text.trim_start().starts_with('{')
+}
+
 pub struct FirstockBroker {
     pub(crate) http: reqwest::Client,
     pub(crate) base_url: String,
@@ -166,7 +177,8 @@ impl FirstockBroker {
     }
 
     /// POST `{base}{endpoint}` with `jKey` and `userId` added. A plain-text
-    /// "rate limit" answer is retried once after a second.
+    /// "rate limit" answer is retried once after a second, except for an
+    /// order, change or cancel that Firstock may have taken all the same.
     pub(crate) async fn call(&self, endpoint: &str, mut body: Value, s: &Session) -> Result<Value> {
         if let Some(o) = body.as_object_mut() {
             o.insert("jKey".into(), json!(s.jkey));
@@ -190,16 +202,18 @@ impl FirstockBroker {
             let status = resp.status();
             let bytes = resp.bytes().await?;
             outcome::note_answer(status.as_u16(), &bytes);
-            let text = String::from_utf8_lossy(&bytes);
-            if text.to_ascii_lowercase().contains("rate limit")
-                && !text.trim_start().starts_with('{')
-            {
+            if is_plain_rate_limit(&bytes) {
+                if ORDER_WRITES.contains(&endpoint)
+                    && !outcome::answer::turns_away(status.as_u16(), &bytes)
+                {
+                    return Err(outcome::in_doubt(UNCONFIRMED_WRITE));
+                }
                 if attempt == 0 {
                     tokio::time::sleep(Duration::from_secs(1)).await;
                     continue;
                 }
                 // Turned away before processing: not placed (LOG-08).
-                return Err(outcome::refusal(
+                return Err(outcome::turned_away(
                     "Firstock is limiting requests right now. Wait a moment and try again.",
                 ));
             }

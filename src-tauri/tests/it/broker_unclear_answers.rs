@@ -446,6 +446,35 @@ async fn iiflcapital() {
     .await;
 }
 
+/// An error code beside an order number: IIFL Capital has the order under
+/// that number, whatever the code says of it (a plain error word there is
+/// its refusal, as before).
+#[tokio::test]
+async fn iiflcapital_an_error_code_with_an_order_number_is_an_order() {
+    use openalgo_desktop_lib::brokers::iiflcapital::IiflCapitalBroker;
+    let f = fake().await;
+    let b = IiflCapitalBroker::with_base_url(symbols(), &f.base);
+    let auth = AuthToken::new("eyJhbGciOiJIUzI1NiJ9.e30.sig");
+    for (status, top, row, placed) in [
+        (200, "Ok", "EC954", true),
+        (200, "EC954", "EC954", true),
+        (400, "EC920", "EC920", true),
+        (200, "Ok", "error", false),
+    ] {
+        let said = format!(
+            r#"{{"status":"{top}","message":"Quantity check","result":[{{"brokerOrderId":"BO7","status":"{row}","message":"Quantity check"}}]}}"#
+        );
+        f.reply(status, &said);
+        let r = classify(&placing(b.place_order(&auth, &order())).await);
+        let right = match &r {
+            PlaceOutcome::Accepted { order_id } => placed && order_id == "BO7",
+            PlaceOutcome::Refused { .. } => !placed,
+            PlaceOutcome::Uncertain { .. } => false,
+        };
+        assert!(right, "{status} {said}: {r:?}");
+    }
+}
+
 #[tokio::test]
 async fn kotak() {
     use openalgo_desktop_lib::brokers::kotak::KotakBroker;
@@ -624,6 +653,49 @@ async fn firstock() {
         statuses: BOTH,
     };
     c.check(&[]).await;
+}
+
+/// Firstock writes "too many requests" as plain text. It took nothing then,
+/// so the order is a refusal once it was tried again, unless the status is
+/// no answer or the text says that the order may be there: then it went out
+/// once, and the trader reads that it may have been taken.
+#[tokio::test]
+async fn firstock_a_plain_text_rate_limit() {
+    use openalgo_desktop_lib::brokers::firstock::FirstockBroker;
+    const LIMITED: &str = "Rate limit exceeded. Please slow down";
+    const MAY_EXIST: &str = "Rate limit exceeded: the order is being processed";
+    let f = fake().await;
+    let b = FirstockBroker::with_urls(symbols(), &f.base, "ws://127.0.0.1:1");
+    let auth = AuthToken::new("AB1234:::jkey-1");
+    for (status, said, unknown) in [
+        (200, LIMITED, false),
+        (400, LIMITED, false),
+        (429, LIMITED, false),
+        (503, LIMITED, true),
+        (408, LIMITED, true),
+        (200, MAY_EXIST, true),
+    ] {
+        f.reply(status, said);
+        let sends = if unknown { 1 } else { 2 };
+        let before = f.sent("/placeOrder");
+        let r = classify(&placing(b.place_order(&auth, &order())).await);
+        assert_eq!(f.sent("/placeOrder") - before, sends, "{status} {said}");
+        assert_eq!(r.is_uncertain(), unknown, "{status} {said}: {r:?}");
+        assert!(!matches!(r, PlaceOutcome::Accepted { .. }), "{r:?}");
+        if let PlaceOutcome::Uncertain { reason, .. } = r {
+            assert!(reason.contains("Check the order book"), "{reason}");
+        }
+        // A cancel is a write as well.
+        let before = f.sent("/cancelOrder");
+        let e = b.cancel_order(&auth, "9001").await.unwrap_err();
+        assert_eq!(f.sent("/cancelOrder") - before, sends, "{status} {said}");
+        let told = e.client_message().contains("Check the order book");
+        assert_eq!(told, unknown, "{status} {said}: {e:?}");
+    }
+    // A read is still repeated, whatever the status.
+    f.reply(503, LIMITED);
+    assert!(b.get_order_book(&auth).await.is_err());
+    assert_eq!(f.sent("/orderBook"), 2);
 }
 
 #[tokio::test]

@@ -244,6 +244,19 @@ pub fn refusal(message: impl Into<String>) -> AppError {
     }
 }
 
+/// [`refusal`] for a "too many requests" that the adapter knows by a form of
+/// its own ([`answer::turns_away`]), like Firstock's plain text on any
+/// status: nothing was taken. Only another request of the same placement
+/// can still leave the order unknown.
+pub(crate) fn turned_away(message: impl Into<String>) -> AppError {
+    let m = message.into();
+    if in_placement() && !saw_no_answer() {
+        AppError::Refused(m)
+    } else {
+        in_doubt(m)
+    }
+}
+
 /// An error that the broker stated and that may belong to an order it took.
 /// After a server error it is the server error that leaves it open.
 pub(crate) fn in_doubt(message: impl Into<String>) -> AppError {

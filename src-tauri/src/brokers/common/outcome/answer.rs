@@ -87,7 +87,7 @@ const REASON_KEYS: [&str; 16] = [
 
 /// A status that answers nothing about the order: a redirect, a timeout
 /// (408, and 499, a gateway's word for one) or a server error.
-pub(super) fn is_no_answer(status: u16) -> bool {
+pub(crate) fn is_no_answer(status: u16) -> bool {
     matches!(status, 300..=399 | 408 | 499 | 500..=599)
 }
 
@@ -96,6 +96,14 @@ pub(super) fn is_no_answer(status: u16) -> bool {
 pub(crate) fn is_rate_limit(status: u16, body: &[u8]) -> bool {
     let said = String::from_utf8_lossy(body);
     (status == 429 || (status == 403 && says(&RATE_LIMITED, &said))) && !may_exist(&said)
+}
+
+/// [`is_rate_limit`] for a broker that says so in a form only its adapter
+/// knows: whether an answer that reads as one leaves nothing open. On a
+/// status that is no answer, or with words that the order may be there, it
+/// proves nothing.
+pub(crate) fn turns_away(status: u16, body: &[u8]) -> bool {
+    !is_no_answer(status) && !may_exist(&String::from_utf8_lossy(body))
 }
 
 /// Whether this answer, which the adapter reads as an error, leaves open
