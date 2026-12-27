@@ -1,15 +1,13 @@
-//! Scalping page orders the destination did not confirm (LOG-08).
+//! Scalping page orders the destination did not confirm (LOG-08), as
+//! earlier versions recorded them, in a table of their own.
 //!
-//! An entry sent from the scalping page whose answer is neither an
-//! acceptance nor a refusal may be at the broker. The page used to get the
-//! raw error back, and a click to retry sent it again. Now it is recorded
-//! here as unconfirmed, the trader is told to check the order book, and
-//! every further order for that contract from the page is refused until the
-//! order book settles it. (A Close is recorded with the leg's other exit
-//! orders before it is sent, `monitor::closing`; `exit` rows are from
-//! versions that recorded it here, and settle the same way.) A Close is
-//! refused only for an unconfirmed order on its own side: one that adds to
-//! the position cannot be the same sale.
+//! An order of the page is in its leg's record now, from before it is sent
+//! (`monitor::placing`), and the monitor looks for it like for every other
+//! order of the leg. The rows an earlier version left here still settle as
+//! below: until the order book has settled them, every further order for the
+//! contract from the page is refused, and a Close when the unconfirmed order
+//! is on its own side (one that adds to the position cannot be the same
+//! sale).
 //!
 //! * **found** in the book ([`BookSnapshot::find`]: by the client tag it was
 //!   sent with where the broker reports tags, else by its fields and shape
@@ -70,22 +68,6 @@ pub(crate) fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
     }
 }
 
-/// Record an order the broker did not confirm, so a retry is refused until
-/// the order book settles it; the page's answer tells the trader so.
-pub(crate) fn note(ctx: &AppState, p: &NewPending) -> Reply {
-    if let Err(e) = record(&ctx.sqlite, p, ctx.now()) {
-        tracing::error!(
-            "The unconfirmed scalping {} {} {} could not be recorded: {}",
-            p.action,
-            p.quantity,
-            p.symbol,
-            e
-        );
-    }
-    ctx.reconciler.request_pass();
-    Reply::error(500, NOT_CONFIRMED)
-}
-
 /// Migration `085_scalping_unconfirmed`.
 pub fn migrate(conn: &Connection) -> Result<()> {
     conn.execute_batch(
@@ -132,39 +114,6 @@ pub struct Pending {
     pub quantity: i64,
     pub client_tag: Option<String>,
     pub placed_at: String,
-}
-
-/// What to record.
-pub struct NewPending<'a> {
-    pub mode: &'a str,
-    pub kind: &'a str,
-    pub symbol: &'a str,
-    pub exchange: &'a str,
-    pub product: &'a str,
-    pub action: &'a str,
-    pub quantity: i64,
-    pub client_tag: Option<&'a str>,
-}
-
-pub fn record(db: &SqliteDb, p: &NewPending, now: DateTime<Utc>) -> Result<i64> {
-    let conn = db.conn()?;
-    conn.execute(
-        "INSERT INTO scalping_unconfirmed
-            (mode, kind, symbol, exchange, product, action, quantity, client_tag, placed_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-        params![
-            p.mode,
-            p.kind,
-            p.symbol,
-            p.exchange,
-            p.product,
-            p.action,
-            p.quantity,
-            p.client_tag,
-            now.to_rfc3339()
-        ],
-    )?;
-    Ok(conn.last_insert_rowid())
 }
 
 /// Whether the page has an unconfirmed order for this contract, on the side

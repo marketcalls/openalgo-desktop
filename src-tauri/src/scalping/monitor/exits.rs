@@ -25,8 +25,9 @@ struct Decided {
     leg: ExitLeg,
     /// The signed position it was decided on.
     net: i64,
-    /// The attempt it goes on with; none when it begins a new one.
-    attempt: Option<ExitAttempt>,
+    /// The leg's record it was decided on, and whether a new one begins.
+    known: Option<ExitAttempt>,
+    anew: bool,
     parts: Vec<i64>,
 }
 
@@ -112,7 +113,7 @@ impl RiskMonitor {
             }
             ExitOutcome::Stale => {
                 tracing::info!(
-                    "Scalping {} for {}: the stop was changed, or you pressed Close, while its exit was being decided; the stop sent nothing",
+                    "Scalping {} for {}: the stop was changed, or you pressed Close or placed an order, while its exit was being decided; the stop sent nothing",
                     why,
                     sl.symbol
                 );
@@ -124,8 +125,8 @@ impl RiskMonitor {
         drop(claim);
     }
 
-    /// A position the book does not show: while exit orders still work the
-    /// reconciler follows them; otherwise the leg is not flat on the book's
+    /// A position the book does not show: while orders of the leg may still
+    /// fill the reconciler follows them; otherwise the leg is not flat on the book's
     /// word alone (an empty or lagging book right after an entry, a stale
     /// zero row, an unreadable row) and stays protected.
     fn unknown_position(
@@ -135,7 +136,8 @@ impl RiskMonitor {
         unreadable: bool,
         known: Option<&ExitAttempt>,
     ) -> ExitOutcome {
-        if known.is_some_and(ExitAttempt::working) {
+        if known.is_some_and(|a| !a.ended()) {
+            self.ask_for_a_pass();
             return ExitOutcome::Waiting;
         }
         self.alert_once(
@@ -194,7 +196,7 @@ impl RiskMonitor {
     /// turned it, or closed it and opened the opposite one): an exit would
     /// close a position this stop was never set for. Told once per saved
     /// stop.
-    fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
+    pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
         let side = |short: bool| if short { "short" } else { "long" };
         self.alert_once(
             key,
@@ -337,7 +339,8 @@ impl RiskMonitor {
         };
         Ok(Decided {
             parts: self.exit_orders(key, sl, quantity)?,
-            attempt: known.filter(|_| !anew),
+            known,
+            anew,
             leg,
             net,
         })
@@ -396,8 +399,10 @@ impl RiskMonitor {
             by: SentBy::Stop,
             stop: Some(gen),
             net: exit.net,
+            known: exit.known,
+            anew: exit.anew,
         };
-        let sent = self.send_exit(&sending, exit.attempt, &exit.parts).await;
+        let sent = self.send_exit(&sending, &exit.parts).await;
         self.stop_outcome(claim.key(), sl, sent)
     }
 
@@ -406,7 +411,10 @@ impl RiskMonitor {
     fn stop_outcome(&self, key: &str, sl: &SlState, sent: super::sending::Sent) -> ExitOutcome {
         let first = sent.parts.is_empty();
         match sent.halt {
-            None => ExitOutcome::Placed {
+            Some(Halt::GaveWay) => ExitOutcome::Stale,
+            // Decided again at the next price, on the record as it is then.
+            Some(Halt::Overtaken) if first => ExitOutcome::Stale,
+            None | Some(Halt::Overtaken) => ExitOutcome::Placed {
                 orders: sent.accepted(),
                 unconfirmed: sent.parts.len() - sent.accepted(),
             },
@@ -426,7 +434,6 @@ impl RiskMonitor {
                 self.tell_not_closed(key, SentBy::Stop, why, &what);
                 ExitOutcome::Refused(why.clone())
             }
-            Some(Halt::GaveWay) => ExitOutcome::Stale,
             Some(Halt::StopGone) if first => ExitOutcome::Stale,
             Some(Halt::StopGone) => {
                 self.alert_once(
@@ -488,22 +495,24 @@ impl RiskMonitor {
     /// Forget a closed leg: its row, its state, its subscription when no
     /// other leg needs the instrument, then tell the terminal. Only for the
     /// stop the exit was decided on: a replacement is never touched, nor the
-    /// row while an order on it may still fill, the page's own included, nor
-    /// a stop an entry relies on (`leftover::Entering`). One the database
-    /// does not let go of stays enforced: the next start would bring it back.
+    /// row while an order on it may still fill, the page's own included, or
+    /// one filled so lately that the position book may not show it yet. One
+    /// the database does not let go of stays enforced: the next start would
+    /// bring it back.
     pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
-        // In turn with the writes of the leg's exit orders, and with an entry
-        // about to go out: none is added while the stop goes.
+        // In turn with the writes of the leg's orders: none is added, the
+        // page's own included, while the stop goes.
         let writers = self.writers(key);
         let turn = writers.attempt.lock().await;
         {
             let now = self.clock.now();
             let inner = self.inner.lock();
-            let sent = inner.attempts.get(key);
-            if inner.states.get(key).map(|l| l.gen) != Some(gen)
-                || sent.is_some_and(|e| !e.attempt.ended())
-                || inner.entry_unseen(key, gen, now)
-            {
+            let Some(stop) = inner.states.get(key).filter(|l| l.gen == gen) else {
+                return Cleared::No;
+            };
+            let side = if protects_short(&stop.sl) { -1 } else { 1 };
+            let sent = inner.attempts.get(key).map(|e| &e.attempt);
+            if sent.is_some_and(|a| !a.ended() || a.unseen(side, now)) {
                 return Cleared::No;
             }
         }

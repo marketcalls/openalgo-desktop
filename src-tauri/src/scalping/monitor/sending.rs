@@ -1,6 +1,6 @@
 //! Sending the orders of one exit, a stop's or a Close's: each is written
 //! into the leg's attempt and to the database before it is sent, and its
-//! answer after it.
+//! answer after it. (The page's own orders: `placing`.)
 
 use super::closing::Claim;
 use super::writes::Saved;
@@ -10,6 +10,7 @@ use super::{
 };
 use crate::scalping::store::ExitLeg;
 use crate::strategy::dispatch::{DispatchResult, OrderPayload};
+use std::ops::Deref;
 
 /// Who sends an exit, for which leg and on what position.
 pub(super) struct Sending<'a> {
@@ -22,6 +23,10 @@ pub(super) struct Sending<'a> {
     pub stop: Option<Gen>,
     /// The signed position the exit was decided on.
     pub net: i64,
+    /// The leg's record it was decided on.
+    pub known: Option<ExitAttempt>,
+    /// The orders of that record have no more say: a new one begins.
+    pub anew: bool,
 }
 
 /// One order the broker accepted, or gave no definite answer to.
@@ -39,6 +44,9 @@ pub enum Halt {
     Refused(String),
     /// The stop was removed meanwhile.
     StopGone,
+    /// The page wrote an order into the leg's record after this exit was
+    /// decided: the two together may be too much.
+    Overtaken,
     /// The next order could not be saved, and so was not sent.
     NotSaved,
     /// The last answer could not be saved; `rest`: orders were held back.
@@ -77,30 +85,56 @@ fn answer_state(r: &DispatchResult) -> Option<ChildState> {
     }
 }
 
-/// An exit order that was sent and is not answered yet. It ends when this is
-/// dropped, however the exit's task ends.
-struct OnItsWay<'a> {
-    monitor: &'a RiskMonitor,
+/// An order that was sent and is not answered yet. It ends when this is
+/// dropped, however its task ends.
+pub(super) struct OnItsWay<M: Deref<Target = RiskMonitor>> {
+    monitor: M,
     child: String,
 }
 
-impl Drop for OnItsWay<'_> {
+impl<M: Deref<Target = RiskMonitor>> OnItsWay<M> {
+    /// The order `child` is on its way until this is dropped.
+    pub(super) fn new(monitor: M, child: String) -> Self {
+        monitor.inner.lock().on_their_way.insert(child.clone());
+        Self { monitor, child }
+    }
+}
+
+impl<M: Deref<Target = RiskMonitor>> Drop for OnItsWay<M> {
     fn drop(&mut self) {
         self.monitor.inner.lock().on_their_way.remove(&self.child);
     }
 }
 
+impl Sending<'_> {
+    /// Whether the page wrote an order into the leg's record, now `there`,
+    /// after the exit was decided. `own`: the attempt the exit is sent in,
+    /// and how many orders of the page it had then.
+    fn overtaken(&self, there: Option<&ExitAttempt>, own: (&str, usize)) -> bool {
+        let elsewhere = |a: &ExitAttempt| {
+            let owner = a.owner.as_ref();
+            owner.is_some_and(|o| o.refusal(Some(&self.leg.owner)).is_some())
+        };
+        // Another session's record is over, and this one takes its place.
+        let Some(there) = there.filter(|a| !elsewhere(a)) else {
+            return false;
+        };
+        let known = self.known.as_ref().filter(|k| k.id == there.id);
+        let then = if there.id == own.0 {
+            own.1
+        } else {
+            known.map_or(0, ExitAttempt::page_orders)
+        };
+        there.page_orders() != then
+    }
+}
+
 impl RiskMonitor {
-    /// Sends `parts` one after another, continuing `attempt` or beginning a
-    /// new one. A refusal ends it. After an order without a definite answer
+    /// Sends `parts` one after another, continuing the leg's record or
+    /// beginning a new one. A refusal ends it. After an order without a definite answer
     /// a stop goes on with the rest of the position, which it must protect; a
     /// Close holds the rest back for the trader to decide.
-    pub(super) async fn send_exit(
-        &self,
-        s: &Sending<'_>,
-        attempt: Option<ExitAttempt>,
-        parts: &[i64],
-    ) -> Sent {
+    pub(super) async fn send_exit(&self, s: &Sending<'_>, parts: &[i64]) -> Sent {
         let mut sent = Sent {
             wanted: parts.iter().sum(),
             parts: Vec::with_capacity(parts.len()),
@@ -110,12 +144,15 @@ impl RiskMonitor {
             sent.halt = Some(Halt::GaveWay);
             return sent;
         }
-        let mut a = attempt.unwrap_or_else(|| ExitAttempt::new(s.net, s.leg.owner.clone()));
+        let goes_on = s.known.clone().filter(|_| !s.anew);
+        let mut a = goes_on.unwrap_or_else(|| ExitAttempt::new(s.net, s.leg.owner.clone()));
         a.stop = s.stop;
+        let page_orders = a.page_orders();
         let action = if s.net > 0 { "SELL" } else { "BUY" };
         for (i, &quantity) in parts.iter().enumerate() {
             let rest = i + 1 < parts.len();
-            let idx = match self.remember_child(s, &mut a, action, quantity).await {
+            let order = (action, quantity);
+            let idx = match self.remember_child(s, &mut a, page_orders, order).await {
                 Ok(idx) => idx,
                 Err(halt) => {
                     sent.halt = Some(halt);
@@ -132,10 +169,12 @@ impl RiskMonitor {
                 strategy: SCALPING_STRATEGY.into(),
             };
             // Held until the answer is recorded.
-            let _on_its_way = self.send_off(child_key(&s.leg.key(), &a.id, idx));
+            let _on_its_way = OnItsWay::new(self, child_key(&s.leg.key(), &a.id, idx));
             let r = self.gateway.place(run_mode(&s.leg.mode), &order).await;
             let state = answer_state(&r);
-            let saved = self.record_answer(s.leg, &mut a, idx, (state, &r)).await;
+            let id = r.broker_order_id.as_deref();
+            let answer = (state, id, r.client_tag.as_deref());
+            let saved = self.record_answer(s.leg, &mut a, idx, answer).await;
             let Some(state) = state else {
                 let why = r
                     .error
@@ -171,8 +210,8 @@ impl RiskMonitor {
         &self,
         s: &Sending<'_>,
         a: &mut ExitAttempt,
-        action: &str,
-        quantity: i64,
+        page_orders: usize,
+        (action, quantity): (&str, i64),
     ) -> Result<usize, Halt> {
         let pending = ExitChild {
             order_id: None,
@@ -185,10 +224,16 @@ impl RiskMonitor {
             net_before: Some(s.net),
             by: s.by,
             change_refused: false,
+            levels: None,
         };
         let own_stop = s.stop.filter(|_| s.by == SentBy::Stop).map(|gen| gen.0);
+        let mut overtaken = false;
         let (now, saved) = self
             .update_attempt(s.leg, own_stop, |slot| {
+                overtaken = s.overtaken(slot.as_ref(), (&a.id, page_orders));
+                if overtaken {
+                    return;
+                }
                 if slot.as_ref().is_none_or(|c| c.id != a.id) {
                     *slot = Some(a.clone());
                 }
@@ -198,6 +243,9 @@ impl RiskMonitor {
                 }
             })
             .await;
+        if overtaken {
+            return Err(Halt::Overtaken);
+        }
         if let Some(now) = now {
             *a = now;
         }
@@ -212,26 +260,20 @@ impl RiskMonitor {
         Err(halt)
     }
 
-    /// The exit order `child` is on its way until the answer is dropped.
-    fn send_off(&self, child: String) -> OnItsWay<'_> {
-        self.inner.lock().on_their_way.insert(child.clone());
-        OnItsWay {
-            monitor: self,
-            child,
-        }
-    }
-
     /// Records the broker's answer on the order, in the row and in memory.
-    /// Answers whether the row was written.
-    async fn record_answer(
+    /// `answer`: the order's state after it (none: refused), its number and
+    /// the tag it was sent with. Answers whether the row was written.
+    pub(super) async fn record_answer(
         &self,
         leg: &ExitLeg,
         a: &mut ExitAttempt,
         idx: usize,
-        (state, r): (Option<ChildState>, &DispatchResult),
+        answer: (Option<ChildState>, Option<&str>, Option<&str>),
     ) -> bool {
-        let order_id = r.broker_order_id.clone().filter(|i| !i.is_empty());
-        let tag = r.client_tag.clone();
+        let (state, order_id, tag) = answer;
+        let order_id = order_id.filter(|i| !i.is_empty()).map(str::to_string);
+        let tag = tag.map(str::to_string);
+        let of_the_page = a.children.get(idx).is_some_and(|c| c.by == SentBy::Entry);
         let akey = child_key(&leg.key(), &a.id, idx);
         // The answer goes onto that order, as it stands now (a reconcile
         // pass may already have found it in the book).
@@ -261,6 +303,7 @@ impl RiskMonitor {
         }
         match state {
             Some(_) => self.tell_answered(&leg.key()),
+            None if of_the_page => {}
             None => self.refused_after_all(&leg.key()),
         }
         saved == Saved::Yes
@@ -268,7 +311,7 @@ impl RiskMonitor {
 
     /// Changes order `idx` of `a` where it stands now, in memory and on the
     /// row, and brings `a` up to date with it.
-    async fn change_child(
+    pub(super) async fn change_child(
         &self,
         leg: &ExitLeg,
         a: &mut ExitAttempt,
@@ -293,7 +336,7 @@ impl RiskMonitor {
 
 /// Order `idx` never reached the broker: it leaves nothing behind, or says
 /// so when a later order (an entry of the page) follows it.
-fn never_sent(c: &mut ExitAttempt, idx: usize) {
+pub(super) fn never_sent(c: &mut ExitAttempt, idx: usize) {
     if c.children.len() == idx + 1 && c.children[idx].order_id.is_none() {
         c.children.pop();
     } else if let Some(ch) = c.children.get_mut(idx).filter(|ch| ch.order_id.is_none()) {

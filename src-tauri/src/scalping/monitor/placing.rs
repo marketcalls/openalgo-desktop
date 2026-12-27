@@ -1,0 +1,253 @@
+//! The page's orders (its Buy and Sell keys). Each is written into the leg's
+//! record before it is sent, with its answer after it, so the stop and the
+//! Close count it like every other order of the leg, and its predefined
+//! levels are decided here (`predefined`), whether or not the page is there.
+//!
+//! What was held before the first order of a record comes from the position
+//! book, asked just before that order: an answer that comes after it may
+//! show the order's own fill already. The order waits for it, but not long.
+
+use super::exits::protects_short;
+use super::predefined::Levels;
+use super::sending::{never_sent, OnItsWay};
+use super::writes::Saved;
+use super::{
+    child_key, leg_position, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor,
+    SentBy,
+};
+use crate::scalping::store::ExitLeg;
+use crate::scalping::unconfirmed::{repeat_refusal, ORDERS_UNREAD};
+use std::sync::Arc;
+use std::time::Duration;
+
+/// The longest an order of the page waits for the position book, and for a
+/// price its levels are measured from.
+const BEFORE_ORDER: Duration = Duration::from_millis(500);
+
+/// An order the page is about to send.
+pub struct NewOrder {
+    /// `BUY` / `SELL`.
+    pub action: String,
+    pub quantity: i64,
+    /// The predefined stop-loss and target it brings.
+    pub levels: Option<Levels>,
+}
+
+impl NewOrder {
+    /// 1 buys, -1 sells.
+    fn side(&self) -> i64 {
+        if self.action.eq_ignore_ascii_case("BUY") {
+            1
+        } else {
+            -1
+        }
+    }
+}
+
+/// Why an order of the page is not sent, in the trader's words, with the
+/// HTTP status it is answered with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotSent {
+    pub status: u16,
+    pub why: String,
+}
+
+pub(super) fn not_sent<T>(status: u16, why: impl Into<String>) -> Result<T, NotSent> {
+    Err(NotSent {
+        status,
+        why: why.into(),
+    })
+}
+
+/// The broker's answer to an order of the page.
+pub enum Answer<'a> {
+    /// Accepted, with its number.
+    Accepted(Option<&'a str>),
+    Refused,
+    /// No definite answer, with the tag it was sent with.
+    Unconfirmed(Option<&'a str>),
+}
+
+/// An order of the page on its way: written into the record, and to be
+/// answered. Dropped without an answer it stays there as one the broker did
+/// not confirm, and the order reconciler looks for it.
+pub struct Placing {
+    monitor: Arc<RiskMonitor>,
+    leg: ExitLeg,
+    attempt: ExitAttempt,
+    idx: usize,
+    _on_its_way: OnItsWay<Arc<RiskMonitor>>,
+}
+
+impl Placing {
+    /// Records the answer. An accepted order from a flat position has its
+    /// stop when this returns.
+    pub async fn answered(mut self, answer: Answer<'_>) {
+        let (state, order_id, tag) = match answer {
+            Answer::Accepted(id) => (Some(ChildState::Working), id, None),
+            Answer::Refused => (None, None, None),
+            Answer::Unconfirmed(tag) => (Some(ChildState::Unconfirmed), None, tag),
+        };
+        let m = &self.monitor;
+        let answer = (state, order_id, tag);
+        m.record_answer(&self.leg, &mut self.attempt, self.idx, answer)
+            .await;
+        if state.is_some() {
+            m.decide_levels(&self.leg, None).await;
+            m.ask_for_a_pass();
+        }
+    }
+}
+
+impl RiskMonitor {
+    /// Writes an order of the page into the record of `leg`, before it is
+    /// sent; or says why it is not to be sent.
+    pub async fn begin_order(
+        self: &Arc<Self>,
+        leg: &ExitLeg,
+        order: NewOrder,
+    ) -> Result<Placing, NotSent> {
+        self.may_place(leg).await?;
+        self.make_way(leg, &order).await?;
+        let side = order.side();
+        let read_since = self.inner.lock().clears;
+        let (price, held) = tokio::join!(
+            self.price_for(leg, order.levels.as_ref()),
+            self.held_before(leg, side)
+        );
+        let (leg, stop) = self.recorded_as(leg);
+        let own = self.record_of(&leg).is_ok_and(|a| a.is_some());
+        // Read before another record of the leg ended: it says nothing now.
+        let held = held.filter(|_| self.inner.lock().clears == read_since);
+        let child = ExitChild {
+            order_id: None,
+            client_tag: None,
+            action: order.action,
+            qty: order.quantity,
+            filled: 0,
+            state: ChildState::Unconfirmed,
+            placed_at: self.clock.now(),
+            net_before: None,
+            by: SentBy::Entry,
+            change_refused: false,
+            levels: order.levels.map(|l| Levels {
+                price: l.price.or(price),
+                seen: stop.map(|(gen, _)| gen),
+                ..l
+            }),
+        };
+        let (now, saved) = self
+            .update_attempt(&leg, None, |slot| {
+                if !slot.as_ref().is_some_and(|a| own && a.counts()) {
+                    *slot = Some(ExitAttempt::of_the_page(held, leg.owner.clone()));
+                }
+                if let Some(a) = slot {
+                    // An order against the stop closes what it protects.
+                    if let Some((gen, _)) = stop.filter(|(_, protects)| *protects != side) {
+                        a.stop = Some(gen);
+                    }
+                    a.children.push(child);
+                }
+            })
+            .await;
+        let Some(mut attempt) = now else {
+            return not_sent(500, ORDERS_UNREAD);
+        };
+        let idx = attempt.children.len().saturating_sub(1);
+        if saved != Saved::Yes {
+            self.change_child(&leg, &mut attempt, idx, never_sent).await;
+            return not_sent(503, format!(
+                "Nothing was sent for {}: OpenAlgo could not save the order in its data folder first. Check that the disk has free space, then try again.",
+                leg.symbol
+            ));
+        }
+        let child = child_key(&leg.key(), &attempt.id, idx);
+        Ok(Placing {
+            _on_its_way: OnItsWay::new(self.clone(), child),
+            monitor: self.clone(),
+            leg,
+            attempt,
+            idx,
+        })
+    }
+
+    /// The leg as its orders are recorded, and its stop, with the side that
+    /// protects. An account the record names is not lost to a session that
+    /// names none.
+    fn recorded_as(&self, leg: &ExitLeg) -> (ExitLeg, Option<(Gen, i64)>) {
+        let key = leg.key();
+        let inner = self.inner.lock();
+        let same = |held: &&super::LegExit| held.leg.owner.refusal(Some(&leg.owner)).is_none();
+        let held = inner.attempts.get(&key).filter(same);
+        let stop = inner.states.get(&key).map(|l| {
+            let protects = if protects_short(&l.sl) { -1 } else { 1 };
+            (l.gen, protects)
+        });
+        (held.map_or(leg, |h| &h.leg).clone(), stop)
+    }
+
+    /// Whether the page may place an order on this leg: not while an order
+    /// of the page or a Close of it is unconfirmed, as the two could be taken
+    /// for each other in the order book; nor while the orders sent earlier
+    /// cannot be read, or may fill at another broker.
+    async fn may_place(&self, leg: &ExitLeg) -> Result<(), NotSent> {
+        if !self.load_attempts().await {
+            return not_sent(500, ORDERS_UNREAD);
+        }
+        let key = leg.key();
+        if self.inner.lock().broken.contains(&key) {
+            return not_sent(409, super::closing::unreadable_orders(leg));
+        }
+        let known = self.record_of(leg).or_else(|why| not_sent(409, why))?;
+        let the_traders = |c: &ExitChild| c.by != SentBy::Stop;
+        if known.is_some_and(|a| self.lost_an_answer(&key, &a, the_traders)) {
+            return not_sent(409, repeat_refusal(&leg.symbol));
+        }
+        Ok(())
+    }
+
+    /// Some order of `a` that `counts` was sent, and its answer is not on
+    /// its way any more.
+    pub(super) fn lost_an_answer(
+        &self,
+        key: &str,
+        a: &ExitAttempt,
+        counts: impl Fn(&ExitChild) -> bool,
+    ) -> bool {
+        let inner = self.inner.lock();
+        let mut orders = a.children.iter().enumerate();
+        orders.any(|(i, c)| {
+            let open = c.state == ChildState::Unconfirmed && counts(c);
+            open && !inner.on_their_way.contains(&child_key(key, &a.id, i))
+        })
+    }
+
+    /// The price the levels of an order are measured from, when the page had
+    /// none that is fresh.
+    async fn price_for(&self, leg: &ExitLeg, levels: Option<&Levels>) -> Option<f64> {
+        levels.filter(|l| l.price.is_none())?;
+        let asked = self.price_now(leg);
+        tokio::time::timeout(BEFORE_ORDER, asked).await.ok()?
+    }
+
+    /// The signed position before the first order of a record, on `side`: as
+    /// the position book shows it now. None when it does not say in time;
+    /// also when it shows nothing beside a stop that protects the other side:
+    /// that position is closed, or the book is behind. A record that goes on
+    /// needs none.
+    async fn held_before(&self, leg: &ExitLeg, side: i64) -> Option<i64> {
+        if self.record_of(leg).ok()?.is_some_and(|a| a.counts()) {
+            return None;
+        }
+        let read = self.positions(&leg.mode);
+        let book = tokio::time::timeout(BEFORE_ORDER, read).await.ok()?.ok()?;
+        let net = match leg_position(&book.body, &leg.symbol, &leg.exchange, &leg.product) {
+            LegPosition::Net(n) => n,
+            LegPosition::Missing => 0,
+            LegPosition::Unreadable => return None,
+        };
+        let (_, stop) = self.recorded_as(leg);
+        let other_side = stop.is_some_and(|(_, protects)| protects != side);
+        (net != 0 || !other_side).then_some(net)
+    }
+}

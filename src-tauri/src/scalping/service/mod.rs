@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 mod closes;
 mod mode;
 mod orders;
+mod predefined;
 
 pub(crate) use closes::close_managed;
 pub use orders::*;

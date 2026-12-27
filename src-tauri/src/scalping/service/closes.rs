@@ -183,6 +183,10 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
         };
         return match &sent.halt {
             Some(Halt::Refused(why)) => err(400, format!("{}: {}. The order was refused: {}", sym, part, why)),
+            Some(Halt::Overtaken) => err(409, format!(
+                "{}: {}. You placed another order for it at the same moment, so nothing more was sent for this Close. Press Close again if you want to be out.",
+                sym, part
+            )),
             _ => err(500, format!(
                 "{}: {}. The Close could not be saved, so no more was sent. Check the disk and the app's data folder, then check the order book at the broker.",
                 sym, part

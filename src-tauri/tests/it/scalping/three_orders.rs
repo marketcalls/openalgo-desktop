@@ -1,0 +1,383 @@
+//! Generated sequences of three orders on one contract (monitor level): the
+//! page's Buy and Sell keys, the trader's Close and stops that fire, at a
+//! broker that fills late, in parts and out of order, rejects and refuses,
+//! and whose position book is behind. However they fall: no stop and no
+//! Close sells more than is held and not already being sold, the stop is on
+//! the side that is held at the end, and it closes exactly that.
+
+use super::*;
+use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
+use openalgo_desktop_lib::scalping::store::SlState;
+use std::collections::VecDeque;
+
+/// Sequences in all, and in one run of the monitor.
+const SEQUENCES: u64 = 400;
+const IN_ONE_RUN: u64 = 40;
+/// Seconds between two passes of the order reconciler.
+const PASS_SECS: i64 = 2;
+
+/// Marsaglia's xorshift: the same table in every run.
+struct Dice(u64);
+
+impl Dice {
+    fn of(&mut self, sides: u64) -> u64 {
+        self.0 ^= self.0 << 13;
+        self.0 ^= self.0 >> 7;
+        self.0 ^= self.0 << 17;
+        (self.0 >> 11) % sides
+    }
+
+    fn pick<T: Copy>(&mut self, from: &[T]) -> T {
+        from[usize::try_from(self.of(from.len() as u64)).unwrap()]
+    }
+}
+
+/// An order at the broker.
+struct Working {
+    id: String,
+    buys: bool,
+    quantity: i64,
+    filled: i64,
+    status: &'static str,
+    /// Passes until something becomes of it, and what it fills then.
+    wait: u64,
+    fills: i64,
+}
+
+impl Working {
+    fn signed(&self, quantity: i64) -> i64 {
+        if self.buys {
+            quantity
+        } else {
+            -quantity
+        }
+    }
+
+    fn open(&self) -> i64 {
+        if self.status == "open" {
+            self.quantity - self.filled
+        } else {
+            0
+        }
+    }
+}
+
+/// The broker, with one contract in it.
+struct Broker {
+    m: M,
+    dice: Dice,
+    /// What is really held, and what the position book showed of it at the
+    /// passes since.
+    net: i64,
+    shown: VecDeque<i64>,
+    /// How many passes that book is behind.
+    behind: usize,
+    orders: Vec<Working>,
+    /// Which exits are refused at once, by their number.
+    refused: Vec<bool>,
+    exits: usize,
+    story: Vec<String>,
+    wrong: Vec<String>,
+}
+
+fn action(buys: bool) -> &'static str {
+    if buys {
+        "BUY"
+    } else {
+        "SELL"
+    }
+}
+
+impl Broker {
+    /// `held` with its stop 5 points away, set a while ago.
+    async fn with(m: M, seed: u64) -> Self {
+        let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
+        let held = dice.pick(&[0, 0, 65, 65, 130, -65]);
+        *m.gw.net.lock() = held;
+        m.gw.placed.lock().clear();
+        if held != 0 {
+            let stop = SlUpsert {
+                side: Some(action(held > 0).into()),
+                initial_sl: Some(if held > 0 { 95.0 } else { 105.0 }),
+                quantity: Some(held.abs()),
+                ..leg("live")
+            };
+            m.store.upsert_sl(&stop).unwrap();
+        }
+        m.mon.sync().await;
+        m.clock.advance(chrono::Duration::seconds(60));
+        m.alerts.lock().clear();
+        let refused: Vec<bool> = (0..8).map(|_| dice.of(6) == 0).collect();
+        let answers = refused.iter().map(|r| r.then_some("No margin"));
+        *m.gw.script.lock() = answers.collect();
+        let behind = dice.pick(&[0, 1, 3, 8]);
+        Self {
+            m,
+            dice,
+            net: held,
+            shown: VecDeque::from([held]),
+            behind,
+            orders: Vec::new(),
+            refused,
+            exits: 0,
+            story: vec![format!("held {held}, book {behind} behind")],
+            wrong: Vec::new(),
+        }
+    }
+
+    /// The broker has taken an order; what becomes of it is thrown now.
+    fn takes(&mut self, id: String, buys: bool, quantity: i64) {
+        let fills = match self.dice.of(6) {
+            0 => 0,
+            1 => quantity / 130 * 65,
+            _ => quantity,
+        };
+        let wait = self.dice.of(4);
+        self.story.push(format!(
+            "{id} {} {quantity}, {fills} fill in {wait}",
+            action(buys)
+        ));
+        self.orders.push(Working {
+            id,
+            buys,
+            quantity,
+            filled: 0,
+            status: "open",
+            wait,
+            fills,
+        });
+    }
+
+    /// The exits sent since: each at most what is held and what no order at
+    /// the broker is already closing.
+    fn take_exits(&mut self) {
+        let placed = self.m.gw.placed.lock().clone();
+        while self.exits < placed.len() {
+            let (_, o) = &placed[self.exits];
+            self.exits += 1;
+            let id = format!("X{}", self.exits);
+            if self.refused.get(self.exits - 1) == Some(&true) {
+                self.story.push(format!("{id} {} refused", o.action));
+                continue;
+            }
+            let buys = o.action == "BUY";
+            let side = if buys { -1 } else { 1 };
+            let closing = self.orders.iter().filter(|w| w.buys == buys);
+            let closing: i64 = closing.map(Working::open).sum();
+            let free = (self.net * side).max(0) - closing;
+            let quantity = o.quantity;
+            self.takes(id.clone(), buys, quantity);
+            if quantity > free {
+                self.wrong
+                    .push(format!("{id} closes {quantity}, but only {free} is left"));
+            }
+        }
+    }
+
+    /// The trader presses Buy or Sell on the page.
+    async fn page_order(&mut self, buys: bool, quantity: i64) {
+        let leg = self.m.mon.exit_leg("live", OPT, "NFO", "MIS");
+        let sl = Distance {
+            value: 5.0,
+            percent: false,
+        };
+        let order = NewOrder {
+            action: action(buys).into(),
+            quantity,
+            levels: Some(Levels::new(Some(sl), None, Some(100.0))),
+        };
+        let what = format!("{} {quantity}", action(buys));
+        match self.m.mon.begin_order(&leg, order).await {
+            Err(not) => self.story.push(format!("{what} not sent: {}", not.why)),
+            Ok(placing) if self.dice.of(8) == 0 => {
+                self.story.push(format!("{what} refused"));
+                placing.answered(Answer::Refused).await;
+            }
+            Ok(placing) => {
+                let id = format!("E{}", self.orders.len() + 1);
+                self.takes(id.clone(), buys, quantity);
+                placing.answered(Answer::Accepted(Some(&id))).await;
+            }
+        }
+        self.m.mon.sync().await;
+    }
+
+    /// The trader presses Close on the row as the position book shows it.
+    async fn close(&mut self) {
+        let row = *self.m.gw.net.lock();
+        if row == 0 {
+            return;
+        }
+        let leg = self.m.mon.exit_leg("live", OPT, "NFO", "MIS");
+        let ask = Ask {
+            action: action(row < 0).into(),
+            quantity: row.abs(),
+        };
+        let closed = self.m.mon.close(&leg, Some(&ask), None).await;
+        let sent = closed.map_or(0, |s| s.quantity());
+        self.story.push(format!("Close on {row}: {sent}"));
+        self.take_exits();
+    }
+
+    fn stop(&self) -> Option<SlState> {
+        self.m.store.active_sl(None).unwrap().into_iter().next()
+    }
+
+    /// A price beyond the stop that is there, and back again.
+    async fn hit(&mut self, secs: i64) {
+        let Some(stop) = self.stop() else {
+            return;
+        };
+        let beyond = if stop.side == "BUY" { 94.0 } else { 106.0 };
+        self.story.push(format!("price {beyond}"));
+        self.m.price_after(secs, beyond).await;
+        self.take_exits();
+        self.m.price_after(0, 100.0).await;
+    }
+
+    /// The orders move on, and the order reconciler reads the books.
+    async fn pass(&mut self, secs: i64) {
+        self.m.clock.advance(chrono::Duration::seconds(secs));
+        let mut moved = 0;
+        for o in self.orders.iter_mut().filter(|o| o.status == "open") {
+            if o.wait > 0 {
+                o.wait -= 1;
+            } else if o.filled < o.fills {
+                moved += o.signed(o.fills - o.filled);
+                o.filled = o.fills;
+                if o.filled == o.quantity {
+                    o.status = "complete";
+                }
+            } else {
+                o.status = if o.fills == 0 {
+                    "rejected"
+                } else {
+                    "cancelled"
+                };
+            }
+        }
+        self.net += moved;
+        self.shown.push_back(self.net);
+        while self.shown.len() > self.behind + 1 {
+            self.shown.pop_front();
+        }
+        *self.m.gw.net.lock() = self.shown[0];
+        let row = |o: &Working| {
+            let mut row = order_row(&o.id, action(o.buys), o.quantity, o.status);
+            row["filled_quantity"] = json!(o.filled);
+            row
+        };
+        let rows = self.orders.iter().map(row).collect();
+        self.m.order_book(rows).await;
+        self.m.mon.sync().await;
+    }
+
+    async fn settle(&mut self) {
+        while self.orders.iter().any(|o| o.status == "open") {
+            self.pass(PASS_SECS).await;
+        }
+        for _ in 0..=self.behind {
+            self.pass(PASS_SECS).await;
+        }
+        for _ in 0..4 {
+            self.pass(16).await;
+        }
+    }
+
+    /// The stop is on the side of what is held, and there is none on nothing.
+    fn check_side(&mut self) {
+        let held = self.net.signum();
+        let stop = self.stop();
+        let side = stop.map_or(0, |s| if s.side == "BUY" { 1 } else { -1 });
+        if side != held {
+            let told = self.m.alerts.lock().clone();
+            self.wrong
+                .push(format!("holds {}, stop on {side}, told {told:?}", self.net));
+        }
+    }
+
+    /// Three orders, then the stop that is there at the end.
+    async fn plays(&mut self) {
+        for _ in 0..3 {
+            match self.dice.of(8) {
+                0..=2 => {
+                    let quantity = self.dice.pick(&[65, 130]);
+                    self.page_order(true, quantity).await;
+                }
+                3..=5 => {
+                    let quantity = self.dice.pick(&[65, 130]);
+                    self.page_order(false, quantity).await;
+                }
+                6 => self.hit(1).await,
+                _ => self.close().await,
+            }
+            for _ in 0..self.dice.of(4) {
+                self.pass(PASS_SECS).await;
+                if self.dice.of(4) == 0 {
+                    self.hit(1).await;
+                }
+            }
+        }
+        self.settle().await;
+        self.check_side();
+        // Nothing is refused any more: the stop closes what is held.
+        self.m.gw.script.lock().clear();
+        self.refused.clear();
+        for _ in 0..4 {
+            if self.net == 0 && self.stop().is_none() {
+                return;
+            }
+            self.hit(20).await;
+            for o in self.orders.iter_mut().filter(|o| o.status == "open") {
+                (o.wait, o.fills) = (0, o.quantity);
+            }
+            self.settle().await;
+        }
+        if self.net != 0 || self.stop().is_some() {
+            let told = self.m.alerts.lock().clone();
+            self.wrong.push(format!(
+                "the stop left {} and {:?}, told {told:?}",
+                self.net,
+                self.stop().map(|s| s.side)
+            ));
+        }
+    }
+}
+
+#[tokio::test]
+async fn three_orders_in_any_order_end_with_the_right_stop() {
+    let mut wrong = Vec::new();
+    let mut m = monitor();
+    for seed in 1..=SEQUENCES {
+        let mut b = Broker::with(m, seed).await;
+        b.plays().await;
+        let failed = !b.wrong.is_empty();
+        if failed {
+            wrong.push(format!("{seed}: {:#?} after {:#?}", b.wrong, b.story));
+        }
+        m = if failed || seed % IN_ONE_RUN == 0 {
+            monitor()
+        } else {
+            b.m
+        };
+    }
+    let first: Vec<_> = wrong.iter().take(5).collect();
+    assert!(wrong.is_empty(), "{} wrong, {first:#?}", wrong.len());
+}
+
+/// Bought more and sold as much again: the book, still from before both,
+/// shows just what they left. It shows the Buy alone a moment later, when the
+/// stop is hit: 65 are held, not 130.
+#[tokio::test]
+async fn a_book_that_is_right_by_chance_ends_no_record() {
+    let m = monitor();
+    m.save_stop().await;
+    m.page_order("E1", "BUY", 65).await;
+    m.page_order("E2", "SELL", 65).await;
+    let rows = [("E1", "BUY"), ("E2", "SELL")];
+    let rows = rows.map(|(id, action)| order_row(id, action, 65, "complete"));
+    m.order_book(rows.to_vec()).await;
+    *m.gw.net.lock() = 130;
+    m.price_after(2, 94.0).await;
+    assert_eq!(m.sent(), [-65]);
+}

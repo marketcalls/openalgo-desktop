@@ -284,6 +284,70 @@ fn write_trail(conn: &Connection, s: &SlState) -> Result<bool> {
     Ok(n > 0)
 }
 
+/// Create or update the stop on one leg's row, and read it back.
+fn write_sl(tx: &Connection, u: &SlUpsert) -> Result<SlState> {
+    let id: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM scalping_sl_state
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+            params![u.symbol, u.exchange, u.product, u.mode],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let id = match id {
+        Some(id) => id,
+        None => {
+            tx.execute(
+                "INSERT INTO scalping_sl_state (symbol, exchange, product, mode)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![u.symbol, u.exchange, u.product, u.mode],
+            )?;
+            tx.last_insert_rowid()
+        }
+    };
+    tx.execute(
+        "UPDATE scalping_sl_state SET
+            side = COALESCE(?2, side),
+            entry_price = COALESCE(?3, entry_price),
+            quantity = COALESCE(?4, quantity),
+            initial_sl = COALESCE(?5, initial_sl),
+            trailing_enabled = COALESCE(?6, trailing_enabled),
+            trailing_step = COALESCE(?7, trailing_step),
+            highest_price = COALESCE(?8, highest_price),
+            lowest_price = COALESCE(?9, lowest_price),
+            current_sl = COALESCE(?10, current_sl),
+            target = COALESCE(?11, target),
+            is_active = COALESCE(?12, CASE WHEN exit_attempt IS NULL THEN is_active ELSE 1 END),
+            broker = COALESCE(?13, broker),
+            broker_account = COALESCE(?14, broker_account),
+            version = version + 1,
+            updated_at = datetime('now')
+         WHERE id = ?1",
+        params![
+            id,
+            u.side,
+            u.entry_price,
+            u.quantity,
+            u.initial_sl,
+            u.trailing_enabled,
+            u.trailing_step,
+            u.highest_price,
+            u.lowest_price,
+            u.current_sl,
+            u.target,
+            u.is_active,
+            u.owner.as_ref().map(|o| o.broker.as_str()),
+            u.owner.as_ref().map(|o| o.account.as_str()),
+        ],
+    )?;
+    let row = tx.query_row(
+        &format!("SELECT {} FROM scalping_sl_state WHERE id = ?1", SL_COLUMNS),
+        [id],
+        SlState::from_row,
+    )?;
+    Ok(row)
+}
+
 #[derive(Clone)]
 pub struct Store {
     db: Arc<SqliteDb>,
@@ -314,67 +378,37 @@ impl Store {
         if let Some(s) = trailed() {
             write_trail(&tx, &s)?;
         }
-        let id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM scalping_sl_state
-                 WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
-                params![u.symbol, u.exchange, u.product, u.mode],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let id = match id {
-            Some(id) => id,
-            None => {
-                tx.execute(
-                    "INSERT INTO scalping_sl_state (symbol, exchange, product, mode)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![u.symbol, u.exchange, u.product, u.mode],
-                )?;
-                tx.last_insert_rowid()
-            }
-        };
-        tx.execute(
-            "UPDATE scalping_sl_state SET
-                side = COALESCE(?2, side),
-                entry_price = COALESCE(?3, entry_price),
-                quantity = COALESCE(?4, quantity),
-                initial_sl = COALESCE(?5, initial_sl),
-                trailing_enabled = COALESCE(?6, trailing_enabled),
-                trailing_step = COALESCE(?7, trailing_step),
-                highest_price = COALESCE(?8, highest_price),
-                lowest_price = COALESCE(?9, lowest_price),
-                current_sl = COALESCE(?10, current_sl),
-                target = COALESCE(?11, target),
-                is_active = COALESCE(?12, CASE WHEN exit_attempt IS NULL THEN is_active ELSE 1 END),
-                broker = COALESCE(?13, broker),
-                broker_account = COALESCE(?14, broker_account),
-                version = version + 1,
-                updated_at = datetime('now')
-             WHERE id = ?1",
-            params![
-                id,
-                u.side,
-                u.entry_price,
-                u.quantity,
-                u.initial_sl,
-                u.trailing_enabled,
-                u.trailing_step,
-                u.highest_price,
-                u.lowest_price,
-                u.current_sl,
-                u.target,
-                u.is_active,
-                u.owner.as_ref().map(|o| o.broker.as_str()),
-                u.owner.as_ref().map(|o| o.account.as_str()),
-            ],
-        )?;
-        let row = tx.query_row(
-            &format!("SELECT {} FROM scalping_sl_state WHERE id = ?1", SL_COLUMNS),
-            [id],
-            SlState::from_row,
-        )?;
+        let row = write_sl(&tx, u)?;
         tx.commit()?;
         Ok(row)
+    }
+
+    /// Changes the stop of `leg` as `change` says, given the one that is
+    /// there, in one transaction; `None` when it changes nothing.
+    pub(super) fn change_sl(
+        &self,
+        leg: &ExitLeg,
+        change: impl FnOnce(Option<&SlState>) -> Option<SlUpsert>,
+    ) -> Result<Option<SlState>> {
+        let conn = self.db.conn()?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let there = tx
+            .query_row(
+                &format!(
+                    "SELECT {} FROM scalping_sl_state WHERE is_active = 1
+                        AND symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+                    SL_COLUMNS
+                ),
+                params![leg.symbol, leg.exchange, leg.product, leg.mode],
+                SlState::from_row,
+            )
+            .optional()?;
+        let Some(u) = change(there.as_ref()) else {
+            return Ok(None);
+        };
+        let row = write_sl(&tx, &u)?;
+        tx.commit()?;
+        Ok(Some(row))
     }
 
     /// Active legs, optionally of one mode only.

@@ -1,14 +1,15 @@
 //! Scalping orders: the lot rules on an entry, entries, and where a Close
-//! begins (`closes` carries it out).
+//! begins (`closes` carries it out). An entry is recorded, followed and
+//! given its predefined stop by the monitor (`monitor::placing`).
 
 use super::closes;
+use super::predefined::levels;
 use super::{
     allowed_products, err, is_derivative, is_order_exchange, mode::requested_side, mode_name,
     py_int, text, untold, MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
-use crate::scalping::monitor::{Entering, Entry, InTheWay, NotClosed, MAX_LOTS, SCALPING_STRATEGY};
-use crate::scalping::store::ExitLeg;
-use crate::scalping::unconfirmed::{self, NewPending};
+use crate::scalping::monitor::{Answer, NewOrder, MAX_LOTS, SCALPING_STRATEGY};
+use crate::scalping::unconfirmed::{refuse_repeat, NOT_CONFIRMED};
 use crate::services::core::Reply;
 use crate::services::order_service::Route;
 use crate::state::AppState;
@@ -127,31 +128,12 @@ fn entry_fields(ctx: &AppState, body: &Map<String, Value>) -> Result<OrderFields
     }
 }
 
-/// Whether an order of the page may go out on `leg` now, or why not: not
-/// while an earlier one has no definite answer, nor while a stop on the leg
-/// would exit the new position at once (`monitor::leftover`). The mark that
-/// it is on its way is held until it is answered.
-async fn may_go(ctx: &AppState, leg: &ExitLeg, action: &str) -> Result<Option<Entering>, Reply> {
-    if let Some(r) = unconfirmed::refuse_repeat(ctx, leg) {
-        return Err(r);
-    }
-    let monitor = &ctx.scalping.monitor;
-    if let Err(NotClosed::Refused(status, why)) = monitor.entry_allowed(leg).await {
-        return Err(err(status, why));
-    }
-    monitor
-        .make_way(leg, action)
-        .await
-        .map_err(|stop| match stop {
-            InTheWay::Unproven(why) => err(409, why),
-            InTheWay::NotRemoved(why) => err(503, why),
-        })
-}
-
-/// `POST /scalping/api/order`: one MARKET entry.
+/// `POST /scalping/api/order`: one MARKET order of the Buy or Sell key, with
+/// the predefined levels it brings. It is in the leg's record before it is
+/// sent, or it is not sent.
 pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
-    let f = match entry_fields(ctx, body) {
-        Ok(f) => f,
+    let (f, levels) = match entry_fields(ctx, body).and_then(|f| Ok((f, levels(body)?))) {
+        Ok(read) => read,
         Err(r) => return untold(r),
     };
     let req = json!({
@@ -176,12 +158,19 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let mode = mode_name(analyze);
     let monitor = &ctx.scalping.monitor;
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
-    let on_its_way = match may_go(ctx, &leg, &f.action).await {
-        Ok(mark) => mark,
-        Err(r) => return untold(r),
+    if let Some(r) = refuse_repeat(ctx, &leg) {
+        return untold(r);
+    }
+    let order = NewOrder {
+        action: f.action.clone(),
+        quantity: f.quantity,
+        levels,
     };
-    let sent_at = ctx.now();
-    let mut r = crate::services::order_service::place_order_decided(
+    let placing = match monitor.begin_order(&leg, order).await {
+        Ok(p) => p,
+        Err(not) => return untold(err(not.status, not.why)),
+    };
+    let r = crate::services::order_service::place_order_decided(
         ctx,
         &req,
         Route::INTERNAL,
@@ -190,43 +179,19 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     )
     .await;
     if r.is_uncertain() {
-        return unconfirmed::note(
-            ctx,
-            &NewPending {
-                mode,
-                kind: "entry",
-                symbol: &f.symbol,
-                exchange: &f.exchange,
-                product: &f.product,
-                action: &f.action,
-                quantity: f.quantity,
-                client_tag: r.client_tag(),
-            },
-        );
+        placing.answered(Answer::Unconfirmed(r.client_tag())).await;
+        return err(500, NOT_CONFIRMED);
     }
-    if accepted(&r) {
-        // The page's next requests are for the side the entry went to.
-        if let Some(answer) = r.body.as_object_mut() {
-            answer.insert("mode".into(), json!(mode));
-        }
-        if let Err(e) = ctx
-            .scalping
-            .store
-            .track(&f.symbol, &f.exchange, &f.product, mode)
-        {
-            tracing::error!("Scalping list could not record {}: {}", f.symbol, e);
-        }
-        let entry = Entry {
-            order_id: r.body["orderid"].as_str().unwrap_or_default(),
-            action: &f.action,
-            quantity: f.quantity,
-            sent_at,
-        };
-        // Recorded before the mark ends: no stop goes in between.
-        monitor.entered(&leg, entry).await;
-    } else if let Some(mark) = on_its_way {
-        mark.refused();
+    if !accepted(&r) {
+        placing.answered(Answer::Refused).await;
+        return r;
     }
+    let store = &ctx.scalping.store;
+    if let Err(e) = store.track(&f.symbol, &f.exchange, &f.product, mode) {
+        tracing::error!("Scalping list could not record {}: {}", f.symbol, e);
+    }
+    let id = r.body.get("orderid").and_then(Value::as_str);
+    placing.answered(Answer::Accepted(id)).await;
     r
 }
 

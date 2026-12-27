@@ -1,12 +1,8 @@
-//! The exit attempts in memory: read back from the legs' rows, kept as long
-//! as they say something about a position (also without a stop), and the
-//! page's entries noted in them.
+//! The exit attempts in memory: read back from the legs' rows, and kept as
+//! long as they say something about a position (also without a stop).
 
-use super::{
-    session_start, ChildState, ExitAttempt, ExitChild, Inner, RiskMonitor, SentBy, SYNC_READS,
-};
+use super::{session_start, ChildState, ExitAttempt, Inner, RiskMonitor, SYNC_READS};
 use crate::scalping::store::{ExitLeg, SlState};
-use chrono::{DateTime, Utc};
 use std::sync::Arc;
 
 /// A leg's exit attempt and the leg itself: the stop may be gone.
@@ -17,19 +13,12 @@ pub(super) struct LegExit {
 
 /// What reading the rows back found: legs whose exit orders could not be
 /// read, with whether they have a stop, and legs whose orders were ended and
-/// are to be saved again.
+/// are to be saved again, with whether one of them still had predefined
+/// levels.
 #[derive(Default)]
 pub(super) struct Restored {
     unreadable: Vec<(ExitLeg, bool)>,
-    ended: Vec<ExitLeg>,
-}
-
-/// An order the page placed and the broker accepted.
-pub struct Entry<'a> {
-    pub order_id: &'a str,
-    pub action: &'a str,
-    pub quantity: i64,
-    pub sent_at: DateTime<Utc>,
+    ended: Vec<(ExitLeg, bool)>,
 }
 
 /// Asks the order reconciler for a pass now.
@@ -85,13 +74,16 @@ impl RiskMonitor {
                     let Some(attempt) = attempt.filter(|a| !a.children.is_empty()) else {
                         continue;
                     };
-                    let (attempt, ended) = self.end_old_orders(attempt, &leg.symbol);
+                    let (mut attempt, ended) = self.end_old_orders(attempt, &leg.symbol);
                     let leg = ExitLeg {
                         owner: attempt.owner.clone().unwrap_or(leg.owner),
                         ..leg
                     };
                     if ended {
-                        found.ended.push(leg.clone());
+                        // What they filled will never be known.
+                        let undecided = attempt.has_levels();
+                        attempt.children.iter_mut().for_each(|c| c.levels = None);
+                        found.ended.push((leg.clone(), undecided));
                     }
                     inner.attempts.insert(key, LegExit { leg, attempt });
                 }
@@ -139,8 +131,11 @@ impl RiskMonitor {
     /// What `restore_attempts` found and is not done under the lock: ended
     /// orders are saved, and the trader is told of unreadable ones.
     pub(super) async fn after_restore(&self, found: Restored) {
-        for leg in found.ended {
+        for (leg, undecided) in found.ended {
             self.update_attempt(&leg, None, |_| {}).await;
+            if undecided {
+                self.tell_levels_lost(&leg.key());
+            }
         }
         for (leg, stop) in found.unreadable {
             let key = leg.key();
@@ -190,48 +185,5 @@ impl RiskMonitor {
             self.after_restore(found).await;
         }
         self.inner.lock().loaded
-    }
-
-    /// The page placed an order on a leg whose exit orders are still being
-    /// followed: it is followed with them. One that sells what the stop
-    /// protects counts at once, so the stop does not sell it too; one that
-    /// adds counts once the order book shows its fill, so the stop saved for
-    /// it protects it at once (web #2909 waits). An order sent before the
-    /// first exit is in the position that exit was sent for, or in none we
-    /// can tell.
-    pub async fn entered(&self, leg: &ExitLeg, entry: Entry<'_>) {
-        let held = {
-            let inner = self.inner.lock();
-            let known = inner.attempts.get(&leg.key());
-            known
-                .filter(|e| e.leg.owner.refusal(Some(&leg.owner)).is_none())
-                .map(|e| e.leg.clone())
-        };
-        let Some(held) = held.filter(|_| !entry.order_id.is_empty()) else {
-            return;
-        };
-        let child = ExitChild {
-            order_id: Some(entry.order_id.to_string()),
-            client_tag: None,
-            action: entry.action.to_string(),
-            qty: entry.quantity,
-            filled: 0,
-            state: ChildState::Working,
-            placed_at: entry.sent_at,
-            net_before: None,
-            by: SentBy::Entry,
-            change_refused: false,
-        };
-        self.update_attempt(&held, None, |slot| {
-            let after = |a: &ExitAttempt| {
-                let first = a.children.first();
-                first.is_some_and(|c| c.placed_at <= entry.sent_at)
-            };
-            if let Some(a) = slot.as_mut().filter(|a| after(a)) {
-                a.children.push(child);
-            }
-        })
-        .await;
-        self.ask_for_a_pass();
     }
 }

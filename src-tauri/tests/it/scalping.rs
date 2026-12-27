@@ -44,6 +44,7 @@ mod leftover;
 mod old_stops;
 mod sequences;
 mod server_stop;
+mod three_orders;
 mod told;
 mod trails;
 mod unannounced;
@@ -2520,31 +2521,33 @@ async fn an_unconfirmed_entry_is_not_sent_again_until_the_book_settles_it() {
     assert_eq!(placed(&h).len(), 2);
 }
 
-/// LOG-08 across a restart: an order from the scalping page that the broker
-/// did not confirm is kept in the database. After the app reopens, a repeat
+/// An unconfirmed entry of the page, 65 NRML, as versions before 1.0.16
+/// recorded it.
+pub(crate) fn an_earlier_versions_order(
+    db: &SqliteDb,
+    mode: &str,
+    symbol: &str,
+    sent_at: chrono::DateTime<chrono::Utc>,
+) {
+    let row = "INSERT INTO scalping_unconfirmed
+        (mode, kind, symbol, exchange, product, action, quantity, placed_at)
+        VALUES (?1, 'entry', ?2, 'NFO', 'NRML', 'BUY', 65, ?3)";
+    let conn = db.conn().unwrap();
+    conn.execute(row, [mode, symbol, &sent_at.to_rfc3339()])
+        .unwrap();
+}
+
+/// LOG-08 across an update: an order from the scalping page that the broker
+/// did not confirm, recorded by an earlier version. After the start a repeat
 /// for that contract is still refused, and once the broker's order book shows
 /// the order it joins the scalping list and the page trades again.
 #[tokio::test]
-async fn an_unconfirmed_scalping_order_survives_a_restart() {
-    use openalgo_desktop_lib::scalping::unconfirmed::{record, NewPending};
+async fn an_unconfirmed_order_of_an_earlier_version_is_settled() {
     // The app stopped with an unconfirmed live entry on record.
     let h = H::new_with(|dir| {
         let db = SqliteDb::new(&dir.join("openalgo.db")).unwrap();
-        record(
-            &db,
-            &NewPending {
-                mode: "live",
-                kind: "entry",
-                symbol: OPT,
-                exchange: "NFO",
-                product: "NRML",
-                action: "BUY",
-                quantity: 65,
-                client_tag: None,
-            },
-            crate::api_v1_support::session_time(),
-        )
-        .unwrap();
+        let sent_at = crate::api_v1_support::session_time();
+        an_earlier_versions_order(&db, "live", OPT, sent_at);
     })
     .await;
     h.ctx.reconciler.stop();
@@ -2645,13 +2648,13 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     let (_, body) = call(&h, get("/health/api/held-orders")).await;
     let rows = body["data"].as_array().cloned().unwrap_or_default();
     assert_eq!(rows.len(), 1, "{}", body);
-    assert_eq!(rows[0]["owner"], "scalping-page");
+    assert_eq!(rows[0]["owner"], "scalping");
     assert_eq!(rows[0]["action"], "BUY");
     assert_eq!(rows[0]["quantity"], 65);
     assert!(rows[0]["message"]
         .as_str()
         .unwrap()
-        .starts_with("Scalping page"));
+        .starts_with("Your scalping order for"));
     let (_, alerts) = call(&h, get("/health/api/alerts")).await;
     assert!(
         alerts.to_string().contains("order_unconfirmed_held"),
@@ -2667,7 +2670,7 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 1);
 
     // The trader checked the books and marks it not placed.
-    let confirm = json!({"owner": "scalping-page", "id": rows[0]["id"]});
+    let confirm = json!({"owner": "scalping", "id": rows[0]["id"]});
     let (s, b) = call(
         &h,
         req(
@@ -2687,15 +2690,14 @@ async fn a_held_page_order_is_released_only_by_the_traders_not_placed() {
     assert_eq!(placed(&h).len(), 2);
 }
 
-/// The app stopped before it kept the tag of an order it had sent, at a
-/// broker that shows the tags: the book's row carries ours, but nothing says
-/// that it is this order's. It is not taken for it (an API program's order
-/// looks the same), and "Not placed" is refused while the row works.
+/// The page went away while its order was at a broker that shows the tags, so
+/// the order's tag was never recorded: the book's row carries it, but nothing
+/// says that it is this order's. It is not taken for it (an API program's
+/// order looks the same), and "Not placed" is refused while the row works.
 #[tokio::test]
 async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits() {
-    use openalgo_desktop_lib::brokers::mock::AfterSend;
+    use openalgo_desktop_lib::brokers::common::outcome::new_client_tag;
     use openalgo_desktop_lib::brokers::types::Trade;
-    use openalgo_desktop_lib::scalping::unconfirmed::pending;
     use openalgo_desktop_lib::services::order_reconciler::{ABSENT_READS, ABSENT_SPAN_SECS};
     let h = H::new().await;
     *h.mock.tags_orders.lock() = true;
@@ -2705,19 +2707,21 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
         let (cookie, csrf) = (Some(cookie.as_str()), Some(csrf.as_str()));
         call(&h, req(Method::POST, path, Some(body), cookie, csrf))
     };
-    let lost = (AfterSend::Dropped, "open");
-    h.mock.after_send.lock().push_back(lost);
-    *h.mock.after_send_time.lock() = "2026-10-03 09:42:05".into();
-    let (s, b) = post("/scalping/api/order", page_entry()).await;
-    assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
-    let sent = pending(&h.ctx.sqlite, "live").unwrap();
-    let shown = h.mock.order_book.lock().clone().unwrap().unwrap();
-    assert!(sent[0].client_tag.is_some());
-    assert_eq!(sent[0].client_tag, shown[0].order_tag);
-    let forget = "UPDATE scalping_unconfirmed SET client_tag = NULL";
-    let conn = h.ctx.sqlite.conn().unwrap();
-    assert_eq!(conn.execute(forget, []).unwrap(), 1);
-    drop(conn);
+    let gate = Arc::new(PlaceGate::default());
+    *h.mock.place_gate.lock() = Some(gate.clone());
+    tokio::select! {
+        _ = post("/scalping/api/order", page_entry()) => panic!("answered"),
+        () = gate.entered.notified() => {}
+    }
+    *h.mock.place_gate.lock() = None;
+    let monitor = &h.ctx.scalping.monitor;
+    let sent = monitor.exit_attempt("live", OPT, "NFO", "NRML").unwrap();
+    assert_eq!(sent.children[0].client_tag, None);
+    closes::order_book(&h, &[("MOCK-1", "BUY", 65, "open")]);
+    let mut shown = h.mock.order_book.lock().clone().unwrap().unwrap();
+    shown[0].product = "NRML".into();
+    shown[0].order_tag = Some(new_client_tag());
+    *h.mock.order_book.lock() = Some(Ok(shown.clone()));
 
     for _ in 0..=ABSENT_READS {
         h.clock.advance(chrono::Duration::seconds(ABSENT_SPAN_SECS));
@@ -2726,7 +2730,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
     let held = h.ctx.reconciler.held_orders();
     assert_eq!(held.len(), 1, "not taken by its details: {held:?}");
     let not_placed = || {
-        let confirm = json!({"owner": "scalping-page", "id": held[0].id});
+        let confirm = json!({"owner": "scalping", "id": held[0].id});
         post("/health/api/held-orders/not-placed", confirm)
     };
     let (s, b) = not_placed().await;
@@ -2734,7 +2738,7 @@ async fn an_order_that_lost_its_tag_is_not_marked_as_not_placed_while_a_row_fits
     assert!(b["message"].as_str().unwrap().contains("order book"), "{b}");
     let (s, _) = post("/scalping/api/order", page_entry()).await;
     assert_eq!(s, StatusCode::CONFLICT);
-    assert_eq!(placed(&h).len(), 1, "nothing is sent again");
+    assert!(placed(&h).is_empty(), "nothing is sent again");
 
     // It is cancelled. The order book shows no fill of it, the trade book
     // does.

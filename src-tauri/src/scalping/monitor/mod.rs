@@ -17,8 +17,8 @@
 //!   3 seconds to a minute, and the trader is told once per cause.
 //! * **Protection stays until the position is flat** (LOG-05, a deliberate
 //!   departure: the web clears on acceptance). An exit is an attempt with
-//!   child orders, a Close's included, recorded in memory and on the leg's
-//!   row, where it outlives the stop. The stop, its
+//!   child orders, a Close's and the page's own included, recorded in memory
+//!   and on the leg's row, where it outlives the stop. The stop, its
 //!   row and its price subscription stay while any child works; the order
 //!   reconciler follows the children in the broker's order book, and the leg
 //!   is cleared only once every child has ended and the position book shows
@@ -60,8 +60,9 @@
 //! that meets the stop of a position closed before; `attempt`: what proves a leg flat
 //! and the exit attempt; `record`: the attempts read back and kept;
 //! `closing`: the claim and the trader's Close; `exits`: a breach's exit and
-//! clearing; `sending`: an exit's orders; `reconcile`: following them in the
-//! broker's book; `retries`: the pauses between tries; `telling`: what the
+//! clearing; `sending`: an exit's orders; `placing`: the page's own orders;
+//! `predefined`: the stop an order of the page brings; `reconcile`: following
+//! all of them in the broker's book; `retries`: the pauses between tries; `telling`: what the
 //! trader hears.
 
 use super::store::{SlState, Store, MODE_LIVE};
@@ -91,6 +92,8 @@ mod closing;
 mod consumer;
 mod exits;
 mod leftover;
+mod placing;
+mod predefined;
 mod reconcile;
 mod record;
 mod retries;
@@ -102,9 +105,9 @@ mod writes;
 pub use attempt::*;
 pub use closing::{Ask, NotClosed, Positions, CLOSE_UNDER_WAY};
 pub use consumer::STOPS_UNREAD;
-pub use leftover::{Entering, InTheWay};
+pub use placing::{Answer, NewOrder, NotSent, Placing};
+pub use predefined::{Distance, Levels};
 pub use reconcile::ScalpingOrders;
-pub use record::Entry;
 pub use sending::{Halt, Part, Sent};
 pub use watch::{WatchNotice, WatchSink};
 
@@ -273,8 +276,6 @@ struct Inner {
     subscribed: HashSet<Key>,
     /// What is missing of the contracts the legs need (`watch`).
     watch: watch::Watches,
-    /// The entries going out on legs that have a stop.
-    entries: HashMap<String, leftover::Entries>,
     /// Whether the last read of the saved stops went well; `None` before it.
     stops_read: Option<bool>,
     /// The legs someone is sending for, a stop's exit worker or a Close.
@@ -286,7 +287,7 @@ struct Inner {
     /// (`closing::ROW_OLD_MS`). Not a leg under management, so it is left
     /// out of `tracked_entries`.
     last_closed: HashMap<String, DateTime<Utc>>,
-    /// Exit orders sent and not answered yet (`child_key`), each kept by its
+    /// Orders sent and not answered yet (`child_key`), each kept by its
     /// `OnItsWay`.
     on_their_way: HashSet<String>,
     /// The exit attempt each leg has in flight, with a stop or without.
@@ -337,7 +338,6 @@ impl Inner {
         self.tries.retain(|k, _| keys.contains(k));
         self.last_persist.retain(|k, _| keys.contains(k));
         self.owed.retain(|k| keys.contains(k));
-        self.prune_entries();
         let wanted = self.wanted();
         self.watch.prune(&wanted);
         self.last_emit.retain(|k, _| keys.contains(k));
@@ -520,8 +520,8 @@ impl RiskMonitor {
     /// Stop every owned task, save the trailing moves not written yet,
     /// release every price subscription and forget the in-memory legs (the
     /// stored rows, exit attempts included, stay; the next start reloads
-    /// them). A Close still being sent is a request's, not a task here: it
-    /// keeps its claim and its attempt. Idempotent.
+    /// them). A Close or an order of the page still being sent is a
+    /// request's, not a task here: it keeps its attempt. Idempotent.
     pub async fn stop(&self) {
         if let Some(t) = self.running.lock().take() {
             t.cancel();
@@ -534,9 +534,16 @@ impl RiskMonitor {
             let mut inner = self.inner.lock();
             inner.states.clear();
             let Inner {
-                attempts, inflight, ..
+                attempts,
+                inflight,
+                on_their_way,
+                ..
             } = &mut *inner;
-            attempts.retain(|k, _| inflight.contains_key(k));
+            let answered = |key: &str, a: &ExitAttempt| {
+                let mut orders = 0..a.children.len();
+                !orders.any(|i| on_their_way.contains(&child_key(key, &a.id, i)))
+            };
+            attempts.retain(|k, e| inflight.contains_key(k) || !answered(k, &e.attempt));
             inner.loaded = false;
             inner.prune(self.clock.now());
             inner.stops_read = None;
@@ -636,7 +643,6 @@ impl RiskMonitor {
             + i.owed.len()
             + i.writers.len()
             + i.watch.len()
-            + i.entries.len()
             + self.absence.len()
     }
 

@@ -11,7 +11,7 @@ use super::sending::{Halt, Sending, Sent};
 use super::telling::Alert;
 use super::{
     chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, Due, ExitAttempt,
-    Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy, POSITION_REREADS,
+    ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy, POSITION_REREADS,
     POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
@@ -336,10 +336,7 @@ impl RiskMonitor {
             Some(_) => return refused(409, CLOSE_UNDER_WAY),
         }
         if inner.broken.contains(&key) {
-            return refused(409, format!(
-                "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop and set it again.",
-                leg.symbol
-            ));
+            return refused(409, unreadable_orders(leg));
         }
         let unanswered = |a: &ExitAttempt| a.unconfirmed(None).is_some();
         if inner
@@ -378,7 +375,7 @@ impl RiskMonitor {
         let (pos, read_at) = match self.position_now(leg, known.as_ref(), seen).await {
             Ok(read) => read,
             Err(why) => {
-                let row = self.by_the_row(leg, ask.filter(|_| known.is_none()), &why)?;
+                let row = self.by_the_row(leg, ask, known.as_ref(), &why)?;
                 (row, self.clock.now())
             }
         };
@@ -390,7 +387,7 @@ impl RiskMonitor {
                 leg.symbol, net.abs(), side
             ));
         }
-        self.none_in_doubt(leg, net).await?;
+        self.none_in_doubt(leg, known.as_ref(), net).await?;
         let (quantity, anew) = match due(known.as_ref(), net, read_at) {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
@@ -408,12 +405,12 @@ impl RiskMonitor {
             by: SentBy::Close,
             stop,
             net,
+            known,
+            anew,
         };
         // Pressed anew: a refusal told before may be told again.
         self.inner.lock().forget_told(&leg.key(), &["refused"]);
-        let sent = self
-            .send_exit(&sending, known.filter(|_| !anew), &parts)
-            .await;
+        let sent = self.send_exit(&sending, &parts).await;
         if let Some(Halt::Refused(why)) = &sent.halt {
             self.tell_late_refusal(&leg.key(), why);
         }
@@ -422,16 +419,19 @@ impl RiskMonitor {
     }
 
     /// The position book cannot be read (`why`): the row the trader pressed
-    /// says what to close, but only while nothing was sent for the leg.
-    /// `ask` is none otherwise. No record is no proof of that just after one
-    /// has ended: the row may be from before it.
+    /// says what to close, unless something of the position was sold since,
+    /// or may be: the row may be from before it. No record is no proof of
+    /// that just after one has ended.
     fn by_the_row(
         &self,
         leg: &ExitLeg,
         ask: Option<&Ask>,
+        known: Option<&ExitAttempt>,
         why: &str,
     ) -> Result<LegPosition, NotClosed> {
-        let Some(ask) = ask else {
+        let side = |ask: &Ask| if ask.action == "SELL" { 1 } else { -1 };
+        let sold = |ask: &&Ask| known.is_some_and(|a| a.takes(side(ask)));
+        let Some(ask) = ask.filter(|ask| !sold(ask)) else {
             return refused(502, format!(
                 "The position book could not be read, so nothing was sent for {}: {}. Try again in a moment.",
                 leg.symbol, why
@@ -445,14 +445,23 @@ impl RiskMonitor {
                 leg.symbol, why
             ));
         }
-        let sign = if ask.action == "SELL" { 1 } else { -1 };
-        Ok(LegPosition::Net(sign * ask.quantity))
+        Ok(LegPosition::Net(side(ask) * ask.quantity))
     }
 
     /// An order of the page the broker did not confirm may be the same sale
     /// as the Close of `net`, when it is on the same side. One that adds to
-    /// the position cannot, and does not hold the Close back.
-    async fn none_in_doubt(&self, leg: &ExitLeg, net: i64) -> Result<(), NotClosed> {
+    /// the position cannot, and does not hold the Close back. (Orders of
+    /// earlier versions are in the store.)
+    async fn none_in_doubt(
+        &self,
+        leg: &ExitLeg,
+        known: Option<&ExitAttempt>,
+        net: i64,
+    ) -> Result<(), NotClosed> {
+        let the_same = |c: &ExitChild| c.by == SentBy::Entry && c.signed(net) < 0;
+        if known.is_some_and(|a| self.lost_an_answer(&leg.key(), a, the_same)) {
+            return refused(409, repeat_refusal(&leg.symbol));
+        }
         let action = if net > 0 { "SELL" } else { "BUY" };
         let (store, asked) = (self.store.clone(), leg.clone());
         let read = tokio::task::spawn_blocking(move || store.order_in_doubt(&asked, action)).await;
@@ -494,23 +503,6 @@ impl RiskMonitor {
         }
         Ok(find(seen))
     }
-
-    /// Whether the page may place an entry on this leg: not while the broker
-    /// has not confirmed a Close of it, as the two could be taken for each
-    /// other in the order book.
-    pub async fn entry_allowed(&self, leg: &ExitLeg) -> Result<(), NotClosed> {
-        if !self.load_attempts().await {
-            return refused(500, ORDERS_UNREAD);
-        }
-        let key = leg.key();
-        let inner = self.inner.lock();
-        let sending = inner.inflight.contains_key(&key);
-        let lost = |e: &LegExit| e.attempt.unconfirmed(Some(SentBy::Close)).is_some();
-        if !sending && inner.attempts.get(&key).is_some_and(lost) {
-            return refused(409, repeat_refusal(&leg.symbol));
-        }
-        Ok(())
-    }
 }
 
 /// The signed position to close, or that there is none.
@@ -531,6 +523,15 @@ fn held(leg: &ExitLeg, known: Option<&ExitAttempt>, pos: LegPosition) -> Result<
             leg.symbol
         )),
     }
+}
+
+/// What a Close or an order of the page is told while the orders of its leg
+/// cannot be read back.
+pub(super) fn unreadable_orders(leg: &ExitLeg) -> String {
+    format!(
+        "The exit orders sent earlier for {} could not be read back, so nothing was sent. Check the position and the order book at the broker, then remove its stop and set it again.",
+        leg.symbol
+    )
 }
 
 fn nothing_open(leg: &ExitLeg) -> String {

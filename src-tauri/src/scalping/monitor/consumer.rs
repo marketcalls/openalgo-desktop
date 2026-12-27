@@ -26,7 +26,8 @@ const SYNC_RETRY_MAX: Duration = Duration::from_secs(30);
 /// Failed reads of the stops in a row before the trader is told.
 const SYNC_ALERT_AFTER: u32 = 3;
 
-/// How often exits without an answer are looked at (`tell_unanswered`).
+/// How often orders without an answer, or without the proof their predefined
+/// levels wait for, are looked at.
 const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// What the trader is told once the stops are read again.
@@ -61,7 +62,10 @@ pub(super) async fn consume(
             }
             _ = in_flight(&mut syncing), if syncing.is_some() => syncing = None,
             // A timer, not a pass: the order book may be unreadable too.
-            _ = look.tick() => m.tell_unanswered(),
+            _ = look.tick() => {
+                m.tell_unanswered();
+                m.look_for_proof();
+            }
             ev = recv(&mut ticks) => match ev {
                 Ok(ev) => {
                     let FeedEvent::Tick(t) = ev.as_ref() else { continue };

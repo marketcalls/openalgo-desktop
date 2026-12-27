@@ -11,10 +11,11 @@
 //! * running Live OpenScript runs;
 //! * active Live scalping stops;
 //! * uncertain placements (LOG-08): strategy orders still `unconfirmed`,
-//!   scalping exit orders without a definite answer, OpenScript orders
-//!   still `unconfirmed`, scalping page orders still unconfirmed
-//!   (`scalping::unconfirmed`), and scalping exit attempts that cannot be
-//!   read back (counted, never assumed settled);
+//!   orders of a scalping leg (its exits and the page's own) without a
+//!   definite answer, those an earlier version recorded
+//!   (`scalping::unconfirmed`), OpenScript orders still `unconfirmed`, and
+//!   scalping legs whose orders cannot be read back (counted, never assumed
+//!   settled);
 //! * partially filled exits still working.
 //!
 //! Live only (Sandbox runs keep running on the new broker's quotes).
@@ -189,7 +190,7 @@ pub fn open_live_obligations(state: &AppState, broker_id: &str) -> Result<OpenOb
     o.uncertain_placements += u32::try_from(unconfirmed.max(0)).unwrap_or(u32::MAX);
     o.partial_exits += u32::try_from(partial.max(0)).unwrap_or(u32::MAX);
 
-    // Orders from the scalping page the broker did not confirm.
+    // Orders of the scalping page that an earlier version recorded.
     let page: i64 = conn.query_row(
         "SELECT COUNT(*) FROM scalping_unconfirmed WHERE status = 'unconfirmed' AND mode = ?1",
         [MODE_LIVE],

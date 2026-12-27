@@ -1,0 +1,635 @@
+//! The predefined stop-loss and target of an order from the page. The page
+//! sends the levels with the order and has no more to do with them: they stay
+//! on the order in the leg's record, also across a restart, until it is
+//! decided what becomes of them, by one rule ([`verdict`]).
+//!
+//! A stop is set only for a side that is proven to be held: from a flat
+//! position as soon as the order is accepted, else once the order book shows
+//! the order filled or the position book shows the position on its side. An
+//! order that only takes from the position, or that filled nothing, sets
+//! nothing and removes nothing. Until then the stop that is there stays. When
+//! nothing proves it in time the trader is told, once.
+
+use super::telling::{notice, subject};
+use super::{
+    update_payload, writes, ChildState, ExitAttempt, ExitChild, Gen, LegPosition, RiskMonitor,
+    SentBy, SL_UPDATE_EVENT,
+};
+use crate::scalping::store::{ExitLeg, SlState, SlUpsert, MODE_LIVE};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+use std::time::Duration;
+
+/// How long the proof may take before the trader is told.
+const PROOF_MS: i64 = 10_000;
+/// Longest wait for a price.
+const PRICE_WAIT: Duration = Duration::from_secs(1);
+/// The stop of a short that has a target alone, as the page has always put
+/// it: no price reaches it (JavaScript's largest whole number).
+const NO_STOP_ABOVE: f64 = 9_007_199_254_740_991.0;
+
+/// A distance from the price, in points or in percent of it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Distance {
+    pub value: f64,
+    #[serde(default)]
+    pub percent: bool,
+}
+
+impl Distance {
+    fn points(self, price: f64) -> f64 {
+        if self.percent {
+            price * self.value / 100.0
+        } else {
+            self.value
+        }
+    }
+}
+
+/// The predefined levels an order came with.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct Levels {
+    pub sl: Option<Distance>,
+    pub target: Option<Distance>,
+    /// The price they are measured from; none until the server has one.
+    pub price: Option<f64>,
+    /// The stop the leg had when the order was written: one the trader has
+    /// saved since is newer than these levels.
+    #[serde(default)]
+    pub(super) seen: Option<(i64, i64)>,
+}
+
+impl Levels {
+    pub fn new(sl: Option<Distance>, target: Option<Distance>, price: Option<f64>) -> Self {
+        Self {
+            sl,
+            target,
+            price,
+            seen: None,
+        }
+    }
+}
+
+/// What becomes of the levels of one order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Verdict {
+    /// The position is on the order's side: its stop is set.
+    Set,
+    /// It opened nothing of its own.
+    Nothing,
+    /// Not known yet.
+    Wait,
+}
+
+/// The rule: what the record `a`, and the position book when it was read
+/// (`pos`), prove about the order at `i` at `now`.
+fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Utc>) -> Verdict {
+    let Some(order) = a.children.get(i) else {
+        return Verdict::Nothing;
+    };
+    if order.state == ChildState::Dead && order.filled == 0 {
+        return Verdict::Nothing;
+    }
+    if order.state == ChildState::Unconfirmed {
+        return Verdict::Wait;
+    }
+    let side = order.signed(1);
+    let held = match pos {
+        Some(LegPosition::Net(n)) => Some(n),
+        Some(LegPosition::Missing) => Some(0),
+        _ => None,
+    };
+    let shown = held.is_some_and(|n| n * side > 0);
+    let filled = order.filled > 0;
+    let before = a.before(i);
+    let earlier_ended = a.children[..i].iter().all(|c| c.terminal());
+    let others_ended = || {
+        let mut others = a.children.iter().enumerate().filter(|(n, _)| *n != i);
+        others.all(|(_, c)| c.terminal())
+    };
+    let proven = match before {
+        // Nothing was held: whatever fills is on its side.
+        Some(0) if earlier_ended => true,
+        Some(before) => {
+            let by_record = filled && a.expected().is_some_and(|n| n * side > 0);
+            by_record || (shown && before * side <= 0 && others_ended())
+        }
+        // The position before the first order is not known.
+        None => filled && shown && !a.takes(side),
+    };
+    if proven {
+        return Verdict::Set;
+    }
+    // Once every order has ended the position book says it, when it had its
+    // time or shows what the orders left.
+    match held {
+        Some(n) if a.ended() && (a.expected() == held || a.had_time(now)) => {
+            if n * side > 0 {
+                Verdict::Set
+            } else {
+                Verdict::Nothing
+            }
+        }
+        _ => Verdict::Wait,
+    }
+}
+
+/// The stop and target of an order on `side` (1 buys), or why there is no
+/// such price.
+fn prices(l: &Levels, price: f64, side: i64) -> Result<(f64, f64), String> {
+    let sl = l.sl.map(|d| d.points(price));
+    let target = l.target.map(|d| d.points(price));
+    if let Some(points) = sl.filter(|p| side > 0 && *p >= price) {
+        return Err(format!(
+            "a stop-loss of {} points is more than the price of {}",
+            points, price
+        ));
+    }
+    let away = side as f64;
+    let stop = match sl {
+        Some(points) => price - away * points,
+        None if side > 0 => 0.0,
+        None => NO_STOP_ABOVE,
+    };
+    Ok((stop, target.map_or(0.0, |t| (price + away * t).max(0.0))))
+}
+
+/// The levels to decide about: which order's stop is to be set, and which
+/// orders have no say any more.
+struct Decided {
+    set: Option<usize>,
+    over: Vec<usize>,
+}
+
+impl ExitAttempt {
+    /// Some order of the page still has levels to be decided.
+    pub(super) fn has_levels(&self) -> bool {
+        self.children.iter().any(|c| c.levels.is_some())
+    }
+
+    /// One of them was answered, so that the position book can decide them.
+    fn levels_wait(&self) -> bool {
+        let answered = |c: &ExitChild| c.state != ChildState::Unconfirmed;
+        self.children
+            .iter()
+            .any(|c| c.levels.is_some() && answered(c))
+    }
+
+    fn decided(&self, pos: Option<LegPosition>, now: DateTime<Utc>) -> Decided {
+        let (mut set, mut over) = (None, Vec::new());
+        for (i, c) in self.children.iter().enumerate().rev() {
+            if c.levels.is_none() {
+                continue;
+            }
+            // The latest order proven to hold has the say over earlier ones.
+            match verdict(self, i, pos, now) {
+                _ if set.is_some() => over.push(i),
+                Verdict::Set => {
+                    set = Some(i);
+                    over.push(i);
+                }
+                Verdict::Nothing => over.push(i),
+                Verdict::Wait => {}
+            }
+        }
+        Decided { set, over }
+    }
+
+    /// The order whose proof is late: accepted `PROOF_MS` ago, and what is
+    /// known does not say that it only takes from the position. One without
+    /// an answer is told of as such.
+    fn unproven(&self, now: DateTime<Utc>) -> Option<usize> {
+        self.children.iter().position(|c| {
+            let side = c.signed(1);
+            let adds = |o: &&ExitChild| o.signed(side) > 0;
+            let coming: i64 = self
+                .children
+                .iter()
+                .filter(adds)
+                .map(|o| o.open_qty())
+                .sum();
+            let reaches = self.expected().is_none_or(|n| n * side + coming > 0);
+            let answered = c.state != ChildState::Unconfirmed;
+            c.levels.is_some() && answered && !recent(c, now) && reaches
+        })
+    }
+}
+
+fn recent(c: &ExitChild, now: DateTime<Utc>) -> bool {
+    (now - c.placed_at).num_milliseconds() < PROOF_MS
+}
+
+impl RiskMonitor {
+    /// Sets the stop of the latest order of the page that is proven to hold
+    /// a position, and forgets the levels that have no say any more. `pos`:
+    /// where the leg stands in the position book, none when it was not read.
+    pub(super) async fn decide_levels(&self, leg: &ExitLeg, pos: Option<LegPosition>) {
+        let key = leg.key();
+        let Some(a) = self.attempt_with_levels(&key) else {
+            return;
+        };
+        let Decided { set, over } = a.decided(pos, self.clock.now());
+        let mut gen = None;
+        if let Some(i) = set {
+            let order = &a.children[i];
+            match self.set_predefined(leg, &a, i).await {
+                Set::Done(row) => {
+                    gen = Some((row.id, row.version));
+                    let stop = row
+                        .current_sl
+                        .filter(|_| order.levels.is_some_and(|l| l.sl.is_some()));
+                    let how = match stop {
+                        Some(level) => format!("its predefined stop-loss is set at {}", level),
+                        None => "its predefined target is set".to_string(),
+                    };
+                    self.tell_levels_over(&key, &how);
+                }
+                Set::Kept | Set::Unusable => {}
+                Set::Failed => return,
+            }
+        }
+        if over.is_empty() {
+            return;
+        }
+        self.update_attempt(leg, None, |slot| {
+            let Some(c) = slot.as_mut().filter(|c| c.id == a.id) else {
+                return;
+            };
+            for &i in &over {
+                if let Some(order) = c.children.get_mut(i) {
+                    order.levels = None;
+                }
+            }
+            if gen.is_some() {
+                (c.stop, c.set) = (gen, gen);
+            }
+        })
+        .await;
+        if set.is_none() && self.attempt_with_levels(&key).is_none() {
+            let how = "it opened no position of its own, so no stop-loss was set for it";
+            self.tell_levels_over(&key, how);
+        }
+    }
+
+    /// Whether levels of the leg wait for what the position book shows.
+    pub(super) fn levels_wait(&self, key: &str) -> bool {
+        let a = self.attempt_with_levels(key);
+        a.is_some_and(|a| a.levels_wait())
+    }
+
+    fn attempt_with_levels(&self, key: &str) -> Option<ExitAttempt> {
+        let inner = self.inner.lock();
+        let sent = inner.attempts.get(key);
+        sent.map(|e| &e.attempt).filter(|a| a.has_levels()).cloned()
+    }
+
+    /// The price of the leg's contract now.
+    pub(super) async fn price_now(&self, leg: &ExitLeg) -> Option<f64> {
+        let asked = self.gateway.ltp(&leg.symbol, &leg.exchange);
+        let price = tokio::time::timeout(PRICE_WAIT, asked).await.ok()?.ok()?;
+        (price.is_finite() && price > 0.0).then_some(price)
+    }
+
+    /// Writes the stop of order `i` over the one that is there, as the
+    /// trader's own save does, unless the trader has changed that one since
+    /// the order was sent and it is on the position's side. A target alone
+    /// leaves the rest of such a stop as it is.
+    async fn set_predefined(&self, leg: &ExitLeg, a: &ExitAttempt, i: usize) -> Set {
+        let key = leg.key();
+        let order = &a.children[i];
+        let (Some(levels), side) = (order.levels, order.signed(1)) else {
+            return Set::Kept;
+        };
+        let price = match levels.price {
+            Some(p) => Some(p),
+            None => self.price_now(leg).await,
+        };
+        let Some(price) = price else {
+            self.tell_not_set(
+                &key,
+                ("price", i),
+                "there is no current price for this contract. OpenAlgo keeps asking for one",
+            );
+            return Set::Failed;
+        };
+        let (stop, target) = match prices(&levels, price, side) {
+            Ok(p) => p,
+            Err(why) => {
+                self.tell_not_set(&key, ("levels", i), &why);
+                return Set::Unusable;
+            }
+        };
+        let whole = SlUpsert {
+            symbol: leg.symbol.clone(),
+            exchange: leg.exchange.clone(),
+            product: leg.product.clone(),
+            mode: leg.mode.clone(),
+            side: Some(if side > 0 { "BUY" } else { "SELL" }.into()),
+            entry_price: Some(price),
+            quantity: Some(order.qty),
+            initial_sl: Some(stop),
+            trailing_enabled: Some(false),
+            trailing_step: Some(0.0),
+            highest_price: Some(price),
+            lowest_price: Some(price),
+            current_sl: Some(stop),
+            target: Some(target),
+            is_active: Some(true),
+            owner: (leg.mode == MODE_LIVE).then(|| leg.owner.clone()),
+        };
+        let ours: [Option<Gen>; 2] = [levels.seen, a.set];
+        let target_alone = levels.sl.is_none();
+        let change = move |there: Option<&SlState>| {
+            let side = whole.side.as_deref().unwrap_or_default();
+            let there = there.filter(|s| s.side.eq_ignore_ascii_case(side));
+            match there.map(|s| Some((s.id, s.version))) {
+                None => Some(whole),
+                Some(gen) if !ours.contains(&gen) => None,
+                Some(_) if target_alone => Some(SlUpsert {
+                    symbol: whole.symbol,
+                    exchange: whole.exchange,
+                    product: whole.product,
+                    mode: whole.mode,
+                    target: whole.target,
+                    ..SlUpsert::default()
+                }),
+                Some(_) => Some(whole),
+            }
+        };
+        let at = leg.clone();
+        let written = self.write_row(move |s| s.change_sl(&at, change)).await;
+        match written {
+            Some(Some(row)) => {
+                self.enforce(&key, &row);
+                self.ui.emit(SL_UPDATE_EVENT, update_payload(&row)).await;
+                Set::Done(Box::new(row))
+            }
+            Some(None) => Set::Kept,
+            None => {
+                let why = "OpenAlgo could not write to its data folder. It keeps trying. Check that the disk has free space";
+                self.tell_not_set(&key, ("saved", i), why);
+                Set::Failed
+            }
+        }
+    }
+
+    /// The stop written as `row` holds from here on: in place of the one held
+    /// for the leg, with what that one trailed when only its target is new,
+    /// and for a leg without one from the next sync on.
+    fn enforce(&self, key: &str, row: &SlState) {
+        {
+            let mut inner = self.inner.lock();
+            if let Some(held) = inner.states.get_mut(key) {
+                let same = |l: &SlState| {
+                    (l.side.as_str(), l.initial_sl) == (row.side.as_str(), row.initial_sl)
+                };
+                let trailed = same(&held.sl).then(|| writes::trail(&held.sl));
+                held.gen = (row.id, row.version);
+                held.saved = writes::trail(row);
+                held.since = self.clock.now();
+                held.sl = row.clone();
+                if let Some((stop, highest, lowest)) = trailed.filter(|_| row.trailing_enabled) {
+                    held.sl.current_sl = stop;
+                    held.sl.highest_price = highest;
+                    held.sl.lowest_price = lowest;
+                }
+            }
+        }
+        self.request_sync();
+    }
+
+    /// Looked at every second: the order book is asked for again while the
+    /// proof of an order just placed is missing, and the trader is told when
+    /// it is late.
+    pub(super) fn look_for_proof(&self) {
+        let now = self.clock.now();
+        let (mut fresh, mut late) = (false, Vec::new());
+        {
+            let inner = self.inner.lock();
+            for (key, e) in &inner.attempts {
+                if !e.attempt.has_levels() {
+                    continue;
+                }
+                let mut open = e.attempt.children.iter().filter(|c| c.levels.is_some());
+                fresh |= open.any(|c| recent(c, now));
+                if let Some(i) = e.attempt.unproven(now) {
+                    late.push((key.clone(), i, e.attempt.children[i].clone()));
+                }
+            }
+        }
+        for (key, i, order) in late {
+            let what = format!(
+                "OpenAlgo has not seen yet that your order to {} {} opened a position",
+                order.action.to_lowercase(),
+                order.qty
+            );
+            self.tell_not_set(&key, ("proof", i), &what);
+        }
+        if fresh {
+            self.ask_for_a_pass();
+        }
+    }
+
+    /// The predefined stop-loss of the order at `i` is not set, for `why`:
+    /// said once per order and kind.
+    fn tell_not_set(&self, key: &str, (kind, i): (&str, usize), why: &str) {
+        let (has_stop, record) = {
+            let inner = self.inner.lock();
+            let id = inner.attempts.get(key).map(|e| e.attempt.id.clone());
+            (inner.states.contains_key(key), id.unwrap_or_default())
+        };
+        let there = if has_stop {
+            " The stop that is there stays as it is."
+        } else {
+            ""
+        };
+        let message = format!(
+            "{}: its predefined stop-loss is not set, because {}.{} Check the order book and the position book at your broker. If you hold the position and its row shows no stop-loss for it in a minute, set one there yourself.",
+            subject(key, SentBy::Entry), why, there
+        );
+        let reason = format!("predefined {} {}#{}", kind, record, i);
+        self.alert_once(key, &reason, message);
+    }
+}
+
+impl RiskMonitor {
+    /// The trader was told that a predefined stop-loss is not set, and that is
+    /// over: `how`.
+    fn tell_levels_over(&self, key: &str, how: &str) {
+        let told = {
+            let mut inner = self.inner.lock();
+            let told = inner.forget_told(key, &["predefined"]);
+            told && inner.troubled.remove(key)
+        };
+        if told {
+            let text = format!("{}: {}.", subject(key, SentBy::Entry), how);
+            self.tell(notice(key, text, false));
+        }
+    }
+
+    /// OpenAlgo was closed before it saw what became of an order of an earlier
+    /// trading day, which no book shows any more.
+    pub(super) fn tell_levels_lost(&self, key: &str) {
+        let message = format!(
+            "{}: OpenAlgo was closed before it saw whether the order opened a position, so its predefined stop-loss may not be set. Check the position book at your broker. If you hold the position and its row shows no stop-loss for it, set one there yourself.",
+            subject(key, SentBy::Entry)
+        );
+        self.alert_once(key, "predefined lost", message);
+    }
+}
+
+/// What setting a predefined stop came to.
+enum Set {
+    Done(Box<SlState>),
+    /// The trader's newer stop stays.
+    Kept,
+    /// The levels make no price: told, and over.
+    Unusable,
+    /// Tried again at the next pass.
+    Failed,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::services::live_owner::LiveOwner;
+    use chrono::{Duration as Span, TimeZone};
+
+    fn at(secs: i64) -> DateTime<Utc> {
+        let start = Utc.with_ymd_and_hms(2026, 10, 5, 5, 0, 0).unwrap();
+        start + Span::seconds(secs)
+    }
+
+    /// An order of the page of `quantity` (sells negative), `filled` of it.
+    fn order(quantity: i64, filled: i64, state: ChildState) -> ExitChild {
+        ExitChild {
+            order_id: Some("E1".into()),
+            client_tag: None,
+            action: if quantity > 0 { "BUY" } else { "SELL" }.into(),
+            qty: quantity.abs(),
+            filled,
+            state,
+            placed_at: at(0),
+            net_before: None,
+            by: SentBy::Entry,
+            change_refused: false,
+            levels: Some(Levels::new(None, None, Some(100.0))),
+        }
+    }
+
+    /// The rule, for the last of the orders, on a book read a second after
+    /// they ended.
+    #[test]
+    fn a_stop_is_set_only_for_a_side_that_is_proven() {
+        use ChildState::{Dead, Filled, Unconfirmed, Working};
+        use Verdict::{Nothing, Set, Wait};
+        let working = |q: i64| order(q, 0, Working);
+        let filled = |q: i64| order(q, q.abs(), Filled);
+        let dead = |q: i64| order(q, 0, Dead);
+        let net = |n| Some(LegPosition::Net(n));
+        let unread = None;
+        let cases = [
+            // From flat it is set at once, whatever the book says.
+            ("flat", Some(0), vec![working(65)], unread, Set),
+            (
+                "flat, not answered",
+                Some(0),
+                vec![order(65, 0, Unconfirmed)],
+                net(65),
+                Wait,
+            ),
+            ("flat, rejected", Some(0), vec![dead(65)], net(0), Nothing),
+            (
+                "flat, one more open",
+                Some(0),
+                vec![working(65), working(65)],
+                net(0),
+                Wait,
+            ),
+            // Beside a position its own fill says it, before the book does.
+            ("more, open", Some(65), vec![working(65)], net(65), Wait),
+            ("more, filled", Some(65), vec![filled(65)], net(65), Set),
+            ("out, open", Some(65), vec![working(-65)], net(65), Wait),
+            (
+                "out, filled, book late",
+                Some(65),
+                vec![filled(-65)],
+                net(65),
+                Wait,
+            ),
+            ("out, filled", Some(65), vec![filled(-65)], net(0), Nothing),
+            ("turned, open", Some(65), vec![working(-130)], net(65), Wait),
+            ("turned, filled", Some(65), vec![filled(-130)], net(65), Set),
+            (
+                "turned, seen in the book alone",
+                Some(65),
+                vec![working(-130)],
+                net(-65),
+                Set,
+            ),
+            (
+                "turned in part",
+                Some(65),
+                vec![order(-130, 65, Dead)],
+                net(0),
+                Nothing,
+            ),
+            // Another order may be what the book shows.
+            (
+                "two open",
+                Some(65),
+                vec![working(-65), working(-65)],
+                net(-65),
+                Wait,
+            ),
+            (
+                "out and in",
+                Some(65),
+                vec![filled(-65), filled(65)],
+                net(0),
+                Set,
+            ),
+            // The position before is not known: the fill and the book say it.
+            ("unknown, open", None, vec![working(65)], net(65), Wait),
+            (
+                "unknown, filled, book unread",
+                None,
+                vec![filled(65)],
+                unread,
+                Wait,
+            ),
+            (
+                "unknown, filled and shown",
+                None,
+                vec![filled(65)],
+                net(65),
+                Set,
+            ),
+            (
+                "unknown, filled, other side shown",
+                None,
+                vec![filled(-65)],
+                net(65),
+                Wait,
+            ),
+        ];
+        for (name, held, children, pos, want) in cases {
+            let owner = LiveOwner::default();
+            let mut a = ExitAttempt::of_the_page(held, owner);
+            a.children = children;
+            a.settled_at = a.ended().then(|| at(1));
+            let last = a.children.len() - 1;
+            assert_eq!(verdict(&a, last, pos, at(2)), want, "{name}");
+        }
+    }
+
+    /// What the book shows counts once it had its time.
+    #[test]
+    fn a_book_that_had_its_time_decides() {
+        let mut a = ExitAttempt::of_the_page(None, LiveOwner::default());
+        a.children = vec![order(-65, 65, ChildState::Filled)];
+        a.settled_at = Some(at(1));
+        let after = |secs| verdict(&a, 0, Some(LegPosition::Net(65)), at(secs));
+        assert_eq!([after(10), after(60)], [Verdict::Wait, Verdict::Nothing]);
+    }
+}

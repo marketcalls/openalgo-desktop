@@ -33,7 +33,7 @@ const UNANSWERED: &[&str] = &["no_answer", "held", "ambiguous", "close_unconfirm
 pub(super) type Alert = (String, String, String);
 
 /// The notice about the leg `key` (`slkey`).
-fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
+pub(super) fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
     let mut parts = key.splitn(3, ':').map(str::to_string);
     let mut next = || parts.next().unwrap_or_default();
     let (mode, exchange, rest) = (next(), next(), next());
@@ -49,7 +49,7 @@ fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
 }
 
 /// What a message about an order of `by` begins with.
-fn subject(key: &str, by: SentBy) -> String {
+pub(super) fn subject(key: &str, by: SentBy) -> String {
     let leg = notice(key, String::new(), true);
     format!("{} {} {}", begins(by), leg.symbol, leg.exchange)
 }
@@ -164,7 +164,7 @@ impl RiskMonitor {
         let _ = self.alert.set(sink);
     }
 
-    fn tell(&self, notice: StopNotice) {
+    pub(super) fn tell(&self, notice: StopNotice) {
         if notice.needs_trader {
             tracing::error!("{}", notice.text);
         } else if !notice.is_quiet() {
@@ -377,7 +377,8 @@ impl RiskMonitor {
                     named
                 ))
             } else if a.filled() > 0 {
-                (a.expected() != 0).then(|| format!("the order was found: {} filled", a.filled()))
+                (a.expected() != Some(0))
+                    .then(|| format!("the order was found: {} filled", a.filled()))
             } else if a.children.iter().any(|c| c.order_id.is_some()) {
                 None
             } else if inner.states.contains_key(key) {

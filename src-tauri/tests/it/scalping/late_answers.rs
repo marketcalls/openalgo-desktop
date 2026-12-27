@@ -3,7 +3,7 @@
 //! no stop goes without proof, and what the trader is told is true.
 
 use super::*;
-use openalgo_desktop_lib::scalping::monitor::{Ask, Entry, NotClosed, Sent};
+use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, NewOrder, NotClosed, Sent};
 
 const PUT: &str = "NIFTY06OCT2622000PE";
 const MORE: [&str; 3] = [PUT, "NIFTY06OCT2622100CE", "NIFTY06OCT2622100PE"];
@@ -29,15 +29,15 @@ impl M {
     }
 
     /// The page placed `action` `quantity`, and the broker accepted it.
-    async fn page_order(&self, order_id: &str, action: &str, quantity: i64) {
+    pub(super) async fn page_order(&self, order_id: &str, action: &str, quantity: i64) {
         let leg = self.mon.exit_leg("live", OPT, "NFO", "MIS");
-        let entry = Entry {
-            order_id,
-            action,
+        let order = NewOrder {
+            action: action.into(),
             quantity,
-            sent_at: self.clock.now(),
+            levels: None,
         };
-        self.mon.entered(&leg, entry).await;
+        let placing = self.mon.begin_order(&leg, order).await.unwrap();
+        placing.answered(Answer::Accepted(Some(order_id))).await;
     }
 
     /// The position the exit order `X1` sold is gone from the position book.
@@ -306,6 +306,8 @@ async fn a_stop_stays_while_the_pages_new_order_may_still_fill() {
     let m = monitor();
     m.save_stop().await;
     m.price_after(0, 94.0).await;
+    // Back above the stop: below it the entry would be refused.
+    m.price_after(1, 96.0).await;
     m.page_order("E1", "BUY", 65).await;
     *m.gw.net.lock() = 0;
     let rows = vec![

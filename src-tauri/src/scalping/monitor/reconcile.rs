@@ -1,16 +1,16 @@
-//! Following exit orders in the broker's book (the order reconciler's
+//! Following the legs' orders in the broker's book (the order reconciler's
 //! owner side): which orders the monitor owns, folding a book read into
 //! each exit attempt, holding a Live exit whose placement is unconfirmed,
 //! and, once its orders ended, clearing a leg that is flat or ending the
 //! attempt the position book agrees with.
 
-use super::exits::Cleared;
+use super::exits::{protects_short, Cleared};
 use super::telling::{begins, taker};
 use super::{
     child_key, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
 };
-use crate::scalping::store::ExitLeg;
+use crate::scalping::store::{ExitLeg, Store};
 use crate::scalping::unconfirmed::mode_word;
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
@@ -60,10 +60,10 @@ enum Settled {
 impl Inner {
     /// Whether the reconciler still follows an attempt: until it has ended
     /// and left the row (`settled`), so none is kept for ever beside a stop
-    /// whose position it does not know any more. Only one that took nothing
-    /// stays with its stop, and there is nothing to follow in it.
+    /// whose position it does not know any more. Only one whose exits were
+    /// all refused stays with its stop, and there is nothing to follow in it.
     fn follows(&self, key: &str, a: &ExitAttempt) -> bool {
-        a.counts() || !self.states.contains_key(key)
+        !a.only_refused() || a.has_levels() || !self.states.contains_key(key)
     }
 }
 
@@ -204,6 +204,9 @@ impl RiskMonitor {
                 self.absence.forget(akey);
                 p.book.claim(&b.order_id);
                 child.order_id = Some(b.order_id.clone());
+                if child.by == SentBy::Entry {
+                    self.list_traded(p.leg).await;
+                }
                 self.fold_row(p, akey, child, b);
                 f.changed = true;
             }
@@ -220,7 +223,7 @@ impl RiskMonitor {
                     Absence::NotPlaced => {
                         self.absence.forget(akey);
                         tracing::warn!(
-                            "Unconfirmed scalping exit for {} is not in the broker's books after repeated checks: it was not placed",
+                            "Unconfirmed scalping order for {} is not in the broker's books after repeated checks: it was not placed",
                             p.leg.symbol
                         );
                         child.state = ChildState::Dead;
@@ -233,8 +236,8 @@ impl RiskMonitor {
                         f.unresolved += 1;
                         if alert {
                             let what = match child.by {
-                                SentBy::Close => "Your scalping Close of",
-                                _ => "Scalping exit for",
+                                SentBy::Stop => "Scalping exit for",
+                                by => begins(by),
                             };
                             let msg = held_message(&format!("{} {}", what, p.leg.symbol), &u);
                             self.tell_held(p, held_kind(child.by), akey, msg);
@@ -245,7 +248,7 @@ impl RiskMonitor {
             Err(n) => {
                 f.unresolved += 1;
                 let msg = format!(
-                    "{} {}: {} orders in the order book match an exit order {} did not confirm, and nothing tells them apart. It is not sent again, and a stop on this contract sends nothing until all of them have filled or the next trading day begins. Check the order book, and manage this position yourself until then.",
+                    "{} {}: {} orders in the order book match an order {} did not confirm, and nothing tells them apart. It is not sent again, and a stop on this contract sends nothing until all of them have filled or the next trading day begins. Check the order book, and manage this position yourself until then.",
                     begins(child.by), p.leg.symbol, n, taker(p.key)
                 );
                 if p.mode == RunMode::Sandbox {
@@ -256,6 +259,16 @@ impl RiskMonitor {
             }
         }
         f
+    }
+
+    /// An order of the page was found at the broker: its contract is on the
+    /// scalping list from here on, as one that was accepted at once.
+    async fn list_traded(&self, leg: &ExitLeg) {
+        let l = leg.clone();
+        let listed = move |s: &Store| s.track(&l.symbol, &l.exchange, &l.product, &l.mode);
+        if self.write_row(listed).await.is_none() {
+            tracing::error!("Scalping list could not record {}", leg.symbol);
+        }
     }
 
     /// An order is held for the trader: listed on the Health page, and told.
@@ -400,7 +413,7 @@ impl RiskMonitor {
                     live.insert(child_key(&key, &a.id, i));
                     unresolved += usize::from(c.state != ChildState::Working);
                 }
-                if !a.working() && past_following(&a, now) {
+                if a.ended() && past_following(&a, now) {
                     self.end_record(&leg, &a).await;
                 }
                 continue;
@@ -511,7 +524,7 @@ impl RiskMonitor {
         pos: Option<LegPosition>,
     ) -> Option<ExitAttempt> {
         let stop = self.inner.lock().states.get(key).map(|l| l.gen);
-        let gone = matches!(pos?, LegPosition::Net(n) if n * a.net0.signum() <= 0);
+        let gone = matches!(pos?, LegPosition::Net(n) if n * a.side() <= 0);
         if self.zero_row_too_new(key, stop, gone) || !gone {
             return None;
         }
@@ -540,13 +553,14 @@ impl RiskMonitor {
     }
 
     /// Once every order is followed: the legs whose orders have all ended, or
-    /// cannot be followed in the order book any further, are held against
-    /// one read of `mode`'s position book. It is not read once for each of
-    /// them: brokers limit how often it may be asked for, and refuse the
-    /// reads that follow. A read that hangs is given up, and holds back no
-    /// leg's next exit.
+    /// cannot be followed in the order book any further, or came with
+    /// predefined levels that are not decided yet, are held against one read
+    /// of `mode`'s position book. It is not read once for each of them:
+    /// brokers limit how often it may be asked for, and refuse the reads that
+    /// follow. A read that hangs is given up, and holds back no leg's next
+    /// exit.
     async fn settle_all(&self, mode: RunMode, mut legs: Vec<(String, ExitLeg)>) {
-        legs.retain(|(key, _)| self.quiet_attempt(key).is_some());
+        legs.retain(|(key, _)| self.quiet_attempt(key).is_some() || self.levels_wait(key));
         if legs.is_empty() {
             return;
         }
@@ -562,6 +576,7 @@ impl RiskMonitor {
     /// still there protects what is left on its own.
     async fn settle(&self, key: &str, leg: &ExitLeg, book: Option<&Value>) {
         let pos = book.map(|b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product));
+        self.decide_levels(leg, pos).await;
         // As it stands now: a sender may have begun while the book was read.
         let Some(mut a) = self.quiet_attempt(key) else {
             return;
@@ -585,11 +600,14 @@ impl RiskMonitor {
             Settled::Wait => {}
             Settled::Over => {
                 let none_held = matches!(pos, Some(LegPosition::Net(0) | LegPosition::Missing));
-                let closed = none_held && a.expected() == 0;
+                let closed = none_held && a.expected() == Some(0);
                 let alerted = closed && self.inner.lock().troubled.remove(key);
                 self.end_record(leg, &a).await;
                 if closed {
                     self.tell_closed(key, false, alerted);
+                }
+                if let Some(LegPosition::Net(net)) = pos {
+                    self.tell_wrong_side(key, net);
                 }
             }
             Settled::Closed(gen) | Settled::Zero(gen) => {
@@ -611,7 +629,7 @@ impl RiskMonitor {
     /// left, it has caught up with them: a position it shows later is a new
     /// one.
     async fn note_agreed(&self, leg: &ExitLeg, a: &ExitAttempt) {
-        if a.agreed || a.expected() != 0 {
+        if a.agreed || a.expected() != Some(0) || a.both_ways() {
             return;
         }
         self.update_attempt(leg, None, |slot| {
@@ -620,6 +638,19 @@ impl RiskMonitor {
             }
         })
         .await;
+    }
+
+    /// The orders of a leg are over and left it at `net`: a stop there for
+    /// the other side does not protect it.
+    fn tell_wrong_side(&self, key: &str, net: i64) {
+        let stop = {
+            let inner = self.inner.lock();
+            inner.states.get(key).map(|l| (l.gen, l.sl.clone()))
+        };
+        if let Some((gen, sl)) = stop.filter(|(_, sl)| net != 0 && protects_short(sl) != (net < 0))
+        {
+            self.tell_other_side(key, gen, &sl, net);
+        }
     }
 
     /// The attempt `a` has no more to say about its leg. Nothing when an
@@ -641,18 +672,19 @@ impl RiskMonitor {
 /// A stop goes on proof only: a zero row, or, for the stop the orders
 /// closed, no row at all after they filled the whole position. A stop saved
 /// since they were sent may protect a new position the book does not show
-/// yet. Orders that took nothing say nothing about a zero either: their
-/// attempt stays with the stop. One whose position the book never showed is
-/// over once the book had its time: the trader has traded elsewhere since,
-/// and it must prove nothing about that later.
+/// yet. Orders that took nothing say nothing about a zero either. Exits that
+/// were all refused stay with the stop. An attempt whose position the book
+/// never showed for certain is over once it had its time: the trader has traded
+/// elsewhere since, and it must prove nothing about that later. One with
+/// predefined levels stays until they are decided.
 fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: bool) -> Settled {
-    let agrees = match pos {
-        Some(LegPosition::Net(n)) => n == a.expected(),
-        Some(LegPosition::Missing) => a.flattened(),
-        _ => false,
-    };
+    if a.has_levels() {
+        return Settled::Wait;
+    }
+    let agrees = a.agrees_with(pos);
+    let shown = agrees && !a.both_ways();
     let Some(gen) = stop else {
-        return if agrees || past {
+        return if shown || past {
             Settled::Over
         } else {
             Settled::Wait
@@ -662,9 +694,9 @@ fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: b
         return Settled::Closed(gen);
     }
     match pos {
-        _ if !a.took() => Settled::Wait,
-        Some(LegPosition::Net(0)) => Settled::Zero(gen),
-        _ if agrees => Settled::Over,
+        _ if a.only_refused() => Settled::Wait,
+        Some(LegPosition::Net(0)) if a.took() => Settled::Zero(gen),
+        _ if shown => Settled::Over,
         Some(LegPosition::Net(_) | LegPosition::Missing) if past => Settled::Over,
         _ => Settled::Wait,
     }
@@ -698,7 +730,7 @@ fn shown(a: &ExitAttempt, book: &BookSnapshot) -> bool {
     open.all(|c| c.order_id.as_deref().is_some_and(listed))
 }
 
-/// An exit order as the reconciler looks it up: exits are MARKET orders on
+/// An order as the reconciler looks it up: all of them are MARKET orders on
 /// the leg's symbol, exchange and product.
 fn exit_unconfirmed<'a>(leg: &'a ExitLeg, child: &'a ExitChild) -> Unconfirmed<'a> {
     Unconfirmed {
@@ -716,7 +748,8 @@ fn exit_unconfirmed<'a>(leg: &'a ExitLeg, child: &'a ExitChild) -> Unconfirmed<'
     }
 }
 
-/// The scalping monitor as an owner of orders (its exit orders).
+/// The scalping monitor as an owner of orders (the legs' exits and the
+/// page's own).
 pub struct ScalpingOrders(pub Weak<RiskMonitor>);
 
 #[async_trait::async_trait]
