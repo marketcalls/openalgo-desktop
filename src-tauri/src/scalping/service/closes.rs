@@ -7,7 +7,7 @@ use super::orders::OrderFields;
 use super::{err, is_order_exchange, mode_name};
 use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
-use crate::scalping::unconfirmed::{self, NOT_CONFIRMED};
+use crate::scalping::unconfirmed::NOT_CONFIRMED;
 use crate::services::core::Reply;
 use crate::services::order_service::NO_OPEN_POSITION;
 use crate::state::AppState;
@@ -21,9 +21,6 @@ pub(super) async fn close_row(ctx: &AppState, analyze: bool, f: &OrderFields) ->
     let mode = mode_name(analyze);
     let monitor = &ctx.scalping.monitor;
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
-    if let Some(r) = refuse_repeat(ctx, &leg) {
-        return r;
-    }
     let ask = Ask {
         action: f.action.clone(),
         quantity: f.quantity,
@@ -88,9 +85,6 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
 
 /// One leg of Close All; `None` when it holds nothing.
 async fn close_one_listed(ctx: &AppState, leg: &ExitLeg, book: &mut Positions) -> Option<Reply> {
-    if let Some(r) = refuse_repeat(ctx, leg) {
-        return Some(r);
-    }
     let monitor = &ctx.scalping.monitor;
     match monitor.close(leg, None, Some(book)).await {
         Ok(sent) => Some(answer(leg, &sent)),
@@ -119,9 +113,6 @@ pub(crate) async fn close_managed(
     if !monitor.manages(&leg).await {
         return None;
     }
-    if let Some(r) = refuse_repeat(ctx, &leg) {
-        return Some(r);
-    }
     Some(match monitor.close(&leg, None, None).await {
         Ok(sent) => {
             let mut r = answer(&leg, &sent);
@@ -136,10 +127,6 @@ pub(crate) async fn close_managed(
         }
         Err(why) => not_closed(why),
     })
-}
-
-fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
-    unconfirmed::refuse_repeat(ctx, &leg.mode, &leg.symbol, &leg.exchange, &leg.product)
 }
 
 fn not_closed(why: NotClosed) -> Reply {

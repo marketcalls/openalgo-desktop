@@ -146,11 +146,11 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
         Err(r) => return r,
     };
     let mode = mode_name(analyze);
-    if let Some(r) = unconfirmed::refuse_repeat(ctx, mode, &f.symbol, &f.exchange, &f.product) {
-        return r;
-    }
     let monitor = &ctx.scalping.monitor;
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
+    if let Some(r) = unconfirmed::refuse_repeat(ctx, &leg) {
+        return r;
+    }
     if let Err(NotClosed::Refused(status, why)) = monitor.entry_allowed(&leg).await {
         return err(status, why);
     }

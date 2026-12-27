@@ -311,6 +311,7 @@ impl RiskMonitor {
                 leg.symbol, net.abs(), side
             ));
         }
+        self.none_in_doubt(leg, net).await?;
         let (quantity, anew) = match due(known.as_ref(), net, read_at) {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
@@ -338,6 +339,26 @@ impl RiskMonitor {
         }
         self.ask_for_a_pass();
         Ok(sent)
+    }
+
+    /// An order of the page the broker did not confirm may be the same sale
+    /// as the Close of `net`, when it is on the same side. One that adds to
+    /// the position cannot, and does not hold the Close back.
+    async fn none_in_doubt(&self, leg: &ExitLeg, net: i64) -> Result<(), NotClosed> {
+        let action = if net > 0 { "SELL" } else { "BUY" };
+        let (store, asked) = (self.store.clone(), leg.clone());
+        let read = tokio::task::spawn_blocking(move || store.order_in_doubt(&asked, action)).await;
+        match read
+            .map_err(|e| e.to_string())
+            .and_then(|r| r.map_err(|e| e.to_string()))
+        {
+            Ok(false) => Ok(()),
+            Ok(true) => refused(409, repeat_refusal(&leg.symbol)),
+            Err(e) => {
+                tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
+                refused(500, ORDERS_UNREAD)
+            }
+        }
     }
 
     /// Where the leg stands in the position book, and when that was read:

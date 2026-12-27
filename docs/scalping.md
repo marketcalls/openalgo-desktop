@@ -203,7 +203,9 @@ be left with nothing watching it.
 - **An order the broker did not confirm holds the position.** While a stop's
   exit or your Close has no answer, that quantity is not sent again. You are
   told after 10 seconds, and again when it is settled. Check the order book; if
-  the order is not there, mark it as not placed on the Health page. When two
+  the order is not there, mark it as not placed on the Health page. An order of
+  yours the broker did not confirm holds a Close back only when it is on the
+  same side: one that adds to the position does not. When two
   orders in the book could be it, a stop on that contract sends nothing until
   both have filled or the next trading day begins, and says so when you save it.
 - **An exit goes only through the account the stop was set on.** A Live stop

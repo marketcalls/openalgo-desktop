@@ -576,6 +576,29 @@ async fn a_rejected_new_entry_does_not_let_the_stop_sell_the_old_position_again(
     assert_eq!(p.sold(OPT), 0, "one sell and the rejected buy");
 }
 
+/// The broker did not confirm an order from the page. One that buys more
+/// cannot be the same sale as the Close of what is held, so the Positions
+/// page and a Flow still close it; one that sells can.
+#[tokio::test]
+async fn only_an_unconfirmed_order_on_its_side_holds_a_close_back() {
+    for (action, closes) in [("BUY", true), ("SELL", false)] {
+        let p = Page::open().await;
+        p.holds(&[(OPT, 65)]);
+        p.save_stop("live").await;
+        let lost = (AfterSend::Dropped, "open");
+        p.h.mock.after_send.lock().push_back(lost);
+        let order = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
+            "action": action, "quantity": 65, "lots": 1});
+        let (s, b) = p.post("/scalping/api/order", order).await;
+        assert_eq!(s, StatusCode::INTERNAL_SERVER_ERROR, "{b}");
+        let before = p.sold(OPT);
+        let position = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "strategy": "t"});
+        let r = close_one_position(&p.h.ctx, &position, Route::API).await;
+        assert_eq!(p.sold(OPT) - before, if closes { 65 } else { 0 });
+        assert_eq!(r.is_success(), closes, "{action}: {}", r.body);
+    }
+}
+
 /// The trader was alerted about a stop before OpenAlgo was restarted. The
 /// Health page's alert still ends with the position, not only by hand.
 #[tokio::test]

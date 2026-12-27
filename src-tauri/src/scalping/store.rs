@@ -508,6 +508,12 @@ impl Store {
         Ok(())
     }
 
+    /// Whether an order of the page on this leg, on the side `action`, has no
+    /// definite answer yet.
+    pub(super) fn order_in_doubt(&self, leg: &ExitLeg, action: &str) -> Result<bool> {
+        super::unconfirmed::open_for(&self.db, leg, Some(action))
+    }
+
     /// Write a trailed stop back; false when its row is gone or changed.
     pub fn update_trail(&self, s: &SlState) -> Result<bool> {
         write_trail(&*self.db.conn()?, s)

@@ -7,7 +7,9 @@
 //! every further order for that contract from the page is refused until the
 //! order book settles it. (A Close is recorded with the leg's other exit
 //! orders before it is sent, `monitor::closing`; `exit` rows are from
-//! versions that recorded it here, and settle the same way.)
+//! versions that recorded it here, and settle the same way.) A Close is
+//! refused only for an unconfirmed order on its own side: one that adds to
+//! the position cannot be the same sale.
 //!
 //! * **found** in the book ([`BookSnapshot::find`]: by the client tag it was
 //!   sent with where the broker reports tags, else by its fields and shape
@@ -24,7 +26,7 @@
 //! The rows live in `scalping_unconfirmed`, so all of this holds across a
 //! restart.
 
-use super::store::{MODE_ANALYZE, MODE_LIVE};
+use super::store::{ExitLeg, MODE_ANALYZE, MODE_LIVE};
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::core::Reply;
@@ -57,16 +59,10 @@ pub fn repeat_refusal(symbol: &str) -> String {
 
 /// Refuse an order for a contract the page has an unconfirmed order for:
 /// it may already be at the broker.
-pub(crate) fn refuse_repeat(
-    ctx: &AppState,
-    mode: &str,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Option<Reply> {
-    match open_for(&ctx.sqlite, mode, symbol, exchange, product) {
+pub(crate) fn refuse_repeat(ctx: &AppState, leg: &ExitLeg) -> Option<Reply> {
+    match open_for(&ctx.sqlite, leg, None) {
         Ok(false) => None,
-        Ok(true) => Some(Reply::error(409, repeat_refusal(symbol))),
+        Ok(true) => Some(Reply::error(409, repeat_refusal(&leg.symbol))),
         Err(e) => {
             tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
             Some(Reply::error(500, ORDERS_UNREAD))
@@ -171,20 +167,16 @@ pub fn record(db: &SqliteDb, p: &NewPending, now: DateTime<Utc>) -> Result<i64> 
     Ok(conn.last_insert_rowid())
 }
 
-/// Whether the page has an unconfirmed order for this contract.
-pub fn open_for(
-    db: &SqliteDb,
-    mode: &str,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-) -> Result<bool> {
+/// Whether the page has an unconfirmed order for this contract, on the side
+/// `action` when one is named.
+pub(super) fn open_for(db: &SqliteDb, leg: &ExitLeg, action: Option<&str>) -> Result<bool> {
     let conn = db.conn()?;
     Ok(conn
         .query_row(
             "SELECT 1 FROM scalping_unconfirmed WHERE status = 'unconfirmed' AND mode = ?1
-                AND symbol = ?2 AND exchange = ?3 AND product = ?4 LIMIT 1",
-            params![mode, symbol, exchange, product],
+                AND symbol = ?2 AND exchange = ?3 AND product = ?4
+                AND (?5 IS NULL OR action = ?5) LIMIT 1",
+            params![leg.mode, leg.symbol, leg.exchange, leg.product, action],
             |_| Ok(()),
         )
         .optional()?
