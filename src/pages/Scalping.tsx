@@ -50,7 +50,7 @@ import { arrowMayTrade } from '@/lib/trading/orderKeys'
 import { closeMode, onInstrument, onSymbols, tellRestingStops } from '@/lib/trading/restingStops'
 import { cn } from '@/lib/utils'
 import { useAuthStore } from '@/stores/authStore'
-import { useThemeStore } from '@/stores/themeStore'
+import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type {
   OptionChainRow,
   OptionType,
@@ -186,6 +186,17 @@ function loadChartTf(): string {
 function apiErrorMessage(e: unknown): string {
   const err = e as { response?: { data?: { message?: string } }; message?: string }
   return err.response?.data?.message || err.message || 'Order failed'
+}
+
+/**
+ * Desktop: say why a request failed, unless it has been said. In Analyzer mode
+ * the event of an order tells of it (SocketProvider); an answer that no order
+ * announced says so itself (`unannounced`).
+ */
+function tellFailure(e: unknown, shown: AppMode): void {
+  const answer = (e as { response?: { data?: { unannounced?: boolean } } }).response
+  if (shown === 'analyzer' && answer && !answer.data?.unannounced) return
+  showToast.error(apiErrorMessage(e), 'orders')
 }
 
 function buildLeg(
@@ -825,8 +836,7 @@ export default function Scalping() {
         }
       } catch (e) {
         setLastLatencyMs(Math.round(performance.now() - t0))
-        const handledGlobally = s.appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, s.appMode)
       }
     },
     [attachPredefinedSL]
@@ -852,12 +862,11 @@ export default function Scalping() {
       const res = await scalpingApi.closeAll()
       const closed = (res.results ?? []).filter((r) => r.status === 'success').map((r) => r.symbol)
       if (closed.length > 0) void tellRestingStops(onSymbols(closed, held), mode)
-      if (res.status !== 'success' && appMode === 'live') {
+      if (res.status !== 'success' && (appMode === 'live' || res.unannounced)) {
         showToast.error(res.message ?? 'Close all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode)
     }
     refreshBooks()
   }, [refreshBooks, appMode, positions, trackedKeys])
@@ -869,8 +878,7 @@ export default function Scalping() {
         showToast.error(res.message ?? 'Cancel all failed', 'orders')
       }
     } catch (e) {
-      const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-      if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+      tellFailure(e, appMode)
     }
     refreshBooks()
   }, [refreshBooks, appMode])
@@ -894,8 +902,7 @@ export default function Scalping() {
           showToast.error(res.message ?? 'Close failed', 'orders')
         }
       } catch (e) {
-        const handledGlobally = appMode === 'analyzer' && !!(e as { response?: unknown }).response
-        if (!handledGlobally) showToast.error(apiErrorMessage(e), 'orders')
+        tellFailure(e, appMode)
       }
       refreshBooks()
     },

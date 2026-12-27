@@ -3,7 +3,7 @@
 
 use super::closes;
 use super::{
-    allowed_products, err, is_derivative, is_order_exchange, mode_name, py_int, text,
+    allowed_products, err, is_derivative, is_order_exchange, mode_name, py_int, text, untold,
     MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
 use crate::scalping::monitor::{Entering, Entry, InTheWay, NotClosed, MAX_LOTS, SCALPING_STRATEGY};
@@ -152,7 +152,7 @@ async fn may_go(ctx: &AppState, leg: &ExitLeg, action: &str) -> Result<Option<En
 pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let f = match entry_fields(ctx, body) {
         Ok(f) => f,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     let req = json!({
         "strategy": SCALPING_STRATEGY,
@@ -171,14 +171,14 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     // order was in flight tagged a live entry as a sandbox one (LOG-09).
     let analyze = match analyze_mode(ctx) {
         Ok(a) => a,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     let mode = mode_name(analyze);
     let monitor = &ctx.scalping.monitor;
     let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
     let on_its_way = match may_go(ctx, &leg, &f.action).await {
         Ok(mark) => mark,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     let sent_at = ctx.now();
     let r = crate::services::order_service::place_order_decided(
@@ -230,11 +230,11 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
 pub async fn close_leg(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let f = match order_fields(body, "NRML") {
         Ok(f) => f,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     let analyze = match analyze_mode(ctx) {
         Ok(a) => a,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     closes::close_row(ctx, analyze, &f).await
 }
@@ -244,7 +244,7 @@ pub async fn close_all(ctx: &Arc<AppState>) -> Reply {
     // One side for the list, the position book and every exit.
     match analyze_mode(ctx) {
         Ok(analyze) => closes::close_listed(ctx, analyze).await,
-        Err(r) => r,
+        Err(r) => untold(r),
     }
 }
 

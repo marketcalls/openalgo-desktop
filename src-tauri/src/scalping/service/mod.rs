@@ -73,6 +73,14 @@ fn err(status: u16, msg: impl Into<String>) -> Reply {
     Reply::error(status, msg)
 }
 
+/// An answer to an order request that no order event tells of: nothing
+/// reached the order services. The page leaves an order's message to that
+/// event in analyzer mode, so this one says that it has to show it itself.
+fn untold(mut r: Reply) -> Reply {
+    r.body["unannounced"] = json!(true);
+    r
+}
+
 /// `analyze` or `live` for a side already decided (`analyze`: the sandbox).
 pub fn mode_name(analyze: bool) -> &'static str {
     if analyze {

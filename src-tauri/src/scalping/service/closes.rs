@@ -4,7 +4,7 @@
 //! position; here its outcome becomes the page's answer.
 
 use super::orders::OrderFields;
-use super::{err, is_order_exchange, mode_name};
+use super::{err, is_order_exchange, mode_name, untold};
 use crate::scalping::monitor::{Ask, Halt, NotClosed, Positions, Sent};
 use crate::scalping::store::{ExitLeg, MODE_ANALYZE};
 use crate::scalping::unconfirmed::NOT_CONFIRMED;
@@ -25,10 +25,7 @@ pub(super) async fn close_row(ctx: &AppState, analyze: bool, f: &OrderFields) ->
         action: f.action.clone(),
         quantity: f.quantity,
     };
-    match monitor.close(&leg, Some(&ask), None).await {
-        Ok(sent) => answer(&leg, &sent),
-        Err(why) => not_closed(why),
-    }
+    page_answer(&leg, monitor.close(&leg, Some(&ask), None).await)
 }
 
 /// Close every open position of the scalping list, one after another. Only
@@ -41,7 +38,7 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
         Ok(t) => t,
         Err(e) => {
             tracing::error!("Scalping list could not be read: {}", e);
-            return err(500, LIST_UNREAD);
+            return untold(err(500, LIST_UNREAD));
         }
     };
     if tracked.is_empty() {
@@ -54,9 +51,13 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
     let monitor = &ctx.scalping.monitor;
     let mut book = match monitor.positions(mode).await {
         Ok(b) => b,
-        Err(why) => return err(502, format!("Could not fetch positions to close: {}", why)),
+        Err(why) => {
+            let why = format!("Could not fetch positions to close: {}", why);
+            return untold(err(502, why));
+        }
     };
     let (mut results, mut open, mut closed) = (Vec::new(), Vec::new(), 0);
+    let mut unannounced = false;
     for t in tracked {
         let leg = monitor.exit_leg(mode, &t.symbol, &t.exchange, &t.product);
         let Some(r) = close_one_listed(ctx, &leg, &mut book).await else {
@@ -72,6 +73,7 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
             closed += 1;
         } else {
             open.push(format!("{}: {}", t.symbol, r.message()));
+            unannounced |= r.body.get("unannounced").is_some();
         }
     }
     let done = format!("Closed {} scalping position(s)", closed);
@@ -80,18 +82,22 @@ pub(super) async fn close_listed(ctx: &Arc<AppState>, analyze: bool) -> Reply {
     } else {
         ("error", format!("{}. Not closed: {}", done, open.join(" ")))
     };
-    Reply::ok(json!({"status": status, "message": message, "results": results}))
+    let r = Reply::ok(json!({"status": status, "message": message, "results": results}));
+    if unannounced {
+        untold(r)
+    } else {
+        r
+    }
 }
 
 /// One leg of Close All; `None` when it holds nothing.
 async fn close_one_listed(ctx: &AppState, leg: &ExitLeg, book: &mut Positions) -> Option<Reply> {
     let monitor = &ctx.scalping.monitor;
     match monitor.close(leg, None, Some(book)).await {
-        Ok(sent) => Some(answer(leg, &sent)),
         Err(NotClosed::Flat(_)) => None,
         // Traded earlier and closed since; one with a stop should be there.
         Err(NotClosed::Missing(_)) if !monitor.manages(leg).await => None,
-        Err(why) => Some(not_closed(why)),
+        closed => Some(page_answer(leg, closed)),
     }
 }
 
@@ -127,6 +133,22 @@ pub(crate) async fn close_managed(
         }
         Err(why) => not_closed(why),
     })
+}
+
+/// What the page is answered: that nothing was sent, or could not be saved,
+/// no order event tells it.
+fn page_answer(leg: &ExitLeg, closed: Result<Sent, NotClosed>) -> Reply {
+    let sent = match closed {
+        Ok(sent) => sent,
+        Err(why) => return untold(not_closed(why)),
+    };
+    let r = answer(leg, &sent);
+    let unsaved = !matches!(sent.halt, None | Some(Halt::Refused(_)));
+    if unsaved && !r.is_success() {
+        untold(r)
+    } else {
+        r
+    }
 }
 
 fn not_closed(why: NotClosed) -> Reply {

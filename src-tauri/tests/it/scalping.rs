@@ -43,6 +43,7 @@ mod leftover;
 mod old_stops;
 mod told;
 mod trails;
+mod unannounced;
 mod watched;
 
 const OPT: &str = "NIFTY06OCT2622000CE";
@@ -374,7 +375,9 @@ async fn order_validation_matches_the_web() {
         )
         .await;
         assert_eq!(s, StatusCode::BAD_REQUEST, "{}", body);
-        assert_eq!(b, json!({"status": "error", "message": msg}));
+        // `unannounced` is the page's own: no order event tells of these.
+        let want = json!({"status": "error", "message": msg, "unannounced": true});
+        assert_eq!(b, want);
     }
     assert!(placed(&h).is_empty());
 }
