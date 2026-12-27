@@ -394,5 +394,6 @@ pub fn order_update(d: &Value, symbols: &SymbolResolver) -> OrderUpdate {
             String::new()
         },
         order_status: status,
+        ..OrderUpdate::default()
     }
 }

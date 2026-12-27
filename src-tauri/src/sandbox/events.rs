@@ -88,6 +88,7 @@ pub fn order_update(order: &OrderRow, status: OrderStatus, rejection_reason: &st
         average_price: avg,
         rejection_reason: rejection_reason.to_string(),
         session_generation: 0,
+        ..OrderUpdate::default()
     })
 }
 
@@ -124,6 +125,7 @@ pub fn fill_events(order: &OrderRow, tradeid: &str, price: Decimal) -> [Event; 2
         average_price: float(price),
         rejection_reason: String::new(),
         session_generation: 0,
+        ..OrderUpdate::default()
     });
     [filled, update]
 }

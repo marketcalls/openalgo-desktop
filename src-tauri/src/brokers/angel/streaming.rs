@@ -479,6 +479,7 @@ impl AngelOrderFeed {
             filled_quantity: filled,
             pending_quantity: unfilled,
             average_price: f("averageprice"),
+            ..OrderUpdate::default()
         })
     }
 }

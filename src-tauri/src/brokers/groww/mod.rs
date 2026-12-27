@@ -209,6 +209,7 @@ impl GrowwCore {
                     .and_then(|v| v.to_str().ok())
                     .map(str::to_string);
                 let bytes = resp.bytes().await?;
+                crate::brokers::common::outcome::note_answer(status.as_u16(), &bytes);
                 let body = serde_json::from_slice::<Value>(&bytes).unwrap_or(Value::Null);
                 Ok(Attempt {
                     status: status.as_u16(),

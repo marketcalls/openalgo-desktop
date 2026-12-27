@@ -21,6 +21,7 @@
 use super::engine::{FillOpts, FillOutcome};
 use super::store::{frame_changes, OrderFactFold, OrderRow, RunRow, StrategyRow};
 use super::StrategyModule;
+use crate::brokers::types::working_status;
 use crate::events::{Event, Lane, OrderUpdate, Subscriber, Topic};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
@@ -170,12 +171,18 @@ struct FrameFacts {
 }
 
 impl FrameFacts {
+    /// An order that works on behind a refused cancel or change was not
+    /// refused itself, whatever the broker's word for it.
     fn of(u: &OrderUpdate) -> Self {
+        let (status, refused) = match u.still_working {
+            true => (working_status(u.quantity, u.filled_quantity), false),
+            false => (u.order_status.as_str(), !u.rejection_reason.is_empty()),
+        };
         Self {
-            status: canonical_status(&normalise(&u.order_status)),
+            status: canonical_status(&normalise(status)),
             filled_qty: (u.filled_quantity > 0).then_some(u.filled_quantity),
             price: usable_price(Some(u.average_price)),
-            rejection: (!u.rejection_reason.is_empty()).then(|| u.rejection_reason.clone()),
+            rejection: refused.then(|| u.rejection_reason.clone()),
         }
     }
 }

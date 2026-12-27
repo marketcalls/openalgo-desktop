@@ -786,5 +786,6 @@ pub fn order_update(o: &Value, symbols: &SymbolResolver) -> OrderUpdate {
         filled_quantity: filled,
         pending_quantity: (qty - filled).max(0),
         average_price: f(o, "avgprc"),
+        ..OrderUpdate::default()
     }
 }

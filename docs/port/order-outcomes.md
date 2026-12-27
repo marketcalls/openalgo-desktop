@@ -21,27 +21,50 @@ Every adapter `place_order` runs inside `outcome::placing`. In there:
   request may have been sent (`outcome::after_send`), a success without an
   order id. An adapter nobody reviewed therefore errs on the safe side: its
   refusals read as uncertain, never its uncertainties as refusals.
-- **A server error taints the placement.** `http::read_json` (and adapters
-  with their own transport, through `outcome::note_server_error`) record a
-  5xx; a `refusal` after it in the same placement stays uncertain, so an
-  error body on a 5xx never reads as "not placed". A session error
+- **A status that is no answer taints the placement**: a server error (5xx),
+  a timeout (408, and 499, a gateway's word for one) and a redirect.
+  `http::read_json` (and adapters with their own transport) hand every answer
+  to `outcome::note_answer` as the broker sent it; a `refusal` after such a
+  status in the same placement stays uncertain, so an error body on a 5xx
+  never reads as "not placed". A session error
   (`AppError::Auth`) after a 5xx in the same placement is uncertain too
   (review P2-4: XTS, Noren, Firstock, HDFC Sky, Motilal, HDFC Securities
   and Upstox read a session error from the body whatever the status);
   `outcome::placing` settles it before returning, and the wire keeps the
   session error's 403.
+- **An error that may belong to a placed order is no refusal.** Brokers have
+  answered an error for orders they had taken. `outcome::answer` (web
+  `utils/order_outcome.py`, openalgo#2909) reads the answer a `refusal` comes
+  from, in the broker's own words, and leaves the order uncertain when they
+  say that it may exist ("order already exists", "check the order book",
+  "status not known"; Angel One AB1004, AB2000 and AB2001, IIFL Capital and
+  Alice Blue EC003, Groww GA003, Dhan DH-908 to DH-910), only that something
+  broke ("Something went wrong", "timed out", "try again later"), when they
+  give no reason, or when nobody can read them. A stated reason stays a
+  refusal: margin, price band, product, a closed market, too many requests.
+  This is one check for every adapter, applied inside `refusal`; an adapter
+  adds nothing of its own, except that a new transport must call
+  `note_answer`. A bare code tells nothing where a broker uses it for
+  refusals too: Fyers' -99 and Upstox's UDAPI100500 go by their text. Both
+  directions are tested for each adapter in
+  `tests/it/broker_unclear_answers.rs`.
 - **A success status (2xx) is a refusal only with the broker's explicit
   failure marker.** `outcome::not_accepted` decides an answer without an
-  order id: 5xx uncertain, 4xx refused, 2xx refused only when the adapter
-  read a failure status or error field; `{}`, `null` or a body without the
-  success marker are uncertain.
+  order id: 5xx, 408, 499 and 3xx uncertain, any other 4xx refused, 2xx
+  refused only when the adapter read a failure status or error field; `{}`,
+  `null` or a body without the success marker are uncertain.
 - **Steps before the send do not count against the order.**
   `outcome::before_send` wraps a quote read for market protection, a
   client-id lookup and similar: its failure is a refusal (nothing was sent)
-  and a 5xx it met does not taint the order's own answer. Firstock's and
+  and what it was answered does not count for the order. Firstock's and
   5paisa's MARKET price quotes run there too (review P2-3).
 - **A rate limit (429) on an order is a refusal**: the broker turned it
-  away before processing (Groww, INDmoney and the shared `read_json`).
+  away before processing (Groww, INDmoney and the shared `read_json`), and so
+  is a 403 that says so (Angel One's "exceeding access rate"), unless the
+  answer says that the order may exist. Firstock says it in plain text, on
+  any status: that is a refusal too, and the request is sent once more after
+  a second, unless the status is no answer (5xx, 408, 499, 3xx) or the text
+  says that the order may exist.
 - Outside a placement (books, quotes, modify, cancel) a refusal is an
   ordinary `AppError::Broker`, as before.
 
@@ -93,7 +116,13 @@ and legs) carry "some order has no definite answer" beside the web's wire
 shape (P1-5). Every close-all override runs each exit inside
 `outcome::placing` and records it with `CloseAllResult::record`. A split, an
 options split included, stops at the first chunk whose answer was lost and
-reports the rest as not sent (the web keeps sending). The legs of a
+reports the rest as not sent (the web keeps sending). An error the broker did
+state, and only its words or a 408 leave open that the chunk was placed
+(`UncertainOrder::stated_error`: "Something went wrong"), holds back nothing in
+`/api/v1` and the options orders, as up to 1.0.15; the reply still names that
+chunk to in-process callers. A Close on the scalping page stops after either,
+as the trader decides about the rest; a stop goes on with it, as each order is
+in the position's record (`scalping::monitor::sending`). The legs of a
 multi-leg options order are independent orders, like a basket's: a lost leg
 holds back nothing, and the reply names it (PROD-TR-02). This is the web's
 behaviour and the maintainer's decision (2026-10-23): the desktop keeps
@@ -112,6 +141,24 @@ The wire keeps each broker's web answer: Pocketful's adapter writes its web
 plugin's 502 "check the GTT list" sentences, and another broker's unknown
 answer (Zerodha's or Upstox's 2xx with neither marker) keeps the 500
 `Failed to place GTT due to internal error` (`UNKNOWN_GTT_ANSWERED_502`).
+
+**A refused cancel or change is not the order's end.** HDFC Sky, HDFC
+Securities, 5paisa and Nuvama write it as the order's own status
+("CANCEL_REJECTED", "Modification Rejected By Exch"), which reads as
+`rejected` in the books, as on the web, while the order works on. Those
+adapters say so beside the row (`TaggedOrder::still_working`, by the broker's
+own word), and the reconciler reads it as `open`, or as `complete` once it has
+filled (`BookOrder::from_tagged`): a stop's exit is not sent a second time,
+an unconfirmed order beside it is not released, and a strategy's or an
+OpenScript run's order stays working. The scalping monitor tells the trader
+once. How long each broker leaves that status on a row is not documented, so
+an order that ended after a refused cancel may read as open too; nothing is
+sent for it then. A strategy and an OpenScript run follow it as working through
+every way they learn of an order: that book, their own read of one order
+(`OrderGateway::order_status`), and a pushed or polled update, which carries the
+mark beside the broker's word (`OrderUpdate::still_working`; Nuvama pushes,
+5paisa is polled, the HDFC brokers send none). `/api/v1/orderstatus`, the
+books, the WebSocket and page events and Flow keep the web's word, `rejected`.
 
 A strategy exit whose order row cannot be written is not sent (P2-6): it
 could not be found again if its answer were lost.
@@ -277,8 +324,9 @@ In the order book:
   filled does not count by its details: nothing of it works, whichever order it
   is. One that filled in part counts, and so does one with the order's own tag.
   A fill that the order book leaves out is seen in the trade book. Such a row
-  without a tag counts, because at HDFC Sky, HDFC Securities, 5paisa and Nuvama
-  a refused cancel reads as rejected (the web's word) while the order works on.
+  without a tag counts, because "rejected" is not that certain at every broker:
+  a refused cancel may be shown that way while the order works on. At HDFC Sky,
+  HDFC Securities, 5paisa and Nuvama such a row reads as open.
 - **An XTS row judged to be another order** never counts.
 
 ## One sender per scalping position
@@ -364,34 +412,35 @@ that no longer reduces a position is refused there.
 
 ## Per adapter
 
-Marked: the readable refusals the adapter reports as `Refused`. Uncertain:
-the answers it reports as uncertain on purpose. Lost-reply tests (503,
-cut-off 200, 200 without an id, plus one readable refusal) are in
-`tests/it/broker_order_outcomes.rs` where named.
+Marked: the readable refusals the adapter reports as `Refused`, all of them
+subject to the shared check above. Uncertain: the answers it reports as
+uncertain on purpose. Lost-reply tests (503, cut-off 200, 200 without an id,
+plus one readable refusal) are in `tests/it/broker_order_outcomes.rs` where
+named.
 
 | Adapter | Marked refusals | Uncertain on purpose | Client tag |
 | --- | --- | --- | --- |
 | zerodha | Kite error envelope on a non-5xx | success with no `data`; tagged answers | per order, read back; a lost reply looked up by it for 2 s |
-| angel | `status: false` on a non-5xx | ambiguous replies | per order, read back |
+| angel | `status: false` on a non-5xx, a rate limit | ambiguous replies; an error that may belong to a placed order is looked up by its tag first | per order, read back |
 | aliceblue | the two refusal answers | success without an id | constant |
 | arrow | error envelope on a non-5xx | success without `orderNo` | none |
 | coindcx | a 4xx with a readable answer, or a 2xx whose body carries an explicit failure (the web's refusal over 200); a stop on spot, an option, a symbol not in the master, before sending | 5xx, a 403 web page, a 2xx without an id or an explicit failure; none is sent again (only a plain 429 is) | none |
 | definedge | non-success body on a non-5xx | success without an id, unreadable answer | none |
 | deltaexchange | `success: false` on a non-5xx, 403 IP block, spent quota | success without an id, undecodable `result` | none |
 | dhan | error body on a non-5xx | 2xx without `orderId` | none |
-| firstock | failure body on a non-5xx, plain-text rate limit | success without `orderNumber` (tested) | constant |
+| firstock | failure body on a non-5xx, plain-text rate limit (not on 5xx, 408, 499 or 3xx) | success without `orderNumber` (tested) | constant |
 | fivepaisa | `Status` non-zero, error answers on a non-5xx | success with no or zero `BrokerOrderID` (tested) | constant |
-| fyers | error envelope on a non-5xx | success without an id | constant |
+| fyers | error envelope on a non-5xx, exit-all included | success without an id | constant |
 | groww | readable refusal on a 2xx or 4xx (not 429) | 5xx, unreadable 2xx, success without an id | per order, not read back |
 | hdfcsecurities | error envelope on a non-5xx, connection never opened | transport failure after sending, success without an id | none |
 | hdfcsky | refusal on a non-5xx; LTP read is `before_send` | success without `oms_order_id` | per order, not read back |
-| iiflcapital | refusal on a non-5xx | throttle on a write, unreadable answer, success without an id | none |
+| iiflcapital | refusal on a non-5xx, its error code (`EC` and three digits) in a 2xx without an order id (with one it is accepted) | throttle on a write, unreadable answer, 408, success without an id | none |
 | indmoney | readable refusal on a non-5xx; quote read is `before_send` | "no order number", unreadable answer, success without an id | none |
 | kotak | `stat` not Ok on a non-5xx | success without `nOrdNo`, unreadable answer | per order `ig`, read back (`GuiOrdId`); a lost reply looked up by it for 2 s (`tests/it/broker_kotak_recovery.rs`) |
 | motilal | FAILURE envelope on a non-5xx; quote read is `before_send` | success without `uniqueorderid` | none |
 | mstock | `status: false` on a non-5xx | success without an id, empty answer (tested) | empty |
 | nubra | non-2xx on a non-5xx, repeated 429 | 2xx without `intentOrderId` (tested) | constant |
-| paytm | error envelope on a non-5xx | 5xx, unreadable 2xx, success without a number (tested) | none |
+| paytm | error envelope on a non-5xx | 5xx, 408, an answer that cannot be read (a web page), success without a number (tested) | none |
 | pocketful | error envelope on a non-5xx; client id and LTP reads are `before_send` | success without an id | none |
 | samco | Failure on a non-5xx; MPP quote is `before_send` | empty or unreadable answer, Success without `orderNumber` (tested) | none |
 | tradejini | `s` not ok on a non-5xx | `s: ok` without an id (tested) | none |

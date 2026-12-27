@@ -156,6 +156,9 @@ pub struct OrderUpdate {
     pub pending_quantity: i64,
     pub average_price: f64,
     pub rejection_reason: String,
+    /// The broker refused a cancel or a change of this order, shows that as
+    /// its status, and the order works on (`TaggedOrder::still_working`).
+    pub still_working: bool,
     /// The broker session this update came from (EV-02); 0 for updates not
     /// tied to a session (the sandbox). The bus does not deliver one from an
     /// earlier session.

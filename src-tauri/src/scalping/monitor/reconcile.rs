@@ -15,7 +15,7 @@ use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
     STILL_ON_ITS_WAY,
 };
-use crate::strategy::dispatch::RunMode;
+use crate::strategy::dispatch::{BookOrder, RunMode};
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 use std::collections::HashSet;
@@ -95,6 +95,23 @@ impl RiskMonitor {
             .collect()
     }
 
+    /// Fold one book row into an exit order. One that works on behind a
+    /// refused cancel or change keeps the stop waiting, while the trader's
+    /// order book says rejected: they are told once.
+    fn fold_exit(&self, p: &LegPass<'_>, child: &mut ExitChild, b: &BookOrder) {
+        fold_child(child, b);
+        if b.change_refused && child.state == ChildState::Working {
+            self.alert_once(
+                p.key,
+                &format!("change refused {}", b.order_id),
+                format!(
+                    "Scalping stop for {}: the broker refused a cancel or a change of exit order {} and shows the order as rejected, but it may still be working. The exit is not sent again, so that the position is not closed twice. Check the order at the broker: if it has ended and the position is still open, close the position yourself.",
+                    p.leg.symbol, b.order_id
+                ),
+            );
+        }
+    }
+
     /// An accepted order, an exit or the page's own: folded from the book
     /// or, once the book no longer shows it (a day order past the session, a
     /// book that dropped it), judged absent; never left working silently
@@ -118,7 +135,7 @@ impl RiskMonitor {
             }
             self.absence.forget(akey);
             let before = child.clone();
-            fold_child(child, b);
+            self.fold_exit(p, child, b);
             f.changed = *child != before;
             return f;
         }
@@ -175,7 +192,7 @@ impl RiskMonitor {
                 self.absence.forget(akey);
                 p.book.claim(&b.order_id);
                 child.order_id = Some(b.order_id.clone());
-                fold_child(child, b);
+                self.fold_exit(p, child, b);
                 f.changed = true;
             }
             // A sandbox order waits for a price before it is recorded: until

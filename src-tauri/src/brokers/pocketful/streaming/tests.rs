@@ -530,6 +530,7 @@ fn the_documented_order_update_is_one_event() {
             pending_quantity: 1,
             average_price: 0.0,
             rejection_reason: String::new(),
+            ..OrderUpdate::default()
         }]
     );
 }

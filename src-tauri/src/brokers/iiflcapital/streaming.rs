@@ -652,6 +652,7 @@ pub fn order_packet(d: &Value, symbols: &SymbolResolver) -> OrderUpdate {
             String::new()
         },
         order_status: status,
+        ..OrderUpdate::default()
     }
 }
 
@@ -686,6 +687,7 @@ pub fn trade_packet(d: &Value, symbols: &SymbolResolver) -> OrderUpdate {
         pending_quantity: 0,
         average_price: price,
         rejection_reason: String::new(),
+        ..OrderUpdate::default()
     }
 }
 

@@ -256,6 +256,7 @@ impl Api {
             return Err(by_broker(session_expired()));
         }
         let bytes = resp.bytes().await?;
+        crate::brokers::common::outcome::note_answer(status, &bytes);
         let v = if bytes.is_empty() {
             Value::Null
         } else {

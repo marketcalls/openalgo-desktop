@@ -280,6 +280,7 @@ impl KiteFeed {
             } else {
                 String::new()
             },
+            ..OrderUpdate::default()
         }
     }
 }

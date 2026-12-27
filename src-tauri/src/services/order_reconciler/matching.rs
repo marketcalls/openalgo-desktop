@@ -187,11 +187,9 @@ pub(super) fn filled_alike<'a>(
 }
 
 /// Whether a row reads as refused or taken back. That is no proof that the
-/// order has ended: at HDFC Sky, HDFC Securities, 5paisa and Nuvama a refused
-/// cancel or change reads as rejected while the order works on
-/// (`hdfcsky/mapping.rs` `known_status`, `hdfcsecurities/mapping.rs`
-/// `STATUS_MAP`, `fivepaisa/mapping.rs` and `nuvama/mapping.rs`
-/// `normalize_status`).
+/// order has ended: a broker may show a refused cancel or change as the
+/// order's own status. HDFC Sky, HDFC Securities, 5paisa and Nuvama do, and
+/// such a row of theirs reads as open here (`TaggedOrder::still_working`).
 fn withdrawn(r: &BookOrder) -> bool {
     matches!(
         r.status.trim(),

@@ -322,6 +322,24 @@ pub async fn get_order_book(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<O
     ))
 }
 
+/// The order book for the order reconciler: HDFC Sky shows a refused
+/// cancel or change as the order's status (`TaggedOrder::still_working`).
+pub(crate) async fn get_order_book_tagged(
+    b: &HdfcSkyBroker,
+    auth: &AuthToken,
+) -> Result<Vec<TaggedOrder>> {
+    let rows = raw_orders(b, auth).await?;
+    let shown = rows
+        .iter()
+        .filter(|r| r.is_object())
+        .map(|r| s(r, "order_status"));
+    Ok(mapping::map_orders(&rows, b.resolver())
+        .into_iter()
+        .zip(shown)
+        .map(|(order, shown)| TaggedOrder::shown_as(order, &shown))
+        .collect())
+}
+
 pub async fn get_trade_book(b: &HdfcSkyBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
     let v = b
         .call(Method::GET, "/oapi/v1/trades", auth, &[], true, None)

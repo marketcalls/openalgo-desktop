@@ -123,6 +123,7 @@ pub fn parse_order_update(text: &str, symbols: &SymbolResolver) -> Option<OrderU
         filled_quantity: filled,
         pending_quantity: (qty - filled).max(0),
         average_price: num(&["price_traded", "tradedPrice"]),
+        ..OrderUpdate::default()
     })
 }
 

@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 mod tagged;
 
+pub(crate) use tagged::{is_refused_change, working_status};
 pub use tagged::{Standing, TaggedOrder, TiedBy};
 
 /// One master-contract row; the name the adapters have always used.

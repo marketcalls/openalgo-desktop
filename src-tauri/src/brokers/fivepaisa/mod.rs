@@ -401,6 +401,12 @@ impl Broker for FivepaisaBroker {
         orders::get_order_book(self, auth).await.map_err(redact)
     }
 
+    async fn get_order_book_tagged(&self, auth: &AuthToken) -> Result<Vec<TaggedOrder>> {
+        orders::get_order_book_tagged(self, auth)
+            .await
+            .map_err(redact)
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await.map_err(redact)
     }
@@ -493,7 +499,7 @@ impl FivepaisaBroker {
             interval,
             move || {
                 let (core, auth) = (core.clone(), auth.clone());
-                async move { orders::get_order_book(&core, &auth).await }
+                async move { orders::get_order_book_tagged(&core, &auth).await }
             },
             order_poll::session_ends_on_auth,
         )?;

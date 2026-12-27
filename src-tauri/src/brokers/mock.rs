@@ -980,6 +980,7 @@ impl BrokerFeed for MockFeed {
                     pending_quantity: i("pending_quantity"),
                     average_price: f("average_price"),
                     rejection_reason: s("rejection_reason"),
+                    ..OrderUpdate::default()
                 })]
             }
             _ if v.get("auth") == Some(&serde_json::json!("denied")) => {

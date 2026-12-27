@@ -28,6 +28,7 @@ mod tests;
 
 use crate::brokers::common::http;
 use crate::brokers::common::mapping::{Exchange, Product};
+use crate::brokers::common::outcome;
 use crate::brokers::common::ratelimit::Pacer;
 use crate::brokers::common::streaming::{BrokerFeed, OrderFeed};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -79,13 +80,10 @@ pub const MAX_RETRIES: u32 = 3;
 /// Longest server-requested wait a read sleeps out before giving up.
 const MAX_RETRY_WAIT: Duration = Duration::from_secs(10);
 
-/// What a trader reads when IIFL answers an order write with a throttle
-/// (web `order_api._UNCONFIRMED_WRITE_MESSAGE`).
-pub const UNCONFIRMED_WRITE_MESSAGE: &str = "IIFL Capital did not confirm this request and asked for it to be tried again later. OpenAlgo did not send it again, because the first one may already have reached IIFL Capital. Check the order book before sending it again.";
-
-/// Marks the stand-in body `call` builds for an answer that was not JSON:
-/// such an answer says nothing about an order (LOG-08).
-pub(crate) const UNREADABLE: &str = "openalgo_unreadable";
+/// What a trader reads when IIFL's answer to an order write does not say
+/// what became of it (web `order_api._UNCONFIRMED_WRITE_MESSAGE`,
+/// openalgo#2910).
+pub const UNCONFIRMED_WRITE_MESSAGE: &str = "IIFL Capital did not confirm this request. OpenAlgo did not send it again, because the first one may already have reached IIFL Capital. Check the order book before sending it again.";
 
 pub struct IiflCapitalBroker {
     http: reqwest::Client,
@@ -185,17 +183,15 @@ impl IiflCapitalBroker {
                 .get("retry-after")
                 .and_then(|v| v.to_str().ok())
                 .and_then(|v| v.trim().parse::<f64>().ok());
-            if status.is_server_error() {
-                crate::brokers::common::outcome::note_server_error();
-            }
             let bytes = resp.bytes().await?;
-            let data: Value = serde_json::from_slice(&bytes).unwrap_or_else(|_| {
-                let mut v = serde_json::json!({
+            outcome::note_answer(status.as_u16(), &bytes);
+            let read_as = serde_json::from_slice::<Value>(&bytes);
+            let readable = read_as.is_ok();
+            let data = read_as.unwrap_or_else(|_| {
+                serde_json::json!({
                     "status": "error",
                     "message": String::from_utf8_lossy(&bytes[..bytes.len().min(300)]).to_string()
-                });
-                v[UNREADABLE] = Value::Bool(true);
-                v
+                })
             });
             let message = mapping::message_of(&data).unwrap_or_default();
             if mapping::is_rate_limited(status.as_u16(), &message) {
@@ -235,6 +231,20 @@ impl IiflCapitalBroker {
                     path.split('?').next().unwrap_or("")
                 );
                 return Err(session_expired());
+            }
+            if !read && (!readable || outcome::answer::is_no_answer(status.as_u16())) {
+                // A web page, an empty answer, a timeout or a server error
+                // says nothing about an order, a change or a cancel (LOG-08).
+                tracing::warn!(
+                    status = status.as_u16(),
+                    "IIFL Capital did not confirm an order write on {}",
+                    path.split('?').next().unwrap_or("")
+                );
+                return Err(if readable {
+                    outcome::in_doubt(UNCONFIRMED_WRITE_MESSAGE)
+                } else {
+                    AppError::uncertain(UNCONFIRMED_WRITE_MESSAGE, None)
+                });
             }
             return Ok((status, data));
         }

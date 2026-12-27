@@ -215,6 +215,7 @@ impl Rest {
             let resp = build().send().await?;
             let status = resp.status().as_u16();
             let text = resp.text().await?;
+            outcome::note_answer(status, text.as_bytes());
             let limited = is_limited(status, &text);
             let not_taken = status == 429 || (limited && effect == Effect::Read);
             if !not_taken {
@@ -223,7 +224,7 @@ impl Rest {
                 } else {
                     self.pacing.reset_strikes(clock);
                 }
-                if status >= 500 || (limited && effect == Effect::Write) {
+                if limited && effect == Effect::Write {
                     outcome::note_server_error();
                 }
                 let data = serde_json::from_str::<Value>(&text).ok();

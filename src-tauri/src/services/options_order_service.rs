@@ -55,9 +55,9 @@ fn order_body(req: &Value, leg: &Value, opt: &ResolvedOption, quantity: i64) -> 
 }
 
 /// Place one leg's chunks one after another, to the side decided once
-/// (`analyze`). After a chunk with no definite answer the rest are held
-/// back and answered as `splitorder` answers them (LOG-08 P1-5; the web
-/// keeps sending).
+/// (`analyze`). After a chunk whose answer was lost the rest are held back
+/// and answered as `splitorder` answers them (LOG-08 P1-5; the web keeps
+/// sending).
 async fn place_split(
     ctx: &AppState,
     analyze: bool,

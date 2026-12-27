@@ -491,6 +491,7 @@ impl ArrowOrderFeed {
                 String::new()
             },
             order_status: status,
+            ..OrderUpdate::default()
         })
     }
 }

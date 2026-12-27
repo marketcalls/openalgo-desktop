@@ -159,6 +159,7 @@ impl PocketfulOrderFeed {
                 float_of(record.get("average_trade_price"))
             },
             rejection_reason,
+            ..OrderUpdate::default()
         })
     }
 
