@@ -91,8 +91,8 @@ version.
 In a window at least 1280 pixels wide the side menu is open, with names. In a
 narrower window it shows only icons; rest the pointer on an icon to read its
 name. The button beside the OpenAlgo name at the top of the menu narrows it.
-To open it again, choose the logo in the same place. OpenAlgo remembers your
-choice.
+To open it again, choose the logo in the same place; a touch screen shows an
+icon there instead. OpenAlgo remembers your choice.
 
 ### Scroll bars
 

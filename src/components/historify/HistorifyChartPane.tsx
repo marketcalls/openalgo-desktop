@@ -365,7 +365,7 @@ export function HistorifyChartPane({
           'after:pointer-events-none after:absolute after:inset-0 after:z-20 after:border after:border-brand'
       )}
     >
-      <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-canvas px-2 [--tw-border-style:var(--rule-style)] [scrollbar-width:thin] max-md:h-[45px] max-md:pl-0 [&>*]:shrink-0">
+      <div className="flex h-10 shrink-0 items-center gap-1 overflow-x-auto border-b border-line bg-canvas px-2 [--tw-border-style:var(--rule-style)] max-md:h-[45px] max-md:pl-0 [&>*]:shrink-0">
         {phoneLeading ? <div className="flex md:hidden">{phoneLeading}</div> : null}
         <Popover open={pickerOpen} onOpenChange={setPickerOpen}>
           <PopoverTrigger asChild>

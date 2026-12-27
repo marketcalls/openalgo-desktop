@@ -847,13 +847,18 @@
   color-scheme: dark;
 }
 
-* {
-  scrollbar-width: thin;
-  scrollbar-color: transparent transparent;
-}
+/* Only where both properties work. Safari 18.2 to 26.1 (macOS 15) knows
+   scrollbar-width alone, and setting it switches off the ::-webkit-scrollbar
+   rules below, so the bars there would never hide. */
+@supports (scrollbar-color: auto) {
+  * {
+    scrollbar-width: thin;
+    scrollbar-color: transparent transparent;
+  }
 
-[data-scrolling] {
-  scrollbar-color: rgb(113 122 143 / 0.6) transparent;
+  [data-scrolling] {
+    scrollbar-color: rgb(113 122 143 / 0.6) transparent;
+  }
 }
 
 *::-webkit-scrollbar {
@@ -877,6 +882,13 @@
 [data-scrolling]::-webkit-scrollbar-thumb,
 [data-scrolling] > body::-webkit-scrollbar-thumb,
 *::-webkit-scrollbar-thumb:hover {
+  background: rgb(113 122 143 / 0.6);
+  background-clip: content-box;
+}
+
+/* A dropdown's list is a window of its own on Windows and Linux. Chromium
+   copies this rule into it, where nothing marks a bar as in use. */
+select::-webkit-scrollbar-thumb {
   background: rgb(113 122 143 / 0.6);
   background-clip: content-box;
 }

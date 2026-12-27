@@ -94,6 +94,6 @@ export const CHART = cn('py-3 xl:py-4', INSET)
  * and the hairline under the strip, which a TabsList draws for itself.
  */
 export const TAB_STRIP = cn(
-  'bg-surface overflow-x-auto px-1 pb-px [scrollbar-width:thin] xl:px-2',
+  'bg-surface overflow-x-auto px-1 pb-px xl:px-2',
   "after:pointer-events-none after:sticky after:right-0 after:z-[1] after:w-12 after:flex-none after:bg-linear-to-l after:from-surface after:to-transparent after:content-['']"
 )

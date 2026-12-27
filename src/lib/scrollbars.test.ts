@@ -13,10 +13,20 @@ function layOut(element: HTMLElement, sizes: Record<string, number>) {
   }
 }
 
-function movePointer(x: number, pointerType = 'mouse') {
-  const event = new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: 50 })
+interface Pointer {
+  type?: 'pointermove' | 'pointerover'
+  y?: number
+  pointerType?: string
+  target?: Element
+}
+
+function movePointer(
+  x: number,
+  { type = 'pointermove', y = 50, pointerType = 'mouse', target = list }: Pointer = {}
+) {
+  const event = new MouseEvent(type, { bubbles: true, clientX: x, clientY: y })
   Object.defineProperty(event, 'pointerType', { value: pointerType })
-  list.dispatchEvent(event)
+  target.dispatchEvent(event)
 }
 
 const shown = (element: Element) => element.hasAttribute('data-scrolling')
@@ -80,6 +90,46 @@ describe('showScrollbarsInUse', () => {
     expect(shown(list)).toBe(false)
   })
 
+  it("shows the page's own bar while the mouse is at the edge of the window", () => {
+    const page = document.documentElement
+    layOut(page, {
+      clientWidth: window.innerWidth - 10,
+      clientHeight: window.innerHeight,
+      scrollWidth: window.innerWidth - 10,
+      scrollHeight: 5000,
+    })
+    // Scrolled far down, so the page's box is above the window.
+    page.getBoundingClientRect = () => new DOMRect(0, -4000, window.innerWidth - 10, 5000)
+    try {
+      movePointer(window.innerWidth - 5, { target: page })
+      vi.advanceTimersByTime(SCROLLBAR_HIDE_MS * 5)
+      expect(shown(page)).toBe(true)
+    } finally {
+      for (const own of [
+        'clientWidth',
+        'clientHeight',
+        'scrollWidth',
+        'scrollHeight',
+        'getBoundingClientRect',
+      ]) {
+        Reflect.deleteProperty(page, own)
+      }
+    }
+  })
+
+  it('shows a bar at the foot of a list that scrolls sideways', () => {
+    layOut(list, { clientWidth: 200, clientHeight: 90, scrollWidth: 900, scrollHeight: 90 })
+    movePointer(100, { y: 95 })
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
+    expect(shown(list)).toBe(true)
+  })
+
+  it('sees a mouse that only reports that it came over the list', () => {
+    movePointer(195, { type: 'pointerover' })
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
+    expect(shown(list)).toBe(true)
+  })
+
   it('sees a mouse that is flicked to the bar and stops there', () => {
     movePointer(100)
     vi.advanceTimersByTime(1)
@@ -111,7 +161,7 @@ describe('showScrollbarsInUse', () => {
   })
 
   it('leaves a finger at the edge alone', () => {
-    movePointer(195, 'touch')
+    movePointer(195, { pointerType: 'touch' })
     vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(false)
   })
@@ -123,16 +173,37 @@ describe('showScrollbarsInUse', () => {
     stop()
     expect(shown(list)).toBe(false)
     list.dispatchEvent(new Event('scroll'))
+    movePointer(195)
+    movePointer(195, { type: 'pointerover' })
+    vi.advanceTimersByTime(MOUSE_CHECK_MS)
     expect(shown(list)).toBe(false)
   })
 })
 
+const css = () => readFileSync('src/index.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
+
 // Neither jsdom nor Chromium draws this: Chromium follows scrollbar-color, and
 // Safari's engine styles the page's own bar from <body>, not from the marked <html>.
 it("the rule that draws a bar in use also names the page's own bar for Safari", () => {
-  const css = readFileSync('src/index.css', 'utf8').replace(/\/\*[\s\S]*?\*\//g, '')
-  const drawn = /([^{}]*)\{\s*background: rgb\(113 122 143 \/ 0\.6\)/.exec(css)?.[1] ?? ''
+  const drawn = /([^{}]*)\{\s*background: rgb\(113 122 143 \/ 0\.6\)/.exec(css())?.[1] ?? ''
   const selectors = drawn.split(',').map((selector) => selector.trim())
   expect(selectors).toContain('[data-scrolling]::-webkit-scrollbar-thumb')
   expect(selectors).toContain('[data-scrolling] > body::-webkit-scrollbar-thumb')
+})
+
+// Safari 18.2 to 26.1 has scrollbar-width without scrollbar-color, and setting it
+// there switches every ::-webkit-scrollbar rule off: no bar would ever hide.
+it('thins the bars only where their colour can be set too', () => {
+  const outside = css().replace(
+    /@supports \(scrollbar-color: auto\) \{(?:[^{}]*\{[^{}]*\})*\s*\}/,
+    ''
+  )
+  expect(outside).not.toBe(css())
+  expect(outside).not.toMatch(/scrollbar-width: (?!none)/)
+  expect(outside).not.toContain('scrollbar-color')
+})
+
+// Chromium copies the select's own rule into the list's window, out of reach of the marks.
+it("keeps the bar of a dropdown's list drawn", () => {
+  expect(css()).toMatch(/select::-webkit-scrollbar-thumb \{\s*background: rgb\(/)
 })

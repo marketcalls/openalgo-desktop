@@ -528,7 +528,7 @@ and send commands.
 - A side menu with every page, a top bar with your broker and the mode, and a
   menu of its own on a phone
 - Light and dark themes with accent colors, and a look of its own in analyzer
-  mode: dark petrol blue with cyan and a striped tape along the top
+  mode: dark petrol blue with cyan and dashed lines
 - Opens in the app's own window, and in any browser on the same computer
 
 ## Supported Platforms

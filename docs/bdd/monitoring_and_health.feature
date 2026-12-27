@@ -241,8 +241,8 @@ Feature: Health, diagnostics and logs
     Then it is still open
 
   # Source: src/lib/scrollbars.ts
-  # Test: src/lib/scrollbars.test.ts
   # Test: e2e/scrollbars.spec.ts "the page's scrollbar shows while it scrolls and hides again"
+  # Test: src/lib/scrollbars.test.ts "shows the page's own bar while the mouse is at the edge of the window"
   # Test: e2e/scrollbars.spec.ts "a mouse at the edge finds a hidden scrollbar and keeps it"
   @FR-APP-39
   Scenario: A scroll bar shows only while it is in use
