@@ -604,18 +604,23 @@ async fn stop_loss_states_round_trip_with_validation() {
     let want = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "mode": "live", "side": "BUY",
         "entry_price": 100.5, "quantity": 65, "initial_sl": 95.0, "trailing_enabled": true, "trailing_step": 2.0,
         "highest_price": null, "lowest_price": null, "current_sl": null, "target": 120.0, "is_active": true});
-    assert_eq!(b, json!({"status": "success", "data": want}));
+    // The row as the web lists it, with what this page alone shows
+    // (`scalping::watched`).
+    let page_only = |row: &mut Value| {
+        let fields = row.as_object_mut().unwrap();
+        assert!(fields.remove("watched").is_some());
+        assert_eq!(fields.remove("last_price_at"), Some(Value::Null));
+    };
+    let mut saved = b.clone();
+    page_only(&mut saved["data"]);
+    assert_eq!(saved, json!({"status": "success", "data": want}));
     let (_, b) = call(
         &h,
         req(Method::GET, "/scalping/api/sl", None, Some(&cookie), None),
     )
     .await;
-    // The row as the web lists it, with what this page alone shows
-    // (`scalping::watched`).
     let mut listed = b.clone();
-    let row = listed["data"][0].as_object_mut().unwrap();
-    assert!(row.remove("watched").unwrap().is_boolean());
-    assert_eq!(row.remove("last_price_at"), Some(Value::Null));
+    page_only(&mut listed["data"][0]);
     assert_eq!(listed, json!({"status": "success", "data": [want]}));
     // Another mode does not see it.
     h.analyze(true);

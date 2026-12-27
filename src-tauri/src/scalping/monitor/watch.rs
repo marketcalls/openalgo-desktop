@@ -17,7 +17,7 @@
 //!
 //! Nothing waits for it: a feed can take 45 s to answer one contract, so a
 //! sync installs the saved stops and leaves the asking here, and each
-//! contract asked for again has an ask of its own. A contract is never
+//! contract has an ask of its own. A contract is never
 //! asked for while an ask or a release of it is under way (`Watches::busy`),
 //! so the feed counts it once.
 
@@ -40,7 +40,8 @@ const LOOK_EVERY: Duration = POLL_EVERY;
 const TELL_NOT_TAKEN: Duration = Duration::from_secs(30);
 const TELL_DOWN: Duration = Duration::from_secs(60);
 
-/// How long the page shows a contract as watched while its first ask waits.
+/// How long the page shows it as not known yet while a contract's first ask
+/// waits for the feed's answer.
 const FIRST_ANSWER: Duration = Duration::from_secs(5);
 
 /// Most contracts a notice names.
@@ -71,7 +72,9 @@ pub type WatchSink = Arc<dyn Fn(WatchNotice) + Send + Sync>;
 /// Why a contract has no prices.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Why {
-    /// The feed does not carry it.
+    /// The feed was asked for it and has not answered yet.
+    Unanswered,
+    /// The feed did not take it.
     NotTaken,
     /// The connection that carries it is down and being opened again.
     Down,
@@ -103,7 +106,7 @@ impl Gap {
     /// When the trader is told.
     fn tell_at(&self) -> Instant {
         match self.why {
-            Why::NotTaken => self.since + TELL_NOT_TAKEN,
+            Why::Unanswered | Why::NotTaken => self.since + TELL_NOT_TAKEN,
             Why::Down => self.since + TELL_DOWN,
             Why::Ended(_) => self.since,
         }
@@ -160,8 +163,7 @@ impl Watches {
 /// The work one look found.
 #[derive(Default)]
 struct Look {
-    /// Each asked for in one call.
-    asks: Vec<Vec<Key>>,
+    asks: Vec<Key>,
     release: Vec<Key>,
     notice: Option<WatchNotice>,
     /// How long nothing more is due.
@@ -170,14 +172,15 @@ struct Look {
 
 /// What ended in the watcher's own tasks.
 enum Done {
-    Asked { keys: Vec<Key>, taken: Vec<Key> },
+    Asked { key: Key, taken: bool },
     Released(Vec<Key>),
     Told,
 }
 
-async fn ask(src: Arc<dyn PriceSource>, keys: Vec<Key>) -> Done {
-    let taken = src.subscribe(&keys).await;
-    Done::Asked { keys, taken }
+async fn ask(src: Arc<dyn PriceSource>, key: Key) -> Done {
+    let taken = src.subscribe(std::slice::from_ref(&key)).await;
+    let taken = taken.contains(&key);
+    Done::Asked { key, taken }
 }
 
 async fn release(src: Arc<dyn PriceSource>, keys: Vec<Key>) -> Done {
@@ -199,8 +202,8 @@ pub(super) async fn watch(
     loop {
         let Some(m) = weak.upgrade() else { break };
         let look = m.look(src.as_ref(), !telling);
-        for keys in look.asks {
-            work.spawn(ask(src.clone(), keys));
+        for key in look.asks {
+            work.spawn(ask(src.clone(), key));
         }
         if !look.release.is_empty() {
             work.spawn(release(src.clone(), look.release));
@@ -245,7 +248,7 @@ impl Inner {
                     match self.watch.gaps.get_mut(&key) {
                         Some(gap) => gap.refused(now),
                         None => {
-                            self.watch.gaps.insert(key, Gap::new(now, Why::NotTaken));
+                            self.watch.gaps.insert(key, Gap::new(now, Why::Unanswered));
                         }
                     }
                     continue;
@@ -260,29 +263,20 @@ impl Inner {
         }
     }
 
-    /// The contracts to ask for now: those never asked for in one ask, each
-    /// refused before in one of its own.
-    fn plan_asks(&mut self, wanted: &HashSet<Key>, now: Instant) -> Vec<Vec<Key>> {
-        let (mut first, mut asks) = (Vec::new(), Vec::new());
-        for key in wanted {
-            if self.subscribed.contains(key) || self.watch.busy.contains(key) {
-                continue;
-            }
-            match self.watch.gaps.get(key) {
-                None => {
-                    self.watch
-                        .gaps
-                        .insert(key.clone(), Gap::new(now, Why::NotTaken));
-                    first.push(key.clone());
-                }
-                Some(gap) if gap.next <= now => asks.push(vec![key.clone()]),
-                Some(_) => {}
-            }
+    /// The contracts to ask for now, each in an ask of its own: one the feed
+    /// does not answer for says nothing about the others.
+    fn plan_asks(&mut self, wanted: &HashSet<Key>, now: Instant) -> Vec<Key> {
+        let watch = &mut self.watch;
+        let due = |key: &&Key| {
+            let waits = watch.gaps.get(*key).is_some_and(|gap| gap.next > now);
+            !waits && !self.subscribed.contains(*key) && !watch.busy.contains(*key)
+        };
+        let asks: Vec<Key> = wanted.iter().filter(due).cloned().collect();
+        for key in &asks {
+            let first = || Gap::new(now, Why::Unanswered);
+            watch.gaps.entry(key.clone()).or_insert_with(first);
         }
-        if !first.is_empty() {
-            asks.push(first);
-        }
-        self.watch.busy.extend(asks.iter().flatten().cloned());
+        watch.busy.extend(asks.iter().cloned());
         asks
     }
 
@@ -325,7 +319,7 @@ impl Inner {
 
     /// Every contract streams and a notice may still be open: withdraw it.
     fn all_watched(&mut self) -> bool {
-        if self.watch.quiet || !self.stops_read || !self.watch.gaps.is_empty() {
+        if self.watch.quiet || self.stops_read != Some(true) || !self.watch.gaps.is_empty() {
             return false;
         }
         self.watch.told.clear();
@@ -418,14 +412,12 @@ impl RiskMonitor {
         let now = Instant::now();
         let mut inner = self.inner.lock();
         match done {
-            Done::Asked { keys, taken } => {
-                for key in keys {
-                    inner.watch.busy.remove(&key);
-                    if taken.contains(&key) {
-                        inner.subscribed.insert(key);
-                    } else if let Some(gap) = inner.watch.gaps.get_mut(&key) {
-                        gap.refused(now);
-                    }
+            Done::Asked { key, taken } => {
+                inner.watch.busy.remove(&key);
+                if taken {
+                    inner.subscribed.insert(key);
+                } else if let Some(gap) = inner.watch.gaps.get_mut(&key) {
+                    gap.refused(now);
                 }
             }
             Done::Released(keys) => {
@@ -442,8 +434,8 @@ impl RiskMonitor {
     pub(super) async fn watch_once(&self) {
         let Some(src) = &self.prices else { return };
         let look = self.look(src.as_ref(), false);
-        for keys in look.asks {
-            let done = ask(src.clone(), keys).await;
+        let asks = look.asks.into_iter().map(|key| ask(src.clone(), key));
+        for done in futures_util::future::join_all(asks).await {
             self.fold_done(done);
         }
         if !look.release.is_empty() {
@@ -486,8 +478,10 @@ impl RiskMonitor {
             .any(|((s, e), _)| self.symbols.by_symbol(e, s).is_none())
         {
             "The contract is not in your broker's instrument list. Download the master contract again.".to_string()
-        } else {
+        } else if due.iter().any(|(_, why)| *why == Why::NotTaken) {
             "Your broker's live price feed did not take the contract. It may be full: close option chains and watchlists you do not need.".to_string()
+        } else {
+            "Your broker's live price feed has not answered yet.".to_string()
         };
         format!(
             "Scalping stop not watched: {}. {} Without live prices the stop-loss, target and trailing do not work, and no exit is sent. {} Until then watch the position yourself, and close it from the Scalping page or at your broker if you need to.",
@@ -498,24 +492,28 @@ impl RiskMonitor {
     }
 
     /// Whether a stop's prices are followed now, as the page shows it, and
-    /// when the last one came. A stop saved a moment ago counts as watched
-    /// while its contract is asked for the first time.
-    pub fn watching(&self, key: &str) -> (bool, Option<i64>) {
+    /// when the last one came. `None` is not known yet, and never counts as
+    /// watched: a stop saved a moment ago was not read yet, or the feed has
+    /// not answered the first ask for its contract. A connection known to be
+    /// down is not watched at once, long before the trader is alerted.
+    pub fn watching(&self, key: &str) -> (Option<bool>, Option<i64>) {
         let running = self.is_running();
         let now = Instant::now();
         let inner = self.inner.lock();
         let Some(leg) = inner.states.get(key) else {
-            return (running && inner.stops_read, None);
+            let unread = inner.stops_read == Some(false);
+            return ((!running || unread).then_some(false), None);
         };
         let symkey: Key = (leg.sl.symbol.clone(), leg.sl.exchange.clone());
         let taken = inner.subscribed.contains(&symkey);
         let watched = match inner.watch.gaps.get(&symkey) {
-            None => taken || !expired(&symkey.0, &symkey.1, self.clock.now()),
-            Some(gap) if taken => now < gap.tell_at(),
-            Some(gap) => gap.refusals == 0 && now < gap.since + FIRST_ANSWER,
+            None if taken => Some(true),
+            Some(gap) if taken => Some(!matches!(gap.why, Why::Down | Why::Ended(_))),
+            None => expired(&symkey.0, &symkey.1, self.clock.now()).then_some(false),
+            Some(gap) => (gap.refusals > 0 || now >= gap.since + FIRST_ANSWER).then_some(false),
         };
         let last = leg.priced.map(|(at, _)| at.timestamp_millis());
-        (running && watched, last)
+        (if running { watched } else { Some(false) }, last)
     }
 }
 

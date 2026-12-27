@@ -621,9 +621,10 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 /// What the page reads when the saved stops cannot be read.
 pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
 
-/// A stop as the page lists it: the web's fields, whether its prices are
-/// followed now (`watched`), and when the last one came (`last_price_at`,
-/// epoch milliseconds or null).
+/// A stop as the page shows it, in the list and in the answer to a save: the
+/// web's fields, whether its prices are followed now (`watched`, null while
+/// that is not known yet), and when the last one came (`last_price_at`, epoch
+/// milliseconds or null).
 fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
     let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
     let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
@@ -741,8 +742,8 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let trailed = monitor.trailed(&u.mode, &u.symbol, &u.exchange, &u.product);
     match ctx.scalping.store.upsert_trailed_sl(&u, trailed.as_ref()) {
         Ok(row) => {
-            ctx.scalping.monitor.request_sync();
-            Reply::ok(json!({"status": "success", "data": row.to_dict()}))
+            monitor.request_sync();
+            Reply::ok(json!({"status": "success", "data": listed_stop(ctx, &row)}))
         }
         Err(e) => {
             tracing::error!("Scalping stop for {} could not be saved: {}", u.symbol, e);

@@ -275,8 +275,8 @@ struct Inner {
     watch: watch::Watches,
     /// When an entry last went out on a leg that has a stop (`leftover`).
     entered: HashMap<String, DateTime<Utc>>,
-    /// The saved stops were read, and the last read did not fail.
-    stops_read: bool,
+    /// Whether the last read of the saved stops went well; `None` before it.
+    stops_read: Option<bool>,
     /// The legs someone is sending for, a stop's exit worker or a Close.
     /// Only its `closing::Claim` removes the marker: a sync that drops or
     /// replaces the stop never frees it.
@@ -537,7 +537,7 @@ impl RiskMonitor {
             attempts.retain(|k, _| inflight.contains_key(k));
             inner.loaded = false;
             inner.prune(self.clock.now());
-            inner.stops_read = false;
+            inner.stops_read = None;
             let asked = inner.watch.end();
             inner.subscribed.drain().chain(asked).collect()
         };
@@ -720,7 +720,7 @@ impl RiskMonitor {
         .await
         .map_err(|e| e.to_string())
         .and_then(|r| r.map_err(|e| e.to_string()));
-        self.inner.lock().stops_read = read.is_ok();
+        self.inner.lock().stops_read = Some(read.is_ok());
         match read {
             Ok(rows) => Some(StopsRead { rows, clears }),
             Err(e) => {

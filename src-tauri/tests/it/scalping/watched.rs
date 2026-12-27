@@ -10,7 +10,7 @@ use openalgo_desktop_lib::brokers::common::streaming::{
 };
 use openalgo_desktop_lib::brokers::mock::MockFeed;
 use openalgo_desktop_lib::events::SessionEndReason;
-use openalgo_desktop_lib::scalping::monitor::WatchNotice;
+use openalgo_desktop_lib::scalping::monitor::{slkey, WatchNotice};
 use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
 use openalgo_desktop_lib::services::health_service;
 use openalgo_desktop_lib::strategy::tick_feed::Streaming;
@@ -240,6 +240,57 @@ async fn a_contract_without_an_answer_holds_up_no_other_save() {
     w.mon.request_sync();
     assert!(within(Duration::from_secs(1), || !w.feed.holds(OPT)).await);
     assert_eq!(w.mon.leg_count(), 1);
+    w.mon.stop().await;
+}
+
+/// Whether the page shows the stop on `symbol` as watched.
+fn shown(w: &W, symbol: &str) -> Value {
+    json!(w.mon.watching(&slkey("live", symbol, "NFO", "MIS")).0)
+}
+
+/// One contract the feed does not answer for says nothing about the others:
+/// each is asked for on its own, and the trader reads which one it is and that
+/// there is no answer yet, not that the feed refused it.
+#[tokio::test(start_paused = true)]
+async fn a_contract_without_an_answer_leaves_the_other_stops_watched() {
+    let w = moody();
+    w.feed.hangs.lock().insert(key(OTHER));
+    w.store.upsert_sl(&stop_on(OPT)).unwrap();
+    w.store.upsert_sl(&stop_on(OTHER)).unwrap();
+    w.mon.start();
+    secs(6).await;
+    assert_eq!(w.mon.subscribed(), [key(OPT)]);
+    assert_eq!(
+        (shown(&w, OPT), shown(&w, OTHER)),
+        (json!(true), json!(false))
+    );
+    secs(30).await;
+    let told = w.alerts.lock().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains(OTHER) && !told[0].contains(OPT),
+        "{told:?}"
+    );
+    assert!(told[0].contains("has not answered"), "{told:?}");
+    w.mon.stop().await;
+}
+
+/// The page does not call a stop watched while the connection that carries its
+/// prices is known to be down. The alert waits a minute: most come back.
+#[tokio::test(start_paused = true)]
+async fn a_stop_is_not_watched_while_its_connection_is_down() {
+    let w = moody();
+    w.store.upsert_sl(&stop_on(OPT)).unwrap();
+    w.mon.start();
+    secs(3).await;
+    assert_eq!(shown(&w, OPT), json!(true));
+    *w.feed.streams.lock() = Streaming::Down;
+    secs(3).await;
+    assert_eq!(shown(&w, OPT), json!(false));
+    assert!(w.alerts.lock().is_empty());
+    *w.feed.streams.lock() = Streaming::Live;
+    secs(3).await;
+    assert_eq!(shown(&w, OPT), json!(true));
     w.mon.stop().await;
 }
 
@@ -629,5 +680,52 @@ async fn the_page_is_told_which_stops_are_watched() {
     // With the monitor at rest nothing is watched.
     mon.stop().await;
     assert_eq!(list().await[0].0, json!(false));
+    h.shutdown().await;
+}
+
+/// A stop reads as watched only once the feed took its contract, in the answer
+/// to its save as in the list: until the feed has answered nobody knows
+/// (null), and while it refuses the contract the stop is not watched.
+#[tokio::test]
+async fn a_saved_stop_is_not_called_watched_before_the_feed_took_it() {
+    let h = H::new().await;
+    let (cookie, csrf) = session(&h);
+    let mon = h.ctx.scalping.monitor.clone();
+    wait_for(|| mon.is_running()).await;
+    let full = |s: &FeedSubscription| (s.symbol == OPT).then(|| "The feed is full.".to_string());
+    h.ctx.websocket.set_refusal(Some(Arc::new(full)));
+    let save = || async {
+        let stop = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS", "side": "BUY",
+            "quantity": 65, "entry_price": 100, "initial_sl": 95});
+        let (c, t) = (Some(&*cookie), Some(&*csrf));
+        let (s, b) = call(&h, req(Method::POST, "/scalping/api/sl", Some(stop), c, t)).await;
+        assert_eq!(s, StatusCode::OK, "{b}");
+        let saved = b["data"].as_object().cloned().unwrap_or_default();
+        assert_eq!(saved.get("last_price_at"), Some(&Value::Null), "{b}");
+        saved.get("watched").cloned()
+    };
+    let listed = |wanted: bool| {
+        let (h, cookie, mon) = (&h, &cookie, &mon);
+        async move {
+            for _ in 0..400 {
+                let r = req(Method::GET, "/scalping/api/sl", None, Some(cookie), None);
+                let watched = call(h, r).await.1["data"][0]["watched"].clone();
+                let taken = !mon.subscribed().is_empty();
+                assert!(taken || watched != json!(true), "nobody watches it");
+                if watched == json!(wanted) {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("the list never said watched: {wanted}");
+        }
+    };
+    assert_eq!(save().await, Some(Value::Null), "nobody has asked yet");
+    listed(false).await;
+    assert_eq!(save().await, Some(json!(false)));
+    // It is asked for again after 5 seconds.
+    h.ctx.websocket.set_refusal(None);
+    listed(true).await;
+    assert_eq!(save().await, Some(json!(true)));
     h.shutdown().await;
 }

@@ -111,7 +111,9 @@ monitor inside the app checks every price for every protected position:
   watched: ..." appears once on the Health page, with the reason and what to
   do, about 30 seconds after a contract could not be subscribed, a minute
   after the feed went down, and at once when the broker refused or ended the
-  feed. It goes away by itself once the prices are back.
+  feed. It goes away by itself once the prices are back. The page does not
+  wait that long: it shows a stop as watched only once the feed has taken its
+  contract, and as not watched as soon as the price connection is down.
 - Trailing changes are pushed to the page and saved, at most every 1.5
   seconds; a move within that time is saved at the end of it, and at once
   when you sign out or quit. A stop you change meanwhile is never
