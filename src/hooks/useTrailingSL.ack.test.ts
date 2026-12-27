@@ -164,7 +164,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
   })
 
   it("never shows one mode's stops in the other, not even when the read after the switch fails", async () => {
-    api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow], mode: 'analyze' })
     const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
       initialProps: { mode: 'analyzer' as AppMode },
     })
@@ -175,6 +175,20 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(result.current.slMap).toEqual({})
     await waitFor(() => expect(result.current.slUnavailable).toBe(true))
     expect(result.current.slMap).toEqual({})
+  })
+
+  it('never takes the list of the other mode, not even an empty one', async () => {
+    const { result } = await mounted([savedRow])
+    await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
+    // Another program switched OpenAlgo, and the page does not know yet.
+    const sandboxStop = { ...savedRow, symbol: 'NIFTY28OCT2625000PE' }
+    for (const data of [[sandboxStop], []]) {
+      api.getSLStates.mockResolvedValue({ status: 'success', data, mode: 'analyze' })
+      await act(async () => events.refresh())
+      expect(Object.keys(result.current.slMap)).toEqual([key])
+      expect(result.current.slUnavailable).toBe(true)
+    }
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('drops a list that was on its way when the mode changed', async () => {
@@ -190,9 +204,40 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
     rerender({ mode: 'live' })
     await waitFor(() => expect(api.getSLStates).toHaveBeenCalledTimes(2))
-    await act(async () => late({ status: 'success', data: [savedRow] }))
+    await act(async () => late({ status: 'success', data: [savedRow], mode: 'analyze' }))
     expect(result.current.slMap).toEqual({})
   })
+
+  it.each(['a save', 'a removal'])(
+    'keeps to the mode shown by the time %s is answered',
+    async (request) => {
+      api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow], mode: 'live' })
+      const { result, rerender } = renderHook(({ mode }) => useTrailingSL(mode), {
+        initialProps: { mode: 'live' as AppMode },
+      })
+      await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
+      let answer: (value: unknown) => void = () => {}
+      const pending = new Promise((resolve) => {
+        answer = resolve
+      })
+      api.saveSL.mockReturnValue(pending)
+      api.deleteSL.mockReturnValue(pending)
+      const { setSL, clearSL } = result.current
+      const asked = request === 'a save' ? setSL(stop) : clearSL(stop.symbol, 'NFO', 'NRML')
+
+      const sandboxKey = 'NFO:NIFTY28OCT2625000PE:NRML'
+      const sandboxStop = { ...savedRow, symbol: 'NIFTY28OCT2625000PE' }
+      api.getSLStates.mockResolvedValue({ status: 'success', data: [sandboxStop], mode: 'analyze' })
+      rerender({ mode: 'analyzer' })
+      await waitFor(() => expect(result.current.slMap[sandboxKey]).toBeDefined())
+      await act(async () => {
+        answer({ status: 'success', data: savedRow })
+        await asked
+      })
+      expect(Object.keys(result.current.slMap)).toEqual([sandboxKey])
+      expect(result.current.slUnavailable).toBe(false)
+    }
+  )
 })
 
 describe('useTrailingSL and the mode the stops are for', () => {
@@ -214,7 +259,7 @@ describe('useTrailingSL and the mode the stops are for', () => {
   })
 
   it('names the mode shown when it saves and removes a stop', async () => {
-    api.getSLStates.mockResolvedValue({ status: 'success', data: [] })
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [], mode: 'analyze' })
     const { result } = renderHook(() => useTrailingSL('analyzer'))
     api.saveSL.mockResolvedValue({ status: 'success', data: savedRow })
     api.deleteSL.mockResolvedValue({ status: 'success', deleted: true })

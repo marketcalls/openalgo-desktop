@@ -15,9 +15,10 @@
  * port mirror its logic). Long legs (BUY) trail with the stop below price; short
  * legs (SELL) mirror it.
  */
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useInsertionEffect, useRef, useState } from 'react'
 import { scalpingApi } from '@/api/scalping'
 import { followStoredMode, MODE_NAME, modeRefusal, requestMode } from '@/lib/scalpingMode'
+import { isBookOf } from '@/lib/trading/bookMode'
 import type { AppMode } from '@/stores/themeStore'
 import type {
   ScalpingAction,
@@ -165,6 +166,13 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
   // the stops last shown and is marked out of date, never shown as empty.
   const [slUnavailable, setSlUnavailable] = useState(false)
 
+  // Desktop: the mode the page shows by the time an answer arrives. A stop of
+  // the other one protects nothing on it.
+  const shownRef = useRef(shown)
+  useInsertionEffect(() => {
+    shownRef.current = shown
+  })
+
   const warnedRef = useRef(false)
   const requests = useRequestGeneration()
   // Load active SL states for display. Fully event-driven — refreshed when the
@@ -176,7 +184,7 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
       .getSLStates()
       .then((resp) => {
         if (!requests.isCurrent(token)) return
-        if (resp.status !== 'success') {
+        if (resp.status !== 'success' || !isBookOf(resp, shownRef.current)) {
           setSlUnavailable(true)
           return
         }
@@ -224,6 +232,7 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
       try {
         const resp = await scalpingApi.saveSL({ ...toBackend(sl), mode })
         if (resp.status !== 'success') throw new Error(resp.message)
+        if (mode !== requestMode(shownRef.current)) return true
         const saved = resp.data ? fromBackend(resp.data) : sl
         setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: saved }))
         return true

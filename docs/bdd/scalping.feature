@@ -238,6 +238,39 @@ Feature: The scalping terminal
     Then no order is sent to the broker
     And the page says that One-Click is off now
 
+  # Source: src/lib/trading/bookMode.ts
+  # Test: src/pages/Scalping.stops.test.tsx "is never the sandbox under Live, so its Close is no real order"
+  # Test: src/pages/Scalping.stops.test.tsx "has no %s of the other mode"
+  # Test: src/pages/Scalping.stops.test.tsx "is not widened by the scalping list of the other mode"
+  # Test: src/hooks/useTrailingSL.ack.test.ts "never takes the list of the other mode, not even an empty one"
+  # Test: src-tauri/tests/it/scalping_page.rs "the_scalping_list_and_the_stops_name_their_mode"
+  @FR-SCL-43
+  Scenario: A sandbox position never stands on the page in Live mode
+    Given OpenAlgo was switched to Analyzer elsewhere while the page still shows Live
+    When the page reads its positions and is told of the switch only afterwards
+    And OpenAlgo goes back to Live, where nothing is held
+    Then the sandbox position is not on the page
+    And no order is sent to the broker
+
+  # Source: src/hooks/useModePeriod.ts
+  # Test: src/pages/Scalping.stops.test.tsx "is read again after a mode change before a Close is possible"
+  # Test: src/pages/Scalping.stops.test.tsx "is read again after a refusal of %s"
+  # Test: src/pages/Scalping.stops.test.tsx "is read again when the page opens, as the mode can have changed meanwhile"
+  @FR-SCL-43
+  Scenario: After a mode change the positions are read again before a Close
+    Given a Live position of 75 on the page, sold down to 30 at the broker while the page showed Analyzer
+    When the page shows Live again
+    Then no position can be closed from its row until the positions have been read
+    And Close then sends an exit of 30
+
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "says so when it could not be read, and not that nothing is held"
+  @FR-SCL-43
+  Scenario: Positions that could not be read are not shown as none
+    Given the page changes to Live mode
+    When its positions cannot be read
+    Then the page says so and does not say that there are no positions
+
   # Setting stops
 
   # Source: src/lib/scalpingPredefinedStop.ts

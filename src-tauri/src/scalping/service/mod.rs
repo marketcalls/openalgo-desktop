@@ -582,6 +582,9 @@ pub fn futures(ctx: &AppState, underlying: &str, exchange: &str) -> Reply {
 
 // ------------------------------------------------------------------ list and stops
 
+/// `GET /scalping/api/tracked`. The answer names its mode, also when the list
+/// is empty: the page keeps the list under the mode it shows, which can be
+/// the other one for a moment after a switch.
 pub fn tracked(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
         Ok(m) => m,
@@ -591,10 +594,11 @@ pub fn tracked(ctx: &AppState) -> Reply {
         Ok(rows) => Reply::ok(json!({
             "status": "success",
             "data": rows.iter().map(|t| t.to_dict()).collect::<Vec<_>>(),
+            "mode": mode,
         })),
         Err(e) => {
             tracing::error!("Scalping list could not be read: {}", e);
-            Reply::ok(json!({"status": "success", "data": []}))
+            Reply::ok(json!({"status": "success", "data": [], "mode": mode}))
         }
     }
 }
@@ -620,7 +624,8 @@ pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read jus
 /// `GET /scalping/api/sl`. A read that fails is an error, never an empty
 /// list: the web answers success with no stops, which reads as "nothing is
 /// protected" while the monitor keeps the stops it holds (re-audit
-/// NEW-TR-07). The page keeps what it last showed and says it is stale.
+/// NEW-TR-07). The page keeps what it last showed and says it is stale. The
+/// answer names its mode, as `tracked` does.
 pub fn get_sl(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
         Ok(m) => m,
@@ -630,6 +635,7 @@ pub fn get_sl(ctx: &AppState) -> Reply {
         Ok(rows) => Reply::ok(json!({
             "status": "success",
             "data": rows.iter().map(|s| s.to_dict()).collect::<Vec<_>>(),
+            "mode": mode,
         })),
         Err(e) => {
             tracing::error!("Scalping stops could not be read: {}", e);

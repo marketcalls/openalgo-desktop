@@ -25,6 +25,8 @@ interface ScalpBooksProps {
   /** List rows instead of tables, below 768. */
   phone: boolean
   positionRows: ScalpingPositionRow[]
+  /** What a table without rows says: nothing is held, or that is not known. */
+  noPositions: string
   orders: Order[]
   trades: Trade[]
   /** Net Qty and MTM, beside the tabs from 768 up (the phone carries them on its order dock). */
@@ -102,12 +104,13 @@ const LIST_ROW = cn('flex flex-col gap-1.5 border-b px-3 py-2.5', RULE)
 const PHONE_TAB =
   'max-md:rounded-sm max-md:border max-md:border-transparent max-md:after:hidden max-md:data-[state=active]:border-line max-md:data-[state=active]:bg-surface'
 
-interface PositionsProps extends Pick<ScalpBooksProps, 'onRisk' | 'onClose' | 'isClosing'> {
+interface PositionsProps
+  extends Pick<ScalpBooksProps, 'noPositions' | 'onRisk' | 'onClose' | 'isClosing'> {
   rows: ScalpingPositionRow[]
 }
 
 /** The positions book as a table, its symbol column pinned. */
-function PositionsTable({ rows, onRisk, onClose, isClosing }: PositionsProps) {
+function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: PositionsProps) {
   return (
     <Table className="text-xs">
       <TableHeader>
@@ -216,7 +219,7 @@ function PositionsTable({ rows, onRisk, onClose, isClosing }: PositionsProps) {
         {rows.length === 0 && (
           <TableRow className="hover:bg-transparent">
             <TableCell colSpan={18} className="p-0 text-center">
-              <Empty>No positions or trades today</Empty>
+              <Empty>{noPositions}</Empty>
             </TableCell>
           </TableRow>
         )}
@@ -226,9 +229,9 @@ function PositionsTable({ rows, onRisk, onClose, isClosing }: PositionsProps) {
 }
 
 /** The positions book as list rows, below 768. */
-function PositionsList({ rows, onRisk, onClose, isClosing }: PositionsProps) {
+function PositionsList({ rows, noPositions, onRisk, onClose, isClosing }: PositionsProps) {
   return rows.length === 0 ? (
-    <Empty>No positions or trades today</Empty>
+    <Empty>{noPositions}</Empty>
   ) : (
     <ul>
       {rows.map((r) => {
@@ -455,6 +458,7 @@ function TradesList({ trades }: { trades: Trade[] }) {
 export function ScalpBooks({
   phone,
   positionRows,
+  noPositions,
   orders,
   trades,
   totals,
@@ -462,7 +466,7 @@ export function ScalpBooks({
   onClose,
   isClosing,
 }: ScalpBooksProps) {
-  const positions = { rows: positionRows, onRisk, onClose, isClosing }
+  const positions = { rows: positionRows, noPositions, onRisk, onClose, isClosing }
   return (
     <Tabs defaultValue="positions" className="gap-0 bg-surface">
       <div

@@ -621,6 +621,7 @@ scenarios that name an automated test; the others are tagged
 | FR-SCL-40 | `src/hooks/useUnderWay.ts` | [scalping](../bdd/scalping.feature) | 1 of 1 |
 | FR-SCL-41 | `src/lib/scalpingRows.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 | FR-SCL-42 | `src/components/scalping/SetSLDialog.tsx` | [scalping](../bdd/scalping.feature) | 1 of 1 |
+| FR-SCL-43 | `src/lib/trading/bookMode.ts` | [scalping](../bdd/scalping.feature) | 3 of 3 |
 
 ## [The server build](server-build.md)
 

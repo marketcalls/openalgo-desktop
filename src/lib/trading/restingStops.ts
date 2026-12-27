@@ -21,6 +21,7 @@ import {
   statusTone,
 } from '@/components/trading/dock/blotter'
 import { readServerMode } from '@/lib/serverMode'
+import { bookOf } from '@/lib/trading/bookMode'
 import { useAuthStore } from '@/stores/authStore'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type { ApiResponse } from '@/types/trading'
@@ -96,10 +97,9 @@ function whatTheyDo(stops: DockOrder[]): string {
 /** A book's rows, refused when it could not be read or is the other mode's. */
 function rowsOf<T>(answer: ApiResponse<unknown>, rows: T[] | undefined, mode: AppMode): T[] {
   if (answer.status !== 'success' || !Array.isArray(rows)) throw new Error('no book')
-  // Sandbox answers carry mode "analyze", Live ones none. After a switch
-  // between the close and this read, the book says nothing about the close.
-  const sandbox = (answer as { mode?: string }).mode === 'analyze'
-  if (sandbox !== (mode === 'analyzer')) throw new Error('book of the other mode')
+  // After a switch between the close and this read, the book says nothing
+  // about the close.
+  bookOf(answer, mode)
   return rows
 }
 

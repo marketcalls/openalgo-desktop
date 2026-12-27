@@ -193,6 +193,12 @@ terminal has traded (the scalping list), since a broker position carries no
 tag saying where it came from. Each position row has **Close** (a
 freeze-safe exit for that row) and **Risk**.
 
+The page reads the tabs again each time you open it and each time the mode
+changes. Until its positions are read the Positions tab says "Reading your
+positions", the net quantity and the MTM show `--`, and there is no row to
+close. If they cannot be read it says so; it never says that you hold nothing
+because of it. F6 works all the while.
+
 **Close** is off from the press until its request is answered, so a second
 press sends nothing. Then it is on again, although your broker's position book
 can still show the position for some seconds.
@@ -224,6 +230,11 @@ mode, those at your broker in Live mode.
   shows the mode OpenAlgo is in, and One-Click goes off, so that your next key
   press is not an order in a mode you did not mean. Turn it on again once you
   have checked the page; F6 and F7 work all the while.
+- **The page shows only what belongs to its mode.** A list that OpenAlgo answers
+  from the other mode, because the switch was a moment earlier, is not shown and
+  not kept. So a sandbox position never stands on the page in Live mode, where
+  its Close would be a real order. After a switch the positions are read again
+  before you can close one from its row.
 - **One-Click stays on when the page hears of the switch by itself**, which is
   the usual case, and the keys then place orders in the new mode. Look at the
   mode before you press one.
@@ -265,6 +276,8 @@ mode, those at your broker in Live mode.
 | Exit orders | Sent | Saved first; an exit that cannot be saved is not sent |
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
 | A page that still shows the mode OpenAlgo was in | Its next Close, Cancel All or order goes to the new mode | The request is refused, nothing is sent, and One-Click goes off |
+| A list answered from the other mode just as the mode changes | Kept for up to a minute, and shown again in the mode it was asked for | Not kept and not shown |
+| Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
 | Close pressed again before the first press is answered | Sent again | Not sent |
 | A stop that has trailed, when the dialog is saved | Goes back to the price it was set at | The same, and the dialog says so before, with both prices |
 | Problems | Logged | A `scalping_protection` alert on the Health page |
@@ -273,10 +286,10 @@ mode, those at your broker in Live mode.
 
 | Piece | Where |
 | --- | --- |
-| Page | `src/pages/Scalping.tsx`, `src/components/scalping/` (`SetSLDialog.tsx`, `StopsUnavailable.tsx`), `src/hooks/useTrailingSL.ts`, `src/hooks/useUnderWay.ts` (a row's Close is sent once), `src/lib/scalpingPredefinedStop.ts`, `src/lib/scalpingRows.ts` (`readPositions` makes the book's figures numbers), `src/lib/scalpingMode.ts` |
+| Page | `src/pages/Scalping.tsx`, `src/components/scalping/` (`SetSLDialog.tsx`, `StopsUnavailable.tsx`), `src/hooks/useTrailingSL.ts`, `src/hooks/useUnderWay.ts` (a row's Close is sent once), `src/lib/scalpingPredefinedStop.ts`, `src/lib/scalpingRows.ts` (`readPositions` makes the book's figures numbers), `src/lib/scalpingMode.ts`, `src/lib/trading/bookMode.ts` (refuses a list of the other mode), `src/hooks/useModePeriod.ts` (part of each list's query key, so that a mode change and opening the page read it again) |
 | Failures in Analyzer | The page leaves a failed order to the server's event, which the app shows. It shows the answer itself when the request was for the other mode, as no order was tried then |
 | Routes | `src-tauri/src/server/routes/scalping.rs` (`/scalping/api/*`, the web's paths and bodies) |
-| Service | `src-tauri/src/scalping/service/` (resolution, entries, freeze-safe exits, the scalping list, stops; `mode.rs` for the optional `mode` in a request's body: a 409 that names the stored mode when it is another, and the stored mode when there is none) |
+| Service | `src-tauri/src/scalping/service/` (resolution, entries, freeze-safe exits, the scalping list, stops; `mode.rs` for the optional `mode` in a request's body: a 409 that names the stored mode when it is another, and the stored mode when there is none). The scalping list and the stops name the mode they are for in `mode`, also when they are empty |
 | Store | `src-tauri/src/scalping/store.rs`: `scalping_sl_state` (one row per symbol, exchange, product and mode, with `version`, `exit_attempt`, `broker`, `broker_account`), `scalping_tracked_symbol`; `scalping/unconfirmed.rs` for the page's own unconfirmed orders |
 | Monitor | `src-tauri/src/scalping/monitor/` (`mod.rs`, `attempt.rs` for exit attempts and flatness, `exits.rs`, `reconcile.rs`) |
 | Risk rules | `src-tauri/src/risk/`, pure, with the web's `test/risk/vectors.json` as the contract (`tests/fixtures/risk/`) |

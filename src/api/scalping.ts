@@ -135,6 +135,7 @@ export const scalpingApi = {
   getTracked: async (): Promise<{
     status: string
     data: Array<{ symbol: string; exchange: string; product: string }>
+    mode?: ScalpingMode // desktop: the mode the list is for
   }> => {
     const response = await webClient.get('/scalping/api/tracked')
     return response.data

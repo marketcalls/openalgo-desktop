@@ -1,12 +1,14 @@
 /**
  * The scalping page on a real position book: a Live broker sends its average
- * price as text, every request says which mode the page showed, and a row's
+ * price as text, every request says which mode the page showed, a row comes
+ * only from a book of that mode read since the page has shown it, and a row's
  * Close is sent once while it has no answer.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { useThemeStore } from '@/stores/themeStore'
+import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import { act, fireEvent, render, screen, userEvent, waitFor, within } from '@/test/test-utils'
+import type { ScalpingMode } from '@/types/scalping'
 import Scalping from './Scalping'
 
 const CE = 'NIFTY28OCT2625000CE'
@@ -50,7 +52,13 @@ vi.mock('@/hooks/useMarketData', () => ({
     isFallbackMode: false,
   }),
 }))
-vi.mock('@/hooks/useOrderEventRefresh', () => ({ useOrderEventRefresh: () => {} }))
+// What an order event makes the page read again.
+const events = vi.hoisted(() => ({ readBooks: () => {} }))
+vi.mock('@/hooks/useOrderEventRefresh', () => ({
+  useOrderEventRefresh: (refresh: () => void, { events: on }: { events: string[] }) => {
+    if (!on.includes('scalping_sl_update')) events.readBooks = refresh
+  },
+}))
 vi.mock('@/components/scalping/ScalpChart', () => ({ ScalpChart: () => null }))
 vi.mock('@/utils/toast', () => ({ showToast: toast }))
 vi.mock('@/stores/authStore', () => {
@@ -59,7 +67,18 @@ vi.mock('@/stores/authStore', () => {
   return { useAuthStore: Object.assign(useAuthStore, { getState: () => state }) }
 })
 
+/** The mode OpenAlgo is in, whatever the page shows. */
+let stored: ScalpingMode = 'live'
 const ok = (data: unknown) => ({ status: 'success', data })
+/** A book as OpenAlgo answers it: the sandbox's says so, a Live one does not. */
+const book = (data: unknown) => ({ ...ok(data), ...(stored === 'analyze' && { mode: stored }) })
+/** OpenAlgo is in `mode`, and so is the page. */
+const bothIn = (mode: AppMode) => {
+  stored = mode === 'live' ? 'live' : 'analyze'
+  useThemeStore.setState({ appMode: mode })
+}
+/** The page hears of the mode OpenAlgo is in. */
+const pageHears = (mode: AppMode) => act(async () => useThemeStore.getState().setAppMode(mode))
 const leg = (symbol: string) => ({ symbol, lotsize: 75, tick_size: 0.05, exists: true })
 
 /** A position as a Live book gives it: the average price is text. */
@@ -91,18 +110,32 @@ function later() {
   return { promise, answer, refuse }
 }
 
-async function openPage(positions: unknown[] = []) {
-  trading.getPositions.mockResolvedValue(ok(positions))
-  render(
-    <QueryClientProvider
-      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
-    >
+/** `positions` in the book of the mode OpenAlgo is in, from now on. */
+const nowHeld = (...positions: unknown[]) =>
+  trading.getPositions.mockImplementation(async () => book(positions))
+
+/** The contracts of the scalping list, whose answer always names its mode. */
+const nowTracked = (...symbols: string[]) =>
+  scalping.getTracked.mockImplementation(async () => ({
+    ...ok(symbols.map((symbol) => ({ symbol, exchange: 'NFO', product: 'NRML' }))),
+    mode: stored,
+  }))
+
+/** With the app's own minute in which a book that was read is not read again. */
+const appCache = () =>
+  new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
+
+async function openPage(positions: unknown[] = [], cache = appCache()) {
+  nowHeld(...positions)
+  const page = render(
+    <QueryClientProvider client={cache}>
       <Scalping />
     </QueryClientProvider>
   )
   await waitFor(() =>
     expect(screen.getByRole('combobox', { name: 'Call Strike' })).toHaveTextContent('25000')
   )
+  return page
 }
 
 async function predefinedStop(points: string) {
@@ -123,7 +156,7 @@ beforeEach(() => {
     request.mockReset()
   }
   localStorage.setItem('scalping.armed', '1')
-  useThemeStore.setState({ appMode: 'live' })
+  bothIn('live')
   scalping.getAllUnderlyings.mockResolvedValue(ok(['NIFTY']))
   scalping.getExpiry.mockResolvedValue(ok(['28-OCT-26']))
   scalping.getStrikes.mockResolvedValue({
@@ -136,12 +169,12 @@ beforeEach(() => {
     underlying_symbol: 'NIFTY',
     underlying_exchange: 'NSE_INDEX',
   })
-  scalping.getTracked.mockResolvedValue(ok([{ symbol: CE, exchange: 'NFO', product: 'NRML' }]))
-  scalping.getSLStates.mockResolvedValue(ok([]))
+  nowTracked(CE)
+  scalping.getSLStates.mockImplementation(async () => ({ ...ok([]), mode: stored }))
   scalping.placeOrder.mockResolvedValue({ status: 'success', orderid: '1', mode: 'live' })
   scalping.saveSL.mockImplementation(async (sl: object) => ok(sl))
-  trading.getOrders.mockResolvedValue(ok({ orders: [] }))
-  trading.getTrades.mockResolvedValue(ok([]))
+  trading.getOrders.mockImplementation(async () => book({ orders: [] }))
+  trading.getTrades.mockImplementation(async () => book([]))
   trading.getMultiQuotes.mockResolvedValue({ status: 'success', results: [] })
   trading.getQuotes.mockResolvedValue(ok({ ltp: 110 }))
 })
@@ -198,7 +231,7 @@ describe('The mode a request is for', () => {
   const refusal = failure(409, { message: LIVE_NOW, mode: 'live' })
 
   it('is sent with a Close, and a refusal is shown and the page follows', async () => {
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage([held(75, { average_price: 83.74 })])
     scalping.closeLeg.mockRejectedValue(refusal)
     await press('Close')
@@ -211,7 +244,7 @@ describe('The mode a request is for', () => {
     { button: /Close All/, request: scalping.closeAll },
     { button: /Cancel All/, request: scalping.cancelAll },
   ])('is sent with $button', async ({ button, request }) => {
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage()
     request.mockRejectedValue(refusal)
     await press(button)
@@ -220,7 +253,7 @@ describe('The mode a request is for', () => {
   })
 
   it('turns One-Click off when it was the wrong one, so the next key press is no order', async () => {
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage()
     scalping.placeOrder.mockRejectedValueOnce(refusal)
     fireEvent.keyDown(window, { key: 'ArrowUp' })
@@ -242,7 +275,7 @@ describe('The mode a request is for', () => {
   })
 
   it('turns One-Click off before the page shows the other mode', async () => {
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage()
     const first = later()
     scalping.placeOrder.mockReturnValueOnce(first.promise)
@@ -258,7 +291,7 @@ describe('The mode a request is for', () => {
 
   it('says that One-Click is off when it was turned on while the request was under way', async () => {
     localStorage.setItem('scalping.armed', '0')
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage()
     const cancel = later()
     scalping.cancelAll.mockReturnValue(cancel.promise)
@@ -271,7 +304,7 @@ describe('The mode a request is for', () => {
 
   it('says nothing of One-Click when it was off already', async () => {
     localStorage.setItem('scalping.armed', '0')
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage()
     scalping.cancelAll.mockRejectedValue(refusal)
     fireEvent.keyDown(window, { key: 'F7' })
@@ -296,7 +329,7 @@ describe('The mode a request is for', () => {
   })
 
   it('leaves a refusal of the sandbox itself to the message that tells of it already', async () => {
-    useThemeStore.setState({ appMode: 'analyzer' })
+    bothIn('analyzer')
     await openPage([held(75)])
     const busy = failure(409, { message: 'Position is busy', mode: 'analyze' })
     scalping.closeLeg.mockRejectedValue(busy)
@@ -305,6 +338,126 @@ describe('The mode a request is for', () => {
     await pause()
     expect(toast.error).not.toHaveBeenCalled()
     expect(screen.getByRole('switch', { name: 'One-Click' })).toBeChecked()
+  })
+})
+
+describe('The book a row comes from', () => {
+  const closeButton = () => screen.queryByRole('button', { name: 'Close' })
+  const sandboxLong = held(75, { average_price: 83.74 })
+  /** Telegram, the API or an AI client switches OpenAlgo; the page does not know yet. */
+  const switchedTo = (mode: ScalpingMode, ...positions: unknown[]) => {
+    stored = mode
+    nowHeld(...positions)
+  }
+
+  it('is never the sandbox under Live, so its Close is no real order', async () => {
+    await openPage()
+    switchedTo('analyze', sandboxLong)
+    await act(async () => events.readBooks())
+    await pageHears('analyzer')
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument()
+    switchedTo('live')
+    await pageHears('live')
+    await pause()
+    if (closeButton()) await press('Close')
+    expect(scalping.closeLeg).not.toHaveBeenCalled()
+    expect(closeButton()).not.toBeInTheDocument()
+  })
+
+  const row = { symbol: CE, exchange: 'NFO', product: 'NRML', action: 'BUY', timestamp: '' }
+  it.each([
+    ['positions', 'Positions', () => trading.getPositions, [sandboxLong]],
+    ['orders', 'Order Book', () => trading.getOrders, { orders: [{ ...row, orderid: '1' }] }],
+    ['trades', 'Trade Book', () => trading.getTrades, [{ ...row, orderid: '1', quantity: 75 }]],
+  ])('has no %s of the other mode', async (_name, tab, read, data) => {
+    await openPage()
+    read().mockResolvedValue({ ...ok(data), mode: 'analyze' })
+    await act(async () => events.readBooks())
+    await userEvent.click(screen.getByRole('tab', { name: tab }))
+    expect(screen.getByRole('tabpanel')).not.toHaveTextContent(CE)
+  })
+
+  it('is not widened by the scalping list of the other mode', async () => {
+    // Held at the broker, and not from this terminal.
+    await openPage([held(75, { symbol: PE })])
+    scalping.getTracked.mockResolvedValue({
+      ...ok([{ symbol: PE, exchange: 'NFO', product: 'NRML' }]),
+      mode: 'analyze',
+    })
+    await act(async () => events.readBooks())
+    expect(closeButton()).not.toBeInTheDocument()
+  })
+
+  /** Back to Live, with an answer to its position read that comes when the test says so. */
+  const liveBookLater = () => {
+    const read = later()
+    stored = 'live'
+    trading.getPositions.mockReturnValue(read.promise)
+    return read
+  }
+
+  it('is read again after a mode change before a Close is possible', async () => {
+    await openPage([held(75)])
+    expect(await screen.findByRole('button', { name: 'Close' })).toBeInTheDocument()
+    switchedTo('analyze')
+    await pageHears('analyzer')
+    // Sold down at the broker meanwhile. The day's trades are there first:
+    // alone they would show the position as flat.
+    const read = liveBookLater()
+    trading.getTrades.mockResolvedValue(ok([{ ...row, orderid: '1', quantity: 75 }]))
+    await pageHears('live')
+    expect(closeButton()).not.toBeInTheDocument()
+    expect(screen.getByText('Reading your positions')).toBeInTheDocument()
+    expect(screen.getByText('MTM:')).toHaveTextContent('MTM: --')
+    await act(async () => read.answer(ok([held(30)])))
+    await press('Close')
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.quantity)).toEqual([30])
+  })
+
+  it.each(['an order', 'a stop'])('is read again after a refusal of %s', async (refused) => {
+    await openPage([held(75)])
+    await screen.findByRole('button', { name: 'Close' })
+    switchedTo('analyze', sandboxLong)
+    await pageHears('analyzer')
+    await screen.findByRole('button', { name: 'Close' })
+    const read = liveBookLater()
+    const refusal = failure(409, { message: 'OpenAlgo is in Live mode now.', mode: 'live' })
+    if (refused === 'an order') {
+      scalping.placeOrder.mockRejectedValueOnce(refusal)
+      await press(/Buy Call/)
+    } else {
+      scalping.saveSL.mockRejectedValueOnce(refusal)
+      await press('Set')
+      await userEvent.type(await screen.findByLabelText('Stop-loss price'), '78')
+      await press('Save')
+      await userEvent.keyboard('{Escape}')
+    }
+    await waitFor(() => expect(useThemeStore.getState().appMode).toBe('live'))
+    await pause()
+    expect(closeButton()).not.toBeInTheDocument()
+    await act(async () => read.answer(ok([])))
+    expect(await screen.findByText('No positions or trades today')).toBeInTheDocument()
+    expect(closeButton()).not.toBeInTheDocument()
+  })
+
+  it('is read again when the page opens, as the mode can have changed meanwhile', async () => {
+    const cache = appCache()
+    const { unmount } = await openPage([held(75)], cache)
+    await screen.findByRole('button', { name: 'Close' })
+    unmount()
+    await openPage([], cache)
+    await pause()
+    expect(closeButton()).not.toBeInTheDocument()
+  })
+
+  it('says so when it could not be read, and not that nothing is held', async () => {
+    await openPage()
+    switchedTo('analyze')
+    await pageHears('analyzer')
+    trading.getPositions.mockRejectedValue(new Error('Network Error'))
+    await pageHears('live')
+    expect(await screen.findByText(/Your positions could not be read/)).toBeInTheDocument()
+    expect(screen.queryByText('No positions or trades today')).not.toBeInTheDocument()
   })
 })
 
@@ -330,9 +483,7 @@ describe('Close on a row', () => {
   })
 
   it('is on again after a request that failed, and holds no other row up', async () => {
-    scalping.getTracked.mockResolvedValue(
-      ok([CE, PE].map((symbol) => ({ symbol, exchange: 'NFO', product: 'NRML' })))
-    )
+    nowTracked(CE, PE)
     await openPage([held(75), held(75, { symbol: PE })])
     const close = later()
     scalping.closeLeg.mockReturnValueOnce(close.promise).mockResolvedValue({ status: 'success' })

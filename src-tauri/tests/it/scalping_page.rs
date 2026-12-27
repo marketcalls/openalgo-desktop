@@ -1,6 +1,7 @@
 //! What the scalping page and the server agree on about the mode: a request
-//! acts only in the mode its page showed, and an entry's answer names the
-//! side it went to, so that its stop can go to the same one.
+//! acts only in the mode its page showed, an entry's answer names the side it
+//! went to, so that its stop can go to the same one, and a list names the mode
+//! it is for.
 
 use crate::api_v1_support::H;
 use axum::body::Body;
@@ -246,5 +247,23 @@ async fn a_sandbox_entrys_answer_names_the_sandbox() {
     assert_eq!(s, StatusCode::OK, "{}", b);
     assert_eq!(b["mode"], "analyze", "{}", b);
     assert!(p.sent().is_empty(), "nothing went to the broker");
+    p.h.shutdown().await;
+}
+
+/// The page keeps each list under the mode it shows. One it asked for just as
+/// the mode was switched has to say whose it is, an empty one too, or the
+/// sandbox's list is taken for the Live one.
+#[tokio::test]
+async fn the_scalping_list_and_the_stops_name_their_mode() {
+    let p = Page::open().await;
+    for (analyzing, stored) in [(false, "live"), (true, "analyze")] {
+        p.h.analyze(analyzing);
+        for path in ["/scalping/api/tracked", "/scalping/api/sl"] {
+            let (s, b) = p.send(Method::GET, path, None).await;
+            assert_eq!(s, StatusCode::OK, "{}", b);
+            let want = json!({"status": "success", "data": [], "mode": stored});
+            assert_eq!(b, want, "{}", path);
+        }
+    }
     p.h.shutdown().await;
 }

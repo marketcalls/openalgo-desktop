@@ -123,6 +123,7 @@ export type ScalpingPosition = Omit<Position, PositionFigure> &
 export interface SLStatesResponse {
   status: string
   data: ScalpingSLState[]
+  mode?: ScalpingMode // desktop: the mode the stops are for
 }
 
 // Derived per-(symbol, exchange, product) row for the position book.
