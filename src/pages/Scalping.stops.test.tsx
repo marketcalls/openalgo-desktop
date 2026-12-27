@@ -241,6 +241,21 @@ describe('The mode a request is for', () => {
     expect(scalping.cancelAll).toHaveBeenCalledWith('live')
   })
 
+  it('turns One-Click off before the page shows the other mode', async () => {
+    useThemeStore.setState({ appMode: 'analyzer' })
+    await openPage()
+    const first = later()
+    scalping.placeOrder.mockReturnValueOnce(first.promise)
+    fireEvent.keyDown(window, { key: 'ArrowUp' })
+    await pause()
+    // The next key press comes at the very moment the mode changes.
+    const stop = useThemeStore.subscribe(() => fireEvent.keyDown(window, { key: 'ArrowUp' }))
+    await act(async () => first.refuse(refusal))
+    stop()
+    expect(useThemeStore.getState().appMode).toBe('live')
+    expect(scalping.placeOrder).toHaveBeenCalledTimes(1)
+  })
+
   it('says that One-Click is off when it was turned on while the request was under way', async () => {
     localStorage.setItem('scalping.armed', '0')
     useThemeStore.setState({ appMode: 'analyzer' })
@@ -283,7 +298,8 @@ describe('The mode a request is for', () => {
   it('leaves a refusal of the sandbox itself to the message that tells of it already', async () => {
     useThemeStore.setState({ appMode: 'analyzer' })
     await openPage([held(75)])
-    scalping.closeLeg.mockRejectedValue(failure(409, { message: 'Position is busy' }))
+    const busy = failure(409, { message: 'Position is busy', mode: 'analyze' })
+    scalping.closeLeg.mockRejectedValue(busy)
     await press('Close')
     await waitFor(() => expect(scalping.closeLeg).toHaveBeenCalledTimes(1))
     await pause()

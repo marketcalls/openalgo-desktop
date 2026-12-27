@@ -220,17 +220,15 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
   // mode can have been switched since, and the stop must never go to the other.
   const setSL = useCallback(
     async (sl: SLState, entry?: ScalpingMode): Promise<boolean> => {
+      const mode = entry ?? requestMode(shown)
       try {
-        const resp = await scalpingApi.saveSL({
-          ...toBackend(sl),
-          mode: entry ?? requestMode(shown),
-        })
+        const resp = await scalpingApi.saveSL({ ...toBackend(sl), mode })
         if (resp.status !== 'success') throw new Error(resp.message)
         const saved = resp.data ? fromBackend(resp.data) : sl
         setSlMap((prev) => ({ ...prev, [slKey(sl.symbol, sl.exchange, sl.product)]: saved }))
         return true
       } catch (e) {
-        const refused = modeRefusal(e)
+        const refused = modeRefusal(e, mode)
         let reason = SL_NOT_SAVED
         if (refused) {
           const { mode: now, message } = refused
@@ -245,11 +243,12 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
 
   const clearSL = useCallback(
     async (symbol: string, exchange: string, product: string): Promise<boolean> => {
+      const mode = requestMode(shown)
       try {
-        const resp = await scalpingApi.deleteSL(symbol, exchange, product, requestMode(shown))
+        const resp = await scalpingApi.deleteSL(symbol, exchange, product, mode)
         if (resp.status !== 'success') throw new Error('not removed')
       } catch (e) {
-        const refused = modeRefusal(e)
+        const refused = modeRefusal(e, mode)
         const reason = refused ? refused.message + follow(refused.mode) : SL_NOT_REMOVED
         showToast.error(reason, undefined, STAY)
         return false

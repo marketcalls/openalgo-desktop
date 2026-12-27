@@ -30,13 +30,15 @@ interface ModeRefusal {
 }
 
 /**
- * The server's refusal of a request whose page showed the other mode, or null
- * for any other failure. The page then follows it (`FollowMode`).
+ * The server's refusal of a request that was for `asked` while OpenAlgo is in
+ * the other mode, or null for any other failure. The page then follows it
+ * (`FollowMode`). The sandbox names its mode in its own refusals too, so one
+ * that names the mode asked for is about the order.
  */
-export function modeRefusal(e: unknown): ModeRefusal | null {
+export function modeRefusal(e: unknown, asked: ScalpingMode): ModeRefusal | null {
   const answer = (e as { response?: { status?: number; data?: Partial<ModeRefusal> } }).response
   if (answer?.status !== 409) return null
   const { mode, message } = answer.data ?? {}
-  if ((mode !== 'live' && mode !== 'analyze') || !message) return null
+  if ((mode !== 'live' && mode !== 'analyze') || mode === asked || !message) return null
   return { mode, message }
 }

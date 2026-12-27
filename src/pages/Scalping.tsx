@@ -202,7 +202,7 @@ function apiErrorMessage(e: unknown): string {
  * that was for the other mode: no order was tried, so no event tells of it.
  */
 function tellFailure(e: unknown, shown: AppMode, follow: FollowMode): void {
-  const refused = modeRefusal(e)
+  const refused = modeRefusal(e, requestMode(shown))
   if (refused) {
     showToast.error(refused.message + follow(refused.mode))
     return
