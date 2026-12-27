@@ -1862,7 +1862,7 @@ export default function Scalping() {
         side={slDialogSide}
         entryPrice={slDialogPos?.average_price}
         quantity={slDialogQty}
-        ltp={slDialogTick?.ltp}
+        ltp={slDialogTick?.ltp || slDialogPos?.ltp}
         existing={slDialogExisting}
         onSave={(sl: SLState) => setSL(sl)}
         onClear={

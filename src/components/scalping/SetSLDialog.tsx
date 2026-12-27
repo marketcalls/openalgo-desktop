@@ -190,7 +190,7 @@ export function SetSLDialog({
           <KeyValueList
             columns={2}
             items={[
-              { label: 'Entry', value: entry?.toFixed(decimals) },
+              { label: 'Entry', value: entryPrice?.toFixed(decimals) },
               { label: 'LTP', value: ltp != null ? ltp.toFixed(decimals) : undefined },
               { label: 'Side', value: side, tone: side === 'BUY' ? 'buy' : 'sell' },
               { label: 'Qty', value: quantity },

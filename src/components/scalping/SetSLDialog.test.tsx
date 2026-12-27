@@ -168,6 +168,8 @@ describe('SetSLDialog without an average price', () => {
   it('measures the stop from the last price, as the average is not known', async () => {
     const onSave = vi.fn().mockResolvedValue(true)
     dialog({ onSave, entryPrice: undefined })
+    // The last price moves, so it is never shown as the entry.
+    expect(screen.getByText('Entry').parentElement).toHaveTextContent('Entry--')
     await userEvent.type(screen.getByLabelText('Stop-loss price'), '90')
     await userEvent.click(screen.getByRole('button', { name: 'Save' }))
     await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))

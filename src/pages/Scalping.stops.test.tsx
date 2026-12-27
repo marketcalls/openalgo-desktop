@@ -169,6 +169,18 @@ describe('A Live position', () => {
     })
   })
 
+  it('without an average is measured from the last price its row shows', async () => {
+    await openPage([held(75, { average_price: '0.00', ltp: 110 })])
+    await press('Set')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Entry').parentElement).toHaveTextContent('Entry--')
+    expect(within(dialog).getByText('LTP').parentElement).toHaveTextContent('LTP110.00')
+    await userEvent.type(within(dialog).getByLabelText('Stop-loss price'), '100')
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(scalping.saveSL).toHaveBeenCalledTimes(1))
+    expect(scalping.saveSL.mock.calls[0][0]).toMatchObject({ entry_price: 110, initial_sl: 100 })
+  })
+
   it('has no P&L, and the total no MTM, while its last price is not known', async () => {
     await openPage([held(75, { ltp: 0 })])
     const row = (await screen.findByRole('button', { name: 'Close' })).closest('tr')

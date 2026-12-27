@@ -188,6 +188,16 @@ Feature: The scalping terminal
     When the trader looks at the position table
     Then its P&L and the MTM show "--"
 
+  # Source: src/components/scalping/SetSLDialog.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "without an average is measured from the last price its row shows"
+  # Test: src/components/scalping/SetSLDialog.test.tsx "measures the stop from the last price, as the average is not known"
+  @FR-SCL-41
+  Scenario: A stop on a position whose average is not known
+    Given a Live position whose average the broker did not give, with 110 as its row's last price
+    When the trader opens the stop dialog from its row
+    Then the dialog shows "--" as the entry and 110 as the last price
+    And a stop at 100 can be saved
+
   # Source: src/hooks/useUnderWay.ts
   # Test: src/pages/Scalping.stops.test.tsx "is off until it is answered, so a second press sends nothing"
   # Test: src/pages/Scalping.stops.test.tsx "is on again after a request that failed, and holds no other row up"

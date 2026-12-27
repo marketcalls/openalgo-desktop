@@ -96,7 +96,8 @@ Stops are kept for positions on NFO, BFO, MCX and CDS, as on the web.
 
 A price, an average or a P&L that is not known shows as `--`, never as 0, and
 so does the MTM while one of its rows has no P&L. Without an average price the
-dialog measures from the last price; with neither, it waits for a price.
+dialog shows its **Entry** as `--` and measures from the last price, the one the
+position's row shows; with neither, it waits for a price.
 
 ## What watches your stops
 
