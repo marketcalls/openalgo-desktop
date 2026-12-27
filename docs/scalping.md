@@ -152,8 +152,10 @@ be left with nothing watching it.
   records the broker and account. If OpenAlgo is signed in to another broker
   or account, the exit is not sent there; the stop stays and you are alerted.
 - **Each problem is reported once.** Alerts appear on the Health page as
-  `scalping_protection` ([Health monitoring](health-monitoring.md#alerts)),
-  not repeated on every tick.
+  `scalping_protection`, or as `order_change_refused_<order id>` for an exit
+  behind a refused cancel or change
+  ([Health monitoring](health-monitoring.md#alerts)), not repeated on every
+  tick.
 
 An exit the broker accepted but whose order the book no longer shows is
 judged like any unconfirmed order: in Live it is held until it is found or you
@@ -228,7 +230,7 @@ positions in Live mode.
 | Live exits | Through the order path | `force_live`, never the Action Center, only through the account the stop was set on |
 | Exit orders | Sent | Saved first; an exit that cannot be saved is not sent |
 | An unreadable stop list | Shown as empty | Shown as possibly out of date (#164) |
-| Problems | Logged | A `scalping_protection` alert on the Health page |
+| Problems | Logged | An alert on the Health page |
 
 ## Developer reference
 
