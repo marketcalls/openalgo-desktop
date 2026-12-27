@@ -393,6 +393,15 @@ impl BrokerFeed for RefusesTheReplay {
     }
 }
 
+/// The app's price feed connects to a broker's WebSocket server.
+async fn connect_feed(h: &H) -> Wire {
+    let wire = Wire::new().await;
+    let feed = MockFeed::new(wire.url.clone());
+    h.ctx.websocket.connect(Box::new(feed)).await.unwrap();
+    wait_for(|| h.ctx.websocket.is_connected()).await;
+    wire
+}
+
 /// Whether the feed manager carries `symbol`.
 fn carries(h: &H, symbol: &str) -> bool {
     let subs = h.ctx.websocket.subscriptions();
@@ -534,13 +543,7 @@ fn stop_alerts(h: &H) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_feed_the_broker_refused_is_told_once_and_the_alert_ends_with_a_new_sign_in() {
     let h = H::new().await;
-    let wire = Wire::new().await;
-    h.ctx
-        .websocket
-        .connect(Box::new(MockFeed::new(wire.url.clone())))
-        .await
-        .unwrap();
-    wait_for(|| h.ctx.websocket.is_connected()).await;
+    let wire = connect_feed(&h).await;
     save_live_stop(&h).await;
     assert!(stop_alerts(&h).is_empty());
     h.ctx.websocket.connect(Box::new(NoLogin)).await.unwrap();
@@ -630,7 +633,8 @@ async fn a_stop_is_watched_once_the_master_is_loaded_after_a_sign_in() {
 }
 
 /// The page is told, stop by stop, whether its prices are followed and when
-/// the last one came.
+/// the last one came. A contract the feed took while it has no connection is
+/// not watched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_page_is_told_which_stops_are_watched() {
     let h = H::new().await;
@@ -644,10 +648,25 @@ async fn the_page_is_told_which_stops_are_watched() {
             .map(|r| (r["watched"].clone(), r["last_price_at"].clone()))
             .collect::<Vec<_>>()
     };
+    let until = |row: usize, watched: bool| {
+        let list = &list;
+        async move {
+            for _ in 0..400 {
+                let seen = list().await;
+                if seen[row].0 == json!(watched) {
+                    return seen;
+                }
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+            panic!("stop {row} was never shown with watched: {watched}");
+        }
+    };
     save_live_stop(&h).await;
     let mon = h.ctx.scalping.monitor.clone();
     wait_for(|| mon.subscribed() == [key(OPT)]).await;
-    assert_eq!(list().await, [(json!(true), Value::Null)]);
+    until(0, false).await;
+    let _wire = connect_feed(&h).await;
+    assert_eq!(until(0, true).await, [(json!(true), Value::Null)]);
     mon.process_tick(OPT, "NFO", 100.0).await;
     let now = h.clock.now().timestamp_millis();
     assert_eq!(list().await, [(json!(true), json!(now))]);
@@ -661,16 +680,8 @@ async fn the_page_is_told_which_stops_are_watched() {
     h.ctx.scalping.store.upsert_sl(&stop_on(OTHER)).unwrap();
     mon.request_sync();
     wait_for(|| mon.leg_count() == 2).await;
-    let mut seen = Vec::new();
-    for _ in 0..100 {
-        seen = list().await;
-        if seen[1].0 == json!(false) {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(20)).await;
-    }
     assert_eq!(
-        seen,
+        until(1, false).await,
         [(json!(true), json!(now)), (json!(false), Value::Null)]
     );
     h.ctx.websocket.set_refusal(None);
@@ -689,6 +700,7 @@ async fn the_page_is_told_which_stops_are_watched() {
 #[tokio::test]
 async fn a_saved_stop_is_not_called_watched_before_the_feed_took_it() {
     let h = H::new().await;
+    let _wire = connect_feed(&h).await;
     let (cookie, csrf) = session(&h);
     let mon = h.ctx.scalping.monitor.clone();
     wait_for(|| mon.is_running()).await;
