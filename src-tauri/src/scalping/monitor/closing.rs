@@ -33,7 +33,7 @@ const BOOK_GOOD_MS: i64 = 3_000;
 /// meanwhile tells the trader.
 const ANSWER_WAIT_MS: i64 = 5_000;
 /// The longest anyone waits for the position book.
-pub(super) const BOOK_WAIT: Duration = Duration::from_secs(5);
+const BOOK_WAIT: Duration = Duration::from_secs(5);
 /// How long after a position was closed the page may still show its row.
 const ROW_OLD_MS: i64 = 60_000;
 

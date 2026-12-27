@@ -310,8 +310,11 @@ monitor (`scalping/monitor`):
   taken (`matching::filled_alike`). A stop saved meanwhile for a new position
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
-- **The record ends** when the position book shows what the orders left, or 30
-  to 45 seconds after the last of them ended. A stop saved while an exit was on
+- **The record ends** when the position book shows what the orders left, or 45
+  seconds after the last of them ended, when the book can be read then. It never
+  stays beside a stop as proof about a later position; only one whose orders filled
+  nothing does, so that a stale zero is not believed. A pass reads the position
+  book once for all of them. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only
   after 30 seconds of a zero position.
 - **A record that ended is remembered for a minute** (`Inner::last_closed`): a

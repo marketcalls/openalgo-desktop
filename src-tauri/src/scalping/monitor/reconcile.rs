@@ -4,25 +4,26 @@
 //! and, once its exits ended, clearing a leg that is flat or ending the
 //! attempt the position book agrees with.
 
-use super::closing::BOOK_WAIT;
 use super::telling::taker;
 use super::{
     child_key, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
 };
 use crate::scalping::store::{ExitLeg, MODE_LIVE};
+use crate::scalping::unconfirmed::mode_word;
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
     STILL_ON_ITS_WAY,
 };
-use crate::strategy::dispatch::{Book, RunMode};
+use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
+use serde_json::Value;
 use std::collections::HashSet;
 use std::sync::Weak;
 
-/// How long after its orders ended an attempt is still held against the
-/// position book: past the grace the book has to catch up, with room for a
-/// zero row to last as long.
+/// How long after its orders ended the position book has to agree with an
+/// attempt, before it is taken as it stands: past the grace it has to catch
+/// up, with room for a zero row to last as long.
 const FOLLOW_MS: i64 = BOOK_LAG_GRACE_MS + 15_000;
 
 /// One leg as a reconcile pass follows its exit orders.
@@ -56,12 +57,12 @@ enum Settled {
 }
 
 impl Inner {
-    /// Whether the reconciler still follows an attempt: an order of it may
-    /// still fill, or the position book may not show the fills yet. One
-    /// without a stop is followed until it has ended, so none is kept for
-    /// ever.
-    fn follows(&self, key: &str, a: &ExitAttempt, now: DateTime<Utc>) -> bool {
-        a.working() || !self.states.contains_key(key) || !past_following(a, now)
+    /// Whether the reconciler still follows an attempt: until it has ended
+    /// and left the row (`settled`), so none is kept for ever beside a stop
+    /// whose position it does not know any more. Only one that filled nothing
+    /// stays with its stop, and there is nothing to follow in it.
+    fn follows(&self, key: &str, a: &ExitAttempt) -> bool {
+        a.counts() || a.entering() || !self.states.contains_key(key)
     }
 }
 
@@ -73,10 +74,9 @@ fn past_following(a: &ExitAttempt, now: DateTime<Utc>) -> bool {
 impl RiskMonitor {
     /// Whether a leg of this mode has an exit the reconciler follows.
     pub fn has_working_exits(&self, mode: RunMode) -> bool {
-        let now = self.clock.now();
         let inner = self.inner.lock();
         let mut attempts = inner.attempts.iter();
-        attempts.any(|(k, e)| run_mode(&e.leg.mode) == mode && inner.follows(k, &e.attempt, now))
+        attempts.any(|(k, e)| run_mode(&e.leg.mode) == mode && inner.follows(k, &e.attempt))
     }
 
     /// Which of these broker order ids are this monitor's exit orders.
@@ -358,9 +358,10 @@ impl RiskMonitor {
         let now = self.clock.now();
         let mut pending: Vec<(String, ExitLeg, ExitAttempt)> = {
             let inner = self.inner.lock();
-            let attempts = inner.attempts.iter().filter(|(k, e)| {
-                run_mode(&e.leg.mode) == mode && inner.follows(k, &e.attempt, now)
-            });
+            let attempts = inner
+                .attempts
+                .iter()
+                .filter(|(k, e)| run_mode(&e.leg.mode) == mode && inner.follows(k, &e.attempt));
             attempts
                 .map(|(k, e)| (k.clone(), e.leg.clone(), e.attempt.clone()))
                 .collect()
@@ -398,9 +399,7 @@ impl RiskMonitor {
             folded.push((key, leg));
         }
         self.tell_unanswered();
-        // Side by side, once every order is followed: a position read that
-        // hangs holds back neither another leg's next exit nor its end.
-        futures_util::future::join_all(folded.iter().map(|(key, leg)| self.settle(key, leg))).await;
+        self.settle_all(mode, folded).await;
         // This destination's keys only: the other's pass keeps its own.
         let scope = format!(
             "{}:",
@@ -467,7 +466,8 @@ impl RiskMonitor {
             leg.symbol
         );
         self.tell_answered(key);
-        self.settle(key, &leg).await;
+        let mode = run_mode(&leg.mode);
+        self.settle_all(mode, vec![(key.to_string(), leg)]).await;
         Ok(true)
     }
 
@@ -481,20 +481,28 @@ impl RiskMonitor {
             .map(|e| e.attempt.clone())
     }
 
-    /// Every exit order of a leg has ended: hold what they left of the
-    /// position against the position book. A leg that is flat is cleared; an
-    /// attempt the book agrees with is over, and a stop still there
-    /// protects what is left on its own.
-    async fn settle(&self, key: &str, leg: &ExitLeg) {
-        if self.ended_attempt(key).is_none() {
+    /// Once every order is followed: the legs whose orders have all ended
+    /// are held against one read of `mode`'s position book. It is not read
+    /// once for each of them: brokers limit how often it may be asked for,
+    /// and refuse the reads that follow. A read that hangs is given up, and
+    /// holds back no leg's next exit.
+    async fn settle_all(&self, mode: RunMode, mut legs: Vec<(String, ExitLeg)>) {
+        legs.retain(|(key, _)| self.ended_attempt(key).is_some());
+        if legs.is_empty() {
             return;
         }
-        let read = self.gateway.book(run_mode(&leg.mode), Book::Positions);
-        let read = tokio::time::timeout(BOOK_WAIT, read).await;
-        let pos = read
-            .ok()
-            .and_then(Result::ok)
-            .map(|b| leg_position(&b, &leg.symbol, &leg.exchange, &leg.product));
+        let book = self.positions(mode_word(mode)).await.ok();
+        let book = book.as_ref().map(|b| &b.body);
+        let settling = legs.iter().map(|(key, leg)| self.settle(key, leg, book));
+        futures_util::future::join_all(settling).await;
+    }
+
+    /// Every exit order of a leg has ended: hold what they left of the position
+    /// against the position book (none: it could not be read). A leg that is
+    /// flat is cleared; an attempt the book agrees with is over, and a stop
+    /// still there protects what is left on its own.
+    async fn settle(&self, key: &str, leg: &ExitLeg, book: Option<&Value>) {
+        let pos = book.map(|b| leg_position(b, &leg.symbol, &leg.exchange, &leg.product));
         // As it stands now: a sender may have begun while the book was read.
         let Some(a) = self.ended_attempt(key) else {
             return;
@@ -564,7 +572,9 @@ impl RiskMonitor {
 /// no row at all after they filled the whole position. A stop saved since
 /// they were sent may protect a new position the book does not show yet.
 /// Exits that filled nothing say nothing about a zero either: their attempt
-/// stays with the stop.
+/// stays with the stop. One whose position the book never showed is over once
+/// the book had its time: the trader has traded elsewhere since, and it must
+/// prove nothing about that later.
 fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: bool) -> Settled {
     let agrees = !a.entering()
         && match pos {
@@ -587,6 +597,7 @@ fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: b
         _ if a.entering() || !says_something => Settled::Wait,
         Some(LegPosition::Net(0)) => Settled::Zero(gen),
         _ if agrees => Settled::Over,
+        Some(LegPosition::Net(_) | LegPosition::Missing) if past => Settled::Over,
         _ => Settled::Wait,
     }
 }

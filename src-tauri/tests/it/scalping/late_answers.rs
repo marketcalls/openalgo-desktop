@@ -166,3 +166,51 @@ async fn a_late_refusal_of_a_close_without_a_stop_is_told() {
     m.close_row(65).await;
     assert_eq!(m.alerts.lock().len(), 2, "{:?}", m.alerts.lock());
 }
+
+// ------------------------------------------------ what an exit leaves behind
+
+/// Four positions closed at once: the pass that sees them filled reads the
+/// position book once, not once for each.
+#[tokio::test]
+async fn one_pass_reads_the_position_book_once() {
+    let m = monitor();
+    m.gw.also.lock().extend(MORE.map(|s| (s, 65)));
+    let mut rows = Vec::new();
+    for (i, symbol) in [OPT].into_iter().chain(MORE).enumerate() {
+        let leg = m.mon.exit_leg("live", symbol, "NFO", "MIS");
+        assert_eq!(came_to(m.mon.close(&leg, None, None).await), "sent 65");
+        let mut row = order_row(&format!("X{}", i + 1), "SELL", 65, "complete");
+        row["symbol"] = json!(symbol);
+        rows.push(row);
+    }
+    m.gw.books.lock().clear();
+    m.order_book(rows).await;
+    assert_eq!(m.gw.books.lock().len(), 1);
+}
+
+/// The exit filled and the position was bought back in the broker's app, so
+/// the book never showed what the exit left. An hour later one zero or one
+/// empty read is no proof: the stop stays until zero has lasted.
+#[tokio::test]
+async fn a_finished_exit_does_not_take_the_stop_an_hour_later() {
+    for empty in [false, true] {
+        let m = monitor();
+        m.save_stop().await;
+        m.price_after(0, 94.0).await;
+        for _ in 0..12 {
+            m.order_book(vec![order_row("X1", "SELL", 65, "complete")])
+                .await;
+            m.clock.advance(chrono::Duration::seconds(5));
+        }
+        assert_eq!(m.mon.leg_count(), 1);
+        m.clock.advance(chrono::Duration::seconds(3600));
+        *m.gw.empty.lock() = empty;
+        *m.gw.net.lock() = 0;
+        m.price_after(0, 94.0).await;
+        assert_eq!(m.mon.leg_count(), 1, "one read took it (empty: {empty})");
+        *m.gw.empty.lock() = false;
+        *m.gw.net.lock() = 65;
+        m.price_after(4, 93.0).await;
+        assert_eq!(m.sent(), [-65, -65], "and it still protects");
+    }
+}

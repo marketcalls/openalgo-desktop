@@ -309,7 +309,7 @@ impl ExitAttempt {
     /// Whether the orders say anything about the position: something of them
     /// filled or may still. An attempt whose orders were all refused does
     /// not, and must not limit a later exit.
-    fn counts(&self) -> bool {
+    pub(super) fn counts(&self) -> bool {
         self.working() || self.filled() > 0
     }
 
