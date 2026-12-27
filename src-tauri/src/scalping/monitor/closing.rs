@@ -128,8 +128,8 @@ impl Inner {
             .retain(|_, at| (now - *at).num_milliseconds() < ROW_OLD_MS);
     }
 
-    /// Exit orders under way cover all of the position the stop `sl`
-    /// protects, so it sends nothing beside them.
+    /// Orders under way cover all of the position the stop `sl` protects, so
+    /// it sends nothing beside them.
     pub(super) fn covered(&self, key: &str, sl: &SlState) -> bool {
         let short = sl.side.eq_ignore_ascii_case("SELL");
         // Orders of another session cover nothing of this stop's position. A
@@ -395,7 +395,7 @@ impl RiskMonitor {
             Due::Send { quantity, anew } => (quantity, anew),
             Due::Covered => {
                 self.ask_for_a_pass();
-                return refused(409, covered(leg, known.as_ref()));
+                return refused(409, covered(leg, known.as_ref(), net));
             }
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
@@ -517,7 +517,7 @@ impl RiskMonitor {
 fn held(leg: &ExitLeg, known: Option<&ExitAttempt>, pos: LegPosition) -> Result<i64, NotClosed> {
     match pos {
         LegPosition::Net(n) if n != 0 => Ok(n),
-        _ if known.is_some_and(ExitAttempt::working) => refused(409, covered(leg, known)),
+        _ if known.is_some_and(ExitAttempt::working) => refused(409, under_way(leg)),
         LegPosition::Net(_) => Err(NotClosed::Flat(nothing_open(leg))),
         LegPosition::Missing if known.is_some_and(ExitAttempt::flattened) => {
             Err(NotClosed::Flat(nothing_open(leg)))
@@ -540,13 +540,18 @@ fn nothing_open(leg: &ExitLeg) -> String {
     )
 }
 
-/// What the trader is told when orders sent earlier cover the position.
-fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>) -> String {
-    if known.is_some_and(ExitAttempt::working) {
-        format!(
-            "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",
-            leg.symbol
-        )
+fn under_way(leg: &ExitLeg) -> String {
+    format!(
+        "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",
+        leg.symbol
+    )
+}
+
+/// What the trader is told when orders sent earlier cover the position of
+/// `net`.
+fn covered(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64) -> String {
+    if known.is_some_and(|a| a.taking(net.signum()).next().is_some()) {
+        under_way(leg)
     } else {
         format!(
             "The exit for {} has filled and the position book has not caught up yet. Nothing was sent for this Close. If the position is still there in half a minute, press Close again.",

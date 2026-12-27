@@ -95,9 +95,10 @@ impl RiskMonitor {
     /// other's orders: the row always ends as memory has it. The turn is
     /// the leg's writer lock, never the monitor's. An attempt left without
     /// orders is over and leaves the row. `stop` names the row whose stop
-    /// must still be there (an order of that stop). Answers the attempt as
-    /// it now stands and whether the row was written (memory has the change
-    /// either way).
+    /// must still be there (an order of that stop). When an order ended is
+    /// noted here for all of them (`ExitAttempt::note_change`). Answers the
+    /// attempt as it now stands and whether the row was written (memory has
+    /// the change either way).
     pub(super) async fn update_attempt(
         &self,
         leg: &ExitLeg,
@@ -109,13 +110,15 @@ impl RiskMonitor {
             let writers = self.writers(&key);
             let _turn = writers.attempt.lock().await;
             let (slot, before) = {
+                let now = self.clock.now();
                 let mut inner = self.inner.lock();
                 let before = inner.attempts.get(&key).map(|e| e.attempt.clone());
                 let mut slot = before.clone();
                 change(&mut slot);
-                let slot = slot.filter(|a| !a.children.is_empty());
-                if let Some(attempt) = slot.clone() {
-                    let leg = leg.clone();
+                let mut slot = slot.filter(|a| !a.children.is_empty());
+                if let Some(attempt) = &mut slot {
+                    attempt.note_change(before.as_ref(), now);
+                    let (leg, attempt) = (leg.clone(), attempt.clone());
                     inner.attempts.insert(key.clone(), LegExit { leg, attempt });
                 }
                 (slot, before)
@@ -149,7 +152,7 @@ impl RiskMonitor {
         inner.attempts.remove(&key);
         inner.clears += 1;
         inner.moves += 1;
-        if over.filled() > 0 {
+        if over.took() {
             inner.note_closed(&key, now);
         }
         ended.map_or(Saved::Failed, |()| Saved::Yes)

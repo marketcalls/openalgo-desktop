@@ -24,7 +24,7 @@ pub(super) struct Restored {
     ended: Vec<ExitLeg>,
 }
 
-/// An entry the page placed and the broker accepted.
+/// An order the page placed and the broker accepted.
 pub struct Entry<'a> {
     pub order_id: &'a str,
     pub action: &'a str,
@@ -117,6 +117,7 @@ impl RiskMonitor {
     /// P1-5); whether there was one.
     fn end_old_orders(&self, mut a: ExitAttempt, symbol: &str) -> (ExitAttempt, bool) {
         let now = self.clock.now();
+        let before = a.clone();
         let since = session_start(now);
         let mut ended = false;
         for c in a.children.iter_mut().filter(|c| !c.terminal()) {
@@ -130,7 +131,7 @@ impl RiskMonitor {
                 "Scalping exit orders for {} from an earlier session were ended",
                 symbol
             );
-            a.settle_if_ended(now);
+            a.note_change(Some(&before), now);
         }
         (a, ended)
     }
@@ -191,11 +192,13 @@ impl RiskMonitor {
         self.inner.lock().loaded
     }
 
-    /// The page placed an entry on a leg whose exit orders are still being
-    /// followed: its fill, once the order book shows it, is added to what
-    /// they leave of the position, so the stop saved for it protects it at
-    /// once (web #2909 waits). An entry sent before the first exit is in the
-    /// position that exit was sent for, or in none we can tell.
+    /// The page placed an order on a leg whose exit orders are still being
+    /// followed: it is followed with them. One that sells what the stop
+    /// protects counts at once, so the stop does not sell it too; one that
+    /// adds counts once the order book shows its fill, so the stop saved for
+    /// it protects it at once (web #2909 waits). An order sent before the
+    /// first exit is in the position that exit was sent for, or in none we
+    /// can tell.
     pub async fn entered(&self, leg: &ExitLeg, entry: Entry<'_>) {
         let held = {
             let inner = self.inner.lock();

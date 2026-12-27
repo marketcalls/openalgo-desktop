@@ -193,8 +193,6 @@ impl RiskMonitor {
                 }
                 if let Some(c) = slot {
                     c.children.push(pending);
-                    c.settled_at = None;
-                    c.agreed = false;
                     c.stop = s.stop;
                 }
             })
@@ -276,13 +274,11 @@ impl RiskMonitor {
         idx: usize,
         change: impl FnOnce(&mut ExitAttempt, usize),
     ) -> Saved {
-        let at = self.clock.now();
         let id = a.id.clone();
         let (now, saved) = self
             .update_attempt(leg, None, |slot| {
                 if let Some(c) = slot.as_mut().filter(|c| c.id == id) {
                     change(c, idx);
-                    c.settle_if_ended(at);
                 }
             })
             .await;

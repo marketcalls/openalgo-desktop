@@ -3,10 +3,11 @@
 //! flatten a leg, since the first, by its stop or by the trader's Close.
 //!
 //! The attempt is a ledger of the leg: the position its first order was sent
-//! for, less what its orders filled and may still fill, plus what the page
-//! bought or sold in between. The position book can lag all of these, so a
-//! sender takes the smaller of the two ([`due`]) until the book had time to
-//! catch up.
+//! for, and every order since, the page's own included. One rule counts them,
+//! whoever sent them: an order that takes from the position counts from the
+//! moment the broker accepted it, one that adds to it once it is filled. The
+//! position book can lag all of them, so a sender takes the smaller of the
+//! two ([`due`]) until the book had time to catch up.
 
 use super::BOOK_LAG_GRACE_MS;
 use crate::services::live_owner::LiveOwner;
@@ -78,15 +79,14 @@ pub enum Flatness {
 
 /// Whether a leg is flat (the monitor's fail-closed rule):
 ///
-/// * a row at quantity 0 is flat, unless every exit order of the leg ended
-///   with nothing filled (then the zero is not the exit's doing: a lagging
-///   or stale row is never taken for it);
-/// * a missing row is flat only when the leg's own exit orders filled the
-///   whole position they were sent for;
+/// * a row at quantity 0 is flat, unless the leg's orders ended without
+///   taking anything from it (then the zero is not their doing: a lagging or
+///   stale row is never taken for it);
+/// * a missing row is flat only when the leg's own orders filled the whole
+///   position they were sent for;
 /// * an unreadable row is never flat.
 pub fn flatness(pos: LegPosition, attempt: Option<&ExitAttempt>) -> Flatness {
-    let none_filled =
-        attempt.is_some_and(|a| a.exits().next().is_some() && !a.working() && a.filled() == 0);
+    let none_filled = attempt.is_some_and(|a| a.ended() && !a.took());
     match pos {
         LegPosition::Net(0) if none_filled => Flatness::Unknown,
         LegPosition::Net(0) => Flatness::Flat,
@@ -111,7 +111,7 @@ pub enum SentBy {
     Stop,
     /// The trader's Close, Close All or F6.
     Close,
-    /// Not an exit: an entry the page placed while the exits were under way.
+    /// Not an exit: an order the page placed while the exits were under way.
     Entry,
 }
 
@@ -189,7 +189,7 @@ pub struct ExitAttempt {
     /// The signed net position when the first exit went out.
     pub net0: i64,
     pub children: Vec<ExitChild>,
-    /// When every child had ended.
+    /// When the last of its orders to end did.
     #[serde(default)]
     pub settled_at: Option<DateTime<Utc>>,
     /// The stop (row and version) the leg had when the last exit was
@@ -221,7 +221,7 @@ impl ExitAttempt {
         }
     }
 
-    /// The exit orders, without the page's entries.
+    /// The exit orders, without the page's own.
     fn exits(&self) -> impl Iterator<Item = &ExitChild> {
         self.children.iter().filter(|c| c.by != SentBy::Entry)
     }
@@ -229,6 +229,25 @@ impl ExitAttempt {
     /// Some exit order may still fill.
     pub fn working(&self) -> bool {
         self.exits().any(|c| !c.terminal())
+    }
+
+    /// No order of it, the page's included, can fill any more.
+    pub(super) fn ended(&self) -> bool {
+        self.children.iter().all(ExitChild::terminal)
+    }
+
+    /// Its orders took something from the position the first exit was sent
+    /// for.
+    pub(super) fn took(&self) -> bool {
+        let took = |c: &ExitChild| c.filled > 0 && c.signed(self.net0) < 0;
+        self.children.iter().any(took)
+    }
+
+    /// The orders that may still take from a position on `side` (1 long, -1
+    /// short), whoever sent them.
+    pub(super) fn taking(&self, side: i64) -> impl Iterator<Item = &ExitChild> {
+        let takes = move |c: &&ExitChild| !c.terminal() && c.signed(side) < 0;
+        self.children.iter().filter(takes)
     }
 
     /// Some exit order may still fill now: a day order from an earlier
@@ -249,9 +268,9 @@ impl ExitAttempt {
         self.net0 + fills.sum::<i64>()
     }
 
-    /// What the working exit orders may still fill, sells negative.
-    fn open(&self) -> i64 {
-        self.exits().map(|c| c.signed(c.open_qty())).sum()
+    /// What may still be taken from a position on `side`, sells negative.
+    fn open(&self, side: i64) -> i64 {
+        self.taking(side).map(|c| c.signed(c.open_qty())).sum()
     }
 
     /// The most of a position on `side` (1 long, -1 short) the position book
@@ -271,46 +290,49 @@ impl ExitAttempt {
             Due::Send { quantity, .. } => quantity,
             Due::Covered => 0,
         };
-        ((net + self.open()) * net.signum()).max(0) - sent
+        ((net + self.open(net.signum())) * net.signum()).max(0) - sent
     }
 
-    /// The part of the position no exit order was sent for: what may still
-    /// be sent.
-    pub fn left(&self) -> i64 {
-        self.expected() + self.open()
+    /// The part of a position on `side` no order was sent for: what may
+    /// still be sent.
+    fn left(&self, side: i64) -> i64 {
+        self.expected() + self.open(side)
     }
 
-    /// Exit orders still working cover all of a long (`short`: a short), so
+    /// Orders that may still fill cover all of a long (`short`: a short), so
     /// there is nothing to decide until they end.
     pub(super) fn covers(&self, short: bool) -> bool {
-        let left = self.left();
-        self.working() && if short { left >= 0 } else { left <= 0 }
+        let side = if short { -1 } else { 1 };
+        self.taking(side).next().is_some() && self.left(side) * side <= 0
     }
 
-    /// The exit orders ended having filled the whole position.
-    pub fn flattened(&self) -> bool {
-        !self.working() && self.filled() > 0 && self.expected() == 0
+    /// The orders ended having closed the whole position.
+    pub(super) fn flattened(&self) -> bool {
+        self.ended() && self.took() && self.expected() == 0
     }
 
-    /// The exit orders closed the position the stop `stop` (row and
-    /// version) protects. An attempt saved before the stop was recorded
-    /// belonged to the stop on its row.
+    /// The orders closed the position the stop `stop` (row and version)
+    /// protects. An attempt saved before the stop was recorded belonged to
+    /// the stop on its row.
     pub(super) fn closed_for(&self, stop: (i64, i64)) -> bool {
         self.flattened() && (self.stop == Some(stop) || self.owner.is_none())
     }
 
-    /// An entry of the page may still fill.
-    pub(super) fn entering(&self) -> bool {
-        self.children
-            .iter()
-            .any(|c| c.by == SentBy::Entry && !c.terminal())
+    /// Whether the orders say anything about what is left of the position:
+    /// they took from it, or may still fill. An attempt whose exits were all
+    /// refused does not, and must not limit a later one.
+    pub(super) fn counts(&self) -> bool {
+        !self.ended() || self.took()
     }
 
-    /// Whether the orders say anything about the position: something of them
-    /// filled or may still. An attempt whose orders were all refused does
-    /// not, and must not limit a later exit.
-    pub(super) fn counts(&self) -> bool {
-        self.working() || self.filled() > 0
+    /// The position book had its time to show what the orders did to a
+    /// position on `side`: none that takes from it is open, and the last to
+    /// end did BOOK_LAG_GRACE_MS before `read_at`, or the book has shown what
+    /// they left. An order that only adds does not hold it up.
+    fn caught_up(&self, side: i64, read_at: DateTime<Utc>) -> bool {
+        let since = |t: DateTime<Utc>| (read_at - t).num_milliseconds();
+        let had_time = |t| since(t) >= BOOK_LAG_GRACE_MS;
+        self.taking(side).next().is_none() && (self.agreed || self.settled_at.is_none_or(had_time))
     }
 
     /// Some order of `by` (of anyone: `None`) without a definite answer.
@@ -320,10 +342,17 @@ impl ExitAttempt {
         each.find(|(_, c)| open(c) && by.is_none_or(|by| c.by == by))
     }
 
-    /// Notes when the last exit order ended, the first time none works.
-    pub(super) fn settle_if_ended(&mut self, at: DateTime<Utc>) {
-        if self.settled_at.is_none() && !self.working() {
-            self.settled_at = Some(at);
+    /// Notes at `now` what became of the orders since `before`: once one was
+    /// added or ended, the position book may be behind again.
+    pub(super) fn note_change(&mut self, before: Option<&Self>, now: DateTime<Utc>) {
+        let ended = |a: &Self| a.children.iter().filter(|c| c.terminal()).count();
+        let before = before.filter(|b| b.id == self.id);
+        let (orders, over) = before.map_or((0, 0), |b| (b.children.len(), ended(b)));
+        if orders != self.children.len() || over != ended(self) {
+            self.agreed = false;
+        }
+        if over < ended(self) {
+            self.settled_at = Some(now);
         }
     }
 
@@ -352,34 +381,38 @@ pub enum Due {
 
 /// How much to send to flatten a leg the position book, read at `read_at`,
 /// shows at `net`: the smaller of what the attempt has left and what the
-/// book shows less what is still working, so that a book behind the orders
-/// (or orders behind the book) never sells a lot twice. The book is taken as
-/// it stands once it has shown what the orders left, or BOOK_LAG_GRACE_MS
-/// after the last of them ended.
+/// book shows less what is still being taken from it, so that a book behind
+/// the orders (or orders behind the book) never sells a lot twice. The book
+/// is taken as it stands once it has caught up with the orders
+/// (`ExitAttempt::caught_up`).
 pub fn due(attempt: Option<&ExitAttempt>, net: i64, read_at: DateTime<Utc>) -> Due {
-    let caught_up = |a: &ExitAttempt| {
-        let ended = a.settled_at.map(|t| (read_at - t).num_milliseconds());
-        !a.working() && (a.agreed || ended.is_some_and(|ms| ms >= BOOK_LAG_GRACE_MS))
-    };
-    let known = attempt.filter(|a| a.counts());
-    match known {
-        Some(a) if net == 0 && a.working() => Due::Covered,
-        _ if net == 0 => Due::Flat,
-        Some(a) if !caught_up(a) => {
-            // Each on the side the book shows; nothing on the other side.
-            let on_side = |q: i64| (q * net.signum()).max(0);
-            let quantity = on_side(a.left()).min(on_side(net + a.open()));
-            if quantity == 0 {
-                return Due::Covered;
-            }
-            Due::Send {
+    let (side, held) = (net.signum(), net.abs());
+    let Some(a) = attempt.filter(|a| a.counts()) else {
+        return match held {
+            0 => Due::Flat,
+            quantity => Due::Send {
                 quantity,
-                anew: false,
-            }
-        }
-        _ => Due::Send {
-            quantity: net.abs(),
-            anew: true,
+                anew: true,
+            },
+        };
+    };
+    if held == 0 {
+        return if a.ended() { Due::Flat } else { Due::Covered };
+    }
+    if a.caught_up(side, read_at) {
+        // An order still open stays followed with the new ones.
+        return Due::Send {
+            quantity: held,
+            anew: a.ended(),
+        };
+    }
+    // Each on the side the book shows; nothing on the other side.
+    let on_side = |q: i64| (q * side).max(0);
+    match on_side(a.left(side)).min(on_side(net + a.open(side))) {
+        0 => Due::Covered,
+        quantity => Due::Send {
+            quantity,
+            anew: false,
         },
     }
 }
@@ -397,7 +430,8 @@ pub enum ExitOutcome {
     Waiting,
     /// Refused: the leg stays managed. Trader-facing reason.
     Refused(String),
-    /// The stop was edited or replaced while this exit was being decided:
-    /// nothing was sent, the next tick decides on the new stop.
+    /// The stop was edited or replaced, or the trader pressed Close, while
+    /// this exit was being decided: nothing was sent, and the next tick
+    /// decides on what is there then.
     Stale,
 }

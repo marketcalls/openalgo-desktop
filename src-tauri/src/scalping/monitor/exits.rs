@@ -11,7 +11,6 @@ use super::{
 use crate::risk::BreachReason;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
-use crate::strategy::dispatch::RunMode;
 use crate::strategy::tick_feed::Key;
 use chrono::{DateTime, Utc};
 use serde_json::json;
@@ -21,11 +20,26 @@ use std::sync::Arc;
 /// been opened and closed in between.
 const ZERO_GAP_MS: i64 = 120_000;
 
+/// A stop's exit, decided and ready to be sent.
+struct Decided {
+    leg: ExitLeg,
+    /// The signed position it was decided on.
+    net: i64,
+    /// The attempt it goes on with; none when it begins a new one.
+    attempt: Option<ExitAttempt>,
+    parts: Vec<i64>,
+}
+
 /// The zero rows read for a leg, for one saved stop.
 pub(super) struct ZeroRows {
     gen: Gen,
     first: DateTime<Utc>,
     last: DateTime<Utc>,
+}
+
+/// Whether the stop is a short position's.
+fn protects_short(sl: &SlState) -> bool {
+    sl.side.eq_ignore_ascii_case("SELL")
 }
 
 impl RiskMonitor {
@@ -40,7 +54,10 @@ impl RiskMonitor {
         ltp: f64,
     ) {
         let key = claim.key().to_string();
-        let outcome = self.execute_exit(&claim, gen, &sl).await;
+        let outcome = match self.decide_exit(&claim, gen, &sl).await {
+            Ok(exit) => self.send_decided(&claim, gen, &sl, exit).await,
+            Err(nothing_to_send) => nothing_to_send,
+        };
         let why = match reason {
             Some(BreachReason::Target) => "target",
             _ => "stop loss",
@@ -164,13 +181,9 @@ impl RiskMonitor {
 
     /// The position is on the other side than the stop protects (the trader
     /// turned it, or closed it and opened the opposite one): an exit would
-    /// close a position this stop was never set for. True, and the trader
-    /// told once per saved stop, when nothing is to be sent.
-    fn other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) -> bool {
-        let short_stop = sl.side.eq_ignore_ascii_case("SELL");
-        if net == 0 || (net < 0) == short_stop {
-            return false;
-        }
+    /// close a position this stop was never set for. Told once per saved
+    /// stop.
+    fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
         let side = |short: bool| if short { "short" } else { "long" };
         self.alert_once(
             key,
@@ -179,19 +192,18 @@ impl RiskMonitor {
                 "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit was sent, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
                 sl.symbol,
                 sl.exchange,
-                side(short_stop),
+                side(protects_short(sl)),
                 net.abs(),
                 side(net < 0)
             ),
         );
-        true
     }
 
     /// Why this leg's exit cannot be attempted now, before anything is read
     /// or sent: no session for its side, a Live stop set on another session
     /// (LOG-07), or exit orders sent earlier that could not be read back.
-    fn exit_blocked(&self, key: &str, sl: &SlState, mode: RunMode) -> Option<String> {
-        if let Err(e) = self.gateway.authorised(mode) {
+    fn exit_blocked(&self, key: &str, sl: &SlState) -> Option<String> {
+        if let Err(e) = self.gateway.authorised(run_mode(&sl.mode)) {
             self.tell_not_closed(
                 key,
                 SentBy::Stop,
@@ -268,59 +280,39 @@ impl RiskMonitor {
         leg
     }
 
-    /// Exit one leg in the mode it was opened in: read its net position,
-    /// then send whole-lot, freeze-safe MARKET orders for what is neither
-    /// filled nor still working from earlier exits of this leg.
-    async fn execute_exit(&self, claim: &Claim, gen: Gen, sl: &SlState) -> ExitOutcome {
+    /// Decides the exit of one leg, in the mode it was opened in: its net
+    /// position, and whole-lot, freeze-safe MARKET orders for what the orders
+    /// sent earlier neither filled nor may still fill. `Err`: nothing is to
+    /// be sent, and why.
+    async fn decide_exit(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+    ) -> Result<Decided, ExitOutcome> {
         let key = claim.key();
-        let mode = run_mode(&sl.mode);
-        if let Some(why) = self.exit_blocked(key, sl, mode) {
-            return ExitOutcome::Refused(why);
+        if let Some(why) = self.exit_blocked(key, sl) {
+            return Err(ExitOutcome::Refused(why));
         }
         let leg = self.leg_of_stop(sl);
-        let known = match self.record_of(&leg) {
-            Ok(known) => known,
-            Err(why) => {
-                let text = format!("Scalping stop for {}: {}", sl.symbol, why);
-                self.alert_once(key, "owner", text);
-                return ExitOutcome::Refused(why);
-            }
-        };
+        let known = self.record_of(&leg).map_err(|why| {
+            let text = format!("Scalping stop for {}: {}", sl.symbol, why);
+            self.alert_once(key, "owner", text);
+            ExitOutcome::Refused(why)
+        })?;
         let read_at = self.clock.now();
-        let read = self.read_leg(&leg, known.as_ref()).await;
-        if !claim.holds() {
-            return ExitOutcome::Stale;
-        }
-        let (pos, flat) = match read {
-            Ok(r) => r,
-            Err(why) => {
-                self.tell_book_unread(key, &why);
-                return ExitOutcome::Refused(why);
-            }
-        };
-        // This stop's own orders closed it, or zero has to last.
-        let own = known.as_ref().is_some_and(|a| a.closed_for(gen));
-        if self.zero_row_too_new(key, gen, flat == Flatness::Flat && !own) {
-            return ExitOutcome::Waiting;
-        }
-        let net = match flat {
-            Flatness::Open(n) => n,
-            Flatness::Flat if own || pos != LegPosition::Missing => 0,
-            _ => {
-                let unreadable = pos == LegPosition::Unreadable;
-                return self.unknown_position(key, sl, unreadable, known.as_ref());
-            }
-        };
-        // Only for the stop this exit was claimed for (LOG-06: the trader
-        // may have edited or replaced it meanwhile).
-        if self.inner.lock().states.get(key).map(|l| l.gen) != Some(gen) {
-            return ExitOutcome::Stale;
-        }
-        if self.other_side(key, gen, sl, net) {
-            return ExitOutcome::Refused("The position is on the other side of this stop".into());
-        }
+        let net = self
+            .net_to_exit(claim, gen, sl, (&leg, known.as_ref()))
+            .await?;
         let due = due(known.as_ref(), net, read_at);
-        if let Some(a) = &known {
+        let other_side = net != 0 && (net < 0) != protects_short(sl);
+        if other_side && matches!(due, Due::Send { .. }) {
+            // Not while the orders sent say that the book is behind.
+            self.tell_other_side(key, gen, sl, net);
+            let why = "The position is on the other side of this stop";
+            return Err(ExitOutcome::Refused(why.into()));
+        }
+        if let Some(a) = known.as_ref().filter(|_| !other_side) {
             self.tell_waiting_part(key, a, a.waiting(net, due), (net, read_at));
         }
         let (quantity, anew) = match due {
@@ -328,24 +320,74 @@ impl RiskMonitor {
             Due::Covered => {
                 // What covers it may have ended: ask the order book now.
                 self.ask_for_a_pass();
-                return ExitOutcome::Waiting;
+                return Err(ExitOutcome::Waiting);
             }
-            Due::Flat => return ExitOutcome::Flat,
+            Due::Flat => return Err(ExitOutcome::Flat),
         };
-        let parts = match self.exit_orders(key, sl, quantity) {
-            Ok(p) => p,
-            Err(outcome) => return outcome,
+        Ok(Decided {
+            parts: self.exit_orders(key, sl, quantity)?,
+            attempt: known.filter(|_| !anew),
+            leg,
+            net,
+        })
+    }
+
+    /// The signed net position the stop `sl` is to close, 0 when it is
+    /// proven flat; `known`: the orders sent for it earlier. `Err` when the
+    /// book does not say, the leg is not this claim's any more, or the stop
+    /// is not there any more (LOG-06: the trader may have edited or replaced
+    /// it meanwhile).
+    async fn net_to_exit(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+        (leg, known): (&ExitLeg, Option<&ExitAttempt>),
+    ) -> Result<i64, ExitOutcome> {
+        let key = claim.key();
+        let read = self.read_leg(leg, known).await;
+        if !claim.holds() {
+            return Err(ExitOutcome::Stale);
+        }
+        let (pos, flat) = read.map_err(|why| {
+            self.tell_book_unread(key, &why);
+            ExitOutcome::Refused(why)
+        })?;
+        // This stop's own orders closed it, or zero has to last.
+        let own = known.is_some_and(|a| a.closed_for(gen));
+        if self.zero_row_too_new(key, gen, flat == Flatness::Flat && !own) {
+            return Err(ExitOutcome::Waiting);
+        }
+        let net = match flat {
+            Flatness::Open(n) => n,
+            Flatness::Flat if own || pos != LegPosition::Missing => 0,
+            _ => {
+                let unreadable = pos == LegPosition::Unreadable;
+                return Err(self.unknown_position(key, sl, unreadable, known));
+            }
         };
+        if self.inner.lock().states.get(key).map(|l| l.gen) != Some(gen) {
+            return Err(ExitOutcome::Stale);
+        }
+        Ok(net)
+    }
+
+    async fn send_decided(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+        exit: Decided,
+    ) -> ExitOutcome {
         let sending = Sending {
             claim,
-            leg: &leg,
+            leg: &exit.leg,
             by: SentBy::Stop,
             stop: Some(gen),
-            net,
+            net: exit.net,
         };
-        let attempt = known.filter(|_| !anew);
-        let sent = self.send_exit(&sending, attempt, &parts).await;
-        self.stop_outcome(key, sl, sent)
+        let sent = self.send_exit(&sending, exit.attempt, &exit.parts).await;
+        self.stop_outcome(claim.key(), sl, sent)
     }
 
     /// What a stop's exit came to, with the trader told of what was sent or
@@ -416,7 +458,7 @@ impl RiskMonitor {
     /// Forget a closed leg: its row, its state, its subscription when no
     /// other leg needs the instrument, then tell the terminal. Only for the
     /// stop the exit was decided on: a replacement is never touched, nor the
-    /// row while an exit order on it works.
+    /// row while an order on it may still fill, the page's own included.
     pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> bool {
         // In turn with the writes of the leg's exit orders: none is added
         // to the row while it goes.
@@ -426,7 +468,7 @@ impl RiskMonitor {
             let inner = self.inner.lock();
             let sent = inner.attempts.get(key);
             if inner.states.get(key).map(|l| l.gen) != Some(gen)
-                || sent.is_some_and(|e| e.attempt.working())
+                || sent.is_some_and(|e| !e.attempt.ended())
             {
                 return false;
             }

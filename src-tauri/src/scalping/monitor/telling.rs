@@ -51,11 +51,16 @@ fn notice(key: &str, text: String, needs_trader: bool) -> StopNotice {
 /// What a message about an order of `by` begins with.
 fn subject(key: &str, by: SentBy) -> String {
     let leg = notice(key, String::new(), true);
-    let what = match by {
+    format!("{} {} {}", begins(by), leg.symbol, leg.exchange)
+}
+
+/// Whose order a message is about, before the contract's name.
+pub(super) fn begins(by: SentBy) -> &'static str {
+    match by {
+        SentBy::Stop => "Scalping stop for",
         SentBy::Close => "Your scalping Close of",
-        _ => "Scalping stop for",
-    };
-    format!("{} {} {}", what, leg.symbol, leg.exchange)
+        SentBy::Entry => "Your scalping order for",
+    }
 }
 
 /// The other end of the leg's orders.
@@ -113,28 +118,35 @@ impl Inner {
         })
     }
 
-    /// The stop is hit and an exit order placed a while ago has not filled:
-    /// no second one is sent beside it, and the trader is told once per
-    /// order (a market order can rest as a limit order at some brokers).
+    /// The stop is hit and an order that takes from its position, placed a
+    /// while ago, has not filled: no second one is sent beside it, and the
+    /// trader is told once per order (a market order can rest as a limit
+    /// order at some brokers).
     pub(super) fn exit_rests(&self, key: &str, sl: &SlState, now: DateTime<Utc>) -> Option<Alert> {
         let a = &self
             .attempts
             .get(key)
             .filter(|_| self.covered(key, sl))?
             .attempt;
-        let rests = |c: &&ExitChild| {
-            c.state == ChildState::Working && c.by != SentBy::Entry && late(c, now)
+        let side = if sl.side.eq_ignore_ascii_case("SELL") {
+            -1
+        } else {
+            1
         };
-        let first = a.children.iter().find(rests)?;
+        let resting = || {
+            let taking = a.taking(side);
+            taking.filter(move |c| c.state == ChildState::Working && late(c, now))
+        };
+        let first = resting().next()?;
         let reason = format!("resting {}", first.order_id.as_deref()?);
         if self.raised(key, &reason) {
             return None;
         }
-        let resting = || a.children.iter().filter(rests);
         let open: i64 = resting().map(ExitChild::open_qty).sum();
         let what = match first.by {
             SentBy::Close => "your Close",
-            _ => "its exit",
+            SentBy::Entry => "your order",
+            SentBy::Stop => "its exit",
         };
         let message = format!(
             "{}: the price is beyond the stop and {} has not filled yet: {} for {}. No second order is sent while it may still fill. Check the order book. If you cancel it there, the stop sends a new exit while the price is beyond it.",
@@ -200,6 +212,19 @@ impl RiskMonitor {
             );
         }
         self.tell(over);
+    }
+
+    /// An order of the page that was held for the trader is settled: `how`.
+    pub(super) fn tell_page_order_over(&self, key: &str, how: &str) {
+        let told = {
+            let mut inner = self.inner.lock();
+            inner.troubled.remove(key);
+            inner.forget_told(key, &["page_order"])
+        };
+        if told {
+            let text = format!("{}: {}.", subject(key, SentBy::Entry), how);
+            self.tell(notice(key, text, false));
+        }
     }
 
     /// An exit did not get through: told once per `cause`, and at most
@@ -273,7 +298,7 @@ impl RiskMonitor {
             return;
         }
         let added = net.abs() - a.most(net.signum());
-        let ended = a.settled_at.filter(|_| !a.working());
+        let ended = a.settled_at.filter(|_| a.ended());
         let what = if added > 0 {
             format!(
                 "the position is now {}, {} more than its exit is for. The stop closes the added {}",
@@ -404,7 +429,7 @@ impl RiskMonitor {
         let mut each = e.attempt.children.iter().enumerate();
         let (_, order) = each.find(|(i, c)| !c.terminal() && held(*i, c))?;
         let message = format!(
-            "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an exit of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
+            "{}: this stop does not send an exit until an earlier order is settled. There was no clear answer to an order of {} for this contract, and it may still fill. Check the order book. Until it is settled, watch this position yourself.",
             subject(key, SentBy::Stop), order.qty
         );
         Some((key.to_string(), reason, message))

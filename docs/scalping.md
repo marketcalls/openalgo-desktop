@@ -144,7 +144,9 @@ Close takes over from it. Nobody waits for that book longer than 5 seconds.
 
 The broker's position book is often a few seconds behind an order. Until it has
 caught up, OpenAlgo goes by the orders it sent itself, also after you removed the
-stop, saved it again or restarted OpenAlgo.
+stop, saved it again or restarted OpenAlgo. An order you place on this page while
+an exit is followed counts too: one that sells what the stop protects from the
+moment the broker accepted it, one that adds to it once it is filled.
 
 If the position book cannot be read, **Close** goes by the row you pressed. Not in
 the minute after a position in that contract was closed: the row may be the old
@@ -207,7 +209,8 @@ be left with nothing watching it.
   is never acted on with old values.
 - **A stop closes only the side it was set for.** If the position has turned
   (a stop left from a long position meets a short one), nothing is sent and you
-  are told to remove the stop or set it again.
+  are told to remove the stop or set it again. While the position book is only
+  behind the orders sent, the stop waits for it.
 - **An order the broker did not confirm holds the position.** While a stop's
   exit or your Close has no answer, that quantity is not sent again. You are
   told after 10 seconds, and again when it is settled. Check the order book; if
@@ -223,7 +226,8 @@ be left with nothing watching it.
   over. See [How you are told](#how-you-are-told). A stop whose prices do not
   come is reported as `scalping_not_watched`.
 
-An exit the broker accepted but whose order the book no longer shows is
+An exit the broker accepted but whose order the book no longer shows, or an
+order you placed on this page while an exit was followed, is
 judged like any unconfirmed order: in Live it is held until it is found or you
 mark it on the Health page
 ([Unconfirmed orders](health-monitoring.md#unconfirmed-orders)).

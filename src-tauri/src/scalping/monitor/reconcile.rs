@@ -1,15 +1,15 @@
 //! Following exit orders in the broker's book (the order reconciler's
 //! owner side): which orders the monitor owns, folding a book read into
 //! each exit attempt, holding a Live exit whose placement is unconfirmed,
-//! and, once its exits ended, clearing a leg that is flat or ending the
+//! and, once its orders ended, clearing a leg that is flat or ending the
 //! attempt the position book agrees with.
 
-use super::telling::taker;
+use super::telling::{begins, taker};
 use super::{
     child_key, fold_child, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Gen, Inner,
     LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
 };
-use crate::scalping::store::{ExitLeg, MODE_LIVE};
+use crate::scalping::store::ExitLeg;
 use crate::scalping::unconfirmed::mode_word;
 use crate::services::order_reconciler::{
     held_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
@@ -59,10 +59,10 @@ enum Settled {
 impl Inner {
     /// Whether the reconciler still follows an attempt: until it has ended
     /// and left the row (`settled`), so none is kept for ever beside a stop
-    /// whose position it does not know any more. Only one that filled nothing
+    /// whose position it does not know any more. Only one that took nothing
     /// stays with its stop, and there is nothing to follow in it.
     fn follows(&self, key: &str, a: &ExitAttempt) -> bool {
-        a.counts() || a.entering() || !self.states.contains_key(key)
+        a.counts() || !self.states.contains_key(key)
     }
 }
 
@@ -95,9 +95,10 @@ impl RiskMonitor {
             .collect()
     }
 
-    /// An accepted exit order: folded from the book or, once the book no
-    /// longer shows it (a day order past the session, a book that dropped
-    /// it), judged absent; never left working silently (review P1-5).
+    /// An accepted order, an exit or the page's own: folded from the book
+    /// or, once the book no longer shows it (a day order past the session, a
+    /// book that dropped it), judged absent; never left working silently
+    /// (review P1-5).
     async fn follow_accepted(
         &self,
         p: &LegPass<'_>,
@@ -111,6 +112,10 @@ impl RiskMonitor {
         // one is taken for this row.
         p.book.keep(id);
         if let Some(b) = p.book.by_id(id) {
+            if child.by == SentBy::Entry && self.absence.held_key(akey).is_some() {
+                let how = format!("order {} is in the order book again", id);
+                self.tell_page_order_over(p.key, &how);
+            }
             self.absence.forget(akey);
             let before = child.clone();
             fold_child(child, b);
@@ -123,7 +128,7 @@ impl RiskMonitor {
             Absence::NotPlaced => {
                 self.absence.forget(akey);
                 tracing::warn!(
-                    "Scalping exit order {} for {} is no longer in the broker's books; it ended",
+                    "Scalping order {} for {} is no longer in the broker's books; it ended",
                     id,
                     p.leg.symbol
                 );
@@ -135,10 +140,10 @@ impl RiskMonitor {
                 f.unresolved += 1;
                 if alert {
                     let msg = format!(
-                        "{} {}: exit order {} ({} {}) was accepted, but the broker's order book no longer shows it. It is not sent again. Check the order book and trade book; if it is not there, mark it as not placed on the Health page to resume protection.",
-                        sender(child), p.leg.symbol, id, child.action, child.qty
+                        "{} {}: order {} ({} {}) was accepted, but the broker's order book no longer shows it. It is not sent again. Check the order book and trade book; if it is not there, mark it as not placed on the Health page to resume protection.",
+                        begins(child.by), p.leg.symbol, id, child.action, child.qty
                     );
-                    self.tell_held(p, akey, msg);
+                    self.tell_held(p, (child.by, akey), msg);
                 }
             }
         }
@@ -203,7 +208,7 @@ impl RiskMonitor {
                                 _ => "Scalping exit for",
                             };
                             let msg = held_message(&format!("{} {}", what, p.leg.symbol), &u);
-                            self.tell_held(p, akey, msg);
+                            self.tell_held(p, (child.by, akey), msg);
                         }
                     }
                 }
@@ -212,24 +217,28 @@ impl RiskMonitor {
                 f.unresolved += 1;
                 let msg = format!(
                     "{} {}: {} orders in the order book match an exit order {} did not confirm, and nothing tells them apart. It is not sent again, and a stop on this contract sends nothing until all of them have filled or the next trading day begins. Check the order book, and manage this position yourself until then.",
-                    sender(child), p.leg.symbol, n, taker(p.key)
+                    begins(child.by), p.leg.symbol, n, taker(p.key)
                 );
                 if p.mode == RunMode::Sandbox {
                     self.alert_once(p.key, "ambiguous", msg);
                 } else if self.absence.hold(akey, akey, &u, p.book.read_at) {
-                    self.tell_held(p, akey, msg);
+                    self.tell_held(p, (child.by, akey), msg);
                 }
             }
         }
         f
     }
 
-    /// An exit order is held for the trader: listed on the Health page, and
-    /// told.
-    fn tell_held(&self, p: &LegPass<'_>, akey: &str, msg: String) {
+    /// An order is held for the trader: listed on the Health page, and told.
+    fn tell_held(&self, p: &LegPass<'_>, (by, akey): (SentBy, &str), msg: String) {
         self.absence.describe(akey, &msg);
         p.book.alert_held(msg.clone());
-        self.alert_once(p.key, &format!("held {}", akey), msg);
+        // What `tell_answered` says at the end is about exits.
+        let kind = match by {
+            SentBy::Entry => "page_order",
+            _ => "held",
+        };
+        self.alert_once(p.key, &format!("{} {}", kind, akey), msg);
     }
 
     /// Whether a broker order is an exit order (or an entry) recorded here
@@ -299,7 +308,6 @@ impl RiskMonitor {
                     }
                 }
             }
-            c.settle_if_ended(p.book.read_at);
         })
         .await;
     }
@@ -320,19 +328,8 @@ impl RiskMonitor {
             }
             let akey = child_key(p.key, &id, i);
             let earlier = child.clone();
-            let f = match (child.by, child.state, child.order_id.clone()) {
-                (SentBy::Entry, _, order) => {
-                    let row = order.and_then(|id| p.book.by_id(&id));
-                    let before = child.clone();
-                    if let Some(b) = row {
-                        fold_child(child, b);
-                    }
-                    Followed {
-                        changed: *child != before,
-                        unresolved: 0,
-                    }
-                }
-                (_, ChildState::Working, Some(id)) => {
+            let f = match (child.state, child.order_id.clone()) {
+                (ChildState::Working, Some(id)) => {
                     self.follow_accepted(p, &akey, &id, child, live).await
                 }
                 _ => self.find_unconfirmed(p, &akey, child, live).await,
@@ -380,7 +377,7 @@ impl RiskMonitor {
                     unresolved += usize::from(c.state != ChildState::Working);
                 }
                 if !a.working() && past_following(&a, now) {
-                    self.end_record(&leg, &a.id).await;
+                    self.end_record(&leg, &a).await;
                 }
                 continue;
             }
@@ -401,14 +398,7 @@ impl RiskMonitor {
         self.tell_unanswered();
         self.settle_all(mode, folded).await;
         // This destination's keys only: the other's pass keeps its own.
-        let scope = format!(
-            "{}:",
-            if mode == RunMode::Live {
-                MODE_LIVE
-            } else {
-                crate::scalping::store::MODE_ANALYZE
-            }
-        );
+        let scope = format!("{}:", mode_word(mode));
         self.absence.retain_scope(&scope, &live);
         unresolved
     }
@@ -418,14 +408,14 @@ impl RiskMonitor {
         self.inner.lock().on_their_way.contains(child)
     }
 
-    /// Live exit orders held for the trader (P0-3).
+    /// Live orders held for the trader (P0-3).
     pub fn held_orders(&self) -> Vec<HeldOrder> {
         self.absence.held()
     }
 
-    /// The trader checked the broker's books: the held exit order `id` was
-    /// not placed. It ends as never placed; the leg stays protected and its
-    /// next breach sends what is not covered.
+    /// The trader checked the broker's books: the held order `id` was not
+    /// placed. It ends as never placed; the leg stays protected and its next
+    /// breach sends what is not covered.
     pub async fn confirm_not_placed(&self, id: &str) -> Result<bool, String> {
         if self.absence.held_key(id).is_none() {
             return Ok(false);
@@ -438,7 +428,6 @@ impl RiskMonitor {
         ) else {
             return Ok(false);
         };
-        let now = self.clock.now();
         self.absence.forget(id);
         let leg = {
             let inner = self.inner.lock();
@@ -447,35 +436,37 @@ impl RiskMonitor {
         let Some(leg) = leg else {
             return Ok(false);
         };
-        let mut hit = false;
+        let mut ended = None;
         self.update_attempt(&leg, None, |slot| {
             if let Some(a) = slot.as_mut().filter(|a| a.id == attempt_id) {
                 if let Some(c) = a.children.get_mut(idx).filter(|c| !c.terminal()) {
                     c.state = ChildState::Dead;
-                    hit = true;
-                    a.settle_if_ended(now);
+                    ended = Some(c.by);
                 }
             }
         })
         .await;
-        if !hit {
+        let Some(by) = ended else {
             return Ok(false);
-        }
+        };
         tracing::warn!(
-            "Trader marked an unconfirmed scalping exit for {} as not placed",
+            "Trader marked a scalping order for {} as not placed",
             leg.symbol
         );
+        if by == SentBy::Entry {
+            self.tell_page_order_over(key, "you marked it as not placed");
+        }
         self.tell_answered(key);
         let mode = run_mode(&leg.mode);
         self.settle_all(mode, vec![(key.to_string(), leg)]).await;
         Ok(true)
     }
 
-    /// The leg's attempt once every exit order of it has ended and nobody
-    /// is sending for the leg.
+    /// The leg's attempt once every order of it has ended and nobody is
+    /// sending for the leg.
     fn ended_attempt(&self, key: &str) -> Option<ExitAttempt> {
         let inner = self.inner.lock();
-        let ended = inner.attempts.get(key).filter(|e| !e.attempt.working());
+        let ended = inner.attempts.get(key).filter(|e| e.attempt.ended());
         ended
             .filter(|_| !inner.inflight.contains_key(key))
             .map(|e| e.attempt.clone())
@@ -497,7 +488,7 @@ impl RiskMonitor {
         futures_util::future::join_all(settling).await;
     }
 
-    /// Every exit order of a leg has ended: hold what they left of the position
+    /// Every order of a leg has ended: hold what they left of the position
     /// against the position book (none: it could not be read). A leg that is
     /// flat is cleared; an attempt the book agrees with is over, and a stop
     /// still there protects what is left on its own.
@@ -522,7 +513,7 @@ impl RiskMonitor {
                 let none_held = matches!(pos, Some(LegPosition::Net(0) | LegPosition::Missing));
                 let closed = none_held && a.expected() == 0;
                 let alerted = closed && self.inner.lock().troubled.remove(key);
-                self.end_record(leg, &a.id).await;
+                self.end_record(leg, &a).await;
                 if closed {
                     self.tell_closed(key, false, alerted);
                 }
@@ -553,10 +544,11 @@ impl RiskMonitor {
         .await;
     }
 
-    /// Attempt `id` has no more to say about its leg.
-    async fn end_record(&self, leg: &ExitLeg, id: &str) {
+    /// The attempt `a` has no more to say about its leg. Nothing when an
+    /// order was added to it meanwhile.
+    async fn end_record(&self, leg: &ExitLeg, a: &ExitAttempt) {
         self.update_attempt(leg, None, |slot| {
-            if slot.as_ref().is_some_and(|a| a.id == id && !a.working()) {
+            if slot.as_ref() == Some(a) {
                 *slot = None;
             }
         })
@@ -565,23 +557,22 @@ impl RiskMonitor {
 }
 
 /// What the position book, `pos` (none: it could not be read), makes of the
-/// ended attempt `a` of a leg whose stop now is `stop`. `past`: it had
-/// FOLLOW_MS to agree.
+/// attempt `a`, whose orders have all ended, of a leg whose stop now is
+/// `stop`. `past`: it had FOLLOW_MS to agree.
 ///
-/// A stop goes on proof only: a zero row, or, for the stop the exits closed,
-/// no row at all after they filled the whole position. A stop saved since
-/// they were sent may protect a new position the book does not show yet.
-/// Exits that filled nothing say nothing about a zero either: their attempt
-/// stays with the stop. One whose position the book never showed is over once
-/// the book had its time: the trader has traded elsewhere since, and it must
-/// prove nothing about that later.
+/// A stop goes on proof only: a zero row, or, for the stop the orders
+/// closed, no row at all after they filled the whole position. A stop saved
+/// since they were sent may protect a new position the book does not show
+/// yet. Orders that took nothing say nothing about a zero either: their
+/// attempt stays with the stop. One whose position the book never showed is
+/// over once the book had its time: the trader has traded elsewhere since,
+/// and it must prove nothing about that later.
 fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: bool) -> Settled {
-    let agrees = !a.entering()
-        && match pos {
-            Some(LegPosition::Net(n)) => n == a.expected(),
-            Some(LegPosition::Missing) => a.flattened(),
-            _ => false,
-        };
+    let agrees = match pos {
+        Some(LegPosition::Net(n)) => n == a.expected(),
+        Some(LegPosition::Missing) => a.flattened(),
+        _ => false,
+    };
     let Some(gen) = stop else {
         return if agrees || past {
             Settled::Over
@@ -592,9 +583,8 @@ fn settled(a: &ExitAttempt, stop: Option<Gen>, pos: Option<LegPosition>, past: b
     if agrees && a.closed_for(gen) {
         return Settled::Closed(gen);
     }
-    let says_something = a.filled() > 0 || a.expected() != a.net0;
     match pos {
-        _ if a.entering() || !says_something => Settled::Wait,
+        _ if !a.took() => Settled::Wait,
         Some(LegPosition::Net(0)) => Settled::Zero(gen),
         _ if agrees => Settled::Over,
         Some(LegPosition::Net(_) | LegPosition::Missing) if past => Settled::Over,
@@ -607,14 +597,6 @@ fn shown(a: &ExitAttempt, book: &BookSnapshot) -> bool {
     let listed = |id: &str| book.by_id(id).is_some();
     let mut open = a.children.iter().filter(|c| !c.terminal());
     open.all(|c| c.order_id.as_deref().is_some_and(listed))
-}
-
-/// Who an exit order's alert is about, before the contract's name.
-fn sender(child: &ExitChild) -> &'static str {
-    match child.by {
-        SentBy::Close => "Your scalping Close of",
-        _ => "Scalping stop for",
-    }
 }
 
 /// An exit order as the reconciler looks it up: exits are MARKET orders on

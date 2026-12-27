@@ -300,6 +300,9 @@ monitor (`scalping/monitor`):
   row outlives the stop, so a removed stop, one saved again and a restart still
   know the orders. How much may be sent is the smaller of what the record has
   left and what the position book shows less what still works (`attempt::due`).
+  One rule counts every order in it, an order from the page placed while the
+  exits are followed included: one that takes from the position counts from the
+  moment it was accepted, one that adds to it once it is filled.
 - **An order without a definite answer** holds the position: a Close is refused
   until the order book settles it, and the trader is told after 10 seconds
   (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
@@ -312,7 +315,7 @@ monitor (`scalping/monitor`):
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45
   seconds after the last of them ended, when the book can be read then. It never
-  stays beside a stop as proof about a later position; only one whose orders filled
+  stays beside a stop as proof about a later position; only one whose orders took
   nothing does, so that a stale zero is not believed. A pass reads the position
   book once for all of them. A stop saved while an exit was on
   its way is for a position these orders say nothing about: it is cleared only

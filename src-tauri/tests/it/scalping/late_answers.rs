@@ -167,6 +167,156 @@ async fn a_late_refusal_of_a_close_without_a_stop_is_told() {
     assert_eq!(m.alerts.lock().len(), 2, "{:?}", m.alerts.lock());
 }
 
+// ------------------------------------------------------- the book is behind
+
+/// Stopped out of a long and short at once from the page: the short's stop
+/// is hit while the position book still shows the long.
+async fn short_with_a_late_book() -> M {
+    let m = monitor();
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    m.clock.advance(chrono::Duration::seconds(1));
+    m.page_order("E1", "SELL", 65).await;
+    let short = SlUpsert {
+        side: Some("SELL".into()),
+        entry_price: Some(93.0),
+        initial_sl: Some(96.0),
+        ..leg("live")
+    };
+    m.store.upsert_sl(&short).unwrap();
+    m.mon.sync().await;
+    let both = ["X1", "E1"].map(|id| order_row(id, "SELL", 65, "complete"));
+    m.order_book(both.to_vec()).await;
+    m.price_after(3, 97.0).await;
+    m
+}
+
+/// The orders say that the book is behind, so the stop waits for it. The
+/// trader was told that the stop does not protect the short, and to remove
+/// it.
+#[tokio::test]
+async fn a_late_book_does_not_call_a_new_stop_wrong() {
+    let m = short_with_a_late_book().await;
+    m.price_after(12, 97.0).await;
+    let told = m.alerts.lock().clone();
+    assert_eq!(told, [""; 0], "the book is only behind");
+    assert_eq!(m.sent(), [-65]);
+    *m.gw.net.lock() = -65;
+    m.price_after(3, 97.0).await;
+    assert_eq!(m.sent(), [-65, 65], "the short is closed by its stop");
+    assert_eq!(m.alerts.lock().len(), 0);
+}
+
+/// A book that shows the other side for longer than it can be behind is
+/// right, and the trader hears that the stop does not fit.
+#[tokio::test]
+async fn a_position_on_the_other_side_is_told_once_the_book_had_its_time() {
+    let m = short_with_a_late_book().await;
+    m.price_after(31, 97.0).await;
+    m.price_after(4, 97.0).await;
+    let told = m.alerts.lock().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(told[0].contains("65 long"), "{told:?}");
+    assert_eq!(m.sent(), [-65]);
+}
+
+// ------------------------------------------------------ the page's own orders
+
+/// Half of an exit filled and the other half was refused; the trader sells
+/// it with the page's Sell key.
+async fn rest_sold_from_the_page() -> (M, i64) {
+    let f = freeze_chunk();
+    let m = monitor();
+    *m.gw.net.lock() = 2 * f;
+    m.gw.script.lock().extend([None, Some("No margin")]);
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    // The position book is a moment behind that fill.
+    m.order_book(vec![order_row("X1", "SELL", f, "complete")])
+        .await;
+    m.clock.advance(chrono::Duration::seconds(2));
+    m.page_order("E1", "SELL", f).await;
+    *m.gw.net.lock() = f;
+    m.alerts.lock().clear();
+    (m, f)
+}
+
+/// The page's Sell sells the rest: the stop does not sell it too. It counted
+/// the page's order only once the order book showed it filled.
+#[tokio::test]
+async fn a_stop_counts_what_the_page_is_selling() {
+    let (m, f) = rest_sold_from_the_page().await;
+    m.price_after(1, 93.0).await;
+    assert_eq!(
+        m.sent(),
+        [-f, -f],
+        "one sold, one refused, E1 sells the rest"
+    );
+    // Filled, and the position book is behind it.
+    m.order_book(vec![order_row("E1", "SELL", f, "complete")])
+        .await;
+    m.price_after(20, 93.0).await;
+    assert_eq!(m.sent(), [-f, -f]);
+    *m.gw.net.lock() = 0;
+    m.order_book(vec![]).await;
+    assert_eq!(m.mon.leg_count(), 0, "closed");
+}
+
+/// The broker rejects the page's Sell after accepting it: the rest is the
+/// stop's again.
+#[tokio::test]
+async fn a_stop_sells_the_rest_when_the_pages_sell_is_rejected() {
+    let (m, f) = rest_sold_from_the_page().await;
+    m.order_book(vec![order_row("E1", "SELL", f, "rejected")])
+        .await;
+    m.price_after(4, 93.0).await;
+    assert_eq!(m.sent(), [-f, -f, -f]);
+}
+
+/// The page's Sell rests, or is gone from the order book: the stop sends
+/// nothing beside it, so the trader is told of both.
+#[tokio::test]
+async fn a_page_order_that_holds_the_stop_back_is_told() {
+    let (m, f) = rest_sold_from_the_page().await;
+    m.order_book(vec![order_row("E1", "SELL", f, "open")]).await;
+    m.price_after(12, 93.0).await;
+    m.price_after(4, 93.0).await;
+    let told = m.alerts.lock().clone();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert!(
+        told[0].contains("E1") && told[0].contains("your order"),
+        "{told:?}"
+    );
+    m.miss_the_exit(RunMode::Live).await;
+    let held = m.mon.held_orders();
+    assert_eq!(held.len(), 1, "listed on the Health page");
+    assert!(held[0].message.contains("E1"), "{}", held[0].message);
+    assert_eq!(m.sent(), [-f, -f]);
+    assert_eq!(m.mon.confirm_not_placed(&held[0].id).await, Ok(true));
+    let over = m.over.lock().clone();
+    assert!(over[over.len() - 1].contains("not placed"), "{over:?}");
+    m.price_after(4, 93.0).await;
+    assert_eq!(m.sent(), [-f, -f, -f], "the stop protects the rest again");
+}
+
+/// The exit filled and the trader is in again without saving the stop anew.
+/// The book shows zero, as the new order has not filled yet: the stop stays.
+#[tokio::test]
+async fn a_stop_stays_while_the_pages_new_order_may_still_fill() {
+    let m = monitor();
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    m.page_order("E1", "BUY", 65).await;
+    *m.gw.net.lock() = 0;
+    let rows = vec![
+        order_row("X1", "SELL", 65, "complete"),
+        order_row("E1", "BUY", 65, "open"),
+    ];
+    m.order_book(rows).await;
+    m.price_after(4, 93.0).await;
+    assert_eq!(m.mon.leg_count(), 1, "the new position has no stop");
+}
+
 // ------------------------------------------------ what an exit leaves behind
 
 /// Four positions closed at once: the pass that sees them filled reads the
