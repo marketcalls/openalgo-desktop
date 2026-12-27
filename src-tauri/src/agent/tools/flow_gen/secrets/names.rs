@@ -106,6 +106,12 @@ const DATA_TOKENS: &[&str] = &[
     "cached",
 ];
 
+/// What comes before `token` when it can only be a credential: no
+/// instrument is called an `access_token`.
+const CREDENTIAL_TOKENS: &[&str] = &[
+    "access", "auth", "refresh", "bearer", "api", "session", "jwt",
+];
+
 /// The last part of a name that is about a credential rather than one:
 /// `token_expiry`, `cookie_name`.
 const ABOUT: &[&str] = &[
@@ -171,7 +177,7 @@ pub fn kind(name: &str) -> Named {
     {
         return Named::Credential;
     }
-    if last == "pass" || holds_a_key(name, &parts) {
+    if last == "pass" || holds_a_key(name, &parts) || holds_a_sure_token(&parts) {
         return Named::Key;
     }
     // A token's id names it: `tokenId=bitcoin`.
@@ -196,6 +202,17 @@ fn holds_a_key(name: &str, parts: &[String]) -> bool {
         && parts.last().is_some_and(|p| p == "key")
         && !name.contains(|c: char| c.is_ascii_lowercase());
     of_a_kind || in_capitals
+}
+
+/// `access_token`, `X-Auth-Token` or `jwtToken`, and not `api_token_id`.
+fn holds_a_sure_token(parts: &[String]) -> bool {
+    let ends_in = |part: &String| {
+        CREDENTIAL_TOKENS
+            .iter()
+            .any(|kind| part.strip_suffix("token") == Some(kind))
+    };
+    parts.last().is_some_and(ends_in)
+        || matches!(parts, [.., kind, token] if token == "token" && CREDENTIAL_TOKENS.contains(&kind.as_str()))
 }
 
 /// A token of a kind that is not known to be data.

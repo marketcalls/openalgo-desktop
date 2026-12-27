@@ -143,12 +143,21 @@ fn redact_token(value: &Value) -> Value {
 /// The fewest characters of a key between two of its `-` and `_`.
 const UNBROKEN_CHARS: usize = 16;
 
-/// Whether `text` holds a value shaped like a key. Narrower than
-/// [`redact_secrets`], because a workflow that holds one is not saved: words
-/// joined into a long name (`ORB_Nifty_Breakout_15min_v2_2026`), an
-/// address's path and dotted names are not keys.
-pub fn holds_key_shape(text: &str) -> bool {
+/// Whether `text` holds a key of a shape that is known, such as a service's
+/// own prefix. Narrower than [`redact_secrets`], as [`holds_random_run`] is,
+/// because a workflow that holds one is not saved: dotted names are not keys.
+pub fn holds_known_key(text: &str) -> bool {
     let has_digit = |t: &str| t.contains(|c: char| c.is_ascii_digit());
+    SECRET_VALUES.iter().any(|p| {
+        p.find_iter(text)
+            .any(|key| !key.as_str().contains('.') || has_digit(key.as_str()))
+    })
+}
+
+/// Whether `text` holds a long run of random characters. Words joined into a
+/// long name (`ORB_Nifty_Breakout_15min_v2_2026`) and an address's path are
+/// none.
+pub fn holds_random_run(text: &str) -> bool {
     let random = |run: &str| {
         run.len() >= LONG_RUN_CHARS
             && run.chars().filter(char::is_ascii_digit).count() >= 3
@@ -156,10 +165,7 @@ pub fn holds_key_shape(text: &str) -> bool {
                 .split(['-', '_'])
                 .any(|part| part.len() >= UNBROKEN_CHARS && looks_random(part))
     };
-    SECRET_VALUES.iter().any(|p| {
-        p.find_iter(text)
-            .any(|key| !key.as_str().contains('.') || has_digit(key.as_str()))
-    }) || text.split_whitespace().any(|word| {
+    text.split_whitespace().any(|word| {
         // A slash is base64's too, but parts an address's path.
         let slash = !word.contains("://");
         word.split(|c: char| {
@@ -343,7 +349,7 @@ mod tests {
             ("123456789", ":AAHdqTcvCH1vGWJxfSeofSAs0K5PALDsaw"),
         ] {
             let key = [prefix, rest].concat();
-            assert!(holds_key_shape(&key), "{}", prefix);
+            assert!(holds_known_key(&key), "{}", prefix);
             assert_eq!(
                 redact_text(&format!("use {} now", key)),
                 "use [redacted] now",
@@ -358,7 +364,7 @@ mod tests {
             "xox-y",
             "github_path_of_the_file",
         ] {
-            assert!(!holds_key_shape(text), "{}", text);
+            assert!(!holds_known_key(text), "{}", text);
             assert_eq!(redact_text(text), text);
         }
     }
@@ -374,14 +380,18 @@ mod tests {
             "Run-550e8400-e29b-41d4-a716-446655440000",
             "services_flow_executor.execute_place_order.validate_quantity",
         ] {
-            assert!(!holds_key_shape(name), "{}", name);
+            assert!(
+                !holds_known_key(name) && !holds_random_run(name),
+                "{}",
+                name
+            );
         }
         // Assembled here so the secret scan does not read the source as a key.
         for key in [
             ["aB3dE5gH7jK9mN1pQ3r-", "S5tU7vW9xY1zA2bC_4dE6fG8h"].concat(),
             ["aB3dE5gH/7jK9mN1pQ3r", "S5tU7v+W9xY1zA2/bC4dE6"].concat(),
         ] {
-            assert!(holds_key_shape(&key), "{}", key);
+            assert!(holds_random_run(&key), "{}", key);
         }
     }
 

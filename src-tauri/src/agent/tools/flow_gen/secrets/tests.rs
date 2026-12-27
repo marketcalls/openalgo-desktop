@@ -189,6 +189,90 @@ fn a_credential_beside_a_placeholder_is_found() {
     }
 }
 
+/// Doubled braces around a credential make no placeholder of it.
+#[test]
+fn a_credential_between_doubled_braces_is_found() {
+    let s = secret();
+    // Assembled here so the secret scan does not read the source as a key.
+    let key = ["sk", "-abcdefghij1234567890"].concat();
+    let amazon = ["AKIA", "IOSFODNN7EXAMPLE"].concat();
+    let own = "0123456789abcdef".repeat(4);
+    for (data, place, secret) in [
+        (
+            json!({"headers": {"Authorization": format!("Bearer {{{{{}}}}}", key)}}),
+            "headers.Authorization",
+            &key,
+        ),
+        (
+            json!({"headers": format!("{{\"Authorization\": \"Bearer {{{{{}}}}}\"}}", key)}),
+            "headers.Authorization",
+            &key,
+        ),
+        (
+            json!({"message": format!("{{{{ {} }}}}", amazon)}),
+            "message",
+            &amazon,
+        ),
+        (
+            json!({"body": format!("{{\"q\": {{{{{}}}}}}}", key)}),
+            "body.q",
+            &key,
+        ),
+        (
+            json!({"body": format!("{{{{\"apikey\": \"{}\", \"symbol\": \"SBIN\"}}}}", own)}),
+            "body",
+            &own,
+        ),
+        (
+            json!({"body": format!("{{\"apikey\": \"{{{{{}}}}}\"}}", own)}),
+            "body.apikey",
+            &own,
+        ),
+        (
+            json!({"body": format!("{{{{\"username\": \"me\", \"password\": \"{}\"}}}}", s)}),
+            "body",
+            &s,
+        ),
+        (
+            json!({"headers": format!("{{{{\"Authorization\": \"Bearer {}\"}}}}", s)}),
+            "headers",
+            &s,
+        ),
+        (
+            json!({"message": format!("{{{{password={}}}}}", s)}),
+            "message",
+            &s,
+        ),
+    ] {
+        found_at(data, place, secret);
+    }
+    for name in [
+        "api_token",
+        " webhook.data.token ",
+        "response[0].access-token",
+        "BankNiftyWeeklyStraddleEntryPremiumAt0920Hours",
+    ] {
+        left_alone(json!({"password": format!("{{{{{}}}}}", name)}));
+        left_alone(json!({"body": format!("{{\"password\": {{{{{}}}}}, \"q\": 1}}", name)}));
+    }
+}
+
+/// These names are a credential's whatever stands under them: no instrument
+/// is called an access token.
+#[test]
+fn an_access_tokens_name_does_not_stand_for_an_instrument() {
+    for name in ["access_token", "auth_token", "X-Auth-Token", "jwtToken"] {
+        for value in ["ABCDEFGHIJ", "9876543210"] {
+            found_at(json!({name: value}), name, value);
+            found_at(
+                json!({"body": format!("a=1&{}={}", name, value)}),
+                "body",
+                value,
+            );
+        }
+    }
+}
+
 /// An object or a list under a credential's name holds the credential.
 #[test]
 fn a_credentials_name_reaches_what_is_inside_it() {
@@ -278,10 +362,24 @@ fn a_variable_about_a_token_is_data() {
         ("token_day", "2026-12-27"),
         ("rsi_pass", "failed"),
         ("high_pass", "24500.55"),
+        ("nifty_token", "nse_cm|26000"),
+        ("token_symbol", "Nifty 50"),
+        ("token_a", "USDINR28MAR2685.5CE"),
+        ("token_time", "2026-12-27T09:15:00"),
+        ("token_time", "2026-12-27 09:15:00+05:30"),
+        ("rsi_pass", "RSI > 60"),
         ("totpnl", "12500.75"),
         ("pepper_price", "52000"),
     ] {
         left_alone(json!({"variableName": name, "operation": "set", "value": value}));
+    }
+    // Six digits and a short phrase may be a password.
+    for (name, value) in [("first_pass", "123456"), ("db_pass", "hunter 22")] {
+        found_at(
+            json!({"variableName": name, "value": value}),
+            "value",
+            value,
+        );
     }
 }
 

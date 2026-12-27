@@ -13,10 +13,11 @@
 //!   or a password before the `@` of one.
 //!
 //! A placeholder excuses only itself: what is written beside it is judged
-//! like any other value. A node's own id and its connections are left alone:
+//! like any other value, and so is what stands between the braces when it is
+//! no name, such as `{{"password": "..."}}`, or is a key itself. A node's own id and its connections are left alone:
 //! the editor makes long ones, and they are names, not values.
 
-use crate::agent::redact::{holds_key_shape, REDACTED};
+use crate::agent::redact::{holds_known_key, holds_random_run, REDACTED};
 use names::Named;
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
@@ -64,8 +65,10 @@ const FILLED_IN: char = '\u{FFFC}';
 
 type Pattern = LazyLock<Option<Regex>>;
 
-/// A complete placeholder, as Flow reads one.
-static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[^{}]+\}\}").ok());
+/// A complete placeholder: a name between doubled braces. Flow looks up
+/// anything written there, but only a name says that nothing else is.
+const NAME_IN_BRACES: &str = r"\{\{[\w .\-\[\]]+\}\}";
+static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(NAME_IN_BRACES).ok());
 
 /// The words before the value of an `Authorization`.
 static SCHEME: Pattern =
@@ -123,12 +126,16 @@ pub fn take_out(workflow: &mut Map<String, Value>) -> Vec<String> {
 
 /// Whether text that is not JSON holds one.
 pub fn in_text(text: &str) -> bool {
-    let text = replaced(&PLACEHOLDER, text, |_| FILLED_IN.to_string());
+    let filled_in = replaced(&PLACEHOLDER, text, |_| FILLED_IN.to_string());
     let address = ADDRESS_PASSWORD.as_ref().is_some_and(|p| {
-        p.captures_iter(&text)
+        p.captures_iter(&filled_in)
             .any(|c| written_out(Named::Credential, &c[1]))
     });
-    address || beside_its_name(&text) || holds_key_shape(&without_code_ids(&text))
+    address
+        || beside_its_name(&filled_in)
+        // A known key is one between braces too; a long name there is not.
+        || holds_known_key(&without_code_ids(text))
+        || holds_random_run(&without_code_ids(&filled_in))
 }
 
 /// `text` with each match of `pattern` replaced.
@@ -271,14 +278,48 @@ fn beside_a_placeholder(named: Named, value: &str) -> bool {
         })
 }
 
+/// What traders write in a variable beside words and figures: a date with a
+/// time, or a condition such as `RSI > 60`.
+static NOTED: Pattern = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)^(?:
+            [0-9]{4}-[0-9]{2}-[0-9]{2} [T\ ] [0-9]{2}:[0-9]{2} [0-9:.]* (?: Z | [+-][0-9:]{4,5} )?
+          | [A-Za-z][A-Za-z0-9_\ ]* (?: [<>]=? | == ) \ * -?[0-9.]+
+        )$",
+    )
+    .ok()
+});
+
+/// An instrument as a trader writes it, where the brokers' own way does not
+/// already pass: `nse_cm|26000`, `Nifty 50`, `USDINR28MAR2685.5CE`.
+static AN_INSTRUMENT: Pattern = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)^(?:
+            [a-z]{2,6} (?: _[a-z]{2,3} )? [|:] [0-9]{1,12}
+          | [A-Za-z]{2,20} (?: \ [A-Za-z]{2,20} ){0,3} \ [0-9]{1,5}
+          | [A-Z][A-Z0-9&-]{3,28} [0-9]\.[0-9]{1,2} (?: CE | PE )
+        )$",
+    )
+    .ok()
+});
+
 /// What a variable's name makes of its value. The trader names a variable in
 /// their own words, so plain words and figures under a doubtful name are
-/// data: `rsi_pass = failed`.
+/// data: `rsi_pass = failed`. So is an instrument under a token's.
 fn variable_kind(name: &str, value: &Value) -> Named {
-    let plain = |text: &str| is_plain_words(text) || is_figure(text);
-    match names::kind(name) {
-        Named::Token | Named::Key if value.as_str().is_some_and(plain) => Named::Data,
-        named => named,
+    let reads_as =
+        |pattern: &Pattern, text: &str| pattern.as_ref().is_some_and(|p| p.is_match(text));
+    let plain = |text: &str| is_plain_words(text) || is_figure(text) || reads_as(&NOTED, text);
+    let named = names::kind(name);
+    let is_data = value.as_str().is_some_and(|text| match named {
+        Named::Token => plain(text) || reads_as(&AN_INSTRUMENT, text),
+        Named::Key => plain(text),
+        Named::Data | Named::Credential => false,
+    });
+    if is_data {
+        Named::Data
+    } else {
+        named
     }
 }
 

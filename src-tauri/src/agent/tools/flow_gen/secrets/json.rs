@@ -1,6 +1,6 @@
 //! JSON written as text, read with nothing left out.
 
-use super::{replaced, Pattern};
+use super::{replaced, Pattern, NAME_IN_BRACES};
 use regex::Regex;
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value};
@@ -9,11 +9,12 @@ use std::sync::LazyLock;
 
 /// A quoted string of JSON, or a placeholder outside one.
 static QUOTED_OR_PLACEHOLDER: Pattern =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*"|\{\{[^{}]+\}\}"#).ok());
+    LazyLock::new(|| Regex::new(&format!(r#""(?:[^"\\]|\\.)*"|{}"#, NAME_IN_BRACES)).ok());
 
 /// `text` as JSON, or `None` when it is not an object or a list. A
 /// placeholder where a value would stand, as in `{"quantity": {{quantity}}}`,
-/// is read as null. A repeated key keeps every value it was given, as a list:
+/// is read as text, so what stands between its braces is judged too. A
+/// repeated key keeps every value it was given, as a list:
 /// `serde_json` alone keeps the last, and the text that is saved has them
 /// all.
 pub fn read(text: &str) -> Option<Value> {
@@ -21,12 +22,15 @@ pub fn read(text: &str) -> Option<Value> {
         return None;
     }
     let whole = |text: &str| serde_json::from_str(text).ok().map(|Whole(value)| value);
-    whole(text).or_else(|| {
-        whole(&replaced(&QUOTED_OR_PLACEHOLDER, text, |c| match &c[0] {
-            quoted if quoted.starts_with('"') => quoted.to_string(),
-            _ => "null".to_string(),
-        }))
-    })
+    whole(text)
+        .or_else(|| {
+            whole(&replaced(&QUOTED_OR_PLACEHOLDER, text, |c| match &c[0] {
+                quoted if quoted.starts_with('"') => quoted.to_string(),
+                placeholder => format!("\"{}\"", placeholder),
+            }))
+        })
+        // A placeholder alone is no JSON.
+        .filter(|value| !value.is_string())
 }
 
 struct Whole(Value);
