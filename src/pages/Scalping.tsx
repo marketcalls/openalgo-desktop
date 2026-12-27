@@ -3,7 +3,6 @@ import { useCallback, useEffect, useInsertionEffect, useMemo, useRef, useState }
 import { flushSync } from 'react-dom'
 import { scalpingApi } from '@/api/scalping'
 import { type QuotesData, tradingApi } from '@/api/trading'
-import { signTone } from '@/components/books-a/bookStyles'
 import { LegQuote } from '@/components/scalping/LegQuote'
 import { ScalpBooks } from '@/components/scalping/ScalpBooks'
 import { ScalpCharts } from '@/components/scalping/ScalpCharts'
@@ -22,7 +21,14 @@ import {
 } from '@/components/scalping/ScalpParts'
 import { SetSLDialog } from '@/components/scalping/SetSLDialog'
 import { StopsUnavailable } from '@/components/scalping/StopsUnavailable'
-import { CONTROL_H, DIVIDER, MICRO, RULE, TRIGGER_H } from '@/components/scalping/scalpLook'
+import {
+  CONTROL_H,
+  DIVIDER,
+  figureTone,
+  MICRO,
+  RULE,
+  TRIGGER_H,
+} from '@/components/scalping/scalpLook'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import {
@@ -49,6 +55,7 @@ import {
   predefinedLevels,
 } from '@/lib/scalpingPredefinedStop'
 import { priceDecimals } from '@/lib/scalpingPrice'
+import { notRead } from '@/lib/scalpingReads'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from '@/lib/scalpingRows'
 import { mergeTick, type TickView } from '@/lib/scalpingTick'
 import { bookOf } from '@/lib/trading/bookMode'
@@ -99,8 +106,8 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
 // and a Close under way in one does not hold up the other's.
 const closeName = (mode: AppMode, row: ScalpingPositionRow) =>
   `${mode}:${slKey(row.symbol, row.exchange, row.product)}`
-const POSITIONS_NOT_READ =
-  'Your positions could not be read, so none are shown. Open this page again to try once more.'
+// Desktop: what the trader can do about a list that could not be read.
+const OPEN_AGAIN = 'Open this page again to try once more.'
 const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const isEquityExchange = (e: ScalpingExchange) => e === 'NSE' || e === 'BSE'
@@ -464,19 +471,19 @@ export default function Scalping() {
   // Desktop: a Close is sent from these rows, so they are only ever this mode's
   // (bookOf) and read since the page has shown it (useModePeriod).
   const period = useModePeriod(appMode)
-  const { data: posResp, isLoading: posLoading } = useQuery({
+  const positionsRead = useQuery({
     queryKey: ['scalping', 'positions', appMode, period],
     queryFn: async () => bookOf(await tradingApi.getPositions(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: ordResp } = useQuery({
+  const ordersRead = useQuery({
     queryKey: ['scalping', 'orders', appMode, period],
     queryFn: async () => bookOf(await tradingApi.getOrders(apiKey ?? ''), appMode),
     enabled: !!apiKey,
     refetchOnWindowFocus: true,
   })
-  const { data: trdResp } = useQuery({
+  const tradesRead = useQuery({
     queryKey: ['scalping', 'trades', appMode, period],
     queryFn: async () => bookOf(await tradingApi.getTrades(apiKey ?? ''), appMode),
     enabled: !!apiKey,
@@ -484,14 +491,21 @@ export default function Scalping() {
   })
   // The scalping list: instruments this terminal has traded (scopes the book to
   // the scalping strategy, since broker positions carry no strategy tag).
-  const { data: trackedResp, isLoading: trackedLoading } = useQuery({
+  const trackedRead = useQuery({
     queryKey: ['scalping', 'tracked', appMode, period],
     queryFn: async () => bookOf(await scalpingApi.getTracked(), appMode),
   })
-  // Desktop: what has not been read is not known, never "none".
-  const positionsKnown = !!posResp && !!trackedResp
-  const positionsUnknown =
-    posLoading || trackedLoading ? 'Reading your positions' : POSITIONS_NOT_READ
+  const { data: posResp } = positionsRead
+  const { data: ordResp } = ordersRead
+  const { data: trdResp } = tradesRead
+  const { data: trackedResp } = trackedRead
+  // Desktop: what has not been read is not known, never "none". Each list is
+  // scoped to the scalping list, so without that one none of them is known.
+  const positionsUnread = notRead('positions', [positionsRead, trackedRead], OPEN_AGAIN)
+  const ordersUnread = notRead('orders', [ordersRead, trackedRead], OPEN_AGAIN)
+  const tradesUnread = notRead('trades', [tradesRead, trackedRead], OPEN_AGAIN)
+  const positionsKnown = positionsUnread === null
+  const tradesKnown = tradesUnread === null
   // Memoised so an empty book is the same array from one render to the next,
   // and the memos built on it only recompute when a reply changes it.
   const positions = useMemo(() => readPositions(posResp?.data ?? []), [posResp])
@@ -693,16 +707,20 @@ export default function Scalping() {
   // with realtime LTP from the live feed (recomputes on each tick).
   const positionRows = useMemo(
     () =>
-      // Desktop: trades alone would show an open position as flat.
-      positionsKnown ? buildPositionRows(positions, trades, slMap, liveLtp, trackedKeys) : [],
-    [positionsKnown, positions, trades, slMap, liveLtp, trackedKeys]
+      // Desktop: trades alone would show an open position as flat. Positions
+      // alone have a row and its Close, and no realized P&L.
+      positionsKnown
+        ? buildPositionRows(positions, tradesKnown ? trades : null, slMap, liveLtp, trackedKeys)
+        : [],
+    [positionsKnown, tradesKnown, positions, trades, slMap, liveLtp, trackedKeys]
   )
   // Summary reflects the displayed rows (scalping book), not raw account totals.
   const netQty = positionRows.reduce((a, r) => a + r.netQty, 0)
   // Desktop: a sum without one of its rows is not the MTM, so it shows as --.
+  // While the trades are not read, the rows that are flat by now are missing.
   const mtm = positionRows.reduce<number | null>(
     (a, r) => (a === null || r.totalPnl === null ? null : a + r.totalPnl),
-    positionsKnown ? 0 : null
+    positionsKnown && tradesKnown ? 0 : null
   )
 
   // Set-SL dialog targets one (symbol, exchange, product) leg at a time. The
@@ -1554,7 +1572,7 @@ export default function Scalping() {
       </span>
       <span className="text-xs whitespace-nowrap text-text-2">
         MTM:{' '}
-        <span className={cn('font-mono text-lg font-semibold tabular-nums', signTone(mtm ?? 0))}>
+        <span className={cn('font-mono text-lg font-semibold tabular-nums', figureTone(mtm))}>
           {mtm?.toFixed(2) ?? MISSING}
         </span>
       </span>
@@ -1827,9 +1845,14 @@ export default function Scalping() {
       <ScalpBooks
         phone={phone}
         positionRows={positionRows}
-        noPositions={positionsKnown ? 'No positions or trades today' : positionsUnknown}
+        noPositions={
+          positionsUnread ??
+          (tradesUnread ? `No open positions. ${tradesUnread}` : 'No positions or trades today')
+        }
         orders={scopedOrders}
+        noOrders={ordersUnread ?? 'No orders'}
         trades={scopedTrades}
+        noTrades={tradesUnread ?? 'No trades'}
         totals={totals}
         onRisk={(r) =>
           setSlDialogTarget({

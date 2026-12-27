@@ -1,11 +1,13 @@
 /**
  * The scalping page on a real position book: a Live broker sends its average
  * price as text, every request says which mode the page showed, a row comes
- * only from a book of that mode read since the page has shown it, and a row's
- * Close is sent once while it has no answer.
+ * only from a book of that mode read since the page has shown it, a list that
+ * has not been read is not known, and a row's Close is sent once while it has
+ * no answer.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { PHONE_QUERY } from '@/lib/breakpoints'
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import {
   act,
@@ -138,8 +140,12 @@ const nowTracked = (...symbols: string[]) =>
 const appCache = () =>
   new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: 60_000 } } })
 
-async function openPage(positions: unknown[] = [], cache = appCache()) {
+function openPage(positions: unknown[] = [], cache = appCache()) {
   nowHeld(...positions)
+  return showPage(cache)
+}
+
+async function showPage(cache: QueryClient) {
   const page = render(
     <QueryClientProvider client={cache}>
       <Scalping />
@@ -471,6 +477,114 @@ describe('The book a row comes from', () => {
     await pageHears('live')
     expect(await screen.findByText(/Your positions could not be read/)).toBeInTheDocument()
     expect(screen.queryByText('No positions or trades today')).not.toBeInTheDocument()
+  })
+})
+
+describe('The trades of the day, while they are not read', () => {
+  const fill = (symbol: string, action: string, quantity: number, average_price: string) => ({
+    symbol,
+    exchange: 'NFO',
+    product: 'NRML',
+    action,
+    quantity,
+    average_price,
+    orderid: `${symbol}-${action}`,
+    timestamp: '',
+  })
+  // Half of the call is still held, and the put is flat: -1780.50 and -2250.00
+  // are booked, and 102.00 is open.
+  const fills = [
+    fill(CE, 'BUY', 150, '83.74'),
+    fill(CE, 'SELL', 75, '60.00'),
+    fill(PE, 'BUY', 75, '90.00'),
+    fill(PE, 'SELL', 75, '60.00'),
+  ]
+  const tab = (name: string) => screen.getByRole('tab', { name })
+  const mtm = () => screen.getByText('MTM:')
+  const matchMedia = window.matchMedia
+
+  afterEach(() => {
+    window.matchMedia = matchMedia
+  })
+
+  /** What a row and the MTM show of the trades: nothing, and Close is on. */
+  function expectNotKnown(close: HTMLElement) {
+    expect(close).toHaveAttribute('aria-disabled', 'false')
+    expect(mtm()).toHaveTextContent('MTM: --')
+    // Not the colour of a figure, not even of 0.
+    expect(within(mtm()).getByText('--')).toHaveClass('text-text-3')
+    const row = within(close.closest('li, tr') as HTMLElement)
+    // The open part is known: 75 at 85.10 against 83.74.
+    expect(row.getByText('102.00')).toBeInTheDocument()
+    expect(row.queryByText('0.00')).not.toBeInTheDocument()
+    expect(row.queryByText('0')).not.toBeInTheDocument()
+    // SL, TP, TSL, R. P&L, P&L, and the quantity and the price of both sides.
+    expect(row.getAllByText('--')).toHaveLength(9)
+  }
+
+  it.each([
+    ['a table', false],
+    ['a phone', true],
+  ])('are not known on %s: Close is there, and the MTM is --', async (_name, phone) => {
+    window.matchMedia = (query) => ({
+      ...matchMedia(query),
+      matches: phone && query === PHONE_QUERY,
+    })
+    nowTracked(CE, PE)
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openPage([held(75)])
+    await waitFor(() => expect(mtm()).toHaveTextContent('MTM: -3928.50'))
+    stored = 'analyze'
+    await pageHears('analyzer')
+
+    const [trades, orders] = [later(), later()]
+    stored = 'live'
+    trading.getTrades.mockReturnValue(trades.promise)
+    trading.getOrders.mockReturnValue(orders.promise)
+    await pageHears('live')
+    expectNotKnown(await screen.findByRole('button', { name: 'Close' }))
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Reading your orders')
+    await userEvent.click(tab('Trade Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent('Reading your trades')
+
+    await act(async () => {
+      trades.refuse(new Error('Network Error'))
+      orders.refuse(new Error('Network Error'))
+    })
+    await waitFor(() =>
+      expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your trades could not be read/)
+    )
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your orders could not be read/)
+    await userEvent.click(tab('Positions'))
+    const close = await screen.findByRole('button', { name: 'Close' })
+    expectNotKnown(close)
+    await userEvent.click(close)
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.quantity)).toEqual([75])
+
+    trading.getTrades.mockResolvedValue(ok(fills))
+    await act(async () => events.readBooks())
+    await waitFor(() => expect(mtm()).toHaveTextContent('MTM: -3928.50'))
+  })
+
+  it('are not said to be none when nothing is held', async () => {
+    trading.getTrades.mockRejectedValue(new Error('Network Error'))
+    await openPage()
+    expect(
+      await screen.findByText(/^No open positions\. Your trades could not be read/)
+    ).toBeVisible()
+    expect(mtm()).toHaveTextContent('MTM: --')
+  })
+
+  it('are not said to be none while the scalping list is not read', async () => {
+    scalping.getTracked.mockRejectedValue(new Error('Network Error'))
+    trading.getTrades.mockImplementation(async () => book(fills))
+    await openPage()
+    await userEvent.click(tab('Trade Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your trades could not be read/)
+    await userEvent.click(tab('Order Book'))
+    expect(screen.getByRole('tabpanel')).toHaveTextContent(/Your orders could not be read/)
   })
 })
 

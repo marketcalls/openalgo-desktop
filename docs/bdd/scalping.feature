@@ -188,6 +188,19 @@ Feature: The scalping terminal
     When the trader looks at the position table
     Then its P&L and the MTM show "--"
 
+  # Source: src/lib/scalpingReads.ts
+  # Test: src/pages/Scalping.stops.test.tsx "are not known on %s: Close is there, and the MTM is --"
+  # Test: src/pages/Scalping.stops.test.tsx "are not said to be none when nothing is held"
+  # Test: src/pages/Scalping.stops.test.tsx "are not said to be none while the scalping list is not read"
+  # Test: src/lib/scalpingRows.test.ts "knows only the open position while the trades of the day are not read"
+  @FR-SCL-41
+  Scenario: Trades that have not been read are not a P&L of 0
+    Given a Live position of 75 left of 150, with a loss booked today
+    When the page has read its positions, and the day's trades are on their way or could not be read
+    Then the position can be closed from its row
+    And its booked P&L, its P&L, its buy and sell columns and the MTM show "--"
+    And the Trade Book tab says that the trades are being read, or could not be read
+
   # Source: src/components/scalping/SetSLDialog.tsx
   # Test: src/pages/Scalping.stops.test.tsx "without an average is measured from the last price its row shows"
   # Test: src/components/scalping/SetSLDialog.test.tsx "measures the stop from the last price, as the average is not known"

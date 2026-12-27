@@ -95,9 +95,12 @@ The Positions tab shows each row's SL, TP and TSL.
 Stops are kept for positions on NFO, BFO, MCX and CDS, as on the web.
 
 A price, an average or a P&L that is not known shows as `--`, never as 0, and
-so does the MTM while one of its rows has no P&L. Without an average price the
-dialog shows its **Entry** as `--` and measures from the last price, the one the
-position's row shows; with neither, it waits for a price.
+so does the MTM while one of its rows has no P&L. The day's trades are read
+apart from the positions: until they are read a position has its row and its
+Close, and its R. P&L, its P&L, its buy and sell columns and the MTM show `--`.
+Without an average price the dialog shows its **Entry** as `--` and measures
+from the last price, the one the position's row shows; with neither, it waits
+for a price.
 
 ## What watches your stops
 
@@ -199,6 +202,10 @@ positions", the net quantity and the MTM show `--`, and there is no row to
 close. If they cannot be read it says so; it never says that you hold nothing
 because of it. F6 works all the while.
 
+The Order Book and Trade Book tabs say "Reading your orders" and "Reading your
+trades" in the same way, and say so when they could not be read. Open the page
+again to try those once more.
+
 **Close** is off from the press until its request is answered, so a second
 press sends nothing. Then it is on again, although your broker's position book
 can still show the position for some seconds. A Close that is under way in one
@@ -279,6 +286,7 @@ mode, those at your broker in Live mode.
 | A page that still shows the mode OpenAlgo was in | Its next Close, Cancel All or order goes to the new mode | The request is refused, nothing is sent, and One-Click goes off |
 | A list answered from the other mode just as the mode changes | Kept for up to a minute, and shown again in the mode it was asked for | Not kept and not shown |
 | Positions after a mode change | Those read up to a minute ago, with Close | Read again before one can be closed from its row |
+| The day's trades while they are not read | Counted as none, so the MTM leaves out what is booked | Not known: `--`, and Close stays |
 | Close pressed again before the first press is answered | Sent again | Not sent |
 | A stop that has trailed, when the dialog is saved | Goes back to the price it was set at | The same, and the dialog says so before, with both prices |
 | Problems | Logged | A `scalping_protection` alert on the Health page |
@@ -287,7 +295,7 @@ mode, those at your broker in Live mode.
 
 | Piece | Where |
 | --- | --- |
-| Page | `src/pages/Scalping.tsx`, `src/components/scalping/` (`SetSLDialog.tsx`, `StopsUnavailable.tsx`), `src/hooks/useTrailingSL.ts`, `src/hooks/useUnderWay.ts` (a row's Close is sent once), `src/lib/scalpingPredefinedStop.ts`, `src/lib/scalpingRows.ts` (`readPositions` makes the book's figures numbers), `src/lib/scalpingMode.ts`, `src/lib/trading/bookMode.ts` (refuses a list of the other mode), `src/hooks/useModePeriod.ts` (part of each list's query key, so that a mode change and opening the page read it again) |
+| Page | `src/pages/Scalping.tsx`, `src/components/scalping/` (`SetSLDialog.tsx`, `StopsUnavailable.tsx`), `src/hooks/useTrailingSL.ts`, `src/hooks/useUnderWay.ts` (a row's Close is sent once), `src/lib/scalpingPredefinedStop.ts`, `src/lib/scalpingRows.ts` (`readPositions` makes the book's figures numbers), `src/lib/scalpingReads.ts` (what a list that has not been read says), `src/lib/scalpingMode.ts`, `src/lib/trading/bookMode.ts` (refuses a list of the other mode), `src/hooks/useModePeriod.ts` (part of each list's query key, so that a mode change and opening the page read it again) |
 | Failures in Analyzer | The page leaves a failed order to the server's event, which the app shows. It shows the answer itself when the request was for the other mode, as no order was tried then |
 | Routes | `src-tauri/src/server/routes/scalping.rs` (`/scalping/api/*`, the web's paths and bodies) |
 | Service | `src-tauri/src/scalping/service/` (resolution, entries, freeze-safe exits, the scalping list, stops; `mode.rs` for the optional `mode` in a request's body: a 409 that names the stored mode when it is another, and the stored mode when there is none). The scalping list and the stops name the mode they are for in `mode`, also when they are empty |

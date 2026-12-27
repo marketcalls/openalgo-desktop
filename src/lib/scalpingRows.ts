@@ -69,7 +69,10 @@ export const BOOK_EVENTS = [
 
 export function buildPositionRows(
   positions: ScalpingPosition[],
-  trades: Trade[],
+  // Desktop: null while the trades have not been read. What they would tell (the
+  // booked P&L, the sum with it, what was bought and sold) is then null in each
+  // row, never 0, and there is no row for a leg that is flat by now.
+  trades: Trade[] | null,
   slMap: Record<string, SLState>,
   liveLtp?: (symbol: string, exchange: string) => number | undefined,
   // When provided, only instruments in the scalping list (exchange:symbol:product)
@@ -89,7 +92,7 @@ export function buildPositionRows(
   }
 
   // Aggregate today's trades into buy/sell qty + value (for weighted averages).
-  for (const t of trades) {
+  for (const t of trades ?? []) {
     const product = (t.product || '').toUpperCase()
     const rec = ensure(t.symbol, t.exchange, product)
     // Coerce broker numeric fields: live brokers can return these as strings.
@@ -113,6 +116,7 @@ export function buildPositionRows(
     rec.posAvg = p.average_price
   }
 
+  const fromTrades = <T>(figure: T) => (trades === null ? null : figure)
   const rows: ScalpingPositionRow[] = []
   for (const rec of map.values()) {
     if (trackedKeys && !trackedKeys.has(keyOf(rec.symbol, rec.exchange, rec.product))) {
@@ -182,14 +186,14 @@ export function buildPositionRows(
       sl: sl ? sl.currentSl : null,
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
-      realizedPnl,
+      realizedPnl: fromTrades(realizedPnl),
       unrealizedPnl,
-      totalPnl: unrealizedPnl === null ? null : realizedPnl + unrealizedPnl,
+      totalPnl: fromTrades(unrealizedPnl === null ? null : realizedPnl + unrealizedPnl),
       avgPrice,
-      buyQty: rec.buyQty,
-      buyAvg,
-      sellQty: rec.sellQty,
-      sellAvg,
+      buyQty: fromTrades(rec.buyQty),
+      buyAvg: fromTrades(buyAvg),
+      sellQty: fromTrades(rec.sellQty),
+      sellAvg: fromTrades(sellAvg),
     })
   }
 

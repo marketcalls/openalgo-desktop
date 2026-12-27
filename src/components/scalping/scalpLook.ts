@@ -3,6 +3,7 @@
  * labels and controls read alike. Classes only: nothing here decides what the
  * terminal does.
  */
+import { signTone } from '@/components/books-a/bookStyles'
 
 /** A micro label: 12px, spaced capitals at 90% width, text-3. */
 export const MICRO =
@@ -27,6 +28,10 @@ export const DIVIDER = 'hidden h-[18px] w-px shrink-0 bg-line md:block'
  * and F6 and F7 must always work.
  */
 export const OFF = 'aria-disabled:pointer-events-none aria-disabled:opacity-50'
+
+/** The colour of a P&L figure, muted while it is not known. */
+export const figureTone = (value: number | null) =>
+  value === null ? 'text-text-3' : signTone(value)
 
 /** The pill drawn around a status dot and its word in the toolbar. */
 export const PILL = 'h-6 rounded-full border-line bg-raised px-2 py-0 text-xs'
