@@ -24,7 +24,9 @@
 //! Nothing here activates, runs, schedules or monitors a workflow, or touches
 //! its webhook: the trader reviews and activates it in /flow. Saving pauses
 //! for the trader's approval (its spec's `needs_approval`), and the approval
-//! card states the workflow's size, never its text ([`FlowTool::card_args`]).
+//! card shows the whole workflow as it will be stored ([`save_card`]). A
+//! workflow with a password, key or token written in it ([`secrets`]), or
+//! with characters that change the order it reads in, is not saved.
 //!
 //! Desktop departures, each recorded in the lane report: JSON that does not
 //! parse is described in our own words with the line and the column in
@@ -32,14 +34,16 @@
 //! lead decision 17), and `NaN` or `Infinity`, which Python's decoder takes,
 //! is refused as not JSON (lead decision 15).
 
+use super::save_card::SaveCard;
 use super::specs::web_or_log;
 use super::values::type_name;
 use crate::agent::contract::json::{dumps_capped_ordered, strip_code_fence};
 use crate::agent::contract::tool::{
-    AgentTool, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
+    AgentTool, Card, Surfaces, ToolCtx, ToolGroup, ToolOutcome, ToolSpec, MAX_RESULT_CHARS,
 };
 use crate::agent::prompts::untrusted::wrap_tool_result;
-use crate::agent::redact::{redact, redact_map};
+use crate::agent::redact::REDACTED;
+use crate::agent::reordering;
 use crate::agent::safety::audit::{self, Entry, Phase};
 use crate::flow::contract::pyfmt;
 use crate::flow::service::create_workflow;
@@ -53,6 +57,7 @@ use serde::Serialize;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
 
+mod secrets;
 #[cfg(test)]
 mod tests;
 
@@ -206,13 +211,21 @@ fn invalid_workflow_json(reason: &str, fix: &str) -> ToolOutcome {
     ToolOutcome::invalid_argument("workflow_json", reason, Some(fix))
 }
 
+/// The size of the `workflow_json` argument in characters, an object
+/// counted as its JSON text (the web's `sent_chars`).
+fn sent_chars(raw: &Value) -> usize {
+    match raw {
+        Value::String(s) => s.chars().count(),
+        other => other.to_string().chars().count(),
+    }
+}
+
 /// The `workflow_json` argument as an object: a shallow copy of an object
-/// the runtime already parsed, or JSON text within the size limit, a code
-/// fence around the whole of it removed (the web's `_parse`).
+/// the runtime already parsed, or JSON text with a code fence around the
+/// whole of it removed, either within the size limit (the web's `_parse`).
 fn parse(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
-    let text = match raw {
-        Some(Value::Object(m)) => return Ok(m.clone()),
-        Some(Value::String(s)) => s,
+    let sent = match raw {
+        Some(sent @ (Value::Object(_) | Value::String(_))) => sent,
         other => {
             return Err(invalid_workflow_json(
                 &format!(
@@ -226,7 +239,7 @@ fn parse(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
             ))
         }
     };
-    let chars = text.chars().count();
+    let chars = sent_chars(sent);
     if chars > MAX_JSON_CHARS {
         return Err(invalid_workflow_json(
             &format!(
@@ -236,7 +249,10 @@ fn parse(raw: Option<&Value>) -> Result<Map<String, Value>, ToolOutcome> {
             "Build a smaller workflow.",
         ));
     }
-    let text = strip_code_fence(text);
+    let text = match sent {
+        Value::Object(workflow) => return Ok(workflow.clone()),
+        text => strip_code_fence(text.as_str().unwrap_or_default()),
+    };
     if text.is_empty() {
         return Err(invalid_workflow_json(
             "it is empty.",
@@ -371,6 +387,35 @@ fn list_or_empty(payload: &Map<String, Value>, key: &str) -> Value {
     }
 }
 
+/// The description a save stores: text, or none.
+fn stored_description(payload: &Map<String, Value>) -> Option<&str> {
+    payload.get("description").and_then(Value::as_str)
+}
+
+/// What a save stores of a workflow besides its name, as indented JSON (the
+/// web's `written_text`): the text its approval card shows.
+fn written_text(payload: &Map<String, Value>) -> String {
+    let stored = json!({
+        "description": stored_description(payload),
+        "nodes": list_or_empty(payload, "nodes"),
+        "edges": list_or_empty(payload, "edges"),
+    });
+    format!("{:#}", stored)
+}
+
+/// Refuse a workflow whose stored text reads in another order than it is
+/// saved in, or has a password, key or token written in it.
+fn refuse_unsafe_text(payload: &Map<String, Value>) -> Result<(), ToolOutcome> {
+    reordering::refuse("workflow_json", &written_text(payload))?;
+    match secrets::take_out(&mut payload.clone()).first() {
+        None => Ok(()),
+        Some(place) => Err(invalid_workflow_json(
+            &format!("it writes out a password, key or token at {}.", place),
+            "Put a placeholder such as {{api_token}} there instead, and tell the trader to enter the real value in /flow. Nothing was saved.",
+        )),
+    }
+}
+
 fn count(v: &Value) -> usize {
     v.as_array().map_or(0, Vec::len)
 }
@@ -480,30 +525,29 @@ async fn audit_result(ctx: &ToolCtx, attempt_id: Option<i64>, ok: bool, response
     audit::append(&ctx.app, e).await;
 }
 
-async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
-    let tool = "save_flow";
-    let name = match require_name(args.get("name")) {
-        Ok(n) => n,
-        Err(refusal) => return refusal,
-    };
-    let mut prepared = match prepare(args.get("workflow_json")) {
-        Ok(p) => p,
-        Err(refusal) => return refusal,
-    };
+/// The name and the workflow a save writes, once every check has passed.
+fn savable(tool: &str, args: &Map<String, Value>) -> Result<(String, Prepared), ToolOutcome> {
+    let name = require_name(args.get("name"))?;
+    let mut prepared = prepare(args.get("workflow_json"))?;
     prepared
         .payload
         .insert("name".into(), Value::String(name.clone()));
-    if let Err(refusal) = reject_if_invalid(tool, &prepared.payload, true) {
-        return refusal;
-    }
+    reordering::refuse("name", &name)?;
+    refuse_unsafe_text(&prepared.payload)?;
+    reject_if_invalid(tool, &prepared.payload, true)?;
+    Ok((name, prepared))
+}
+
+async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
+    let tool = "save_flow";
+    let (name, prepared) = match savable(tool, args) {
+        Ok(checked) => checked,
+        Err(refusal) => return refusal,
+    };
     let nodes = list_or_empty(&prepared.payload, "nodes");
     let edges = list_or_empty(&prepared.payload, "edges");
     let (node_count, edge_count) = (count(&nodes), count(&edges));
-    let description = prepared
-        .payload
-        .get("description")
-        .and_then(Value::as_str)
-        .map(str::to_string);
+    let description = stored_description(&prepared.payload).map(str::to_string);
     let stored_name = format!("{}{}", name, IMPORT_SUFFIX);
     let attempt_id = audit_attempt(ctx, &stored_name, node_count, edge_count).await;
     match create_workflow(&ctx.app, stored_name.clone(), description, nodes, edges).await {
@@ -560,40 +604,68 @@ async fn save(ctx: &ToolCtx, args: &Map<String, Value>) -> ToolOutcome {
     }
 }
 
-/// What the approval card reads of a workflow: each node's id and type and
-/// each edge's ends, redacted, so the card can say "N nodes, M connections"
-/// (`src/lib/agent/orderWords.ts`) for a workflow of any size. `None` when
-/// the argument is not readable as a workflow object, so the card keeps
-/// the redacted text and says it cannot read it.
-fn outline(raw: &Value) -> Option<Value> {
-    let parsed = match raw {
-        Value::Object(_) => None,
-        Value::String(s) if s.chars().count() <= MAX_JSON_CHARS => {
-            serde_json::from_str::<Value>(&strip_code_fence(s)).ok()
-        }
-        _ => return None,
+/// The approval card of a save: the name as it is stored and the workflow
+/// whole, as indented JSON once parsed and upgraded the way the save does
+/// (web `approval_views.py:flow_card`).
+fn save_card(args: &Map<String, Value>) -> Card {
+    let mut card = SaveCard::default();
+    let given = args.get("name").and_then(Value::as_str).unwrap_or_default();
+    let mut name = card.legible("name", validator::py::strip(given));
+    if !name.is_empty() {
+        name.push_str(IMPORT_SUFFIX);
+    }
+    card.show("name", name);
+    let sent = args.get("workflow_json").unwrap_or(&Value::Null);
+    let workflow = match prepare(Some(sent)) {
+        Ok(prepared) => readable_card(&mut card, prepared.payload),
+        Err(_) => unreadable_card(&mut card, sent),
     };
-    let graph = parsed.as_ref().unwrap_or(raw).as_object()?;
-    let pick = |key: &str, fields: [&str; 2]| -> Value {
-        let items = graph.get(key).and_then(Value::as_array);
-        Value::Array(
-            items
-                .into_iter()
-                .flatten()
-                .map(|item| {
-                    let kept: Map<String, Value> = fields
-                        .iter()
-                        .filter_map(|f| item.get(*f).map(|v| ((*f).to_string(), redact(v))))
-                        .collect();
-                    Value::Object(kept)
-                })
-                .collect(),
-        )
-    };
-    Some(json!({
-        "nodes": pick("nodes", ["id", "type"]),
-        "edges": pick("edges", ["source", "target"]),
-    }))
+    card.show("workflow", workflow);
+    card.done()
+}
+
+/// The text a save stores. A credential written out in it is taken out of
+/// the card, which says where it was: the save refuses it, and a card is
+/// kept with the conversation and in the audit trail.
+fn readable_card(card: &mut SaveCard, mut payload: Map<String, Value>) -> String {
+    let written = secrets::take_out(&mut payload);
+    if let Some(first) = written.first() {
+        let more = match written.len() {
+            1 => String::new(),
+            n => format!(" (and in {} more)", n - 1),
+        };
+        card.hide(
+            "workflow",
+            format!(
+                "The workflow has a password, key or token written in it at {}{}. It is taken out here, shown as {}, and the workflow cannot be saved: Flow would keep it as plain text. Reject this and ask for a placeholder such as {{{{api_token}}}} in its place, then enter the real value in Flow.",
+                first, more, REDACTED
+            ),
+        );
+    }
+    card.legible("workflow", &written_text(&payload))
+}
+
+/// What the card shows of an argument the save cannot read: the text as it
+/// was sent, unless it is too long or holds a credential.
+fn unreadable_card(card: &mut SaveCard, sent: &Value) -> String {
+    let chars = sent_chars(sent);
+    if chars > MAX_JSON_CHARS {
+        card.too_long("workflow", chars, MAX_JSON_CHARS, "characters");
+        return String::new();
+    }
+    let text = sent.as_str().unwrap_or_default();
+    if secrets::in_text(text) {
+        card.hide(
+            "workflow",
+            "The workflow cannot be read, and it seems to hold a password, key or token, so it is not shown here and cannot be saved. Reject this and ask again.".into(),
+        );
+        return String::new();
+    }
+    card.hide(
+        "workflow",
+        "The workflow cannot be read, so it is shown as it was sent and cannot be saved. Reject this and ask again.".into(),
+    );
+    card.legible("workflow", text)
 }
 
 #[async_trait]
@@ -602,26 +674,11 @@ impl AgentTool for FlowTool {
         &self.spec
     }
 
-    /// The card shows `save_flow`'s workflow by its size, and the name as
-    /// it is stored (trimmed); the shared bounding would cut a workflow's
-    /// text at 2,000 characters and leave the card nothing to count
-    /// (parity A-25).
-    fn card_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
-        let mut card = redact_map(args);
-        if !matches!(self.kind, Kind::Save) {
-            return card;
+    fn card(&self, args: &Map<String, Value>) -> Card {
+        match self.kind {
+            Kind::Save => save_card(args),
+            Kind::Validate => Card::redacted(args),
         }
-        if let Some(outlined) = args.get("workflow_json").and_then(outline) {
-            card.insert("workflow_json".into(), outlined);
-        }
-        let trimmed = card
-            .get("name")
-            .and_then(Value::as_str)
-            .map(|n| validator::py::strip(n).to_string());
-        if let Some(name) = trimmed {
-            card.insert("name".into(), Value::String(name));
-        }
-        card
     }
 
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome {

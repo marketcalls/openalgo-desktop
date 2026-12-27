@@ -218,6 +218,26 @@ impl ToolOutcome {
     }
 }
 
+/// What the trader's approval card shows of a paused call.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct Card {
+    /// The arguments as shown.
+    pub args: Map<String, Value>,
+    /// What the card could not show as it will be used. Approve stays off
+    /// while this is not empty (the requirement's `missing`).
+    pub unshown: Vec<String>,
+}
+
+impl Card {
+    /// The arguments with every secret removed and every size bounded.
+    pub fn redacted(args: &Map<String, Value>) -> Card {
+        Card {
+            args: crate::agent::redact::redact_map(args),
+            unshown: Vec::new(),
+        }
+    }
+}
+
 /// One Agent tool.
 #[async_trait]
 pub trait AgentTool: Send + Sync {
@@ -228,13 +248,12 @@ pub trait AgentTool: Send + Sync {
     /// argument never reaches here. Long work watches `ctx.cancel`.
     async fn call(&self, ctx: &ToolCtx, args: Map<String, Value>) -> ToolOutcome;
 
-    /// The arguments as the trader's approval card shows them (the paused
-    /// call's requirement, and the decision row): every secret removed and
-    /// every size bounded. The tool still runs on the arguments as sent. A
-    /// tool whose card reads an argument the bounding would cut overrides
-    /// this.
-    fn card_args(&self, args: &Map<String, Value>) -> Map<String, Value> {
-        crate::agent::redact::redact_map(args)
+    /// The approval card of a paused call (its requirement, and the
+    /// decision row). The tool still runs on the arguments as sent. A tool
+    /// that saves what the trader reads shows it whole instead
+    /// ([`crate::agent::tools::save_card`]).
+    fn card(&self, args: &Map<String, Value>) -> Card {
+        Card::redacted(args)
     }
 }
 

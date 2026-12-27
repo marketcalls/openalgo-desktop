@@ -35,6 +35,8 @@ const SECRET_KEY_MARKERS: &[&str] = &[
     "private",
     "passphrase",
     "totp",
+    "jkey",
+    "mpin",
 ];
 
 /// Names that contain a marker but are not secrets (token counts, an
@@ -76,6 +78,9 @@ static SECRET_VALUES: LazyLock<Vec<Regex>> = LazyLock::new(|| {
     .collect()
 });
 
+/// The fewest characters a run needs to be read as a key.
+const LONG_RUN_CHARS: usize = 40;
+
 /// A run of base64 or base64url characters long enough to be a key.
 static LONG_RUN: LazyLock<Option<Regex>> =
     LazyLock::new(|| Regex::new(r"[A-Za-z0-9+/_\-]{40,}={0,2}").ok());
@@ -102,25 +107,53 @@ pub fn is_secret_key(key: &str) -> bool {
 /// The longest instrument token kept under a bare `token` key.
 const MAX_INSTRUMENT_TOKEN_DIGITS: usize = 12;
 
+/// Whether a bare `token` field's value is an instrument's number: a short
+/// run of digits.
+fn is_instrument_token(text: &str) -> bool {
+    !text.is_empty()
+        && text.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
+        && text.chars().all(|c| c.is_ascii_digit())
+}
+
+/// Whether `value` under the name `key` is a credential: the name marks one,
+/// and a bare `token` is not an instrument's number.
+pub fn is_credential(key: &str, value: &str) -> bool {
+    let bare = key.trim().to_lowercase();
+    if bare == "token" || bare == "tokens" {
+        return !is_instrument_token(value.trim());
+    }
+    is_secret_key(key)
+}
+
 /// A bare `token` or `tokens` field: kept only when it is an instrument
 /// token (a short run of digits, or such a number); anything else is
 /// treated as the credential it may be (security review, 2026-10-27: the
 /// web safelisted the name and let a broker auth token through).
 fn redact_token(value: &Value) -> Value {
-    let short_digits = |s: &str| {
-        !s.is_empty()
-            && s.len() <= MAX_INSTRUMENT_TOKEN_DIGITS
-            && s.chars().all(|c| c.is_ascii_digit())
-    };
     match value {
-        Value::Number(n) if n.is_u64() && short_digits(&n.to_string()) => value.clone(),
-        Value::String(s) if short_digits(s.trim()) => value.clone(),
+        Value::Number(n) if n.is_u64() && is_instrument_token(&n.to_string()) => value.clone(),
+        Value::String(s) if is_instrument_token(s.trim()) => value.clone(),
         Value::Array(items) => {
             Value::Array(items.iter().take(MAX_ITEMS).map(redact_token).collect())
         }
         Value::Null => Value::Null,
         _ => Value::String(REDACTED.into()),
     }
+}
+
+/// Whether `text` holds a value shaped like a key. Narrower than
+/// [`redact_secrets`] on a long random run, which must hold three digits and
+/// no slash: a web address's path is not a key.
+pub fn holds_key_shape(text: &str) -> bool {
+    let random = |run: &str| {
+        run.len() >= LONG_RUN_CHARS
+            && looks_random(run)
+            && run.chars().filter(char::is_ascii_digit).count() >= 3
+    };
+    SECRET_VALUES.iter().any(|p| p.is_match(text))
+        || text
+            .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '_' | '-')))
+            .any(random)
 }
 
 /// Remove secret-shaped substrings and cap the length.

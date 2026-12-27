@@ -64,6 +64,23 @@ pub(crate) fn frames(body: &str) -> Vec<Value> {
         .collect()
 }
 
+/// The requirement the page is sent when the model asks for a save: what
+/// the trader's approval card is drawn from.
+pub(crate) async fn requirement(
+    tools: &'static [ToolGroup],
+    tool: &'static str,
+    args: Value,
+) -> Value {
+    let h = harness(vec![Reply::Calls(vec![("c1", tool, args.to_string())])]).await;
+    h.ctx().agent.set_toolkits(tools);
+    let (_, f, raw) = h
+        .chat("/agent/api/chat/stream", json!({"message": "save it"}))
+        .await;
+    let confirm = f.last().unwrap_or_else(|| panic!("{}", raw));
+    assert_eq!(confirm["type"], "confirm", "{}", raw);
+    confirm["requirements"][0].clone()
+}
+
 pub(crate) fn types(frames: &[Value]) -> Vec<String> {
     frames
         .iter()

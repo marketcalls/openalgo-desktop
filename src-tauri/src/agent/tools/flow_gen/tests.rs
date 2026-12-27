@@ -6,7 +6,7 @@
 //! parity A-41's.
 
 use super::{GROUP, MAX_JSON_CHARS, MAX_REPORTED_ERRORS};
-use crate::agent::chat::tests::{harness, types};
+use crate::agent::chat::tests::{harness, requirement, types};
 use crate::agent::contract::tool::{AgentTool, Capabilities, Surface, ToolGroup, ToolOutcome};
 use crate::agent::testing::Reply;
 use crate::agent::tools::testing::ctx;
@@ -17,6 +17,7 @@ use crate::flow::service::{transfer, Body};
 use crate::flow::store::workflows;
 use crate::flow::validator::{validate_workflow, ValidateOptions, TRIGGER_CONFIG_FIELDS};
 use crate::state::testing::{build, TestCtx};
+use crate::state::AppState;
 use crate::test_log::keep_every_log_line_reachable;
 use axum::http::StatusCode;
 use parking_lot::Mutex;
@@ -147,15 +148,16 @@ fn retry(out: &ToolOutcome) -> &str {
 }
 
 fn rows(t: &TestCtx) -> Vec<Workflow> {
-    let conn = t.ctx.sqlite.conn().unwrap();
+    stored(&t.ctx)
+}
+
+/// Every saved workflow, whole.
+fn stored(app: &AppState) -> Vec<Workflow> {
+    let conn = app.sqlite.conn().unwrap();
     workflows::list(&conn)
         .unwrap()
         .into_iter()
-        .map(|w| {
-            workflows::get(&conn, &t.ctx.security, w.id)
-                .unwrap()
-                .unwrap()
-        })
+        .map(|w| workflows::get(&conn, &app.security, w.id).unwrap().unwrap())
         .collect()
 }
 
@@ -232,7 +234,8 @@ async fn offered_on_chat_with_any_capabilities_never_on_the_chart_or_voice() {
 // ---------------------------------------------------------- validate_flow
 
 /// X-335, the web's `test_validate_flow_accepts_an_object`: an object the
-/// runtime already parsed is taken as it is, and never measured.
+/// runtime already parsed is taken as it is. It is held to the same size as
+/// text, by its JSON (openalgo#2743): the approval card shows it whole.
 #[tokio::test]
 async fn validate_flow_accepts_an_object() {
     let t = app();
@@ -245,8 +248,12 @@ async fn validate_flow_accepts_an_object() {
     assert_eq!(block(out.text()).0["valid"], true, "{}", out.text());
     let mut big = webhook_entry();
     big["nodes"][1]["data"]["label"] = json!("x".repeat(MAX_JSON_CHARS + 1));
+    let size = big.to_string().chars().count();
     let out = call(&t, "validate_flow", json!({"workflow_json": big})).await;
-    assert!(out.is_ok(), "{}", out.text());
+    assert_eq!(
+        out,
+        ToolOutcome::Retry(format!("The 'workflow_json' argument is invalid: it is {} characters, over the 400000 limit. Build a smaller workflow.", size))
+    );
 }
 
 /// A-07, A-08: the success payload in the web's key order, the trigger
@@ -907,13 +914,47 @@ async fn a_store_failure_is_a_platform_failure_and_is_recorded() {
 
 const ONLY_FLOW: &[ToolGroup] = &[GROUP];
 
-/// A-02, A-25, A-41: validate_flow answers within the turn; save_flow
-/// pauses for the trader, writes nothing before the approval, and its card
-/// carries the workflow's outline whole, so the card counts the nodes and
-/// connections of a workflow far longer than the 2,000 characters the
-/// shared bounding keeps.
+async fn flow_card(name: &str, workflow: Value) -> Value {
+    keep_every_log_line_reachable();
+    requirement(
+        ONLY_FLOW,
+        "save_flow",
+        json!({"name": name, "workflow_json": workflow}),
+    )
+    .await
+}
+
+/// The one sentence a card gives for what it cannot show.
+fn only_reason(req: &Value) -> String {
+    let hidden = req["args"]["hidden"].as_array();
+    assert_eq!(hidden.map(Vec::len), Some(1), "{}", req);
+    req["args"]["hidden"][0].as_str().unwrap().to_string()
+}
+
+/// An entry whose log message and httpRequest node carry `data`.
+fn calling_out(data: Value) -> Value {
+    let mut wf = webhook_entry();
+    let mut node = json!({
+        "id": "node_3", "type": "httpRequest", "position": {"x": 0, "y": 240},
+        "data": {"method": "POST", "url": "https://example.com/hook"}
+    });
+    for (k, v) in data.as_object().unwrap() {
+        node["data"][k] = v.clone();
+    }
+    wf["nodes"].as_array_mut().unwrap().push(node);
+    wf["edges"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({"id": "e2", "source": "node_2", "target": "node_3"}));
+    wf
+}
+
+/// A-02, A-41: validate_flow answers within the turn; save_flow pauses for
+/// the trader and writes nothing before the approval. Its card shows the
+/// workflow whole, far past the 2,000 characters the shared bounding keeps,
+/// and what is saved is what it showed.
 #[tokio::test]
-async fn saving_pauses_for_approval_with_a_card_that_counts_the_workflow() {
+async fn saving_pauses_for_approval_with_a_card_that_shows_the_whole_workflow() {
     keep_every_log_line_reachable();
     let mut wf = webhook_entry();
     for i in 0..30 {
@@ -928,7 +969,7 @@ async fn saving_pauses_for_approval_with_a_card_that_counts_the_workflow() {
     let text = wf.to_string();
     assert!(text.len() > 4000);
     let check = json!({"workflow_json": text}).to_string();
-    let save = json!({"name": "Big entry", "workflow_json": text}).to_string();
+    let save = json!({"name": " Big entry ", "workflow_json": text}).to_string();
     let h = harness(vec![
         Reply::Calls(vec![("c1", "validate_flow", check)]),
         Reply::Calls(vec![("c2", "save_flow", save)]),
@@ -946,81 +987,194 @@ async fn saving_pauses_for_approval_with_a_card_that_counts_the_workflow() {
     assert!(kinds.contains(&"tool_end".to_string()), "{}", raw);
     assert_eq!(kinds.last().map(String::as_str), Some("confirm"), "{}", raw);
     let confirm = f.last().unwrap();
-    assert!(workflows::list(&h.ctx().sqlite.conn().unwrap())
-        .unwrap()
-        .is_empty());
+    assert!(stored(h.ctx()).is_empty());
     let req = &confirm["requirements"][0];
     assert_eq!(req["tool_name"], "save_flow");
-    assert_eq!(req["args"]["name"], "Big entry");
-    let card = &req["args"]["workflow_json"];
-    assert_eq!(card["nodes"].as_array().map(Vec::len), Some(32));
-    assert_eq!(card["edges"].as_array().map(Vec::len), Some(31));
-    assert_eq!(
-        card["nodes"][1],
-        json!({"id": "node_2", "type": "placeOrder"})
+    assert_eq!(req["missing"], json!([]));
+    assert_eq!(req["args"]["hidden"], json!([]));
+    assert_eq!(req["args"]["name"], "Big entry (imported)");
+    let shown = req["args"]["workflow"].as_str().unwrap_or_default();
+    assert!(
+        shown.lines().count() > 300,
+        "one field to a line: {}",
+        shown
     );
-    assert_eq!(
-        card["edges"][0],
-        json!({"source": "node_1", "target": "node_2"})
-    );
+    let shown: Value = serde_json::from_str(shown).unwrap();
     let body = json!({
         "run_id": confirm["run_id"], "session_id": confirm["session_id"],
         "conversation_id": f[0]["conversation_id"], "decisions": {"c2": true}
     });
     let (s, _, raw) = h.chat("/agent/api/chat/confirm", body).await;
     assert_eq!(s, StatusCode::OK, "{}", raw);
-    let stored = workflows::list(&h.ctx().sqlite.conn().unwrap()).unwrap();
-    assert_eq!(stored.len(), 1);
-    assert_eq!(stored[0].name, "Big entry (imported)");
-    assert!(!stored[0].is_active);
+    let saved = stored(h.ctx());
+    assert_eq!(saved.len(), 1);
+    assert_eq!(saved[0].name, req["args"]["name"]);
+    assert_eq!(json!(saved[0].description), shown["description"]);
+    assert_eq!(saved[0].nodes, shown["nodes"]);
+    assert_eq!(saved[0].edges, shown["edges"]);
+    assert_eq!(shown["nodes"], wf["nodes"]);
+    assert!(!saved[0].is_active);
 }
 
-/// The card's outline: an object argument is outlined too; text that is
-/// not a workflow is left as the shared bounding leaves it, so the card
-/// says it cannot read it; validate_flow's card is never asked for.
+/// The card shows what the save would write of any spelling: an object, a
+/// fenced text, a legacy field already upgraded.
 #[tokio::test]
-async fn the_card_outlines_a_workflow_and_leaves_anything_else() {
+async fn the_card_shows_the_workflow_as_the_save_writes_it() {
+    for sent in [
+        webhook_entry(),
+        json!(format!("```json\n{}\n```", webhook_entry())),
+    ] {
+        let req = flow_card("A", sent).await;
+        let shown: Value = serde_json::from_str(req["args"]["workflow"].as_str().unwrap()).unwrap();
+        assert_eq!(shown["nodes"], webhook_entry()["nodes"]);
+        assert_eq!(req["missing"], json!([]));
+    }
+    let req = flow_card("A", legacy_schedule()).await;
+    let shown: Value = serde_json::from_str(req["args"]["workflow"].as_str().unwrap()).unwrap();
+    assert_eq!(shown["nodes"][1]["data"]["value"], 800);
+    assert!(shown["nodes"][1]["data"].get("threshold").is_none());
+}
+
+/// A workflow the save cannot read, or that is over its limit, keeps
+/// Approve off and says why.
+#[tokio::test]
+async fn a_workflow_that_cannot_be_shown_keeps_approve_off() {
+    let req = flow_card("A", json!("[1, 2]")).await;
+    assert_eq!(req["args"]["workflow"], "[1, 2]");
+    assert_eq!(req["missing"], json!(["workflow"]));
+    assert!(only_reason(&req).contains("cannot be read"));
+
+    let huge = json!({"nodes": [{"id": "n", "type": "log", "data": {"message": "x".repeat(MAX_JSON_CHARS)}}], "edges": []});
+    let req = flow_card("A", huge.clone()).await;
+    assert_eq!(req["args"]["workflow"], "");
+    assert_eq!(req["missing"], json!(["workflow"]));
+    assert!(
+        only_reason(&req).contains("over the 400000 that can be saved"),
+        "{}",
+        req
+    );
+    // The save counts an object as its text too.
     let t = app();
-    let save = tool(&t, "save_flow");
-    let card = save.card_args(
-        &json!({"name": " A\u{1f} ", "workflow_json": webhook_entry()})
-            .as_object()
-            .unwrap()
-            .clone(),
+    let out = call(&t, "save_flow", json!({"name": "A", "workflow_json": huge})).await;
+    assert!(out.text().contains("over the 400000 limit"), "{:?}", out);
+}
+
+/// openalgo#2736: an invisible character that changes the order text reads
+/// in is written out on the card, keeps Approve off, and is never saved.
+#[tokio::test]
+async fn a_workflow_that_reads_in_another_order_is_not_saved() {
+    let mut wf = webhook_entry();
+    wf["nodes"][0]["data"]["label"] = json!("TV \u{202E}alert");
+    let req = flow_card("Entry\u{2066}", wf.clone()).await;
+    assert_eq!(req["missing"], json!(["name", "workflow"]));
+    assert_eq!(req["args"]["name"], "Entry<U+2066> (imported)");
+    let shown = req["args"]["workflow"].as_str().unwrap();
+    assert!(shown.contains("TV <U+202E>alert"), "{}", shown);
+    let said = req["args"]["hidden"].to_string();
+    assert!(
+        said.contains("U+2066 on line 1") && said.contains("U+202E on line"),
+        "{}",
+        said
     );
-    assert_eq!(card["name"], "A", "the name as it is stored");
-    assert_eq!(
-        card["workflow_json"]["nodes"].as_array().map(Vec::len),
-        Some(2)
-    );
-    let fenced = format!("```json\n{}\n```", webhook_entry());
-    let card = save.card_args(
-        &json!({"workflow_json": fenced})
-            .as_object()
-            .unwrap()
-            .clone(),
-    );
-    assert_eq!(
-        card["workflow_json"]["edges"].as_array().map(Vec::len),
-        Some(1)
-    );
-    let broken = "{".repeat(3000);
-    let card = save.card_args(
-        &json!({"workflow_json": broken})
-            .as_object()
-            .unwrap()
-            .clone(),
-    );
-    assert!(card["workflow_json"]
-        .as_str()
-        .unwrap()
-        .contains("[truncated, 3000 characters]"));
-    let validate = tool(&t, "validate_flow");
-    let card = validate.card_args(
-        &json!({"workflow_json": webhook_entry().to_string()})
-            .as_object()
-            .unwrap()
-            .clone(),
-    );
-    assert!(card["workflow_json"].is_string());
+
+    let t = app();
+    for (name, workflow, field) in [
+        ("Entry\u{2066}", webhook_entry(), "'name'"),
+        ("Entry", wf, "'workflow_json'"),
+    ] {
+        let out = call(
+            &t,
+            "save_flow",
+            json!({"name": name, "workflow_json": workflow}),
+        )
+        .await;
+        assert!(!out.is_ok(), "{:?}", out);
+        assert!(
+            out.text().contains(field) && out.text().contains("reorders how text reads"),
+            "{:?}",
+            out
+        );
+    }
+    assert!(rows(&t).is_empty());
+}
+
+/// openalgo#2743: a password, key or token written in a workflow is not
+/// saved. The model and the trader are told where it is, and the card,
+/// which is kept with the conversation, does not repeat it.
+#[tokio::test]
+async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
+    // Assembled here so the secret scan does not read the source as a key.
+    let secret = ["hunter", "2pass"].concat();
+    let shaped = ["sk", "-abcdefghijklmnopqrstuvwx"].concat();
+    let headers = json!({"Authorization": format!("Basic {}", secret)}).to_string();
+    let t = app();
+    for (data, place) in [
+        (
+            json!({"headers": headers}),
+            "nodes[2].data.headers.Authorization",
+        ),
+        (
+            json!({"body": format!("note {}", shaped)}),
+            "nodes[2].data.body",
+        ),
+        (
+            json!({"url": format!("https://example.com/h?api_key={}&x=1", secret)}),
+            "nodes[2].data.url",
+        ),
+        (
+            json!({"body": format!("{{\"qty\": {{{{q}}}}, \"password\": \"{}\"}}", secret)}),
+            "nodes[2].data.body",
+        ),
+    ] {
+        let wf = calling_out(data);
+        let out = call(
+            &t,
+            "save_flow",
+            json!({"name": "Hook", "workflow_json": wf}),
+        )
+        .await;
+        assert_eq!(
+            out,
+            ToolOutcome::Retry(format!("The 'workflow_json' argument is invalid: it writes out a password, key or token at {}. Put a placeholder such as {{{{api_token}}}} there instead, and tell the trader to enter the real value in /flow. Nothing was saved.", place))
+        );
+        let req = flow_card("Hook", wf).await;
+        assert_eq!(req["missing"], json!(["workflow"]), "{}", place);
+        let reason = only_reason(&req);
+        assert!(
+            reason.contains(place) && reason.contains("[redacted]"),
+            "{}",
+            reason
+        );
+        let sent = req.to_string();
+        assert!(
+            !sent.contains(&secret) && !sent.contains(&shaped),
+            "{}",
+            sent
+        );
+        assert!(sent.contains("[redacted]"));
+    }
+    assert!(rows(&t).is_empty());
+}
+
+/// The placeholder the refusal asks for is shown, approved and saved.
+#[tokio::test]
+async fn a_placeholder_for_a_credential_is_saved() {
+    let headers = json!({"Authorization": "Bearer {{api_token}}"}).to_string();
+    let wf = calling_out(json!({
+        "headers": headers,
+        "url": "https://example.com/h?api_key={{api_key}}",
+        "body": "{\"token\": \"{{api_token}}\", \"qty\": {{q}}}",
+    }));
+    let req = flow_card("Hook", wf.clone()).await;
+    assert_eq!(req["missing"], json!([]));
+    assert_eq!(req["args"]["hidden"], json!([]));
+    let t = app();
+    let out = call(
+        &t,
+        "save_flow",
+        json!({"name": "Hook", "workflow_json": wf}),
+    )
+    .await;
+    assert!(out.is_ok(), "{:?}", out);
+    assert_eq!(rows(&t).len(), 1);
 }

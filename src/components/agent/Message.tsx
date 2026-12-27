@@ -56,6 +56,7 @@ import remarkGfm from 'remark-gfm'
 import type { ConfirmRequirement } from '@/api/agent'
 import { Button } from '@/components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '@/components/ui/collapsible'
+import { isSaveTool, shownWhole } from '@/lib/agent/saves'
 import type { AgentMessage } from '@/lib/agent/useAgentStream'
 import type { AgentVizItem } from '@/lib/agent/viz'
 import { cn } from '@/lib/utils'
@@ -64,6 +65,7 @@ import { CodeArtifact } from './CodeArtifact'
 import { MessageActions } from './MessageActions'
 import { MessageEditor } from './MessageEditor'
 import { OrderApproval } from './OrderApproval'
+import { SaveRequest } from './SaveRequest'
 import { ToolTimeline } from './ToolTimeline'
 import { UsageBadge } from './UsageBadge'
 import { VizBlock } from './viz/VizBlock'
@@ -360,10 +362,16 @@ function PendingConfirm({
   // server names what is missing from the tool's own signature, so a tool that
   // takes no arguments at all (cancel every order, close every position) is
   // not mistaken for one whose details were lost.
-  const missing = pending.requirements.flatMap(
-    (requirement: ConfirmRequirement) => requirement.missing ?? []
-  )
-  const incomplete = missing.length > 0
+  // A save says on its own card what it could not show.
+  const missing = pending.requirements
+    .filter((requirement) => !isSaveTool(requirement.tool_name))
+    .flatMap((requirement: ConfirmRequirement) => requirement.missing ?? [])
+  const incomplete =
+    missing.length > 0 ||
+    pending.requirements.some(
+      ({ tool_name, args, missing }) =>
+        isSaveTool(tool_name) && !shownWhole(tool_name, args ?? {}, missing ?? [])
+    )
 
   return (
     <div className="space-y-2 rounded-lg border border-amber-500/60 bg-amber-50 p-3 dark:border-amber-600/60 dark:bg-amber-950/40">
@@ -371,17 +379,26 @@ function PendingConfirm({
         This turn is waiting for your approval.
       </p>
       <ul className="space-y-1">
-        {pending.requirements.map((requirement: ConfirmRequirement) => (
-          <li
-            key={requirement.id || requirement.tool_call_id}
-            className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
-          >
-            {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
-            <OrderApproval requirement={requirement} runId={pending.runId} />
-          </li>
-        ))}
+        {pending.requirements.map((requirement: ConfirmRequirement) =>
+          isSaveTool(requirement.tool_name) ? (
+            <SaveRequest
+              key={requirement.id || requirement.tool_call_id}
+              tool={requirement.tool_name}
+              args={requirement.args ?? {}}
+              missing={requirement.missing ?? []}
+            />
+          ) : (
+            <li
+              key={requirement.id || requirement.tool_call_id}
+              className="rounded-md border border-amber-500/40 bg-background/60 p-2 dark:border-amber-600/40"
+            >
+              {/* Desktop (D-047): the order in a trader's words, not the tool name and JSON. */}
+              <OrderApproval requirement={requirement} runId={pending.runId} />
+            </li>
+          )
+        )}
       </ul>
-      {incomplete && (
+      {missing.length > 0 && (
         <p className="text-xs text-amber-900 dark:text-amber-200">
           Some details did not arrive ({missing.join(', ')}), so this cannot be approved. Reject it
           and ask again.

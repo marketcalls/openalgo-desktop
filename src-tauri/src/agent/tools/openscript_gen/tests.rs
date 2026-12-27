@@ -4,7 +4,7 @@
 //! temporary data folder.
 
 use super::GROUP;
-use crate::agent::chat::tests::{harness, types};
+use crate::agent::chat::tests::{harness, requirement, types};
 use crate::agent::contract::tool::{Capabilities, Surface, ToolGroup, ToolOutcome};
 use crate::agent::testing::Reply;
 use crate::agent::tools::testing::ctx;
@@ -387,6 +387,95 @@ async fn saving_pauses_for_approval_and_listing_does_not() {
         approval,
         [("list_openscripts", false), ("save_openscript", true)]
     );
+}
+
+/// The card shows the whole source, line by line, far past the 2,000
+/// characters the shared bounding keeps, with nothing in it replaced: a
+/// value shaped like a key is what would be saved, so it is what is shown.
+#[tokio::test]
+async fn the_card_shows_the_whole_source_as_it_is_written() {
+    // Assembled here so the secret scan does not read the source as a key.
+    let shaped = ["sk", "-abcdefghijklmnopqrstuvwx"].concat();
+    let mut source = format!("{}// {}\n", SOURCE, shaped);
+    for i in 0..300 {
+        source.push_str(&format!("value_{} = {} // line {}\n", i, i, i));
+    }
+    let req = requirement(
+        ONLY_SCRIPTS,
+        "save_openscript",
+        json!({"filename": "ema", "source": source}),
+    )
+    .await;
+    assert_eq!(
+        req["args"],
+        json!({"filename": "ema.oscript", "replace": false, "source": source, "hidden": []})
+    );
+    assert_eq!(req["missing"], json!([]));
+
+    let req = requirement(
+        ONLY_SCRIPTS,
+        "save_openscript",
+        json!({"filename": "ema", "source": format!("```\n{}```", SOURCE), "replace": "yes"}),
+    )
+    .await;
+    assert_eq!(req["args"]["source"], SOURCE.trim(), "without its fence");
+    assert_eq!(req["args"]["replace"], true, "as the save reads it");
+}
+
+/// What the card cannot show as it would be saved keeps Approve off, and
+/// the card says why.
+#[tokio::test]
+async fn a_source_that_cannot_be_shown_keeps_approve_off() {
+    for (args, missing, shown, reason) in [
+        (
+            json!({"filename": "x", "source": "a = 1\nb = 2 \u{202E}// hidden\n"}),
+            "source",
+            json!("a = 1\nb = 2 <U+202E>// hidden\n"),
+            "changes the order the text reads in (U+202E on line 2)",
+        ),
+        (
+            json!({"filename": "x", "source": "a".repeat(MAX_SOURCE_BYTES + 1)}),
+            "source",
+            json!(""),
+            "262145 bytes, over the 262144 that can be saved",
+        ),
+        (
+            json!({"filename": "x", "source": 5}),
+            "source",
+            json!(""),
+            "did not arrive as text",
+        ),
+        (
+            json!({"filename": "x", "source": SOURCE, "replace": "maybe"}),
+            "replace",
+            json!(SOURCE),
+            "whether this replaces a script you already have",
+        ),
+    ] {
+        let req = requirement(ONLY_SCRIPTS, "save_openscript", args).await;
+        assert_eq!(req["missing"], json!([missing]), "{}", reason);
+        assert_eq!(req["args"]["source"], shown);
+        let hidden = req["args"]["hidden"].to_string();
+        assert!(hidden.contains(reason), "{}", hidden);
+    }
+}
+
+/// openalgo#2736: a source with an invisible character that changes the
+/// order it reads in is not saved.
+#[tokio::test]
+async fn a_source_that_reads_in_another_order_is_not_saved() {
+    let t = app();
+    let out = call(
+        &t,
+        "save_openscript",
+        json!({"filename": "x", "source": format!("{}// \u{202E}ok\n", SOURCE)}),
+    )
+    .await;
+    assert_eq!(
+        out.text(),
+        "The 'source' argument is invalid: it holds an invisible character that reorders how text reads (U+202E on line 4), so what the trader reads may not be what is saved. Remove it."
+    );
+    assert!(t.ctx.trading.scripts.index().is_empty());
 }
 
 #[tokio::test]
