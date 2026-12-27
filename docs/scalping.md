@@ -201,7 +201,8 @@ because of it. F6 works all the while.
 
 **Close** is off from the press until its request is answered, so a second
 press sends nothing. Then it is on again, although your broker's position book
-can still show the position for some seconds.
+can still show the position for some seconds. A Close that is under way in one
+mode does not hold up the Close of the same contract in the other.
 
 **Right after a stop has fired, a Close or an order that sells the position,
 wait for the position to go before you close it in another way.** Close, Close

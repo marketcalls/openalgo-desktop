@@ -209,6 +209,15 @@ Feature: The scalping terminal
     And Close is on again once it is answered
     And F6 works all the while
 
+  # Source: src/pages/Scalping.tsx
+  # Test: src/pages/Scalping.stops.test.tsx "holds up no Close of the same contract in the other mode"
+  @FR-SCL-40
+  Scenario: A Close under way in Live does not hold up the sandbox's
+    Given a Close of a Live position that has no answer yet
+    And a sandbox position in the same contract
+    When the page shows Analyzer and the trader presses Close there
+    Then the sandbox position's exit is sent
+
   # Source: src-tauri/src/scalping/service/mode.rs
   # Test: src-tauri/tests/it/scalping_page.rs "a_request_from_a_page_showing_the_other_mode_sends_and_saves_nothing"
   # Test: src/pages/Scalping.stops.test.tsx "is sent with a Close, and a refusal is shown and the page follows"

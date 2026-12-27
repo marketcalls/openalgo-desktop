@@ -95,7 +95,10 @@ const DEFAULT_UNDERLYING: Record<string, string> = {
   CDS: 'USDINR',
 }
 
-const rowKey = (row: ScalpingPositionRow) => slKey(row.symbol, row.exchange, row.product)
+// Desktop: a row's Close by name. Live and Analyzer can hold the same contract,
+// and a Close under way in one does not hold up the other's.
+const closeName = (mode: AppMode, row: ScalpingPositionRow) =>
+  `${mode}:${slKey(row.symbol, row.exchange, row.product)}`
 const POSITIONS_NOT_READ =
   'Your positions could not be read, so none are shown. Open this page again to try once more.'
 const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
@@ -960,8 +963,8 @@ export default function Scalping() {
   // not sell the position again. Close All (F6) is never held up.
   const { underWay: closing, track: trackClose } = useUnderWay()
   const doCloseRow = useCallback(
-    (row: ScalpingPositionRow) => trackClose(rowKey(row), () => closeRow(row)),
-    [trackClose, closeRow]
+    (row: ScalpingPositionRow) => trackClose(closeName(appMode, row), () => closeRow(row)),
+    [trackClose, closeRow, appMode]
   )
 
   // Global keyboard handler: arrows fire orders, F6 close-all, F7 cancel-all.
@@ -1837,7 +1840,7 @@ export default function Scalping() {
           })
         }
         onClose={doCloseRow}
-        isClosing={(r) => closing.has(rowKey(r))}
+        isClosing={(r) => closing.has(closeName(appMode, r))}
       />
 
       {phone && (

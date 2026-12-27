@@ -475,6 +475,24 @@ describe('The book a row comes from', () => {
 })
 
 describe('Close on a row', () => {
+  it('holds up no Close of the same contract in the other mode', async () => {
+    await openPage([held(75)])
+    const live = later()
+    scalping.closeLeg.mockReturnValueOnce(live.promise).mockResolvedValue({ status: 'success' })
+    await press('Close')
+    for (const mode of ['analyzer', 'live'] as const) {
+      stored = mode === 'live' ? 'live' : 'analyze'
+      await pageHears(mode)
+      await press('Close')
+    }
+    // The Live one has no answer yet, so the last press sent nothing.
+    expect(scalping.closeLeg.mock.calls.map(([order]) => order.mode)).toEqual(['live', 'analyze'])
+    expect(await screen.findByRole('button', { name: 'Close' })).toHaveAttribute(
+      'aria-disabled',
+      'true'
+    )
+  })
+
   it('is off until it is answered, so a second press sends nothing', async () => {
     await openPage([held(75)])
     const close = later()
