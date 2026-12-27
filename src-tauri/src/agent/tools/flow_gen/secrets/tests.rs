@@ -285,22 +285,104 @@ fn a_variable_about_a_token_is_data() {
     }
 }
 
-/// A file's or a commit's id in an address's path is no key. The same number
-/// anywhere else may be one.
+/// A gist's or a commit's id in the address of a code host is no key. The
+/// same number anywhere else may be one, as a webhook's is.
 #[test]
-fn a_hex_id_in_an_addresss_path_is_not_a_key() {
+fn a_hex_id_is_not_a_key_only_in_a_code_hosts_address() {
     // Assembled here so the secret scan does not read the source as a key.
     let id = "0123456789abcdef".repeat(2);
-    left_alone(json!({
-        "url": format!("https://gist.githubusercontent.com/me/{}/raw/{}.json?page=2", id, id)
-    }));
+    let commit = format!("{}01234567", id);
+    for address in [
+        format!(
+            "https://gist.githubusercontent.com/me/{}/raw/symbols.json",
+            id
+        ),
+        format!(
+            "https://gist.githubusercontent.com/me/{}/raw/{}/a.csv?p=2",
+            id, commit
+        ),
+        format!(
+            "https://raw.githubusercontent.com/me/repo/{}/symbols.csv",
+            commit
+        ),
+        format!("https://GitHub.com/me/repo/commit/{}", commit),
+    ] {
+        left_alone(json!({"url": address}));
+        left_alone(json!({"message": format!("Symbols from {} today", address)}));
+    }
     for text in [
+        format!("https://example.com/hook/{}", id),
+        format!(
+            "https://gist.githubusercontent.com.example.com/me/{}/raw",
+            id
+        ),
+        format!("https://github.com@example.com/{}", id),
+        format!("https://github.com/me/repo?key={}", commit),
+        format!("https://github.com/me/{0}{0}", id),
         format!("https://example.com/h?k={}", id),
         format!("note {}", id),
         format!("https://example.com/h {}", id),
     ] {
         found_at(json!({"url": text}), "url", &id);
     }
+}
+
+/// `serde_json` keeps the last of two equal keys; the text that is saved has
+/// both.
+#[test]
+fn a_repeated_key_hides_nothing() {
+    let s = secret();
+    for (text, place) in [
+        (
+            format!("{{\"password\": \"{}\", \"password\": \"{{{{y}}}}\"}}", s),
+            "body.password[0]",
+        ),
+        (
+            format!(
+                "{{\"a\": [1], \"a\": {{\"pass\": \"{}\"}}, \"a\": {{{{q}}}}}}",
+                s
+            ),
+            "body.a[1].pass",
+        ),
+        (
+            format!(
+                "{{\"name\": \"password\", \"name\": \"x\", \"value\": \"{}\"}}",
+                s
+            ),
+            "body.value",
+        ),
+    ] {
+        found_at(json!({"body": text}), place, &s);
+    }
+    left_alone(json!({"body": "{\"qty\": 1, \"qty\": 2.5, \"on\": true, \"low\": -4}"}));
+}
+
+/// A key may be the credential itself. Its place is the object's: naming the
+/// key would repeat it.
+#[test]
+fn a_credential_written_as_a_key_is_found() {
+    // Assembled here so the secret scan does not read the source as a key.
+    let key = ["sk", "-abcdefghij1234567890"].concat();
+    found_at(json!({"headers": {&key: "1"}}), "headers", &key);
+    found_at(
+        json!({"body": json!([{&key: 1}]).to_string()}),
+        "body[0]",
+        &key,
+    );
+    let mut wf = json!({"nodes": [{"id": "n", &key: 1}], &key: 1});
+    let found = take_out(wf.as_object_mut().unwrap());
+    assert_eq!(found, ["workflow", "nodes[0]"]);
+    assert!(!wf.to_string().contains(&key), "{}", wf);
+}
+
+/// JSON inside other text has its quotes escaped, as in a program's source.
+#[test]
+fn a_credential_between_escaped_quotes_is_found() {
+    let s = secret();
+    let body = json!({"password": s}).to_string();
+    let source = format!("send({})", json!(body));
+    found_at(json!({"code": source}), "code", &s);
+    left_alone(json!({"code": source.replace(&s, "{{pwd}}")}));
 }
 
 /// The editor's own ids run long and mix letters and digits.

@@ -23,6 +23,7 @@ use serde_json::{Map, Value};
 use std::borrow::Cow;
 use std::sync::LazyLock;
 
+mod json;
 mod names;
 #[cfg(test)]
 mod tests;
@@ -40,6 +41,18 @@ const WIRING: &[&str] = &[
 /// What names a `value` it stands beside, a variable node's first.
 const NAMED_BY: &[&str] = &["variableName", "name", "key"];
 
+/// Where an address names a gist, a file's version or a commit by a hex
+/// number, and how long those numbers are.
+const CODE_HOSTS: &[&str] = &[
+    "github.com",
+    "gist.github.com",
+    "gist.githubusercontent.com",
+    "raw.githubusercontent.com",
+    "gitlab.com",
+    "bitbucket.org",
+];
+const CODE_ID_CHARS: [usize; 2] = [32, 40];
+
 /// How many layers of JSON written as text are read inside one another.
 const MAX_TEXT_LAYERS: usize = 4;
 
@@ -54,17 +67,15 @@ type Pattern = LazyLock<Option<Regex>>;
 /// A complete placeholder, as Flow reads one.
 static PLACEHOLDER: Pattern = LazyLock::new(|| Regex::new(r"\{\{[^{}]+\}\}").ok());
 
-/// A quoted string of JSON, or a placeholder outside one.
-static QUOTED_OR_PLACEHOLDER: Pattern =
-    LazyLock::new(|| Regex::new(r#""(?:[^"\\]|\\.)*"|\{\{[^{}]+\}\}"#).ok());
-
 /// The words before the value of an `Authorization`.
 static SCHEME: Pattern =
     LazyLock::new(|| Regex::new(r"(?i)^(?:\s*(?:basic|bearer|digest|token)\b[\s:]*)+").ok());
 
-/// A name and what joins it to its value: `name=`, `name: `, `"name": `.
-static NAME: Pattern =
-    LazyLock::new(|| Regex::new(r#"(?i)([a-z_][a-z0-9_.\-]{0,63})["']?[ \t]*[=:][ \t]*"#).ok());
+/// A name and what joins it to its value: `name=`, `name: `, `"name": `, or
+/// the last with its quotes escaped, inside another string.
+static NAME: Pattern = LazyLock::new(|| {
+    Regex::new(r#"(?i)([a-z_][a-z0-9_.\-]{0,63})(?:\\*["'])?[ \t]*[=:][ \t]*"#).ok()
+});
 
 /// The value after a name: quoted, or one word with a known scheme before it.
 static VALUE: Pattern =
@@ -79,19 +90,24 @@ static COOKIE: Pattern = LazyLock::new(|| value_after(r"[^\r\n]+"));
 /// A password in an address: `scheme://user:password@host`.
 static ADDRESS_PASSWORD: Pattern = LazyLock::new(|| Regex::new(r"://[^/\s:@]*:([^/\s@]+)@").ok());
 
-/// An address up to its path, and the path.
+/// An address's host, and its path.
 static ADDRESS_PATH: Pattern =
-    LazyLock::new(|| Regex::new(r#"(://[^/\s"'<>?#]*)(/[^\s"'<>?#]*)"#).ok());
+    LazyLock::new(|| Regex::new(r#"://([^/\s"'<>?#]*)(/[^\s"'<>?#]*)"#).ok());
 
 /// A value where the text starts: quoted, or `bare`.
 fn value_after(bare: &str) -> Option<Regex> {
-    Regex::new(&format!(r#"(?i)^(?:"([^"\n]*)|'([^'\n]*)|({}))"#, bare)).ok()
+    Regex::new(&format!(
+        r#"(?i)^(?:\\*"([^"\n]*)|\\*'([^'\n]*)|({}))"#,
+        bare
+    ))
+    .ok()
 }
 
 /// Replace every credential written out in a workflow with `[redacted]`.
 /// Answers where each one was, such as `nodes[1].data.headers.Authorization`.
 pub fn take_out(workflow: &mut Map<String, Value>) -> Vec<String> {
     let mut search = Search::default();
+    search.keys(workflow, "workflow");
     for (part, value) in workflow {
         match value {
             Value::Array(items) if part == "nodes" || part == "edges" => {
@@ -112,7 +128,7 @@ pub fn in_text(text: &str) -> bool {
         p.captures_iter(&text)
             .any(|c| written_out(Named::Credential, &c[1]))
     });
-    address || beside_its_name(&text) || holds_key_shape(&without_path_ids(&text))
+    address || beside_its_name(&text) || holds_key_shape(&without_code_ids(&text))
 }
 
 /// `text` with each match of `pattern` replaced.
@@ -168,19 +184,21 @@ fn value_at<'t>(shape: &Pattern, text: &'t str) -> &'t str {
         .as_ref()
         .and_then(|p| p.captures(opening(text)))
         .and_then(|c| c.get(1).or(c.get(2)).or(c.get(3)))
-        .map_or("", |value| value.as_str())
+        .map_or("", |value| value.as_str().trim_end_matches('\\'))
 }
 
-/// `text` without the parts of an address's path that are one hex number: a
-/// file's or a commit's id, where the same number elsewhere may be a key.
-fn without_path_ids(text: &str) -> Cow<'_, str> {
+/// `text` without the numbers that name a gist or a commit in an address of
+/// a code host. In any other address a long hex part may be a webhook's key.
+fn without_code_ids(text: &str) -> Cow<'_, str> {
     let is_id = |part: &str| {
-        let stem = part.split('.').next().unwrap_or(part);
-        !stem.is_empty() && stem.chars().all(|c| c.is_ascii_hexdigit())
+        CODE_ID_CHARS.contains(&part.len()) && part.chars().all(|c| c.is_ascii_hexdigit())
     };
     replaced(&ADDRESS_PATH, text, |c| {
+        if !CODE_HOSTS.contains(&c[1].to_ascii_lowercase().as_str()) {
+            return c[0].to_string();
+        }
         let named: Vec<&str> = c[2].split('/').filter(|part| !is_id(part)).collect();
-        format!("{}{}", &c[1], named.join("/"))
+        format!("://{}{}", &c[1], named.join("/"))
     })
 }
 
@@ -253,21 +271,6 @@ fn beside_a_placeholder(named: Named, value: &str) -> bool {
         })
 }
 
-/// JSON text with each placeholder that stands where a value would, as in
-/// `{"quantity": {{quantity}}}`, read as null.
-fn json_in(text: &str) -> Option<Value> {
-    if !text.trim_start().starts_with(['{', '[']) {
-        return None;
-    }
-    serde_json::from_str(text).ok().or_else(|| {
-        let filled = replaced(&QUOTED_OR_PLACEHOLDER, text, |c| match &c[0] {
-            quoted if quoted.starts_with('"') => quoted.to_string(),
-            _ => "null".to_string(),
-        });
-        serde_json::from_str(&filled).ok()
-    })
-}
-
 /// What a variable's name makes of its value. The trader names a variable in
 /// their own words, so plain words and figures under a doubtful name are
 /// data: `rsi_pass = failed`.
@@ -292,6 +295,7 @@ impl Search {
         let Value::Object(fields) = item else {
             return self.walk(item, path, Named::Data);
         };
+        self.keys(fields, path);
         for (field, value) in fields {
             if !WIRING.contains(&field.as_str()) {
                 self.walk(value, &format!("{}.{}", path, field), names::kind(field));
@@ -334,12 +338,30 @@ impl Search {
         }
     }
 
+    /// Take out each key that is a credential itself. The place given is the
+    /// object's: the key's own would repeat it.
+    fn keys(&mut self, fields: &mut Map<String, Value>, path: &str) {
+        let written: Vec<String> = fields.keys().filter(|key| in_text(key)).cloned().collect();
+        for key in written {
+            fields.remove(&key);
+            fields.insert(REDACTED.into(), Value::Null);
+            self.found.push(path.to_string());
+        }
+    }
+
     /// Look through an object. One under a credential's name hands that name
     /// down to its fields: `{"password": {"value": "..."}}`.
     fn fields(&mut self, fields: &mut Map<String, Value>, path: &str, under: Named) {
+        self.keys(fields, path);
         let variable = NAMED_BY.iter().copied().find_map(|label| {
-            let name = fields.get(label)?.as_str()?;
-            Some((label, variable_kind(name, fields.get("value")?)))
+            let value = fields.get("value")?;
+            // A list holds each name a repeated key was given.
+            let names = match fields.get(label)? {
+                Value::Array(names) => names.as_slice(),
+                name => std::slice::from_ref(name),
+            };
+            let kinds = names.iter().filter_map(Value::as_str);
+            Some((label, kinds.map(|name| variable_kind(name, value)).max()?))
         });
         for (field, item) in fields {
             let named = match variable {
@@ -360,7 +382,7 @@ impl Search {
         if self.layers >= MAX_TEXT_LAYERS {
             return None;
         }
-        let mut inner = json_in(text)?;
+        let mut inner = json::read(text)?;
         let before = self.found.len();
         self.layers += 1;
         self.walk(&mut inner, path, named);

@@ -409,6 +409,10 @@ fn refuse_unsafe_text(payload: &Map<String, Value>) -> Result<(), ToolOutcome> {
     reordering::refuse("workflow_json", &written_text(payload))?;
     match secrets::take_out(&mut payload.clone()).first() {
         None => Ok(()),
+        Some(place) if place.ends_with(".url") => Err(invalid_workflow_json(
+            &format!("the web address at {} has a password, key or token written in it, or a long part that reads as one.", place),
+            "Put a placeholder such as {{api_token}} in place of that part, keep the rest of the address, and tell the trader to enter the whole address in /flow. Nothing was saved.",
+        )),
         Some(place) => Err(invalid_workflow_json(
             &format!("it writes out a password, key or token at {}.", place),
             "Put a placeholder such as {{api_token}} there instead, and tell the trader to enter the real value in /flow. Nothing was saved.",
@@ -702,19 +706,19 @@ fn listed(args: &Map<String, Value>) -> Map<String, Value> {
     redact_map(&args)
 }
 
-/// Take every credential out of a workflow as it was sent. One without any
-/// stays as it is, and text that cannot be read goes whole.
+/// Take every credential out of a workflow as it was sent. Text becomes what
+/// was read from it, because only that was searched: of a repeated key's
+/// values the text alone has the first. Text that cannot be read goes whole
+/// when it holds one.
 fn take_out_of(sent: &mut Value) {
     match parse(Some(sent)) {
         Ok(mut workflow) => {
-            if secrets::take_out(&mut workflow).is_empty() {
-                return;
-            }
-            let clean = Value::Object(workflow);
+            secrets::take_out(&mut workflow);
+            let searched = Value::Object(workflow);
             *sent = if sent.is_string() {
-                clean.to_string().into()
+                searched.to_string().into()
             } else {
-                clean
+                searched
             };
         }
         Err(_) if sent.as_str().is_some_and(secrets::in_text) => *sent = REDACTED.into(),

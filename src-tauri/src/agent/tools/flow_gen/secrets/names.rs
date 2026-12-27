@@ -7,8 +7,8 @@
 use regex::Regex;
 use std::sync::LazyLock;
 
-/// What a name makes of the value under it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+/// What a name makes of the value under it, the surest last.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Named {
     /// Nothing: only the value's own shape can tell.
     #[default]

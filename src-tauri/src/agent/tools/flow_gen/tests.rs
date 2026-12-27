@@ -1118,6 +1118,10 @@ async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
     let shaped = ["sk", "-abcdefghijklmnopqrstuvwx"].concat();
     let headers = json!({"Authorization": format!("Basic {}", secret)}).to_string();
     let t = app();
+    let repeated = format!(
+        "{{\"password\": \"{}\", \"password\": \"{{{{pwd}}}}\"}}",
+        secret
+    );
     for (data, place) in [
         (
             json!({"headers": headers}),
@@ -1135,6 +1139,7 @@ async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
             json!({"body": format!("{{\"qty\": {{{{q}}}}, \"password\": \"{}\"}}", secret)}),
             "nodes[2].data.body.password",
         ),
+        (json!({"body": repeated}), "nodes[2].data.body.password[0]"),
     ] {
         let wf = calling_out(data);
         let out = call(
@@ -1143,9 +1148,17 @@ async fn a_workflow_with_a_credential_written_in_it_is_not_saved() {
             json!({"name": "Hook", "workflow_json": wf}),
         )
         .await;
+        let refusal = if place.ends_with(".url") {
+            format!("the web address at {} has a password, key or token written in it, or a long part that reads as one. Put a placeholder such as {{{{api_token}}}} in place of that part, keep the rest of the address, and tell the trader to enter the whole address in /flow. Nothing was saved.", place)
+        } else {
+            format!("it writes out a password, key or token at {}. Put a placeholder such as {{{{api_token}}}} there instead, and tell the trader to enter the real value in /flow. Nothing was saved.", place)
+        };
         assert_eq!(
             out,
-            ToolOutcome::Retry(format!("The 'workflow_json' argument is invalid: it writes out a password, key or token at {}. Put a placeholder such as {{{{api_token}}}} there instead, and tell the trader to enter the real value in /flow. Nothing was saved.", place))
+            ToolOutcome::Retry(format!(
+                "The 'workflow_json' argument is invalid: {}",
+                refusal
+            ))
         );
         let req = flow_card("Hook", wf).await;
         assert_eq!(req["missing"], json!(["workflow"]), "{}", place);
@@ -1193,13 +1206,24 @@ async fn the_chat_does_not_keep_a_credential_from_a_workflow() {
     let body = json!({"credentials": {"user": "me", "pass": secret}, "qty": 7});
     let wf = calling_out(json!({"body": body.to_string()}));
     let unreadable = format!("{{\"nodes\": [{{\"password\": \"{}\"", secret);
+    // The value read is the last of a repeated key's; the first is only in
+    // the text.
+    let repeated = webhook_entry().to_string().replacen(
+        '{',
+        &format!(
+            "{{\"password\": \"{}\", \"password\": \"{{{{p}}}}\", ",
+            secret
+        ),
+        1,
+    );
     let of = |workflow: Value| json!({"workflow_json": workflow}).to_string();
     let h = harness(vec![
         Reply::Calls(vec![
             ("c1", "validate_flow", of(json!(wf.to_string()))),
             ("c2", "validate_flow", of(wf)),
             ("c3", "validate_flow", of(json!(unreadable))),
-            ("c4", "validate_flow", of(webhook_entry())),
+            ("c4", "validate_flow", of(json!(repeated))),
+            ("c5", "validate_flow", of(webhook_entry())),
         ]),
         Reply::Text(vec!["Checked."]),
     ])
@@ -1217,8 +1241,8 @@ async fn the_chat_does_not_keep_a_credential_from_a_workflow() {
         assert!(text.contains("TV alert"), "the rest is as it was sent");
     }
     let started: Vec<&Value> = f.iter().filter(|x| x["type"] == "tool_start").collect();
-    assert_eq!(started.len(), 4);
-    assert_eq!(started[3]["args"]["workflow_json"], webhook_entry());
+    assert_eq!(started.len(), 5);
+    assert_eq!(started[4]["args"]["workflow_json"], webhook_entry());
 }
 
 /// The placeholder the refusal asks for is shown, approved and saved.
