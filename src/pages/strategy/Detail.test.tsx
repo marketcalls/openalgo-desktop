@@ -1369,6 +1369,27 @@ describe('strategy exit action toasts describe proven state only', () => {
     expect(toast.success).toHaveBeenCalledWith('Leg close requested: exit order is pending')
   })
 
+  it.each([
+    { status: 'open', reason: 'An exit for this leg is already under way' },
+    { status: 'complete', reason: 'Leg is not open' },
+    { status: 'cancelled', reason: 'Leg is not open' },
+  ] as const)('says why Close leg is unavailable when the exit is $status', async (exit) => {
+    mockRunningDetailReads([
+      localOrder({ status: 'complete', filled_qty: 50, avg_fill_price: 100 }),
+      localOrder({ id: 2, kind: 'exit_leg_manual', action: 'SELL', status: exit.status }),
+    ])
+
+    renderDetail()
+
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: 'Close leg' })).toHaveAttribute(
+        'title',
+        exit.reason
+      )
+    )
+    expect(screen.getByRole('button', { name: 'Close leg' })).toBeDisabled()
+  })
+
   it('uses confirmed-flat wording only when close-leg reports run_stopped', async () => {
     mockRunningDetailReads([
       localOrder({ status: 'complete', filled_qty: 50, avg_fill_price: 100 }),
