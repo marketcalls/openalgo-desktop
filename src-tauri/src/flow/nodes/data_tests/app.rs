@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
-fn ctx(kit: &Kit) -> NodeCtx {
+pub(super) fn ctx(kit: &Kit) -> NodeCtx {
     let app = kit.app();
     NodeCtx::new(NodeCtxParts {
         client: Arc::new(AppFlowClient::new(
