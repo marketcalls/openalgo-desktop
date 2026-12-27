@@ -297,7 +297,8 @@ pub fn market_block<'a>(
     let read =
         crate::services::market_calendar_service::timings_for(&ctx.app, today).and_then(|t| {
             let conn = ctx.app.sqlite.conn()?;
-            let holiday = crate::db::sqlite::market_calendar::is_market_holiday(&conn, today)?;
+            let holiday =
+                crate::db::sqlite::market_calendar::is_market_holiday(&conn, today, None)?;
             Ok((t, holiday))
         });
     let (timings, holiday) = match read {

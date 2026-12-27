@@ -707,7 +707,7 @@ fn kind(v: &Value) -> &'static str {
 /// shipped, so it answers 404 there. The desktop answers with the web's
 /// `market_calendar_service.check_holiday` reply, which is what the tool's
 /// description documents.
-fn check_holiday(ctx: &AppState, date: &str, exchange: Option<String>) -> Value {
+pub(crate) fn check_holiday(ctx: &AppState, date: &str, exchange: Option<String>) -> Value {
     let Ok(d) = NaiveDate::parse_from_str(date, "%Y-%m-%d") else {
         return json!({"status": "error", "message": "Invalid date format. Use YYYY-MM-DD"});
     };
@@ -723,38 +723,14 @@ fn check_holiday(ctx: &AppState, date: &str, exchange: Option<String>) -> Value 
             });
         }
     }
-    let weekend = matches!(d.weekday(), Weekday::Sat | Weekday::Sun);
-    let is_holiday = if ex.as_deref() == Some("CRYPTO") {
-        false
-    } else {
-        let found = ctx
-            .sqlite
-            .conn()
-            .and_then(|c| cal::holidays_by_year(&c, d.year()))
-            .map(|list| {
-                let key = d.format("%Y-%m-%d").to_string();
-                list.into_iter().find(|h| h.date == key)
-            });
-        match found {
-            Ok(Some(h)) if h.holiday_type == "SPECIAL_SESSION" => false,
-            Ok(_) if weekend => true,
-            Ok(None) => false,
-            Ok(Some(h)) => match &ex {
-                Some(e) => {
-                    if h.open.iter().any(|w| &w.exchange == e) {
-                        false
-                    } else {
-                        h.closed.iter().any(|c| c == e)
-                    }
-                }
-                None => true,
-            },
-            Err(err) => {
-                tracing::debug!("Holiday check fell back to the weekend rule: {}", err);
-                weekend
-            }
-        }
-    };
+    let is_holiday = ctx
+        .sqlite
+        .conn()
+        .and_then(|c| cal::is_market_holiday(&c, d, ex.as_deref()))
+        .unwrap_or_else(|err| {
+            tracing::debug!("Holiday check fell back to the weekend rule: {}", err);
+            ex.as_deref() != Some("CRYPTO") && matches!(d.weekday(), Weekday::Sat | Weekday::Sun)
+        });
     json!({
         "status": "success",
         "data": {

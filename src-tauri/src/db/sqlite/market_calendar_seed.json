@@ -633,5 +633,288 @@
    ],
    "open": []
   }
+ ],
+ "2027": [
+  {
+   "date": "2027-01-01",
+   "description": "New Year Day",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1798774200000,
+     "end_time": 1798803000000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1798774200000,
+     "end_time": 1798803000000
+    }
+   ]
+  },
+  {
+   "date": "2027-01-26",
+   "description": "Republic Day",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD",
+    "MCX",
+    "NCO"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-02-19",
+   "description": "Chhatrapati Shivaji Maharaj Jayanti",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "CDS",
+    "BCD"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-03-10",
+   "description": "Id-Ul-Fitr (Ramadan Eid)",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1804678200000,
+     "end_time": 1804703100000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1804678200000,
+     "end_time": 1804703100000
+    }
+   ]
+  },
+  {
+   "date": "2027-03-22",
+   "description": "Holi",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1805715000000,
+     "end_time": 1805739900000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1805715000000,
+     "end_time": 1805739900000
+    }
+   ]
+  },
+  {
+   "date": "2027-03-26",
+   "description": "Good Friday",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD",
+    "MCX",
+    "NCO"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-04-01",
+   "description": "Annual Bank Closing",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "CDS",
+    "BCD"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-04-07",
+   "description": "Gudi Padwa",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "CDS",
+    "BCD"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-04-14",
+   "description": "Dr. Baba Saheb Ambedkar Jayanti",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1807702200000,
+     "end_time": 1807727100000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1807702200000,
+     "end_time": 1807727100000
+    }
+   ]
+  },
+  {
+   "date": "2027-04-15",
+   "description": "Shri Ram Navami",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1807788600000,
+     "end_time": 1807813500000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1807788600000,
+     "end_time": 1807813500000
+    }
+   ]
+  },
+  {
+   "date": "2027-04-19",
+   "description": "Shri Mahavir Jayanti",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1808134200000,
+     "end_time": 1808159100000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1808134200000,
+     "end_time": 1808159100000
+    }
+   ]
+  },
+  {
+   "date": "2027-05-17",
+   "description": "Bakri Id",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1810553400000,
+     "end_time": 1810578300000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1810553400000,
+     "end_time": 1810578300000
+    }
+   ]
+  },
+  {
+   "date": "2027-05-20",
+   "description": "Buddha Pournima",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "CDS",
+    "BCD"
+   ],
+   "open": []
+  },
+  {
+   "date": "2027-06-16",
+   "description": "Muharram",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD"
+   ],
+   "open": [
+    {
+     "exchange": "MCX",
+     "start_time": 1813145400000,
+     "end_time": 1813170300000
+    },
+    {
+     "exchange": "NCO",
+     "start_time": 1813145400000,
+     "end_time": 1813170300000
+    }
+   ]
+  },
+  {
+   "date": "2027-10-29",
+   "description": "Diwali Laxmi Pujan (Muhurat timings to come)",
+   "holiday_type": "TRADING_HOLIDAY",
+   "closed": [
+    "NSE",
+    "BSE",
+    "NFO",
+    "BFO",
+    "CDS",
+    "BCD",
+    "MCX",
+    "NCO"
+   ],
+   "open": []
+  }
  ]
 }

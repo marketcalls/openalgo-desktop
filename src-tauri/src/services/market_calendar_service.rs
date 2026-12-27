@@ -149,8 +149,9 @@ pub fn session_reader(ctx: &AppState, exchange: &str) -> SessionReader {
 
 /// The sandbox's trading days, for its dated P&L snapshot (web
 /// `sandbox/catch_up_processor.is_pnl_snapshot_day` on an install whose
-/// session expires daily): every day that is not a market holiday, so a
-/// weekday holiday gets no snapshot and a weekend special session does. A
+/// session expires daily): every day that is not a holiday on NSE, so a
+/// weekday holiday gets no snapshot, while a weekend special session and a
+/// day on which only currency or commodities close do. A
 /// calendar that cannot be read falls back to weekdays, as the web's check
 /// does. Holds the app weakly: the sandbox lives inside it.
 pub fn sandbox_trading_day(app: Weak<AppState>) -> TradingDayFn {
@@ -162,7 +163,7 @@ pub fn sandbox_trading_day(app: Weak<AppState>) -> TradingDayFn {
         let holiday = ctx
             .sqlite
             .conn()
-            .and_then(|conn| cal::is_market_holiday(&conn, date));
+            .and_then(|conn| cal::is_market_holiday(&conn, date, None));
         match holiday {
             Ok(h) => !h,
             Err(e) => {
@@ -342,6 +343,8 @@ pub fn admin_timings(ctx: &AppState) -> Result<Value> {
 mod ist_clock_tests;
 #[cfg(test)]
 mod session_tests;
+#[cfg(test)]
+mod web_answers_tests;
 
 #[cfg(test)]
 mod tests {

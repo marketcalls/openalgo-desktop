@@ -1650,7 +1650,8 @@ of this month", which the exchange calendar answers on its own.
 | `outputVariable` | string | - | |
 
 Not exchange-aware: a date is a trading holiday if the exchange calendar lists
-one. MCX differs from NSE on a few days a year.
+one that closes NSE. MCX differs from NSE on a few days a year, and a day on
+which only currency closes is a trading day.
 
 Use `{{cal.is_new_month}}` rather than `{{month}}`-based arithmetic or
 `{{day}} == 1`. The 1st can fall on a Sunday, and a week's Monday can be a

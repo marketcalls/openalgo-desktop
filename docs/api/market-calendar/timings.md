@@ -118,7 +118,8 @@ was moved to these, unless you had changed it yourself.
 |------|--------|
 | A weekday | Every exchange with its hours |
 | Saturday or Sunday | CRYPTO only |
-| A trading holiday | Only the sessions the holiday keeps open (for example MCX's evening session); an empty list when everything is closed |
+| A trading holiday that closes NSE | Only the sessions the holiday keeps open (for example MCX's evening session); an empty list when everything is closed |
+| A trading holiday that leaves NSE open | Every exchange the holiday does not close, with its usual hours unless the holiday gives it a shorter session: on 2027-01-01 MCX and NCO end at 17:00 |
 | A settlement holiday | Every exchange with its regular hours |
 | A special session (Muhurat trading) | Only the special session times |
 

@@ -135,6 +135,10 @@ const RUST_MIGRATIONS: &[(&str, Step)] = &[
         "109_pending_orders_client_tag",
         super::action_center::migrate_client_tag,
     ),
+    (
+        "110_market_holidays_2027",
+        super::market_calendar::add_holidays_2027,
+    ),
 ];
 
 /// Run all database migrations

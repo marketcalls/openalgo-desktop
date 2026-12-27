@@ -11,6 +11,7 @@
 //! it). Otherwise a live order takes the `/api/v1/placeorder` path exactly as
 //! an API client's does, Semi-Auto order mode included.
 
+use crate::db::sqlite::market_calendar::CRYPTO_EXCHANGES;
 use crate::events::{Event, Mode};
 use crate::services::core::{meta, safe_request, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -326,6 +327,10 @@ impl RunnerServices for AppServices {
             return false;
         };
         let cal_ex = crate::trading::instrument::calendar_exchange(exchange);
+        // The timings of a day NSE is closed leave CRYPTO out, as the web's do.
+        if CRYPTO_EXCHANGES.contains(&cal_ex) {
+            return true;
+        }
         match crate::services::market_calendar_service::timings_for(&ctx, date) {
             Ok(list) => list.iter().any(|w| w.exchange == cal_ex),
             Err(e) => {
