@@ -58,9 +58,15 @@ without a message.
   rejected although it still works. OpenAlgo now keeps following it, for
   scalping stops, strategies and OpenScript runs. The order may also have
   ended without the broker saying so. Nothing more is sent for its position
-  until then, so the Health page tells you once what to check. If two
-  scalping stops wait like this at the same time, it names only one of them:
-  look at your broker's order book for the other.
+  until then, so OpenAlgo tells you once for each such order what to check. For
+  a scalping order you can mark it as not placed on the Health page once it has
+  ended, and the stop works again. The Close leg button of a strategy says that
+  an exit is under way, not that the leg is not open.
+- **A split order over the API goes on after every error your broker states**,
+  as on OpenAlgo web. This is new for two answers, after which 1.0.15 did not
+  send the remaining parts: an IIFL Capital error code without an order number,
+  and Angel One's rate limit. When the broker's answer is lost, or its server
+  fails, the remaining parts are still not sent. No part is sent twice.
 - **Firstock: an order goes out once** when the broker answers "rate limit"
   together with a server error. It could go out twice.
 - **The message after an unclear answer says what to do.** When Paytm Money or
@@ -73,6 +79,42 @@ without a message.
 
 ### Scalping
 
+- **OpenAlgo sets your predefined stop-loss and target itself**, not the page.
+  They are set also when you leave the page, close the browser or restart
+  OpenAlgo right after the order. A stop is set only for a position that is
+  really there: selling a part of a long with a key no longer replaces the
+  long's stop with one for a short, a rejected order no longer changes the stop
+  you had, and with only Target ticked an order that adds to a position keeps
+  its stop. If OpenAlgo cannot see within 10 seconds what became of the order,
+  you are told.
+- **A stop, a Close and your Sell key no longer sell the same position twice.**
+  Your broker's position book can be some seconds behind, and each of them
+  could sell again what another had just sold. OpenAlgo now writes down every
+  order of the page before it is sent, counts what is already being sold, and
+  keeps that count through a restart. Pressing Close again says that your Close
+  is already under way. An order that cannot be written down is not sent.
+- **You are told when a stop or a Close did not close your position:** with a
+  message on every page that stays until you close it, on Telegram, WhatsApp,
+  Slack or Discord, also with the browser closed, and with one alert for each
+  position on the Health page. It says why and what to do, and you hear once
+  more when it is over. A refused exit is tried again after 3, 6, 12 and then
+  every 15 seconds, no longer every 3.
+- **Every stop you see is watched, or the page says that it is not.** After a
+  sign-in or a restart a stop could stay without prices and do nothing while the
+  page showed it as active. OpenAlgo now asks for the prices again until it has
+  them. Meanwhile the position's row says "Not watched", and the Health page
+  gives the reason. The row also says when a stop was set for the other side of
+  the position.
+- **An old stop no longer sells a new position.** A stop goes away with its
+  position, and one that is left over is removed before your next order goes
+  out. If it cannot be removed, the order is not sent and you are told what to
+  do. Stops on expired contracts are removed.
+- **The last move of a trailing stop is not lost** at a restart, a sign-out or
+  when you change the stop. Changing only the target leaves the stop where it
+  has trailed to.
+- **Close and F6 answer while your broker does not.** OpenAlgo waits at most 5
+  seconds for the position book and then says so. An unconfirmed buy no longer
+  holds back the Close of a long position.
 - **Set and Edit open the stop-loss window again on a Live position.** Until
   now this replaced the whole app with an error screen, F6 and Close All
   included.
@@ -80,9 +122,8 @@ without a message.
   Live and Analyzer from Telegram, the API or an AI client while the page
   still shows the old mode, your next order, Close, Close All, Cancel All or
   change to a stop is refused. Nothing is sent, the page says which mode
-  OpenAlgo is in and shows it, and One-Click goes off. The stop of an entry is
-  never saved in the other mode. If the mode changed in between, a message
-  tells you that the position is not protected.
+  OpenAlgo is in and shows it, and One-Click goes off until you turn it on
+  again.
 - **A sandbox position never shows as a Live one just after a switch.** The
   page reads your positions again after every switch, and each time you open
   it, before you can close one from its row. While it has not read them it
@@ -96,11 +137,10 @@ without a message.
 - **The stop-loss window says when saving moves a trailed stop back** to the
   price it was set at, with both prices.
 
-**Still to come in 1.0.17: one owner for a scalping stop and its Close.** Your
-broker's position book can be some seconds behind. Right after a stop has
-fired, or after a Close or an order that sells the position, wait for the
-position to go before you close it in another way. The AI Agent's own new
-layout, announced for this version, comes after that, from 1.0.18 on.
+**Other ways to close do not ask the stop first:** close all over the API or
+Telegram, and an order from a chart. Right after a stop has fired or after a
+Close, wait for the position to go before you use them. The AI Agent's own new
+layout, announced for this version, comes later, from 1.0.18 on.
 
 ### Dependencies
 

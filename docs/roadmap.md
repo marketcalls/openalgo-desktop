@@ -212,16 +212,16 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 ## 1.0.16: orders of the right size, sent once
 
-A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) and of the web's open pull requests (2026-12-27) found faults that concern real orders. They come before the AI Agent. 1.0.16 carries those that are small and proven:
+A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) and of the web's open pull requests (2026-12-27) found faults that concern real orders. They come before the AI Agent. 1.0.16 carries them as one whole (maintainer, 2026-12-27):
 - **Fyers counts MCX and currency orders in lots** (web #2929), and symbols subscribed together with an index stayed without a price (web #2932).
 - **An unclear broker error is no longer taken for a refusal**, so a scalping stop, a strategy or an OpenScript run does not send its exit again; and an order whose change or cancel was refused is followed as working ([order-outcomes](port/order-outcomes.md)).
 - **The Scalping page:** the stop window opens on a Live position, the page acts only in the mode it shows, its books are only ever those of that mode, and a second press of Close sends nothing.
+- **The server owns a scalping stop, a Close and the orders of the Buy and Sell keys.** Each order of the page is written down before it is sent, they share one record, and a predefined stop is set once the position is proved by the order book or the position book. Every stop shown is watched, or the trader is told ([scalping](scalping.md)).
+- **One Health alert for each position whose exit waits behind a refused change or cancel**, and the trader can say that such an order has ended.
 - Today's daily bar of the Noren brokers waits for a full quote; domutils 4.1.2.
 
-## 1.0.17: one owner for a scalping stop
+## 1.0.17: smaller faults
 
-- **The server owns a scalping stop and its Close.** Each order of the page is written down before it is sent, a stop and a Close share one record, and a predefined stop is set once the position is proved by the order book or the position book. Today a Close can sell again while the broker's position book is behind, a stop can stand without being watched after a sign-in, and a Sell that takes part of a long off replaces the long's stop.
-- **One Health alert for each order that waits behind a refused change or cancel.** Two scalping stops that wait at the same time share one today, so only one of them is named.
 - **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
 - Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
 
