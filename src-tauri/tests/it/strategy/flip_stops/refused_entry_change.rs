@@ -37,15 +37,16 @@ impl Flip {
     }
 }
 
-/// What both messages say, and what neither may.
-fn check_words(said: &str, held: &str) {
+/// The position is watched, and closing it elsewhere would sell it twice.
+/// `what_fills` is said of what the entry still fills, `way_out` of how to
+/// close what is held.
+fn check_words(said: &str, held: &str, what_fills: &str, way_out: &str) {
     for part in [
         held,
         "OpenAlgo watches it with its stop-loss at 980.",
-        "Until it ends, what it fills is not closed",
-        "Do not close it at the broker",
-        "second time",
-        "Use Close leg",
+        "Do not close that position at the broker: OpenAlgo still manages it and would close it a second time.",
+        what_fills,
+        way_out,
     ] {
         assert!(said.contains(part), "{part}: {said}");
     }
@@ -59,7 +60,12 @@ async fn the_old_side_of_a_flip_is_told_as_watched() {
     let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
     f.flip(After::ExitRefusedEntryResting, 1000.0).await;
     let said = f.change_refused(0).await;
-    check_words(&said, "10 RELIANCE long is still open.");
+    check_words(
+        &said,
+        "10 RELIANCE long is still open.",
+        "Until it ends, what it fills is not closed",
+        "A long_exit alert closes it alone",
+    );
     // It is true: its stop goes out while the entry works on.
     let n = f.count();
     f.price(979.0).await;
@@ -71,7 +77,12 @@ async fn what_had_filled_before_a_restart_is_told_as_watched() {
     let f = Flip::part_filled(Side::Long).await;
     f.restart().await;
     let said = f.change_refused(4).await;
-    check_words(&said, "4 RELIANCE long is still open.");
+    check_words(
+        &said,
+        "4 RELIANCE long is still open.",
+        "What more it fills is added to the leg and watched with it.",
+        "Use Close leg to close it now.",
+    );
     let n = f.count();
     f.price(979.0).await;
     assert_eq!(f.sent(n), ["SELL 4 exit_sl"]);
@@ -97,7 +108,7 @@ async fn an_old_side_that_is_being_closed_is_told_so() {
     assert!(f.alert("short_entry").await.flipped);
     let said = f.change_refused(0).await;
     assert!(said.contains("10 RELIANCE long is being closed."), "{said}");
-    for wrong in ["is still open", "Use Close leg", "this leg sends no exit"] {
+    for wrong in ["is still open", "Close leg", "this leg sends no exit"] {
         assert!(!said.contains(wrong), "{wrong}: {said}");
     }
 }

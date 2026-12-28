@@ -62,6 +62,7 @@ mod matching;
 mod owners;
 mod session;
 
+pub(crate) use held::refused_change_saying;
 pub use held::{
     held_message, held_message_saying, refused_change_message, HeldOrder, STILL_ON_ITS_WAY,
 };

@@ -61,16 +61,15 @@ fn watched_by(leg: &LegState) -> String {
     }
 }
 
+/// A position as a trader names it: "10 RELIANCE long".
+fn position_words(leg: &LegState) -> String {
+    format!("{} {} {}", leg.qty, leg.symbol, side_word(leg))
+}
+
 /// The same of a position whose exit did not go through, with its size and
 /// side.
 fn still_open(leg: &LegState) -> String {
-    format!(
-        "{} {} {} is still open. {}",
-        leg.qty,
-        leg.symbol,
-        side_word(leg),
-        watched_by(leg)
-    )
+    format!("{} is still open. {}", position_words(leg), watched_by(leg))
 }
 
 /// How to close the old side of a flip that is still open. Close leg closes
@@ -120,6 +119,52 @@ pub(crate) fn left_open(leg: &LegState, position_ref: Option<&str>) -> Option<St
     let (side, way_out) = side_and_way_out(leg, position_ref)?;
     let left = side.status == "open" && side.qty > 0 && !side.exit_in_flight();
     left.then(|| format!("{} {}", still_open(side), way_out))
+}
+
+/// What a trader reads of an entry (`position_ref`) whose cancel or change
+/// the broker refused, while its leg holds something that is watched: the old
+/// side of a flip, or what a restart found the entry had filled. What happens
+/// meanwhile, and what to do. `None` when nothing is: the leg waits for the
+/// entry then, and sends no exit.
+pub(crate) fn beside_refused_entry(
+    leg: &LegState,
+    position_ref: Option<&str>,
+) -> Option<(String, String)> {
+    let is_its = |s: &LegState| s.position_ref.as_deref() == position_ref;
+    let followed = leg.sides().any(|s| is_its(s) && s.entry_filled());
+    let is_held = |s: &&LegState| s.status == "open" && s.qty > 0 && (followed || !is_its(s));
+    let held: Vec<&LegState> = leg.sides().filter(is_held).collect();
+    if held.is_empty() && !followed {
+        return None;
+    }
+    let mut meanwhile = if followed {
+        "What more it fills is added to the leg and watched with it.".to_string()
+    } else {
+        "Until it ends, what it fills is not closed, not by its stop-loss or target either."
+            .to_string()
+    };
+    for side in &held {
+        let said = match side.exit_in_flight() {
+            true => format!("{} is being closed.", position_words(side)),
+            false => still_open(side),
+        };
+        meanwhile = format!("{meanwhile} {said}");
+    }
+    let mut then = String::new();
+    // A flip's old side first: what closes it is said of both.
+    if let Some(side) = held.iter().rev().find(|s| !s.exit_in_flight()) {
+        then = format!(
+            "Do not close that position at the broker: OpenAlgo still manages it and would close it a second time. {} ",
+            way_out(side, std::ptr::eq(*side, leg))
+        );
+    }
+    then += "Check the order at the broker";
+    then += if followed {
+        "."
+    } else {
+        ": if it has ended after a part of it filled, close only that part yourself."
+    };
+    Some((meanwhile, then))
 }
 
 impl StrategyModule {

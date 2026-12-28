@@ -31,7 +31,7 @@
 //! [`ABSENT_SPAN_SECS`]: crate::services::order_reconciler::ABSENT_SPAN_SECS
 
 use super::dispatch::RunMode;
-use super::engine::{meanwhile, ORDER_UNCONFIRMED, UNCONFIRMED};
+use super::engine::{beside_refused_entry, meanwhile, ORDER_UNCONFIRMED, UNCONFIRMED};
 use super::session::session_started_at;
 use super::state::ClaimId;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
@@ -39,8 +39,8 @@ use super::StrategyModule;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
-    held_message_saying, refused_change_message, Absence, BookSnapshot, Found, HeldOrder,
-    OrderOwner, Unconfirmed,
+    held_message_saying, refused_change_message, refused_change_saying, Absence, BookSnapshot,
+    Found, HeldOrder, OrderOwner, Unconfirmed,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
@@ -424,25 +424,32 @@ impl StrategyModule {
             return;
         };
         self.reconcile_told.lock().insert(key.to_string());
-        let (order, meanwhile) = if o.kind == "entry" {
-            (
-                "entry order",
-                "Until it ends, this leg sends no exit, not by its stop-loss or target either.",
-            )
-        } else {
-            (
-                "exit order",
-                "The exit is not sent again, so that the position is not closed twice, and until it ends no stop-loss, target or time exit goes out for this position.",
+        let whose = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
+        let order = |kind: &str| {
+            format!(
+                "{kind} order {broker_order_id} ({} {} {})",
+                o.action, o.qty, o.symbol
             )
         };
-        let message = refused_change_message(
-            &format!("Strategy {}, leg {}", strategy.name, o.leg_id),
-            &format!(
-                "{} {} ({} {} {})",
-                order, broker_order_id, o.action, o.qty, o.symbol
+        let beside = self.state.with_run(o.run_id, |run| {
+            let leg = run.leg(o.leg_id).filter(|_| o.kind == "entry")?;
+            beside_refused_entry(leg, o.position_ref.as_deref())
+        });
+        let message = match (o.kind.as_str(), beside.flatten()) {
+            ("entry", Some((meanwhile, then))) => {
+                refused_change_saying(&whose, &order("entry"), &meanwhile, &then)
+            }
+            ("entry", None) => refused_change_message(
+                &whose,
+                &order("entry"),
+                "Until it ends, this leg sends no exit, not by its stop-loss or target either.",
             ),
-            meanwhile,
-        );
+            _ => refused_change_message(
+                &whose,
+                &order("exit"),
+                "The exit is not sent again, so that the position is not closed twice, and until it ends no stop-loss, target or time exit goes out for this position.",
+            ),
+        };
         tracing::error!("{}", message);
         if let Some(alert) = self.order_alert.get() {
             alert(broker_order_id, message.clone());

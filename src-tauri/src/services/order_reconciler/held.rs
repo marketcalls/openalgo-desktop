@@ -79,9 +79,21 @@ pub fn held_message_saying(what: &str, u: &Unconfirmed<'_>, meanwhile: &str) -> 
 /// from here, and whoever waits for the order then waits for good:
 /// `meanwhile` says what does not happen until it ends.
 pub fn refused_change_message(whose: &str, order: &str, meanwhile: &str) -> String {
+    let then = "Check the order at the broker: if it has ended and the position is still open, close the position yourself.";
+    refused_change_saying(whose, order, meanwhile, then)
+}
+
+/// The same, with what the trader does about it in `then`: an owner that
+/// still manages a position must not send the trader to close it.
+pub(crate) fn refused_change_saying(
+    whose: &str,
+    order: &str,
+    meanwhile: &str,
+    then: &str,
+) -> String {
     format!(
-        "{}: the broker refused a cancel or a change of {} and shows the order as rejected, but it may still be working. {} Check the order at the broker: if it has ended and the position is still open, close the position yourself.",
-        whose, order, meanwhile
+        "{}: the broker refused a cancel or a change of {} and shows the order as rejected, but it may still be working. {} {}",
+        whose, order, meanwhile, then
     )
 }
 
