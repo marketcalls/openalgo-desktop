@@ -8,6 +8,11 @@
 //! holds up no later one, and nobody waits for it: the alert subscriber goes
 //! on to the next event at once. A message leaves the queue before it is
 //! sent and is sent once, whatever comes of it, so none arrives twice.
+//!
+//! "Connected" is what the library calls it: WhatsApp has taken the login and
+//! handed over what came while the device was away. Until then the library
+//! holds a message back, maybe for longer than one send may take, so a login
+//! alone does not end the wait.
 
 use crate::state::AppState;
 use async_trait::async_trait;
@@ -36,29 +41,48 @@ struct Notice {
 }
 
 /// What the library's client says of its connection.
-pub(super) trait Link {
-    fn is_connected(&self) -> bool;
+#[async_trait]
+pub(super) trait Link: Send + Sync {
     fn is_logged_in(&self) -> bool;
+    async fn wait_for_connected(&self, timeout: Duration) -> bool;
 }
 
+#[async_trait]
 impl Link for Client {
-    fn is_connected(&self) -> bool {
-        Client::is_connected(self)
+    fn is_logged_in(&self) -> bool {
+        self.is_connected() && Client::is_logged_in(self)
     }
 
-    fn is_logged_in(&self) -> bool {
-        Client::is_logged_in(self)
+    async fn wait_for_connected(&self, timeout: Duration) -> bool {
+        Client::wait_for_connected(self, timeout).await.is_ok()
     }
 }
 
-pub(super) fn ready(link: &impl Link) -> bool {
-    link.is_connected() && link.is_logged_in()
+/// How far WhatsApp has come.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Connection {
+    Away,
+    /// The library may still hold a message back.
+    LoggedIn,
+    Ready,
+}
+
+impl Connection {
+    pub(super) async fn of(link: &impl Link) -> Self {
+        if link.wait_for_connected(Duration::ZERO).await {
+            Self::Ready
+        } else if link.is_logged_in() {
+            Self::LoggedIn
+        } else {
+            Self::Away
+        }
+    }
 }
 
 /// What the messages go out on.
 #[async_trait]
 trait Device: Send + Sync {
-    fn connected(&self) -> bool;
+    async fn connection(&self) -> Connection;
     /// Send once; whether WhatsApp took it.
     async fn send(&self, to: &[String], text: &str) -> bool;
 }
@@ -68,9 +92,11 @@ struct Paired(Weak<AppState>);
 
 #[async_trait]
 impl Device for Paired {
-    fn connected(&self) -> bool {
-        let ctx = self.0.upgrade();
-        ctx.is_some_and(|ctx| ctx.messaging.whatsapp.connected())
+    async fn connection(&self) -> Connection {
+        match self.0.upgrade() {
+            Some(ctx) => ctx.messaging.whatsapp.connection().await,
+            None => Connection::Away,
+        }
     }
 
     async fn send(&self, to: &[String], text: &str) -> bool {
@@ -131,15 +157,20 @@ async fn send_in_order(device: impl Device, mut waiting: mpsc::Receiver<Notice>)
     }
 }
 
-/// Whether the device is connected, now or before `wait_until`.
+/// Whether the device is connected, now or before `wait_until`. A device that
+/// is logged in and no further by then gets the message all the same: the
+/// library may never call it connected, though it can send.
 async fn connects(device: &impl Device, wait_until: Instant) -> bool {
-    while !device.connected() {
+    loop {
+        let connection = device.connection().await;
+        if connection == Connection::Ready {
+            return true;
+        }
         if Instant::now() >= wait_until {
-            return false;
+            return connection == Connection::LoggedIn;
         }
         tokio::time::sleep(ASK_EVERY).await;
     }
-    true
 }
 
 #[cfg(test)]
@@ -147,10 +178,11 @@ mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    /// A device that connects `after` the test's start, and what it sent,
-    /// each with the second it went out.
+    /// A device that logs in and connects so long after the test's start, and
+    /// what it sent, each with the second it went out.
     struct Phone {
         started: Instant,
+        logs_in: Duration,
         after: Duration,
         asked: AtomicUsize,
         sent: Mutex<Vec<(String, u64)>>,
@@ -158,9 +190,13 @@ mod tests {
 
     #[async_trait]
     impl Device for Arc<Phone> {
-        fn connected(&self) -> bool {
+        async fn connection(&self) -> Connection {
             self.asked.fetch_add(1, Ordering::SeqCst);
-            self.started.elapsed() >= self.after
+            match self.started.elapsed() {
+                t if t >= self.after => Connection::Ready,
+                t if t >= self.logs_in => Connection::LoggedIn,
+                _ => Connection::Away,
+            }
         }
 
         async fn send(&self, _to: &[String], text: &str) -> bool {
@@ -178,8 +214,13 @@ mod tests {
     }
 
     fn phone(after: f64) -> (Arc<Phone>, mpsc::Sender<Notice>) {
+        phone_logged_in(after, after)
+    }
+
+    fn phone_logged_in(logs_in: f64, after: f64) -> (Arc<Phone>, mpsc::Sender<Notice>) {
         let phone = Arc::new(Phone {
             started: Instant::now(),
+            logs_in: Duration::from_secs_f64(logs_in),
             after: Duration::from_secs_f64(after),
             asked: AtomicUsize::new(0),
             sent: Mutex::new(Vec::new()),
@@ -208,6 +249,26 @@ mod tests {
             let want = told(&[("needs you", u64::from(after))]);
             assert_eq!(phone.sent(), want);
         }
+    }
+
+    /// What came while the device was away can take WhatsApp longer than one
+    /// send may take: that time is part of the 120 s, not of the send.
+    #[tokio::test(start_paused = true)]
+    async fn a_login_alone_does_not_end_the_wait() {
+        let (phone, queue) = phone_logged_in(5.0, 90.0);
+        add(&queue, Vec::new(), "needs you".into());
+        pass(300.0).await;
+        assert_eq!(phone.sent(), told(&[("needs you", 90)]));
+    }
+
+    /// The library does not say it is connected when its first copy of the
+    /// account's settings failed. The message is tried once at the end.
+    #[tokio::test(start_paused = true)]
+    async fn a_device_that_stays_logged_in_only_is_tried_once_at_the_end() {
+        let (phone, queue) = phone_logged_in(5.0, 1e6);
+        add(&queue, Vec::new(), "needs you".into());
+        pass(1000.0).await;
+        assert_eq!(phone.sent(), told(&[("needs you", 120)]));
     }
 
     /// Web ::test_the_notices_that_wait_for_whatsapp_arrive_in_order

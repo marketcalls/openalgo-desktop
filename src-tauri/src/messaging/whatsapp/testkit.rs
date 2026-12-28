@@ -2,9 +2,11 @@
 
 use super::stop_notices::Link;
 use super::Report;
+use async_trait::async_trait;
 use parking_lot::Mutex;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::time::Duration;
 
 /// Connected when the test says so; keeps what it was given to send.
 #[derive(Default)]
@@ -16,13 +18,14 @@ pub(crate) struct Phone {
     sent: Mutex<Vec<String>>,
 }
 
+#[async_trait]
 impl Link for Phone {
-    fn is_connected(&self) -> bool {
-        self.answers()
-    }
-
     fn is_logged_in(&self) -> bool {
         self.logged_in.load(Ordering::SeqCst)
+    }
+
+    async fn wait_for_connected(&self, _timeout: Duration) -> bool {
+        self.answers() && self.synced.load(Ordering::SeqCst)
     }
 }
 

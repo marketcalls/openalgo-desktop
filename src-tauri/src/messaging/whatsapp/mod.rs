@@ -41,6 +41,7 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
+use stop_notices::Connection;
 use store::SnapshotStore;
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -430,16 +431,21 @@ impl WhatsAppService {
         )
     }
 
-    /// Whether WhatsApp is connected and signed in now. `is_ready` is true
-    /// already while a started bot is still connecting.
-    fn connected(&self) -> bool {
+    /// How far WhatsApp has come now. `is_ready` is true already while a
+    /// started bot is still connecting.
+    async fn connection(&self) -> Connection {
         #[cfg(test)]
-        if let Some(phone) = &*self.phone.read() {
-            return stop_notices::ready(&**phone);
+        {
+            let phone = self.phone.read().clone();
+            if let Some(phone) = phone {
+                return Connection::of(&*phone).await;
+            }
         }
-        let client = self.client.read();
-        let live = |c: &Arc<Client>| stop_notices::ready(&**c);
-        self.is_running() && client.as_ref().is_some_and(live)
+        let client = self.client.read().clone();
+        match client.filter(|_| self.is_running()) {
+            Some(client) => Connection::of(&*client).await,
+            None => Connection::Away,
+        }
     }
 
     /// Web `is_ready`: paired and connected.
