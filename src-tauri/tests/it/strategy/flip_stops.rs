@@ -12,7 +12,7 @@ use openalgo_desktop_lib::services::order_reconciler::{
     BookSnapshot, ABSENT_READS, ABSENT_SPAN_SECS,
 };
 use openalgo_desktop_lib::strategy::checkpoint::write_once;
-use openalgo_desktop_lib::strategy::dispatch::RunMode;
+use openalgo_desktop_lib::strategy::dispatch::{DispatchResult, RunMode};
 use openalgo_desktop_lib::strategy::recovery::recover_run;
 use openalgo_desktop_lib::strategy::signals::SignalResult;
 use openalgo_desktop_lib::strategy::store::OrderRow;
@@ -187,6 +187,20 @@ impl Flip {
         self.t.m.state.clear(self.run);
         let r = recover_run(&self.t.m, self.run).await;
         assert!(r.ok, "{r:?}");
+    }
+
+    /// The trader's Stop, the kill switch, or the square-off time.
+    async fn stop_by(&self, way: &str) {
+        let m = &self.t.m;
+        match way {
+            "stop" => {
+                m.stop_run(self.run, USER, "manual").await;
+            }
+            "kill switch" => {
+                m.kill_switch(&self.t.row(self.sid)).await.unwrap();
+            }
+            _ => m.run_scheduled_stop(self.sid).await,
+        }
     }
 
     fn count(&self) -> usize {
@@ -429,15 +443,7 @@ async fn stop_kill_switch_and_square_off_close_both_sides_once_in_every_state() 
             }
             let n = f.count();
             for _ in 0..2 {
-                match way {
-                    "stop" => {
-                        f.t.m.stop_run(f.run, USER, "manual").await;
-                    }
-                    "kill switch" => {
-                        f.t.m.kill_switch(&f.t.row(f.sid)).await.unwrap();
-                    }
-                    _ => f.t.m.run_scheduled_stop(f.sid).await,
-                }
+                f.stop_by(way).await;
                 // Through both stops while the exits are at the broker.
                 f.price(900.0).await;
                 f.price(1100.0).await;
@@ -488,6 +494,141 @@ async fn a_side_with_an_exit_under_way_is_not_exited_again() {
         }
     }
     assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The profit lock of the run follows the old side up and closes it on the
+/// way down: 200 made at 1020 holds 140 of it, which 1013 no longer has.
+#[tokio::test]
+async fn the_trailing_profit_lock_counts_the_old_side_in_every_state_of_a_flip() {
+    let lock = json!({"lock_profit": {"mode": "lock_and_trail", "if_profit_reaches": 100,
+                                      "lock_profit": 50, "trail_step": 60}});
+    let mut wrong = vec![];
+    for (after, restarted) in every_state() {
+        // A new short beside the long takes back what the long loses.
+        if after.held().1 > 0 {
+            continue;
+        }
+        let f = Flip::start(json!([bare_leg()]), lock.clone()).await;
+        f.flip(after, 1000.0).await;
+        if restarted {
+            f.restart().await;
+        }
+        let (long, n) = (after.held().0, f.count());
+        // The same profit whatever was closed at 1000.
+        let made = |points: f64| 1000.0 + points * 10.0 / long as f64;
+        f.price(made(20.0)).await;
+        f.price(made(16.0)).await;
+        let early = (f.stopped_by(), f.sent(n));
+        f.price(made(13.0)).await;
+        let (by, sent) = (f.stopped_by(), f.sent(n));
+        let want = after.exits("exit_lock_profit");
+        if early != (None, vec![]) || by.as_deref() != Some("lock_profit") || sent != want {
+            wrong.push(format!(
+                "{after:?}, restarted {restarted}: {early:?} {by:?} {sent:?}"
+            ));
+        }
+        f.check(&format!("{after:?} {restarted}"));
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// Stop, the kill switch and the square-off send nothing for an exit that
+/// may be at the broker, and close the position once it is settled.
+#[tokio::test]
+async fn stop_kill_switch_and_square_off_wait_for_an_exit_without_an_answer() {
+    for way in ["stop", "kill switch", "square-off"] {
+        for old_side in [false, true] {
+            let what = format!("{way}, old side's own stop {old_side}");
+            let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
+            if old_side {
+                f.flip(After::ExitRefusedEntryResting, 990.0).await;
+                f.t.gw.uncertain_next(None);
+                f.price(979.0).await;
+            } else {
+                f.t.gw.uncertain_next(None);
+                assert!(!f.alert("short_entry").await.ok);
+            }
+            let n = f.count();
+            f.stop_by(way).await;
+            f.stop_by(way).await;
+            assert!(f.sent(n).is_empty(), "{what}: {:?}", f.sent(n));
+            assert!(f.t.run(f.run).stopped_at.is_none(), "{what}: ended early");
+            f.not_placed().await;
+            assert_eq!(f.sent(n), vec!["SELL 10 exit_close_all"], "{what}");
+            f.check(&what);
+            f.fill_exits(979.0).await;
+            assert!(f.t.run(f.run).stopped_at.is_some(), "{what}: not ended");
+            assert_eq!(f.t.run(f.run).pnl_realized, -210.0, "{what}");
+        }
+    }
+}
+
+/// The answer to the new entry is lost and the old side's exit refused: the
+/// old side has its stop, and is the leg again once the entry turns out not
+/// to have been placed.
+#[tokio::test]
+async fn the_old_side_keeps_its_stop_while_the_new_entry_has_no_answer() {
+    for settled in [false, true] {
+        for restarted in [false, true] {
+            let what = format!("settled {settled}, restarted {restarted}");
+            let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
+            // The exit goes through, the entry after it has no answer.
+            f.t.gw.script.lock().push_back(DispatchResult {
+                ok: true,
+                broker_order_id: Some("SB-exit".into()),
+                response: json!({"status": "success", "orderid": "SB-exit"}),
+                ..Default::default()
+            });
+            f.t.gw.uncertain_next(None);
+            assert!(!f.alert("short_entry").await.ok, "{what}");
+            assert_eq!(f.count(), 3, "{what}");
+            f.broker(&f.last("exit_signal"), "rejected", 0, 0.0).await;
+            if restarted {
+                f.restart().await;
+            }
+            if settled {
+                f.not_placed().await;
+                let leg = f.t.leg(f.run, 1);
+                assert_eq!((leg.position.as_str(), leg.qty), ("B", 10), "{what}");
+            }
+            let n = f.count();
+            f.price(979.0).await;
+            f.price(978.0).await;
+            assert_eq!(f.sent(n), vec!["SELL 10 exit_sl"], "{what}");
+            f.check(&what);
+        }
+    }
+}
+
+/// A flip saved by 1.0.15, which kept less of the old side: after the update
+/// it has the stop its leg is configured with.
+#[tokio::test]
+async fn an_old_side_saved_before_the_update_has_its_configured_stop() {
+    let f = Flip::start(json!([signal_leg(1, "RELIANCE", "both")]), json!({})).await;
+    f.flip(After::ExitRefusedEntryFilled, 990.0).await;
+    write_once(&f.t.m, Some(false));
+    let mut saved = f.t.m.store.latest_checkpoint(f.run).unwrap().unwrap();
+    let old = saved["leg_state"]["1"]["superseded"].as_object_mut();
+    let kept = [
+        "exit_order_id",
+        "exit_claim_token",
+        "exit_kind",
+        "entry_order_id",
+        "position_ref",
+        "position",
+        "entry_avg",
+        "qty",
+    ];
+    old.unwrap().retain(|key, _| kept.contains(&key.as_str()));
+    f.t.m.store.write_checkpoint(f.run, &saved).unwrap();
+    f.t.m.state.clear(f.run);
+    let r = recover_run(&f.t.m, f.run).await;
+    assert!(r.ok, "{r:?}");
+    let n = f.count();
+    f.price(985.0).await;
+    assert!(f.sent(n).is_empty());
+    f.price(979.0).await;
+    assert_eq!(f.sent(n), vec!["SELL 10 exit_sl"]);
 }
 
 /// The profit of the old side is there until its exit fills, so a flip on
