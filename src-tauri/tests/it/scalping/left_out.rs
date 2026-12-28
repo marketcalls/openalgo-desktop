@@ -510,8 +510,8 @@ async fn short_rows_under_their_own_numbers_settle_both_sides() {
     let rows = [vortex_trade("MOCK-1", "T1"), vortex_trade("MOCK-2", "T2")];
     f.route(VORTEX_TRADES, 200, &vortex("trades", &rows));
     let vortex = rupeezy(&f, SymbolResolver::new());
-    let rows = vortex.get_trade_book(&AuthToken::new("rupeezy-token"));
-    let rows = rows.await.unwrap();
+    let auth = AuthToken::new("rupeezy-token");
+    let rows = vortex.get_trade_book(&auth).await.unwrap();
     assert!(rows
         .iter()
         .all(|t| t.side.is_empty() && t.symbol.is_empty()));
