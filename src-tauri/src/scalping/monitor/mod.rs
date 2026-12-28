@@ -64,9 +64,9 @@
 //! `predefined`: the stop an order of the page brings; `reads`: the last read
 //! of each position book; `reconcile`: following the orders in the order
 //! book, and `blind` while it cannot be read; `retries`: the pauses between
-//! tries; `telling`: what the trader hears; `rest`: what is left of a
-//! position beside its orders, and what they were told of it; `unfinished`:
-//! what the row of a stop says.
+//! tries; `telling`: what the trader hears; `rest`: how a position stands
+//! beside its orders, and what they were told of it; `idle`: why nothing is sent
+//! for it whatever its orders leave; `unfinished`: what the row of a stop says.
 
 use super::store::{SlState, Store, MODE_LIVE};
 use crate::brokers::common::symbols::SymbolResolver;
@@ -97,6 +97,7 @@ mod closing;
 mod consumer;
 mod exits;
 mod held_orders;
+mod idle;
 mod leftover;
 mod placing;
 mod predefined;
@@ -339,6 +340,8 @@ struct Inner {
     moves: u64,
     /// The position books as they were read last (`reads`).
     reads: reads::Reads,
+    /// Who is signed in to a broker, once it was asked (`idle`).
+    session: Option<idle::Session>,
     /// The order books, by mode, that could not be read last time.
     blind: HashMap<&'static str, blind::Blind>,
     /// Each leg's writer locks (`writes`), kept while anyone holds or

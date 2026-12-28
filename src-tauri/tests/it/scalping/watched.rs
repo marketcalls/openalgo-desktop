@@ -13,7 +13,6 @@ use openalgo_desktop_lib::events::SessionEndReason;
 use openalgo_desktop_lib::scalping::monitor::{slkey, WatchNotice};
 use openalgo_desktop_lib::services::broker_auth_service::BrokerAuthService;
 use openalgo_desktop_lib::services::health_service;
-use openalgo_desktop_lib::strategy::tick_feed::Streaming;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use tokio::time::Instant;
@@ -298,7 +297,7 @@ async fn a_stop_is_not_watched_while_its_connection_is_down() {
 
 /// A broker's WebSocket server: every connection is accepted, `say` reaches
 /// every open one, and `drop_all` closes them.
-struct Wire {
+pub(super) struct Wire {
     url: String,
     out: broadcast::Sender<Option<String>>,
     task: tokio::task::JoinHandle<()>,
@@ -394,7 +393,7 @@ impl BrokerFeed for RefusesTheReplay {
 }
 
 /// The app's price feed connects to a broker's WebSocket server.
-async fn connect_feed(h: &H) -> Wire {
+pub(super) async fn connect_feed(h: &H) -> Wire {
     let wire = Wire::new().await;
     let feed = MockFeed::new(wire.url.clone());
     h.ctx.websocket.connect(Box::new(feed)).await.unwrap();

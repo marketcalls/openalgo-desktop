@@ -3,17 +3,19 @@
 //! show, and one behind a refused cancel or change. The trader is told, and a
 //! Live one is on the Health page until it is settled.
 //!
-//! What happened to the order does not change, and is said once. What it leaves
-//! for the stop does: that sentence is made from the rule that decides what is
-//! sent (`Inner::left`), for the message, which is followed by another when it
-//! is not true any more, and for the Health page at each look.
+//! What happened to the order does not change, and is said once. How the
+//! position stands beside it does: that sentence is made from what the position
+//! book shows and from the rule that decides what is sent (`Inner::rest`), for
+//! the message, which is followed by another when it is not true any more, and
+//! for the Health page at each look.
 
-use super::rest::Left;
+use super::rest::Rest;
 use super::telling::{begins, taker, Alert};
 use super::{parse_child_key, ExitChild, Inner, RiskMonitor, SentBy};
 use crate::scalping::store::{ExitLeg, MODE_LIVE};
 use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use crate::services::order_reconciler::{part_unread, BookSnapshot, HeldOrder};
+use chrono::{DateTime, Utc};
 
 /// What kind of alert tells of an order of `by` held without an answer: what
 /// `tell_answered` says at the end is about exits. That its part of the book is
@@ -95,53 +97,56 @@ pub(super) fn change_refused(leg: &ExitLeg, child: &ExitChild, id: &str) -> Stri
 
 impl Inner {
     /// The side of the position of the leg `key`: from nothing held, the one
-    /// its order `c` may have opened.
+    /// its order `c` may have opened. 0 when nobody knows what was held.
     pub(super) fn side_beside(&self, key: &str, c: &ExitChild) -> i64 {
-        let record = self.attempts.get(key);
-        match record.map_or(0, |e| self.held_side(key, &e.attempt)) {
-            0 => c.signed(1),
+        let record = self.attempts.get(key).map(|e| &e.attempt);
+        match record.map_or(0, |a| self.held_side(key, a)) {
+            0 if record.is_none_or(|a| !a.net0_unknown) => c.signed(1),
             side => side,
         }
     }
 
-    /// What the order `c` of the leg `key` leaves of the position for the stop
-    /// or a Close, with the side of that position.
-    fn beside(&self, key: &str, c: &ExitChild) -> (i64, Left, String) {
-        let side = self.side_beside(key, c);
-        let left = self.left(key, side);
-        let mut says = self.of_the_rest(key, side);
-        if left.is_nothing() {
+    /// How the position of the leg `key` stands beside its order `c`, with the
+    /// side it was on and what is said of it.
+    fn beside(&self, key: &str, c: &ExitChild, now: DateTime<Utc>) -> (i64, Rest, String) {
+        let was = self.side_beside(key, c);
+        let rest = self.rest(key, was, now);
+        let mut says = rest.says();
+        if rest.is_nothing() {
             let app = if key.starts_with(MODE_LIVE) {
                 " in your broker's app"
             } else {
                 ""
             };
-            says = if self.is_gone(key, side) {
-                " The position book shows no open position now. Until this order is settled, a stop on this contract may send nothing.".to_string()
-            } else {
-                format!(
-                    "{} Until this order is settled, manage this position yourself{}. {}",
-                    says, app, REMOVE_IT_FIRST
-                )
-            };
+            says = format!(
+                "{} Until this order is settled, manage this position yourself{}. {}",
+                says, app, REMOVE_IT_FIRST
+            );
         }
-        (side, left, says)
+        (was, rest, says)
     }
 
     /// The trader is told of the order `c` that is held for them: `what`
-    /// happened to it, and what it leaves for the stop.
-    pub(super) fn held(&self, key: &str, reason: String, c: &ExitChild, what: &str) -> Alert {
-        let (side, left, says) = self.beside(key, c);
-        Alert::new(key, reason, format!("{}{}", what, says)).leaves(side, left)
+    /// happened to it, and how the position stands beside it.
+    pub(super) fn held(
+        &self,
+        (key, reason): (&str, String),
+        c: &ExitChild,
+        what: &str,
+        now: DateTime<Utc>,
+    ) -> Alert {
+        let (was, rest, says) = self.beside(key, c, now);
+        Alert::new(key, reason, format!("{}{}", what, says)).leaves(was, rest)
     }
 
-    /// What the order `id` leaves for the stop now; empty once it has ended.
-    fn beside_held(&self, id: &str) -> String {
+    /// How the position stands beside the order `id` now; empty once that has
+    /// ended.
+    fn beside_held(&self, id: &str, now: DateTime<Utc>) -> String {
         let found = parse_child_key(id).and_then(|(key, attempt, i)| {
             let sent = self.attempts.get(key)?;
             let order = sent.attempt.children.get(i)?;
             let is_it = sent.attempt.id == attempt && !order.terminal();
-            is_it.then(|| self.beside(key, order).2)
+            is_it.then(|| self.beside(key, order, now).2)
         });
         found.unwrap_or_default()
     }
@@ -159,18 +164,25 @@ impl RiskMonitor {
     ) {
         self.absence.describe(akey, what);
         let reason = format!("{} {}", kind, akey);
-        let alert = self.inner.lock().held(key, reason, child, what);
+        self.ask_who();
+        let now = self.clock.now();
+        let alert = self.inner.lock().held((key, reason), child, what, now);
         book.alert_held(alert.text.clone());
         self.raise([alert]);
     }
 
-    /// Live orders held for the trader (P0-3), each with what it leaves for the
-    /// stop now.
+    /// Live orders held for the trader (P0-3), each with how the position
+    /// stands beside it now.
     pub fn held_orders(&self) -> Vec<HeldOrder> {
         let mut held = self.absence.held();
+        if held.is_empty() {
+            return held;
+        }
+        self.ask_who();
+        let now = self.clock.now();
         let inner = self.inner.lock();
         for order in &mut held {
-            order.message.push_str(&inner.beside_held(&order.id));
+            order.message.push_str(&inner.beside_held(&order.id, now));
         }
         held
     }

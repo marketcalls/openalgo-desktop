@@ -166,7 +166,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "in_the_sandbox_a_stop_sells_nothing_beside_a_close_that_waits"
   # Test: src-tauri/tests/it/agent_orders.rs "the_agents_close_sells_nothing_more_than_the_stop_did"
   # Test: src-tauri/tests/it/agent_orders.rs "a_stop_that_fires_during_the_agents_close_sells_nothing_more"
-  @FR-SCL-62
+  @FR-SCL-70
   Scenario Outline: A stop and a close from another page never sell the same position twice
     Given the trader holds 65 of a call with a stop on it, and a put without one
     And the price goes beyond the stop <when> the trader closes with <way>
@@ -188,7 +188,7 @@ Feature: The scalping terminal
   # Source: src-tauri/src/services/order_service/close_all.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_beside_a_stop_says_what_is_still_open"
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "close_all_in_the_sandbox_counts_the_position_with_a_stop"
-  @FR-SCL-62
+  @FR-SCL-70
   Scenario: Close All beside a stop says what is still open
     Given the trader holds a call with a stop on it, and a put without one
     And the broker refuses the exit of both
@@ -197,7 +197,7 @@ Feature: The scalping terminal
 
   # Source: src-tauri/src/services/ui_order_service.rs
   # Test: src-tauri/tests/it/scalping/every_way_out.rs "a_close_pressed_before_a_mode_switch_sends_nothing_in_either_mode"
-  @FR-SCL-62 @FR-ACC-23
+  @FR-SCL-70 @FR-ACC-23
   Scenario: A close pressed before a mode switch touches neither stop
     Given a call is held in Live and in Sandbox, with a stop on it in both
     And the Positions page shows Live while OpenAlgo was switched to Sandbox
@@ -209,7 +209,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "whoever_closes_the_sandbox_position_ends_the_workflows_share"
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_stop_and_a_close_end_the_share_once"
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_part_that_is_closed_is_the_terminals_own_trade"
-  @FR-SCL-63
+  @FR-SCL-71
   Scenario: What a workflow holds ends when the terminal closes the position
     Given a workflow bought 65 of a call and the trader set a stop on it
     When the stop, a Close, F6 or a Sell of all 65 closes the position
@@ -219,7 +219,7 @@ Feature: The scalping terminal
   # Source: src-tauri/src/scalping/monitor/shares.rs
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "a_refused_part_leaves_its_share_until_the_next_exit"
   # Test: src-tauri/tests/it/scalping/strategy_shares.rs "an_order_found_later_is_booked_once"
-  @FR-SCL-63
+  @FR-SCL-71
   Scenario: A share ends with the orders that were filled, and once
     Given a workflow holds a call that a stop closes in two orders
     When the broker refuses the second, or answers one of them only later
@@ -1004,6 +1004,51 @@ Feature: The scalping terminal
       | 260  | Sell | 130      | the stop still protects the other 130    | 130  |
       | 130  | Sell | 130      | nothing more is sent for this position   | 0    |
 
+  # Source: src-tauri/src/scalping/monitor/rest.rs
+  # Test: src-tauri/tests/it/scalping/other_side.rs "a_position_that_a_lost_sell_turned_is_not_said_to_be_gone"
+  # Test: src-tauri/tests/it/scalping/other_side.rs "a_position_that_turns_after_it_was_told_of_is_told_again"
+  # Test: src-tauri/tests/it/scalping/other_side.rs "a_position_that_opens_after_none_was_told_of_is_told"
+  # Test: src-tauri/tests/it/scalping/other_side.rs "a_stop_is_not_said_to_protect_a_position_that_is_gone"
+  @FR-SCL-61
+  Scenario: A lost Sell that turned the position is not told as a closed one
+    Given a long position of 65 without a stop
+    And the trader pressed Sell for 130, whose answer was lost
+    When the position book shows 65 short
+    Then the trader is told, and the Health page says, that the position book shows 65 short
+    And that no stop here protects it, and that a Close still closes all that is open
+
+  # Source: src-tauri/src/scalping/monitor/rest.rs
+  # Test: src-tauri/tests/it/scalping/other_side.rs "a_close_is_not_promised_while_nobody_knows_what_is_held"
+  @FR-SCL-61
+  Scenario: Nothing is promised while nobody knows what is held
+    Given the position book could not be read when the trader pressed Sell
+    And the answer to that Sell was lost
+    When the position book still cannot be read
+    Then the trader is told that OpenAlgo does not know what they hold in this contract
+    And no message says what a Close sends
+
+  # Source: src-tauri/src/scalping/monitor/idle.rs
+  # Test: src-tauri/tests/it/scalping/no_prices.rs "a_stop_without_prices_is_not_said_to_protect_the_rest"
+  # Test: src-tauri/tests/it/scalping/no_prices.rs "what_was_said_of_a_stop_follows_its_prices"
+  # Test: src-tauri/tests/it/scalping/no_prices.rs "a_stop_of_another_session_is_not_said_to_protect"
+  # Test: src-tauri/tests/it/scalping/no_prices.rs "a_stop_is_not_said_to_protect_while_the_position_book_cannot_be_read"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_while_no_prices_come_for_a_minute"
+  @FR-SCL-62
+  Scenario: A stop without prices is not said to protect the rest
+    Given a long position of 260 with a stop, and a Sell of 130 whose answer was lost
+    And no prices reach OpenAlgo for the contract
+    Then the message, the row and the Health page say that the stop sends nothing until prices come
+    When the prices are back for 10 seconds
+    Then the trader is told that the stop still protects the other 130
+
+  # Source: src/lib/scalpingRows.ts
+  # Test: src/lib/scalpingRows.test.ts "says beside it that no prices come: %s"
+  # Test: src/pages/Scalping.stops.test.tsx "says Not watched beside Needs you while no price reaches the stop"
+  @FR-SCL-62
+  Scenario: Needs you does not hide Not watched
+    Given a stop whose exit needs the trader, and whose contract gets no prices
+    Then the row says "Needs you" and "Not watched"
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Source: src-tauri/src/scalping/monitor/blind.rs
   # Test: src-tauri/tests/it/scalping/true_words.rs "who_closes_the_position_at_the_broker_is_told_to_remove_the_stop_first"
@@ -1020,7 +1065,7 @@ Feature: The scalping terminal
   # Test: src-tauri/tests/it/scalping/carried.rs "a_close_and_the_stop_sell_a_carried_position_once"
   # Test: src-tauri/tests/it/scalping/carried.rs "close_all_closes_a_position_that_the_broker_shows_as_cnc"
   # Test: src/pages/Scalping.stops.test.tsx "is listed as the NRML one, with its stop, its quantity and its Close"
-  @FR-SCL-61
+  @FR-SCL-63
   Scenario: A carried position that the broker shows as CNC
     Given the trader holds 65 of an NFO option bought as NRML at Nubra, with a stop at 95
     And Nubra's position book shows it under CNC
@@ -1032,7 +1077,7 @@ Feature: The scalping terminal
   # Source: src-tauri/src/brokers/common/mapping.rs
   # Test: src-tauri/tests/it/scalping/carried.rs "an_intraday_position_is_not_the_carried_one"
   # Test: src/pages/Scalping.stops.test.tsx "is not the intraday position of the same contract"
-  @FR-SCL-61
+  @FR-SCL-63
   Scenario: An intraday position is not the carried one
     Given a stop on an NRML position in an NFO option
     And the position book shows only an MIS position in that option

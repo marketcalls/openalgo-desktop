@@ -37,11 +37,14 @@ function reasonFor(issue: StopIssue, row: ScalpingPositionRow): string {
 }
 
 export function StopNote({ row }: { row: ScalpingPositionRow }) {
-  if (row.stopIssue === null) return null
-  return (
-    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-normal">
-      <Badge variant={URGENT.has(row.stopIssue) ? 'loss' : 'warning'}>{TITLE[row.stopIssue]}</Badge>
-      <span className="min-w-0 text-foreground">{reasonFor(row.stopIssue, row)}</span>
+  const issues = [row.stopIssue, row.stopAlso].filter((issue) => issue !== null)
+  return issues.map((issue) => (
+    <div
+      key={issue}
+      className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs whitespace-normal"
+    >
+      <Badge variant={URGENT.has(issue) ? 'loss' : 'warning'}>{TITLE[issue]}</Badge>
+      <span className="min-w-0 text-foreground">{reasonFor(issue, row)}</span>
     </div>
-  )
+  ))
 }

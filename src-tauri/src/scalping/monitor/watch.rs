@@ -21,9 +21,10 @@
 //! asked for while an ask or a release of it is under way (`Watches::busy`),
 //! so the feed counts it once.
 
-use super::{Inner, RiskMonitor};
+use super::{Inner, Leg, RiskMonitor};
 use crate::scalping::expiry::expired;
 use crate::strategy::tick_feed::{Key, PriceSource, Streaming, POLL_EVERY};
+use chrono::{DateTime, Utc};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
@@ -230,6 +231,22 @@ pub(super) async fn watch(
 }
 
 impl Inner {
+    /// Whether the feed brings the prices of the contract of `leg`, by the last
+    /// look (`RiskMonitor::watching`).
+    pub(super) fn streams(&self, leg: &Leg, today: DateTime<Utc>) -> Option<bool> {
+        let key: Key = (leg.sl.symbol.clone(), leg.sl.exchange.clone());
+        let taken = self.subscribed.contains(&key);
+        match self.watch.gaps.get(&key) {
+            None if taken => Some(true),
+            Some(gap) if taken => Some(!matches!(gap.why, Why::Down | Why::Ended(_))),
+            None => expired(&key.0, &key.1, today).then_some(false),
+            Some(gap) => {
+                let answered = gap.refusals > 0 || Instant::now() >= gap.since + FIRST_ANSWER;
+                answered.then_some(false)
+            }
+        }
+    }
+
     /// Fold how each contract the feed took streams now.
     fn fold_streams(&mut self, streams: Vec<(Key, Streaming)>, now: Instant) {
         for (key, streaming) in streams {
@@ -498,20 +515,12 @@ impl RiskMonitor {
     /// down is not watched at once, long before the trader is alerted.
     pub fn watching(&self, key: &str) -> (Option<bool>, Option<i64>) {
         let running = self.is_running();
-        let now = Instant::now();
         let inner = self.inner.lock();
         let Some(leg) = inner.states.get(key) else {
             let unread = inner.stops_read == Some(false);
             return ((!running || unread).then_some(false), None);
         };
-        let symkey: Key = (leg.sl.symbol.clone(), leg.sl.exchange.clone());
-        let taken = inner.subscribed.contains(&symkey);
-        let watched = match inner.watch.gaps.get(&symkey) {
-            None if taken => Some(true),
-            Some(gap) if taken => Some(!matches!(gap.why, Why::Down | Why::Ended(_))),
-            None => expired(&symkey.0, &symkey.1, self.clock.now()).then_some(false),
-            Some(gap) => (gap.refusals > 0 || now >= gap.since + FIRST_ANSWER).then_some(false),
-        };
+        let watched = inner.streams(leg, self.clock.now());
         let last = leg.priced.map(|(at, _)| at.timestamp_millis());
         (if running { watched } else { Some(false) }, last)
     }
