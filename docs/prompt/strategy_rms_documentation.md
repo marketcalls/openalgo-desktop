@@ -271,7 +271,16 @@ Other signal rules, as on the web:
   configuration. A leg's configured `side` says which signals it accepts.
 - **An opposite entry squares first, then opens.** The outgoing position is
   kept under `superseded` until its exit fills, so one leg id can describe
-  both positions without either being lost.
+  both positions without either being lost. It keeps its own stop, target and
+  trail and counts in the run's limits for as long as it is held; while an
+  exit of it is under way no second one is sent. When the new side holds
+  nothing (its entry was refused, or it was closed), the old side is the leg
+  again. The web does not watch it (`strategy/state/flip.rs`).
+- **An entry that may still become a position takes its leg**, also after a
+  restart, when it reads as `configured`: a repeated alert is a no-op and the
+  opposite one answers `flip_pending`. The web, and the desktop before 1.0.16,
+  sent a second entry then. The same holds after a restart while an entry that
+  has filled in part works on, also once that part is closed.
 - **A leg returns to `configured` after an exit**, not `closed`, so the same
   symbol can be signalled again in the same session. Its realized P&L
   accumulates on the leg.
@@ -403,7 +412,18 @@ Load-bearing orderings, kept from the web:
   reports what was refused. `close_leg` likewise reports a refusal rather than
   answering ok.
 - **Trail-to-entry fires only on a stop-driven exit**, never on a manual
-  close.
+  close. It moves the old side of a flip too, and leaves out every position
+  that is leaving: one whose exit is decided or under way, or whose last price
+  is at its stop or target. Moving its stop would protect nothing and would
+  switch off the overall stop for what stays. If it is still held when no exit
+  is under way and a price comes that is not at its stop or target, the stop
+  is moved before that price is judged (`entry_stop_due`, kept in the
+  checkpoint), and the event says so. It then moves even if the price has
+  passed the entry meanwhile, and that price closes the position, as if the
+  stop had moved when it was asked for. The web moves such a leg at once.
+- **A close that went half through says so on the page** (`engine/close_answer.rs`).
+  A leg can hold both sides of a flip, and one exit can be accepted while the
+  other is refused or cannot be sent yet. `/api/v1` keeps the web's words.
 
 A stop or close answers `{ok, stop_pending, exits, error?, run_stopped?}`.
 In the desktop, a stop or close whose own records could not be read answers
@@ -614,6 +634,18 @@ costs one indexed lookup on `broker_order_id`.
   valuation waits for a priced witness.
 - **The leg is resized to what actually filled**, and a terminal partial
   quantity is still exposure in every status.
+- **An entry adds only what is new.** The broker states an order as a whole
+  (10 filled in all), and part of that may be closed when more of it fills:
+  after a restart the filled part can be closed while the rest works, and a
+  broker can fill an entry it had cancelled. The leg then holds the new part
+  beside what it still held, never the whole order again, on either side of a
+  flip. It is open again with its own stop, its prices are read, and the trader
+  is told (`leg_entry_filled`), also when the new part filled while the exit of
+  the first was still at the broker: once that exit is through, the message
+  says what is left. The entry price is the average of the whole
+  order, and the result of the closed part is counted from it too, as recovery
+  counts it from the rows. The web sets the leg to the whole order, and so did
+  the desktop before 1.0.16: a leg already closed was closed a second time.
 - **An exit on a leg whose entry never filled books nothing.**
 
 A Sandbox MARKET order fills inside the dispatch call, before its row carries
@@ -648,10 +680,21 @@ leg's side is derived from its entry action.
 - Order status is normalised in one place, and an unrecognised status reads
   as working: reading an unknown exit as dead would let a second exit be
   placed, which opens the opposite position.
+- An entry that **filled in part and still works** leaves a leg that can be
+  closed and still waits for the rest (`entry_status` `partial`): its run is
+  not finished while more of it may fill, a stop cancels the rest first, and
+  what fills later is held and watched, as without a restart. An entry of an
+  earlier session is not waited for: a day order has ended by then. A stop
+  that finds such an entry while the app stayed open past the day asks the
+  broker first; if the broker has no word of the order, the stop stops waiting
+  and the trader is told what is not known.
+- An exit that has **filled its whole quantity** counts as done, also when the
+  app closed before the broker reported its end.
 - When durable rows prove ambiguous exposure (more than two held owners on
   one leg, a working exit with no confirmed owner), the run is neither
   installed nor finalised: it stays open and reserves the strategy, with a
-  critical `recovery_failed` event asking for manual reconciliation.
+  critical `recovery_failed` event: nothing watches the run, so its positions
+  are to be checked and closed at the broker.
   Malformed state with no proven exposure is finalised with
   `stop_reason = "recovery_failed"` so it cannot wedge startup.
 - A durable pending stop is recovered with its reason; a held rebuild is

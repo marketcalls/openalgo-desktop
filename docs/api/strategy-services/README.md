@@ -331,7 +331,8 @@ The full list, with the desktop's additions, is on the
 - **`leg_expiry_fallback`** (`warn`): the chain did not list the expiry the leg
   asked for, so a nearer one was used.
 - **`flip_outgoing_exit_rejected`** (`critical`): the outgoing side of a signal
-  flip is still held and still managed.
+  flip is still held. In the desktop its stop, target and trail are still
+  watched.
 
 ### Webhook results
 

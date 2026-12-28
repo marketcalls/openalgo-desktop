@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.16: 28 files, 943 scenarios (176 of them outlines with several
+As of 1.0.16: 28 files, 952 scenarios (179 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -44,10 +44,10 @@ examples), 9 without an automated test.
 | [flow.feature](flow.feature) | Flow | 39 | 12 | 0 |
 | [gtt_orders.feature](gtt_orders.feature) | GTT orders | 9 | 2 | 0 |
 | [historify.feature](historify.feature) | Historify | 35 | 7 | 0 |
-| [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 22 | 6 | 0 |
+| [market_data.feature](market_data.feature) | Symbols, prices and the market calendar | 24 | 6 | 0 |
 | [mcp.feature](mcp.feature) | AI programs over MCP | 21 | 9 | 0 |
 | [messaging.feature](messaging.feature) | Messages on Telegram, WhatsApp, Slack and Discord | 31 | 14 | 0 |
-| [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 27 | 2 | 0 |
+| [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 28 | 2 | 0 |
 | [openscript_live_runs.feature](openscript_live_runs.feature) | OpenScript live runs | 35 | 6 | 0 |
 | [order_outcomes.feature](order_outcomes.feature) | What became of an order | 31 | 2 | 0 |
 | [orders.feature](orders.feature) | Placing, changing and cancelling orders | 27 | 2 | 0 |
@@ -57,7 +57,7 @@ examples), 9 without an automated test.
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
 | [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 66 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |
-| [strategy_module_rms.feature](strategy_module_rms.feature) | Strategy module and risk management | 57 | 11 | 0 |
+| [strategy_module_rms.feature](strategy_module_rms.feature) | Strategy module and risk management | 63 | 14 | 0 |
 | [webhooks.feature](webhooks.feature) | Webhooks and the tunnel | 28 | 14 | 1 |
 | [websocket_feed.feature](websocket_feed.feature) | The live price feed on port 8765 | 35 | 3 | 0 |
 

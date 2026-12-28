@@ -6,8 +6,10 @@ use super::{ev, StrategyModule, UNFILLED_EXIT};
 use crate::strategy::dispatch::{
     build_order, exit_action, DispatchResult, OrderPayload, RunMode, EXIT_PRICETYPE,
 };
-use crate::strategy::state::{ClaimId, ExitClaim, ExitScope, SupersededClaim};
-use crate::strategy::store::{NewOrder, StrategyRow};
+use crate::strategy::reconcile::of_earlier_session;
+use crate::strategy::risk_adapter;
+use crate::strategy::state::{ClaimId, ExitClaim, ExitScope, LegState};
+use crate::strategy::store::{NewOrder, OrderRow, StrategyRow};
 use serde_json::{json, Value};
 
 /// One position an exit is placed for: a live leg, or a flip's outgoing
@@ -24,7 +26,7 @@ struct ExitTarget {
 }
 
 impl ExitTarget {
-    fn live(c: ExitClaim) -> Self {
+    fn of(c: ExitClaim, owner: &'static str) -> Self {
         ExitTarget {
             lid: c.leg.leg_id,
             position: c.leg.position,
@@ -33,22 +35,89 @@ impl ExitTarget {
             quantity: c.leg.qty,
             position_ref: c.leg.position_ref,
             token: c.claim_token,
-            owner: "live",
+            owner,
         }
     }
+}
 
-    fn superseded(c: SupersededClaim) -> Self {
-        ExitTarget {
-            lid: c.leg_id,
-            position: c.position,
-            symbol: c.symbol,
-            exchange: c.exchange,
-            quantity: c.quantity,
-            position_ref: c.position_ref,
-            token: c.claim_token,
-            owner: "superseded",
-        }
+fn side_word(leg: &LegState) -> &'static str {
+    if leg.position == "B" {
+        "long"
+    } else {
+        "short"
     }
+}
+
+/// What a trader reads of the stop that is watched for a position, if it has
+/// one.
+fn watched_by(leg: &LegState) -> String {
+    let risk = risk_adapter::leg_to_position_risk(leg);
+    match risk.ok().and_then(|r| r.stop_price) {
+        Some(stop) => format!(
+            "OpenAlgo watches it with its stop-loss at {}.",
+            crate::risk::format_price(stop)
+        ),
+        None => "It has no stop-loss of its own.".to_string(),
+    }
+}
+
+/// The same of a position whose exit did not go through, with its size and
+/// side.
+fn still_open(leg: &LegState) -> String {
+    format!(
+        "{} {} {} is still open. {}",
+        leg.qty,
+        leg.symbol,
+        side_word(leg),
+        watched_by(leg)
+    )
+}
+
+/// How to close the old side of a flip that is still open. Close leg closes
+/// whatever the leg holds, so only an old side that is `alone` can be left
+/// to it without a word about the new one.
+fn way_out(old: &LegState, alone: bool) -> String {
+    if alone {
+        return "Use Close leg to close it now.".into();
+    }
+    format!(
+        "A {}_exit alert closes it alone; Close leg closes the new side too, if that has filled.",
+        side_word(old)
+    )
+}
+
+/// The side of `leg` that is this position, and how to close it.
+fn side_and_way_out<'a>(
+    leg: &'a LegState,
+    position_ref: Option<&str>,
+) -> Option<(&'a LegState, String)> {
+    let of = |s: &&LegState| s.position_ref.as_deref() == position_ref;
+    let side = leg.sides().find(of)?;
+    let way_out = if leg.sides().any(|s| !of(&s) && s.status == "open") {
+        format!(
+            "A {}_exit alert closes it alone; Close leg closes the other side of the leg too.",
+            side_word(side)
+        )
+    } else {
+        "Use Close leg to close it.".to_string()
+    };
+    Some((side, way_out))
+}
+
+/// What a trader reads of a position of `leg` that filled on after it was
+/// closed: the stop that is watched for it, and how to close it again.
+pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+    let (side, way_out) = side_and_way_out(leg, position_ref)?;
+    Some(format!("{} {}", watched_by(side), way_out))
+}
+
+/// What a trader reads of a position of `leg` that filled on while its exit
+/// was at the broker: what is left of it. `None` when nothing is, or when it
+/// is being closed already.
+pub(crate) fn left_open(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
+    let (side, way_out) = side_and_way_out(leg, position_ref)?;
+    let left = side.status == "open" && side.qty > 0 && !side.exit_in_flight();
+    left.then(|| format!("{} {}", still_open(side), way_out))
 }
 
 impl StrategyModule {
@@ -68,7 +137,7 @@ impl StrategyModule {
         let _sending = self.exiting.token();
         // Claimed and classified in ONE hold of the run lock.
         let (live, unfilled) = self.state.claim_legs_for_exit(run_id, leg_ids, kind, scope);
-        let targets = self.exit_targets(run_id, leg_ids, live);
+        let targets = self.exit_targets(run_id, (leg_ids, scope), kind, live);
         let mut outcomes = Vec::new();
         for t in &targets {
             outcomes.push(
@@ -91,24 +160,23 @@ impl StrategyModule {
     }
 
     /// What the exit is placed for: the live legs claimed, then each named
-    /// leg's flip-outgoing position, claimed for exit.
-    fn exit_targets(&self, run_id: i64, leg_ids: &[i64], live: Vec<ExitClaim>) -> Vec<ExitTarget> {
-        let mut targets: Vec<ExitTarget> = live.into_iter().map(ExitTarget::live).collect();
-        for leg_id in leg_ids {
-            let position = self
-                .state
-                .with_run(run_id, |r| {
-                    r.leg(*leg_id)
-                        .and_then(|l| l.superseded.as_ref().map(|s| s.position.clone()))
+    /// leg's flip-outgoing position the scope takes along, claimed for exit.
+    fn exit_targets(
+        &self,
+        run_id: i64,
+        (leg_ids, scope): (&[i64], ExitScope<'_>),
+        kind: &str,
+        live: Vec<ExitClaim>,
+    ) -> Vec<ExitTarget> {
+        let live = live.into_iter().map(|c| ExitTarget::of(c, "live"));
+        let old_sides = leg_ids.iter().filter_map(|leg_id| {
+            self.state
+                .claim_superseded_exit(run_id, *leg_id, kind, |leg, old| {
+                    scope.takes_old_side(leg, old)
                 })
-                .flatten();
-            if let Some(p) = position {
-                if let Some(c) = self.state.claim_superseded_exit(run_id, *leg_id, &p) {
-                    targets.push(ExitTarget::superseded(c));
-                }
-            }
-        }
-        targets
+                .map(|c| ExitTarget::of(c, "superseded"))
+        });
+        live.chain(old_sides).collect()
     }
 
     /// One exit: recorded and bound to its claim before it is sent, then
@@ -219,7 +287,7 @@ impl StrategyModule {
             Ok(id) => id,
             Err(e) => {
                 tracing::error!("Exit row for run {} leg {} not written: {}", run_id, lid, e);
-                self.release_exit_claim(run_id, t, &claim);
+                self.state.release_exit(run_id, lid, &claim);
                 self.emit(
                     strategy.id,
                     user_id,
@@ -236,14 +304,7 @@ impl StrategyModule {
                     "error": "The exit could not be recorded, so it was not sent"}));
             }
         };
-        let bound = if t.owner == "superseded" {
-            self.state
-                .bind_superseded_exit(run_id, lid, &t.token, row_id)
-        } else {
-            self.state
-                .bind_live_exit(run_id, lid, &t.token, row_id, t.position_ref.as_deref())
-        };
-        if !bound {
+        if !self.state.bind_exit(run_id, lid, &t.token, row_id) {
             let reason = if t.owner == "superseded" {
                 "Outgoing position exit claim changed before dispatch"
             } else {
@@ -252,7 +313,7 @@ impl StrategyModule {
             let _ = self
                 .store
                 .update_order(row_id, Some("rejected"), None, Some(reason));
-            self.release_exit_claim(run_id, t, &claim);
+            self.state.release_exit(run_id, lid, &claim);
             self.emit(
                 strategy.id,
                 user_id,
@@ -276,16 +337,6 @@ impl StrategyModule {
         Ok(row_id)
     }
 
-    /// Releases the target's exit claim: the flip-outgoing claim or the
-    /// leg's.
-    fn release_exit_claim(&self, run_id: i64, t: &ExitTarget, claim: &ClaimId) {
-        if t.owner == "superseded" {
-            self.state.release_superseded_exit(run_id, t.lid, claim);
-        } else {
-            self.state.release_leg_exit(run_id, t.lid, claim);
-        }
-    }
-
     /// A refused exit's claim goes back; a flip-outgoing exit refused is
     /// reported.
     async fn release_refused_exit(
@@ -295,13 +346,11 @@ impl StrategyModule {
         claim: &ClaimId,
         broker_order_id: Option<&str>,
     ) {
-        if t.owner == "superseded" {
-            if self.state.release_superseded_exit(run_id, t.lid, claim) {
-                self.report_flip_outgoing_exit_rejected(run_id, t.lid, "refused", broker_order_id)
-                    .await;
-            }
-        } else {
-            self.state.release_leg_exit(run_id, t.lid, claim);
+        let released = self.state.release_exit(run_id, t.lid, claim);
+        if released == Some("superseded") || (released.is_some() && t.owner == "superseded") {
+            let position = (t.lid, t.position_ref.as_deref());
+            self.report_flip_outgoing_exit_rejected(run_id, position, "refused", broker_order_id)
+                .await;
         }
     }
 
@@ -344,13 +393,28 @@ impl StrategyModule {
         .await;
     }
 
+    /// The exit of a flip's old side `ended` without closing it: says what is
+    /// still open, what watches it and how to close it. Nothing is said once
+    /// it is closed.
     pub(crate) async fn report_flip_outgoing_exit_rejected(
         &self,
         run_id: i64,
-        leg_id: i64,
+        (leg_id, position_ref): (i64, Option<&str>),
         ended: &str,
         broker_order_id: Option<&str>,
     ) {
+        let held = self.state.with_run(run_id, |run| {
+            let leg = run.leg(leg_id)?;
+            let it = |s: &&LegState| {
+                s.status == "open" && s.qty > 0 && s.position_ref.as_deref() == position_ref
+            };
+            let alone = it(&leg);
+            let old = leg.sides().find(it)?;
+            Some(format!("{} {}", still_open(old), way_out(old, alone)))
+        });
+        let Some(held) = held.flatten() else {
+            return;
+        };
         let Ok(Some(run)) = self.store.get_run(run_id) else {
             return;
         };
@@ -368,8 +432,8 @@ impl StrategyModule {
             &strategy.user_id,
             "flip_outgoing_exit_rejected",
             &format!(
-                "Outgoing exit{} for leg {} was {}. The old side is still held, remains managed, and can be closed again.",
-                order, leg_id, ended
+                "The exit{} of the old side of leg {} was {}. {}",
+                order, leg_id, ended, held
             ),
             ev(Some(run_id), Some(leg_id), "critical"),
         )
@@ -405,8 +469,33 @@ impl StrategyModule {
             let status = self.order_status_for_run(run_id, mode, &bid).await;
             if status.ok {
                 self.apply_order_snapshot(&bid, &status.order).await;
+            } else if of_earlier_session(row, self.session_start()) {
+                self.stop_waiting_for(row, &bid).await;
             }
         }
+    }
+
+    /// An entry of an earlier session that had filled in part, and of which
+    /// the broker has no word any more: its day is over, so the stop does not
+    /// wait for the rest, as recovery does not. Whether more of it filled is
+    /// not known, and the trader is told that, once.
+    async fn stop_waiting_for(&self, row: &OrderRow, broker_order_id: &str) {
+        let position = row.position_ref.as_deref();
+        let state = &self.state;
+        if !state.stop_waiting_for_entry(row.run_id, row.leg_id, position) {
+            return;
+        }
+        let message = format!(
+            "The end of order {} ({} {} {}, leg {}) was never reported: {} of {} had filled when OpenAlgo last heard of it. It was sent on an earlier day, so OpenAlgo does not wait for the rest. If more of it did fill, OpenAlgo does not watch that: check your positions at your broker.",
+            broker_order_id,
+            row.action,
+            row.qty,
+            row.symbol,
+            row.leg_id,
+            row.filled_qty.unwrap_or(0),
+            row.qty
+        );
+        self.tell_of_entry(row, broker_order_id, message).await;
     }
 
     /// Fold one broker fact for each accepted exit still awaiting a frame.

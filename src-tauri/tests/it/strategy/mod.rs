@@ -18,6 +18,7 @@ use support::*;
 mod broker_binding;
 mod concurrency;
 mod daily_loss;
+mod flip_stops;
 mod hygiene;
 mod kill_switch;
 mod live_mode;

@@ -1,5 +1,13 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import {
+  act,
+  createEvent,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { ComponentProps } from 'react'
 import { MemoryRouter } from 'react-router'
@@ -294,16 +302,22 @@ describe('AppChrome side rail', () => {
     )
   })
 
-  it('stays on the page when the folded logo is double clicked', async () => {
+  it('stays on the page when the folded logo is double clicked', () => {
     renderChrome('/positions')
+    // The rail reads the time of the clicks themselves, so each gets its own.
+    const clickAt = (element: HTMLElement, timeStamp: number) => {
+      const click = createEvent.click(element)
+      Object.defineProperty(click, 'timeStamp', { value: timeStamp })
+      fireEvent(element, click)
+    }
 
-    fireEvent.click(screen.getByRole('button', { name: 'Expand navigation' }))
+    clickAt(screen.getByRole('button', { name: 'Expand navigation' }), 1000)
     // The logo's link is now where the pointer is.
-    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    const logo = within(rail()).getByRole('link', { name: 'OpenAlgo' })
+    clickAt(logo, 1499)
     expect(screen.getByRole('banner')).toHaveTextContent('Positions')
 
-    await new Promise((resolve) => setTimeout(resolve, 510))
-    fireEvent.click(within(rail()).getByRole('link', { name: 'OpenAlgo' }))
+    clickAt(logo, 1500)
     expect(screen.getByRole('banner')).toHaveTextContent('Dashboard')
   })
 

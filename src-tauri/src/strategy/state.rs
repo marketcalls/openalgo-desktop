@@ -17,23 +17,19 @@ use serde_json::Value;
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
+mod flip;
+
 /// A fresh opaque identity for one position incarnation or one claim.
 pub fn new_position_ref() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
 
-/// The outgoing position of a signal flip whose closing order has not filled.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
-pub struct Superseded {
-    pub exit_order_id: Option<i64>,
-    pub exit_claim_token: Option<String>,
-    pub exit_kind: Option<String>,
-    pub entry_order_id: Option<i64>,
-    pub position_ref: Option<String>,
-    pub position: String,
-    pub entry_avg: f64,
-    pub qty: i64,
-}
+/// The `entry_status` of a leg read back after a restart with part of its
+/// entry filled and the rest still working at the broker. What has filled can
+/// be exited like any position. The leg waits for the rest all the same, also
+/// once that part is closed: its run stays open, it takes no second entry, and
+/// what fills later is held and watched (`engine::fills`).
+pub(crate) const ENTRY_FILLS_ON: &str = "partial";
 
 /// One leg's live state. Field names are the checkpoint's `leg_state` keys.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -69,12 +65,38 @@ pub struct LegState {
     pub trail_active: bool,
     pub highest_price: Option<f64>,
     pub lowest_price: Option<f64>,
-    pub superseded: Option<Superseded>,
+    /// The leg whose stop asked for this one's stop at its entry while this
+    /// one was leaving: it moves if the position is held after all
+    /// (`risk_adapter::trail_due_to_entry`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub entry_stop_due: Option<i64>,
+    /// Risk has decided an exit of this position, and it waits for its turn
+    /// to be sent. Not kept: a decision does not outlive the process.
+    #[serde(skip)]
+    pub exit_decided: bool,
+    /// The old side of a signal flip while it is still held, as the leg was
+    /// (`flip`).
+    pub superseded: Option<Box<LegState>>,
 }
 
 impl LegState {
     pub fn exit_in_flight(&self) -> bool {
         self.exit_kind.is_some() || self.exit_claim_token.is_some() || self.exit_order_id.is_some()
+    }
+
+    /// Whether this leg's entry may still become a position, or add to one.
+    fn awaits_entry(&self) -> bool {
+        self.entry_status == "pending" || self.entry_status == "open" || self.entry_fills_on()
+    }
+
+    /// Whether the entry has filled in part and works on ([`ENTRY_FILLS_ON`]).
+    fn entry_fills_on(&self) -> bool {
+        self.entry_status == ENTRY_FILLS_ON
+    }
+
+    /// Whether what the entry filled is confirmed, so that it can be exited.
+    pub(crate) fn entry_filled(&self) -> bool {
+        self.entry_status == "complete" || self.entry_fills_on()
     }
 
     /// Whether this leg still owns exposure, or an entry that may become one.
@@ -83,8 +105,7 @@ impl LegState {
             || self.exit_order_id.is_some()
             || self.exit_claim_token.is_some()
             || self.status == "open"
-            || self.entry_status == "pending"
-            || self.entry_status == "open"
+            || self.awaits_entry()
     }
 }
 
@@ -154,6 +175,8 @@ pub fn new_leg_state(spec: &LegSpec) -> Result<LegState, String> {
         trail_active: false,
         highest_price: None,
         lowest_price: None,
+        entry_stop_due: None,
+        exit_decided: false,
         superseded: None,
     })
 }
@@ -251,12 +274,18 @@ impl RunState {
             .collect()
     }
 
-    /// Every `(symbol, exchange)` the run needs ticks for.
+    /// Every `(symbol, exchange)` the run needs ticks for: what it holds, and
+    /// what an entry may still open.
     pub fn subscribed_symbols(&self) -> Vec<(String, String)> {
         let mut v: Vec<(String, String)> = self
             .legs
             .values()
-            .filter(|l| l.status == "configured" || l.status == "open" || l.superseded.is_some())
+            .filter(|l| {
+                l.status == "configured"
+                    || l.status == "open"
+                    || l.awaits_entry()
+                    || l.superseded.is_some()
+            })
             .map(|l| (l.symbol.clone(), l.exchange.clone()))
             .collect();
         v.sort();
@@ -295,26 +324,12 @@ pub fn favorable_peak_points(leg: &LegState) -> f64 {
     }
 }
 
-/// A claim on one leg's live position, to dispatch an exit from outside the
-/// lock.
+/// A claim on one position (the leg's own, or a flip's old side), to
+/// dispatch an exit from outside the lock.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExitClaim {
     pub leg: LegState,
     pub claim_token: String,
-}
-
-/// A claim on a flip's outgoing position.
-#[derive(Debug, Clone, PartialEq)]
-pub struct SupersededClaim {
-    pub leg_id: i64,
-    pub position: String,
-    pub position_ref: Option<String>,
-    pub entry_order_id: Option<i64>,
-    pub claim_token: String,
-    pub symbol: String,
-    pub exchange: String,
-    pub quantity: i64,
-    pub entry_avg: f64,
 }
 
 /// The registry of live run states. Bounded by the number of open runs: an
@@ -392,16 +407,10 @@ impl StateRegistry {
     pub fn claim_leg_exit(&self, run_id: i64, leg_id: i64, kind: &str) -> Option<ExitClaim> {
         self.with_run(run_id, |run| {
             let leg = run.leg_mut(leg_id)?;
-            if leg.status != "open" || leg.entry_status != "complete" || leg.exit_in_flight() {
+            if leg.status != "open" || !leg.entry_filled() || leg.exit_in_flight() {
                 return None;
             }
-            let token = new_position_ref();
-            leg.exit_kind = Some(kind.to_string());
-            leg.exit_claim_token = Some(token.clone());
-            Some(ExitClaim {
-                leg: leg.clone(),
-                claim_token: token,
-            })
+            Some(leg.claim_exit(kind))
         })
         .flatten()
     }
@@ -431,170 +440,28 @@ impl StateRegistry {
                 if leg.status != "open" || leg.exit_in_flight() {
                     continue;
                 }
-                if leg.entry_status != "complete" {
+                if !leg.entry_filled() {
                     unfilled.push(leg.clone());
                     continue;
                 }
-                let token = new_position_ref();
-                leg.exit_kind = Some(kind.to_string());
-                leg.exit_claim_token = Some(token.clone());
-                claimed.push(ExitClaim {
-                    leg: leg.clone(),
-                    claim_token: token,
-                });
+                claimed.push(leg.claim_exit(kind));
             }
             (claimed, unfilled)
         })
         .unwrap_or_default()
     }
 
-    /// Bind a durable order row to the exact live-exit claim before dispatch.
-    pub fn bind_live_exit(
-        &self,
-        run_id: i64,
-        leg_id: i64,
-        claim_token: &str,
-        order_row_id: i64,
-        position_ref: Option<&str>,
-    ) -> bool {
+    /// These decided exits have had their turn: one that was not sent (no
+    /// broker session, say) is no longer on its way.
+    pub(crate) fn exits_had_their_turn(&self, run_id: i64, exits: &[(i64, Option<String>)]) {
         self.with_run(run_id, |run| {
-            let Some(leg) = run.leg_mut(leg_id) else {
-                return false;
-            };
-            if leg.exit_claim_token.as_deref() != Some(claim_token)
-                || leg.exit_order_id.is_some()
-                || (position_ref.is_some() && leg.position_ref.as_deref() != position_ref)
-            {
-                return false;
-            }
-            leg.exit_order_id = Some(order_row_id);
-            true
-        })
-        .unwrap_or(false)
-    }
-
-    /// Undo only the exact live-exit claim whose order was refused (matched
-    /// by its claim token or its bound order row).
-    pub fn release_leg_exit(&self, run_id: i64, leg_id: i64, claim: &ClaimId) -> bool {
-        self.with_run(run_id, |run| {
-            let Some(leg) = run.leg_mut(leg_id) else {
-                return false;
-            };
-            if !claim.matches(leg.exit_claim_token.as_deref(), leg.exit_order_id) {
-                return false;
-            }
-            leg.exit_kind = None;
-            leg.exit_claim_token = None;
-            leg.exit_order_id = None;
-            true
-        })
-        .unwrap_or(false)
-    }
-
-    /// Release the exact live or superseded owner of one terminal order row.
-    pub fn release_order_exit(
-        &self,
-        run_id: i64,
-        leg_id: i64,
-        order_row_id: i64,
-        position_ref: Option<&str>,
-    ) -> Option<&'static str> {
-        self.with_run(run_id, |run| {
-            let leg = run.leg_mut(leg_id)?;
-            if let Some(sup) = leg.superseded.as_mut() {
-                if sup.exit_order_id == Some(order_row_id)
-                    && (position_ref.is_none() || sup.position_ref.as_deref() == position_ref)
-                {
-                    sup.exit_order_id = None;
-                    sup.exit_claim_token = None;
-                    sup.exit_kind = None;
-                    return Some("superseded");
+            for (leg_id, position_ref) in exits {
+                let leg = run.leg_mut(*leg_id);
+                if let Some(side) = leg.and_then(|l| l.side_mut(position_ref.as_deref())) {
+                    side.exit_decided = false;
                 }
             }
-            if leg.exit_order_id == Some(order_row_id)
-                && (position_ref.is_none() || leg.position_ref.as_deref() == position_ref)
-            {
-                leg.exit_order_id = None;
-                leg.exit_claim_token = None;
-                leg.exit_kind = None;
-                return Some("live");
-            }
-            None
-        })
-        .flatten()
-    }
-
-    /// Claim a flip's outgoing position for a fresh exit, if it is still
-    /// held on `position` and no exit for it is in flight.
-    pub fn claim_superseded_exit(
-        &self,
-        run_id: i64,
-        leg_id: i64,
-        position: &str,
-    ) -> Option<SupersededClaim> {
-        self.with_run(run_id, |run| {
-            let leg = run.leg_mut(leg_id)?;
-            let (symbol, exchange, lid) = (leg.symbol.clone(), leg.exchange.clone(), leg.leg_id);
-            let sup = leg.superseded.as_mut()?;
-            if sup.exit_claim_token.is_some() || sup.exit_order_id.is_some() {
-                return None;
-            }
-            if !sup.position.eq_ignore_ascii_case(position) {
-                return None;
-            }
-            let token = new_position_ref();
-            sup.exit_claim_token = Some(token.clone());
-            Some(SupersededClaim {
-                leg_id: lid,
-                position: sup.position.clone(),
-                position_ref: sup.position_ref.clone(),
-                entry_order_id: sup.entry_order_id,
-                claim_token: token,
-                symbol,
-                exchange,
-                quantity: sup.qty,
-                entry_avg: sup.entry_avg,
-            })
-        })
-        .flatten()
-    }
-
-    pub fn bind_superseded_exit(
-        &self,
-        run_id: i64,
-        leg_id: i64,
-        claim_token: &str,
-        order_row_id: i64,
-    ) -> bool {
-        self.with_run(run_id, |run| {
-            let Some(sup) = run.leg_mut(leg_id).and_then(|l| l.superseded.as_mut()) else {
-                return false;
-            };
-            if sup.exit_claim_token.as_deref() != Some(claim_token) {
-                return false;
-            }
-            sup.exit_order_id = Some(order_row_id);
-            true
-        })
-        .unwrap_or(false)
-    }
-
-    /// Mark a flip's outgoing exit as no longer in flight. Says whether it
-    /// matched.
-    pub fn release_superseded_exit(&self, run_id: i64, leg_id: i64, claim: &ClaimId) -> bool {
-        self.with_run(run_id, |run| {
-            let Some(sup) = run.leg_mut(leg_id).and_then(|l| l.superseded.as_mut()) else {
-                return false;
-            };
-            if !claim.matches(sup.exit_claim_token.as_deref(), sup.exit_order_id) {
-                return false;
-            }
-            sup.exit_order_id = None;
-            sup.exit_claim_token = None;
-            sup.exit_kind = None;
-            true
-        })
-        .unwrap_or(false)
+        });
     }
 
     /// Block new entries for a durably requested stop.
@@ -638,6 +505,19 @@ impl StateRegistry {
             };
             if live_position.as_deref() == Some(requested.as_str()) {
                 return EntryDecision::Note(already);
+            }
+            // After a restart no claim holds a leg whose entry works on or
+            // has no answer (`recovery`): a repeated alert must not send that
+            // entry a second time. Nor can the leg turn while more of its
+            // entry may fill: the flip's exit is for what is held now.
+            let waits =
+                |l: &&LegState| l.awaits_entry() && (l.status != "open" || l.entry_fills_on());
+            if let Some(l) = leg.filter(waits) {
+                return EntryDecision::Note(if l.position == requested {
+                    already
+                } else {
+                    "flip_pending"
+                });
             }
             if live_position.is_some() && superseded.is_some() {
                 return EntryDecision::Note("flip_pending");
@@ -724,14 +604,13 @@ impl StateRegistry {
                 return false;
             };
             // `open` too: recovery reads an unconfirmed row as working.
-            if leg.entry_order_id != Some(row_id)
-                || !(leg.entry_status == "pending" || leg.entry_status == "open")
-            {
+            if leg.entry_order_id != Some(row_id) || !leg.awaits_entry() {
                 return false;
             }
             let s = if placed { "open" } else { "rejected" };
             leg.entry_status = s.into();
             leg.status = s.into();
+            leg.settle_flip();
             true
         })
         .unwrap_or(false)
@@ -777,27 +656,16 @@ impl StateRegistry {
             }
             let mut leg = new_leg_state(spec).ok()?;
             leg.entry_order_id = Some(entry_order_id);
-            if let (Some(_), Some(prev)) = (&claim.held_position, &previous) {
-                if prev.status == "open"
-                    && (prev.exit_kind.is_none() || prev.exit_claim_token.is_none())
-                {
+            if let Some(prev) = previous {
+                // An open position is replaced only by a flip that has
+                // claimed its exit.
+                let leaving = claim.held_position.is_some()
+                    && prev.exit_kind.is_some()
+                    && prev.exit_claim_token.is_some();
+                if prev.status == "open" && !leaving {
                     return None;
                 }
-                if prev.status == "open" {
-                    leg.superseded = Some(Superseded {
-                        exit_order_id: prev.exit_order_id,
-                        exit_claim_token: prev.exit_claim_token.clone(),
-                        exit_kind: prev.exit_kind.clone(),
-                        entry_order_id: prev.entry_order_id,
-                        position_ref: prev.position_ref.clone(),
-                        position: prev.position.clone(),
-                        entry_avg: prev.entry_avg,
-                        qty: prev.qty,
-                    });
-                }
-            }
-            if let Some(prev) = &previous {
-                leg.realized_pnl = prev.realized_pnl;
+                leg = leg.replacing(prev);
             }
             run.legs.insert(key, leg.clone());
             Some(leg)
@@ -832,6 +700,7 @@ impl StateRegistry {
                 let s = if accepted { "open" } else { "rejected" };
                 leg.entry_status = s.into();
                 leg.status = s.into();
+                leg.settle_flip();
             }
             run.signal_entry_claims.remove(&key);
             true

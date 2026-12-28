@@ -58,11 +58,18 @@ impl HeldOrder {
     }
 }
 
-/// The trader-facing text of a held order.
+/// The trader-facing text of a held order. It promises nothing about the
+/// position: while an exit is held, its owner sends no other one.
 pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
+    held_message_saying(what, u, "")
+}
+
+/// The same with a sentence on what that means for its position.
+pub fn held_message_saying(what: &str, u: &Unconfirmed<'_>, meanwhile: &str) -> String {
+    let gap = if meanwhile.is_empty() { "" } else { " " };
     format!(
-        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
-        what, u.action, u.quantity, u.symbol, u.exchange
+        "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again.{}{} Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
+        what, u.action, u.quantity, u.symbol, u.exchange, gap, meanwhile
     )
 }
 

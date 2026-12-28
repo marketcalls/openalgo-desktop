@@ -705,6 +705,22 @@ async fn a_held_live_exit_is_listed_on_the_health_page_and_released_by_the_trade
         "{}",
         alerts
     );
+    // No stop goes out for the position meanwhile (the prices above), and
+    // neither the alert nor the order's own line says that it is looked
+    // after.
+    for (said, part) in [
+        (
+            alerts.to_string(),
+            "a stop-loss, target or square-off may not be sent for its position",
+        ),
+        (
+            rows[0]["message"].to_string(),
+            "no stop-loss, target or square-off is sent for this position",
+        ),
+    ] {
+        assert!(said.contains(part), "{part}: {said}");
+        assert!(!said.contains("stays managed"), "{said}");
+    }
     // A pass whose book read fails settles nothing: the alert stays
     // (review P2-1).
     *a.mock.order_book.lock() = Some(Err("The broker is busy".into()));

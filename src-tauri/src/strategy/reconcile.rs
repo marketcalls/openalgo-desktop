@@ -31,15 +31,16 @@
 //! [`ABSENT_SPAN_SECS`]: crate::services::order_reconciler::ABSENT_SPAN_SECS
 
 use super::dispatch::RunMode;
-use super::engine::{ORDER_UNCONFIRMED, UNCONFIRMED};
+use super::engine::{meanwhile, ORDER_UNCONFIRMED, UNCONFIRMED};
 use super::session::session_started_at;
+use super::state::ClaimId;
 use super::store::{EventFields, OrderRow, RunRow, Store, StrategyRow};
 use super::StrategyModule;
 use crate::error::Result;
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::{
-    held_message, refused_change_message, Absence, BookSnapshot, Found, HeldOrder, OrderOwner,
-    Unconfirmed,
+    held_message_saying, refused_change_message, Absence, BookSnapshot, Found, HeldOrder,
+    OrderOwner, Unconfirmed,
 };
 use chrono::{DateTime, NaiveDateTime, Utc};
 use serde_json::{json, Value};
@@ -49,7 +50,7 @@ use std::sync::Weak;
 /// Never placed: what an unconfirmed row reads once the book has settled it.
 pub const NOT_PLACED: &str = "The broker has no record of this order: it was not placed";
 
-/// Said of a held entry of an earlier session: the books [`held_message`]
+/// Said of a held entry of an earlier session: the books [`held_message_saying`]
 /// sends the trader to are empty then, whether or not it filled.
 const LOOK_AT_THE_POSITION: &str = "It was sent before today's session, so today's order book and trade book do not show it even if it was filled. Look for it in your positions and holdings at the broker before you mark it as not placed.";
 
@@ -85,6 +86,12 @@ fn net_before(o: &OrderRow, session_start: DateTime<Utc>) -> Option<i64> {
     } else {
         Some(o.qty)
     }
+}
+
+/// Whether an order was sent before today's session. A day order has ended by
+/// then, also when its end was never reported.
+pub(super) fn of_earlier_session(o: &OrderRow, session_start: DateTime<Utc>) -> bool {
+    placed_at(o).is_some_and(|t| t < session_start)
 }
 
 fn placed_at(o: &OrderRow) -> Option<DateTime<Utc>> {
@@ -215,8 +222,8 @@ impl StrategyModule {
                 user_id,
                 ORDER_UNCONFIRMED,
                 &format!(
-                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
-                    o.action, o.qty, o.symbol, o.leg_id
+                    "{} {} {} for leg {} was on its way when OpenAlgo stopped, and its answer was never recorded. It may have been placed, so it is not sent again. OpenAlgo is looking for it in the order book. {} If it stays under Unconfirmed Orders on the Health page, check it in your broker's order book.",
+                    o.action, o.qty, o.symbol, o.leg_id, meanwhile(&o.kind)
                 ),
                 EventFields {
                     run_id: Some(run.id),
@@ -327,7 +334,7 @@ impl StrategyModule {
                 // Live: never released on absence alone (P0-3). The claim
                 // stays; the trader decides, or corroboration releases it.
                 let what = format!("Strategy {}, leg {}", strategy.name, o.leg_id);
-                let mut msg = held_message(&what, u);
+                let mut msg = held_message_saying(&what, u, meanwhile(&o.kind));
                 if u.net_before.is_none() {
                     msg = format!("{} {}", msg, LOOK_AT_THE_POSITION);
                 }
@@ -653,7 +660,7 @@ impl StrategyModule {
                 .settle_unconfirmed_entry(o.run_id, o.leg_id, o.id, false);
         } else {
             self.state
-                .release_order_exit(o.run_id, o.leg_id, o.id, o.position_ref.as_deref());
+                .release_exit(o.run_id, o.leg_id, &ClaimId::Row(o.id));
         }
         let why = if by_trader {
             "You marked it as not placed"

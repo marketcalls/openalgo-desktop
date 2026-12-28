@@ -98,7 +98,7 @@ async fn a_refused_dispatch_releases_the_claim() {
     t.m.process_tick(ATM_CE, "NFO", 122.0).await;
     assert_eq!(t.gw.actions(), vec!["SELL", "BUY", "BUY"]);
     // And a release by the wrong claim id is refused.
-    assert!(!t.m.state.release_leg_exit(run, 1, &ClaimId::Row(-1)));
+    assert_eq!(t.m.state.release_exit(run, 1, &ClaimId::Row(-1)), None);
     assert!(t.leg(run, 1).exit_order_id.is_some());
 }
 

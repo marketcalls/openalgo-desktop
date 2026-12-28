@@ -258,8 +258,7 @@ async fn a_flips_refused_outgoing_exit_leaves_the_old_side_closable() {
 }
 
 /// A flip whose exit and new entry were both accepted and then refused
-/// leaves the old side held behind a leg that reads as rejected. The
-/// Strategy page offers Close leg there, so the server has to take it.
+/// leaves the old side held: it is the leg again, and Close leg closes it.
 #[tokio::test]
 async fn a_flip_refused_on_both_sides_leaves_the_old_side_to_close_leg() {
     for refused_first in ["exit_signal", "entry"] {
@@ -293,8 +292,12 @@ async fn a_flip_refused_on_both_sides_leaves_the_old_side_to_close_leg() {
             )
             .await;
         }
-        assert_eq!(t.leg(run, 1).status, "rejected");
-        assert_eq!(t.leg(run, 1).superseded.unwrap().qty, 10);
+        let leg = t.leg(run, 1);
+        assert_eq!(
+            (leg.status.as_str(), leg.position.as_str(), leg.qty),
+            ("open", "B", 10)
+        );
+        assert!(leg.superseded.is_none());
 
         assert!(t.m.close_leg(run, 1, USER).await.ok);
         let close = t.orders(run).pop().unwrap();

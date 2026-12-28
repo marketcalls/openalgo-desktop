@@ -157,6 +157,41 @@ without a message.
 
 ### Strategies
 
+- **A strategy keeps its stop when the broker refuses to turn a position.**
+  When an opposite alert turned a long into a short and the broker refused
+  the closing order, OpenAlgo no longer watched the old position: no
+  stop-loss, target or trailing stop, and its loss was missing from the
+  overall stop-loss, the overall target, the profit lock and the daily loss
+  limit. Now it keeps all of them until it is closed, also after a restart.
+  The event says what is still open, at which price its stop-loss is, and how
+  to close it: Close leg closes the new position too, if that has filled; a
+  `long_exit` or `short_exit` alert closes only the old one. If both orders
+  were refused, the same alert can turn the position again.
+- **A partly filled entry is not closed twice.** If OpenAlgo was restarted
+  while an entry had filled only in part, and that part was then closed, a
+  later report from the broker could open the strategy's leg again with a
+  quantity you no longer held, and its stop-loss or Stop sent a second closing
+  order. Now only what is newly filled is added. The strategy waits for the
+  rest of the entry, watches what fills with its stop-loss, and tells you.
+  Close leg on the strategy's page can then be used again; it stayed off after
+  the first exit.
+- **"Trail SL to entry" no longer switches off the overall stop-loss for a leg
+  that is already being closed.** This could happen when one leg hit its stop
+  while the closing order of another was at the broker. If that order is
+  refused, the leg's stop moves to its entry then.
+- **A restart just after a closing order had filled no longer leaves a strategy
+  unwatched.** If the broker had reported the order as filled but not yet as
+  complete, OpenAlgo could not read the strategy back, and its other legs had no
+  stop-loss.
+- **Close leg says what it closed.** When it closed one side of a turned
+  position and could not close the other, it answered "Exit refused", as if
+  nothing had been sent.
+- **An order without an answer no longer reads as protected.** Until an
+  order of a strategy that the broker did not confirm is settled, OpenAlgo
+  sends no stop-loss, target or square-off for its position. The strategy's
+  events, Close leg and the Health page now say so.
+- **An alert repeated after a restart sends no second entry** while the first
+  one is still working or has no answer from the broker.
 - **Close leg works again after a cancelled exit**, and after the strategy has
   entered the same leg a second time. The button stayed off with "Leg is not
   open" although the position was open. It is also offered when a change of
