@@ -4,7 +4,8 @@
 //! one that protects them again says that too. The review of 28 December,
 //! fourth round.
 
-use super::server_stop::holding;
+use super::closes::Page;
+use super::watched::connect_feed;
 use super::*;
 
 const PROTECTS_130: &str = "The stop still protects the other 130";
@@ -39,7 +40,14 @@ impl M {
 /// them. The trader is told, before the price is there and when it is.
 #[tokio::test]
 async fn a_rest_the_stop_does_not_protect_any_more_is_told() {
-    let p = holding(260).await;
+    let p = Page::open().await;
+    // The stop protects only while its prices come.
+    let _wire = connect_feed(&p.h).await;
+    p.is_long(260).await;
+    let mon = &p.h.ctx.scalping.monitor;
+    let key = mon.exit_leg("live", OPT, "NFO", "MIS").key();
+    let is_watched = || mon.watching(&key).0 == Some(true);
+    assert!(within(Duration::from_secs(10), is_watched).await);
     p.blind_pass(5).await;
     p.sells_without_an_answer(130).await;
     p.dark_for(15).await;

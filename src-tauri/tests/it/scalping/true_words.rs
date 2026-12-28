@@ -6,25 +6,25 @@
 
 use super::*;
 
-const PROTECTS_ALL: &str = "The stop still protects the position.";
-const NOTHING_MORE: &str = "othing more is sent for this position";
+pub(super) const PROTECTS_ALL: &str = "The stop still protects the position.";
+pub(super) const NOTHING_MORE: &str = "othing more is sent for this position";
 const REMOVE_IT_FIRST: &str = "remove the stop here first";
 /// What the trader is asked to do only when nothing protects the position.
 const ON_THEIR_OWN: &str = "manage this position yourself";
 
-fn protects_the_other(quantity: i64) -> String {
+pub(super) fn protects_the_other(quantity: i64) -> String {
     format!("The stop still protects the other {quantity}.")
 }
 
 /// Two orders in the order book that one without an answer could be.
-fn two_alike(action: &str, quantity: i64) -> Vec<Value> {
+pub(super) fn two_alike(action: &str, quantity: i64) -> Vec<Value> {
     let row = |id| order_row(id, action, quantity, "open");
     ["B1", "B2"].map(row).to_vec()
 }
 
 impl M {
     /// `held` with its stop.
-    async fn with_a_stop_on(held: i64) -> Self {
+    pub(super) async fn with_a_stop_on(held: i64) -> Self {
         let m = monitor();
         *m.gw.net.lock() = held;
         m.save_stop().await;
@@ -33,7 +33,7 @@ impl M {
 
     /// `secs` of passes with this order book, one every five seconds, while the
     /// page reads its list.
-    async fn passes_with(&self, secs: i64, rows: &[Value]) {
+    pub(super) async fn passes_with(&self, secs: i64, rows: &[Value]) {
         for _ in 0..secs / 5 {
             self.clock.advance(chrono::Duration::seconds(5));
             drop(self.mon.positions("live").await);
@@ -42,14 +42,14 @@ impl M {
     }
 
     /// What the Health page lists.
-    fn listed_there(&self) -> String {
+    pub(super) fn listed_there(&self) -> String {
         let held = self.mon.held_orders();
         let each: Vec<&str> = held.iter().map(|h| h.message.as_str()).collect();
         each.join("\n")
     }
 
     /// Told once with each of `words`, which the Health page shows as well.
-    fn is_told_and_listed(&self, words: &[&str], case: &str) {
+    pub(super) fn is_told_and_listed(&self, words: &[&str], case: &str) {
         let told = self.alerts.lock().clone();
         assert_eq!(self.heard(0, words), 1, "{case}: {words:?}: {told:?}");
         let listed = self.listed_there();

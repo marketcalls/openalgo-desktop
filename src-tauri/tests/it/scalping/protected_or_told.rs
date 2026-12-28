@@ -2,15 +2,15 @@
 //! Once a stop has been hit for longer than the waits in docs/scalping.md, an
 //! exit was sent, or the row or a message says which order the stop waits for:
 //! that nobody knows why it is quiet is a failure of its own, whatever the
-//! reason. And whatever the last message says of what is sent for the position
-//! is what the stop would send.
+//! reason. And whatever the last message says of the position and of what is
+//! sent for it is what the position book shows and what the stop would send.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{due, Due};
 
 #[path = "../../../src/scalping/monitor/sequence_tests/left_by.rs"]
 mod left_by;
-use left_by::{said, Said};
+use left_by::{said, Said, Truth};
 
 /// The half minute the position book has to catch up with the last order, the
 /// longest pause between two tries, and the passes in between.
@@ -120,15 +120,23 @@ impl Watch {
         let word = word.filter(|(at, _, taking)| stands(*at, *taking));
         let word = word.filter(|_| net != 0 && (is_waiting || had_time));
         let untrue = word.and_then(|(_, says, _)| {
-            let is_wrong = |says: &&Said| says.says_too_much(sends, net.abs()).is_some();
+            // The stop is one for the side that is held: it was hit.
+            let truth = Truth {
+                side: net.signum(),
+                held: net.abs(),
+                stop: Some(sends),
+                close: sends,
+            };
+            let is_wrong = |says: &&Said| says.says_too_much(truth).is_some();
             says.iter().find(is_wrong).copied()
         });
         self.untrue = untrue.map(|_| self.untrue.unwrap_or(now));
         let since = self.untrue.filter(|since| now - since >= SAID)?;
         Some(format!(
-            "told that {:?} is still sent, but for {} s it has been {}",
+            "told of {:?}, but for {} s {} have been held and {} would be sent",
             untrue?,
             now - since,
+            net,
             sends
         ))
     }

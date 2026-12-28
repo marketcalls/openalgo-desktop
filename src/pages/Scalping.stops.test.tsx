@@ -889,6 +889,16 @@ describe('A row whose stop does not protect it', () => {
     expect(screen.getByText(exit_message)).toBeInTheDocument()
   })
 
+  it('says Not watched beside Needs you while no price reaches the stop', async () => {
+    const exit_message = 'The broker has not confirmed your SELL of 75.'
+    nowStopped(stop({ watched: false, exit_state: 'needs_you', exit_message }))
+    await openPage([held(75)])
+    expect(await screen.findByText('Needs you')).toBeInTheDocument()
+    expect(screen.getByText(exit_message)).toBeInTheDocument()
+    expect(screen.getByText('Not watched')).toBeInTheDocument()
+    expect(screen.getByText(/No prices are reaching OpenAlgo/)).toBeInTheDocument()
+  })
+
   it('says Wrong side when the stop is for a short and a long is held', async () => {
     nowStopped(stop({ side: 'SELL', initial_sl: 115, current_sl: 115 }))
     await openPage([held(75)])

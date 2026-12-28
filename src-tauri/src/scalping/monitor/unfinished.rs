@@ -4,9 +4,9 @@
 //! stop went away, or was changed, while its orders were on their way.
 
 use super::exits::protected_side;
-use super::rest::{without_a_book, TRIED_AGAIN};
+use super::rest::{without_a_book, Rest, TRIED_AGAIN};
 use super::sending::Sent;
-use super::telling::{late, order_words, quoted, sentence, subject, taker, Alert};
+use super::telling::{late, may_take, order_words, quoted, sentence, subject, taker, Alert};
 use super::{child_key, run_mode, ChildState, ExitChild, Gen, Inner, LegExit, RiskMonitor, SentBy};
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{mode_word, way_out, MARK_IT};
@@ -27,21 +27,14 @@ pub struct Unfinished {
 struct Reminder {
     key: String,
     leg: ExitLeg,
-    /// The side of the position it may have closed (1 long, -1 short).
+    /// The side of the position it may have closed (1 long, -1 short; 0: not
+    /// known).
     side: i64,
     order: ExitChild,
     /// The reasons it is raised for: open still, and gone.
     open: String,
     gone: String,
     minutes: i64,
-}
-
-impl Reminder {
-    /// The position book, at `shown`, has no position left that the order
-    /// could close.
-    fn is_gone(&self, shown: Option<i64>) -> bool {
-        shown.is_some_and(|net| net * self.side <= 0)
-    }
 }
 
 impl Inner {
@@ -61,7 +54,11 @@ impl Inner {
             format!(
                 "The last exit did not get through: {}. It is {}.",
                 quoted(what),
-                TRIED_AGAIN
+                if self.has_prices(stop, now) {
+                    TRIED_AGAIN
+                } else {
+                    "not tried again before prices reach OpenAlgo"
+                }
             )
         });
         let state = match (&unclear, &refused) {
@@ -80,25 +77,29 @@ impl Inner {
     /// What is said of the first order nobody has confirmed that takes from
     /// the position the stop `sl` protects.
     fn unclear(&self, key: &str, sl: &SlState, now: DateTime<Utc>) -> Option<String> {
-        let e = self.attempts.get(key)?;
+        let e = self.sent_for(key, sl)?;
         let side = protected_side(sl);
+        let rest = self.rest(key, side, now);
         let mut taking = e.attempt.taking(side);
         let order = taking.find(|c| c.state == ChildState::Unconfirmed && late(c, now))?;
         Some(format!(
             "{} has not confirmed {}, so that part is not sent again.{} {}",
             sentence(taker(key)),
             order_words(order),
-            self.of_the_rest(key, side),
-            self.next_step(key, &e.leg, side)
+            rest.says(),
+            self.next_step(key, &e.leg, side, &rest)
         ))
     }
 
     /// What the trader does about an order of `leg` nobody has confirmed, which
-    /// may take from the position on `side`.
-    pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, side: i64) -> String {
+    /// may have taken from the position on the side it `was`; that stands like
+    /// `rest` now.
+    pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, was: i64, rest: &Rest) -> String {
         if self.is_blind(&leg.mode) {
-            without_a_book(key, self.left(key, side))
-        } else if !self.has_a_stop_for(key, side) {
+            without_a_book(key, rest)
+        } else if rest.is_turned() && !rest.is_nothing() {
+            "Check the order book and the position.".to_string()
+        } else if !self.has_a_stop_for(key, was) {
             way_out(leg, "press Close again")
         } else if leg.mode == MODE_LIVE {
             format!("{}, and the stop does not wait for it any longer.", MARK_IT)
@@ -127,7 +128,8 @@ impl Inner {
     ) -> Vec<Reminder> {
         let side = self.held_side(key, &e.attempt);
         let orders = e.attempt.children.iter().enumerate();
-        let lost = orders.filter(|(_, c)| c.state == ChildState::Unconfirmed && c.signed(side) < 0);
+        let takes = |c: &ExitChild| may_take(&e.attempt, c, side);
+        let lost = orders.filter(|(_, c)| c.state == ChildState::Unconfirmed && takes(c));
         let due = lost.filter_map(|(i, c)| {
             let waited = (now - c.placed_at.max(opened)).num_milliseconds();
             let nth = REMIND_AFTER_MS
@@ -155,9 +157,10 @@ impl Inner {
         due.collect()
     }
 
-    /// What `r` says when the position book shows `shown` of its leg (none:
-    /// it does not say).
-    fn reminds(&self, r: &Reminder, shown: Option<i64>) -> Alert {
+    /// What `r` says. `read`: the position book has just been read for it. Then
+    /// the position is gone, on the other side, or as it was; without it nobody
+    /// knows, and only what is sent for it is said.
+    fn reminds(&mut self, r: &Reminder, read: bool, now: DateTime<Utc>) -> Alert {
         let order = order_words(&r.order);
         let head = format!(
             "{}: {} has still not confirmed {}, sent {} minutes ago",
@@ -166,27 +169,33 @@ impl Inner {
             order,
             r.minutes
         );
-        let left = self.left(&r.key, r.side);
-        let next = self.next_step(&r.key, &r.leg, r.side);
-        if r.is_gone(shown) {
+        let rest = self.rest(&r.key, r.side, now);
+        let next = self.next_step(&r.key, &r.leg, r.side, &rest);
+        let is_gone = matches!(rest, Rest::Gone { .. });
+        if read && is_gone {
+            // Said once, and this time is over all the same.
+            self.alerted.insert(format!("{}|{}", r.key, r.open));
             let message = format!(
                 "{}. The position book shows no open position any more, so that order may have closed it. Until it is settled, a stop on this contract may send nothing. {}",
                 head, next
             );
-            return Alert::new(&r.key, r.gone.as_str(), message);
+            return Alert::new(&r.key, r.gone.as_str(), message).leaves(r.side, rest);
         }
-        let message = format!(
-            "{}, and {}. That part is not sent again.{} {}",
-            head,
-            if shown.is_some() {
-                "the position still shows open"
-            } else {
-                "the position book does not say whether the position is still open"
-            },
-            self.of_the_rest(&r.key, r.side),
-            next
-        );
-        Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, left)
+        if read && rest.is_turned() {
+            let message = format!("{}. It may have filled.{} {}", head, rest.says(), next);
+            return Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, rest);
+        }
+        let is_open = match self.reads.shown(&r.leg) {
+            Some(_) if read => "the position still shows open",
+            _ => "the position book does not say whether the position is still open",
+        };
+        let head = format!("{}, and {}. That part is not sent again.", head, is_open);
+        if is_gone || rest.is_turned() {
+            // By a read from before: nobody can say it now.
+            return Alert::new(&r.key, r.open.as_str(), format!("{} {}", head, next));
+        }
+        let message = format!("{}{} {}", head, rest.says(), next);
+        Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, rest)
     }
 }
 
@@ -194,6 +203,7 @@ impl RiskMonitor {
     /// What the row of the stop of the leg `key` says of its exit; none while
     /// there is nothing to say.
     pub fn unfinished(&self, key: &str) -> Option<Unfinished> {
+        self.ask_who();
         let now = self.clock.now();
         self.inner.lock().unfinished(key, now)
     }
@@ -210,15 +220,7 @@ impl RiskMonitor {
         // What it shows, the reads know.
         let read = self.positions(mode_word(mode)).await.is_ok();
         for r in due {
-            let alert = {
-                let mut inner = self.inner.lock();
-                let shown = read.then(|| inner.reads.shown(&r.leg)).flatten();
-                if r.is_gone(shown) {
-                    // Said once, and this time is over all the same.
-                    inner.alerted.insert(format!("{}|{}", r.key, r.open));
-                }
-                inner.reminds(&r, shown)
-            };
+            let alert = self.inner.lock().reminds(&r, read, now);
             self.raise([alert]);
         }
     }

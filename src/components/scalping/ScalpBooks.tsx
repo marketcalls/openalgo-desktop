@@ -226,7 +226,7 @@ function PositionsTable({ rows, noPositions, onRisk, onClose, isClosing }: Posit
               {r.stopIssue && (
                 <TableRow className="hover:bg-transparent">
                   <TableCell colSpan={18} className="pt-0 pb-2">
-                    <div className="sticky left-3 w-fit max-w-2xl">
+                    <div className="sticky left-3 w-fit max-w-2xl space-y-1">
                       <StopNote row={r} />
                     </div>
                   </TableCell>
