@@ -618,17 +618,11 @@ impl RiskMonitor {
             if self.unsettled(key, a).is_some() {
                 return;
             }
-            let last = a.children.iter().rfind(|c| c.by != SentBy::Entry);
-            let by = last.map_or(SentBy::Stop, |c| c.by);
-            let named = named(a.children.iter().filter(|c| c.open_qty() > 0));
-            let mut exits = a.children.iter().filter(|c| c.by != SentBy::Entry);
-            let was_there = exits.any(|c| c.order_id.is_some());
+            let by = a.exits().last().map_or(SentBy::Stop, |c| c.by);
+            let named = named(a.exits().filter(|c| c.open_qty() > 0));
+            let was_there = a.exits().any(|c| c.order_id.is_some());
             let how = if a.working() {
-                Some(format!(
-                    "{} has confirmed it: {} is placed.",
-                    taker(key),
-                    named
-                ))
+                Some(format!("{} has confirmed it as {}.", taker(key), named))
             } else if a.filled() > 0 {
                 (a.expected() != Some(0))
                     .then(|| format!("the order was found: {} filled.", a.filled()))

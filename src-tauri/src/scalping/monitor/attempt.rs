@@ -265,7 +265,7 @@ impl ExitAttempt {
     }
 
     /// The exit orders, without the page's own.
-    fn exits(&self) -> impl Iterator<Item = &ExitChild> {
+    pub(super) fn exits(&self) -> impl Iterator<Item = &ExitChild> {
         self.children.iter().filter(|c| c.by != SentBy::Entry)
     }
 

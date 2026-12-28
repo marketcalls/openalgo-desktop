@@ -12,6 +12,7 @@ use super::rest::Left;
 use super::telling::{begins, taker, Alert};
 use super::{parse_child_key, ExitChild, Inner, RiskMonitor, SentBy};
 use crate::scalping::store::{ExitLeg, MODE_LIVE};
+use crate::scalping::unconfirmed::REMOVE_IT_FIRST;
 use crate::services::order_reconciler::{BookSnapshot, HeldOrder};
 
 /// What kind of alert tells of an order held without an answer: what
@@ -107,8 +108,8 @@ impl Inner {
                 " The position book shows no open position now. Until this order is settled, a stop on this contract may send nothing.".to_string()
             } else {
                 format!(
-                    "{} Until this order is settled, manage this position yourself{}. If it has a stop here, remove the stop here first.",
-                    says, app
+                    "{} Until this order is settled, manage this position yourself{}. {}",
+                    says, app, REMOVE_IT_FIRST
                 )
             };
         }
