@@ -11,9 +11,9 @@ use super::blind::may_have_filled;
 use super::sending::{Halt, Sending, Sent};
 use super::telling::Alert;
 use super::{
-    chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, Due, ExitAttempt,
-    ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy, POSITION_REREADS,
-    POSITION_REREAD_MS,
+    chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState, Due,
+    ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
+    POSITION_REREADS, POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
 use crate::scalping::unconfirmed::{mode_word, repeat_refusal, ORDERS_UNREAD};
