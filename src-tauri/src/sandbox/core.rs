@@ -9,7 +9,7 @@ use super::quotes::{Quote, QuoteSource};
 use super::session;
 use super::types::{SandboxError, SbResult, SymbolKey, SymbolMeta, SymbolSource};
 use crate::db::sqlite::market_calendar::{default_session_window, SessionWindow};
-use crate::events::EventBus;
+use crate::events::{Event, EventBus};
 use chrono::{Datelike, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
 use parking_lot::RwLock;
 use rust_decimal::Decimal;
@@ -154,6 +154,13 @@ impl Core {
 
     pub fn publish(&self, outbox: Outbox) {
         outbox.publish(self.bus.as_deref());
+    }
+
+    /// Tell that a reset cleared the positions. Call it after the commit.
+    pub fn announce_cleared(&self, orders_deleted: bool) {
+        let mut outbox = Outbox::new();
+        outbox.push(Event::SandboxCleared { orders_deleted });
+        self.publish(outbox);
     }
 
     pub fn notify_engine(&self, cmd: EngineCmd) {

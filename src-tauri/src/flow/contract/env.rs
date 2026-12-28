@@ -9,6 +9,7 @@
 //! context without one answers [`UNAVAILABLE`]-style errors, never a guess.
 
 use crate::brokers::common::symbols::SymToken;
+use crate::strategy::RunMode;
 use async_trait::async_trait;
 use serde_json::Value;
 use std::net::{IpAddr, SocketAddr};
@@ -42,11 +43,20 @@ pub trait SymbolMaster: Send + Sync {
     }
 }
 
-/// The strategy book: one strategy's legs, as the web's
-/// `get_strategy_legs` lists them; `Err` with the trader sentence when the
+/// The legs one mode's figures are made of.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct CountedLegs {
+    pub legs: Vec<Value>,
+    /// How many of them may hold trades of the other mode, because they are
+    /// from before the book kept Live and Sandbox apart.
+    pub undecided: usize,
+}
+
+/// The strategy book: one strategy's legs in one mode, as the web's
+/// `get_counted_legs` lists them; `Err` with the trader sentence when the
 /// book cannot be read.
 pub trait StrategyBook: Send + Sync {
-    fn legs(&self, strategy: &str) -> Result<Vec<Value>, String>;
+    fn legs(&self, mode: RunMode, strategy: &str) -> Result<CountedLegs, String>;
 }
 
 /// Why the feed did not deliver (the web logs each differently).
@@ -169,7 +179,7 @@ impl SymbolMaster for Unavailable {
 }
 
 impl StrategyBook for Unavailable {
-    fn legs(&self, _: &str) -> Result<Vec<Value>, String> {
+    fn legs(&self, _: RunMode, _: &str) -> Result<CountedLegs, String> {
         Err(UNAVAILABLE.into())
     }
 }
@@ -270,7 +280,10 @@ mod tests {
             env.symbols.rows(&SymbolQuery::default()).err().as_deref(),
             Some(UNAVAILABLE)
         );
-        assert_eq!(env.strategy_book.legs("s"), Err(UNAVAILABLE.into()));
+        assert_eq!(
+            env.strategy_book.legs(RunMode::Live, "s"),
+            Err(UNAVAILABLE.into())
+        );
         assert_eq!(env.calendar.holidays(2026), Err(UNAVAILABLE.into()));
         assert_eq!(
             env.http.resolve("example.com").await,

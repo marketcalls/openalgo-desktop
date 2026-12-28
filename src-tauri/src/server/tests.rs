@@ -310,6 +310,8 @@ mod nested_raw_value;
 mod device_feed;
 // The API Key page's POSTs act on the signed-in account only (web #2699).
 mod apikey_page;
+// Who holds which position, and the closes of the page (web openalgo#2972).
+mod position_strategies;
 
 // ------------------------------------------------------------------ fixtures
 

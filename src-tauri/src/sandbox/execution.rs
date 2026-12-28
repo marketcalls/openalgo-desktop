@@ -12,7 +12,7 @@ use super::charges::Charges;
 use super::config::SandboxConfig;
 use super::core::{blocking, Core};
 use super::db::{OrderRow, OrderTerms};
-use super::events::{fill_events, order_update, Outbox};
+use super::events::{fill_events, order_update, squared_off, Outbox, SQUARE_OFF};
 use super::funds;
 use super::locks::PositionKey;
 use super::orders;
@@ -276,6 +276,10 @@ pub(crate) fn execute_in_tx(
             order.orderid
         );
     }
+    // The name alone does not say so, because an API caller may send any.
+    if order.strategy.as_deref() == Some(SQUARE_OFF) && is_flat(tx, &order)? {
+        outbox.push(squared_off(&order));
+    }
     let mut filled = order.clone();
     filled.average_price = Some(price);
     for e in fill_events(&filled, &tradeid, price) {
@@ -292,6 +296,18 @@ pub(crate) fn execute_in_tx(
         charges.brokerage
     );
     Ok(true)
+}
+
+/// Whether the position an order was in holds nothing any more.
+fn is_flat(tx: &Connection, order: &OrderRow) -> rusqlite::Result<bool> {
+    let left = positions::get(
+        tx,
+        &order.user_id,
+        &order.symbol,
+        &order.exchange,
+        order.product.as_str(),
+    )?;
+    Ok(left.is_some_and(|position| position.quantity == 0))
 }
 
 /// Turn an order this transaction just claimed for a fill into a rejection

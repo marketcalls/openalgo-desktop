@@ -1,3 +1,7 @@
+import { useThemeStore } from '@/stores/themeStore'
+import type { BookMode } from '@/types/trading'
+import { toast } from '@/utils/toast'
+
 /** Longer than any one reason, and short enough for a toast. */
 const LONGEST = 400
 
@@ -21,4 +25,24 @@ export function closeFailure(error: unknown, fallback: string): string {
   const said = message.trim()
   if (said.length > LONGEST) return `${said.slice(0, LONGEST - 3)}...`
   return said || fallback
+}
+
+/** The mode the server is in, when it refused a close that was meant for the other one. */
+function modeOfRefusal(error: unknown): BookMode | null {
+  const { response } = error as { response?: { data?: { code?: unknown; mode?: unknown } } }
+  const { code, mode } = response?.data ?? {}
+  return code === 'mode_changed' && (mode === 'live' || mode === 'sandbox') ? mode : null
+}
+
+/**
+ * Whether a close was refused because OpenAlgo is in the other mode by now.
+ * The trader is told that nothing was closed, and the app shows that mode.
+ */
+export function toldOfOtherMode(error: unknown, fallback: string): boolean {
+  const mode = modeOfRefusal(error)
+  if (!mode) return false
+  // Not showToast: its messages can be switched off, and this one says that nothing was closed.
+  toast.warning(closeFailure(error, fallback))
+  useThemeStore.getState().setAppMode(mode === 'live' ? 'live' : 'analyzer')
+  return true
 }

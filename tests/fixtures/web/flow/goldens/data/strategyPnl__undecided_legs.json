@@ -1,0 +1,197 @@
+{
+ "format": 1,
+ "web_commit": "7ac002ca3",
+ "kind": "node",
+ "family": "data",
+ "type": "strategyPnl",
+ "scenario": "undecided_legs",
+ "note": "A leg from before Live and Sandbox were kept apart counts in both and is named in the log.",
+ "parity": [
+  "N-strategyPnl-03"
+ ],
+ "clock": "2026-10-29T10:15:00",
+ "analyzer": false,
+ "node": {
+  "type": "strategyPnl",
+  "data": {
+   "outputVariable": "pnl"
+  }
+ },
+ "workflow_name": "Golden Flow",
+ "vars_in": {},
+ "conditions_in": {},
+ "graph": {
+  "nodes": [
+   {
+    "id": "n1",
+    "type": "strategyPnl",
+    "position": {
+     "x": 0,
+     "y": 0
+    },
+    "data": {
+     "outputVariable": "pnl"
+    }
+   },
+   {
+    "id": "probe-next",
+    "type": "goldenProbe",
+    "position": {
+     "x": 0,
+     "y": 100
+    },
+    "data": {
+     "probe": "next"
+    }
+   }
+  ],
+  "edges": [
+   {
+    "id": "e-next",
+    "source": "n1",
+    "target": "probe-next"
+   }
+  ]
+ },
+ "start": "n1",
+ "env": {
+  "strategy_book": [
+   {
+    "strategy": "Golden Flow",
+    "symbol": "SBIN",
+    "exchange": "NSE",
+    "product": "MIS",
+    "quantity": 100.0,
+    "average_price": 500.0,
+    "realized_pnl": 50.0,
+    "today_realized_pnl": 50.0,
+    "mode": "undecided"
+   }
+  ]
+ },
+ "script": [
+  {
+   "endpoint": "positionbook",
+   "reply": {
+    "status": "success",
+    "data": [
+     {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "product": "MIS",
+      "quantity": 100,
+      "average_price": 500.0,
+      "ltp": 510.0,
+      "pnl": 1000.0
+     }
+    ]
+   }
+  }
+ ],
+ "alert_reply": null,
+ "expected": {
+  "calls": [
+   {
+    "method": "positionbook",
+    "endpoint": "positionbook",
+    "payload": {}
+   }
+  ],
+  "outputs": {
+   "status": "success",
+   "mode": "live",
+   "strategy": "Golden Flow",
+   "realized": 50.0,
+   "today_realized": 50.0,
+   "unrealized": 1000.0,
+   "total": 1050.0,
+   "open_quantity": 100.0,
+   "unpriced_legs": 0,
+   "legs": [
+    {
+     "symbol": "SBIN",
+     "exchange": "NSE",
+     "product": "MIS",
+     "quantity": 100.0,
+     "average_price": 500.0,
+     "ltp": 510.0,
+     "realized": 50.0,
+     "today_realized": 50.0,
+     "unrealized": 1000.0
+    }
+   ],
+   "today_total": 1050.0,
+   "undecided_legs": 1
+  },
+  "outputs_by": "node",
+  "vars_out": {
+   "pnl": {
+    "status": "success",
+    "mode": "live",
+    "strategy": "Golden Flow",
+    "realized": 50.0,
+    "today_realized": 50.0,
+    "unrealized": 1000.0,
+    "total": 1050.0,
+    "open_quantity": 100.0,
+    "unpriced_legs": 0,
+    "legs": [
+     {
+      "symbol": "SBIN",
+      "exchange": "NSE",
+      "product": "MIS",
+      "quantity": 100.0,
+      "average_price": 500.0,
+      "ltp": 510.0,
+      "realized": 50.0,
+      "today_realized": 50.0,
+      "unrealized": 1000.0
+     }
+    ],
+    "today_total": 1050.0,
+    "undecided_legs": 1
+   }
+  },
+  "conditions_out": {},
+  "logs": [
+   [
+    "info",
+    "Strategy P&L [Golden Flow, Live]: realized=50.0 unrealized=1000.0 total=1050.0 openQty=100.0"
+   ],
+   [
+    "warning",
+    "1 leg(s) from before Live and Sandbox trades were kept apart are included and may hold trades of the other mode. To say which one they were, stop OpenAlgo and run this in the upgrade folder: uv run migrate_strategy_book_modes.py --strategy \"Golden Flow\" --mode live (or --mode sandbox)"
+   ],
+   [
+    "info",
+    "Stored result in variable: pnl"
+   ]
+  ],
+  "next": [
+   "next"
+  ],
+  "error": null
+ },
+ "desktop_expected": {
+  "parity": [
+   "N-strategyPnl-03"
+  ],
+  "why": "The web's line names a command of its upgrade folder; the desktop asks on the Positions page.",
+  "logs": [
+   [
+    "info",
+    "Strategy P&L [Golden Flow, Live]: realized=50.0 unrealized=1000.0 total=1050.0 openQty=100.0"
+   ],
+   [
+    "warning",
+    {
+     "$prefix": "1 leg(s) from before Live and Sandbox trades were kept apart are included and may hold trades of the other mode. "
+    }
+   ],
+   [
+    "info",
+    "Stored result in variable: pnl"
+   ]
+  ]
+ }
+}

@@ -204,6 +204,8 @@ impl Drop for Claim {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::flow::contract::env::CountedLegs;
+    use crate::strategy::RunMode;
     use std::time::Duration;
 
     /// A lane's installed service reaches every later run's context.
@@ -211,17 +213,18 @@ mod tests {
     fn installed_services_reach_new_runs() {
         struct Book;
         impl contract::env::StrategyBook for Book {
-            fn legs(&self, strategy: &str) -> Result<Vec<serde_json::Value>, String> {
-                Ok(vec![serde_json::json!({"strategy": strategy})])
+            fn legs(&self, _: RunMode, strategy: &str) -> Result<CountedLegs, String> {
+                Ok(CountedLegs {
+                    legs: vec![serde_json::json!({"strategy": strategy})],
+                    undecided: 0,
+                })
             }
         }
         let flow = FlowModule::new();
-        assert!(flow.env().strategy_book.legs("s").is_err());
+        let legs = |flow: &FlowModule| flow.env().strategy_book.legs(RunMode::Live, "s");
+        assert!(legs(&flow).is_err());
         flow.install_env(|e| e.strategy_book = Arc::new(Book));
-        assert_eq!(
-            flow.env().strategy_book.legs("s").unwrap()[0]["strategy"],
-            "s"
-        );
+        assert_eq!(legs(&flow).unwrap().legs[0]["strategy"], "s");
     }
 
     #[test]

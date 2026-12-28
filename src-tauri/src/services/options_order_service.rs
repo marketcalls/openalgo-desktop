@@ -58,6 +58,9 @@ fn order_body(req: &Value, leg: &Value, opt: &ResolvedOption, quantity: i64) -> 
 /// (`analyze`). After a chunk whose answer was lost the rest are held back
 /// and answered as `splitorder` answers them (LOG-08 P1-5; the web keeps
 /// sending).
+///
+/// Unlike `splitorder`, the row of a chunk that was placed says the mode it
+/// was sent in (web openalgo#2972).
 async fn place_split(
     ctx: &AppState,
     analyze: bool,
@@ -77,6 +80,10 @@ async fn place_split(
         }
         let r = place_admitted(ctx, &order_body(req, leg, opt, *qty), analyze, false).await;
         rows.record(order_num, &json!(qty), &r);
+    }
+    let placed = rows.results.iter_mut().filter(|r| r["status"] == "success");
+    for row in placed {
+        row["mode"] = json!(if analyze { "analyze" } else { "live" });
     }
     rows
 }

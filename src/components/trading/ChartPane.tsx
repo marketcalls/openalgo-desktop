@@ -134,6 +134,7 @@ import {
   stillHeld,
 } from './dock/chartOrderRows'
 import { cancelDockOrder, closeDockPosition } from './dock/orderActions'
+import { useWithdrawOnSwitch } from './dock/useWithdrawOnSwitch'
 import { PriceScaleMenu } from './PriceScaleMenu'
 import { QuickIntervalBox, useQuickEntry, useSeedBuffer } from './QuickEntry'
 import { Tip } from './Tip'
@@ -527,6 +528,7 @@ export function ChartPane({
   const [removeAll, setRemoveAll] = useState<{ count: number; symbol: string } | null>(null)
   /** An order action from the right-click menu, waiting for the trader to confirm it. */
   const [pendingOrder, setPendingOrder] = useState<ChartOrderAction | null>(null)
+  useWithdrawOnSwitch(pendingOrder !== null, () => setPendingOrder(null))
   /** The dock's books and order actions; null where there is no dock. */
   const orderBridge = useContext(ChartOrderBridgeContext)
 

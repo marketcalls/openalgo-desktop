@@ -7,6 +7,7 @@ use super::clock::{display_seconds, parse_ts, ts};
 use super::config::SandboxConfig;
 use super::core::{blocking, Core};
 use super::db::{OrderRow, PositionRow, TradeRow};
+use super::events::SQUARE_OFF;
 use super::expiry::{is_contract_expired_now, settle_expired};
 use super::funds;
 use super::locks::PositionKey;
@@ -855,7 +856,7 @@ pub(crate) async fn close_position_outcome(
         trigger_price: None,
         price_type: "MARKET".to_string(),
         product: product.to_string(),
-        strategy: "AUTO_SQUARE_OFF".to_string(),
+        strategy: SQUARE_OFF.to_string(),
     };
     let placed = super::placement::place_locked(core, &guard, req, None, None).await?;
     let outcome = close_outcome(

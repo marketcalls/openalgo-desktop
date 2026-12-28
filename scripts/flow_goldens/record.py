@@ -25,7 +25,9 @@ import scenarios_orders  # noqa: E402,F401
 import scenarios_triggers  # noqa: E402,F401
 import scenarios_workflows  # noqa: E402,F401
 
-WEB_COMMIT = "96e5927e5"
+# The commit of the web export read. The strategyPnl goldens are of a later
+# one than the rest (see the README beside the goldens).
+WEB_COMMIT = os.environ.get("FLOW_GOLDENS_COMMIT", "96e5927e5")
 
 # Module loggers other than the executor's (whose lines are the run log):
 # what the web writes to its server log, kept as evidence, never compared.

@@ -135,7 +135,8 @@ const BOOKS: Book[] = [
     read: api.getPositions,
     answer: (s) => ok([position(s)]),
     file: 'positions_2026-12-23.csv',
-    loss: 'NRML,-65,120.5,139.75,-1251.25,',
+    // The empty column is the strategy, which these tests do not read.
+    loss: 'NRML,,-65,120.5,139.75,-1251.25,',
   },
   {
     name: 'Investor Summary',

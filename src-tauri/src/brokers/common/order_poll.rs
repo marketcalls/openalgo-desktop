@@ -189,7 +189,7 @@ pub fn to_update(o: &Order) -> OrderUpdate {
         pending_quantity: i64::from(o.pending_quantity),
         average_price: py_round(o.average_price, 2),
         rejection_reason: rejection_reason(o),
-        still_working: false,
+        ..OrderUpdate::default()
     }
 }
 

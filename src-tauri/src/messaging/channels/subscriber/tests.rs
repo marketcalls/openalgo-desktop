@@ -50,7 +50,12 @@ fn failed() -> Event {
 }
 
 fn gtt_triggered() -> Event {
-    crate::sandbox::events::gtt_triggered("G1", "SBIN", "NSE", "", &[790.0], "77")
+    let order = crate::events::TriggeredOrder {
+        orderid: "77".into(),
+        strategy: "GTT".into(),
+        product: "CNC".into(),
+    };
+    crate::sandbox::events::gtt_triggered("G1", "SBIN", "NSE", "", &[790.0], order)
 }
 
 async fn wait_for(count: impl Fn() -> usize, n: usize) {
@@ -158,7 +163,7 @@ async fn a_failing_channel_does_not_stop_the_others() {
         symbol: "SBIN".into(),
         exchange: "NSE".into(),
         trigger_id: "G9".into(),
-        triggered_order_id: String::new(),
+        triggered: None,
     });
     wait_for(|| p.count(), 1).await;
     assert!(p.url(0).starts_with("https://discord.com/"));

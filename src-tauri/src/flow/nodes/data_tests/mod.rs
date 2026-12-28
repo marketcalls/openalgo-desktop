@@ -5,7 +5,8 @@
 //! analyzer and live mode (`app`), and the details the goldens leave open
 //! (decision 35): defaults and stored failures (`defaults`), the Margin
 //! node's choices (`margin`), the history nodes' bars and wording (`bars`)
-//! and the web's server-log lines (`server_log`).
+//! and the web's server-log lines (`server_log`), and the P&L node over the
+//! app's strategy book in each mode (`strategy_modes`).
 
 mod app;
 mod bars;
@@ -17,4 +18,5 @@ mod margin;
 mod nodes;
 mod pnl;
 mod server_log;
+mod strategy_modes;
 mod support;

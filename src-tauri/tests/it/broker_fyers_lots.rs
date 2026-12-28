@@ -226,7 +226,7 @@ async fn a_smart_order_and_a_close_count_the_position_in_units() {
     // One lot more, then out of both.
     app.post("/api/v1/placesmartorder", smart(300)).await;
     app.post("/api/v1/placesmartorder", smart(0)).await;
-    let reply = ui_order_service::close_position(&app.ctx, CRUDE, "MCX", "NRML").await;
+    let reply = ui_order_service::close_position(&app.ctx, CRUDE, "MCX", "NRML", None).await;
     assert_eq!(reply.body["status"], "success", "{}", reply.body);
     let orders: Vec<(Value, Value)> = app
         .fake

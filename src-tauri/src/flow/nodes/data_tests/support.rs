@@ -2,11 +2,12 @@
 
 use crate::clock::ManualClock;
 use crate::flow::contract::client::fake::FakeFlowClient;
-use crate::flow::contract::env::{NodeEnv, StrategyBook, TradingCalendar};
+use crate::flow::contract::env::{CountedLegs, NodeEnv, StrategyBook, TradingCalendar};
 use crate::flow::contract::node::{NodeCtx, NodeCtxParts, NodeOutcome};
 use crate::flow::contract::subscriptions::Subscriptions;
 use crate::flow::contract::vars::DEFAULT_BOUNDARY;
 use crate::flow::nodes::{data, NodeRegistry};
+use crate::strategy::RunMode;
 use chrono::{DateTime, NaiveDateTime, TimeZone, Utc};
 use chrono_tz::Asia::Kolkata;
 use serde_json::{Map, Value};
@@ -84,12 +85,10 @@ pub fn logs(ctx: &NodeCtx) -> Vec<(String, String)> {
 pub struct FakeBook(pub Result<Vec<Value>, String>);
 
 impl StrategyBook for FakeBook {
-    fn legs(&self, strategy: &str) -> Result<Vec<Value>, String> {
-        let legs = self.0.clone()?;
-        Ok(legs
-            .into_iter()
-            .filter(|l| l.get("strategy").and_then(Value::as_str) == Some(strategy))
-            .collect())
+    fn legs(&self, _: RunMode, strategy: &str) -> Result<CountedLegs, String> {
+        let mut legs = self.0.clone()?;
+        legs.retain(|l| l.get("strategy").and_then(Value::as_str) == Some(strategy));
+        Ok(CountedLegs { legs, undecided: 0 })
     }
 }
 

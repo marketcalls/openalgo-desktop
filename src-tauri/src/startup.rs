@@ -4,7 +4,7 @@
 //! window or any Tauri type.
 
 use crate::state::{self, AppState};
-use crate::{agent, feed, server, services, session};
+use crate::{agent, feed, server, services, session, strategy};
 use std::sync::Arc;
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
@@ -96,6 +96,9 @@ pub(crate) async fn start_services(ctx: &Arc<AppState>) -> Started {
     // tasks, stopped by `AppState::shutdown`).
     let started = ctx.strategy.start().await;
     tracing::debug!("Strategy module started: {}", started);
+    // Once: which of an older version's strategy positions were Live and
+    // which Sandbox (an owned task).
+    strategy::book::sort_undecided(ctx);
     // OpenScript schedules (an owned task, stopped at shutdown).
     ctx.trading.start(ctx.now(), &ctx.sqlite);
     // Chartink intraday square-offs (owned task).

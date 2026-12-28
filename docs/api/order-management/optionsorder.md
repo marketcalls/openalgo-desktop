@@ -118,7 +118,7 @@ In analyzer mode the same answer also carries `"mode": "analyze"`.
 
 ## Sample API Response (Split Into Chunks, Analyzer Mode)
 
-With `splitsize`, the answer has `results`, `split_size` and `total_quantity` instead of `orderid`.
+With `splitsize`, the answer has `results`, `split_size` and `total_quantity` instead of `orderid`. Each row that was placed says the `mode` it was sent in, `analyze` or `live`.
 
 ```json
 {
@@ -128,12 +128,14 @@ With `splitsize`, the answer has `results`, `split_size` and `total_quantity` in
   "option_type": "CE",
   "results": [
     {
+      "mode": "analyze",
       "order_num": 1,
       "orderid": "26100341149649",
       "quantity": 65,
       "status": "success"
     },
     {
+      "mode": "analyze",
       "order_num": 2,
       "orderid": "26100359455808",
       "quantity": 65,
@@ -199,7 +201,7 @@ Numbers may be sent as JSON numbers or numeric strings. Any other field is refus
 | underlying_ltp | number | The underlying price used to pick the strike |
 | offset | string | The offset you sent |
 | option_type | string | `CE` or `PE` |
-| results | array | With `splitsize`: one entry per chunk, `{order_num, quantity, status, orderid}` or `{order_num, quantity, status, message}` |
+| results | array | With `splitsize`: one entry per chunk, `{order_num, quantity, status, orderid, mode}` or `{order_num, quantity, status, message}` |
 | split_size | number | With `splitsize`: the chunk size |
 | total_quantity | number | With `splitsize`: the quantity asked for |
 | mode | string | `analyze` in analyzer mode; absent in live mode |

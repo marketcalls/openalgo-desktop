@@ -55,7 +55,7 @@ the gate wait, "Stopping this branch") is part of every golden.
 | `workflow`, `webhook`, `api_key` | workflow goldens: the stored workflow, the trigger payload, whether the run has an API key |
 | `special` | workflow goldens the harness cannot run without the app: `already_running`, `workflow_missing`, `no_execution_record` |
 | `run_context` | `{"trigger": "price_alert"}`: the run was started by the price monitor (a trusted flag, never a payload field; N-priceAlert-04) |
-| `env` | what the node reads besides the client: `master_contract` rows (lot sizes; `"unreadable"` = the read fails), `strategy_book` legs (or `{"unavailable": msg}`), `feed` (`username`, `broker`, `connect_error`, `subscribe_error`, `ticks` delivered after subscribing, `unsubscribe_error`, `unsubscribe_raise`, `verify_raise`), `http` (`resolve`: host to the addresses the destination check sees; `response`: what the stub answers; `record_headers`), `calendar_holidays` (holiday entries per year; `"unavailable"` or `"raise"`) |
+| `env` | what the node reads besides the client: `master_contract` rows (lot sizes; `"unreadable"` = the read fails), `strategy_book` legs (or `{"unavailable": msg}`), each of the mode it names in `mode` (`live`, `sandbox` or `undecided`; without one it counts in both), `feed` (`username`, `broker`, `connect_error`, `subscribe_error`, `ticks` delivered after subscribing, `unsubscribe_error`, `unsubscribe_raise`, `verify_raise`), `http` (`resolve`: host to the addresses the destination check sees; `response`: what the stub answers; `record_headers`), `calendar_holidays` (holiday entries per year; `"unavailable"` or `"raise"`) |
 | `script` | the client's replies in call order, `{endpoint, reply}`, each reply in the shape the web client hands a node (`_handle_response`: `{"status": "success", ...}` or `{"status": "error", "error": msg, "code": http}`). Scripted as the desktop's `FakeFlowClient` answers: queued per endpoint, the last one repeats, an endpoint with no script answers `{"status": "error", "error": "No reply was scripted for this call", "code": 500}`. A reply `{"$raise": msg}` is a service that raised (web evidence only: the desktop client never raises, parity CL-26) |
 | `alert_reply` | what every Telegram/WhatsApp send answers (`null`: `{"status": "success", "data": {"message": "Alert queued successfully"}}`) |
 | `expected` | what the web did (below) |
@@ -155,6 +155,12 @@ web-defect fixes are `fixes.py`.
     git -C <web> archive 96e5927e5 services database utils blueprints restx_api subscribers sandbox broker/__init__.py docs/prompt .claude/skills/flow-builder | tar -x -C scripts/flow_goldens/web
     <web>/.venv/bin/python -I scripts/flow_goldens/record.py tests/fixtures/web/flow/goldens
     python3 scripts/flow_goldens/sentences.py tests/fixtures/web/flow/goldens scripts/flow_goldens/web <parity.md>
+
+The `strategyPnl` goldens are of web commit `7ac002ca3`, which keeps the
+strategy book of Live and Sandbox apart and reads the position book first.
+To record them again, export that commit to a folder of its own:
+
+    FLOW_GOLDENS_WEB=<export> FLOW_GOLDENS_COMMIT=7ac002ca3 <web>/.venv/bin/python -I scripts/flow_goldens/record.py tests/fixtures/web/flow/goldens strategyPnl
 
 Recording twice gives byte-identical files. `sentences.py` lists every
 run-time sentence of the executor that no golden shows; at this recording

@@ -10,6 +10,8 @@ use crate::brokers::types::AuthToken;
 use crate::brokers::{Broker, BrokerRegistry};
 use crate::sandbox::{OrderRequest, Quote};
 use crate::state::testing::{build, TestCtx};
+use crate::strategy::book::{BookFill, BookOrder, StrategyBook, StrategyLeg};
+use crate::strategy::RunMode;
 use chrono::TimeZone;
 use rusqlite::params;
 use rust_decimal_macros::dec;
@@ -99,10 +101,43 @@ fn populate_previous_build(t: &TestCtx) {
         })
         .unwrap();
     let book = &t.ctx.strategy.book;
-    assert!(book
-        .record_order_tag("K1", "u", "swing", "HFCL-BE", "NSE", "CNC")
-        .unwrap());
-    book.apply_fill("K1", 100.0, 250.0, "BUY").unwrap().unwrap();
+    let contract = ["HFCL-BE", "NSE", "CNC"];
+    trade(book, ("K1", "swing"), contract, ("BUY", 100.0, 250.0));
+}
+
+/// A strategy's order in one contract, filled whole.
+fn trade(
+    book: &StrategyBook,
+    (orderid, strategy): (&str, &str),
+    [symbol, exchange, product]: [&str; 3],
+    (action, quantity, price): (&str, f64, f64),
+) {
+    book.record_order(&BookOrder {
+        orderid,
+        mode: RunMode::Sandbox,
+        user_id: "u",
+        strategy,
+        symbol,
+        exchange,
+        product,
+    })
+    .unwrap();
+    book.apply_fill(&BookFill {
+        orderid,
+        mode: RunMode::Sandbox,
+        filled_quantity: quantity,
+        average_price: price,
+        action,
+        completes_order: true,
+    })
+    .unwrap()
+    .unwrap();
+}
+
+fn legs_of(book: &StrategyBook, strategy: &str) -> Vec<StrategyLeg> {
+    book.counted_legs(RunMode::Sandbox, Some(strategy))
+        .unwrap()
+        .0
 }
 
 fn sandbox_symbols(t: &TestCtx, table: &str) -> Vec<String> {
@@ -172,18 +207,13 @@ async fn held_quantities_follow_the_stock_to_its_base_symbol() {
     assert_eq!(status, "complete", "{reason:?}");
 
     let book = &t.ctx.strategy.book;
-    assert!(book
-        .record_order_tag("K2", "u", "swing", "HFCL", "NSE", "CNC")
-        .unwrap());
-    let leg = book
-        .apply_fill("K2", 100.0, 260.0, "SELL")
-        .unwrap()
-        .unwrap();
-    assert_eq!(leg["symbol"], "HFCL");
-    assert_eq!(leg["quantity"], 0.0, "{leg}");
-    assert_eq!(leg["realized_pnl"], 1000.0, "{leg}");
-    let legs = book.get_strategy_legs(Some("u"), Some("swing")).unwrap();
+    let contract = ["HFCL", "NSE", "CNC"];
+    trade(book, ("K2", "swing"), contract, ("SELL", 100.0, 260.0));
+    let legs = legs_of(book, "swing");
     assert_eq!(legs.len(), 1, "{legs:?}");
+    assert_eq!(legs[0].symbol, "HFCL");
+    assert_eq!(legs[0].quantity, 0.0, "{legs:?}");
+    assert_eq!(legs[0].realized_pnl, 1000.0, "{legs:?}");
 }
 
 /// The stored master's load moves too, so a row written under the old
@@ -199,13 +229,8 @@ async fn loading_the_stored_master_moves_what_the_download_missed() {
     t.ctx.clear_symbol_cache();
     assert_eq!(load_cached(&t.ctx, "zerodha").await.unwrap(), 5);
     assert_eq!(sandbox_symbols(&t, "sandbox_holdings"), ["HFCL"]);
-    let legs = t
-        .ctx
-        .strategy
-        .book
-        .get_strategy_legs(Some("u"), Some("swing"))
-        .unwrap();
-    assert_eq!(legs[0]["symbol"], "HFCL", "{legs:?}");
+    let legs = legs_of(&t.ctx.strategy.book, "swing");
+    assert_eq!(legs[0].symbol, "HFCL", "{legs:?}");
 }
 
 /// Angel's master as the strike text leaves it now (web openalgo#2515):
@@ -276,10 +301,8 @@ async fn held_quantities_follow_an_option_to_its_strike_as_written() {
         })
         .unwrap();
     let book = &t.ctx.strategy.book;
-    assert!(book
-        .record_order_tag("K1", "u", "sail", "SAIL29DEC261005CE", "BFO", "NRML")
-        .unwrap());
-    book.apply_fill("K1", 100.0, 2.5, "BUY").unwrap().unwrap();
+    let contract = ["SAIL29DEC261005CE", "BFO", "NRML"];
+    trade(book, ("K1", "sail"), contract, ("BUY", 100.0, 2.5));
 
     download(&t.ctx, &angel, &AuthToken::new("t"))
         .await
@@ -290,8 +313,8 @@ async fn held_quantities_follow_an_option_to_its_strike_as_written() {
         ["EURUSD29DEC261.05CE"]
     );
     assert_eq!(sandbox_symbols(&t, "sandbox_gtt"), ["SAIL29DEC26100.05CE"]);
-    let legs = book.get_strategy_legs(Some("u"), Some("sail")).unwrap();
-    assert_eq!(legs[0]["symbol"], "SAIL29DEC26100.05CE", "{legs:?}");
+    let legs = legs_of(book, "sail");
+    assert_eq!(legs[0].symbol, "SAIL29DEC26100.05CE", "{legs:?}");
 }
 
 /// AliceBlue's master from its own list (#273), read on 24 December 2026.
@@ -348,12 +371,8 @@ async fn held_quantities_follow_aliceblues_contracts_to_their_symbols() {
         })
         .unwrap();
     let book = &t.ctx.strategy.book;
-    assert!(book
-        .record_order_tag("K1", "u", "sensex", "SENSEX28thJAN27FUT", "BFO", "NRML")
-        .unwrap());
-    book.apply_fill("K1", 25.0, 85000.0, "BUY")
-        .unwrap()
-        .unwrap();
+    let contract = ["SENSEX28thJAN27FUT", "BFO", "NRML"];
+    trade(book, ("K1", "sensex"), contract, ("BUY", 25.0, 85000.0));
 
     download(&t.ctx, &aliceblue, &AuthToken::new("t"))
         .await
@@ -368,6 +387,6 @@ async fn held_quantities_follow_aliceblues_contracts_to_their_symbols() {
             "APLAPOLLO31stDEC1340CE",
         ]
     );
-    let legs = book.get_strategy_legs(Some("u"), Some("sensex")).unwrap();
-    assert_eq!(legs[0]["symbol"], "SENSEX28JAN27FUT", "{legs:?}");
+    let legs = legs_of(book, "sensex");
+    assert_eq!(legs[0].symbol, "SENSEX28JAN27FUT", "{legs:?}");
 }

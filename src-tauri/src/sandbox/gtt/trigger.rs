@@ -3,6 +3,7 @@
 //! and the active legs are checked against each price.
 
 use super::{active_legs, get_gtt, get_leg, leg_is_triggered_by, legs_of, GttRow, LegRow};
+use crate::events::TriggeredOrder;
 use crate::sandbox::clock::{gtt_ts, ts};
 use crate::sandbox::config::SandboxConfig;
 use crate::sandbox::core::{blocking, Core};
@@ -137,7 +138,7 @@ async fn record_fired(
     core: &Arc<Core>,
     gtt: &GttRow,
     leg_id: i64,
-    orderid: String,
+    order: TriggeredOrder,
     price: Decimal,
 ) -> SbResult<bool> {
     let gtt_id = gtt.gtt_id.clone();
@@ -150,7 +151,7 @@ async fn record_fired(
             tx.execute(
                 "UPDATE sandbox_gtt_legs SET leg_status = 'triggered', triggered_order_id = ?1,
                            claimed_at = NULL, updated_at = ?2 WHERE id = ?3",
-                params![orderid, now, leg_id],
+                params![order.orderid, now, leg_id],
             )?;
             if two_leg {
                 tx.execute(
@@ -169,12 +170,12 @@ async fn record_fired(
                 &g2.exchange,
                 g2.strategy.as_deref().unwrap_or(""),
                 &prices,
-                &orderid,
+                order.clone(),
             ));
             Ok(())
         })?;
         c.publish(outbox);
-        tracing::info!("Sandbox GTT {} fired at {}; order {}", gtt_id, price, orderid);
+        tracing::info!("Sandbox GTT {} fired at {}; order {}", gtt_id, price, order.orderid);
         Ok(true)
     })
     .await
@@ -265,11 +266,19 @@ pub(crate) async fn fire(core: &Arc<Core>, leg_id: i64, price: Decimal) -> SbRes
     };
 
     let req = leg_order(&gtt, &leg);
+    let (strategy, product) = (req.strategy.clone(), req.product.clone());
     let placed = placement::place_locked(core, &guard, req, None, Some(leg.id)).await;
     drop(guard);
     let gtt_id = gtt.gtt_id.clone();
     match placed {
-        Ok(p) => record_fired(core, &gtt, leg_id, p.orderid.clone(), price).await,
+        Ok(p) => {
+            let order = TriggeredOrder {
+                orderid: p.orderid.clone(),
+                strategy,
+                product,
+            };
+            record_fired(core, &gtt, leg_id, order, price).await
+        }
         Err(e) => {
             tracing::warn!("Sandbox GTT {} leg order refused: {}", gtt_id, e.message);
             restore_after_refusal(core, gtt_id, leg_id, released).await

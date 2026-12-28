@@ -46,6 +46,11 @@ scenarios that name an automated test; the others are tagged
 | FR-ACC-18 | `src-tauri/src/services/pnl_capital.rs` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-19 | `src/lib/utils.ts` | [account](../bdd/account.feature) | 1 of 1 |
 | FR-ACC-20 | `src/hooks/useRequestGeneration.ts` | [account](../bdd/account.feature), [gtt_orders](../bdd/gtt_orders.feature) | 3 of 3 |
+| FR-ACC-21 | `src-tauri/src/services/position_strategies_service.rs` | [account](../bdd/account.feature) | 4 of 4 |
+| FR-ACC-22 | `src/components/books-a/useCloseQuestion.ts` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-23 | `src-tauri/src/services/ui_order_service.rs` | [account](../bdd/account.feature) | 1 of 1 |
+| FR-ACC-24 | `src-tauri/src/strategy/book/mod.rs` | [account](../bdd/account.feature) | 3 of 3 |
+| FR-ACC-25 | `src-tauri/src/strategy/book/undecided.rs` | [account](../bdd/account.feature) | 1 of 1 |
 
 ## [The Agent, the chart Assistant and MCP](agent-and-mcp.md)
 
@@ -195,9 +200,9 @@ scenarios that name an automated test; the others are tagged
 | FR-CHT-04 | `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 0 of 1 |
 | FR-CHT-05 | `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 2 of 2 |
 | FR-CHT-06 | `src/lib/trading/semiAutoQueue.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
-| FR-CHT-07 | `src/components/trading/ChartPane.tsx`, `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 3 of 3 |
+| FR-CHT-07 | `src/components/trading/ChartPane.tsx`, `src/components/trading/dock/useWithdrawOnSwitch.ts`, `src/lib/trading/terminal.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 4 of 4 |
 | FR-CHT-08 | `src/components/trading/ChartPane.tsx` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
-| FR-CHT-09 | `src/components/trading/dock/orderActions.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
+| FR-CHT-09 | `src/components/trading/dock/orderActions.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 2 of 2 |
 | FR-CHT-10 | `src/lib/chart/layouts.tsx` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-11 | `src/lib/trading/workspaceTransition.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
 | FR-CHT-12 | `src/lib/trading/timeframeFeed.ts` | [charting_terminal](../bdd/charting_terminal.feature) | 1 of 1 |
@@ -262,6 +267,7 @@ scenarios that name an automated test; the others are tagged
 | FR-FLOW-29 | `src-tauri/src/flow/service/transfer.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-30 | `src-tauri/src/flow/store/workflows.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 | FR-FLOW-31 | `src/components/desktop/FlowRunNow.tsx` | [flow](../bdd/flow.feature) | 2 of 2 |
+| FR-FLOW-32 | `src-tauri/src/flow/nodes/books.rs` | [flow](../bdd/flow.feature) | 1 of 1 |
 
 ## [Historify](historify.md)
 

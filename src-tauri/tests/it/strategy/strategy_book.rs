@@ -4,7 +4,10 @@ use super::*;
 use openalgo_desktop_lib::clock::ManualClock;
 use openalgo_desktop_lib::db::sqlite::SqliteDb;
 use openalgo_desktop_lib::events::{Event, Mode, OrderMeta, OrderUpdate};
-use openalgo_desktop_lib::strategy::book::StrategyBook;
+use openalgo_desktop_lib::strategy::book::{
+    BookFill, BookOrder, Booked, StrategyBook, StrategyLeg,
+};
+use openalgo_desktop_lib::strategy::RunMode;
 use std::sync::Arc;
 
 fn placed(orderid: &str, strategy: &str) -> Event {
@@ -28,6 +31,7 @@ fn placed(orderid: &str, strategy: &str) -> Event {
 
 fn fill(orderid: &str, action: &str, qty: i64, price: f64, status: &str) -> Event {
     Event::OrderUpdate(OrderUpdate {
+        mode: Mode::Live.as_str().into(),
         orderid: orderid.into(),
         action: action.into(),
         order_status: status.into(),
@@ -37,12 +41,40 @@ fn fill(orderid: &str, action: &str, qty: i64, price: f64, status: &str) -> Even
     })
 }
 
-async fn legs(a: &App) -> Vec<Value> {
-    a.ctx
-        .strategy
-        .book
-        .get_strategy_legs(None, Some("MyAlgo"))
-        .unwrap()
+/// The Live legs of MyAlgo.
+fn legs(book: &StrategyBook) -> Vec<StrategyLeg> {
+    book.counted_legs(RunMode::Live, Some("MyAlgo")).unwrap().0
+}
+
+/// Remember a Live order of MyAlgo.
+fn tag(book: &StrategyBook, orderid: &str) -> openalgo_desktop_lib::error::Result<bool> {
+    book.record_order(&BookOrder {
+        orderid,
+        mode: RunMode::Live,
+        user_id: "",
+        strategy: "MyAlgo",
+        symbol: "SBIN",
+        exchange: "NSE",
+        product: "MIS",
+    })
+}
+
+/// Book a Live fill.
+fn book_fill(
+    book: &StrategyBook,
+    orderid: &str,
+    quantity: f64,
+    price: f64,
+    action: &str,
+) -> openalgo_desktop_lib::error::Result<Option<Booked>> {
+    book.apply_fill(&BookFill {
+        orderid,
+        mode: RunMode::Live,
+        filled_quantity: quantity,
+        average_price: price,
+        action,
+        completes_order: true,
+    })
 }
 
 #[tokio::test]
@@ -51,60 +83,58 @@ async fn tags_and_fills_book_a_position_per_strategy() {
     a.ctx.bus.publish(placed("O1", "MyAlgo"));
     a.ctx.bus.publish(fill("O1", "BUY", 10, 500.0, "complete"));
     let book = a.ctx.strategy.book.clone();
-    assert!(
-        a.until(|| book.get_strategy_legs(None, Some("MyAlgo")).unwrap().len() == 1)
-            .await
-    );
-    let l = &legs(&a).await[0];
-    assert_eq!(
-        (l["quantity"].as_f64(), l["average_price"].as_f64()),
-        (Some(10.0), Some(500.0))
-    );
+    assert!(a.until(|| legs(&book).len() == 1).await);
+    let l = &legs(&book)[0];
+    assert_eq!((l.quantity, l.average_price), (10.0, 500.0));
     // A duplicate fill books nothing; the closing fill realizes.
     a.ctx.bus.publish(fill("O1", "BUY", 10, 500.0, "complete"));
     a.ctx.bus.publish(placed("O2", "MyAlgo"));
     a.ctx.bus.publish(fill("O2", "SELL", 10, 510.0, "complete"));
-    assert!(
-        a.until(|| book.get_strategy_legs(None, Some("MyAlgo")).unwrap()[0]["quantity"] == 0.0)
-            .await
-    );
-    let l = &legs(&a).await[0];
-    assert_eq!(l["realized_pnl"].as_f64(), Some(100.0));
+    assert!(a.until(|| legs(&book)[0].quantity == 0.0).await);
+    let l = &legs(&book)[0];
+    assert_eq!(l.realized_pnl, 100.0);
 }
 
 #[tokio::test]
 async fn a_fill_that_beats_its_tag_is_buffered_and_drained() {
     let a = app();
     let book = &a.ctx.strategy.book;
-    assert!(book.apply_fill("O9", 5.0, 100.0, "BUY").unwrap().is_none());
+    assert!(book_fill(book, "O9", 5.0, 100.0, "BUY").unwrap().is_none());
     assert_eq!(book.pending_fill_count().unwrap(), 1);
-    book.record_order_tag("O9", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
+    tag(book, "O9").unwrap();
     assert_eq!(book.pending_fill_count().unwrap(), 0);
-    let l = book.get_strategy_legs(None, Some("MyAlgo")).unwrap();
-    assert_eq!(l[0]["quantity"].as_f64(), Some(5.0));
+    let l = legs(book);
+    assert_eq!(l[0].quantity, 5.0);
 }
 
 #[tokio::test]
 async fn partials_are_priced_from_the_change_in_notional() {
     let a = app();
     let book = &a.ctx.strategy.book;
-    book.record_order_tag("P1", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
-    book.apply_fill("P1", 4.0, 100.0, "BUY").unwrap();
-    book.apply_fill("P1", 10.0, 103.0, "BUY").unwrap(); // last 6 at 105
-    let l = book.get_strategy_legs(None, Some("MyAlgo")).unwrap();
-    assert!((l[0]["average_price"].as_f64().unwrap() - 103.0).abs() < 1e-9);
-    assert_eq!(l[0]["quantity"].as_f64(), Some(10.0));
+    tag(book, "P1").unwrap();
+    book_fill(book, "P1", 4.0, 100.0, "BUY").unwrap();
+    book_fill(book, "P1", 10.0, 103.0, "BUY").unwrap(); // last 6 at 105
+    let l = legs(book);
+    assert!((l[0].average_price - 103.0).abs() < 1e-9);
+    assert_eq!(l[0].quantity, 10.0);
 }
 
 #[tokio::test]
 async fn an_untagged_order_never_books() {
     let a = app();
     let book = &a.ctx.strategy.book;
-    book.record_order_tag("T1", "", "", "SBIN", "NSE", "MIS")
-        .unwrap();
-    assert!(book.get_strategy_legs(None, None).unwrap().is_empty());
+    let untagged = BookOrder {
+        orderid: "T1",
+        mode: RunMode::Live,
+        user_id: "",
+        strategy: "",
+        symbol: "SBIN",
+        exchange: "NSE",
+        product: "MIS",
+    };
+    assert!(!book.record_order(&untagged).unwrap());
+    book_fill(book, "T1", 10.0, 100.0, "BUY").unwrap();
+    assert!(book.counted_legs(RunMode::Live, None).unwrap().0.is_empty());
 }
 
 // ------------------------------------------------- crash atomicity (DB-02)
@@ -135,56 +165,45 @@ fn fail_watermark(db: &SqliteDb, on: bool) {
 
 /// `(quantity, realized_pnl)` of the one MyAlgo leg, if any.
 fn leg_of(book: &StrategyBook) -> Option<(f64, f64)> {
-    book.get_strategy_legs(None, Some("MyAlgo"))
-        .unwrap()
-        .first()
-        .map(|l| {
-            (
-                l["quantity"].as_f64().unwrap(),
-                l["realized_pnl"].as_f64().unwrap(),
-            )
-        })
+    legs(book).first().map(|l| (l.quantity, l.realized_pnl))
 }
 
 #[tokio::test]
 async fn a_fill_replayed_after_a_failed_watermark_is_booked_once() {
     let (book, db, _dir) = bare_book();
-    book.record_order_tag("F1", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
+    tag(&book, "F1").unwrap();
     fail_watermark(&db, true);
-    assert!(book.apply_fill("F1", 10.0, 100.0, "BUY").is_err());
+    assert!(book_fill(&book, "F1", 10.0, 100.0, "BUY").is_err());
     // The position write rolled back with the watermark.
     assert_eq!(leg_of(&book), None);
     fail_watermark(&db, false);
     // The same fill again (a replay after restart): booked exactly once.
-    book.apply_fill("F1", 10.0, 100.0, "BUY").unwrap();
+    book_fill(&book, "F1", 10.0, 100.0, "BUY").unwrap();
     assert_eq!(leg_of(&book), Some((10.0, 0.0)));
 
     // A partial close under the same fault: P&L is realized once too.
-    book.record_order_tag("F2", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
+    tag(&book, "F2").unwrap();
     fail_watermark(&db, true);
-    assert!(book.apply_fill("F2", 4.0, 110.0, "SELL").is_err());
+    assert!(book_fill(&book, "F2", 4.0, 110.0, "SELL").is_err());
     assert_eq!(leg_of(&book), Some((10.0, 0.0)));
     fail_watermark(&db, false);
-    book.apply_fill("F2", 4.0, 110.0, "SELL").unwrap();
+    book_fill(&book, "F2", 4.0, 110.0, "SELL").unwrap();
     assert_eq!(leg_of(&book), Some((6.0, 40.0)));
 }
 
 #[tokio::test]
 async fn a_buffered_fill_whose_drain_fails_is_booked_once_on_the_next_drain() {
     let (book, db, _dir) = bare_book();
-    assert!(book.apply_fill("D1", 10.0, 100.0, "BUY").unwrap().is_none());
+    assert!(book_fill(&book, "D1", 10.0, 100.0, "BUY")
+        .unwrap()
+        .is_none());
     fail_watermark(&db, true);
-    assert!(book
-        .record_order_tag("D1", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .is_err());
+    assert!(tag(&book, "D1").is_err());
     // Nothing booked, and the buffered fill is still there to drain.
     assert_eq!(leg_of(&book), None);
     assert_eq!(book.pending_fill_count().unwrap(), 1);
     fail_watermark(&db, false);
-    book.record_order_tag("D1", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
+    tag(&book, "D1").unwrap();
     assert_eq!(book.pending_fill_count().unwrap(), 0);
     assert_eq!(leg_of(&book), Some((10.0, 0.0)));
 }
@@ -192,7 +211,7 @@ async fn a_buffered_fill_whose_drain_fails_is_booked_once_on_the_next_drain() {
 #[tokio::test]
 async fn a_failed_pending_row_delete_rolls_the_fill_back_with_it() {
     let (book, db, _dir) = bare_book();
-    assert!(book.apply_fill("D2", 5.0, 100.0, "BUY").unwrap().is_none());
+    assert!(book_fill(&book, "D2", 5.0, 100.0, "BUY").unwrap().is_none());
     db.conn()
         .unwrap()
         .execute_batch(
@@ -200,9 +219,7 @@ async fn a_failed_pending_row_delete_rolls_the_fill_back_with_it() {
              BEGIN SELECT RAISE(ABORT, 'injected fault'); END;",
         )
         .unwrap();
-    assert!(book
-        .record_order_tag("D2", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .is_err());
+    assert!(tag(&book, "D2").is_err());
     // The position, the watermark and the buffered row moved together.
     assert_eq!(leg_of(&book), None);
     assert_eq!(book.pending_fill_count().unwrap(), 1);
@@ -210,8 +227,7 @@ async fn a_failed_pending_row_delete_rolls_the_fill_back_with_it() {
         .unwrap()
         .execute_batch("DROP TRIGGER fail_drain;")
         .unwrap();
-    book.record_order_tag("D2", "", "MyAlgo", "SBIN", "NSE", "MIS")
-        .unwrap();
+    tag(&book, "D2").unwrap();
     assert_eq!(leg_of(&book), Some((5.0, 0.0)));
     assert_eq!(book.pending_fill_count().unwrap(), 0);
 }

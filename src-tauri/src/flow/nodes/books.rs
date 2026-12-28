@@ -4,15 +4,17 @@
 //! and the strategy book the app installs for it.
 //!
 //! The books go through `/api/v1`, so in analyzer mode they answer from the
-//! sandbox, as the web's services do. Strategy P&L reads the per-strategy
-//! book (`strategy/book.rs`) for realized P&L and cost, and one position
-//! book read for live prices.
+//! sandbox, as the web's services do. Strategy P&L reads one position book
+//! for live prices and to know which mode it answered from, and the
+//! per-strategy book (`strategy/book/`) of that mode for realized P&L and
+//! cost.
 
 use crate::agent::tools::numbers::py_round;
 use crate::flow::contract::client::Margin;
-use crate::flow::contract::env::StrategyBook;
+use crate::flow::contract::env::{CountedLegs, StrategyBook};
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome, WARNING};
 use crate::flow::contract::pyfmt;
+use crate::strategy::RunMode;
 use async_trait::async_trait;
 use serde_json::{json, Map, Value};
 use std::sync::Arc;
@@ -95,23 +97,35 @@ impl FlowNode for StrategyPnlNode {
             return NodeOutcome::result(result);
         }
         let shown = |k: &str| pyfmt::str(result.get(k).unwrap_or(&Value::Null));
+        let sandbox = result.get("mode").and_then(Value::as_str) == Some("sandbox");
         ctx.info(format!(
-            "Strategy P&L [{}]: realized={} unrealized={} total={} openQty={}",
+            "Strategy P&L [{}, {}]: realized={} unrealized={} total={} openQty={}",
             strategy,
+            if sandbox { "Sandbox" } else { "Live" },
             shown("realized"),
             shown("unrealized"),
             shown("total"),
             shown("open_quantity")
         ));
-        let unpriced = result
-            .get("unpriced_legs")
-            .and_then(Value::as_i64)
-            .unwrap_or(0);
+        let counted = |k: &str| result.get(k).and_then(Value::as_i64).unwrap_or(0);
+        let unpriced = counted("unpriced_legs");
         if unpriced != 0 {
             ctx.log(
                 format!(
                     "{} open leg(s) had no live price and were excluded from unrealized P&L",
                     unpriced
+                ),
+                WARNING,
+            );
+        }
+        let undecided = counted("undecided_legs");
+        if undecided != 0 {
+            ctx.log(
+                format!(
+                    "{} leg(s) from before Live and Sandbox trades were kept apart are included \
+                     and may hold trades of the other mode. To say which one they were, open the \
+                     Positions page and answer the question about \"{}\" there.",
+                    undecided, strategy
                 ),
                 WARNING,
             );
@@ -124,20 +138,12 @@ impl FlowNode for StrategyPnlNode {
 /// `get_strategy_pnl(client, strategy)`: the book's legs marked against one
 /// position book read. An unreadable book or position book is an error, never
 /// a P&L of zero an exit trigger would act on.
+///
+/// The mode is the one the position book answered from: the sandbox marks its
+/// answers "analyze" and a broker's carries no mode. Reading OpenAlgo's
+/// setting again here could price one mode's legs from the other's book when
+/// it is switched between the two reads.
 async fn strategy_pnl(ctx: &NodeCtx, strategy: &str) -> Value {
-    let book = ctx.env.strategy_book.clone();
-    let wanted = strategy.to_string();
-    let legs = match tokio::task::spawn_blocking(move || book.legs(&wanted)).await {
-        Ok(Ok(legs)) => legs,
-        Ok(Err(e)) => {
-            tracing::error!("Strategy P&L unavailable: {}", e);
-            return json!({"status": "error", "message": format!("Strategy book unavailable: {}", e)});
-        }
-        Err(e) => {
-            tracing::error!("Strategy P&L unavailable: {}", e);
-            return json!({"status": "error", "message": "Strategy book unavailable: Could not read the strategy book"});
-        }
-    };
     let positions = ctx.client.positionbook().await;
     if positions.get("status").and_then(Value::as_str) == Some("error") {
         let message = ["error", "message"]
@@ -151,15 +157,36 @@ async fn strategy_pnl(ctx: &NodeCtx, strategy: &str) -> Value {
             "message": format!("Position book unavailable, cannot value open legs: {}", message),
         });
     }
+    let sandbox = positions.get("mode").and_then(Value::as_str) == Some("analyze");
+    let mode = if sandbox {
+        RunMode::Sandbox
+    } else {
+        RunMode::Live
+    };
+    let book = ctx.env.strategy_book.clone();
+    let wanted = strategy.to_string();
+    let read = tokio::task::spawn_blocking(move || book.legs(mode, &wanted)).await;
+    let counted = match read.unwrap_or_else(|_| Err(UNREADABLE.into())) {
+        Ok(counted) => counted,
+        Err(e) => {
+            tracing::error!("Strategy P&L unavailable: {}", e);
+            return json!({"status": "error", "message": format!("Strategy book unavailable: {}", e)});
+        }
+    };
     let rows = match positions.get("data") {
         Some(Value::Array(rows)) => rows.as_slice(),
         _ => &[],
     };
     let mut out = Map::new();
     out.insert("status".into(), json!("success"));
-    out.extend(pnl_from_book(&legs, rows, strategy));
+    out.insert("mode".into(), json!(mode.as_str()));
+    out.extend(pnl_from_book(&counted.legs, rows, strategy));
+    out.insert("undecided_legs".into(), json!(counted.undecided));
     Value::Object(out)
 }
+
+/// Why there are no figures when the book did not answer.
+const UNREADABLE: &str = "Could not read the strategy book";
 
 /// `_f`: Python's `float(value)`, the default for what it refuses.
 fn as_f64(v: Option<&Value>) -> f64 {
@@ -256,11 +283,13 @@ pub fn pnl_from_book(legs: &[Value], positions: &[Value], strategy: &str) -> Map
 pub struct AppStrategyBook(pub Arc<crate::strategy::book::StrategyBook>);
 
 impl StrategyBook for AppStrategyBook {
-    fn legs(&self, strategy: &str) -> Result<Vec<Value>, String> {
-        self.0.get_strategy_legs(None, Some(strategy)).map_err(|e| {
+    fn legs(&self, mode: RunMode, strategy: &str) -> Result<CountedLegs, String> {
+        let (legs, undecided) = self.0.counted_legs(mode, Some(strategy)).map_err(|e| {
             tracing::error!("Could not read strategy legs: {}", e);
-            "Could not read the strategy book".to_string()
-        })
+            UNREADABLE.to_string()
+        })?;
+        let legs = legs.iter().map(|leg| json!(leg)).collect();
+        Ok(CountedLegs { legs, undecided })
     }
 }
 

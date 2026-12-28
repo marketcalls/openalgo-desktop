@@ -1,6 +1,6 @@
 {
  "format": 1,
- "web_commit": "96e5927e5",
+ "web_commit": "7ac002ca3",
  "kind": "node",
  "family": "data",
  "type": "strategyPnl",
@@ -96,6 +96,7 @@
   ],
   "outputs": {
    "status": "success",
+   "mode": "live",
    "strategy": "Golden Flow",
    "realized": 50.0,
    "today_realized": 50.0,
@@ -116,12 +117,14 @@
      "unrealized": 13.5
     }
    ],
-   "today_total": 63.5
+   "today_total": 63.5,
+   "undecided_legs": 0
   },
   "outputs_by": "node",
   "vars_out": {
    "pnl": {
     "status": "success",
+    "mode": "live",
     "strategy": "Golden Flow",
     "realized": 50.0,
     "today_realized": 50.0,
@@ -142,14 +145,15 @@
       "unrealized": 13.5
      }
     ],
-    "today_total": 63.5
+    "today_total": 63.5,
+    "undecided_legs": 0
    }
   },
   "conditions_out": {},
   "logs": [
    [
     "info",
-    "Strategy P&L [Golden Flow]: realized=50.0 unrealized=13.5 total=63.5 openQty=10.0"
+    "Strategy P&L [Golden Flow, Live]: realized=50.0 unrealized=13.5 total=63.5 openQty=10.0"
    ],
    [
     "info",

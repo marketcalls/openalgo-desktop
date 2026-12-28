@@ -449,7 +449,8 @@ impl Sandbox {
     /// `funds` (runs the weekly auto-reset check first, as the web does).
     pub async fn funds(&self) -> SbResult<FundsReply> {
         blocking(self.core(), |c| {
-            c.db.with_tx(|tx| {
+            let mut cleared = false;
+            let reply = c.db.with_tx(|tx| {
                 let cfg = SandboxConfig::load(tx)?;
                 let now = c.now();
                 let now_s = ts(now);
@@ -460,6 +461,7 @@ impl Sandbox {
                     let last = clock::parse_ts(&f.last_reset_date).unwrap_or(now);
                     if now.weekday() == day && now >= reset_at && last < reset_at {
                         squareoff::reset_account(tx, c.user(), cfg.starting_capital, &now_s)?;
+                        cleared = true;
                     }
                 }
                 let f = funds::ensure(tx, c.user(), cfg.starting_capital, &now_s)?;
@@ -482,7 +484,11 @@ impl Sandbox {
                     },
                     mode: ANALYZE,
                 })
-            })
+            });
+            if cleared && reply.is_ok() {
+                c.announce_cleared(false);
+            }
+            reply
         })
         .await
     }
@@ -694,7 +700,9 @@ impl Sandbox {
                 let capital = types::dec_from_db(config::default_of("starting_capital").unwrap_or("10000000"));
                 funds::reset_row(tx, user, capital, &now)?;
                 Ok::<_, SandboxError>(())
-            })
+            })?;
+            c.announce_cleared(true);
+            Ok(())
         })
         .await;
         self.inner.invalidate_schedule();

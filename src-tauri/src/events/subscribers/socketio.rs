@@ -293,13 +293,14 @@ fn other_event(event: &Event) -> Option<(&'static str, Value)> {
             symbol,
             exchange,
             trigger_id,
-            triggered_order_id,
+            triggered,
             ..
         } => Some((
             "gtt_event",
             json!({
                 "event": kind.name(), "symbol": symbol, "exchange": exchange,
-                "trigger_id": trigger_id, "triggered_order_id": triggered_order_id, "mode": "live",
+                "trigger_id": trigger_id, "mode": "live",
+                "triggered_order_id": triggered.as_ref().map_or("", |order| order.orderid.as_str()),
             }),
         )),
         Event::OrderUpdate(u) => Some((
@@ -506,11 +507,16 @@ mod tests {
             symbol: "S".into(),
             exchange: "NSE".into(),
             trigger_id: "t".into(),
-            triggered_order_id: "o".into(),
+            triggered: Some(crate::events::TriggeredOrder {
+                orderid: "o".into(),
+                strategy: "Dip buyer".into(),
+                product: "CNC".into(),
+            }),
         };
         let (n, p) = translate(&g).unwrap();
         assert_eq!(n, "gtt_event");
         assert_eq!(p["event"], "triggered");
+        assert_eq!(p["triggered_order_id"], "o");
     }
 
     #[test]

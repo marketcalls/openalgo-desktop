@@ -15,9 +15,10 @@ const fake = vi.hoisted(() => ({
     getOrders: vi.fn(),
   },
   toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
+  plain: { warning: vi.fn() },
 }))
 vi.mock('@/api/trading', () => ({ tradingApi: fake.api }))
-vi.mock('@/utils/toast', () => ({ showToast: fake.toast }))
+vi.mock('@/utils/toast', () => ({ showToast: fake.toast, toast: fake.plain }))
 vi.mock('@/stores/authStore', () => ({
   useAuthStore: { getState: () => ({ apiKey: 'test-key' }) },
 }))
@@ -49,8 +50,28 @@ describe('the dock order actions', () => {
 
   it('close sends symbol, exchange and product to the square-off route', async () => {
     expect(await closeDockPosition(position, ctx())).toBe(true)
-    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS')
+    expect(fake.api.closePosition).toHaveBeenCalledWith('SBIN', 'NSE', 'MIS', 'live')
   })
+
+  // Desktop. The analyzer's own message is left out for a close the server never looked at.
+  it.each(['live', 'analyzer'] as const)(
+    'a close refused for the other mode is no close, and is told in %s',
+    async (appMode) => {
+      const now = appMode === 'live' ? 'sandbox' : 'live'
+      const data = {
+        status: 'error',
+        code: 'mode_changed',
+        mode: now,
+        message: 'Nothing was closed.',
+      }
+      fake.api.closePosition.mockRejectedValue({ response: { status: 409, data } })
+      const c = ctx({ appMode })
+      expect(await closeDockPosition(position, c)).toBe(false)
+      expect(fake.plain.warning.mock.calls).toEqual([['Nothing was closed.']])
+      expect(fake.toast.error).not.toHaveBeenCalled()
+      expect(c.refresh).toHaveBeenCalled()
+    }
+  )
 
   it('sends nothing while trading is locked', async () => {
     const c = ctx({ refuse: vi.fn(() => true) })

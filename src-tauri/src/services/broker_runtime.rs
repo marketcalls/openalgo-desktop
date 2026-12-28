@@ -468,6 +468,7 @@ pub fn order_event(u: &OrderUpdate, broker: &str, generation: u64) -> Event {
         average_price: u.average_price,
         rejection_reason: u.rejection_reason.clone(),
         still_working: u.still_working,
+        fill_only: u.fill_only,
     })
 }
 
