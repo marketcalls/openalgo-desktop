@@ -17,7 +17,9 @@ use super::{
     POSITION_REREADS, POSITION_REREAD_MS,
 };
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
-use crate::scalping::unconfirmed::{mode_word, repeat_refusal, way_out, ORDERS_UNREAD};
+use crate::scalping::unconfirmed::{
+    mode_word, repeat_refusal, way_out, ORDERS_UNREAD, REMOVE_IT_FIRST,
+};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::Corroboration;
 use crate::strategy::dispatch::{Book, RunMode};
@@ -575,8 +577,8 @@ pub(super) fn held(
             Err(NotClosed::Flat(nothing_open(leg)))
         }
         LegPosition::Missing => Err(NotClosed::Missing(format!(
-            "The position book does not show a position in {}, so nothing was sent. Refresh the positions. If you still hold it, close it at the broker.",
-            leg.symbol
+            "The position book does not show a position in {}, so nothing was sent. Refresh the positions. If you still hold it, close it at the broker. {}",
+            leg.symbol, REMOVE_IT_FIRST
         ))),
         LegPosition::Unreadable => refused(502, format!(
             "The broker did not return a readable position for {}, so nothing was sent. Check it at the broker.",

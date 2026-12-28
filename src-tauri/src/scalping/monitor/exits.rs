@@ -346,7 +346,7 @@ impl RiskMonitor {
                 key,
                 "too_many_orders",
                 format!(
-                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays; check the position at the broker and close it there.",
+                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays. Check the position at the broker. Before you close it there, remove the stop here first.",
                     sl.symbol, sl.exchange, why
                 ),
             );
