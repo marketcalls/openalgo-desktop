@@ -54,6 +54,12 @@ impl Flip {
     }
 
     async fn part_filled_with(side: Side, legs: Value) -> Flip {
+        Self::first_fill(side, legs, 4).await
+    }
+
+    /// The run's first entry has filled `filled` of its 10 at 1000, and the
+    /// broker says that it works on.
+    async fn first_fill(side: Side, legs: Value, filled: i64) -> Flip {
         let t = t();
         let sid = t.make(signal_config(legs, json!({})));
         let s = t.row(sid);
@@ -66,7 +72,7 @@ impl Flip {
         let entry = t.orders(run).remove(0);
         let long = entry.position_ref.clone();
         let f = Flip { t, sid, run, long };
-        f.broker(&entry, "open", 4, 1000.0).await;
+        f.broker(&entry, "open", filled, 1000.0).await;
         f.price(1000.0).await;
         f
     }
@@ -452,6 +458,127 @@ async fn a_leg_that_fills_on_after_its_close_is_told_to_the_trader() {
     }
 }
 
+/// More of the entry fills while the exit of its first part is at the broker.
+/// The trader asked for the leg to be closed, and it is not: once that exit is
+/// through they are told what is left, once. An exit that closes the leg says
+/// nothing, and a stop closes the rest by itself.
+#[tokio::test]
+async fn what_fills_while_the_first_part_is_closed_is_told_to_the_trader() {
+    let with = json!([signal_leg(1, "RELIANCE", "both")]);
+    let without = json!([bare_leg()]);
+    for (legs, watched) in [
+        (with, "its stop-loss at 980"),
+        (without, "It has no stop-loss of its own"),
+    ] {
+        let f = Flip::part_filled_with(Long, legs).await;
+        f.restart().await;
+        assert!(f.t.m.close_leg(f.run, 1, USER).await.ok);
+        let exit = f.last("exit_leg_manual");
+        f.broker(&f.last("entry"), "complete", 10, 1000.0).await;
+        assert!(f.messages("leg_entry_filled").is_empty(), "still closing");
+        f.broker(&exit, "open", 4, 1005.0).await;
+        f.broker(&exit, "complete", 4, 1005.0).await;
+        let said = f.messages("leg_entry_filled");
+        assert_eq!(said.len(), 1, "said once: {said:?}");
+        for part in ["leg 1", "6 RELIANCE long is still open", watched] {
+            assert!(said[0].contains(part), "{part}: {}", said[0]);
+        }
+        assert!(said[0].ends_with("Use Close leg to close it."), "{said:?}");
+        f.close_by("Close leg", Long, 6).await;
+        assert_eq!(f.messages("leg_entry_filled").len(), 1, "closed");
+    }
+    let f = Flip::part_filled(Long).await;
+    f.restart().await;
+    f.when_cancelled(&f.last("entry"), 4, 1000.0);
+    f.stop_by("stop").await;
+    f.broker(&f.last("entry"), "complete", 10, 1000.0).await;
+    let n = f.count();
+    f.fill_exits(1000.0).await;
+    f.stop_by("stop").await;
+    assert_eq!(f.sent(n), vec!["SELL 6 exit_close_all"]);
+    let said = f.messages("leg_entry_filled");
+    assert!(said.is_empty(), "the stop closes it: {said:?}");
+}
+
+/// The same on the old side of a flip: only an exit alert closes that side
+/// alone.
+#[tokio::test]
+async fn what_an_old_side_fills_while_it_is_closed_is_told_to_the_trader() {
+    let f = Flip::part_filled(Long).await;
+    let first = f.last("entry");
+    f.broker(&first, "cancelled", 4, 1000.0).await;
+    assert!(f.alert("short_entry").await.flipped);
+    f.broker(&f.last("entry"), "complete", 10, 1000.0).await;
+    f.broker(&first, "complete", 10, 1000.0).await;
+    f.broker(&f.last("exit_signal"), "complete", 4, 1000.0)
+        .await;
+    let said = f.messages("leg_entry_filled");
+    assert_eq!(said.len(), 1, "{said:?}");
+    for part in [
+        "6 RELIANCE long is still open",
+        "its stop-loss at 980",
+        "A long_exit alert closes it alone",
+    ] {
+        assert!(said[0].contains(part), "{part}: {}", said[0]);
+    }
+}
+
+/// The last report of an entry comes after everything it filled was counted
+/// and closed. It adds nothing, so nothing is open again and nothing is said.
+#[tokio::test]
+async fn the_late_end_of_an_entry_whose_position_is_closed_says_nothing() {
+    let legs = json!([signal_leg(1, "RELIANCE", "both")]);
+    let f = Flip::first_fill(Long, legs, 10).await;
+    let first = f.last("entry");
+    f.restart().await;
+    assert!(f.alert("short_entry").await.flipped);
+    f.broker(&f.last("exit_signal"), "open", 10, 1000.0).await;
+    f.broker(&first, "complete", 10, 1000.0).await;
+    let said = f.messages("leg_entry_filled");
+    assert!(said.is_empty(), "{said:?}");
+    f.broker(&f.last("exit_signal"), "complete", 10, 1000.0)
+        .await;
+    assert!(f.leg().superseded.is_none());
+    f.check("a late end");
+}
+
+/// The broker reported an exit as filled in full, and not yet as ended, when
+/// OpenAlgo was closed. Nothing is left for that exit to do, so the run is
+/// read back and its other leg keeps its stop. The late last report of the
+/// exit changes nothing.
+#[tokio::test]
+async fn an_exit_that_had_filled_in_full_does_not_leave_the_run_unwatched() {
+    let first = signal_leg(1, "RELIANCE", "both");
+    for late in [false, true] {
+        let f = Flip::start_beside_sbin(first.clone(), json!({})).await;
+        assert!(f.alert("long_exit").await.acted());
+        let exit = f.last("exit_signal");
+        f.broker(&exit, "open", 10, 1005.0).await;
+        f.restart().await;
+        if late {
+            f.broker(&exit, "complete", 10, 1005.0).await;
+        }
+        assert_eq!(f.holds(), held("closed", 0, 1000.0, 50.0), "late {late}");
+        let n = f.count();
+        f.price(979.0).await;
+        assert!(f.sent(n).is_empty(), "late {late}: closed once");
+        f.t.m.process_tick("SBIN", "NSE", 479.0).await;
+        assert_eq!(f.sent(n), vec!["SELL 10 exit_sl"], "late {late}");
+        assert_eq!(f.last("exit_sl").symbol, "SBIN", "late {late}");
+        assert!(f.alert("long_entry").await.acted(), "late {late}");
+        f.check(&format!("late {late}"));
+    }
+    // Alone in its run, it leaves a run that is finished.
+    let f = Flip::start(json!([first]), json!({})).await;
+    assert!(f.alert("long_exit").await.acted());
+    f.broker(&f.last("exit_signal"), "open", 10, 1005.0).await;
+    write_once(&f.t.m, Some(false));
+    f.t.m.state.clear(f.run);
+    let r = recover_run(&f.t.m, f.run).await;
+    assert!(r.finalised, "{r:?}");
+    assert_eq!(f.t.run(f.run).pnl_realized, 50.0);
+}
+
 /// A leg that held nothing when OpenAlgo was opened again gets no prices.
 /// One that fills after all is watched, so it needs them.
 #[tokio::test]
@@ -535,4 +662,61 @@ async fn an_entry_of_an_earlier_day_does_not_keep_the_run_open() {
     let r = recover_run(&f.t.m, f.run).await;
     assert!(r.finalised, "{r:?}");
     assert!(f.t.run(f.run).stopped_at.is_some());
+}
+
+/// The same while OpenAlgo stayed open past the end of the day: the broker
+/// has no word on the order any more. A stop, or the first alert of the new
+/// day, does not wait for it, and the trader is told what is not known.
+#[tokio::test]
+async fn a_stop_on_a_later_day_does_not_wait_for_an_entry_of_the_day_before() {
+    let mut wrong = vec![];
+    for way in ["stop", "kill switch", "square-off", "retry", "an alert"] {
+        let f = Flip::part_closed(Long).await;
+        let n = f.count();
+        if way == "retry" {
+            f.stop_by("stop").await;
+            assert!(f.t.run(f.run).stopped_at.is_none(), "it may still fill");
+        }
+        f.t.clock.set(ist(2026, 10, 8, 10, 0));
+        match way {
+            "retry" => {
+                f.t.m.reconcile_pending_stops().await;
+            }
+            "an alert" => {
+                let r = f.alert("long_entry").await;
+                if !r.acted() || r.run_id == Some(f.run) {
+                    wrong.push(format!("{way}: {r:?}"));
+                }
+            }
+            _ => f.stop_by(way).await,
+        }
+        let run = f.t.run(f.run);
+        if run.stopped_at.is_none() || !f.sent(n).is_empty() {
+            wrong.push(format!("{way}: {:?} {:?}", run.stopped_at, f.sent(n)));
+            continue;
+        }
+        assert_eq!(run.pnl_realized, -84.0, "{way}");
+        let said = f.messages("leg_entry_filled");
+        assert_eq!(said.len(), 1, "{way}: {said:?}");
+        let id = f.last("entry").broker_order_id.unwrap();
+        for part in [id.as_str(), "leg 1", "4 of 10", "at your broker"] {
+            assert!(said[0].contains(part), "{way}, {part}: {}", said[0]);
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// The broker does know the order the next day: what it says counts.
+#[tokio::test]
+async fn a_stop_on_a_later_day_closes_what_the_broker_says_was_filled() {
+    let f = Flip::part_closed(Long).await;
+    f.t.clock.set(ist(2026, 10, 8, 10, 0));
+    f.when_cancelled(&f.last("entry"), 7, 1000.0);
+    let n = f.count();
+    f.stop_by("stop").await;
+    assert_eq!(f.sent(n), vec!["SELL 3 exit_close_all"]);
+    f.fill_exits(979.0).await;
+    let run = f.t.run(f.run);
+    assert!(run.stopped_at.is_some());
+    assert_eq!(run.pnl_realized, -147.0);
 }
