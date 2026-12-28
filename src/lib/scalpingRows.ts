@@ -65,6 +65,7 @@ export function readPositions(positions: Position[]): ScalpingPosition[] {
 function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
   if (!sl || side === '-') return null
   if (sl.side !== side) return 'wrong_side'
+  if (sl.waitsFor) return 'on_hold'
   if (sl.watched === undefined) return 'not_known'
   return sl.watched ? null : 'not_watched'
 }
@@ -200,6 +201,7 @@ export function buildPositionRows(
       target: sl && sl.target > 0 ? sl.target : null,
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
       stopIssue: stopIssueOf(sl, side),
+      stopWaitsFor: sl?.waitsFor,
       realizedPnl: fromTrades(realizedPnl),
       unrealizedPnl,
       totalPnl: fromTrades(unrealizedPnl === null ? null : realizedPnl + unrealizedPnl),

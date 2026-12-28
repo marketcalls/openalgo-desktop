@@ -52,12 +52,15 @@ export interface SLState {
   active: boolean
   // Desktop: whether prices reach the stop. Undefined is not known, never watched.
   watched?: boolean
+  // Desktop: the order it waits for before it sends anything, if any.
+  waitsFor?: string
 }
 
 type TrailLevel = 'highestPrice' | 'lowestPrice' | 'currentSl'
 
 /** Desktop: a stop to save. Trail levels left out stay where OpenAlgo has them. */
-export type StopToSave = Omit<SLState, TrailLevel | 'watched'> & Partial<Pick<SLState, TrailLevel>>
+export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor'> &
+  Partial<Pick<SLState, TrailLevel>>
 
 // Keyed by exchange:symbol:product to match the DB uniqueness
 // (database/scalping_db.py UniqueConstraint) and avoid MIS/NRML collisions.
@@ -94,7 +97,14 @@ function fromBackend(s: ScalpingSLState): SLState {
     target: s.target ?? 0,
     active: s.is_active ?? true,
     watched: s.watched ?? undefined,
+    waitsFor: s.waits_for ?? undefined,
   }
+}
+
+/** The server's reason when it refuses the stop itself; null when it only could not save it. */
+function stopRefusal(e: unknown): string | null {
+  const answer = (e as { response?: { status?: number; data?: { message?: string } } }).response
+  return (answer?.status === 409 && answer.data?.message) || null
 }
 
 function toBackend(
@@ -255,7 +265,9 @@ export function useTrailingSL(shown: AppMode, follow = followStoredMode) {
         return true
       } catch (e) {
         const refused = modeRefusal(e, mode)
-        const reason = refused ? refused.message + follow(refused.mode) : SL_NOT_SAVED
+        const reason = refused
+          ? refused.message + follow(refused.mode)
+          : (stopRefusal(e) ?? SL_NOT_SAVED)
         showToast.error(reason, undefined, STAY)
         return false
       }

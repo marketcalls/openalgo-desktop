@@ -836,6 +836,13 @@ describe('A row whose stop does not protect it', () => {
     expect(await screen.findByText('Not watched')).toBeInTheDocument()
   })
 
+  it('says On hold, and for which order, while the stop sends nothing beside it', async () => {
+    nowStopped(stop({ waits_for: 'order 2612280001' }))
+    await openPage([held(75)])
+    expect(await screen.findByText('On hold')).toBeInTheDocument()
+    expect(screen.getByText(/while order 2612280001 may still close/)).toBeInTheDocument()
+  })
+
   it('says Wrong side when the stop is for a short and a long is held', async () => {
     nowStopped(stop({ side: 'SELL', initial_sl: 115, current_sl: 115 }))
     await openPage([held(75)])

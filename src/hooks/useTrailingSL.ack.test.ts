@@ -289,6 +289,19 @@ describe('useTrailingSL and the mode the stops are for', () => {
     expect(useThemeStore.getState().appMode).toBe('analyzer')
   })
 
+  it('shows why the server refuses the stop itself, and keeps the one it has', async () => {
+    api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })
+    const { result } = renderHook(() => useTrailingSL('live'))
+    await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
+    const message = 'The stop-loss was not saved: the position is now 65 short.'
+    api.saveSL.mockRejectedValue({ response: { status: 409, data: { message } } })
+    await act(async () => {
+      expect(await result.current.setSL({ ...stop, initialSl: 1 })).toBe(false)
+    })
+    expect(toast.error).toHaveBeenCalledWith(message, undefined, STAY)
+    expect(result.current.slMap[key]?.initialSl).toBe(savedRow.initial_sl)
+  })
+
   it('adds what the page did about the refusal to its reason', async () => {
     const follow = vi.fn(() => ' One-Click is off now.')
     api.getSLStates.mockResolvedValue({ status: 'success', data: [savedRow] })

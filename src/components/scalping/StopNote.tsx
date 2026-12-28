@@ -7,11 +7,15 @@ import type { ScalpingPositionRow, StopIssue } from '@/types/scalping'
 
 const TITLE: Record<StopIssue, string> = {
   wrong_side: 'Wrong side',
+  on_hold: 'On hold',
   not_watched: 'Not watched',
   not_known: 'Not known',
 }
 
-function reasonFor(issue: StopIssue, side: ScalpingPositionRow['side']): string {
+function reasonFor(issue: StopIssue, { side, stopWaitsFor }: ScalpingPositionRow): string {
+  if (issue === 'on_hold') {
+    return `This stop-loss and target send nothing while ${stopWaitsFor} may still close the position. Check that order, and watch the position yourself until this clears.`
+  }
   if (issue === 'not_watched') {
     return 'No prices are reaching OpenAlgo for this contract, so its stop-loss and target cannot act. Watch the position yourself until this clears.'
   }
@@ -29,7 +33,7 @@ export function StopNote({ row }: { row: ScalpingPositionRow }) {
       <Badge variant={row.stopIssue === 'wrong_side' ? 'loss' : 'warning'}>
         {TITLE[row.stopIssue]}
       </Badge>
-      <span className="min-w-0 text-foreground">{reasonFor(row.stopIssue, row.side)}</span>
+      <span className="min-w-0 text-foreground">{reasonFor(row.stopIssue, row)}</span>
     </div>
   )
 }

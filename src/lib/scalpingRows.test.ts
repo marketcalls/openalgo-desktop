@@ -183,6 +183,7 @@ describe('buildPositionRows', () => {
       ['a stop without prices', 65, { watched: false }, 'not_watched'],
       ['a stop for a short', 65, { side: 'SELL' as const }, 'wrong_side'],
       ['a stop for a long on a short', -65, { watched: false }, 'wrong_side'],
+      ['a stop behind an order', 65, { watched: false, waitsFor: 'order 7' }, 'on_hold'],
       ['a closed position', 0, { side: 'SELL' as const, watched: false }, null],
     ])('%s', (_name, quantity, over, want) => {
       expect(issue(quantity, over)).toBe(want)

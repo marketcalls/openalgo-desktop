@@ -131,6 +131,9 @@ export interface ScalpingSLState {
   is_active: boolean
   // Desktop: whether prices reach this stop. Null or missing is not known.
   watched?: boolean | null
+  // Desktop: the order that may still close the position, so that this stop
+  // sends nothing meanwhile. Null or missing while there is none.
+  waits_for?: string | null
 }
 
 type PositionFigure = 'quantity' | 'average_price' | 'ltp' | 'pnl'
@@ -140,7 +143,7 @@ export type ScalpingPosition = Omit<Position, PositionFigure> &
   Partial<Pick<Position, PositionFigure>>
 
 /** Desktop: why the stop on a row does not protect its position. */
-export type StopIssue = 'not_known' | 'not_watched' | 'wrong_side'
+export type StopIssue = 'not_known' | 'not_watched' | 'on_hold' | 'wrong_side'
 
 export interface SLStatesResponse {
   status: string
@@ -163,6 +166,7 @@ export interface ScalpingPositionRow {
   target: number | null // take-profit price (null = none)
   trailingStep: number | null // trailing step when TSL enabled (null = off)
   stopIssue: StopIssue | null
+  stopWaitsFor?: string // the order a stop that is on hold waits for
   realizedPnl: number | null // null = today's trades are not read, as for buy and sell below
   unrealizedPnl: number | null // null = the LTP or the average is not known
   totalPnl: number | null
