@@ -421,7 +421,38 @@ fn an_access_tokens_name_does_not_stand_for_an_instrument() {
                 "body",
                 value,
             );
+            let variable = json!({"variableName": name, "operation": "set", "value": value});
+            found_at(variable, "value", value);
         }
+        left_alone(json!({"variableName": name, "value": "{{login.token}}"}));
+        left_alone(json!({"variableName": name, "value": "YOUR_ACCESS_TOKEN"}));
+    }
+}
+
+/// An index has spaces in its name at some brokers. A login's token has none.
+#[test]
+fn an_index_under_a_tokens_name_is_data() {
+    for index in [
+        "NSE_INDEX|Nifty 50",
+        "NSE_INDEX|Nifty Bank",
+        "NSE_INDEX|India VIX",
+        "NSE_INDEX|Nifty Midcap150 Quality 50",
+        "BSE_INDEX|SENSEX",
+        "NSE_INDEX:Nifty Fin Service",
+    ] {
+        left_alone(json!({"variableName": "nifty_token", "operation": "set", "value": index}));
+        left_alone(json!({"token": index}));
+        left_alone(json!({"body": format!("{{\"token\": \"{}\", \"q\": {{{{q}}}}}}", index)}));
+        left_alone(json!({"tokens": format!("{}, NSE_EQ|INE002A01018,{}", index, index)}));
+        left_alone(json!({"message": format!("Token: {}", index)}));
+    }
+    let s = secret();
+    for value in [
+        format!("NSE_INDEX|Nifty 50, {}", s),
+        format!("NSE_EQ|Nifty {}", s),
+        format!("Nifty {}", s),
+    ] {
+        found_at(json!({"token": value}), "token", &s);
     }
 }
 

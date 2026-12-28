@@ -204,6 +204,11 @@ fn holds_a_key(name: &str, parts: &[String]) -> bool {
     of_a_kind || in_capitals
 }
 
+/// Whether `name` is one no instrument, flag or word goes by.
+pub fn is_a_logins(name: &str) -> bool {
+    holds_a_sure_token(&parts(name))
+}
+
 /// `access_token`, `X-Auth-Token` or `jwtToken`, and not `api_token_id`.
 fn holds_a_sure_token(parts: &[String]) -> bool {
     let ends_in = |part: &String| {
@@ -243,13 +248,15 @@ pub fn describes(name: &str) -> bool {
         .is_some_and(|last| ABOUT.contains(&last.as_str()) || BESIDE.contains(&last.as_str()))
 }
 
-/// An instrument's number, its exchange and id, its symbol, or its
-/// contract: `256265`, `NSE_EQ|INE002A01018`, `M&M`, `NIFTY28MAR2420800CE`.
+/// An instrument's number, its exchange and id, an index by its name, its
+/// symbol, or its contract: `256265`, `NSE_EQ|INE002A01018`,
+/// `NSE_INDEX|Nifty 50`, `M&M`, `NIFTY28MAR2420800CE`.
 static INSTRUMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
     Regex::new(
         r"(?x)^(?:
             [0-9]{1,12} (?: \.[0-9]+ )?
           | [A-Z]{2,6} (?: _[A-Z]+ )? [|:] [A-Z0-9_&-]+
+          | [A-Z]{2,6} _INDEX [|:] [A-Za-z0-9&-]{1,20} (?: \ [A-Za-z0-9&-]{1,20} ){0,5}
           | [0-9]{0,3} [A-Z][A-Z_&-]{0,24} [0-9]{0,3}
           | [A-Z][A-Z0-9&-]{3,28} (?: [0-9](?:CE|PE) | FUT )
         )$",
@@ -259,12 +266,10 @@ static INSTRUMENT: LazyLock<Option<Regex>> = LazyLock::new(|| {
 
 /// Whether `value` is one instrument or a list of them.
 fn instruments(value: &str) -> bool {
-    let between = |c: char| c.is_whitespace() || matches!(c, ',' | '[' | ']' | '"');
     INSTRUMENT.as_ref().is_some_and(|p| {
         value
-            .split(between)
-            .filter(|one| !one.is_empty())
-            .all(|one| p.is_match(one))
+            .split([',', '[', ']', '"'])
+            .all(|one| p.is_match(one.trim()) || one.split_whitespace().all(|w| p.is_match(w)))
     })
 }
 

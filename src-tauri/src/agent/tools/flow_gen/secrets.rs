@@ -320,7 +320,8 @@ static AN_INSTRUMENT: Pattern = LazyLock::new(|| {
 
 /// What a variable's name makes of its value. The trader names a variable in
 /// their own words, so plain words and figures under a doubtful name are
-/// data: `rsi_pass = failed`. So is an instrument under a token's.
+/// data: `rsi_pass = failed`. So is an instrument under a token's. An
+/// `access_token` is not doubtful: `ABCDEFGHIJ` under it is one.
 fn variable_kind(name: &str, value: &Value) -> Named {
     let reads_as =
         |pattern: &Pattern, text: &str| pattern.as_ref().is_some_and(|p| p.is_match(text));
@@ -328,7 +329,7 @@ fn variable_kind(name: &str, value: &Value) -> Named {
     let named = names::kind(name);
     let is_data = value.as_str().is_some_and(|text| match named {
         Named::Token => plain(text) || reads_as(&AN_INSTRUMENT, text),
-        Named::Key => plain(text),
+        Named::Key => plain(text) && !names::is_a_logins(name),
         Named::Data | Named::Credential => false,
     });
     if is_data {
