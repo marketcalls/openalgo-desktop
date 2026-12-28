@@ -523,6 +523,8 @@ impl StrategyModule {
                 }
             }
             m.insert("data".into(), Value::Array(positions));
+            // For the app's own checks, not for the page.
+            m.remove("unread");
         }
         Ok(payload)
     }

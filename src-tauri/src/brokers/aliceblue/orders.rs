@@ -72,10 +72,14 @@ pub fn means_empty(book: Book, message: &str) -> bool {
                 || has("EC919")
                 || has("EC920")
         }
-        // "User not found" is no answer about the positions.
+        // "Not found" said of the user or the session is no answer about the
+        // positions.
         Book::PositionsStrict => {
+            let nothing_there = ["position", "data", "record"]
+                .iter()
+                .any(|what| lower.contains(what));
             (message.contains("No position")
-                || (lower.contains("not found") && lower.contains("position"))
+                || (lower.contains("not found") && nothing_there)
                 || has("EC920"))
                 && !has("EC919")
                 && !message.contains("Failed to retrieve")

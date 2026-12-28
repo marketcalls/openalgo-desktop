@@ -196,6 +196,8 @@ pub async fn positions(services: &dyn RunnerServices, mode: RunMode, own: &OwnBo
         for k in ACCOUNT_TOTALS {
             p.remove(*k);
         }
+        // For the app's own checks, not for the page.
+        p.remove("unread");
         p.insert("total_pnl".into(), json!(round2(realized + unrealized)));
         p.insert(
             "total_pnl_today".into(),
