@@ -105,10 +105,12 @@ fn side_and_way_out<'a>(
 }
 
 /// What a trader reads of a position of `leg` that filled on after it was
-/// closed: the stop that is watched for it, and how to close it again.
+/// closed: the stop that is watched for it, and how to close it again. `None`
+/// until the exit that closed it has ended: neither works before, and
+/// `left_open` tells what is left then.
 pub(crate) fn open_again(leg: &LegState, position_ref: Option<&str>) -> Option<String> {
     let (side, way_out) = side_and_way_out(leg, position_ref)?;
-    Some(format!("{} {}", watched_by(side), way_out))
+    (!side.exit_in_flight()).then(|| format!("{} {}", watched_by(side), way_out))
 }
 
 /// What a trader reads of a position of `leg` that filled on while its exit
