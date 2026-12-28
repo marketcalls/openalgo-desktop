@@ -105,6 +105,31 @@ async fn a_rejected_exit_on_the_stream_releases_its_claim() {
     assert!(t.m.close_leg(run, 1, USER).await.ok);
 }
 
+/// The Strategy page offers Close leg again after either of these, so the
+/// server has to take the request.
+#[tokio::test]
+async fn a_cancelled_exit_on_the_stream_leaves_the_leg_open_to_close_again() {
+    let t = t();
+    let sid = t.default_strategy();
+    let run = t.start_filled(sid, 100.0).await;
+    assert!(t.m.close_leg(run, 1, USER).await.ok);
+    let exit = t.orders(run).pop().unwrap();
+    t.frame(
+        exit.broker_order_id.as_deref().unwrap(),
+        "cancelled",
+        0,
+        0.0,
+    )
+    .await;
+    let leg = t.leg(run, 1);
+    assert_eq!(leg.status, "open");
+    assert!(leg.exit_kind.is_none() && leg.exit_order_id.is_none());
+    assert!(t.m.close_leg(run, 1, USER).await.ok);
+    let again = t.orders(run).pop().unwrap();
+    assert_ne!(again.id, exit.id);
+    assert_eq!(again.position_ref, exit.position_ref);
+}
+
 #[tokio::test]
 async fn a_fill_that_beats_its_row_is_held_and_replayed() {
     let t = t();

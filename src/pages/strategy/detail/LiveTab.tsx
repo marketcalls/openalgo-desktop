@@ -193,6 +193,42 @@ function LegPhoneRow({
   )
 }
 
+/**
+ * Where a run's orders leave one leg: the position its latest entry opened,
+ * and only the exits placed for that position. A run can enter a leg again,
+ * and an exit that ended cancelled or rejected closed nothing, so neither the
+ * first entry nor any exit of the run says whether the leg is open now.
+ */
+function legFromOrders(orders: Order[]) {
+  // By id, the order they were placed in: one the socket brings is put first.
+  const entry = orders
+    .filter((order) => order.kind === 'entry')
+    .reduce<Order | undefined>(
+      (last, order) => (last && last.id > order.id ? last : order),
+      undefined
+    )
+  if (!entry) return { entry, status: 'configured', isExiting: false }
+
+  const neverFilled = entry.status === 'cancelled' && !entry.filled_qty
+  if (entry.status === 'rejected' || neverFilled) {
+    return { entry, status: 'rejected', isExiting: false }
+  }
+
+  const exits = orders.filter(
+    (order) =>
+      order.kind !== 'entry' &&
+      (order.position_ref && entry.position_ref
+        ? order.position_ref === entry.position_ref
+        : order.id > entry.id)
+  )
+  const ended = ['complete', 'cancelled', 'rejected']
+  return {
+    entry,
+    status: exits.some((order) => order.status === 'complete') ? 'closed' : 'open',
+    isExiting: exits.some((order) => !ended.includes(order.status)),
+  }
+}
+
 export function LiveTab({
   strategy,
   orders,
@@ -223,15 +259,6 @@ export function LiveTab({
           (order.kind === 'entry' || order.kind.startsWith('exit'))
       )
     : []
-  const entryByLeg = new Map<number, Order>()
-  const exitByLeg = new Map<number, Order>()
-  for (const order of currentRunOrders) {
-    if (order.kind === 'entry') {
-      if (!entryByLeg.has(order.leg_id)) entryByLeg.set(order.leg_id, order)
-    } else if (order.status !== 'rejected') {
-      exitByLeg.set(order.leg_id, order)
-    }
-  }
 
   const liveByLegId = new Map<number, LegState>()
   for (const leg of live.legs) liveByLegId.set(Number(leg.leg_id), leg)
@@ -255,13 +282,11 @@ export function LiveTab({
 
   const legRows = strategy.legs.map((leg) => {
     const legLive = isRunning ? liveByLegId.get(leg.id) : undefined
-    const entry = entryByLeg.get(leg.id)
-    const exit = exitByLeg.get(leg.id)
-    const isOpen = !!entry && entry.status !== 'rejected' && !exit
-    const isExiting = !!exit && exit.status !== 'complete' && exit.status !== 'cancelled'
-    const state =
-      legLive?.status ??
-      (!entry ? 'configured' : entry.status === 'rejected' ? 'rejected' : exit ? 'closed' : 'open')
+    const { entry, status, isExiting } = legFromOrders(
+      currentRunOrders.filter((order) => order.leg_id === leg.id)
+    )
+    const isOpen = status === 'open'
+    const state = legLive?.status ?? status
     const symbol = legLive?.symbol ?? entry?.symbol ?? leg.symbol ?? '--'
     // A resolved quantity is already the number of shares or contracts sent.
     // Only the configured fallback still needs saying: leg.lots is a share
@@ -297,7 +322,7 @@ export function LiveTab({
     <Button
       size={phone ? 'touch' : 'xs'}
       variant="danger-outline"
-      disabled={!row.isOpen || closingLegId === row.leg.id || !isRunning}
+      disabled={!row.isOpen || row.isExiting || closingLegId === row.leg.id || !isRunning}
       onClick={() => onCloseLeg(row.leg.id)}
       title={closeLegReason(row)}
     >
