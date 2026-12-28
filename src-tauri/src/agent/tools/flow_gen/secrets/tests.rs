@@ -257,6 +257,50 @@ fn a_credential_between_doubled_braces_is_found() {
     }
 }
 
+/// The path to a field in a service's answer reads like a key in three long
+/// parts. Between braces it is a name; a JWT there is still a key.
+#[test]
+fn a_long_path_between_doubled_braces_is_a_name() {
+    // Assembled here so the secret scan does not read the source as a key.
+    let gist = "0123456789abcdef".repeat(2);
+    for path in [
+        "position_sizing_response_v2.calculated_position.recommended_quantity",
+        "nifty_breakout_quote_5min.underlying_quote.last_traded_price",
+        "bankNiftyOptionChain.instrumentDetails2.lastTradedPriceValue",
+    ] {
+        for data in [
+            json!({"quantity": format!("{{{{{}}}}}", path)}),
+            json!({"message": format!("LTP {{{{ {} }}}}", path)}),
+            json!({"body": format!("{{\"quantity\": {{{{{}}}}}, \"x\": 1}}", path)}),
+            json!({"password": format!("{{{{{}}}}}", path)}),
+            json!({"url": format!("https://gist.github.com/{{{{{}}}}}/{}", path, gist)}),
+        ] {
+            left_alone(data);
+        }
+    }
+    let jwt = [
+        "eyJ",
+        "hbGciOiJIUzI1NiJ9",
+        ".eyJ",
+        "zdWIiOiIxMjM0NTY3ODkwIn0",
+        ".dozjgNryP4J3jVmNHl0w5N",
+    ]
+    .concat();
+    for (data, place) in [
+        (json!({"q": format!("{{{{{}}}}}", jwt)}), "q"),
+        (
+            json!({"message": format!("Bearer {{{{ {} }}}}", jwt)}),
+            "message",
+        ),
+        (
+            json!({"body": format!("{{\"q\": {{{{{}}}}}}}", jwt)}),
+            "body.q",
+        ),
+    ] {
+        found_at(data, place, &jwt);
+    }
+}
+
 /// Doubled braces of any kind leave the JSON around them readable, so a short
 /// or nested credential beside them is still found by its place.
 #[test]

@@ -133,8 +133,21 @@ pub fn in_text(text: &str) -> bool {
     address
         || beside_its_name(&filled_in)
         // A known key is one between braces too; a long name there is not.
-        || holds_known_key(&without_code_ids(text))
+        || holds_known_key(&paths_parted(&without_code_ids(text)))
         || holds_random_run(&without_code_ids(&filled_in))
+}
+
+/// `text` with the path in each placeholder parted at its dots: three long
+/// names in a row, `{{sizing_response_v2.calculated_position.last_quantity}}`,
+/// have the shape of a key. A JWT, which opens with `eyJ`, stays whole.
+fn paths_parted(text: &str) -> Cow<'_, str> {
+    replaced(&PLACEHOLDER, text, |c| {
+        if c[0].contains("eyJ") {
+            c[0].to_string()
+        } else {
+            c[0].replace('.', " ")
+        }
+    })
 }
 
 /// `text` with each match of `pattern` replaced.
