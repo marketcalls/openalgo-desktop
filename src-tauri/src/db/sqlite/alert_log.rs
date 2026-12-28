@@ -1,5 +1,5 @@
 //! Chart alert firings (web `database/alert_log_db.py`): one row per fire,
-//! written by the /trading page and read back by its Log tab.
+//! written by the /charts page and read back by its Log tab.
 //!
 //! Bounded two ways: rows older than [`RETENTION_DAYS`] are trimmed on write
 //! (at most [`TRIM_BATCH`] per write, as on the web), and a user never keeps

@@ -454,7 +454,7 @@ sandbox mode, your SDK clients or another workflow hold, and a named symbol is
 dropped from the feed only when no other workflow still holds it.
 
 **Subscriptions are released with the workflow.** A subscribe node opens a
-subscription on the app's market data feed, the one `/trading` and sandbox
+subscription on the app's market data feed, the one `/charts` and sandbox
 mode use too, so one left behind counts against the broker's symbol limit for
 as long as it is held. Deactivating or deleting a workflow gives back
 everything it opened. You still do not need an `unsubscribe` node for cleanup;

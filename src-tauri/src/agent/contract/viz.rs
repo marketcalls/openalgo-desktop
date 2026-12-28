@@ -8,7 +8,7 @@
 //! hundred candles costs the conversation one sentence.
 //!
 //! Every rendering tier travels this way: `viz` charts and cards, `ui`
-//! markup from `render_ui`, `chart_command` for the `/trading` chart.
+//! markup from `render_ui`, `chart_command` for the `/charts` chart.
 //!
 //! The sink belongs to one run and is dropped with it; there is no
 //! registry keyed by run id to leak. It holds at most

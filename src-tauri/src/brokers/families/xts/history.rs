@@ -61,7 +61,7 @@ pub(crate) fn bar_starts(candles: Vec<Candle>, interval: i64, exchange: &str) ->
 /// Drop candles that cannot be drawn (web `invalid`): a price at or below
 /// zero or not finite, or a wick that leaves out the open or close. RMoney
 /// sends the previous close as the close of some index daily bars (NIFTY
-/// 2025-08-18), and one such bar makes /trading refuse the series. `what`
+/// 2025-08-18), and one such bar makes /charts refuse the series. `what`
 /// names the series in the log.
 pub(crate) fn drop_undrawable(candles: Vec<Candle>, what: &str) -> Vec<Candle> {
     let before = candles.len();

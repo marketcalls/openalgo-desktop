@@ -15,7 +15,7 @@
  * `validate.mjs` proves the text compiles. It runs no bar, so it cannot see a
  * line that is absent on every bar, a label that never fires, a read whose
  * candles start at the wrong minute, or a level that stretches the price scale.
- * This runs the engine `/trading` ships on the bars given and prints, for each
+ * This runs the engine `/charts` ships on the bars given and prints, for each
  * plot, the first bar with a value and the last value, and every marker with
  * its bar. Compare them with what the study is meant to draw.
  *
@@ -24,7 +24,7 @@
  * here (OS6006, OS6015, OS6002) and draws on a chart, which fetches those bars.
  *
  * Desktop: it runs a study. It routes no orders, so a strategy is answered with
- * where to check it instead (a backtest on `/trading`); the web's copy loads it
+ * where to check it instead (a backtest on `/charts`); the web's copy loads it
  * and prints the engine's OS6006 refusal for `orders`.
  */
 import { existsSync, readFileSync } from 'node:fs'
@@ -115,7 +115,7 @@ if (errors.length > 0) {
 // do instead rather than print a refusal that reads like a fault in the script.
 if (emitted.program?.meta?.kind === 'strategy') {
   console.log('This is a strategy, and run.mjs runs a study: it has no order route, so the engine')
-  console.log('would refuse it at load (OS6006, orders). Backtest it in the Backtest panel on /trading,')
+  console.log('would refuse it at load (OS6006, orders). Backtest it in the Backtest panel on /charts,')
   console.log('which runs it on the same engine and reports its trades.')
   process.exit(1)
 }

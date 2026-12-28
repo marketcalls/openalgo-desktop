@@ -127,7 +127,7 @@ Telegram in **Automate**, **Alerts**.
 
 ### Chart alerts on Telegram
 
-An alert on a chart (**Terminals**, **Trading**) can also message you on
+An alert on a chart (**Terminals**, **Charts**) can also message you on
 Telegram: tick
 **Telegram** under **When it fires** on the alert form. The bot must be
 running and your account linked. See

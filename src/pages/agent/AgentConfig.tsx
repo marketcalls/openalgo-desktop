@@ -19,7 +19,7 @@
  * the trading switch came to be buried once already.
  *
  * The route sits under `FullWidthLayout`, which renders no navigation of its
- * own, so this page renders `Navbar` itself exactly as /agent and /trading do.
+ * own, so this page renders `Navbar` itself exactly as /agent and /charts do.
  * The layout gives it an `h-screen` flex column with `overflow-hidden`, so the
  * header bar is a `shrink-0` row and everything below it is one
  * `flex-1 min-h-0` scroll region. `min-h-0` is load-bearing: a flex item's

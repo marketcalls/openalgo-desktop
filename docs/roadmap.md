@@ -228,7 +228,7 @@ Every feature of the web's Agent pages and their settings is carried (maintainer
 
 This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4: about 130 web pull requests from #2567 to #2823. It was planned for 1.0.14 until the server build took that release (maintainer, 2026-12-17). On 2026-12-23 the maintainer moved it from 1.0.15 to 1.0.16, so that the web's new look ships first, and on 2026-12-26 behind the scalping fixes. The web-sync reports and the 1.0.14 changelog, written before that, still say 1.0.15.
 - The 75 deferred in 1.0.12 are listed in [web-sync/sync-2026-12-08.md](web-sync/sync-2026-12-08.md#deferred-to-1013), under the heading "Deferred to 1.0.13". That heading was written before the Agent moved to a later release.
-- The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /trading Assistant's model, switched-off skills, uploads, prompt wording).
+- The rest are web Agent work from 2026-12-08 onward. Those merged on 2026-12-15 to 2026-12-17: Antigravity as an engine (#2800, #2811, #2815), OpenCode 2 (#2803, #2812, #2819, #2823), Codex commands in a checked sandbox (#2820), one model menu (#2814), MCP Apps in chat (#2816), the icon row (#2795), engines in the Docker install (#2817), a chat deleted mid-answer (#2821), and the Agent parts of #2792 (Inbox resume, backup model carryover, Code routine chats, Run now, the /charts Assistant's model, switched-off skills, uploads, prompt wording).
 
 ### Part 1: chat and settings
 
@@ -279,7 +279,7 @@ This is the web's AI Agent work since the desktop's Agent first shipped in 1.0.4
 - **Reports and chat apps:**
   - An Inbox for what needs the trader, and reports to the alert channels.
   - Talk to your bots from Telegram and WhatsApp.
-- **More:** export and import everything; a backtesting skill; the /trading panel runs the default agent.
+- **More:** export and import everything; a backtesting skill; the /charts panel runs the default agent.
 
 ### Part 3: engines
 

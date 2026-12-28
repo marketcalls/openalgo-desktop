@@ -53,7 +53,7 @@ differences listed at the end.
    | Market data | Quotes, depth, history, option chains, symbol search and the live feed's market data |
    | Account | Orders, trades, positions, holdings, funds and margin, and the live feed's order updates |
    | Trading | Place, modify and cancel orders, close positions and GTT orders |
-   | Charts | Read the chart setup you save on `/trading` and your watchlists |
+   | Charts | Read the chart setup you save on `/charts` and your watchlists |
 
    **Trading is never ticked for you.** Tick it only if this device should
    place orders. The TV app does not ask for Trading at all unless it names it.

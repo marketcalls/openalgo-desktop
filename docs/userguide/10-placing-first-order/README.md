@@ -101,7 +101,7 @@ the API would, so analyzer mode applies here too.
 
 | Screen | Where |
 | --- | --- |
-| Charting terminal | **Terminals**, **Trading**: buy and sell from the chart, with the books in the dock below it ([chapter 32](../32-charting-terminal/README.md)) |
+| Charting terminal | **Terminals**, **Charts**: buy and sell from the chart, with the books in the dock below it ([chapter 32](../32-charting-terminal/README.md)) |
 | Option chain | **Tools**, **Option Chain**: buy or sell any strike |
 | Holdings | **Books**, **Holdings**: **Add** and **Exit** on each row |
 | Scalping | **Terminals**, **Scalping**: orders from the keyboard ([guide](../../scalping.md)) |

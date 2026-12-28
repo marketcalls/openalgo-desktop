@@ -1,6 +1,6 @@
 //! `list_openscripts` and `save_openscript` (the web's
 //! `test/test_agent_openscript_tool.py`) against the desktop's OpenScript
-//! store, the one the /trading editor's route writes through, in the app's
+//! store, the one the /charts editor's route writes through, in the app's
 //! temporary data folder.
 
 use super::GROUP;
@@ -109,7 +109,7 @@ async fn a_tool_save_never_replaces_a_script_the_route_compiled() {
             panic!("{:?}", out)
         };
         assert!(
-            m.contains("compiled") && m.contains("/trading") && m.contains("new name"),
+            m.contains("compiled") && m.contains("/charts") && m.contains("new name"),
             "{}",
             m
         );
@@ -153,7 +153,7 @@ async fn a_new_script_is_written_as_source_and_says_it_is_not_compiled() {
         )
     );
     let next = p["next_step"].as_str().unwrap();
-    assert!(next.contains("/trading") && next.contains("ema_cross.oscript"));
+    assert!(next.contains("/charts") && next.contains("ema_cross.oscript"));
     assert!(out
         .text()
         .contains(r#"{"ok":true,"saved":true,"file":"ema_cross.oscript","bytes":"#));

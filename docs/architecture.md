@@ -527,7 +527,7 @@ reference](mcp-tool-reference.md).
 | `strategy/` | The strategy module and its RMS (webhooks, legs, runs, books) |
 | `risk/` | The pure stop, target, trailing and aggregate rules: no I/O, every input an argument; the web's `test/risk/vectors.json` is the contract |
 | `scalping/` | The scalping terminal's service and stop monitor; see [Scalping](scalping.md) |
-| `trading/` | `/trading` support: custom indicator and OpenScript files, instrument facts, the OpenScript runner |
+| `trading/` | `/charts` support: custom indicator and OpenScript files, instrument facts, the OpenScript runner |
 | `chartink/` | Chartink webhooks to orders, with the intraday square-off |
 | `historify/` | Historify: DuckDB history store, download jobs, schedules |
 | `messaging/` | Native Telegram (the Bot API) and WhatsApp (`whatsapp-rust`) bots and alerts |

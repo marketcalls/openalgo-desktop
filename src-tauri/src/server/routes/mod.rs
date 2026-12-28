@@ -135,7 +135,7 @@ pub fn table() -> Vec<RouteSpec> {
         alert_channels::table(),
         historify::table(),
         broker_config::table(),
-        // The /trading terminal (web custom_indicators.py, openscript*.py).
+        // The /charts terminal (web custom_indicators.py, openscript*.py).
         custom_indicators::table(),
         openscript::table(),
         openscript_runner::table(),

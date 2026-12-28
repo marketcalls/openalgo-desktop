@@ -45,7 +45,7 @@ useSocket, MarketDataManager, errorReporter and Footer.
 | `cancel_order_event` | listen | subscribers/socketio_subscriber.py:82, :103 | shell, order refresh hook |
 | `close_position_event` | listen | subscribers/socketio_subscriber.py:122 | shell, order refresh hook |
 | `analyzer_update` | listen | subscribers/socketio_subscriber.py:273; services/orderstatus_service.py:27; services/openposition_service.py:26 | shell, order refresh hook |
-| `order_update` | listen | subscribers/socketio_subscriber.py:248; websocket_proxy/server.py:1874 | /trading blotter |
+| `order_update` | listen | subscribers/socketio_subscriber.py:248; websocket_proxy/server.py:1874 | /charts blotter |
 | `analyzer_mode_changed` | listen | none: desktop only (UI-01), `{analyze_mode, mode}` after every analyzer mode change from the app, `/api/v1/analyzer/toggle`, MCP or Telegram | shell (`components/desktop/ModeSync`) |
 | `force_logout` | listen | blueprints/auth.py:728, :832, :1336, :1463; utils/session.py:276 | shell |
 | `active_sessions_update` | listen | blueprints/auth.py:1341; utils/session.py:285; utils/auth_utils.py:496 | shell |
@@ -62,7 +62,7 @@ useSocket, MarketDataManager, errorReporter and Footer.
 | `scalping_sl_update` | listen | services/scalping_risk_monitor_service.py:630 | Scalping |
 
 The order refresh hook (`useOrderEventRefresh`) is used by Dashboard,
-Positions, OrderBook, TradeBook, Holdings, Scalping and /trading; each chooses
+Positions, OrderBook, TradeBook, Holdings, Scalping and /charts; each chooses
 which order events it listens to.
 
 ## Shared modules
@@ -141,7 +141,7 @@ Calls beyond the shell and shared modules.
 - **/websocket/test(/20|30|50), /websocket/order**: `/search/api/search` GET :133, plus the raw feed
 - **/chart/test**: `/chart/test/api/history` GET :47 (chart_test.py)
 - **/playground**: `/api/config/host` GET :680; `/playground/api-key` GET :299; `/playground/endpoints` GET :336 (playground.py); then any `/api/v1/*`
-- **/trading**:
+- **/charts**:
   - `/api/v1/` history, intervals, market/holidays, search, symbol, quotes, positionbook (POST)
   - `/api/v1/telegram/notify` POST :465; `/api/v1/whatsapp/notify` POST :106
   - `/alerts/fired` POST :52; `/alerts/log` GET :88, DELETE :99 (alerts.py)

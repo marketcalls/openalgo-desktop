@@ -184,7 +184,7 @@ pub struct AppState {
     pub historify: Arc<crate::historify::Historify>,
     /// The strategy module and RMS (`/strategy`).
     pub strategy: Arc<crate::strategy::StrategyModule>,
-    /// The /trading terminal: custom indicators, OpenScript files, the runner.
+    /// The /charts terminal: custom indicators, OpenScript files, the runner.
     pub trading: crate::trading::Trading,
     /// The scalping terminal backend and its risk monitor (`/scalping`).
     pub scalping: Arc<crate::scalping::Scalping>,

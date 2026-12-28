@@ -96,7 +96,7 @@ Each list is sorted by its number (`1m`, `3m`, `5m`, `10m` ...).
 
 - The list depends on the broker that is logged in now, and only intervals
   that [History](./history.md) accepts are listed.
-- The custom chart intervals you add in the `/trading` terminal or Historify
+- The custom chart intervals you add in the `/charts` terminal or Historify
   (for example `7m` or `2D`) are not listed here: the app builds them from
   these standard intervals.
 - Check this list before asking [History](./history.md) for an interval with

@@ -14,6 +14,27 @@
       "why": "pivot-points makes 41 indicators in both libraries, five of them spelled with a hyphen in one and an underscore in the other.",
       "from": "Only 40 indicators exist in both, four of them",
       "to": "Only 41 indicators exist in both, five of them"
+    },
+    {
+      "tool": "save_openscript",
+      "web_commit": "08a402652",
+      "why": "The charting page is Charts, at /charts (openalgo#2962).",
+      "from": "in the OpenScript editor on /trading, where it compiles",
+      "to": "in the OpenScript editor on /charts, where it compiles"
+    },
+    {
+      "tool": "save_openscript",
+      "web_commit": "08a402652",
+      "why": "The charting page is Charts, at /charts (openalgo#2962).",
+      "from": "has been compiled in /trading (compiled=true",
+      "to": "has been compiled in /charts (compiled=true"
+    },
+    {
+      "tool": "save_openscript",
+      "web_commit": "08a402652",
+      "why": "The charting page is Charts, at /charts (openalgo#2962).",
+      "from": "edit it in the /trading OpenScript editor",
+      "to": "edit it in the /charts OpenScript editor"
     }
   ]
 }

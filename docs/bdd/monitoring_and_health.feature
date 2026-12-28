@@ -208,7 +208,7 @@ Feature: Health, diagnostics and logs
   # Source: src/config/navigation.ts
   # Test: src/config/navigation.test.ts "holds the seven groups in the order the rail shows them"
   # Test: src/config/navigation.test.ts "lists every navbar and profile menu entry, and Docs, exactly once"
-  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Trading"
+  # Test: src/config/navigation.test.ts "has the correct order: Dashboard, Orderbook, Positions, Charts"
   # Test: src/components/layout/AppChrome.test.tsx "opens the grouped menu sheet from the bottom bar Menu button"
   @FR-APP-34
   Scenario: The menu on a computer and on a phone
@@ -216,7 +216,7 @@ Feature: Health, diagnostics and logs
     When they open OpenAlgo on a computer
     Then the side menu lists every page once, in seven groups
     When they open it on a phone
-    Then Dashboard, Orderbook, Positions and Trading are at the bottom
+    Then Dashboard, Orderbook, Positions and Charts are at the bottom
     And the Menu button beside them opens the same groups
 
   # Source: src/hooks/useAccountMenu.ts

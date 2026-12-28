@@ -818,7 +818,7 @@ test.describe('Accessibility - the terminals and the Flow editor', () => {
         await wear(page, look)
         await stubTerminal(page)
         await page.addInitScript((id) => localStorage.setItem('oa-trading-panel', id), panel)
-        await page.goto('/trading')
+        await page.goto('/charts')
         // The rail's button names this panel, and axe checks that it is there.
         await expect(page.locator(`#oa-panel-${panel}`)).toBeVisible({ timeout: 30_000 })
         if (panel === 'strategies') await expect(page.getByText('trend.os')).toBeVisible()

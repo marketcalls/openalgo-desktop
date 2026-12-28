@@ -1,6 +1,6 @@
 # Chart sync on the desktop
 
-`/trading` saves its chart setup (the on-screen grid, the interval
+`/charts` saves its chart setup (the on-screen grid, the interval
 favourites, the custom indicator ids and one drawings document per context,
 pane and instrument) to the desktop, and reads it back, through
 `/chart-sync/api/*`. The design and its reasons are the web's

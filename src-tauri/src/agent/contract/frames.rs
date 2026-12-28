@@ -178,7 +178,7 @@ pub enum Frame {
         #[serde(default)]
         source: String,
     },
-    /// Commands for the `/trading` chart, each with an `op`.
+    /// Commands for the `/charts` chart, each with an `op`.
     ChartCommand {
         #[serde(default)]
         commands: Vec<Value>,

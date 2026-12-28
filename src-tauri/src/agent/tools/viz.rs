@@ -13,7 +13,7 @@
 //!
 //! | Domain | `kind` | Engine |
 //! | --- | --- | --- |
-//! | Candles, OHLC, price with indicators | `candles` | `openalgo-charts`, as `/trading` |
+//! | Candles, OHLC, price with indicators | `candles` | `openalgo-charts`, as `/charts` |
 //! | Option analytics | `plotly` | `lib/Plot2D`, `lib/Plot3D`, as `/tools` |
 //!
 //! Each reads the service its `/tools` page reads: history (the in-process

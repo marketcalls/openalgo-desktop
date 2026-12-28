@@ -27,7 +27,7 @@ version 1
 // strategy holding an unprotected position in between, and the bar that gaps is
 // the bar it happens on.
 //
-// THIS BACKTESTS ON /trading AND DOES NOT RUN LIVE ON THE DESKTOP. A live run
+// THIS BACKTESTS ON /charts AND DOES NOT RUN LIVE ON THE DESKTOP. A live run
 // sends single orders and cancellations, so it cannot send a stop and a target
 // as one order: the bar that calls `order.bracket` is refused whole, the entry
 // beside it included, and the run stops. A strategy meant to run live checks

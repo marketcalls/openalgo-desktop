@@ -27,7 +27,7 @@ you [allow other devices](../../user/troubleshooting.md#another-device-a-firewal
 |  Orderbook |                                                           |
 |  ...       |                                                           |
 | TERMINALS  |                                                           |
-|  Trading   |                                                           |
+|  Charts    |                                                           |
 |  ...       |                                                           |
 |            +-----------------------------------------------------------+
 |            | broker | 1 session      www.openalgo.in  ...    v1.0.15  |
@@ -59,7 +59,7 @@ app draws the group headings in capitals.
 | | **Holdings** | Your delivery holdings (not shown for a crypto broker) |
 | | **PnL Tracker** | The day's profit and loss as a curve ([chapter 24](../24-pnl-tracker/README.md)) |
 | | **Action Center** | Orders waiting for your approval in Semi-Auto mode ([chapter 22](../22-action-center/README.md)) |
-| **Terminals** | **Trading** | The charting terminal ([chapter 32](../32-charting-terminal/README.md)) |
+| **Terminals** | **Charts** | The charting terminal ([chapter 32](../32-charting-terminal/README.md)) |
 | | **Scalping** | The keyboard-driven scalping terminal ([guide](../../scalping.md)) |
 | | **Agent** | Ask about your account and the market in a chat, on a model you set up under **Admin**, **Agent Config** |
 | **Tools** | **Tools** | Options and analysis tools: option chain, Greeks, OI tracker, max pain, straddles, strategy builder and more ([chapter 31](../31-tools/README.md)). The number beside it is how many there are |
@@ -103,7 +103,7 @@ mouse to its place at the edge shows it too, so you can drag it.
 
 Open **System**, **Profile**, the **Theme** tab. Under **Navigation**, choose
 **Top bar** instead of **Side rail**. The pages Dashboard, Orderbook,
-Tradebook, Positions, Trading, Platforms, Strategies, Logs and Tools are then
+Tradebook, Positions, Charts, Platforms, Strategies, Logs and Tools are then
 tabs along the top; in a narrower window the last ones move under **More**.
 Everything else is in the account menu, under the side menu's headings. The
 guides describe the side menu.
@@ -169,7 +169,7 @@ and the broker session ends.
 
 ## Pages that fill the window
 
-The charting terminal (**Trading**), the Playground, **Historify** and the
+The charting terminal (**Charts**), the Playground, **Historify** and the
 Flow editor use the whole window. They have no side menu and no status strip.
 Their own bar holds the mode badge, the switches and your initial, and a
 **Dashboard** button that leads back.
@@ -184,7 +184,7 @@ to leave more room.
 
 A phone shows the same pages in another arrangement:
 
-- **Along the bottom**: Dashboard, Orderbook, Positions, Trading and **Menu**.
+- **Along the bottom**: Dashboard, Orderbook, Positions, Charts and **Menu**.
 - **Menu** (or the menu button at the top left) lists every page in the same
   groups as the side menu. Where a guide says **Books**, **Tradebook**, tap
   **Menu**, then **Tradebook** under **Books**.
@@ -215,6 +215,9 @@ app's own window never gets that narrow.
 | **Check for Updates**, **Logout** in the profile menu | The account menu (your initial, at the top right) |
 | Version and sessions in the footer | The status strip at the bottom |
 | Violet in analyzer mode | Dark petrol and cyan, with dashed lines |
+
+In 1.0.16 the charting page changed its name from **Trading** to **Charts**,
+and the account menu stopped repeating the pages of the side menu.
 
 ## What each page is for
 
