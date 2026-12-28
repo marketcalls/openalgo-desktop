@@ -13,17 +13,17 @@ const DONE: &str = "complete";
 const OPEN: &str = "open";
 
 /// The ways a position is sold without the Sell key.
-const WAYS: [&str; 3] = ["Close", "F6", "the stop"];
+pub(super) const WAYS: [&str; 3] = ["Close", "F6", "the stop"];
 
 impl Page {
     /// The position book cannot be read from here on.
-    fn positions_unreadable(&self) {
+    pub(super) fn positions_unreadable(&self) {
         *self.h.mock.positions.lock() = Some(Err("Too many requests".into()));
     }
 
     /// One pass of the order reconciler, `secs` later, while the broker does
     /// not give its order book.
-    async fn blind_pass(&self, secs: i64) {
+    pub(super) async fn blind_pass(&self, secs: i64) {
         self.h.clock.advance(chrono::Duration::seconds(secs));
         *self.h.mock.order_book.lock() = Some(Err("Too many requests".into()));
         self.h.ctx.reconciler.pass().await;
@@ -31,7 +31,7 @@ impl Page {
     }
 
     /// The position is sold in one of `WAYS`, a second later.
-    async fn sells_by(&self, way: &str, quantity: i64) {
+    pub(super) async fn sells_by(&self, way: &str, quantity: i64) {
         self.h.clock.advance(chrono::Duration::seconds(1));
         let (s, b) = match way {
             "Close" => self.close(OPT, quantity).await,
@@ -46,7 +46,7 @@ impl Page {
     }
 
     /// The next read of the position book waits for `release`.
-    fn hold_positions(&self) -> Arc<PlaceGate> {
+    pub(super) fn hold_positions(&self) -> Arc<PlaceGate> {
         let gate = Arc::new(PlaceGate::default());
         *self.h.mock.positions_gate.lock() = Some(gate.clone());
         gate
@@ -243,6 +243,173 @@ async fn an_old_book_sets_no_stop_for_an_order_that_is_then_rejected() {
     p.holds(&[(OPT, -65)]);
     p.pass(1, &[sold, ("MOCK-2", "BUY", 65, "rejected")]).await;
     assert_eq!(p.stop(), short(105.0));
+}
+
+/// Finding 5 of 28 December: the position before a Buy is not known, and Close
+/// is pressed before its predefined stop is decided. What is still held after
+/// the Close has that stop: all of it when the broker refuses the Close, and
+/// the rest when the position book showed only a part.
+#[tokio::test]
+async fn a_close_does_not_take_the_undecided_stop_with_it() {
+    for refused in [true, false] {
+        let p = Page::open().await;
+        quote(&p.h, 100.0);
+        p.positions_unreadable();
+        p.order("BUY", 130).await;
+        let bought = ("MOCK-1", "BUY", 130, DONE);
+        p.pass(1, &[bought]).await;
+        let shown = if refused { 130 } else { 65 };
+        p.holds(&[(OPT, shown)]);
+        if refused {
+            p.answers(&[Err("Price band")]);
+        }
+        let (s, b) = p.close(OPT, shown).await;
+        assert_eq!(s.is_success(), !refused, "{b}");
+        for _ in 0..3 {
+            let sold = ("MOCK-2", "SELL", 65, DONE);
+            let rows = if refused {
+                vec![bought]
+            } else {
+                vec![bought, sold]
+            };
+            p.pass(5, &rows).await;
+        }
+        p.stop_becomes(long(95.0), &format!("refused: {refused}"))
+            .await;
+    }
+}
+
+/// Finding 6 of 28 December: a Buy is on its way when the stop is hit or Close
+/// is pressed. The broker refuses it during the read of the position book, and
+/// a Sell goes out in the same moment. One order went and one came, and the 65
+/// that are held are sold once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_refused_order_does_not_hide_the_one_after_it() {
+    for by_the_stop in [true, false] {
+        let p = Page::open().await;
+        quote(&p.h, 100.0);
+        p.holds(&[]);
+        p.order("BUY", 65).await;
+        p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+        p.holds(&[(OPT, 65)]);
+        p.answers(&[Err("No margin"), Ok("SELL-1"), Ok("EXIT-1")]);
+        let at_broker = p.hold_orders();
+        let refused = async {
+            let (s, b) = p.sends("BUY", 65, Value::Null).await;
+            assert!(!s.is_success(), "{b}");
+        };
+        let sells = async {
+            p.first_order_waits(&at_broker).await;
+            let reading = p.hold_positions();
+            let exit = async {
+                if by_the_stop {
+                    p.price(94.0).await;
+                } else {
+                    p.close(OPT, 65).await;
+                }
+            };
+            let meanwhile = async {
+                reading.entered.notified().await;
+                at_broker.release.notify_one();
+                tokio::time::sleep(Duration::from_millis(300)).await;
+                *p.h.mock.positions_gate.lock() = None;
+                let (s, b) = p.sends("SELL", 65, Value::Null).await;
+                assert_eq!(s, StatusCode::OK, "{b}");
+                reading.release.notify_one();
+            };
+            tokio::join!(exit, meanwhile);
+        };
+        tokio::join!(refused, sells);
+        let sells = placed(&p.h).iter().filter(|o| o.0 == "SELL").count();
+        assert_eq!(sells, 1, "by the stop: {by_the_stop}, {:?}", placed(&p.h));
+    }
+}
+
+/// Finding 6, the other way round: the broker refuses the Sell key's order
+/// while a Close reads the position book. That order is over, so the Close is
+/// not refused because of it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_order_refused_during_the_read_does_not_refuse_the_close() {
+    let p = long_65().await;
+    drop(p.h.ctx.scalping.monitor.positions("live").await);
+    p.answers(&[Err("No margin")]);
+    let at_broker = p.hold_orders();
+    let refused = async {
+        let (s, b) = p.sends("SELL", 65, Value::Null).await;
+        assert!(!s.is_success(), "{b}");
+    };
+    let closes = async {
+        p.first_order_waits(&at_broker).await;
+        let reading = p.hold_positions();
+        let meanwhile = async {
+            reading.entered.notified().await;
+            at_broker.release.notify_one();
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            reading.release.notify_one();
+        };
+        let ((s, b), ()) = tokio::join!(p.close(OPT, 65), meanwhile);
+        assert_eq!(s, StatusCode::OK, "{b}");
+    };
+    tokio::join!(refused, closes);
+}
+
+/// Finding 7 of 28 December: a Buy has filled and the position book still
+/// shows nothing. F6, Close and the Positions page's Close do not say that
+/// nothing is open: they say what is, and to press again.
+#[tokio::test]
+async fn a_close_before_the_book_shows_the_entry_says_so() {
+    for rows in [vec![(OPT, 0)], vec![]] {
+        let p = Page::open().await;
+        quote(&p.h, 100.0);
+        p.holds(&rows);
+        p.order("BUY", 65).await;
+        p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+        let contract = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS"});
+        let answers = [
+            ("F6", p.close_all().await),
+            ("Close", p.close(OPT, 65).await),
+            ("Positions", p.post("/close_position", contract).await),
+        ];
+        for (from, (_, b)) in answers {
+            assert_eq!(b["status"], "error", "{from}, {rows:?}: {b}");
+            assert!(why(&b).contains("Buy of 65"), "{from}, {rows:?}: {b}");
+        }
+    }
+}
+
+/// Finding 7, with a part shown: 65 of the 130 held are in the book, F6 sells
+/// those and says that 65 more stay open.
+#[tokio::test]
+async fn close_all_says_what_the_book_does_not_show_yet() {
+    let p = long_65().await;
+    p.lists(&[OPT], "live");
+    p.order("BUY", 65).await;
+    p.pass(1, &[("MOCK-1", "BUY", 65, DONE)]).await;
+    let (_, b) = p.close_all().await;
+    assert_eq!(p.sold(OPT), 0, "65 bought, 65 sold");
+    assert_eq!(b["status"], "error", "{b}");
+    assert!(why(&b).contains("65 more"), "{b}");
+}
+
+/// A note of 28 December: the position has turned, and the row the trader sets
+/// a stop on is from before. That stop is for a side that is not held any
+/// more, so it does not take the place of the right one.
+#[tokio::test]
+async fn a_stop_saved_on_an_old_row_does_not_replace_the_right_one() {
+    let p = long_65().await;
+    p.order("SELL", 130).await;
+    p.pass(1, &[("MOCK-1", "SELL", 130, DONE)]).await;
+    p.stop_becomes(short(105.0), "65 short").await;
+    let mut stop = json!({"symbol": OPT, "exchange": "NFO", "product": "MIS",
+        "side": "BUY", "quantity": 65, "initial_sl": 96.0, "current_sl": 96.0});
+    let (s, b) = p.post("/scalping/api/sl", stop.clone()).await;
+    assert_eq!(s, StatusCode::CONFLICT, "{b}");
+    assert!(why(&b).contains("65 short"), "{b}");
+    assert_eq!(p.stop(), short(105.0));
+    // One for the side that is held is the trader's to set.
+    stop["side"] = json!("SELL");
+    let (s, b) = p.post("/scalping/api/sl", stop).await;
+    assert_eq!(s, StatusCode::OK, "{b}");
 }
 
 impl M {
