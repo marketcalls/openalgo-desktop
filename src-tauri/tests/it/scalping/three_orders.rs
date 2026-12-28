@@ -10,6 +10,10 @@
 //! The same with trouble on top: answers that are lost, spells without an
 //! order book or without a position book, restarts, and stops saved by hand on
 //! a row that may be behind.
+//!
+//! And orders that rest at the broker for minutes, on both sides, while the
+//! order book cannot be read: beside a trade book that shows what they filled,
+//! late or twice or under other numbers, or that cannot be read either.
 
 use super::*;
 use openalgo_desktop_lib::scalping::monitor::{Answer, Ask, Distance, Levels, NewOrder};
@@ -81,6 +85,29 @@ impl Working {
     }
 }
 
+/// What the trade book tells while the order book cannot be read.
+#[derive(Debug, Default, Clone, Copy, PartialEq)]
+enum Trades {
+    #[default]
+    Shown,
+    Unreadable,
+    /// `BEHIND_IN_THE_DARK` passes and more after the fill.
+    Late,
+    /// Each row a second time.
+    Twice,
+    /// Under the exchange's numbers, which are not the orders'.
+    OtherNumbers,
+}
+
+/// What a sequence is about.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum About {
+    Orders,
+    Trouble,
+    /// Orders that rest while the order book cannot be read.
+    Resting,
+}
+
 /// What else goes wrong in a sequence.
 #[derive(Debug, Default)]
 struct Trouble {
@@ -91,9 +118,33 @@ struct Trouble {
     lost: bool,
     /// OpenAlgo is started again now and then, and the trader saves stops.
     unrest: bool,
+    /// Orders rest at the broker, some of them for minutes.
+    rest: bool,
+    trades: Trades,
 }
 
 impl Trouble {
+    /// The order book goes early and stays away for long.
+    fn resting(dice: &mut Dice) -> Self {
+        let from = dice.of(3);
+        let gone = dice.of(10);
+        let gone = gone..gone + dice.pick(&[0, 0, 0, 6]);
+        Self {
+            dark: from..from + 8 + dice.of(40),
+            unread: gone,
+            rest: true,
+            trades: dice.pick(&[
+                Trades::Shown,
+                Trades::Shown,
+                Trades::Unreadable,
+                Trades::Late,
+                Trades::Twice,
+                Trades::OtherNumbers,
+            ]),
+            ..Self::default()
+        }
+    }
+
     /// One of the four, or all of them.
     fn thrown(dice: &mut Dice) -> Self {
         let kind = dice.of(5);
@@ -107,6 +158,7 @@ impl Trouble {
             unread: spell(8, has(1)),
             lost: has(2),
             unrest: has(3),
+            ..Self::default()
         }
     }
 }
@@ -124,6 +176,8 @@ struct Broker {
     passes: u64,
     looks: u32,
     orders: Vec<Working>,
+    /// Every lot that filled: in which pass, and its row in the trade book.
+    traded: Vec<(u64, Value)>,
     /// Which exits are refused at once, by their number.
     refused: Vec<bool>,
     trouble: Trouble,
@@ -142,7 +196,7 @@ fn action(buys: bool) -> &'static str {
 
 impl Broker {
     /// `held` with its stop 5 points away, set a while ago.
-    async fn with(m: M, seed: u64, troubled: bool) -> Self {
+    async fn with(m: M, seed: u64, about: About) -> Self {
         let mut dice = Dice(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) | 1);
         let held = dice.pick(&[0, 0, 65, 65, 130, -65]);
         *m.gw.net.lock() = held;
@@ -162,10 +216,10 @@ impl Broker {
         let thrown: Vec<u64> = (0..8).map(|_| dice.of(6)).collect();
         let refused = thrown.iter().map(|d| *d == 0).collect();
         let mut behind = dice.pick(&[0, 1, 3, 8]);
-        let trouble = if troubled {
-            Trouble::thrown(&mut dice)
-        } else {
-            Trouble::default()
+        let trouble = match about {
+            About::Orders => Trouble::default(),
+            About::Trouble => Trouble::thrown(&mut dice),
+            About::Resting => Trouble::resting(&mut dice),
         };
         if !trouble.dark.is_empty() {
             behind = behind.min(BEHIND_IN_THE_DARK);
@@ -185,6 +239,7 @@ impl Broker {
             passes: 0,
             looks: LOOKS,
             orders: Vec::new(),
+            traded: Vec::new(),
             refused,
             exits: 0,
             story: vec![format!("held {held}, book {behind} behind, {trouble:?}")],
@@ -200,7 +255,11 @@ impl Broker {
             1 => quantity / (2 * LOT) * LOT,
             _ => quantity,
         };
-        let wait = self.dice.of(4);
+        let wait = if self.trouble.rest {
+            self.dice.pick(&[0, 1, 3, 8, 15, 40])
+        } else {
+            self.dice.of(4)
+        };
         self.story.push(format!(
             "{id} {} {quantity}, {fills} fill in {wait}",
             action(buys)
@@ -374,6 +433,11 @@ impl Broker {
             } else if o.filled < o.fills {
                 while o.filled < o.fills {
                     lots.push(o.signed(LOT));
+                    let n = self.traded.len();
+                    let row = json!({"orderid": o.id, "tradeid": format!("T{n}"),
+                        "symbol": OPT, "exchange": "NFO", "product": "MIS",
+                        "action": action(o.buys), "quantity": LOT});
+                    self.traded.push((self.passes, row));
                     o.filled += LOT;
                 }
                 if o.filled == o.quantity {
@@ -420,6 +484,29 @@ impl Broker {
         }
     }
 
+    /// The trade book as it is in this pass.
+    fn show_trades(&self) {
+        let trades = self.trouble.trades;
+        let behind = match trades {
+            Trades::Late => 2 * BEHIND_IN_THE_DARK,
+            _ => 0,
+        };
+        let due = self.traded.iter();
+        let due = due.filter(|(at, _)| at + behind <= self.passes);
+        let mut rows: Vec<Value> = due.map(|(_, row)| row.clone()).collect();
+        match trades {
+            Trades::Twice => rows.extend(rows.clone()),
+            Trades::OtherNumbers => {
+                for row in &mut rows {
+                    row["orderid"] = json!(format!("NSE-{}", row["orderid"]));
+                }
+            }
+            _ => {}
+        }
+        *self.m.gw.trades.lock() = rows;
+        *self.m.gw.trades_unread.lock() = trades == Trades::Unreadable;
+    }
+
     fn is_dark(&self) -> bool {
         self.trouble.dark.contains(&self.passes)
     }
@@ -427,6 +514,7 @@ impl Broker {
     async fn reconcile(&mut self) {
         if self.is_dark() {
             self.story.push("no order book".into());
+            self.show_trades();
             self.m.mon.order_book_unread(RunMode::Live).await;
             self.m.mon.sync().await;
             return;
@@ -523,7 +611,8 @@ impl Broker {
                 6 => self.hit(1).await,
                 _ => self.close().await,
             }
-            for _ in 0..self.dice.of(4) {
+            let passes = if self.trouble.rest { 16 } else { 4 };
+            for _ in 0..self.dice.of(passes) {
                 self.pass(PASS_SECS).await;
                 if self.dice.of(4) == 0 {
                     self.hit(1).await;
@@ -565,18 +654,18 @@ fn sequences() -> std::ops::RangeInclusive<u64> {
 }
 
 /// Every sequence, and what was wrong in the first that were.
-async fn play_all(troubled: bool) {
+async fn play_all(about: About) {
     let mut wrong = Vec::new();
     let mut m = monitor();
     for seed in sequences() {
-        let mut b = Broker::with(m, seed, troubled).await;
+        let mut b = Broker::with(m, seed, about).await;
         b.plays().await;
         let failed = !b.wrong.is_empty();
         if failed {
             wrong.push(format!("{seed}: {:#?} after {:#?}", b.wrong, b.story));
         }
         // One run's orders of a minute ago are none of the next one's.
-        m = if failed || troubled || seed % IN_ONE_RUN == 0 {
+        m = if failed || about != About::Orders || seed % IN_ONE_RUN == 0 {
             monitor()
         } else {
             b.m
@@ -588,12 +677,20 @@ async fn play_all(troubled: bool) {
 
 #[tokio::test]
 async fn three_orders_in_any_order_end_with_the_right_stop() {
-    play_all(false).await;
+    play_all(About::Orders).await;
 }
 
 #[tokio::test]
 async fn three_orders_with_trouble_on_top_end_with_the_right_stop() {
-    play_all(true).await;
+    play_all(About::Trouble).await;
+}
+
+/// The third finding of the security review of 28 December: a Sell and a Buy
+/// that both rest leave the position where it is, and that is no proof that
+/// both have filled.
+#[tokio::test]
+async fn orders_that_rest_without_an_order_book_are_not_sold_beside() {
+    play_all(About::Resting).await;
 }
 
 /// Bought more and sold as much again: the book, still from before both,

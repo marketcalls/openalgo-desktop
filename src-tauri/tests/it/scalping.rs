@@ -43,6 +43,7 @@ mod exit_record;
 mod late_answers;
 mod leftover;
 mod old_stops;
+mod proof;
 mod read_ahead;
 mod same_size;
 mod sequences;
@@ -715,6 +716,9 @@ struct FakeGateway {
     also: Mutex<Vec<(&'static str, i64)>>,
     /// The order book's rows, when a test reads it through the gateway.
     orders: Mutex<Vec<Value>>,
+    /// The trade book's rows, and whether it cannot be read.
+    trades: Mutex<Vec<Value>>,
+    trades_unread: Mutex<bool>,
 }
 
 impl FakeGateway {
@@ -810,7 +814,10 @@ impl OrderGateway for FakeGateway {
                 self.entered.notify_one();
                 g.notified().await;
             }
-            return Ok(json!({"status": "success", "data": []}));
+            if *self.trades_unread.lock() {
+                return Err(json!({"status": "error", "message": "Too many requests"}));
+            }
+            return Ok(json!({"status": "success", "data": *self.trades.lock()}));
         }
         self.books.lock().push(mode);
         let gate = self.gate.lock().clone();
