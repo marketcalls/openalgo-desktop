@@ -64,7 +64,7 @@ pub struct Levels {
     /// Decided once: they were set, or those of a later order were. They have
     /// a say again only when the position turns back to this order's side.
     #[serde(default)]
-    decided: bool,
+    pub(super) decided: bool,
 }
 
 impl Levels {
@@ -279,10 +279,10 @@ impl RiskMonitor {
             };
             if let Some(i) = set {
                 c.set_by = Some(i);
-                let earlier = c.children.iter_mut().take(i + 1);
-                earlier
-                    .filter_map(|o| o.levels.as_mut())
-                    .for_each(|l| l.decided = true);
+                let up_to_it = c.children.iter_mut().take(i + 1);
+                for levels in up_to_it.filter_map(|o| o.levels.as_mut()) {
+                    levels.decided = true;
+                }
             }
             for &i in &over {
                 if let Some(order) = c.children.get_mut(i) {
