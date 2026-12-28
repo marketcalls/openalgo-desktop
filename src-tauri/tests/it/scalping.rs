@@ -27,7 +27,7 @@ use openalgo_desktop_lib::services::order_reconciler::{
 use openalgo_desktop_lib::strategy::dispatch::{
     Book, BookOrder, DispatchResult, OrderGateway, OrderPayload, OrderStatusResult, RunMode,
 };
-use openalgo_desktop_lib::strategy::tick_feed::{Key, PriceSource};
+use openalgo_desktop_lib::strategy::tick_feed::{Key, PriceSource, Streaming};
 use parking_lot::Mutex;
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr};
@@ -44,8 +44,10 @@ mod last_word;
 mod late_answers;
 mod left_out;
 mod leftover;
+mod no_prices;
 mod old_stops;
 mod one_answer;
+mod other_side;
 mod proof;
 mod protected_or_told;
 mod read_ahead;
@@ -723,6 +725,8 @@ struct FakeGateway {
     unread: Mutex<Option<&'static str>>,
     /// Why nothing can be sent at all.
     signed_out: Mutex<Option<&'static str>>,
+    /// The broker signed in to instead of the usual one.
+    other_broker: Mutex<Option<&'static str>>,
     /// Positions in the book beside `OPT`'s.
     also: Mutex<Vec<(&'static str, i64)>>,
     /// The order book's rows, when a test reads it through the gateway.
@@ -816,7 +820,7 @@ impl OrderGateway for FakeGateway {
         self.signed_out.lock().map_or(Ok(()), |why| Err(why.into()))
     }
     fn broker_name(&self, _: RunMode) -> String {
-        "fake".into()
+        self.other_broker.lock().unwrap_or("fake").into()
     }
     async fn book(&self, mode: RunMode, which: Book) -> Result<Value, Value> {
         if which == Book::Trades {
@@ -860,6 +864,8 @@ impl OrderGateway for FakeGateway {
 struct FakePrices {
     tx: broadcast::Sender<MarketEvent>,
     held: Mutex<Vec<Key>>,
+    /// How each contract streams.
+    streams: Mutex<Streaming>,
     /// Ticks the monitor said it skipped (NEW-REL-05).
     skipped: std::sync::atomic::AtomicU64,
 }
@@ -869,6 +875,7 @@ impl FakePrices {
         Arc::new(Self {
             tx: broadcast::channel(64).0,
             held: Mutex::new(vec![]),
+            streams: Mutex::new(Streaming::Live),
             skipped: std::sync::atomic::AtomicU64::new(0),
         })
     }
@@ -892,6 +899,9 @@ impl PriceSource for FakePrices {
     fn note_skipped(&self, n: u64) {
         self.skipped
             .fetch_add(n, std::sync::atomic::Ordering::SeqCst);
+    }
+    fn streaming(&self, _: &Key) -> Streaming {
+        self.streams.lock().clone()
     }
 }
 

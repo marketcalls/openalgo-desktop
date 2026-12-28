@@ -219,6 +219,21 @@ describe('buildPositionRows', () => {
     ])('%s', (_name, quantity, over, want) => {
       expect(issue(quantity, over)).toBe(want)
     })
+
+    // A stop that needs the trader, or waits for an order, protected the rest
+    // of the position by its note, while no price reached it at all.
+    it.each([
+      ['an order nobody has confirmed', false, { exit: exit('needs_you') }, 'not_watched'],
+      ['the same with a refusal', false, { exit: exit('needs_you_retrying') }, 'not_watched'],
+      ['a stop behind an order', false, { waitsFor: 'order 7' }, 'not_watched'],
+      ['one nobody has said it of', undefined, { exit: exit('needs_you') }, 'not_known'],
+      ['one with its prices', true, { exit: exit('needs_you') }, null],
+      ['nothing else to say', false, {}, null],
+      ['a stop for a short', false, { side: 'SELL' as const }, null],
+    ])('says beside it that no prices come: %s', (_name, watched, over, want) => {
+      const rows = buildPositionRows([pos({ quantity: 65 })], [], stop({ watched, ...over }))
+      expect(rows[0].stopAlso).toBe(want)
+    })
   })
 
   describe('MTM across partial exits and re-entries (#2434)', () => {
