@@ -253,7 +253,7 @@ impl Inner {
         let mut waiting = self.page_unanswered(key, a);
         let (akey, c, takes) = waiting.find(|(_, c, takes)| late(c, now) && (*takes || blind))?;
         let side = self.held_side(key, a);
-        let rest = Some(self.rest(key, side)).filter(|_| takes);
+        let rest = takes.then(|| self.rest(key, side));
         let what = match rest {
             None => "It may have opened a position, and no stop-loss is set for that until the order is found.".to_string(),
             Some(0) => "It may have closed the position, so no Close and no stop sends anything beside it.".to_string(),
