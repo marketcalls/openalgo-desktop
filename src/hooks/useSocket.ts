@@ -2,7 +2,13 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { io, type Socket } from 'socket.io-client'
 import { toast } from 'sonner'
-import { noticeType, type OrderNotice, showUntilClosed } from '@/lib/orderNotice'
+import {
+  noticeType,
+  type OrderEventData,
+  type OrderNotice,
+  placedNotice,
+  showUntilClosed,
+} from '@/lib/orderNotice'
 import { type AlertCategories, useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 import { useBrokerStore } from '@/stores/brokerStore'
@@ -10,14 +16,6 @@ import { useSessionStore } from '@/stores/sessionStore'
 
 // Audio throttling configuration
 const AUDIO_THROTTLE_MS = 1000
-
-interface OrderEventData {
-  symbol: string
-  action: string
-  orderid: string
-  batch_order?: boolean
-  is_last_order?: boolean
-}
 
 interface CancelOrderEventData {
   orderid: string
@@ -215,12 +213,8 @@ export function useSocket() {
         playAlertSound('orders')
       }
 
-      const message = `${data.action.toUpperCase()} Order Placed for Symbol: ${data.symbol}, Order ID: ${data.orderid}`
-      if (data.action.toUpperCase() === 'BUY') {
-        showCategoryToast('success', message, 'orders')
-      } else {
-        showCategoryToast('error', message, 'orders')
-      }
+      const notice = placedNotice(data)
+      if (notice) showCategoryToast(notice.type, notice.message, 'orders')
     })
 
     // Generic order notification handler

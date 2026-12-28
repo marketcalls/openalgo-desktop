@@ -234,6 +234,12 @@ fn batch_event(event: &Event) -> Option<(&'static str, Value)> {
                 "symbol": symbol.clone().unwrap_or_else(|| "Split".into()),
                 "action": action.clone().unwrap_or_else(|| "SPLIT".into()),
                 "orderid": format!("{}/{} orders", successful, total),
+                "successful": successful,
+                "total": total,
+                // The web's scalping exits split through this path and tell
+                // the trader themselves; here they do not, so nobody else
+                // tells of this split.
+                "caller_tells": false,
                 "exchange": exchange.clone().unwrap_or_else(|| "Unknown".into()),
                 "price_type": pricetype.clone().unwrap_or_else(|| "MARKET".into()),
                 "product_type": product.clone().unwrap_or_else(|| "MIS".into()),
