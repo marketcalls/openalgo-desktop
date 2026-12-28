@@ -193,3 +193,34 @@ async fn an_exit_that_was_not_placed_is_told_after_one_that_was_cancelled() {
     let told = over.iter().filter(|t| t.contains("was not placed")).count();
     assert_eq!(told, 1, "{over:?}");
 }
+
+/// The same of a Close: the price reached the stop before the ten seconds were
+/// over, so the trader was told of the Close by the stop.
+#[tokio::test]
+async fn a_close_that_was_not_placed_is_told_after_an_exit_that_was_cancelled() {
+    let m = monitor();
+    m.gw.script.lock().extend([None, Some(UNCERTAIN)]);
+    m.store.upsert_sl(&leg("analyze")).unwrap();
+    m.mon.sync().await;
+    let read = async || {
+        let rows = vec![order_row("X1", "SELL", 65, "cancelled")];
+        let read = book(rows, m.clock.now());
+        m.mon.reconcile_book(RunMode::Sandbox, &read).await;
+    };
+    m.price_after(0, 94.0).await;
+    m.clock.advance(chrono::Duration::seconds(5));
+    read().await;
+    let row = m.mon.exit_leg("analyze", OPT, "NFO", "MIS");
+    let _ = m.mon.close(&row, None, None).await;
+    assert_eq!(m.sent(), [-65, -65]);
+    m.price_after(5, 94.0).await;
+    let waits = m.heard(0, &[OPT, "the stop was reached", "your Close of 65"]);
+    assert_eq!(waits, 1, "{:?}", m.alerts.lock());
+    for _ in 0..8 {
+        m.clock.advance(chrono::Duration::seconds(5));
+        read().await;
+    }
+    let over = m.over.lock().clone();
+    let told = over.iter().filter(|t| t.contains("was not placed")).count();
+    assert_eq!(told, 1, "{over:?}");
+}
