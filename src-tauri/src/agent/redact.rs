@@ -140,6 +140,11 @@ fn redact_token(value: &Value) -> Value {
     }
 }
 
+/// The fewest separate numbers in a name that make it a random key: of
+/// random keys of 43 letters and digits nine in ten have as many, and a name
+/// as long, `BankNiftyStraddlePremiumAt0920Hours`, seldom more than two.
+const NUMBERS_IN_A_RANDOM_NAME: usize = 4;
+
 /// The fewest characters of a key between two of its `-` and `_`.
 const UNBROKEN_CHARS: usize = 16;
 
@@ -158,8 +163,25 @@ pub fn holds_known_key(text: &str) -> bool {
 /// long name (`ORB_Nifty_Breakout_15min_v2_2026`) and an address's path are
 /// none.
 pub fn holds_random_run(text: &str) -> bool {
+    holds_random_run_of(text, 1)
+}
+
+/// [`holds_random_run`] for what stands where a name should, as between the
+/// braces of a placeholder: a long name in mixed letters holds a number too.
+pub fn is_random_name(name: &str) -> bool {
+    holds_random_run_of(name, NUMBERS_IN_A_RANDOM_NAME)
+}
+
+/// Whether `text` holds a long random run of at least `numbers` numbers.
+fn holds_random_run_of(text: &str, numbers: usize) -> bool {
+    let separate_numbers = |run: &str| {
+        run.split(|c: char| !c.is_ascii_digit())
+            .filter(|digits| !digits.is_empty())
+            .count()
+    };
     let random = |run: &str| {
         run.len() >= LONG_RUN_CHARS
+            && separate_numbers(run) >= numbers
             && run.chars().filter(char::is_ascii_digit).count() >= 3
             && run
                 .split(['-', '_'])

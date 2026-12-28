@@ -301,6 +301,40 @@ fn a_long_path_between_doubled_braces_is_a_name() {
     }
 }
 
+/// A long random key without a known prefix is found between braces by its
+/// many separate numbers. A long name has a few at most.
+#[test]
+fn a_long_random_key_between_doubled_braces_is_found() {
+    // Assembled here so the secret scan does not read the source as a key.
+    for key in [
+        ["aB3dE5gH7jK9mN1p", "Q3rS5tU7vW9xY1zA", "2bC4dE6fG8h"].concat(),
+        ["aB3dE5gH7jK9mN1pQ3r-", "S5tU7vW9xY1zA2bC_4dE6fG8h"].concat(),
+    ] {
+        for (data, place) in [
+            (json!({"password": format!("{{{{{}}}}}", key)}), "password"),
+            (
+                json!({"headers": {"Authorization": format!("Bearer {{{{{}}}}}", key)}}),
+                "headers.Authorization",
+            ),
+            (
+                json!({"body": format!("{{\"q\": {{{{ {} }}}}}}", key)}),
+                "body.q",
+            ),
+            (json!({"message": format!("x{{{{{}}}}}", key)}), "message"),
+        ] {
+            found_at(data, place, &key);
+        }
+    }
+    for name in [
+        "BankNiftyWeeklyStraddleEntryPremiumAt0920Hours",
+        "BankNiftyWeeklyStraddleEntry0920Exit1515Lots2Premium",
+        "orb_nifty_15min_9_20_ema_50_200_crossover_signal",
+    ] {
+        left_alone(json!({"message": format!("Premium {{{{{}}}}}", name)}));
+        left_alone(json!({"message": format!("{{{{webhook.{}.value}}}}", name)}));
+    }
+}
+
 /// Doubled braces of any kind leave the JSON around them readable, so a short
 /// or nested credential beside them is still found by its place.
 #[test]

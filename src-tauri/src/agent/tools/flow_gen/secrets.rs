@@ -17,7 +17,7 @@
 //! no name, such as `{{"password": "..."}}`, or is a key itself. A node's own id and its connections are left alone:
 //! the editor makes long ones, and they are names, not values.
 
-use crate::agent::redact::{holds_known_key, holds_random_run, REDACTED};
+use crate::agent::redact::{holds_known_key, holds_random_run, is_random_name, REDACTED};
 use names::Named;
 use regex::{Captures, Regex};
 use serde_json::{Map, Value};
@@ -132,9 +132,12 @@ pub fn in_text(text: &str) -> bool {
     });
     address
         || beside_its_name(&filled_in)
-        // A known key is one between braces too; a long name there is not.
+        // A key is one between braces too; a long name there is not.
         || holds_known_key(&paths_parted(&without_code_ids(text)))
         || holds_random_run(&without_code_ids(&filled_in))
+        || PLACEHOLDER
+            .as_ref()
+            .is_some_and(|p| p.find_iter(text).any(|name| is_random_name(name.as_str())))
 }
 
 /// `text` with the path in each placeholder parted at its dots: three long
