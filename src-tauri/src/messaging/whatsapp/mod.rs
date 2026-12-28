@@ -24,6 +24,8 @@ pub mod http;
 pub mod page;
 pub mod store;
 mod tasks;
+#[cfg(test)]
+pub(crate) mod testkit;
 
 use crate::events::OrderMeta;
 use crate::messaging::alerts;
@@ -373,6 +375,9 @@ pub struct WhatsAppService {
     settings: RwLock<ConnSettings>,
     /// Clients built so far (pairing and bot), for tests.
     builds: AtomicU64,
+    /// The device, when a test plays it.
+    #[cfg(test)]
+    pub(crate) phone: RwLock<Option<Arc<testkit::Phone>>>,
 }
 
 impl Default for WhatsAppService {
@@ -392,6 +397,8 @@ impl WhatsAppService {
             client: RwLock::new(None),
             settings: RwLock::new(ConnSettings::default()),
             builds: AtomicU64::new(0),
+            #[cfg(test)]
+            phone: RwLock::new(None),
         }
     }
 
@@ -421,6 +428,10 @@ impl WhatsAppService {
 
     /// Web `is_ready`: paired and connected.
     pub fn is_ready(&self, ctx: &AppState) -> bool {
+        #[cfg(test)]
+        if let Some(phone) = &*self.phone.read() {
+            return phone.answers();
+        }
         self.is_running() && self.client.read().is_some() && Self::is_paired(ctx)
     }
 
@@ -755,6 +766,10 @@ impl WhatsAppService {
 
     /// Web `send_sync`. `to` empty means the paired device itself.
     pub async fn send(&self, ctx: &AppState, to: &[String], text: &str) -> Report {
+        #[cfg(test)]
+        if let Some(phone) = &*self.phone.read() {
+            return phone.send(to, text);
+        }
         let client = self.client.read().clone();
         let Some(client) = client.filter(|_| self.is_running()) else {
             tracing::warn!("WhatsApp send: bot not running, dropping message");

@@ -820,6 +820,27 @@ async fn strict_position_read_fails_a_smart_order_instead_of_reading_flat() {
         .is_err());
 }
 
+/// The spot balances could not be read: close all closes the contracts it
+/// read and says the rest was not, instead of a complete square-off, and
+/// the book's reader is told. The position page shows the half it has, as
+/// the web's does.
+#[tokio::test]
+async fn unread_spot_balances_are_told_apart_from_none() {
+    let m = Mock::default();
+    let none = r#"{"success":true,"result":[]}"#;
+    m.on("GET", "/v2/positions/margined", 200, none);
+    m.on("GET", "/v2/wallet/balances", 500, "oops");
+    let s = serve(&m).await;
+    let b = broker(&s);
+    let (rows, unread) = b.get_positions_and_unread(&auth()).await.unwrap();
+    assert!(rows.is_empty());
+    assert_eq!(unread.first(), Some(&"CRYPTO"));
+    let r = b.close_all_positions(&auth()).await.unwrap();
+    assert!(r.placed.is_empty() && r.uncertain.is_empty());
+    assert_eq!(r.failed.len(), 1, "{:?}", r.failed);
+    assert!(r.failed[0].contains("spot balances"), "{:?}", r.failed);
+}
+
 // ---------------------------------------------------------------------------
 // Funds and margin
 // ---------------------------------------------------------------------------

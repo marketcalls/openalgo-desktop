@@ -516,6 +516,36 @@ mod tests {
         assert!(translate(&e).is_none());
     }
 
+    /// Web `on_split_completed`, key for key: the page counts the orders
+    /// from `successful` and `total` (`src/lib/orderNotice.ts`).
+    #[test]
+    fn a_split_says_how_many_of_its_orders_were_placed() {
+        let split = |mode| Event::SplitCompleted {
+            meta: meta(mode),
+            symbol: Some("NIFTY06OCT2622000CE".into()),
+            action: Some("SELL".into()),
+            exchange: Some("NFO".into()),
+            pricetype: Some("MARKET".into()),
+            product: Some("MIS".into()),
+            successful: 2,
+            total: 3,
+        };
+        let (name, p) = translate(&split(Mode::Live)).unwrap();
+        assert_eq!(name, "order_event");
+        assert_eq!(
+            p,
+            json!({"symbol": "NIFTY06OCT2622000CE", "action": "SELL",
+                   "orderid": "2/3 orders", "successful": 2, "total": 3,
+                   "caller_tells": false, "exchange": "NFO", "price_type": "MARKET",
+                   "product_type": "MIS", "mode": "live", "batch_order": true,
+                   "is_last_order": true})
+        );
+        assert_eq!(
+            translate(&split(Mode::Analyze)).unwrap().0,
+            "analyzer_update"
+        );
+    }
+
     #[test]
     fn all_cancelled_and_gtt() {
         let e = Event::AllOrdersCancelled {

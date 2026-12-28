@@ -769,8 +769,49 @@ fn gtt_request_bodies_name_each_legs_order_type() {
     );
 }
 
+/// web test_oco_book_pairs_each_leg_with_its_trigger (openalgo#2940). Fyers
+/// lists the target of a sell OCO (trigger 1100, limit 1099) before its stop
+/// (trigger 900, limit 899): each limit stays beside its own trigger, and the
+/// row saved unchanged from the GTT page goes back to Fyers as it was.
+#[test]
+fn gtt_book_pairs_each_oco_leg_with_its_trigger() {
+    let row = json!({"id": "2", "ord_status": 6, "gtt_oco_ind": 2, "exchange": 10,
+        "segment": 10, "symbol": "NSE:SBIN-EQ", "tran_side": -1, "product_type": "CNC",
+        "ltp": 1000, "price_limit": 1099, "price_trigger": 1100, "qty": 3, "ord_type": 1,
+        "price2_limit": 899, "price2_trigger": 900, "qty2": 4, "ord_type2": 1});
+    let book = map_gtt_book(&json!({"orderBook": [row]}), &master()).unwrap();
+    let oco = &book[0];
+    assert_eq!(oco.symbol, "SBIN");
+    assert_eq!(oco.trigger_prices, [900.0, 1100.0]);
+    let legs: Vec<(f64, i64)> = oco.legs.iter().map(|l| (l.price, l.quantity)).collect();
+    assert_eq!(legs, [(899.0, 4), (1099.0, 3)]);
+
+    // What the GTT page's Modify sends when nothing was changed: the first
+    // leg of the book is the stop, the second the target.
+    let saved = GttRequest {
+        action: Action::Sell,
+        quantity: 3,
+        triggerprice_sl: oco.trigger_prices[0],
+        stoploss: oco.legs[0].price,
+        triggerprice_tg: oco.trigger_prices[1],
+        target: oco.legs[1].price,
+        ..gtt(GttTriggerType::Oco, PriceType::Limit)
+    };
+    let sbin = master().by_symbol("NSE", "SBIN").unwrap();
+    let sent = modify_body("2", &saved, &sbin).unwrap()["orderInfo"].clone();
+    let prices = |leg: &str| {
+        (
+            sent[leg]["triggerPrice"].clone(),
+            sent[leg]["price"].clone(),
+        )
+    };
+    assert_eq!(prices("leg1"), (json!(1100.0), json!(1099.0)));
+    assert_eq!(prices("leg2"), (json!(900.0), json!(899.0)));
+}
+
 /// web test_the_book_reads_each_legs_order_type: `ord_type` and `ord_type2`
-/// give each leg's pricetype; a book from before the fields reads Limit.
+/// give each leg's pricetype, beside its own trigger; a book from before the
+/// fields reads Limit.
 #[test]
 fn gtt_book_reads_each_legs_order_type() {
     let v = json_fixture(fixture!("gtt_book_ord_type.json"));
@@ -783,8 +824,8 @@ fn gtt_book_reads_each_legs_order_type() {
     };
     assert_eq!(book.len(), 3);
     assert_eq!(book[0].trigger_type, "two-leg");
-    assert_eq!(types(&book[0]), ["MARKET", "LIMIT"]);
-    assert_eq!(book[0].legs[0].price, 0.0);
+    assert_eq!(types(&book[0]), ["LIMIT", "MARKET"]);
+    assert_eq!(book[0].legs[1].price, 0.0);
     assert_eq!(book[0].trigger_prices, vec![700.0, 900.0]);
     assert_eq!(types(&book[1]), ["MARKET"]);
     assert_eq!(types(&book[2]), ["LIMIT"]);
@@ -813,7 +854,7 @@ fn gtt_book_active_only_with_oco_legs() {
     assert_eq!(oco.status, "transit");
     assert_eq!(oco.trigger_prices, vec![111.0, 159.0]);
     assert_eq!(oco.legs.len(), 2);
-    assert_eq!(oco.legs[1].price, 110.0);
+    assert_eq!((oco.legs[0].price, oco.legs[1].price), (110.0, 160.0));
     assert_eq!(oco.legs[0].action, "SELL");
     assert_eq!(oco.legs[0].product, "NRML");
 }
