@@ -1,5 +1,6 @@
 import { X } from 'lucide-react'
 import { useLayoutEffect, useRef } from 'react'
+import { RunningStrategies } from '@/components/trading/RunningStrategies'
 import {
   AlertDialog,
   AlertDialogDescription,
@@ -100,6 +101,7 @@ export function CloseAllPositionsButton({
             This action cannot be undone.
           </AlertDialogDescription>
         </AlertDialogHeader>
+        <RunningStrategies mode={book.mode} closing={null} />
         <ul className="flex max-h-[min(12rem,25svh)] flex-col gap-1 overflow-y-auto font-mono text-sm">
           {rows.map(({ key, row }) => (
             <li key={key} className="flex items-baseline justify-between gap-4">

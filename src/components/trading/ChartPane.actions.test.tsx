@@ -8,7 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, type Mock, vi } from 'vite
 import type { SymbolView, TerminalContextMenu, TerminalOptions } from '@/lib/trading/terminal'
 import { useAuthStore } from '@/stores/authStore'
 import { useThemeStore } from '@/stores/themeStore'
-import { act, cleanup, fireEvent, render, waitFor } from '@/test/test-utils'
+import { act, cleanup, fireEvent, render, waitFor, within } from '@/test/test-utils'
 import { ChartPane } from './ChartPane'
 import type { DockOrder, DockPosition } from './dock/blotter'
 import { type ChartOrderBridge, ChartOrderBridgeContext } from './dock/chartOrderBridge'
@@ -30,6 +30,7 @@ const fake = vi.hoisted(() => ({
   api: {
     cancelOrder: vi.fn(),
     closePosition: vi.fn(),
+    getRunningPositions: vi.fn(),
     getOrders: vi.fn(),
   },
 }))
@@ -172,6 +173,11 @@ beforeEach(() => {
   fake.warning.mockClear()
   fake.api.cancelOrder.mockReset().mockResolvedValue({ status: 'success' })
   fake.api.closePosition.mockReset().mockResolvedValue({ status: 'success' })
+  fake.api.getRunningPositions
+    .mockReset()
+    .mockImplementation((mode) =>
+      Promise.resolve({ status: 'success', mode, held: [], unread: [] })
+    )
   fake.api.getOrders.mockReset().mockRejectedValue(new Error('no order book'))
 })
 afterEach(() => {
@@ -244,6 +250,31 @@ describe('order rows in the chart menu', () => {
     await waitFor(() => expect(fake.api.closePosition).toHaveBeenCalledTimes(1))
     expect(fake.api.closePosition.mock.calls[0].at(-1)).toBe('sandbox')
     expect(owner.placeTicket).not.toHaveBeenCalled()
+  })
+
+  // Desktop. A strategy that runs does not hear of a close from the chart.
+  it.each([
+    ['Close position', 'live'],
+    ['Close position', 'sandbox'],
+    [/^Close half/, 'live'],
+    [/^Reverse/, 'live'],
+  ] as const)('%s names a running strategy that holds the position in %s', async (name, mode) => {
+    const { symbol, exchange, product, quantity } = position()
+    const holding = { kind: 'strategy', name: 'EMA Cross', strategy_id: 7 }
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode,
+      held: [{ ...holding, symbol, exchange, product, quantity }],
+      unread: [],
+    })
+    const bridge = bridgeWith({ orders: [], positions: [position()] })
+    const { view, owner } = await mount(bridge, mode === 'live' ? 'live' : 'analyzer')
+    act(() => owner.options.callbacks.onContextMenu?.(menu()))
+    fireEvent.click(view.getByRole('button', { name }))
+    const words = await within(view.getByRole('alertdialog')).findByText(/^EMA Cross is running/)
+    expect(words).toHaveTextContent('can sell the same quantity again')
+    expect(fake.api.getRunningPositions.mock.calls).toEqual([[mode]])
+    expect(fake.api.closePosition).not.toHaveBeenCalled()
   })
 
   // Desktop. Its rows are the positions of the mode it was opened in.

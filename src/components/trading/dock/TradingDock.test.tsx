@@ -19,6 +19,7 @@ const fake = vi.hoisted(() => ({
     cancelAllOrders: vi.fn(),
     closePosition: vi.fn(),
     closeAllPositions: vi.fn(),
+    getRunningPositions: vi.fn(),
   },
   showToast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() },
   warning: vi.fn(),
@@ -73,6 +74,9 @@ beforeEach(() => {
   fake.api.getTrades.mockResolvedValue({ status: 'success', data: [] })
   fake.api.closePosition.mockResolvedValue({ status: 'success' })
   fake.api.closeAllPositions.mockResolvedValue({ status: 'success' })
+  fake.api.getRunningPositions.mockImplementation((mode) =>
+    Promise.resolve({ status: 'success', mode, held: [], unread: [] })
+  )
 })
 
 /** The mode each close named, whichever button sent it. */
@@ -133,4 +137,39 @@ it('takes back the question of Cancel all too: those are the orders of the other
   await act(async () => theme().setAppMode('live'))
   expect(question()).toBeNull()
   expect(fake.api.cancelAllOrders).not.toHaveBeenCalled()
+})
+
+// A strategy that runs does not hear of a close from the dock, so the question names it.
+describe('the question before a close', () => {
+  const holding = { ...SBIN, kind: 'strategy', name: 'EMA Cross', strategy_id: 7 }
+
+  it.each([
+    ['Close MIS position in SBIN', 'live', 'live', 'this position'],
+    ['Close MIS position in SBIN', 'analyzer', 'sandbox', 'this position'],
+    ['Close all', 'live', 'live', 'a position'],
+    ['Close all', 'analyzer', 'sandbox', 'a position'],
+  ] as const)('%s names the running strategy in %s', async (button, appMode, mode, what) => {
+    fake.api.getRunningPositions.mockResolvedValue({
+      status: 'success',
+      mode,
+      held: [holding],
+      unread: [],
+    })
+    await open('positions', appMode)
+    const asked = await ask(button)
+    expect(
+      await asked.findByText(new RegExp(`^EMA Cross is running and still holds ${what}\\.`))
+    ).toHaveTextContent('use Close leg or Stop on the page of EMA Cross instead')
+    expect(fake.api.getRunningPositions.mock.calls).toEqual([[mode]])
+    expect(namedModes()).toEqual([])
+  })
+
+  it('says so when that could not be read', async () => {
+    fake.api.getRunningPositions.mockRejectedValue(new Error('Network Error'))
+    await open('positions', 'live')
+    const asked = await ask('Close MIS position in SBIN')
+    expect(
+      await asked.findByText(/^OpenAlgo could not read whether a running strategy holds this/)
+    ).toBeInTheDocument()
+  })
 })

@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useThemeStore } from '@/stores/themeStore'
 import { renderWithQuery } from '@/test/queryRender'
 
 const client = vi.hoisted(() => ({ get: vi.fn(), post: vi.fn() }))
@@ -79,5 +80,68 @@ describe('OrderApproval', () => {
     })
     renderWithQuery(<OrderApproval requirement={smart} />)
     expect(await screen.findByText(/^The position held now could not be read/)).toBeInTheDocument()
+  })
+
+  // A running strategy does not hear of a close by the Agent either.
+  describe('of a close', () => {
+    const held = {
+      kind: 'strategy',
+      name: 'EMA Cross',
+      strategy_id: 7,
+      symbol: 'SBIN',
+      exchange: 'NSE',
+      product: 'MIS',
+      quantity: 100,
+    }
+    const answer = (mode: string) => ({
+      data: { status: 'success', mode, held: [held], unread: [] },
+    })
+    const close = (args: Record<string, unknown>, missing: string[] = []) => ({
+      tool_name: 'close_position',
+      args,
+      missing,
+    })
+    afterEach(() => useThemeStore.setState({ appMode: 'live' }))
+
+    it.each([
+      ['live', 'live', { symbol: 'SBIN', exchange: 'NSE', product: 'MIS' }],
+      ['analyzer', 'sandbox', { symbol: 'nse:sbin', exchange: '', product: 'intraday' }],
+    ] as const)('names the running strategy that holds it (%s)', async (appMode, mode, args) => {
+      useThemeStore.setState({ appMode })
+      client.get.mockResolvedValue(answer(mode))
+      renderWithQuery(<OrderApproval requirement={close(args)} />)
+      expect(
+        await screen.findByText(/^EMA Cross is running and still holds this position\./)
+      ).toBeInTheDocument()
+      expect(client.get).toHaveBeenCalledWith('/positions/running', {
+        params: { mode },
+        timeout: 2000,
+      })
+    })
+
+    it('names them for a close of every position', async () => {
+      client.get.mockResolvedValue(answer('live'))
+      renderWithQuery(
+        <OrderApproval requirement={{ tool_name: 'close_all_positions', args: {}, missing: [] }} />
+      )
+      expect(
+        await screen.findByText(/^EMA Cross is running and still holds a position\./)
+      ).toBeInTheDocument()
+    })
+
+    it('says when that could not be read', async () => {
+      client.get.mockResolvedValue({ data: { status: 'error' } })
+      renderWithQuery(
+        <OrderApproval requirement={close({ symbol: 'SBIN', exchange: 'NSE', product: 'MIS' })} />
+      )
+      expect(
+        await screen.findByText(/^OpenAlgo could not read whether a running strategy holds this/)
+      ).toBeInTheDocument()
+    })
+
+    it('asks nothing for a close that misses a detail, which is refused', () => {
+      renderWithQuery(<OrderApproval requirement={close({ symbol: 'SBIN' }, ['product'])} />)
+      expect(client.get).not.toHaveBeenCalled()
+    })
   })
 })

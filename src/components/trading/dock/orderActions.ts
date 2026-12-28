@@ -20,10 +20,10 @@
  */
 
 import { tradingApi } from '@/api/trading'
+import { shownMode } from '@/lib/trading/bookMode'
 import { toldOfOtherMode } from '@/lib/trading/closeFailure'
 import { closeAllPositionsAndTell, closePositionAndTell } from '@/lib/trading/restingStops'
 import type { AppMode } from '@/stores/themeStore'
-import type { BookMode } from '@/types/trading'
 import { showToast } from '@/utils/toast'
 import type { DockOrder, DockPosition } from './blotter'
 
@@ -50,11 +50,6 @@ export function apiErrorMessage(e: unknown): string {
 /** Whether the analyzer_update handler already toasts this failure. */
 function handledGlobally(ctx: OrderActionContext, e: unknown): boolean {
   return ctx.appMode === 'analyzer' && !!(e as { response?: unknown }).response
-}
-
-/** The mode the dock shows, as a close names it. */
-function shownMode(ctx: OrderActionContext): BookMode {
-  return ctx.appMode === 'live' ? 'live' : 'sandbox'
 }
 
 /**
@@ -98,7 +93,7 @@ export async function closeDockPosition(
   if (ctx.refuse()) return false
   let ok = false
   try {
-    const res = await closePositionAndTell(p, shownMode(ctx))
+    const res = await closePositionAndTell(p, shownMode(ctx.appMode))
     ok = res.status === 'success'
     if (!ok && ctx.appMode === 'live') {
       showToast.error(res.message || 'Close failed', 'orders')
@@ -130,7 +125,7 @@ export async function closeAllDockPositions(
 ): Promise<void> {
   if (ctx.refuse()) return
   try {
-    const res = await closeAllPositionsAndTell(positions, shownMode(ctx))
+    const res = await closeAllPositionsAndTell(positions, shownMode(ctx.appMode))
     if (res.status !== 'success' && ctx.appMode === 'live') {
       showToast.error(res.message || 'Close all failed', 'orders')
     }

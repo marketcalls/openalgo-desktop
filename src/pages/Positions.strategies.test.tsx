@@ -10,6 +10,7 @@ const mocks = vi.hoisted(() => ({
   closePosition: vi.fn(),
   closeAllPositions: vi.fn(),
   getPositionStrategies: vi.fn(),
+  getRunningPositions: vi.fn(),
   settleUndecidedStrategy: vi.fn(),
   toastWarning: vi.fn(),
   quotes: new Map<string, { ltp: number }>(),
@@ -172,6 +173,9 @@ beforeEach(() => {
   mocks.quotes = new Map()
   mocks.closePosition.mockResolvedValue({ status: 'success' })
   mocks.closeAllPositions.mockResolvedValue({ status: 'success' })
+  mocks.getRunningPositions.mockImplementation((mode) =>
+    Promise.resolve({ status: 'success', mode, held: [], unread: [] })
+  )
 })
 
 describe('the Strategy column', () => {

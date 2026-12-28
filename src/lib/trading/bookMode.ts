@@ -7,6 +7,12 @@
  * mode "analyze"; a Live one carries none, or "live" from the scalping routes.
  */
 import type { AppMode } from '@/stores/themeStore'
+import type { BookMode } from '@/types/trading'
+
+/** The mode a page shows, as a close and the books name it. */
+export function shownMode(appMode: AppMode): BookMode {
+  return appMode === 'live' ? 'live' : 'sandbox'
+}
 
 export function isBookOf(answer: object, mode: AppMode): boolean {
   const sandbox = (answer as { mode?: string }).mode === 'analyze'

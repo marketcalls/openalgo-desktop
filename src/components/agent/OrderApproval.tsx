@@ -7,15 +7,22 @@
 // A smart order also shows what it will actually send from the position
 // held now (the preview route), since that difference, not the target, is
 // the order the trader approves and the risk check measures.
+//
+// A close also names the running strategies that hold what it would end,
+// as the question before a close on the Positions page does.
 
 import { useQuery } from '@tanstack/react-query'
 import { webClient } from '@/api/client'
+import { RunningStrategies } from '@/components/trading/RunningStrategies'
 import {
   type ApprovalRequest,
+  closedBy,
   describeApproval,
   describeSmartPreview,
   type SmartOrderPreview,
 } from '@/lib/agent/orderWords'
+import { shownMode } from '@/lib/trading/bookMode'
+import { useThemeStore } from '@/stores/themeStore'
 
 const PREVIEW_FIELDS = ['symbol', 'exchange', 'product', 'position_size', 'quantity', 'action']
 
@@ -53,12 +60,19 @@ export function OrderApproval({
   runId?: string
 }) {
   const { sentence, details } = describeApproval(requirement)
+  const closing = closedBy(requirement)
+  const appMode = useThemeStore((s) => s.appMode)
   const smart =
     requirement.tool_name === 'place_smart_order' && (requirement.missing ?? []).length === 0
   return (
     <div>
       <p className="text-xs font-medium text-foreground">{sentence}</p>
       {smart && <SmartOrderSends args={requirement.args ?? {}} runId={runId} />}
+      {closing !== undefined && (
+        <div className="mt-1">
+          <RunningStrategies mode={shownMode(appMode)} closing={closing} className="text-xs" />
+        </div>
+      )}
       {details.length > 0 && (
         <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
           {details.map(({ name, label, value }) => (

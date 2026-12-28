@@ -92,6 +92,7 @@ function IndicatorIcon({ className }: { className?: string }) {
   )
 }
 
+import { shownMode } from '@/lib/trading/bookMode'
 import type { IntervalGroup } from '@/lib/trading/intervals'
 import { lotInfoText } from '@/lib/trading/legend'
 import { isProfileKind } from '@/lib/trading/profileSettings'
@@ -137,6 +138,7 @@ import { cancelDockOrder, closeDockPosition } from './dock/orderActions'
 import { useWithdrawOnSwitch } from './dock/useWithdrawOnSwitch'
 import { PriceScaleMenu } from './PriceScaleMenu'
 import { QuickIntervalBox, useQuickEntry, useSeedBuffer } from './QuickEntry'
+import { RunningStrategies } from './RunningStrategies'
 import { Tip } from './Tip'
 import {
   MenuChevron,
@@ -1846,6 +1848,14 @@ export function ChartPane({
                   {line}
                 </p>
               ))}
+              {/* Desktop. */}
+              {pendingOrder.kind !== 'cancel' && (
+                <RunningStrategies
+                  mode={shownMode(orderBridge?.current?.actions.appMode ?? appMode)}
+                  closing={pendingOrder.row.position}
+                  className="text-xs leading-4"
+                />
+              )}
               <div className={CONFIRM_ACTIONS}>
                 <button
                   type="button"

@@ -26,6 +26,8 @@ export interface CloseOne extends Asked {
   position: Position
   /** Whose part it was pressed on, or null for the whole position. */
   holder: string | null
+  /** Desktop: what to say of the running strategies that hold it (lib/trading/runningStrategies). */
+  running: string[]
 }
 
 export function whyClosed({ mode, position }: CloseOne, positions: Position[]): string | null {

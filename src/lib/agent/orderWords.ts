@@ -7,6 +7,8 @@
 // arguments; the server's risk guard still checks the order after the
 // approval and can still refuse it.
 
+import type { Closing } from '@/lib/trading/runningStrategies'
+
 /** One paused call, as the confirm frame carries it. */
 export interface ApprovalRequest {
   tool_name: string
@@ -90,9 +92,13 @@ function side(value: unknown): string {
   return a ? `${a} (not a side)` : ''
 }
 
-function product(value: unknown): string {
+function productCode(value: unknown): string {
   const p = upper(value)
-  const code = PRODUCT_ALIASES[p] ?? p
+  return PRODUCT_ALIASES[p] ?? p
+}
+
+function product(value: unknown): string {
+  const code = productCode(value)
   return PRODUCTS[code] ?? (code ? `product ${code}` : '')
 }
 
@@ -202,6 +208,17 @@ export function describeApproval(request: ApprovalRequest): ApprovalWords {
   const words = incomplete ? null : sentence(request.tool_name, args)
   const fallback = request.tool_name.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase())
   return { sentence: words ?? `${fallback}.`, details: details(args) }
+}
+
+/**
+ * What a paused close would end: one contract, or null for every open position. Undefined for a
+ * call that is no close, and for one that misses a detail, which the card refuses.
+ */
+export function closedBy({ tool_name, args, missing }: ApprovalRequest): Closing | undefined {
+  if ((missing ?? []).length > 0) return undefined
+  if (tool_name === 'close_all_positions') return null
+  if (tool_name !== 'close_position') return undefined
+  return { ...venue(args ?? {}), product: productCode(args?.product) }
 }
 
 /** What the server says a paused smart order will send (the preview route). */

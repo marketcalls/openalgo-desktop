@@ -21,11 +21,15 @@ import {
 import { Badge } from '@/components/ui/badge'
 import { Button, buttonVariants } from '@/components/ui/button'
 import { cn } from '@/lib/utils'
+import type { BookMode } from '@/types/trading'
+import { RunningStrategies } from '../RunningStrategies'
 import { ACTION_TOUCH, toneClass } from './cells'
 import { signed } from './format'
 import { useWithdrawOnSwitch } from './useWithdrawOnSwitch'
 
 interface Props {
+  /** Desktop: the mode of the positions, for the strategies that hold them. */
+  mode: BookMode
   openPnl: number
   openCount: number
   /** Null when the trade book has no round trip to price. */
@@ -76,6 +80,7 @@ function Figure({
 }
 
 export function PnlStrip({
+  mode,
   openPnl,
   openCount,
   realised,
@@ -164,6 +169,7 @@ export function PnlStrip({
                 <span className="font-mono text-foreground">{openCount}</span> open.
               </AlertDialogDescription>
             </AlertDialogHeader>
+            <RunningStrategies mode={mode} closing={null} />
             <AlertDialogFooter>
               <AlertDialogCancel>Keep</AlertDialogCancel>
               <AlertDialogAction

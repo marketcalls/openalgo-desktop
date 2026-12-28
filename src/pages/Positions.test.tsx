@@ -26,6 +26,7 @@ const mocks = vi.hoisted(() => ({
   getOrders: vi.fn(),
   warning: vi.fn(),
   getPositionStrategies: vi.fn(),
+  getRunningPositions: vi.fn(),
   settleUndecidedStrategy: vi.fn(),
   toastError: vi.fn(),
   refresh: { onOrderEvent: () => {} },
@@ -38,6 +39,7 @@ vi.mock('@/api/trading', () => ({
     closeAllPositions: mocks.closeAllPositions,
     getOrders: mocks.getOrders,
     getPositionStrategies: mocks.getPositionStrategies,
+    getRunningPositions: mocks.getRunningPositions,
     settleUndecidedStrategy: mocks.settleUndecidedStrategy,
   },
 }))
@@ -114,6 +116,12 @@ const strategiesAnswer = (more: Partial<PositionStrategies> = {}): PositionStrat
 async function renderPositions(positions: Position[], legs: StrategyLeg[] = []) {
   mocks.getPositions.mockResolvedValue({ status: 'success', data: positions })
   mocks.getPositionStrategies.mockResolvedValue(strategiesAnswer({ legs }))
+  mocks.getRunningPositions.mockResolvedValue({
+    status: 'success',
+    mode: 'live',
+    held: [],
+    unread: [],
+  })
   render(<Positions />)
   // The first row to arrive tells us the fetch has resolved and painted.
   await screen.findByText(positions[0].symbol)
