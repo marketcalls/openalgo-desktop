@@ -181,6 +181,21 @@ describe('the stop orders a closed position leaves behind', () => {
     )
   })
 
+  it('says of a carried derivative stop under CNC that it opens a position', async () => {
+    const future = { symbol: 'NIFTY28OCT26FUT', exchange: 'NFO', product: 'CNC' }
+    book({ ...STOP, ...future })
+    await closePositionAndTell(future)
+    await settle()
+    expect(said()[0]).toContain('while you hold no position, it opens a new one.')
+    expect(said()[0]).not.toContain('holdings')
+    // A coin that is owned is sold from what is owned, as shares are.
+    const coin = { symbol: 'BTCINR', exchange: 'CRYPTO', product: 'CNC' }
+    book({ ...STOP, ...coin })
+    await closePositionAndTell(coin)
+    await settle()
+    expect(said()[1]).toContain('it sells from your holdings, if you have any.')
+  })
+
   it('names after a close all only the stops on what was open', async () => {
     book(
       STOP,

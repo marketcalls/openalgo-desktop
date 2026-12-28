@@ -204,7 +204,7 @@ impl RiskMonitor {
         }
         self.record_of(leg).or_else(|why| not_sent(409, why))?;
         if self.lost_an_answer(leg, |c| c.by != SentBy::Stop) {
-            return not_sent(409, repeat_refusal(&leg.symbol));
+            return not_sent(409, repeat_refusal(leg));
         }
         Ok(())
     }
@@ -267,7 +267,11 @@ impl RiskMonitor {
 /// the last read of the position book showed `seen`. None when that does not
 /// say; also when it shows nothing beside a stop that protects the other
 /// side: that position is closed, or the book is behind.
-fn held_before(seen: Option<LegPosition>, stop: Option<(Gen, i64)>, side: i64) -> Option<i64> {
+pub(super) fn held_before(
+    seen: Option<LegPosition>,
+    stop: Option<(Gen, i64)>,
+    side: i64,
+) -> Option<i64> {
     let net = match seen? {
         LegPosition::Net(n) => n,
         LegPosition::Missing => 0,

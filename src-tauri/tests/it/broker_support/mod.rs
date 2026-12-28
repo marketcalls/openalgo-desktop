@@ -3,6 +3,7 @@
 //! `broker_malformed_replies`, `broker_unread_routes`).
 
 pub mod app;
+pub mod held;
 
 use axum::body::Bytes;
 use axum::http::{StatusCode, Uri};

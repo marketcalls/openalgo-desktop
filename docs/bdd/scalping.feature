@@ -422,7 +422,7 @@ Feature: The scalping terminal
 
   # Source: src/hooks/useTrailingSL.ts
   # Source: src/components/scalping/SetSLDialog.tsx
-  # Test: src/hooks/useTrailingSL.ack.test.ts "a save the request never completed shows no stop and says the position is unprotected"
+  # Test: src/hooks/useTrailingSL.ack.test.ts "a save the request never completed shows no stop and says to treat the position as unprotected"
   # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when the save failed"
   # Test: src/components/scalping/SetSLDialog.test.tsx "stays open when removing the stop failed"
   @FR-SCL-17
@@ -430,7 +430,7 @@ Feature: The scalping terminal
     Given the trader enters a stop for a position
     When saving it fails
     Then the position shows no stop
-    And the page says the position is not protected
+    And the page says to treat the position as not protected unless its row shows a stop
     And the dialog stays open
 
   # Source: src-tauri/src/scalping/service/mod.rs
@@ -715,6 +715,17 @@ Feature: The scalping terminal
     Then a Close and the stop send nothing
     And the trader is told which order it is and to check it in the broker's app
 
+  # Source: src-tauri/src/services/order_reconciler/trades.rs
+  # Test: src-tauri/tests/it/scalping/trade_rows.rs "a_part_is_not_the_whole_order_where_the_rows_name_the_orders_quantity"
+  @FR-SCL-48
+  Scenario: The trade book names the whole order's quantity beside a part of it
+    Given a Close of 130 was accepted, 65 of it have filled and 65 rest at the broker
+    And the order book cannot be read since
+    And the trader bought 65 of the contract again
+    When the trade book lists the 65 with the order's quantity of 130
+    Then a Close, F6 and the stop send nothing beside the 65 that rest
+    And the trader is told which order it is
+
   # Source: src-tauri/src/scalping/monitor/blind.rs
   # Test: src-tauri/tests/it/scalping/dark_books.rs "an_order_that_opens_a_short_in_the_dark_gets_its_stop"
   @FR-SCL-48
@@ -831,6 +842,110 @@ Feature: The scalping terminal
     Then the trader is told that the stop sends nothing beside that order
     And the order is on the Health page
 
+  # Source: src-tauri/src/scalping/monitor/closing.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "a_close_sends_what_a_sell_without_an_answer_leaves"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "the_part_of_a_close_that_was_never_sent_can_be_closed"
+  @FR-SCL-53
+  Scenario: A Close sends what an order without an answer leaves
+    Given a long position of 130 and a Sell of 65 whose answer was lost
+    When the trader presses Close
+    Then 65 are sold, and the message says that the other 65 may be closed already
+    When the trader presses Close again
+    Then nothing is sent, and the message names the order and the way out
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_order_without_an_answer_is_told_of_again"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_order_without_an_answer_whose_position_is_gone_is_said_to_be"
+  @FR-SCL-54
+  Scenario: An order without an answer is told of again
+    Given an order that may have closed a position has no answer
+    When 5 minutes have passed, and again after 15
+    Then the trader is told that the position still shows open
+    But when the position book shows it closed, the trader is told that once
+
+  # Source: src-tauri/src/scalping/monitor/attempt.rs
+  # Source: src-tauri/src/scalping/monitor/telling.rs
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_on_a_position_not_known"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_stop_behind_a_sell_on_a_position_not_known_says_so"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_new_position_behind_an_order_nobody_can_see_is_told_anew"
+  # Test: src-tauri/tests/it/scalping/one_answer.rs "a_message_says_what_the_stop_still_protects"
+  @FR-SCL-55
+  Scenario: A stop that waits says so when the position before was not known
+    Given a long position of 65 with a stop at 95
+    And the position book was too slow when the trader sold it with the Sell key
+    And that order rests at the broker
+    When the price falls to 94
+    Then the stop sends nothing
+    And the row says On hold, and the trader is told which order the stop waits for
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Source: src/components/scalping/StopNote.tsx
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_exit_that_is_refused_is_on_the_row_until_one_fills"
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "an_exit_that_was_sent_again_says_that_it_waits_for_its_fill"
+  # Test: src/pages/Scalping.stops.test.tsx "says of an exit that has not got through (%s)"
+  @FR-SCL-56
+  Scenario: The row says that an exit was refused
+    Given the broker refuses the exit of a stop for want of margin
+    When the trader opens the Scalping page on another device
+    Then the row says Trying again, with the broker's reason
+    When the exit is sent again and has not filled yet
+    Then the row says that too
+    When an exit fills
+    Then the row says it no longer
+
+  # Source: src-tauri/src/scalping/monitor/unfinished.rs
+  # Test: src-tauri/tests/it/scalping/unfinished.rs "a_stop_removed_or_changed_during_its_only_order_says_it_had_fired"
+  @FR-SCL-57
+  Scenario: A stop removed during its exit says that it had fired
+    Given a stop was hit and its only order is on its way
+    When the trader removes the stop
+    Then the trader is told that it had already fired, and how much was sent
+
+  # Source: src-tauri/src/scalping/monitor/rest.rs
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_the_stop_does_not_protect_any_more_is_told"
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_beside_a_sell_that_rests_is_told_when_it_falls_to_nothing"
+  # Test: src-tauri/tests/it/scalping/last_word.rs "a_rest_the_stop_protects_again_is_told"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_without_an_order_book"
+  @FR-SCL-58
+  Scenario: A stop that does not protect the rest any more says so
+    Given a long position of 260 with a stop, and a Sell of 130 whose answer was lost
+    And the order book cannot be read
+    And the trader was told that the stop still protects the other 130
+    When the position book shows 130 for 10 seconds
+    Then the trader is told that nothing more is sent for this position
+    And what to do in the broker's app
+
+  # Source: src-tauri/src/scalping/monitor/held_orders.rs
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_order_that_two_in_the_book_fit_says_what_the_stop_sends"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "what_was_said_beside_an_unclear_buy_changes_with_a_close"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_order_that_is_not_in_the_book_says_what_the_stop_sends"
+  # Test: src-tauri/tests/it/scalping/true_words.rs "an_exit_whose_cancel_was_refused_says_what_the_stop_sends"
+  # Test: src-tauri/src/scalping/monitor/sequence_tests.rs "every_sequence_with_two_orders_that_one_without_an_answer_could_be"
+  @FR-SCL-59
+  Scenario Outline: An order that two in the order book could be says what the stop sends
+    Given a long position of <held> with a stop
+    And the trader pressed <key> for <quantity>, whose answer was lost
+    When the order book shows two orders that could be it
+    Then the trader is told, and the Health page says, that <protection>
+    When the price reaches the stop
+    Then the stop sells <sold>
+
+    Examples:
+      | held | key  | quantity | protection                               | sold |
+      | 130  | Buy  | 65       | the stop still protects the position     | 130  |
+      | 260  | Sell | 130      | the stop still protects the other 130    | 130  |
+      | 130  | Sell | 130      | nothing more is sent for this position   | 0    |
+
+  # Source: src-tauri/src/scalping/unconfirmed.rs
+  # Source: src-tauri/src/scalping/monitor/blind.rs
+  # Test: src-tauri/tests/it/scalping/true_words.rs "who_closes_the_position_at_the_broker_is_told_to_remove_the_stop_first"
+  @FR-SCL-60
+  Scenario: Who closes a position at the broker removes its stop first
+    Given a long position with a stop, and a Sell whose answer was lost
+    And the order book cannot be read
+    When the trader is told to check the order in the broker's app
+    Then the message says to remove the stop in OpenAlgo first
+
   # Source: src-tauri/src/scalping/unconfirmed.rs
   # Test: src-tauri/tests/it/scalping.rs "a_held_page_order_is_released_only_by_the_traders_not_placed"
   # Test: src-tauri/tests/it/scalping.rs "a_live_unconfirmed_exit_absent_from_the_book_is_held_for_the_trader"
@@ -851,7 +966,7 @@ Feature: The scalping terminal
     Given a position has a stop that OpenAlgo is watching
     When the saved stops cannot be read
     Then the page says the stops shown may be out of date
-    And OpenAlgo goes on enforcing the stop
+    And the stop goes on as before
 
   # Source: src/hooks/useTrailingSL.ts
   # Test: src/hooks/useTrailingSL.ack.test.ts "never shows one mode's stops in the other, not even when the read after the switch fails"

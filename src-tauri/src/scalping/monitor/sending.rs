@@ -63,6 +63,9 @@ pub struct Sent {
     /// that the position book does not show yet: it is not in `wanted`. Only
     /// for an exit that was to close all of the position.
     pub unshown: i64,
+    /// A Close: what is said of the part that was held back, as an order the
+    /// broker has not confirmed may have closed it already.
+    pub in_doubt: Option<String>,
 }
 
 impl Sent {
@@ -141,6 +144,7 @@ impl RiskMonitor {
             parts: Vec::with_capacity(parts.len()),
             halt: None,
             unshown: 0,
+            in_doubt: None,
         };
         if !s.claim.begin() {
             sent.halt = Some(Halt::GaveWay);
@@ -306,8 +310,8 @@ impl RiskMonitor {
         let key = leg.key();
         if of_the_page && state != Some(ChildState::Unconfirmed) {
             let how = match state {
-                Some(_) => "the broker has confirmed it",
-                None => "it was refused, so nothing of it is at the broker",
+                Some(_) => "the broker has confirmed it.",
+                None => "it was refused, so nothing of it is at the broker.",
             };
             self.tell_order_over(&key, (SentBy::Entry, &akey), how);
         }

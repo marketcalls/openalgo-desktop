@@ -10,7 +10,8 @@
  * cases. Rows with netQty 0 are retained when there were trades today so realized
  * P&L stays visible until the session/day resets.
  */
-import { findLegSL, type SLState } from '@/hooks/useTrailingSL'
+import { findLegSL, type SLState, slKey } from '@/hooks/useTrailingSL'
+import { positionProduct } from '@/lib/positionProduct'
 import type {
   ScalpingPosition,
   ScalpingPositionRow,
@@ -31,8 +32,6 @@ interface Agg {
   ltp?: number
   posAvg?: number
 }
-
-const keyOf = (s: string, e: string, p: string) => `${e}:${s}:${p}`
 
 /**
  * Less than half a paisa is rounding residue of the sums, not money: shown with
@@ -74,9 +73,14 @@ function stopShown(sl: SLState | undefined): number | null {
 function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
   if (!sl || side === '-') return null
   if (sl.side !== side) return 'wrong_side'
+  const isRetrying = sl.exit?.state === 'retrying'
+  // An order nobody has confirmed says more than that the stop waits for it.
+  if (sl.exit && !isRetrying) return sl.exit.state
   if (sl.waitsFor) return 'on_hold'
+  // Without prices nothing is tried again.
   if (sl.watched === undefined) return 'not_known'
-  return sl.watched ? null : 'not_watched'
+  if (!sl.watched) return 'not_watched'
+  return isRetrying ? 'retrying' : null
 }
 
 // Order/position events that should refresh the books (event-driven, no polling).
@@ -104,8 +108,11 @@ export function buildPositionRows(
 ): ScalpingPositionRow[] {
   const map = new Map<string, Agg>()
 
-  const ensure = (symbol: string, exchange: string, product: string): Agg => {
-    const k = keyOf(symbol, exchange, product)
+  // Desktop: a row has the one word for its product, which its Close and its
+  // stop go by, whatever the broker's books call it.
+  const ensure = (symbol: string, exchange: string, told: string): Agg => {
+    const product = positionProduct(exchange, told)
+    const k = slKey(symbol, exchange, product)
     let rec = map.get(k)
     if (!rec) {
       rec = { symbol, exchange, product, buyQty: 0, sellQty: 0, buyValue: 0, sellValue: 0 }
@@ -116,8 +123,7 @@ export function buildPositionRows(
 
   // Aggregate today's trades into buy/sell qty + value (for weighted averages).
   for (const t of trades ?? []) {
-    const product = (t.product || '').toUpperCase()
-    const rec = ensure(t.symbol, t.exchange, product)
+    const rec = ensure(t.symbol, t.exchange, t.product)
     // Coerce broker numeric fields: live brokers can return these as strings.
     const qty = Math.abs(Number(t.quantity) || 0)
     const px = Number(t.average_price) || 0
@@ -132,8 +138,7 @@ export function buildPositionRows(
 
   // Merge open positions (authoritative net qty, live LTP, broker avg).
   for (const p of positions) {
-    const product = (p.product || '').toUpperCase()
-    const rec = ensure(p.symbol, p.exchange, product)
+    const rec = ensure(p.symbol, p.exchange, p.product)
     rec.posQty = p.quantity
     rec.ltp = p.ltp
     rec.posAvg = p.average_price
@@ -142,7 +147,7 @@ export function buildPositionRows(
   const fromTrades = <T>(figure: T) => (trades === null ? null : figure)
   const rows: ScalpingPositionRow[] = []
   for (const rec of map.values()) {
-    if (trackedKeys && !trackedKeys.has(keyOf(rec.symbol, rec.exchange, rec.product))) {
+    if (trackedKeys && !trackedKeys.has(slKey(rec.symbol, rec.exchange, rec.product))) {
       continue // not part of the scalping list — exclude account-wide positions
     }
     const buyAvg = rec.buyQty > 0 ? rec.buyValue / rec.buyQty : 0
@@ -211,6 +216,7 @@ export function buildPositionRows(
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
       stopIssue: stopIssueOf(sl, side),
       stopWaitsFor: sl?.waitsFor,
+      stopExitMessage: sl?.exit?.message,
       realizedPnl: fromTrades(realizedPnl),
       unrealizedPnl,
       totalPnl: fromTrades(unrealizedPnl === null ? null : realizedPnl + unrealizedPnl),

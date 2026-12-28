@@ -15,7 +15,7 @@ use super::mapping::{
 use crate::brokers::common::book_read::{self, Book};
 use crate::brokers::common::python::truthy;
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{Holding, Order, PortfolioStats, Position, Trade};
+use crate::brokers::types::{Holding, Order, PortfolioStats, Position, Trade, Traded};
 use crate::error::{AppError, Result};
 use serde_json::Value;
 
@@ -176,6 +176,7 @@ pub fn trade_row(row: &Value, symbols: &SymbolResolver) -> Trade {
         product: product_from_nuvama(&text(row.get("prdCode"))),
         side: side(&text(row.get("trsTyp"))),
         quantity: to_i32(quantity),
+        traded: Traded::so_far(quantity),
         average_price: price,
         trade_value: crate::brokers::common::streaming::round2(quantity as f64 * price),
         timestamp: if stamp.is_empty() {

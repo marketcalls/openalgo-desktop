@@ -290,21 +290,21 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_order_book(&self, auth: &AuthToken) -> Result<Vec<Order>> {
-        Ok(self
-            .order_book(auth)
-            .await?
-            .into_iter()
-            .map(|e| e.row)
-            .collect())
+        let book = self.order_book(auth).await?.rows.into_iter();
+        Ok(book.map(|e| e.row).collect())
     }
 
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
-        Ok(self
-            .trade_book(auth)
-            .await?
-            .into_iter()
-            .map(|e| e.row)
-            .collect())
+        Ok(self.trades_as_proof(auth).await?.rows)
+    }
+
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        let book = self.order_book(auth).await?;
+        Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(self.trade_book(auth).await?.map(|e| e.row))
     }
 
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
@@ -320,11 +320,11 @@ impl Broker for CoinDcxBroker {
     }
 
     async fn get_order_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
-        self.order_book(auth).await
+        Ok(self.order_book(auth).await?.rows)
     }
 
     async fn get_trade_book_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Trade>>> {
-        self.trade_book(auth).await
+        Ok(self.trade_book(auth).await?.rows)
     }
 
     async fn get_positions_exact(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Position>>> {

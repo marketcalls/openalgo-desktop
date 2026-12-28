@@ -7,6 +7,9 @@
 //!
 //! * `unread`, beside the rows: the exchanges the broker did not return. A
 //!   position missing there may still be open;
+//! * `unlisted`, beside the rows: the exchanges of the rows in contracts that
+//!   the contract list does not have. Such a row may be any position there,
+//!   which the last check before an order is released has to know;
 //! * a row whose `quantity` is null: the broker has the position, and does not
 //!   settle how much of it is open;
 //! * a row with `at_least`: as much as it says is held for certain, and there
@@ -14,10 +17,14 @@
 
 use super::account_service::position_row;
 use super::core::{BrokerHandle, Reply};
+use super::order_reconciler::UNLISTED;
+use crate::brokers::common::mapping::{same_product, Exchange};
 use crate::brokers::common::position_read::Held;
+use crate::brokers::types::Position;
 use crate::scalping::store::MODE_LIVE;
 use crate::state::AppState;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 
 const UNREAD: &str = "unread";
 const AT_LEAST: &str = "at_least";
@@ -38,7 +45,11 @@ pub(crate) async fn read(ctx: &AppState, h: &BrokerHandle) -> Reply {
         Ok(held) => held,
         Err(e) => return Reply::error(500, e.client_message()),
     };
-    let book = body(&held);
+    let mut book = body(&held);
+    let unlisted = unlisted(ctx, &held);
+    if !unlisted.is_empty() {
+        book[UNLISTED] = json!(unlisted);
+    }
     if !held.at_least.is_empty() {
         monitor.positions_read(reading, &without_uncertain_sizes(&book), &held.unread);
     }
@@ -53,6 +64,20 @@ fn without_uncertain_sizes(book: &Value) -> Value {
         row["quantity"] = Value::Null;
     }
     book
+}
+
+/// The exchanges of what is `held` in contracts that the contract list does
+/// not have; empty for one whose exchange is no exchange of OpenAlgo's.
+fn unlisted(ctx: &AppState, held: &Held) -> BTreeSet<String> {
+    let listed = ctx.brokers.symbols().snapshot();
+    let unknown = |p: &&Position| listed.by_symbol(&p.exchange, &p.symbol).is_none();
+    let exchange = |p: &Position| match p.exchange.parse::<Exchange>() {
+        Ok(e) => e.to_string(),
+        Err(_) => String::new(),
+    };
+    let held = [&held.positions, &held.at_least, &held.unknown];
+    let positions = held.into_iter().flatten();
+    positions.filter(unknown).map(exchange).collect()
 }
 
 /// The book of what is `held`.
@@ -91,7 +116,7 @@ pub(crate) fn may_hold_more(book: &Value, symbol: &str, exchange: &str, product:
         at_least(row)
             && is(row, "symbol", symbol)
             && is(row, "exchange", exchange)
-            && is(row, "product", product)
+            && same_product(exchange, row["product"].as_str().unwrap_or(""), product)
     })
 }
 
@@ -100,6 +125,7 @@ pub(crate) fn may_hold_more(book: &Value, symbol: &str, exchange: &str, product:
 pub(crate) fn for_a_page(mut book: Value) -> Value {
     if let Some(book) = book.as_object_mut() {
         book.remove(UNREAD);
+        book.remove(UNLISTED);
     }
     if let Some(rows) = book.get_mut("data").and_then(Value::as_array_mut) {
         rows.retain(|row| row.get("quantity").is_none_or(|q| !q.is_null()));
@@ -146,7 +172,8 @@ mod tests {
             unknown: vec![position("C", 75)],
             unread: vec!["MCX"],
         };
-        let book = body(&held);
+        let mut book = body(&held);
+        book[UNLISTED] = json!(["NFO"]);
         let quantities = |book: &Value| -> Vec<Value> {
             let rows = book["data"].as_array().unwrap().iter();
             rows.map(|row| row["quantity"].clone()).collect()

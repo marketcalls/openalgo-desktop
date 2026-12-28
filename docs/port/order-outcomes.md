@@ -286,15 +286,18 @@ its details, as the book shows no tag").
   in the trade book, and the net position exactly what the owner had before
   sending (`Unconfirmed::net_before`; an owner that does not know it never
   releases automatically). Owners decide through `AbsenceTracker::judge`.
-- **An order's own number is proof, whoever knows it.** The scalping monitor
-  also judges orders the broker had accepted, and every owner is asked which
-  orders are its own, so such an order's number is among the known ones.
-  `Unconfirmed::order_id` says which number is its own: a row or a trade with it
-  is this order's, and only those of *other* known orders are left out. What the
-  owner has counted already (`Unconfirmed::filled`) says nothing new, more than
-  that does. An order that filled in part is never released automatically: its
-  fill moved the position already. A trade that names no order, or a number that
-  nobody knows (5paisa and IndMoney give the exchange's), counts by its details.
+- **An order's own number is proof, whoever knows it.** The scalping monitor also
+  judges orders the broker had accepted, and every owner is asked which orders are
+  its own, so such an order's number is among the known ones.
+  `Unconfirmed::order_id` says which number is its own: a row or a trade with it is
+  this order's, and only those of *other* known orders are left out. What the owner
+  has counted already (`Unconfirmed::filled`) says nothing new, more than that does.
+  How much a trade says is not its public `quantity`: see "What a trade row proves"
+  below. An order that filled in part is never released automatically: its fill
+  moved the position already. A trade that names no order, or a number that nobody
+  knows (5paisa gives the exchange's, IndMoney does while its order book does not show
+  the order), counts by its contract, side and time, and what it leaves out does not
+  speak against it: see "What a book leaves out" below.
 - **"Whose is it?" may have no answer.** `OrderOwner::owned_among` answers an
   error when an owner's saved orders cannot be read, and an owner may panic.
   `owners::owned` then says that it is not known, and both readers take the
@@ -302,7 +305,9 @@ its details, as the book shows no tag").
   (`BookSnapshot::owned`), and no order or trade of it is left out as another's.
   A read of which that is not known never releases an order (in Sandbox it does
   not count as a miss; in Live the trader is asked), and "Not placed" is refused
-  with "Nothing was changed. Try again."
+  with "Nothing was changed. Try again." After a sign-in a pass can come before the
+  scalping monitor has read its records back: it then reads the saved ones for the
+  answer, so that a strategy's lost order is not taken for one of the page's.
 - **A strategy's Live entry of an earlier session** (the 03:00 IST boundary)
   is never released automatically: the day's books start empty and shares
   bought for delivery have moved to the holdings, so a flat net is also what
@@ -317,10 +322,104 @@ its details, as the book shows no tag").
   unconfirmed order of the scalping page that a version before 1.0.16 recorded
   names no account, so another account's identical order can still be taken for
   it; it is never released without the trader.
+- **What the trader reads of a held order** says why it is held
+  (`held_message`): that the order book does not show it, or that its part of the book
+  was not read. In the second case they are told again once a book that was read does
+  not show it (`AbsenceTracker::hold_until_read`). An OpenScript order from before the
+  account was recorded, which the trader marks as checked, gets a last look at the book;
+  when that is not whole, nothing changes (`Runner::dismiss_unowned`).
 - **A scalping exit the broker accepted** that the order book no longer
   shows is judged the same way, so it is never left working silently. Exit
   orders placed before the current session (the 03:00 IST boundary) are
   ended when the monitor starts.
+
+### What a trade row proves
+
+The `quantity` of a trade-book row is the web's, and at some brokers that is the
+whole order's on every row: one row for 65 of 130 reads 130. So an adapter also
+says what the row itself has traded (`Trade::traded`, `brokers/types/traded.rs`).
+It is not on the wire: `OrderGateway::trades` puts it beside the row, as `fill` or
+`filled_so_far`, for the checks of the reconciler and the scalping monitor alone,
+and `/api/v1` and the pages keep the web's row.
+
+| `Traded` | Meaning | Brokers |
+| --- | --- | --- |
+| `Fill` | What this row alone traded; the rows of an order add up | Noren (`flqty`), XTS (`LastTradedQuantity`), Angel One, Arrow, CoinDCX, Delta Exchange, Firstock, 5paisa, Groww, HDFC Sky, Motilal Oswal, Rupeezy, Samco, Tradejini, Zerodha, Sandbox |
+| `SoFar` | What this row traded, or all that its order has by then: the broker's documents do not say which, so the rows are not added up | Alice Blue, Definedge, Dhan, Fyers, HDFC Securities, IIFL Capital, IndMoney, Kotak Securities, Nubra, Nuvama, Paytm Money, Pocketful, Upstox |
+| `NotTold` | Nothing | mStock, Sahi, and any row without the field its broker names the fill in |
+
+- **An order has filled** (`Corroboration::shows_filled`) when its rows come to
+  exactly its quantity: the sum of the fills, or the largest single row where one
+  of them is not a fill.
+- **A trade is news** (`Corroboration::trade_seen`) when its rows can come to more
+  than the owner has counted. There the public quantity stands in for a row that
+  says nothing, as it is never less than what has traded.
+
+### What a book leaves out
+
+A book or a row that leaves something out is never the reason to call an order not
+placed.
+
+- **A part of a book that was not read.** IndMoney reads its trade book in three
+  calls, Groww its orders, and through them its trades, in two, and HDFC Sky its
+  orders in two, those that rest and those that ended. The pages show
+  what was returned, as on the web. The checks read the books through
+  `Broker::orders_as_proof` and `Broker::trades_as_proof`, whose answer
+  (`Proof`, `brokers/types/proof.rs`) names the exchanges that were not returned. An
+  order of such an exchange is not judged absent (`BookSnapshot::leaves_out`), a trade
+  of it counts as seen for a release without the trader, and "Not placed" answers that
+  the book could not be read. Orders of the other exchanges are settled as usual, so an
+  account without F&O is not held up. At HDFC Sky an order of any exchange may be in
+  either list, so without one of them no exchange was read; an order that the other
+  list shows is still followed. CoinDCX's books are not whole when an answer
+  about spot orders has no list, or when a day has 500 spot trades, as many as one read
+  shows. Delta Exchange's are not while the first page of a list, all that is read, does
+  not reach back past today's rows, and Nubra's are not when a group of its orders is
+  something else than a list or `null`. IndMoney's position book names its unread
+  segments the same way (`get_positions_and_unread`). It is not on the wire. One read
+  is not covered: Groww and Rupeezy stop after 10,000 orders of a day and do not say so.
+- **A detail that a row does not have.** A row speaks against an order only with a
+  symbol, an exchange or a side that is another (`matching::names_another`), another
+  quantity, or a time before the order was sent. An empty
+  one, or a side that is neither buy nor sell, does not, and a symbol without an exchange
+  is the broker's own word for it. An order row without a number or a quantity counts as
+  well (`matching::may_be`), but no order is ever taken for such a row: that needs all of
+  them (`matching::same_order`), the product and the price type. Those two find an order
+  and never speak against one: an adapter that finds none, or a word it does not know,
+  may show the web's default.
+- **A contract that the contract list does not have** is the broker's own word, or what
+  the adapter made of a row that leaves something out: mStock's trades show the
+  underlying (`NIFTY`) when they have no `SEC_ID`, and Paytm Money's rows the number of a
+  contract that is not in the list. `AppGateway` takes the exchange out of every such row
+  of the checks, at every broker, so that it names no contract.
+- **A time.** `compare::row_time` reads a row's time as India's, unless it says its
+  offset. Nubra's times are in UTC, and so are 5paisa's when `/Date(...)/` has no offset;
+  the pages show them without saying so, as on the web, and as proof they keep the
+  offset. For Nubra the proof has the time the order was sent (`intentCreatedAt`), where
+  the page has that of its last change. A date before 2000 (`0001-01-01`, 1970, 1980)
+  stands for none.
+- **A detail that the adapter fills in.** For the web's rows some adapters put a value
+  where the broker sent none. As proof the row keeps it empty:
+  - Tradejini reads a missing side as SELL.
+  - IndMoney takes a trade's side from the order book and guesses an exchange from the
+    scrip code. A trade whose order is in the order book gets that order's own number, so
+    that it is known to be another's.
+  - mStock, Paytm Money and HDFC Securities give NSE and BSE for derivatives too, and
+    tell them apart by an instrument type, without which the row reads as a share. An
+    mStock share's order has none; the contract list knows it by its name.
+  - An option of HDFC Securities without Call or Put reads as a future.
+  - Nubra reads a missing `deliveryType` as MIS, and without `derivativeType` finds the
+    contract by its name, which may be the share's.
+- **Under the order's own number** a row that leaves its contract or side out still
+  proves the fill (Rupeezy's short rows); one that names another does not. Without its
+  contract its quantity may be in lots, so outside NSE, BSE, NFO and BFO
+  (`matching::in_units_everywhere`) it proves only that there was a trade, and is not
+  another quantity either.
+
+"Not placed" has an answer of its own for trades that leave their contract or side out
+(`TRADE_MAY_MATCH` in `order_reconciler/held.rs`): it says so, and the ways on. The
+order is another's once the order book shows that one, or the trader waits until the
+books no longer show the trade, or manages the position at the broker.
 
 ### What "Not placed" is checked against
 
@@ -351,8 +450,8 @@ In the order book:
 - **The order's tag is known**: a row that shows a tag is told by it, whatever
   its details say. A tag that came with an answer after the order was held
   counts too.
-- **The order's tag is not known**: a row nobody owns that has the order's
-  details may be it, whatever tag the row has. The tag is not known when the
+- **The order's tag is not known**: a row nobody owns that names no other
+  contract, side or quantity may be it, whatever tag the row has. The tag is not known when the
   app stopped before it was kept, and for a stop's exit that the broker
   accepted and that later left the book (an accepted answer keeps no tag).
 - **A row whose time cannot be read** may be from any time, so it counts,
@@ -406,16 +505,29 @@ monitor (`scalping/monitor`):
   same when all of them have filled and when none has: a Close that rests and a Buy
   that was rejected would then let the stop sell what the Close is selling. For them
   alone the trade book is read, at most once a pass (`by_trades`): an order has
-  filled when the trades under its own number add up to exactly its quantity, a row
-  listed twice counted once. A part, a book that is late, unreadable or empty, and
-  one that names the exchange's number prove nothing. Without that proof the
-  position book settles only one side, when it has shown for 30 seconds what all
-  orders of that side and none of the other leave (`by_position`). "Over" is only
-  for orders that take from what the ended orders left: from flat an order opens a
-  position, and a book at zero says only that it has not filled yet. A missing row settles nothing,
-  and an order without an answer is never settled like this. Meanwhile the row says
-  which order its stop waits for (`waits_for`) and the trader is told once per
-  order. A Live order without an answer is on the Health page from there
+  filled when the trades under its own number come to exactly its quantity by what
+  each says it traded, a row listed twice counted once. A part, a row that names
+  only the order's quantity, a book that is late, unreadable or empty, and one that
+  names the exchange's number (5paisa) prove nothing, and at Groww, IndMoney, Nubra,
+  Paytm and Sahi the trades are read through the order list that cannot be read
+  then. Without that proof the position book settles only one side, when it has
+  shown for 30 seconds what all orders of that side and none of the other leave
+  (`by_position`). The position book does not say whose trade it was, so one made by
+  hand at the broker, or by a strategy, Flow or `/api/v1` in the same contract, can
+  stand in for the fill of an order that still rests: the message asks the trader to
+  cancel that order first. "Over" is only for orders that take from what the ended
+  orders left: from flat an order opens a position, and a book at zero says only
+  that it has not filled yet. A missing row settles nothing, and an order without an
+  answer is never settled like this. Meanwhile the row says which order its stop
+  waits for (`waits_for`) and the trader is told once per order, and again when it
+  holds back the stop of a new position. A record stays held until the order book is
+  back when the position book never shows for 30 seconds what its orders leave (one
+  filled in part, or one was rejected or cancelled and the trader traded on before
+  that), and when the position before it is not known. A book at 0 for 30 seconds
+  after an accepted Close ends the orders before it only when together they cannot
+  turn the position. When more was sent to close it than was held, one that rested
+  before the Close can rest still, the Close having filled first, and it would sell
+  the next position. A Live order without an answer is on the Health page from there
   (`AbsenceTracker::hold_unread`), and its absence is counted from the first book
   that misses it.
 - **The predefined levels travel with the order** and stay on it in the record
@@ -432,18 +544,56 @@ monitor (`scalping/monitor`):
   had its 30 seconds: it was set on a row from before them. A Close or a stop that reads the position book first
   decides about levels still open, and a record with undecided levels is never
   replaced by a new one.
-- **An order without a definite answer** holds the position: a Close is refused
-  until the order book settles it, and the trader is told after 10 seconds
+- **An order without a definite answer** holds its own quantity: a Close and the
+  stop send what is held beyond it (`attempt::due`), also the part of a split Close
+  that was never sent. The answer to such a Close is a 409 that says what was sent
+  and what is in doubt (`closing::left_in_doubt`); with nothing left to send it
+  names the order and the way out (`unconfirmed::way_out`: the order book, "Not
+  placed" on the Health page, the broker's app). The trader is told after 10 seconds
   (`telling::tell_unanswered`, on a timer, so also while the order book cannot be
-  read) and once more when it is settled. That includes an order of the Sell or Buy
-  key when it takes from the position (`Inner::page_order_late`), and it is told at
-  once when the price reaches the stop (`Inner::page_order_unanswered`).
+  read), again after 5 and 15 minutes with what the position book shows
+  (`unfinished::remind`), and once more when it is settled. That includes an order
+  of the Sell or Buy key when it takes from the position (`Inner::page_order_late`),
+  and it is told at once when the price reaches the stop
+  (`Inner::page_order_unanswered`).
+- **One rule says what the stop sends and what the trader is told**
+  (`ExitAttempt::free`): what the position may still hold once every open order that
+  takes from it has filled. `due` sends that, and `waits_for`, the messages and the
+  row are read from the same number, so none of them can say something else. With the
+  position before the first order unknown, the position book is taken to be behind
+  every order that took from it, so the stop waits rather than sell twice, and says
+  which order it waits for. The position before is not worked out later from a read
+  that may be late. `monitor/sequence_tests.rs` plays every sequence of up to three
+  orders through three rules: never more sent than held, protected or told, and the
+  last word is true.
+- **The rest can fall to nothing without another order.** An order for 130 of 260
+  whose answer was lost leaves 130 while the position book shows 260. Once that
+  book shows 130, it says the same when the order has filled and when somebody else
+  sold them and the order still can, so `free` is 0 and the stop sends nothing until
+  the order is settled. A message about such an order says what is left
+  (`Alert::leaves`, from `Inner::left`; the sentence itself is `Inner::of_the_rest`),
+  the monitor remembers the last one of each position
+  (`monitor/rest.rs`, `Word`), and when something else has been left for 10 seconds
+  the trader is told what it is now, more or less (`Inner::rest_changed`). The
+  position book is read for this only when it is read anyway: by the page, when the
+  stop is hit, and in every pass without an order book. (1.0.15 sold what the
+  position book showed: the 130 once it had caught up, and all 260 before that, with
+  130 held.)
+- **What the row says of an exit** (`exit_state`, `exit_message`, the web's names)
+  is read from the record and the last try (`monitor/unfinished.rs`), so a page
+  opened later has it too. "Arm again" of the web is not carried over: here the stop
+  goes on with the rest by itself, and with the part in doubt once it is known not
+  to have been placed.
 - **An order of a record that is over is still known.** Its number stays in
   `scalping_unconfirmed` (status `ended`) until the next trading day, so it is not
   taken for a later order of the same contract, side and size whose answer was
   lost, and its trade is no reason to refuse "Not placed". For the same reason an
   order that was in an order book read before the lost one was sent is left out
-  (`BookSnapshot::seen_before`); that is known only since OpenAlgo was started.
+  (`BookSnapshot::seen_before`). That is known only for orders OpenAlgo has read in
+  the order book while it was following an order: a pass reads the book only then.
+  An order placed elsewhere while nothing was followed can still be taken for the
+  lost one, when it has the same contract, side and size, was placed at about the
+  same time, and the broker shows no tag.
 - **An exit is overtaken by an order of the page** when the record's count of them
   (`ExitAttempt::pressed`, which only goes up) is not the one the exit was decided
   with, or when the record is gone. Counting the orders that are there missed a
@@ -452,7 +602,11 @@ monitor (`scalping/monitor`):
   nothing. The exit is held (listed under Unconfirmed Orders) until it makes no
   difference which one it was, and the earliest is taken (`matching::either_one`):
   when every one of them has filled, or when as many orders of the position look
-  for theirs as there are rows. A stop saved meanwhile for a new position
+  for theirs as there are rows. Until then it holds back what any order without an
+  answer does (`free`): nothing when it adds to the position, its own quantity when it
+  takes from it. What is told of an order held for the trader is made in one place
+  (`monitor/held_orders.rs`): what happened to the order, and what it leaves for the
+  stop now. A stop saved meanwhile for a position that the order covers
   says at once that it does not fire yet. "Not placed" stays refused while such
   an order is in the book.
 - **The record ends** when the position book shows what the orders left, or 45

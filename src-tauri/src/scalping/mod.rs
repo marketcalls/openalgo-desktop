@@ -16,12 +16,13 @@
 //!   a sandbox leg). The web watches only the current mode and, when the
 //!   analyzer toggle changed between a breach and its exit, skips the exit;
 //!   the desktop keeps the leg protected instead.
-//! * A position book that cannot be read refuses the exit (the leg stays
-//!   managed); the web read it as flat and cleared the stop.
 //! * Monitor exits never wait in the Action Center.
 //! * A stop is cleared when its position is flat, not when its exit is
 //!   accepted (LOG-05): the web clears on acceptance, which removes the
 //!   protection of a position whose exit is then rejected.
+//! * An order without a clear answer is never sent again before it is settled:
+//!   the web repeats it at a Close pressed after the trader heard of it, and
+//!   lets a stop go on after 30 seconds, or once the trader set it going again.
 //!
 //! Lifecycle: the monitor starts when a broker session starts and stops
 //! (task aborted, subscriptions released, legs forgotten) when it ends, by a

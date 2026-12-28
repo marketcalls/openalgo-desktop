@@ -9,7 +9,7 @@
 //! Spot books report product `CNC`, futures `NRML`.
 
 use crate::brokers::common::symbols::SymbolResolver;
-use crate::brokers::types::{ExactRow, Order, Position, Trade};
+use crate::brokers::types::{ExactRow, Order, Position, Trade, Traded};
 use chrono::{DateTime, TimeZone, Utc};
 use rust_decimal::prelude::{FromPrimitive, ToPrimitive};
 use rust_decimal::Decimal;
@@ -305,6 +305,7 @@ pub fn map_trade(t: &Row, symbols: &SymbolResolver) -> ExactRow<Trade> {
         product: t.product().into(),
         side: t.str("side").to_ascii_uppercase(),
         quantity: whole(size),
+        traded: Traded::fill_of(size),
         average_price: price,
         trade_value: qty * price,
         timestamp: to_ist(t.v.get("timestamp")),

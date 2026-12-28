@@ -11,6 +11,7 @@
 //! it). Otherwise a live order takes the `/api/v1/placeorder` path exactly as
 //! an API client's does, Semi-Auto order mode included.
 
+use crate::brokers::types::Proof;
 use crate::events::{Event, Mode};
 use crate::services::core::{meta, safe_request, Reply};
 use crate::services::live_owner::LiveOwner;
@@ -76,8 +77,8 @@ pub trait RunnerServices: Send + Sync {
     /// One account book from the run's side, in the service's own envelope.
     async fn book(&self, mode: RunMode, book: Book) -> Result<Value, Value>;
     /// The whole order book of the run's side, one read, as the order
-    /// reconciler reads it.
-    async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String>;
+    /// reconciler reads it, with the exchanges whose orders are not in it.
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String>;
     /// The holdings on the run's side, in the `/api/v1/holdings` envelope
     /// (`data.holdings`). A Stop reads it for a delivery position, which
     /// settles into holdings the next day.
@@ -267,8 +268,8 @@ impl RunnerServices for AppServices {
         self.gateway.book(mode, book).await
     }
 
-    async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String> {
-        self.gateway.order_book_rows(mode).await
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String> {
+        self.gateway.order_book_read(mode).await
     }
 
     async fn holdings(&self, mode: RunMode) -> Result<Value, Value> {

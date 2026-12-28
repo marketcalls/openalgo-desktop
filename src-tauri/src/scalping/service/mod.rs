@@ -630,13 +630,16 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 }
 
 /// What the page reads when the saved stops cannot be read.
-pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
+pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. The stops OpenAlgo already holds go on as before. Try again; if it keeps happening, restart OpenAlgo.";
 
 /// A stop as the page shows it, in the list and in the answer to a save: the
 /// web's fields, whether its prices are followed now (`watched`, null while
 /// that is not known yet), when the last one came (`last_price_at`, epoch
 /// milliseconds or null), and the order that may still close its position, so
-/// that it sends nothing meanwhile (`waits_for`, null while it acts).
+/// that it sends nothing meanwhile (`waits_for`, null while it acts). An exit
+/// that has not got through is told of as on the web: `exit_state`
+/// (`retrying`, `needs_you`, `needs_you_retrying`) and `exit_message`, null
+/// while there is none.
 fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
     let key = slkey(&s.mode, &s.symbol, &s.exchange, &s.product);
     let (watched, last_price_at) = ctx.scalping.monitor.watching(&key);
@@ -644,13 +647,15 @@ fn listed_stop(ctx: &AppState, s: &SlState) -> Value {
     row["watched"] = json!(watched);
     row["last_price_at"] = json!(last_price_at);
     row["waits_for"] = json!(ctx.scalping.monitor.waits_for(&key));
+    let exit = ctx.scalping.monitor.unfinished(&key);
+    row["exit_state"] = json!(exit.as_ref().map(|e| e.state));
+    row["exit_message"] = json!(exit.map(|e| e.message));
     row
 }
 
-/// `GET /scalping/api/sl`. A read that fails is an error, never an empty
-/// list: the web answers success with no stops, which reads as "nothing is
-/// protected" while the monitor keeps the stops it holds (re-audit
-/// NEW-TR-07). The page keeps what it last showed and says it is stale. The
+/// `GET /scalping/api/sl`. A read that fails is an error, as on the web,
+/// never an empty list: that reads as "nothing is protected" while the
+/// monitor keeps the stops it holds (re-audit NEW-TR-07). The page keeps what it last showed and says it is stale. The
 /// answer names its mode, as `tracked` does.
 pub fn get_sl(ctx: &AppState) -> Reply {
     let mode = match current_mode(ctx) {
@@ -775,9 +780,8 @@ pub fn upsert_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
 /// What the page reads when a stop could not be removed.
 pub const STOP_NOT_REMOVED: &str = "The stop-loss was not removed: OpenAlgo could not write to its data folder. It is still active. Check that the disk has free space and try again.";
 
-/// `DELETE /scalping/api/sl`. A removal the database refused is an error:
-/// the web answers success, and the page then drops a stop that is still
-/// enforced.
+/// `DELETE /scalping/api/sl`. A removal the database refused is an error, as
+/// on the web, or the page would drop a stop that is still enforced.
 pub fn delete_sl(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let symbol = text(body, "symbol");
     let exchange = text(body, "exchange").to_uppercase();

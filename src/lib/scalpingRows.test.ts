@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { SLState } from '@/hooks/useTrailingSL'
+import type { StopExitState } from '@/types/scalping'
 import type { Position, Trade } from '@/types/trading'
 import { BOOK_EVENTS, buildPositionRows, readPositions } from './scalpingRows'
 
@@ -174,6 +175,7 @@ describe('buildPositionRows', () => {
         ...over,
       },
     })
+    const exit = (state: StopExitState) => ({ state, message: 'No margin' })
     const issue = (quantity: number, over: Partial<SLState>) =>
       buildPositionRows([pos({ quantity })], [], stop(over))[0].stopIssue
 
@@ -194,6 +196,26 @@ describe('buildPositionRows', () => {
       ['a stop for a long on a short', -65, { watched: false }, 'wrong_side'],
       ['a stop behind an order', 65, { watched: false, waitsFor: 'order 7' }, 'on_hold'],
       ['a closed position', 0, { side: 'SELL' as const, watched: false }, null],
+      ['an exit that is refused', 65, { watched: true, exit: exit('retrying') }, 'retrying'],
+      ['one that is refused, without prices', 65, { exit: exit('retrying') }, 'not_known'],
+      [
+        'one that is refused, behind an order',
+        65,
+        { watched: true, waitsFor: 'order 7', exit: exit('retrying') },
+        'on_hold',
+      ],
+      [
+        'an order nobody has confirmed',
+        65,
+        { watched: false, waitsFor: 'your Close of 65', exit: exit('needs_you') },
+        'needs_you',
+      ],
+      [
+        'an order nobody has confirmed on a short',
+        -65,
+        { exit: exit('needs_you_retrying') },
+        'wrong_side',
+      ],
     ])('%s', (_name, quantity, over, want) => {
       expect(issue(quantity, over)).toBe(want)
     })
@@ -341,6 +363,33 @@ describe('buildPositionRows', () => {
       expect(r.unrealizedPnl).toBeCloseTo(15) // (115 - 110) x 3
       expect(r.totalPnl).toBeCloseTo(45)
     })
+  })
+})
+
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('a carried position under the word of the broker', () => {
+  const stop = { currentSl: 95, side: 'BUY', watched: true } as SLState
+  const rowsOf = (exchange: string, product: Position['product'], listed: string) =>
+    buildPositionRows(
+      [pos({ exchange, product, quantity: 65, average_price: 100, ltp: 101 })],
+      [trade({ exchange, product, action: 'BUY', quantity: 65, average_price: 100 })],
+      { [`${exchange}:${SYM}:${listed}`]: stop },
+      undefined,
+      new Set([`${exchange}:${SYM}:${listed}`])
+    )
+
+  it.each(['NFO', 'BFO', 'MCX'])('is the NRML position on %s, with its stop', (exchange) => {
+    const rows = rowsOf(exchange, 'CNC', 'NRML')
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ product: 'NRML', netQty: 65, side: 'BUY', sl: 95 })
+  })
+
+  it.each([
+    ['an intraday position', 'NFO', 'MIS', 'NRML'],
+    ['the other way round', 'NFO', 'CNC', 'MIS'],
+    ['delivered shares', 'NSE', 'CNC', 'NRML'],
+  ] as const)('is not %s', (_, exchange, product, listed) => {
+    expect(rowsOf(exchange, product, listed)).toEqual([])
   })
 })
 

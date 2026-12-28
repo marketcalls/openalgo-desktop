@@ -419,7 +419,7 @@ fn trade_book_uses_fill_fields_with_fallbacks() {
     assert_eq!(t.len(), 2);
     assert_eq!(t[0].symbol, "SBIN");
     assert_eq!(t[0].trade_id, "5001");
-    assert_eq!(t[0].quantity, 10);
+    assert_eq!((t[0].quantity, t[0].traded), (10, Traded::Fill(10)));
     assert_eq!(t[0].average_price, 812.45);
     assert!((t[0].trade_value - 8124.5).abs() < 1e-9);
     assert_eq!(t[0].product, "MIS");
@@ -427,7 +427,7 @@ fn trade_book_uses_fill_fields_with_fallbacks() {
     assert_eq!(t[1].order_id, "26100300010");
     assert_eq!(t[1].symbol, "NIFTY06OCT2622400PE");
     assert_eq!(t[1].side, "SELL");
-    assert_eq!(t[1].quantity, 65);
+    assert_eq!((t[1].quantity, t[1].traded), (65, Traded::NotTold));
     assert_eq!(t[1].average_price, 14.2);
     assert_eq!(t[1].timestamp, "2026-10-03T10:00:00");
 }

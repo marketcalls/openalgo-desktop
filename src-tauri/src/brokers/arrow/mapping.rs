@@ -356,6 +356,7 @@ pub fn map_trades(rows: Vec<ArrowTrade>, symbols: &SymbolResolver) -> Vec<Trade>
                 product: product_from_arrow(&t.product),
                 side: side_from_arrow(&t.transaction_type),
                 quantity: i32_of(qty as i64),
+                traded: Traded::fill(lenient_num(&t.fill_quantity).unwrap_or(0.0) as i64),
                 average_price: avg,
                 trade_value: qty * avg,
                 timestamp: if t.fill_time.is_empty() {

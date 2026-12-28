@@ -296,6 +296,9 @@ fn trade_book_rows() {
     assert_eq!(t[0].trade_value, 8123.5);
     assert_eq!(t[0].timestamp, "03-10-2025 09:16:03");
     assert_eq!(t[0].trade_id, "50001");
+    // Without what it filled the row shows the order's quantity.
+    let bare = map_trade(&json!({"quantity": "75"}), &s);
+    assert_eq!((bare.quantity, bare.traded), (75, Traded::NotTold));
     // fill_price 0 falls back to average_traded_price.
     assert_eq!(t[1].average_price, 118.4);
     assert_eq!(t[1].trade_value, 8880.0);

@@ -7,6 +7,7 @@
 //! Payloads are the recorded shapes in `tests/fixtures/brokers/deltaexchange/`
 //! (no account data).
 
+use crate::broker_support::held::marks_a_lost_buy;
 use axum::body::{Body, Bytes};
 use axum::extract::{ConnectInfo, State};
 use axum::http::{HeaderMap, Method, Request, StatusCode, Uri};
@@ -671,6 +672,103 @@ async fn a_working_order_of_an_earlier_day_stays_in_the_book() {
     let book = broker(&s).get_order_book(&auth()).await.unwrap();
     let ids: Vec<&str> = book.iter().map(|o| o.order_id.as_str()).collect();
     assert_eq!(ids, ["27:1", "27:2"]);
+}
+
+/// The books show the first page of what Delta has. While that does not reach
+/// back to the start of the day it may leave today's orders and trades out, and
+/// then it does not say that an order was not placed.
+#[tokio::test]
+async fn a_first_page_that_leaves_today_out_does_not_say_not_placed() {
+    let row = |at: &str| {
+        json!({"id": 1, "order_id": "1", "product_id": 27, "product_symbol": "BTCUSD",
+            "side": "buy", "order_type": "limit_order", "state": "closed", "size": 1,
+            "unfilled_size": 0, "price": "1", "created_at": at, "updated_at": at})
+    };
+    let page = |after: Value, rows: Value| {
+        json!({"success": true, "meta": {"after": after}, "result": rows}).to_string()
+    };
+    let (today, before) = (row("2026-10-03T05:00:00Z"), row("2026-10-01T05:00:00Z"));
+    let whole = page(Value::Null, json!([today]));
+    let cut = page(json!("next"), json!([today]));
+    let reaches_back = page(json!("next"), json!([today, before]));
+    let no_time = page(json!("next"), json!([today, row("soon")]));
+    const UNREAD: Option<&str> = Some("could not read the broker's");
+    let cases = [
+        ("all of it", &whole, &whole, &whole, None),
+        ("more open orders", &cut, &whole, &whole, UNREAD),
+        ("more of today's orders", &whole, &cut, &whole, UNREAD),
+        ("more of today's trades", &whole, &whole, &cut, UNREAD),
+        (
+            "more orders, one without a time",
+            &whole,
+            &no_time,
+            &whole,
+            UNREAD,
+        ),
+        (
+            "more of earlier days",
+            &whole,
+            &reaches_back,
+            &reaches_back,
+            None,
+        ),
+    ];
+    for (case, open, ended, fills, refused) in cases {
+        let m = Mock::default();
+        m.on("GET", "/v2/orders", 200, open.clone());
+        m.on("GET", "/v2/orders/history", 200, ended.clone());
+        m.on("GET", "/v2/fills", 200, fills.clone());
+        let s = serve(&m).await;
+        let app = app::App::new(&s).await;
+        let marked = marks_a_lost_buy(&app.ctx, "BTCINR").await;
+        match refused {
+            None => assert_eq!(marked, Ok(()), "{case}"),
+            Some(words) => {
+                let why = marked.expect_err(case);
+                assert!(why.contains(words), "{case}: {why}");
+            }
+        }
+        app.ctx.shutdown().await;
+    }
+}
+
+/// The pages show what is of today in IST, as on the web. As proof the books go
+/// back 24 hours: an order that filled just before midnight is not missing just
+/// after it. A row whose time cannot be read may be the order too.
+#[tokio::test]
+async fn as_proof_the_books_go_back_a_day() {
+    // From 11:30 IST on the 3rd: today, yesterday evening, 25 hours ago.
+    let times = [
+        "2026-10-03T05:00:00Z",
+        "2026-10-02T18:29:50Z",
+        "2026-10-02T05:00:00Z",
+        "soon",
+    ];
+    let rows = times.iter().enumerate().map(|(n, at)| {
+        json!({"id": n, "order_id": n, "product_id": 27, "product_symbol": "BTCUSD",
+            "side": "buy", "order_type": "limit_order", "state": "closed", "size": 1,
+            "unfilled_size": 0, "price": "1", "created_at": at, "updated_at": at})
+    });
+    let rows = json!({"success": true, "result": rows.collect::<Vec<_>>()}).to_string();
+    let m = Mock::default();
+    let none = json!({"success": true, "result": []}).to_string();
+    m.on("GET", "/v2/orders", 200, none);
+    m.on("GET", "/v2/orders/history", 200, rows.clone());
+    m.on("GET", "/v2/fills", 200, rows);
+    let s = serve(&m).await;
+    let (b, auth) = (broker(&s), auth());
+    let shown = b.get_order_book(&auth).await.unwrap();
+    let shown: Vec<_> = shown.into_iter().map(|o| o.order_id).collect();
+    assert_eq!(shown, ["27:0"]);
+    let traded = b.get_trade_book(&auth).await.unwrap();
+    let traded: Vec<_> = traded.into_iter().map(|t| t.order_id).collect();
+    assert_eq!(traded, ["27:0"]);
+    let proof = b.orders_as_proof(&auth).await.unwrap().rows;
+    let proof: Vec<_> = proof.into_iter().map(|o| o.order.order_id).collect();
+    assert_eq!(proof, ["27:0", "27:1", "27:3"]);
+    let proof = b.trades_as_proof(&auth).await.unwrap().rows;
+    let proof: Vec<_> = proof.into_iter().map(|t| t.order_id).collect();
+    assert_eq!(proof, ["27:0", "27:1", "27:3"]);
 }
 
 #[tokio::test]

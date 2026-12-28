@@ -8,15 +8,19 @@
 //! the trader is told who is at work, and nothing is sent.
 
 use super::blind::may_have_filled;
+use super::exits::protected_side;
 use super::sending::{Halt, Sending, Sent};
-use super::telling::Alert;
+use super::telling::{order_words, sentence, taker, Alert};
 use super::{
     chunks, due, exit_chunk, flatness, leg_position, read_error, run_mode, ChildState, Due,
     ExitAttempt, ExitChild, Flatness, Inner, LegExit, LegPosition, RiskMonitor, SentBy,
     POSITION_REREADS, POSITION_REREAD_MS,
 };
+use crate::brokers::common::mapping::position_product;
 use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
-use crate::scalping::unconfirmed::{mode_word, repeat_refusal, ORDERS_UNREAD};
+use crate::scalping::unconfirmed::{
+    mode_word, repeat_refusal, way_out, ORDERS_UNREAD, REMOVE_IT_FIRST,
+};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::Corroboration;
 use crate::strategy::dispatch::{Book, RunMode};
@@ -130,15 +134,27 @@ impl Inner {
             .retain(|_, at| (now - *at).num_milliseconds() < ROW_OLD_MS);
     }
 
-    /// Orders under way cover all of the position the stop `sl` protects, so
-    /// it sends nothing beside them.
+    /// The orders sent for the leg of the stop `sl`. Orders of another session
+    /// say nothing of its position. A stop saved before sessions were recorded
+    /// is any session's.
+    fn sent_for(&self, key: &str, sl: &SlState) -> Option<&LegExit> {
+        let own = |e: &&LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
+        self.attempts.get(key).filter(own)
+    }
+
+    /// Orders under way leave nothing of the position the stop `sl` protects,
+    /// by what is known of it now, so it sends nothing beside them.
     pub(super) fn covered(&self, key: &str, sl: &SlState) -> bool {
-        let short = sl.side.eq_ignore_ascii_case("SELL");
-        // Orders of another session cover nothing of this stop's position. A
-        // stop saved before sessions were recorded is any session's.
-        let own = |e: &LegExit| sl.owner.refusal(Some(&e.leg.owner)).is_none();
-        let sent = self.attempts.get(key);
-        sent.is_some_and(|e| own(e) && e.attempt.covers(short))
+        self.sent_for(key, sl).is_some_and(|e| {
+            let shown = self.reads.shown(&e.leg);
+            e.attempt.covers(protected_side(sl), shown)
+        })
+    }
+
+    /// The same whatever the position book shows, so it need not be asked.
+    fn covered_anyway(&self, key: &str, sl: &SlState) -> bool {
+        let sent = self.sent_for(key, sl).map(|e| &e.attempt);
+        sent.is_some_and(|a| a.expected().is_some() && a.covers(protected_side(sl), None))
     }
 
     /// A stop was hit while the broker has not confirmed the Close of its
@@ -150,21 +166,36 @@ impl Inner {
         sl: &SlState,
         now: DateTime<Utc>,
     ) -> Option<Alert> {
-        let a = &self.attempts.get(key)?.attempt;
-        let (_, close) = a.unconfirmed(Some(SentBy::Close))?;
+        let e = self.attempts.get(key)?;
+        let close = e.attempt.close_in_doubt()?;
         let answered = !self.inflight.contains_key(key);
         if !answered && (now - close.placed_at).num_milliseconds() < ANSWER_WAIT_MS {
             return None;
         }
-        let message = format!(
-            "Scalping stop for {} {}: the stop was reached, but the broker has not confirmed your Close of {}, so that quantity is not sent again. Check the order book at the broker. If the Close is not there, mark it as not placed on the Health page and the stop protects all of the position again.",
-            sl.symbol, sl.exchange, close.qty
-        );
-        Some((
-            key.to_string(),
-            format!("close_unconfirmed {}", a.id),
-            message,
-        ))
+        let side = protected_side(sl);
+        let order = format!("your Close of {}", close.qty);
+        let message = self.reached_beside(key, e, (side, &order));
+        let reason = format!("close_unconfirmed {}", e.attempt.id);
+        Some(Alert::new(key, reason, message).leaves(side, self.left(key, side)))
+    }
+
+    /// Who is sending for the leg now.
+    pub(super) fn sender(&self, key: &str) -> Option<SentBy> {
+        self.inflight.get(key).map(|holder| holder.by)
+    }
+
+    /// Whether the exit of a stop that was hit is decided now, which starts
+    /// its retry clock.
+    pub(super) fn tries_now(&mut self, key: &str, sl: &SlState, now: DateTime<Utc>) -> bool {
+        let gen = (sl.id, sl.version);
+        let tries = !self.inflight.contains_key(key)
+            && !self.broken.contains(key)
+            && !self.covered_anyway(key, sl)
+            && self.may_try(key, gen, now);
+        if tries {
+            self.begin_try(key, gen, now);
+        }
+        tries
     }
 }
 
@@ -181,16 +212,9 @@ impl RiskMonitor {
         sl: &SlState,
         now: DateTime<Utc>,
     ) -> Option<Claim> {
-        let busy = inner.inflight.contains_key(key) || self.exiting.is_closed();
-        let gen = (sl.id, sl.version);
-        if busy
-            || inner.broken.contains(key)
-            || inner.covered(key, sl)
-            || !inner.may_try(key, gen, now)
-        {
+        if self.exiting.is_closed() || !inner.tries_now(key, sl, now) {
             return None;
         }
-        inner.begin_try(key, gen, now);
         Some(Claim::take(self, inner, key, SentBy::Stop))
     }
 }
@@ -225,7 +249,8 @@ fn refused<T>(status: u16, why: impl Into<String>) -> Result<T, NotClosed> {
 }
 
 impl RiskMonitor {
-    /// The leg an exit from the page is for. A Live one goes through the
+    /// The leg an exit from the page is for, by the one word for its product:
+    /// a page may name it as the broker does. A Live one goes through the
     /// session signed in now.
     pub fn exit_leg(&self, mode: &str, symbol: &str, exchange: &str, product: &str) -> ExitLeg {
         let live = mode == MODE_LIVE;
@@ -234,7 +259,7 @@ impl RiskMonitor {
         ExitLeg {
             symbol: symbol.to_string(),
             exchange: exchange.to_string(),
-            product: product.to_string(),
+            product: position_product(exchange, product).to_string(),
             mode: mode.to_string(),
             owner,
         }
@@ -270,7 +295,7 @@ impl RiskMonitor {
     /// `mode`'s trade book, read in good time or not at all.
     pub(super) async fn trades(&self, mode: RunMode) -> Result<Corroboration, String> {
         let read = in_good_time(async {
-            let read = self.gateway.book(mode, Book::Trades).await;
+            let read = self.gateway.trades(mode).await;
             read.map_err(|reply| read_error(&reply))
         });
         Ok(Corroboration::from_books(&read.await?, &Value::Null))
@@ -331,10 +356,11 @@ impl RiskMonitor {
         closed
     }
 
-    /// Takes the leg for a Close, unless someone is sending for it, or an
-    /// order of it has no definite answer and may be at the broker. From a
+    /// Takes the leg for a Close, unless someone is sending for it. From a
     /// stop that has sent nothing yet it is taken over: that one still reads
-    /// the position book, for as long as the broker takes.
+    /// the position book, for as long as the broker takes. An order without
+    /// a definite answer does not refuse the Close: it takes its own part off
+    /// (`due`), and the trader is told of that part.
     fn claim_close(self: &Arc<Self>, leg: &ExitLeg) -> Result<Claim, NotClosed> {
         let key = leg.key();
         let mut inner = self.inner.lock();
@@ -354,14 +380,6 @@ impl RiskMonitor {
         }
         if inner.broken.contains(&key) {
             return refused(409, unreadable_orders(leg));
-        }
-        let unanswered = |a: &ExitAttempt| a.unconfirmed(None).is_some();
-        if inner
-            .attempts
-            .get(&key)
-            .is_some_and(|e| unanswered(&e.attempt))
-        {
-            return refused(409, repeat_refusal(&leg.symbol));
         }
         Ok(Claim::take(self, &mut inner, &key, SentBy::Close))
     }
@@ -424,7 +442,12 @@ impl RiskMonitor {
             }
             Due::Flat => return Err(NotClosed::Flat(nothing_open(leg))),
         };
-        let quantity = ask.map_or(quantity, |ask| quantity.min(ask.quantity));
+        // What the trader may take for closed, and is not: an order nobody
+        // confirmed holds it back.
+        let wanted = ask.map_or(net.abs(), |ask| ask.quantity.min(net.abs()));
+        let quantity = quantity.min(wanted);
+        let in_doubt = known.as_ref().filter(|_| !anew);
+        let in_doubt = in_doubt.and_then(|a| left_in_doubt(leg, a, net, wanted - quantity));
         let parts = self.close_parts(leg, quantity)?;
         let stop = self.inner.lock().states.get(&leg.key()).map(|l| l.gen);
         let sending = Sending {
@@ -445,6 +468,7 @@ impl RiskMonitor {
         if ask.is_none() {
             sent.unshown = unshown.abs();
         }
+        sent.in_doubt = in_doubt;
         self.ask_for_a_pass();
         Ok(sent)
     }
@@ -484,15 +508,11 @@ impl RiskMonitor {
         ))
     }
 
-    /// An order of the page the broker did not confirm may be the same sale
-    /// as the Close of `net`, when it is on the same side. One that adds to
-    /// the position cannot, and does not hold the Close back. (Orders of
-    /// earlier versions are in the store.)
+    /// An order of the page that an earlier version recorded, and the broker
+    /// did not confirm, may be the same sale as the Close of `net`, when it is
+    /// on the same side. It is not in the leg's record, so it holds back all
+    /// of the Close.
     async fn none_in_doubt(&self, leg: &ExitLeg, net: i64) -> Result<(), NotClosed> {
-        let the_same = |c: &ExitChild| c.by == SentBy::Entry && c.signed(net) < 0;
-        if self.lost_an_answer(leg, the_same) {
-            return refused(409, repeat_refusal(&leg.symbol));
-        }
         let action = if net > 0 { "SELL" } else { "BUY" };
         let (store, asked) = (self.store.clone(), leg.clone());
         let read = tokio::task::spawn_blocking(move || store.order_in_doubt(&asked, action)).await;
@@ -501,7 +521,7 @@ impl RiskMonitor {
             .and_then(|r| r.map_err(|e| e.to_string()))
         {
             Ok(false) => Ok(()),
-            Ok(true) => refused(409, repeat_refusal(&leg.symbol)),
+            Ok(true) => refused(409, repeat_refusal(leg)),
             Err(e) => {
                 tracing::error!("Unconfirmed scalping orders could not be read: {}", e);
                 refused(500, ORDERS_UNREAD)
@@ -538,7 +558,7 @@ impl RiskMonitor {
 
 /// The signed position to close, or that there is none. `blind`: the order
 /// book cannot be read; `read_at`: when the position book was.
-fn held(
+pub(super) fn held(
     leg: &ExitLeg,
     known: Option<&ExitAttempt>,
     pos: LegPosition,
@@ -559,8 +579,8 @@ fn held(
             Err(NotClosed::Flat(nothing_open(leg)))
         }
         LegPosition::Missing => Err(NotClosed::Missing(format!(
-            "The position book does not show a position in {}, so nothing was sent. Refresh the positions. If you still hold it, close it at the broker.",
-            leg.symbol
+            "The position book does not show a position in {}, so nothing was sent. Refresh the positions. If you still hold it, close it at the broker. {}",
+            leg.symbol, REMOVE_IT_FIRST
         ))),
         LegPosition::Unreadable => refused(502, format!(
             "The broker did not return a readable position for {}, so nothing was sent. Check it at the broker.",
@@ -604,6 +624,22 @@ fn not_shown_yet(leg: &ExitLeg, unshown: i64, filled: bool) -> String {
     )
 }
 
+/// What is said of the part of a Close of the position of `net` that was held
+/// back (`held_back`) for orders of `a` nobody has confirmed; none when no
+/// such order holds it.
+fn left_in_doubt(leg: &ExitLeg, a: &ExitAttempt, net: i64, held_back: i64) -> Option<String> {
+    let in_doubt = || {
+        let taking = a.taking(net.signum());
+        taking.filter(|c| c.state == ChildState::Unconfirmed)
+    };
+    let first = in_doubt().next().filter(|_| held_back > 0)?;
+    let quantity: i64 = in_doubt().map(ExitChild::open_qty).sum();
+    Some(format!(
+        "{} more may be closed by {}, which {} has not confirmed, so that part was not sent again. {}",
+        quantity.min(held_back), order_words(first), taker(&leg.key()), way_out(leg, "press Close again")
+    ))
+}
+
 fn nothing_open(leg: &ExitLeg) -> String {
     format!(
         "No position in {} is open any more, so nothing was sent.",
@@ -633,6 +669,13 @@ fn under_way(leg: &ExitLeg, known: Option<&ExitAttempt>, net: i64, blind: bool) 
     }
     if let Some(c) = open.first().filter(|_| blind) {
         return may_have_filled(leg, c);
+    }
+    let unconfirmed = |c: &&&ExitChild| c.state == ChildState::Unconfirmed;
+    if let Some(c) = open.iter().find(unconfirmed) {
+        return format!(
+            "{} was not confirmed by {} and may have closed this position. Nothing was sent for this Close. {}",
+            sentence(&order_words(c)), taker(&leg.key()), way_out(leg, "press Close again")
+        );
     }
     format!(
         "An exit for {} is already placed and not filled yet. Nothing was sent for this Close. Check the order book.",

@@ -3,8 +3,10 @@
 //! order is not at the broker, which is checked against the broker's books
 //! before its owner sends anything again.
 
-use super::{may_be_placed, owners, Corroboration, OrderReconciler, Unconfirmed};
-use crate::strategy::dispatch::{Book, RunMode};
+use super::{
+    leaves_out, may_be_placed, owners, BookSnapshot, Corroboration, OrderReconciler, Unconfirmed,
+};
+use crate::strategy::dispatch::RunMode;
 use chrono::{DateTime, Utc};
 use serde_json::Value;
 
@@ -14,6 +16,17 @@ pub const STILL_ON_ITS_WAY: &str = "OpenAlgo is still waiting for the broker's a
 /// What "Not placed" answers when an owner of orders could not say which of
 /// the broker's are its own.
 const OWNERS_UNKNOWN: &str = "OpenAlgo could not check this order against its other orders just now. Nothing was changed. Try again.";
+
+/// What it answers when a book, or the part of it with the order's exchange,
+/// could not be read.
+const ORDERS_UNREAD: &str = "OpenAlgo could not read the broker's order book to check this order. Nothing was changed. Try again.";
+const TRADES_UNREAD: &str = "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.";
+
+/// What it answers when the trade book shows a trade that is this order's by
+/// all it says, and when that trade leaves out its contract or its side
+/// (IndMoney and Rupeezy take them from the order book).
+const TRADE_MATCHES: &str = "The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
+const TRADE_MAY_MATCH: &str = "The broker's trade book shows a trade that may be this order's, but it does not say in which contract it was, or whether it bought or sold, so nothing was changed. Look at that trade in your broker's app. If it is this order's, manage its position at the broker yourself. If it is another order's, try again once the broker's order book shows that order. Otherwise you can mark this one as not placed once the broker's books no longer show the trade, usually the next trading day. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.";
 
 /// A Live unconfirmed order whose absence from the broker's book is
 /// confirmed but not proven: its claim is held until the trader decides
@@ -70,8 +83,28 @@ impl HeldOrder {
     }
 }
 
-/// The trader-facing text of a held order.
-pub fn held_message(what: &str, u: &Unconfirmed<'_>) -> String {
+/// What the trader is told of an order when the broker did not return the part
+/// of the order book with `exchange`: whether it `came_true` is not known.
+pub fn part_unread(exchange: &str, came_true: &str) -> String {
+    format!(
+        "OpenAlgo could not read the {} part of the broker's order book, so it does not know whether it {}. It is not sent again. Check it in your broker's app. OpenAlgo reads the book again every few seconds and looks for the order there; if it is not in it then, you can mark it as not placed on the Health page.",
+        exchange, came_true
+    )
+}
+
+/// The trader-facing text of an order held after the read `book`.
+pub fn held_message(what: &str, u: &Unconfirmed<'_>, book: &BookSnapshot) -> String {
+    if book.leaves_out(u.exchange) {
+        return format!(
+            "{}: the broker did not confirm the {} {} {} on {}, and {}",
+            what,
+            u.action,
+            u.quantity,
+            u.symbol,
+            u.exchange,
+            part_unread(u.exchange, "was placed")
+        );
+    }
     format!(
         "{}: the broker did not confirm the {} {} {} on {}, and OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again and the position stays managed as it is. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page to resume. If it is there, OpenAlgo cannot tell that it is this one: manage it and its position at the broker yourself.",
         what, u.action, u.quantity, u.symbol, u.exchange
@@ -140,39 +173,44 @@ impl OrderReconciler {
 
     /// Read the order book and the trade book once, and refuse "not placed"
     /// when either shows the held order (a matching order, several, or a
-    /// matching trade) or cannot be read, or when nobody can say whose the
-    /// orders in them are.
+    /// matching trade) or cannot be read for its exchange, or when nobody can
+    /// say whose the orders in them are.
     async fn recheck_not_placed(&self, held: &HeldOrder) -> Result<(), String> {
         let u = held.unconfirmed();
-        let rows = self
-            .gateway
-            .order_book_rows(RunMode::Live)
-            .await
-            .map_err(|e| {
-                tracing::warn!("Order book unreadable while checking a held order: {}", e);
-                "OpenAlgo could not read the broker's order book to check this order. Nothing was changed. Try again.".to_string()
-            })?;
+        let read = self.gateway.order_book_read(RunMode::Live).await;
+        let read = read.map_err(|e| {
+            tracing::warn!("Order book unreadable while checking a held order: {}", e);
+            ORDERS_UNREAD
+        })?;
+        if leaves_out(read.unread, u.exchange) {
+            return Err(ORDERS_UNREAD.into());
+        }
+        let rows = read.rows;
         let ids = rows.iter().map(|r| r.order_id.clone()).collect();
         let owned = owners::owned(&self.owners(), ids).await;
         let owned = owned.ok_or(OWNERS_UNKNOWN)?;
         let bound = |oid: &str| owned.contains(oid);
         if may_be_placed(&rows, &u, &bound) {
             // An order that cannot be told from another one stays held.
-            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed.".into());
+            return Err("The broker's order book shows an order that matches it, so nothing was changed. If OpenAlgo can tell that it is this one, it follows it from now on and this entry goes away. If the entry stays, manage that order and its position at the broker yourself; once the broker's books no longer show it, usually the next trading day, you can mark this one as not placed. If the position has a stop on the scalping page, remove the stop there before you close it at the broker.".into());
         }
-        let trades = self
-            .gateway
-            .book(RunMode::Live, Book::Trades)
-            .await
-            .map_err(|_| {
-                "OpenAlgo could not read the broker's trade book to check this order. Nothing was changed. Try again.".to_string()
-            })?;
+        let trades = self.gateway.trades(RunMode::Live).await;
+        let trades = trades.map_err(|_| TRADES_UNREAD)?;
         let trades = Corroboration::from_books(&trades, &Value::Null);
+        if trades.trades_left_out(u.exchange) {
+            return Err(TRADES_UNREAD.into());
+        }
         let owned = owners::owned(&self.owners(), trades.traded_orders()).await;
         let owned = owned.ok_or(OWNERS_UNKNOWN)?;
-        if trades.trade_seen(&u, &|oid: &str| owned.contains(oid)) {
-            return Err("The broker's trade book shows a matching trade, so nothing was changed. Check that position at the broker and manage it there yourself; once the broker's books no longer show the trade, usually the next trading day, you can mark this one as not placed.".into());
+        let anothers = |oid: &str| owned.contains(oid);
+        if !trades.trade_seen(&u, &anothers) {
+            return Ok(());
         }
-        Ok(())
+        let unsaid = trades.all_leave_something_out(&u, &anothers);
+        Err(if unsaid {
+            TRADE_MAY_MATCH.into()
+        } else {
+            TRADE_MATCHES.into()
+        })
     }
 }

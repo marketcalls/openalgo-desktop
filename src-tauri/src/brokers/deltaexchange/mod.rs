@@ -643,6 +643,15 @@ impl Broker for DeltaBroker {
         orders::get_trade_book(self, auth).await
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        let book = orders::order_book(self, auth).await?;
+        Ok(book.map(|e| TaggedOrder::unjudged(e.row, None)))
+    }
+
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(orders::trade_book(self, auth).await?.map(|e| e.row))
+    }
+
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>> {
         orders::get_positions(self, auth).await
     }

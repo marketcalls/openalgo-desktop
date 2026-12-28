@@ -526,6 +526,24 @@ pub fn oa_symbol(row: &Value, exchange: &str, symbols: &SymbolResolver) -> Strin
     s(row, "isin")
 }
 
+/// Whether the contract that the row reads as is the one that it names. Without
+/// a known segment a derivative reads as a share, and an option without Call
+/// or Put as the future of that day.
+pub fn contract_told(row: &Value, symbols: &SymbolResolver) -> bool {
+    let exchange = s(row, "exchange").to_ascii_uppercase();
+    let segment = s(row, "instrument_segment").to_ascii_uppercase();
+    let known = SEGMENT_TO_OA
+        .iter()
+        .any(|((x, y), _)| *x == exchange && *y == segment);
+    let by_number = || {
+        let listed = symbols.by_brsymbol(&row_exchange(row), &s(row, "security_id"));
+        listed.is_some()
+    };
+    let spelt_out =
+        || !segment.starts_with("OPT") || !reverse_option_type(&s(row, "option_type")).is_empty();
+    known && (spelt_out() || by_number())
+}
+
 /// OpenAlgo exchange of a book row.
 pub fn row_exchange(row: &Value) -> String {
     to_oa_exchange(&s(row, "exchange"), &s(row, "instrument_segment"))
@@ -630,6 +648,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: row_product(r),
                 side: s(r, "transaction_type").to_ascii_uppercase(),
                 quantity: i32_of(quantity),
+                traded: Traded::so_far(quantity),
                 average_price: avg,
                 trade_value: round2(value),
                 timestamp: s(r, "fill_timestamp"),

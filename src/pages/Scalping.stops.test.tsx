@@ -288,6 +288,40 @@ describe('A Live position', () => {
   })
 })
 
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('A carried position that the broker shows as CNC', () => {
+  it('is listed as the NRML one, with its stop, its quantity and its Close', async () => {
+    nowStopped(stop())
+    trading.getTrades.mockImplementation(async () =>
+      book([{ ...fill(CE, 'BUY', 75, '83.74'), product: 'CNC' }])
+    )
+    await openPage([held(75, { product: 'CNC' })])
+    // One row, of the fills and the position together, with the stop's level.
+    expect(await screen.findAllByRole('button', { name: 'Close' })).toHaveLength(1)
+    expect(await screen.findByText('95.00')).toBeInTheDocument()
+    await press('Edit')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Qty').parentElement).toHaveTextContent('Qty75')
+    await userEvent.keyboard('{Escape}')
+    scalping.closeLeg.mockResolvedValue({ status: 'success' })
+    await press('Close')
+    await waitFor(() => expect(scalping.closeLeg).toHaveBeenCalledTimes(1))
+    // The product that OpenAlgo sends, and has the stop under.
+    expect(scalping.closeLeg.mock.calls[0][0]).toMatchObject({
+      symbol: CE,
+      product: 'NRML',
+      action: 'SELL',
+      quantity: 75,
+    })
+  })
+
+  it('is not the intraday position of the same contract', async () => {
+    await openPage([held(75, { product: 'MIS' })])
+    expect(await screen.findByText('No positions or trades today')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+})
+
 describe('The mode a request is for', () => {
   const LIVE_NOW =
     'OpenAlgo is in Live mode now, and this page still showed Analyzer. Nothing was sent. Check the page and try again.'
@@ -841,6 +875,18 @@ describe('A row whose stop does not protect it', () => {
     await openPage([held(75)])
     expect(await screen.findByText('On hold')).toBeInTheDocument()
     expect(screen.getByText(/while order 2612280001 may still close/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['retrying', 'Trying again'],
+    ['needs_you', 'Needs you'],
+    ['needs_you_retrying', 'Needs you, trying again'],
+  ] as const)('says of an exit that has not got through (%s)', async (exit_state, title) => {
+    const exit_message = 'The last exit did not get through: No margin.'
+    nowStopped(stop({ exit_state, exit_message }))
+    await openPage([held(75)])
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.getByText(exit_message)).toBeInTheDocument()
   })
 
   it('says Wrong side when the stop is for a short and a long is held', async () => {

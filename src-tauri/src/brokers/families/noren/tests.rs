@@ -557,6 +557,23 @@ fn trade_book_per_member() {
     assert_eq!(f[1].trade_value, 1884259.5);
 }
 
+/// A row for a part of an order: the members that show the order's quantity
+/// know what the row alone traded, and nothing where it has no fill.
+#[test]
+fn a_trade_row_knows_its_own_fill_beside_the_orders_quantity() {
+    let symbols = SymbolResolver::new();
+    let row = |flqty: Value| {
+        json!({"norenordno": "1", "flid": "T1", "exch": "NFO", "tsym": "X", "prd": "I",
+            "trantype": "S", "qty": "130", "avgprc": "10", "flprc": "10", "flqty": flqty})
+    };
+    for cfg in [shoonya::config(), zebu::config(), tradesmart::config()] {
+        let part = map_trade(cfg, &row(json!("65")), &symbols);
+        assert_eq!((part.quantity, part.traded), (130, Traded::Fill(65)));
+        let untold = map_trade(cfg, &row(Value::Null), &symbols);
+        assert_eq!((untold.quantity, untold.traded), (130, Traded::NotTold));
+    }
+}
+
 #[test]
 fn positions_and_pnl_rules() {
     let r = shoonya_master();

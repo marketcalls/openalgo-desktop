@@ -305,6 +305,18 @@ pub async fn get_trade_book(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Tr
     Ok(mapping::map_trades(&rows, b.resolver()))
 }
 
+pub async fn orders_as_proof(b: &MstockBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let rows = book_rows(b, auth, ORDER_BOOK_PATH, Book::Orders).await?;
+    let rows = rows.iter().map(|o| mapping::order_told(o, b.resolver()));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
+pub async fn trades_as_proof(b: &MstockBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let rows = book_rows(b, auth, TRADE_BOOK_PATH, Book::Trades).await?;
+    let rows = rows.iter().map(|t| mapping::trade_told(t, b.resolver()));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
 pub async fn get_positions(b: &MstockBroker, auth: &AuthToken) -> Result<Vec<Position>> {
     Ok(get_positions_and_unread(b, auth).await?.0)
 }

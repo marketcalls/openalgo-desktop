@@ -1877,6 +1877,7 @@ mod http_round_trip {
         cash_positions_fail: bool,
         fno_trades_fail: bool,
         cash_orders_fail: bool,
+        fno_orders_fail: bool,
     }
 
     async fn serve(app: Router) -> String {
@@ -1962,7 +1963,7 @@ mod http_round_trip {
                 "/v1/order/list",
                 get(move |h: HeaderMap, Query(q): Query<HashMap<String, String>>| async move {
                     log(&s2, format!("list|{}|{}|{}|{}|{}", q["segment"], q["page"], q["page_size"], api_version(&h), json_type(&h)));
-                    if q["segment"] == "CASH" && f.cash_orders_fail {
+                    if (q["segment"] == "CASH" && f.cash_orders_fail) || (q["segment"] == "FNO" && f.fno_orders_fail) {
                         return (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({"status": "FAILURE", "error": {"message": "Unable to serve request currently"}})));
                     }
                     if q["page"] != "0" {
@@ -2355,6 +2356,28 @@ mod http_round_trip {
             .contains("Unable to serve request currently"));
         // Not "nothing to cancel".
         assert!(b.cancel_all_orders(&auth).await.is_err());
+    }
+
+    /// The books that are shown leave out derivatives that could not be read.
+    /// As proof they say so.
+    #[tokio::test]
+    async fn the_books_as_proof_name_the_exchanges_they_leave_out() {
+        let auth = AuthToken::new("good");
+        for (fails, unread) in [(false, &[][..]), (true, &["NFO", "BFO"][..])] {
+            let faults = Faults {
+                fno_orders_fail: fails,
+                ..Default::default()
+            };
+            let (b, _) = broker_with(faults).await;
+            let orders = b.orders_as_proof(&auth).await.unwrap();
+            assert_eq!(orders.unread, unread);
+            let rows: Vec<Order> = orders.rows.into_iter().map(|o| o.order).collect();
+            assert_eq!(rows, b.get_order_book(&auth).await.unwrap());
+            assert_eq!(rows.iter().any(|o| o.exchange == "NFO"), !fails);
+            let trades = b.trades_as_proof(&auth).await.unwrap();
+            assert_eq!(trades.unread, unread);
+            assert_eq!(trades.rows, b.get_trade_book(&auth).await.unwrap());
+        }
     }
 
     #[tokio::test]

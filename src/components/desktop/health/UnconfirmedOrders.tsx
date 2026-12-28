@@ -40,7 +40,10 @@ export function UnconfirmedOrders({
   const handleNotPlaced = async (order: HeldOrder) => {
     try {
       await markHeldOrderNotPlaced(order.owner, order.id)
-      showToast.success('Marked as not placed. The position is managed again.', 'monitoring')
+      showToast.success(
+        'Marked as not placed. OpenAlgo does not wait for this order any longer.',
+        'monitoring'
+      )
       setConfirmingHeld(null)
       onResolved()
     } catch (_error) {
@@ -66,7 +69,7 @@ export function UnconfirmedOrders({
         <p>
           OpenAlgo cannot tell whether these orders are still working. They are not sent again.
           Check the broker's order book and trade book; if an order is not there, or has ended
-          without filling, mark it as not placed to resume.
+          without filling, mark it as not placed, and OpenAlgo does not wait for it any longer.
         </p>
         {notRefreshed && (
           <p className="font-medium text-warning">

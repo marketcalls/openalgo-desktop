@@ -9,7 +9,7 @@ use super::funds::{funds_from, margin_leg, parse_margin};
 use super::mapping::*;
 use super::master_contract::{assign, parse_csv};
 use super::orders::{
-    cancel_body, extract_order_id, is_smart, modify_body, place_body, place_outcome,
+    cancel_body, exchanges_of, extract_order_id, is_smart, modify_body, place_body, place_outcome,
     says_no_positions, write_route,
 };
 use super::streaming::{
@@ -340,6 +340,75 @@ fn trades_borrow_side_product_exchange_from_orders() {
         (t.exchange.as_str(), t.symbol.as_str(), t.side.as_str()),
         ("BSE", "SBIN", "")
     );
+}
+
+/// As proof a row says what INDstocks did and no more. A scrip code that two
+/// venues have, or none, names no contract, where the book that is shown takes
+/// the first venue, or NSE.
+#[test]
+fn a_row_as_proof_leaves_out_what_was_not_told() {
+    let all = responses();
+    let facts = order_facts(&rows_of(&all["order_book"]["data"]));
+    let trade = |scrip: &str| {
+        json!({"exch_order_id": "2200000099", "fill_id": "F2", "scrip_code": scrip,
+            "quantity": 75, "price": 1250.5})
+    };
+    let read = |r: &SymbolResolver, (scrip, segment): (&str, &str), facts| {
+        let t = trade_told(r, &trade(scrip), segment, facts);
+        [t.order_id, t.symbol, t.exchange, t.side]
+    };
+    const OPTION: &str = "NIFTY27OCT2625000CE";
+    let (r, alone) = (master(), HashMap::new());
+    let option = ("51012", "DERIVATIVE");
+    let own = ["DRV-5551", OPTION, "NFO", "SELL"];
+    assert_eq!(read(&r, option, &facts), own);
+    let number = "2200000099";
+    assert_eq!(read(&r, option, &alone), [number, OPTION, "NFO", ""]);
+    let unknown = ("1", "DERIVATIVE");
+    assert_eq!(read(&r, unknown, &alone), [number, "", "", ""]);
+    let unknown = ("1", "COMMODITY");
+    assert_eq!(read(&r, unknown, &alone), [number, "", "MCX", ""]);
+    // The same code on BFO: the order's exchange tells them apart.
+    let mut both = rows();
+    let mut twin = both.iter().find(|s| s.token == "51012").unwrap().clone();
+    twin.exchange = "BFO".into();
+    both.push(twin);
+    r.load(both);
+    assert_eq!(read(&r, option, &alone), [number, "", "", ""]);
+    assert_eq!(read(&r, option, &facts), own);
+    let shown = map_trade(&r, &trade("51012"), "DERIVATIVE", &alone);
+    assert_eq!((&*shown.symbol, &*shown.exchange), (OPTION, "NFO"));
+
+    let mut order = all["order_book"]["data"][1].clone();
+    let whole = order_told(&r, &order);
+    assert_eq!(whole, map_order(&r, &order));
+    for key in ["security_id", "product", "txn_type"] {
+        order.as_object_mut().unwrap().remove(key);
+    }
+    let told = order_told(&r, &order);
+    let told = [&*told.symbol, &*told.exchange, &*told.product, &*told.side];
+    assert_eq!(told, ["", "NFO", "", ""]);
+}
+
+#[test]
+fn the_exchanges_of_the_segments_that_were_not_read() {
+    let of: [(&str, &[&str]); 3] = [
+        ("equity", &["NSE", "BSE"]),
+        ("DERIVATIVE", &["NFO", "BFO"]),
+        ("commodity", &["MCX"]),
+    ];
+    for picked in 0..8u8 {
+        let failed = of
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| picked & (1 << *i) != 0);
+        let (failed, want): (Vec<&str>, Vec<&[&str]>) = failed.map(|(_, one)| *one).unzip();
+        let mut want = want.concat();
+        let mut got = exchanges_of(&failed.iter().copied().collect()).to_vec();
+        want.sort_unstable();
+        got.sort_unstable();
+        assert_eq!(got, want, "{failed:?}");
+    }
 }
 
 #[test]

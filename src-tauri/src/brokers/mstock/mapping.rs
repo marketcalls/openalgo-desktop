@@ -3,7 +3,7 @@
 
 use crate::brokers::common::mapping::{PriceType, Product};
 use crate::brokers::common::streaming::round2;
-use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::common::symbols::{SymToken, SymbolResolver};
 use crate::brokers::types::*;
 use serde_json::{json, Value};
 
@@ -263,6 +263,43 @@ pub fn rows(v: &Value) -> Option<Vec<Value>> {
     }
 }
 
+/// A row of the order book as proof ([`Proof`]). mStock gives NSE and BSE for
+/// derivatives too, and a share's order has no instrument type: without one
+/// the contract is told only when the contract list has it under the row's own
+/// name.
+pub fn order_told(o: &Value, symbols: &SymbolResolver) -> TaggedOrder {
+    let mut row = map_order(o, symbols);
+    let name = s(o, "tradingsymbol");
+    let own = |r: SymToken| [r.symbol, r.brsymbol].contains(&name);
+    let listed = || {
+        symbols
+            .by_symbol(&row.exchange, &row.symbol)
+            .is_some_and(own)
+    };
+    if !exchange_told(&s(o, "exchange"), &s(o, "instrumenttype")) && !listed() {
+        row.exchange.clear();
+    }
+    TaggedOrder::unjudged(row, None)
+}
+
+/// A row of the trade book as proof. It names the underlying alone, so without
+/// its instrument type an option of a share reads as the share.
+pub fn trade_told(t: &Value, symbols: &SymbolResolver) -> Trade {
+    let mut row = map_trade(t, symbols);
+    if !exchange_told(&s(t, "EXCHANGE"), &s(t, "INSTRUMENT_NAME")) {
+        row.exchange.clear();
+    }
+    row
+}
+
+/// Whether [`oa_exchange`] of these is the row's exchange, and not what is left
+/// when the row does not say whether it is a derivative.
+fn exchange_told(broker_exchange: &str, instrumenttype: &str) -> bool {
+    let it = instrumenttype.trim();
+    let known = it == "EQUITY" || DERIVATIVE_TYPES.contains(&it) || CURRENCY_TYPES.contains(&it);
+    known || !matches!(broker_exchange, "NSE" | "BSE")
+}
+
 /// One order-book row (`map_order_data` + `transform_order_data`).
 pub fn map_order(o: &Value, symbols: &SymbolResolver) -> Order {
     let instrumenttype = s(o, "instrumenttype");
@@ -374,6 +411,7 @@ pub fn map_trade(t: &Value, symbols: &SymbolResolver) -> Trade {
         product,
         side: s(t, "BUY_SELL").to_ascii_uppercase(),
         quantity: clamp(i(t, "QUANTITY")),
+        traded: Traded::NotTold,
         average_price: f(t, "PRICE"),
         trade_value: f(t, "TRADE_VALUE"),
         timestamp: s(t, "ORDER_DATE_TIME"),

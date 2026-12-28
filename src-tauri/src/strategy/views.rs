@@ -23,6 +23,7 @@
 use super::dispatch::{Book, RunMode};
 use super::store::{ModedOrder, OrderRow, Store, StrategyRow};
 use super::StrategyModule;
+use crate::brokers::common::mapping::{position_product, same_product};
 use crate::error::AppError;
 use crate::services::held_book::for_a_page;
 use serde_json::{json, Map, Value};
@@ -220,13 +221,12 @@ fn residual_owners<'a>(
     out
 }
 
+/// The contract of a row, and the one word for its product.
 fn contract_key(row: &Value, product: &str) -> (String, String, String) {
     let p = text(&row["product"]).to_ascii_uppercase();
-    (
-        text(&row["symbol"]).to_ascii_uppercase(),
-        text(&row["exchange"]).to_ascii_uppercase(),
-        if p.is_empty() { product.to_string() } else { p },
-    )
+    let exchange = text(&row["exchange"]).to_ascii_uppercase();
+    let p = position_product(&exchange, if p.is_empty() { product } else { &p }).to_string();
+    (text(&row["symbol"]).to_ascii_uppercase(), exchange, p)
 }
 
 fn overlay(broker_rows: Vec<Value>, owners: Vec<Value>, product: &str) -> Vec<Value> {
@@ -245,7 +245,7 @@ fn overlay(broker_rows: Vec<Value>, owners: Vec<Value>, product: &str) -> Vec<Va
             continue;
         };
         let rp = text(&row["product"]).to_ascii_uppercase();
-        if !product.is_empty() && !rp.is_empty() && rp != product {
+        if !product.is_empty() && !rp.is_empty() && !same_product(&key.1, &rp, product) {
             continue;
         }
         matched.insert(key.clone());

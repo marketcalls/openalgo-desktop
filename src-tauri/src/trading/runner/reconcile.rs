@@ -227,7 +227,7 @@ impl Runner {
                             // Live: never released on absence alone (P0-3).
                             unresolved += 1;
                             if alert {
-                                let msg = held_message(&self.run_name(o), &u);
+                                let msg = held_message(&self.run_name(o), &u, book);
                                 self.absence.describe(&key, &msg);
                                 book.alert_held(msg.clone());
                                 if let Some(e) = self.running_entry(&o.deployment, &o.mode) {

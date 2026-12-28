@@ -15,14 +15,15 @@
 //! an answer is never settled like this: a Live one is put on the Health page
 //! from here, so that the trader can mark it once the order book is back.
 
+use super::held_orders::not_looked_for;
 use super::reconcile::exit_unconfirmed;
-use super::telling::{begins, late, named, notice, subject, taker};
+use super::telling::{late, named, notice, resting_reason, subject, taker, Alert};
 use super::{
     child_key, leg_position, run_mode, ChildState, ExitAttempt, ExitChild, Inner, LegPosition,
     RiskMonitor, SentBy, BOOK_LAG_GRACE_MS,
 };
 use crate::scalping::store::{ExitLeg, MODE_LIVE};
-use crate::scalping::unconfirmed::mode_word;
+use crate::scalping::unconfirmed::{mode_word, REMOVE_IT_FIRST};
 use crate::services::live_owner::LiveOwner;
 use crate::services::order_reconciler::Corroboration;
 use crate::strategy::dispatch::RunMode;
@@ -100,7 +101,7 @@ fn by_position(a: &ExitAttempt, net: i64, now: DateTime<Utc>) -> Ended {
 
 /// The open orders of `a`, on both sides, that have filled by their own
 /// `trades`.
-fn by_trades(leg: &ExitLeg, a: &ExitAttempt, trades: &Corroboration) -> Ended {
+pub(super) fn by_trades(leg: &ExitLeg, a: &ExitAttempt, trades: &Corroboration) -> Ended {
     if !on_both_sides(a) {
         return Ended::new();
     }
@@ -113,6 +114,14 @@ impl Inner {
     /// Whether the order book of `mode` could not be read last time.
     pub(super) fn is_blind(&self, mode: &str) -> bool {
         self.blind.contains_key(mode)
+    }
+
+    /// The order book of `mode` cannot be read, since `now` or longer.
+    pub(super) fn goes_blind(&mut self, mode: &'static str, now: DateTime<Utc>) {
+        self.blind.entry(mode).or_insert_with(|| Blind {
+            since: now,
+            shown: HashMap::new(),
+        });
     }
 
     /// The position book shows `net` for the leg: whether it has for
@@ -135,11 +144,65 @@ impl Inner {
         lasted(since, now)
     }
 
+    /// What the open orders of `a` came to by the position book, which shows
+    /// `net` of the leg now (none: not this leg).
+    pub(super) fn by_the_book(
+        &mut self,
+        (key, leg): (&str, &ExitLeg),
+        a: &ExitAttempt,
+        net: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Ended {
+        let seen = |net: i64| (net, a.children.len());
+        let long = net.filter(|net| self.shown_long(key, leg, seen(*net), now));
+        long.map_or_else(Ended::new, |net| by_position(a, net, now))
+    }
+
     /// The side the leg `key` is on (1 long, -1 short): what the position
     /// book shows says better than its orders `a` which of them may close it.
     fn shown_side(&self, key: &str, a: &ExitAttempt, net: Option<i64>) -> i64 {
         let shown = net.map(i64::signum).filter(|side| *side != 0);
         shown.unwrap_or_else(|| self.held_side(key, a))
+    }
+
+    /// The first order that holds a Close and the stop back because the order
+    /// book has not been read for a while: told once per order, and once more
+    /// when the trader has bought again since (`resting_reason`). `net`: the
+    /// position the position book shows.
+    pub(super) fn blind_rests(
+        &self,
+        key: &str,
+        net: Option<i64>,
+        now: DateTime<Utc>,
+    ) -> Option<Alert> {
+        let e = self.attempts.get(key)?;
+        let blind = self.blind.get(e.leg.mode.as_str())?;
+        if !lasted(blind.since, now) {
+            return None;
+        }
+        // One behind a refused cancel is told of on its own.
+        let holds_up = |c: &&ExitChild| {
+            c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
+        };
+        let side = self.shown_side(key, &e.attempt, net);
+        let resting = || e.attempt.taking(side).filter(holds_up);
+        let first = resting().next()?;
+        let open: i64 = resting().map(ExitChild::open_qty).sum();
+        let left = self.left(key, side);
+        let beside = if left.is_nothing() {
+            "No Close and no stop sends anything beside it.".to_string()
+        } else {
+            format!(
+                "That part is not sent again.{}",
+                self.of_the_rest(key, side)
+            )
+        };
+        let message = format!(
+            "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. {} {}",
+            subject(key, first.by), taker(key), named(resting()), open, beside, what_to_check(key)
+        );
+        let reason = resting_reason(&e.attempt, side, first);
+        Some(Alert::new(key, reason, message).leaves(side, left))
     }
 }
 
@@ -154,11 +217,7 @@ impl RiskMonitor {
         let (legs, both_sides): (Vec<(String, ExitLeg)>, bool) = {
             let now = self.clock.now();
             let mut inner = self.inner.lock();
-            let blind = Blind {
-                since: now,
-                shown: HashMap::new(),
-            };
-            inner.blind.entry(word).or_insert(blind);
+            inner.goes_blind(word, now);
             // The books of this session say nothing about another's orders.
             let own = |leg: &ExitLeg| {
                 mode == RunMode::Sandbox || leg.owner.refusal(session.as_ref()).is_none()
@@ -192,6 +251,8 @@ impl RiskMonitor {
                 self.list_unanswered(&key, &leg);
             }
         }
+        self.tell_unanswered();
+        self.remind(mode).await;
     }
 
     /// Open orders of a leg ended, by the trade book or else by the position
@@ -210,25 +271,21 @@ impl RiskMonitor {
         let Some(a) = sent else {
             return;
         };
-        let mut ended = trades.map_or_else(Ended::new, |t| by_trades(leg, &a, t));
-        let book = if ended.is_empty() {
-            "position book"
-        } else {
-            "trade book"
-        };
-        {
+        let by_its_trades = trades.map_or_else(Ended::new, |t| by_trades(leg, &a, t));
+        let (book, ended) = {
             let now = self.clock.now();
             let mut inner = self.inner.lock();
-            let seen = |net: i64| (net, a.children.len());
-            let long = net.filter(|net| inner.shown_long(key, leg, seen(*net), now));
+            let by_the_book = inner.by_the_book((key, leg), &a, net, now);
             // Nobody is sending for it now.
             if inner.inflight.contains_key(key) {
                 return;
             }
-            if let Some(net) = long.filter(|_| ended.is_empty()) {
-                ended = by_position(&a, net, now);
+            if by_its_trades.is_empty() {
+                ("position book", by_the_book)
+            } else {
+                ("trade book", by_its_trades)
             }
-        }
+        };
         if ended.is_empty() {
             return;
         }
@@ -259,31 +316,40 @@ impl RiskMonitor {
                 state
             );
         }
-        let holds_up = |a: ExitAttempt| {
-            let side = self.inner.lock().shown_side(key, &a, net);
-            a.taking(side).next().is_some()
+        let left = left.as_ref();
+        let side = {
+            let inner = self.inner.lock();
+            inner.shown_side(key, left.unwrap_or(&a), net)
         };
-        if !over.is_empty() && !left.is_some_and(holds_up) {
-            self.tell_no_longer_held_up(key, book);
+        let holds_up = left.is_some_and(|a| a.taking(side).next().is_some());
+        if !over.is_empty() && !holds_up {
+            self.tell_no_longer_held_up(key, side, book);
         }
     }
 
-    /// The trader was told that an order holds a Close and the stop back, and
-    /// `book` has settled it since.
-    fn tell_no_longer_held_up(&self, key: &str, book: &str) {
-        let told = {
+    /// The trader was told that an order holds a Close and the stop of a
+    /// position on `side` back, and `book` has settled it since.
+    fn tell_no_longer_held_up(&self, key: &str, side: i64, book: &str) {
+        let next = {
             let mut inner = self.inner.lock();
             let told = inner.forget_told(key, &["resting"]);
-            told && inner.troubled.remove(key)
+            if !told || !inner.troubled.remove(key) {
+                return;
+            }
+            if inner.is_gone(key, side) {
+                "No position is open any more."
+            } else if inner.has_a_stop_for(key, side) {
+                "A Close and the stop send orders for it again."
+            } else {
+                "A Close sends orders for it again."
+            }
         };
-        if told {
-            let leg = notice(key, String::new(), false);
-            let text = format!(
-                "Scalping position in {} {}: by the {}, the orders OpenAlgo waited for are over. A Close and the stop send orders for it again.",
-                leg.symbol, leg.exchange, book
-            );
-            self.tell(notice(key, text, false));
-        }
+        let leg = notice(key, String::new(), false);
+        let text = format!(
+            "Scalping position in {} {}: by the {}, the orders OpenAlgo waited for are over. {}",
+            leg.symbol, leg.exchange, book, next
+        );
+        self.tell(notice(key, text, false));
     }
 
     /// The Live orders of a leg without an answer are on the Health page while
@@ -306,56 +372,29 @@ impl RiskMonitor {
         for (akey, c) in waiting {
             let u = exit_unconfirmed(leg, &c);
             if self.absence.hold_unread(&akey, &u, now) {
-                let message = format!(
-                    "{} {}: the broker did not confirm the {} {} {} on {}, and its order book cannot be read, so OpenAlgo does not know whether it was placed. It is not sent again. Check it in your broker's app. Once the order book can be read again, OpenAlgo looks for the order there, and you can mark it as not placed here if it is not in it.",
-                    begins(c.by), leg.symbol, c.action, c.qty, leg.symbol, leg.exchange
-                );
-                self.absence.describe(&akey, &message);
+                self.absence.describe(&akey, &not_looked_for(leg, &c));
             }
         }
     }
 
-    /// The trader is told, once per order, of one that holds a Close and the
-    /// stop back because the order book has not been read for a while. `net`:
-    /// the position the position book shows.
+    /// The trader is told of an order that holds a Close and the stop back
+    /// (`Inner::blind_rests`).
     fn tell_blind(&self, key: &str, net: Option<i64>) {
         let now = self.clock.now();
-        let alert = {
-            let inner = self.inner.lock();
-            let Some(e) = inner.attempts.get(key) else {
-                return;
-            };
-            let blind = inner.blind.get(e.leg.mode.as_str());
-            if !blind.is_some_and(|b| lasted(b.since, now)) {
-                return;
-            }
-            // One behind a refused cancel is told of on its own.
-            let holds_up = |c: &&ExitChild| {
-                c.state == ChildState::Working && !c.change_refused && lasted(c.placed_at, now)
-            };
-            let side = inner.shown_side(key, &e.attempt, net);
-            let resting = || e.attempt.taking(side).filter(holds_up);
-            let Some(first) = resting().next() else {
-                return;
-            };
-            let id = first.order_id.as_deref().unwrap_or_default();
-            let open: i64 = resting().map(ExitChild::open_qty).sum();
-            let message = format!(
-                "{}: {} accepted {} for {}, but the order book cannot be read, so OpenAlgo does not know whether it has filled. No Close and no stop sends anything beside it. {}",
-                subject(key, first.by), taker(key), named(resting()), open, what_to_check(key)
-            );
-            (format!("resting {}", id), message)
-        };
-        self.alert_once(key, &alert.0, alert.1);
+        let alert = self.inner.lock().blind_rests(key, net, now);
+        self.raise(alert);
     }
 }
 
 /// What the trader can do about an order while the order book cannot be read.
-pub(super) fn what_to_check(key: &str) -> &'static str {
+pub(super) fn what_to_check(key: &str) -> String {
     if key.starts_with(MODE_LIVE) {
-        "Check the order in your broker's app. If it has ended and the position is still open, close the position there."
+        format!(
+            "Check the order in your broker's app. If it is still open there, cancel it before you close the position yourself. If it has ended and the position is still open, close the position there. {}",
+            REMOVE_IT_FIRST
+        )
     } else {
-        "Look at the order book in a minute. If it stays empty, restart OpenAlgo."
+        "Look at the order book in a minute. If it stays empty, restart OpenAlgo.".to_string()
     }
 }
 
@@ -488,7 +527,7 @@ mod tests {
         };
         let trade = |order: &str, id: &str, action: &str, quantity: i64| {
             json!({"symbol": leg.symbol, "exchange": "NFO", "action": action,
-                "quantity": quantity, "orderid": order, "tradeid": id})
+                "quantity": quantity, "fill": quantity, "orderid": order, "tradeid": id})
         };
         let book = |rows: Vec<serde_json::Value>| {
             Corroboration::from_books(&json!({ "data": rows }), &json!(null))

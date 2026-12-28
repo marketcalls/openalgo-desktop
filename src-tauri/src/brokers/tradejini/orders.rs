@@ -270,7 +270,7 @@ fn sym_details() -> [(&'static str, String); 1] {
     [("symDetails", "true".to_string())]
 }
 
-pub async fn get_order_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Order>> {
+async fn raw_orders(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Value>> {
     let v = b
         .call(
             Method::GET,
@@ -280,13 +280,24 @@ pub async fn get_order_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec
             Body::None,
         )
         .await?;
-    Ok(book_rows(&v, Book::Orders)?
-        .iter()
-        .map(|o| mapping::order_row(o, b.resolver()))
-        .collect())
+    book_rows(&v, Book::Orders)
 }
 
-pub async fn get_trade_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
+pub async fn get_order_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Order>> {
+    let rows = raw_orders(b, auth).await?;
+    let rows = rows.iter().map(|o| mapping::order_row(o, b.resolver()));
+    Ok(rows.collect())
+}
+
+/// The order book as proof: what a row does not say stays empty.
+pub async fn orders_as_proof(b: &TradejiniBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let rows = raw_orders(b, auth).await?;
+    let told = rows.iter().map(|o| mapping::order_told(o, b.resolver()));
+    let rows = told.map(|order| TaggedOrder::unjudged(order, None));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
+async fn raw_trades(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Value>> {
     let v = b
         .call(
             Method::GET,
@@ -296,10 +307,20 @@ pub async fn get_trade_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec
             Body::None,
         )
         .await?;
-    Ok(book_rows(&v, Book::Trades)?
-        .iter()
-        .map(|t| mapping::trade_row(t, b.resolver()))
-        .collect())
+    book_rows(&v, Book::Trades)
+}
+
+pub async fn get_trade_book(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
+    let rows = raw_trades(b, auth).await?;
+    let rows = rows.iter().map(|t| mapping::trade_row(t, b.resolver()));
+    Ok(rows.collect())
+}
+
+/// The trade book as proof: what a row does not say stays empty.
+pub async fn trades_as_proof(b: &TradejiniBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let rows = raw_trades(b, auth).await?;
+    let rows = rows.iter().map(|t| mapping::trade_told(t, b.resolver()));
+    Ok(rows.collect::<Vec<_>>().into())
 }
 
 pub async fn get_positions(b: &TradejiniBroker, auth: &AuthToken) -> Result<Vec<Position>> {

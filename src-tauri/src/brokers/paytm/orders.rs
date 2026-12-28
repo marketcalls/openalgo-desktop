@@ -366,6 +366,34 @@ pub async fn get_trade_book(b: &PaytmBroker, auth: &AuthToken) -> Result<Vec<Tra
     ))
 }
 
+/// The two books as proof ([`Proof`]): a row that does not say what it is names
+/// no contract ([`mapping::exchange_told`]).
+pub async fn orders_as_proof(b: &PaytmBroker, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+    let mut told = Vec::new();
+    for o in &raw_orders(b, auth).await? {
+        for mut row in mapping::map_orders(std::slice::from_ref(o), b.resolver()) {
+            if !mapping::exchange_told(o) {
+                row.exchange.clear();
+            }
+            told.push(TaggedOrder::unjudged(row, None));
+        }
+    }
+    Ok(told.into())
+}
+
+pub async fn trades_as_proof(b: &PaytmBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let mut told = Vec::new();
+    for o in &raw_orders(b, auth).await? {
+        for mut row in mapping::map_trades(std::slice::from_ref(o), b.resolver()) {
+            if !mapping::exchange_told(o) {
+                row.exchange.clear();
+            }
+            told.push(row);
+        }
+    }
+    Ok(told.into())
+}
+
 pub async fn get_positions(b: &PaytmBroker, auth: &AuthToken) -> Result<Vec<Position>> {
     Ok(mapping::map_positions(
         &raw_positions(b, auth).await?,

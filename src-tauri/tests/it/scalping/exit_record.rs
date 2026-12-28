@@ -32,7 +32,7 @@ impl M {
         self.mon.sync().await;
     }
 
-    async fn remove_stop(&self) {
+    pub(super) async fn remove_stop(&self) {
         self.store
             .delete_sl(OPT, "NFO", "MIS", Some("live"))
             .unwrap();
@@ -50,6 +50,26 @@ impl M {
         self.mon.stop().await;
         self.mon.sync().await;
     }
+}
+
+/// After a sign-in the order reconciler may read a book before the records are
+/// read back. The orders in them are the monitor's then too: a strategy's lost
+/// order that looks the same is not matched to one of them.
+#[tokio::test]
+async fn an_order_is_the_monitors_before_the_records_are_read_back() {
+    use openalgo_desktop_lib::services::order_reconciler::OrderOwner;
+    let m = monitor();
+    m.save_stop().await;
+    m.price_after(0, 94.0).await;
+    m.mon.stop().await;
+    let owner = ScalpingOrders(Arc::downgrade(&m.mon));
+    let book = ["X1", "E9"].map(String::from);
+    let own = owner.owned_among(&book).unwrap();
+    assert_eq!(own.into_iter().collect::<Vec<_>>(), ["X1"]);
+    // Nobody can say it while the saved records cannot be read.
+    let away = "ALTER TABLE scalping_sl_state RENAME TO scalping_sl_state_unreadable";
+    m.db.conn().unwrap().execute_batch(away).unwrap();
+    assert!(owner.owned_among(&book).is_err());
 }
 
 /// A:A3. The first of two exit orders rests, the second was refused, and

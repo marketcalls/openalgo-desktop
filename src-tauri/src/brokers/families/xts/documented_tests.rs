@@ -8,6 +8,7 @@ use super::mapping::{cancellable, funds, member_status, trades};
 use super::master_contract::parse_segment;
 use super::{timeframes, XtsConfig, XtsHooks};
 use crate::brokers::common::symbols::SymbolResolver;
+use crate::brokers::types::Traded;
 use serde_json::{json, Value};
 
 fn five() -> &'static XtsConfig {
@@ -94,14 +95,19 @@ fn trade_rows_are_fills_for_fivepaisaxts_only() {
     let t = &trades(&rows, &symbols, &five().hooks)[0];
     assert_eq!((t.quantity, t.average_price), (40, 800.5));
     assert_eq!(t.timestamp, "17-11-2026 10:00:05");
+    assert_eq!(t.traded, Traded::Fill(40));
     let t = &trades(&rows, &symbols, &XtsHooks::default())[0];
     assert_eq!((t.quantity, t.average_price), (100, 801.0));
+    assert_eq!(t.traded, Traded::Fill(40), "of the order's 100");
     assert_eq!(t.timestamp, "17-11-2026 10:00:00");
     // One fill field without the other, or an empty one: the order's.
     let partial = json!([{"OrderQuantity": 3, "OrderAverageTradedPrice": 9.5,
         "LastTradedQuantity": 1, "LastTradedPrice": ""}]);
     let t = &trades(&partial, &symbols, &five().hooks)[0];
     assert_eq!((t.quantity, t.average_price), (3, 9.5));
+    let without = json!([{"OrderQuantity": 3, "OrderAverageTradedPrice": 9.5}]);
+    let t = &trades(&without, &symbols, &XtsHooks::default())[0];
+    assert_eq!((t.quantity, t.traded), (3, Traded::NotTold));
 }
 
 #[test]

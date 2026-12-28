@@ -19,6 +19,7 @@ import {
 } from '@/components/ui/table'
 import { useMediaQuery } from '@/hooks/useMediaQuery'
 import { PHONE_QUERY } from '@/lib/breakpoints'
+import { positionProduct } from '@/lib/positionProduct'
 import { rowKeyMap } from '@/lib/rowKeys'
 import { cn } from '@/lib/utils'
 import {
@@ -33,6 +34,10 @@ import { OtherModePositions } from '../OtherModePositions'
 import { finalisedRealized, modeLabel, ordersOfMode, runModeIndex } from '../runModes'
 import { brokerBookRunId, brokerNumber, STAT_CELL } from './detailFormat'
 import { PhoneLine, PhoneRow, RowSymbol } from './detailParts'
+
+/** The contract of a row, by the one word for its product. */
+const contractKey = (row: Pick<DerivedPosition, 'symbol' | 'exchange' | 'product'>) =>
+  `${row.symbol}-${row.exchange}-${positionProduct(row.exchange, row.product)}`
 
 /** A row of the position book: the broker's when it answered, else derived from fills. */
 type PositionRow = Omit<DerivedPosition, 'net_qty' | 'side'> & {
@@ -151,15 +156,10 @@ export function PositionsTab({
     if (!broker.rows) {
       return derived.map((row) => ({ ...row, source: 'local/unreconciled' as const }))
     }
-    const realizedFor = new Map(
-      derived.map((row) => [
-        `${row.symbol}-${row.exchange}-${row.product}`,
-        row.realized_pnl_lifetime,
-      ])
-    )
+    const realizedFor = new Map(derived.map((row) => [contractKey(row), row.realized_pnl_lifetime]))
     const brokerPositions = broker.rows.map((row) => {
       const quantity = row.quantity
-      const key = `${row.symbol}-${row.exchange}-${row.product}`
+      const key = contractKey(row)
       const side: DerivedPosition['side'] | null =
         quantity === null ? null : quantity > 0 ? 'long' : quantity < 0 ? 'short' : 'flat'
       return {
@@ -176,14 +176,9 @@ export function PositionsTab({
         position_ref: row.position_ref,
       }
     })
-    const coveredContracts = new Set(
-      broker.rows.map((row) => `${row.symbol}-${row.exchange}-${row.product}`)
-    )
+    const coveredContracts = new Set(broker.rows.map(contractKey))
     const omittedResiduals = derived
-      .filter(
-        (row) =>
-          row.net_qty !== 0 && !coveredContracts.has(`${row.symbol}-${row.exchange}-${row.product}`)
-      )
+      .filter((row) => row.net_qty !== 0 && !coveredContracts.has(contractKey(row)))
       .map((row) => ({ ...row, source: 'local/unreconciled' as const }))
     return [...brokerPositions, ...omittedResiduals]
   }, [broker.rows, derived])

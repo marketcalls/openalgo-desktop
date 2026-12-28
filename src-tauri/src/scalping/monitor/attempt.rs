@@ -10,6 +10,7 @@
 //! two ([`due`]) until the book had time to catch up.
 
 use super::{Levels, BOOK_LAG_GRACE_MS};
+use crate::brokers::common::mapping::same_product;
 use crate::services::live_owner::LiveOwner;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -28,34 +29,36 @@ pub enum LegPosition {
     Unreadable,
 }
 
+fn word<'a>(row: &'a Value, key: &str) -> &'a str {
+    row.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// The net quantity of a position row.
+fn net_of(row: &Value) -> LegPosition {
+    let quantity = match row.get("quantity") {
+        Some(Value::Number(n)) => n.as_f64(),
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        _ => None,
+    };
+    match quantity.filter(|q| q.is_finite()) {
+        Some(q) => LegPosition::Net(q as i64),
+        None => LegPosition::Unreadable,
+    }
+}
+
 /// One leg in a position book body.
 pub fn leg_position(book: &Value, symbol: &str, exchange: &str, product: &str) -> LegPosition {
-    let rows = book
-        .get("data")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    for p in rows {
-        let field = |k: &str| {
-            p.get(k)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_ascii_uppercase()
-        };
-        if p.get("symbol").and_then(Value::as_str) == Some(symbol)
-            && field("exchange") == exchange.to_ascii_uppercase()
-            && field("product") == product.to_ascii_uppercase()
-        {
-            let q = match p.get("quantity") {
-                Some(Value::Number(n)) => n.as_f64(),
-                Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
-                _ => None,
-            };
-            return match q.filter(|q| q.is_finite()) {
-                Some(q) => LegPosition::Net(q as i64),
-                None => LegPosition::Unreadable,
-            };
-        }
+    let rows = book.get("data").and_then(Value::as_array);
+    let mine = rows.into_iter().flatten().filter(|p| {
+        word(p, "symbol") == symbol
+            && word(p, "exchange").eq_ignore_ascii_case(exchange)
+            && same_product(exchange, word(p, "product"), product)
+    });
+    let nets: Vec<LegPosition> = mine.map(net_of).collect();
+    // Beside a flat row, one that is not flat is the position.
+    let open = nets.iter().find(|net| **net != LegPosition::Net(0));
+    if let Some(net) = open.or(nets.first()) {
+        return *net;
     }
     let unread = book.get("unread").and_then(Value::as_array);
     let not_returned = |e: &Value| e.as_str().is_some_and(|e| e.eq_ignore_ascii_case(exchange));
@@ -190,6 +193,14 @@ pub(super) fn child_key(leg: &str, attempt: &str, idx: usize) -> String {
     format!("{}#{}#{}", leg, attempt, idx)
 }
 
+/// The leg's key, the attempt's id and the order's place in a `child_key`.
+pub(super) fn parse_child_key(id: &str) -> Option<(&str, &str, usize)> {
+    let mut parts = id.rsplitn(3, '#');
+    let place = parts.next()?.parse().ok()?;
+    let attempt = parts.next()?;
+    Some((parts.next()?, attempt, place))
+}
+
 /// The record of one leg: every order sent for it, since the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExitAttempt {
@@ -257,7 +268,7 @@ impl ExitAttempt {
     }
 
     /// The exit orders, without the page's own.
-    fn exits(&self) -> impl Iterator<Item = &ExitChild> {
+    pub(super) fn exits(&self) -> impl Iterator<Item = &ExitChild> {
         self.children.iter().filter(|c| c.by != SentBy::Entry)
     }
 
@@ -430,18 +441,36 @@ impl ExitAttempt {
         ((net + self.open(net.signum())) * net.signum()).max(0) - sent
     }
 
-    /// The part of a position on `side` no order was sent for: what may
-    /// still be sent. None when the position before them is not known.
-    fn left(&self, side: i64) -> Option<i64> {
-        self.expected().map(|n| n + self.open(side))
+    /// What nobody has taken of a position on `side`, nor still may: what may
+    /// be sent for it now. The smaller of what the record leaves and what a
+    /// position book at `shown` does, less what is still being taken; none
+    /// when neither is known. When only the position before the orders is not
+    /// known, the book is taken to be behind all that was sold.
+    ///
+    /// The one answer for what an exit sends ([`due`]) and for what the trader
+    /// is told about it (`covers`).
+    pub(super) fn free(&self, side: i64, shown: Option<i64>) -> Option<i64> {
+        let on_side = |q: i64| (q * side).max(0);
+        let less_open = |q: i64| q + self.open(side);
+        let by_book = shown.map(less_open);
+        let by_record = self.expected().map(less_open);
+        let left = by_record.or(by_book.map(|q| q + self.filled_against(side)))?;
+        Some(on_side(left).min(by_book.map_or(i64::MAX, on_side)))
     }
 
-    /// Orders that may still fill cover all of a long (`short`: a short), so
-    /// there is nothing to decide until they end.
-    pub(super) fn covers(&self, short: bool) -> bool {
-        let side = if short { -1 } else { 1 };
-        let left = self.left(side);
-        self.taking(side).next().is_some() && left.is_some_and(|n| n * side <= 0)
+    /// Orders that may still fill leave nothing of a position on `side` to
+    /// send an exit for, by a position book at `shown` (`free`). Nor do they
+    /// when nobody knows what was held: a second exit may be one too many.
+    pub(super) fn covers(&self, side: i64, shown: Option<i64>) -> bool {
+        self.taking(side).next().is_some() && self.free(side, shown).is_none_or(|q| q == 0)
+    }
+
+    /// How many orders of the page have added to a position on `side`, or
+    /// still may: one more may be a new position.
+    pub(super) fn entries(&self, side: i64) -> usize {
+        let adds = |c: &&ExitChild| c.by == SentBy::Entry && c.signed(side) > 0;
+        let orders = self.children.iter().filter(adds);
+        orders.filter(|c| c.filled > 0 || !c.terminal()).count()
     }
 
     /// The orders ended and left nothing of the position.
@@ -504,11 +533,10 @@ impl ExitAttempt {
         self.taking(side).next().is_none() && self.had_time(read_at)
     }
 
-    /// Some exit of `by` (of anyone: `None`) without a definite answer.
-    pub(super) fn unconfirmed(&self, by: Option<SentBy>) -> Option<(usize, &ExitChild)> {
-        let open = |c: &ExitChild| c.state == ChildState::Unconfirmed && c.by != SentBy::Entry;
-        let mut each = self.children.iter().enumerate();
-        each.find(|(_, c)| open(c) && by.is_none_or(|by| c.by == by))
+    /// The first Close without a definite answer.
+    pub(super) fn close_in_doubt(&self) -> Option<&ExitChild> {
+        let mut orders = self.children.iter();
+        orders.find(|c| c.state == ChildState::Unconfirmed && c.by == SentBy::Close)
     }
 
     /// Notes at `now` what became of the orders since `before`: once one was
@@ -585,25 +613,18 @@ pub fn due(attempt: Option<&ExitAttempt>, net: i64, read_at: DateTime<Utc>) -> D
             anew: over,
         };
     }
-    // Each on the side the book shows; nothing on the other side.
-    let on_side = |q: i64| (q * side).max(0);
-    let left = a.left(side);
     if !a.takes(side) {
         // Nothing of it was sold, so the book shows no lot too many. The
-        // orders have no more say, unless they know of more.
-        let all = left.is_none_or(|left| on_side(left) <= held);
+        // orders have no more say, unless they know of more, or may.
+        let all = a.expected().is_some_and(|left| left * side <= held);
         return Due::Send {
             quantity: held,
             anew: over && all,
         };
     }
-    let by_book = net + a.open(side);
-    // The position before them is not known: as if the book were behind all
-    // that was sold.
-    let left = left.unwrap_or_else(|| by_book + a.filled_against(side));
-    match on_side(left).min(on_side(by_book)) {
-        0 => Due::Covered,
-        quantity => Due::Send {
+    match a.free(side, Some(net)) {
+        None | Some(0) => Due::Covered,
+        Some(quantity) => Due::Send {
             quantity,
             anew: false,
         },
@@ -662,6 +683,42 @@ mod tests {
             children,
             settled_at: Some(at(0)),
             ..ExitAttempt::new(net0, LiveOwner::default())
+        }
+    }
+
+    /// A leg is found under the broker's word for a carried position (Nubra
+    /// takes NRML and shows CNC) and is flat only when neither word shows it
+    /// open. The intraday position is another leg, and so are delivered
+    /// shares under another product.
+    #[test]
+    fn a_leg_is_found_under_the_brokers_word_for_it() {
+        use LegPosition::{Missing, Net, Unreadable};
+        let row = |exchange: &str, product: &str, quantity: Value| {
+            serde_json::json!({"symbol": "X", "exchange": exchange, "product": product,
+                "quantity": quantity})
+        };
+        for (rows, exchange, product, want) in [
+            (vec![row("NFO", "CNC", 65.into())], "NFO", "NRML", Net(65)),
+            (vec![row("MCX", "CNC", (-1).into())], "MCX", "NRML", Net(-1)),
+            (
+                vec![row("BFO", "CNC", "x".into())],
+                "BFO",
+                "NRML",
+                Unreadable,
+            ),
+            (vec![row("NFO", "CNC", 65.into())], "NFO", "MIS", Missing),
+            (vec![row("NFO", "MIS", 65.into())], "NFO", "NRML", Missing),
+            (vec![row("NSE", "CNC", 65.into())], "NSE", "NRML", Missing),
+            (vec![row("BSE", "NRML", 65.into())], "BSE", "CNC", Missing),
+            (
+                vec![row("NFO", "NRML", 0.into()), row("NFO", "CNC", 65.into())],
+                "NFO",
+                "NRML",
+                Net(65),
+            ),
+        ] {
+            let book = serde_json::json!({ "data": rows });
+            assert_eq!(leg_position(&book, "X", exchange, product), want, "{book}");
         }
     }
 

@@ -51,7 +51,7 @@ impl Reads {
         self.turn
     }
 
-    fn begin(&mut self, mode: &str, owner: LiveOwner, at: DateTime<Utc>) -> Reading {
+    pub(super) fn begin(&mut self, mode: &str, owner: LiveOwner, at: DateTime<Utc>) -> Reading {
         Reading {
             mode: mode.to_string(),
             owner,
@@ -62,7 +62,7 @@ impl Reads {
 
     /// The read has ended with `book`. One that began before the last one
     /// ended late, and says less.
-    fn end(&mut self, reading: Reading, book: Value) {
+    pub(super) fn end(&mut self, reading: Reading, book: Value) {
         let last = self.last.get(&reading.mode);
         let since = last.map_or(self.void, |(last, _)| last.turn.max(self.void));
         if reading.turn > since {
@@ -85,6 +85,20 @@ impl Reads {
     pub(super) fn forget(&mut self, mode: Option<&str>) {
         self.void = self.next();
         self.last.retain(|of, _| mode.is_some_and(|m| m != of));
+    }
+
+    /// The net position of `leg` in the last read of its book, however long
+    /// ago, 0 when that showed none; none without a read of its session, or
+    /// one that did not say. What was sent since is not in it: the record of
+    /// the orders is counted beside it (`ExitAttempt::free`).
+    pub(super) fn shown(&self, leg: &ExitLeg) -> Option<i64> {
+        let (read, book) = self.last.get(&leg.mode)?;
+        let own = leg.mode != MODE_LIVE || leg.owner.refusal(Some(&read.owner)).is_none();
+        match leg_position(book, &leg.symbol, &leg.exchange, &leg.product) {
+            LegPosition::Net(net) if own => Some(net),
+            LegPosition::Missing if own => Some(0),
+            _ => None,
+        }
     }
 
     /// Where `leg` stands by the last read; none when it says nothing.
