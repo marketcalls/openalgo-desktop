@@ -20,7 +20,12 @@ import { scalpingApi } from '@/api/scalping'
 import { followStoredMode, modeRefusal, requestMode } from '@/lib/scalpingMode'
 import { isBookOf } from '@/lib/trading/bookMode'
 import type { AppMode } from '@/stores/themeStore'
-import type { ScalpingAction, ScalpingProduct, ScalpingSLState } from '@/types/scalping'
+import type {
+  ScalpingAction,
+  ScalpingProduct,
+  ScalpingSLState,
+  StopExitState,
+} from '@/types/scalping'
 import { showToast } from '@/utils/toast'
 import { useOrderEventRefresh } from './useOrderEventRefresh'
 import { useRequestGeneration } from './useRequestGeneration'
@@ -54,12 +59,14 @@ export interface SLState {
   watched?: boolean
   // Desktop: the order it waits for before it sends anything, if any.
   waitsFor?: string
+  // Desktop: an exit of it that has not got through, if any.
+  exit?: { state: StopExitState; message: string }
 }
 
 type TrailLevel = 'highestPrice' | 'lowestPrice' | 'currentSl'
 
 /** Desktop: a stop to save. Trail levels left out stay where OpenAlgo has them. */
-export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor'> &
+export type StopToSave = Omit<SLState, TrailLevel | 'watched' | 'waitsFor' | 'exit'> &
   Partial<Pick<SLState, TrailLevel>>
 
 // Keyed by exchange:symbol:product to match the DB uniqueness
@@ -98,6 +105,7 @@ function fromBackend(s: ScalpingSLState): SLState {
     active: s.is_active ?? true,
     watched: s.watched ?? undefined,
     waitsFor: s.waits_for ?? undefined,
+    exit: s.exit_state ? { state: s.exit_state, message: s.exit_message ?? '' } : undefined,
   }
 }
 

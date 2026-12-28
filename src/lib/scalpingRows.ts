@@ -74,9 +74,14 @@ function stopShown(sl: SLState | undefined): number | null {
 function stopIssueOf(sl: SLState | undefined, side: ScalpingPositionRow['side']): StopIssue | null {
   if (!sl || side === '-') return null
   if (sl.side !== side) return 'wrong_side'
+  const isRetrying = sl.exit?.state === 'retrying'
+  // An order nobody has confirmed says more than that the stop waits for it.
+  if (sl.exit && !isRetrying) return sl.exit.state
   if (sl.waitsFor) return 'on_hold'
+  // Without prices nothing is tried again.
   if (sl.watched === undefined) return 'not_known'
-  return sl.watched ? null : 'not_watched'
+  if (!sl.watched) return 'not_watched'
+  return isRetrying ? 'retrying' : null
 }
 
 // Order/position events that should refresh the books (event-driven, no polling).
@@ -211,6 +216,7 @@ export function buildPositionRows(
       trailingStep: sl?.trailingEnabled && sl.trailingStep > 0 ? sl.trailingStep : null,
       stopIssue: stopIssueOf(sl, side),
       stopWaitsFor: sl?.waitsFor,
+      stopExitMessage: sl?.exit?.message,
       realizedPnl: fromTrades(realizedPnl),
       unrealizedPnl,
       totalPnl: fromTrades(unrealizedPnl === null ? null : realizedPnl + unrealizedPnl),
