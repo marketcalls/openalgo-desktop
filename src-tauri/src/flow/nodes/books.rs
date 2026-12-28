@@ -10,6 +10,7 @@
 //! cost.
 
 use crate::agent::tools::numbers::py_round;
+use crate::brokers::common::mapping::position_product;
 use crate::flow::contract::client::Margin;
 use crate::flow::contract::env::{CountedLegs, StrategyBook};
 use crate::flow::contract::node::{FlowNode, NodeCtx, NodeOutcome, WARNING};
@@ -202,9 +203,15 @@ fn r4(x: f64) -> f64 {
     py_round(x, 4)
 }
 
-/// One leg's identity in the position book: symbol, exchange, product.
+/// One leg's identity in the position book: symbol, exchange, and the one word
+/// for its product.
 fn leg_key(v: &Value) -> [Value; 3] {
-    ["symbol", "exchange", "product"].map(|k| v.get(k).cloned().unwrap_or(Value::Null))
+    let own = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
+    let product = match (v["exchange"].as_str(), v["product"].as_str()) {
+        (Some(exchange), Some(product)) => json!(position_product(exchange, product)),
+        _ => own("product"),
+    };
+    [own("symbol"), own("exchange"), product]
 }
 
 /// `pnl_from_book(legs, positions, strategy)` for one strategy: realized

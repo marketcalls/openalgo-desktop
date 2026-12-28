@@ -81,3 +81,27 @@ async fn a_matched_row_lacking_quantity_or_pnl_answers_zero() {
         json!({"status": "success", "quantity": "5", "pnl": "1.5"})
     );
 }
+
+/// A broker may have one word for a derivative position that is carried: Nubra
+/// takes NRML and shows CNC. The intraday position is another one, and so are
+/// delivered shares.
+#[tokio::test]
+async fn a_carried_derivative_is_found_under_the_brokers_word() {
+    let c = FakeFlowClient::new();
+    c.reply(
+        "positionbook",
+        json!({"status": "success", "data": [
+            {"symbol": "NIFTY27OCT26FUT", "exchange": "NFO", "product": "CNC", "quantity": 65,
+             "pnl": 1.5},
+            {"symbol": "SBIN", "exchange": "NSE", "product": "CNC", "quantity": 5, "pnl": 2.0}
+        ]}),
+    );
+    for (symbol, exchange, product, held) in [
+        ("NIFTY27OCT26FUT", "NFO", "NRML", 65),
+        ("NIFTY27OCT26FUT", "NFO", "MIS", 0),
+        ("SBIN", "NSE", "NRML", 0),
+    ] {
+        let said = c.get_open_position(symbol, exchange, Some(product)).await;
+        assert_eq!(said["quantity"], held, "{symbol} {product}");
+    }
+}

@@ -1,16 +1,20 @@
-//! Scalping orders: the lot rules on an entry, entries, and the
-//! freeze-safe risk-reducing exits (one leg, every leg, every open order).
+//! Scalping orders: the lot rules on an entry, entries, and where a Close
+//! begins (`closes` carries it out). An entry is recorded, followed and
+//! given its predefined stop by the monitor (`monitor::placing`).
 
+use super::closes;
+use super::predefined::levels;
 use super::{
     allowed_products, err, is_derivative, is_order_exchange, mode::requested_side, mode_name,
-    py_int, text, MAX_ORDER_QUANTITY, VALID_ACTIONS,
+    py_int, text, untold, MAX_ORDER_QUANTITY, VALID_ACTIONS,
 };
-use crate::scalping::monitor::{exit_chunk, MAX_LOTS, SCALPING_STRATEGY};
-use crate::scalping::unconfirmed::{self, NewPending};
+use crate::scalping::monitor::{Answer, NewOrder, MAX_LOTS, SCALPING_STRATEGY};
+use crate::scalping::unconfirmed::{refuse_repeat, NOT_CONFIRMED};
 use crate::services::core::Reply;
 use crate::services::order_service::Route;
 use crate::state::AppState;
 use serde_json::{json, Map, Value};
+use std::sync::Arc;
 
 /// The lot rules on an entry: whole lots, at most `MAX_LOTS`, under the
 /// exchange freeze.
@@ -50,12 +54,12 @@ pub fn validate_quantity(
     None
 }
 
-struct OrderFields {
-    symbol: String,
-    exchange: String,
-    action: String,
-    product: String,
-    quantity: i64,
+pub(super) struct OrderFields {
+    pub symbol: String,
+    pub exchange: String,
+    pub action: String,
+    pub product: String,
+    pub quantity: i64,
 }
 
 fn order_fields(body: &Map<String, Value>, default_product: &str) -> Result<OrderFields, Reply> {
@@ -105,25 +109,33 @@ fn accepted(r: &Reply) -> bool {
     r.is_success() && r.body.get("status").and_then(Value::as_str) != Some("error")
 }
 
-/// `POST /scalping/api/order`: one MARKET entry.
-pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
-    let f = match order_fields(body, "MIS") {
-        Ok(f) => f,
-        Err(r) => return r,
-    };
-    if is_derivative(&f.exchange) {
-        if let Some(lots) = body.get("lots").filter(|v| !v.is_null()) {
-            let Ok(lots) = py_int(Some(lots)) else {
-                return err(400, "lots must be an integer");
-            };
-            if !(1..=MAX_LOTS).contains(&lots) {
-                return err(400, format!("lots must be between 1 and {}", MAX_LOTS));
-            }
-        }
-        if let Some(e) = validate_quantity(ctx, &f.symbol, &f.exchange, f.quantity) {
-            return err(400, e);
+/// The fields of an entry, within the lot rules.
+fn entry_fields(ctx: &AppState, body: &Map<String, Value>) -> Result<OrderFields, Reply> {
+    let f = order_fields(body, "MIS")?;
+    if !is_derivative(&f.exchange) {
+        return Ok(f);
+    }
+    if let Some(lots) = body.get("lots").filter(|v| !v.is_null()) {
+        let lots = py_int(Some(lots)).map_err(|_| err(400, "lots must be an integer"))?;
+        if !(1..=MAX_LOTS).contains(&lots) {
+            let why = format!("lots must be between 1 and {}", MAX_LOTS);
+            return Err(err(400, why));
         }
     }
+    match validate_quantity(ctx, &f.symbol, &f.exchange, f.quantity) {
+        Some(why) => Err(err(400, why)),
+        None => Ok(f),
+    }
+}
+
+/// `POST /scalping/api/order`: one MARKET order of the Buy or Sell key, with
+/// the predefined levels it brings. It is in the leg's record before it is
+/// sent, or it is not sent.
+pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
+    let (f, levels) = match entry_fields(ctx, body).and_then(|f| Ok((f, levels(body)?))) {
+        Ok(read) => read,
+        Err(r) => return untold(r),
+    };
     let req = json!({
         "strategy": SCALPING_STRATEGY,
         "symbol": f.symbol,
@@ -141,120 +153,23 @@ pub async fn place(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     // order was in flight tagged a live entry as a sandbox one (LOG-09).
     let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
-    if let Some(r) =
-        unconfirmed::refuse_repeat(ctx, mode_name(analyze), &f.symbol, &f.exchange, &f.product)
-    {
-        return r;
-    }
-    let mut r = crate::services::order_service::place_order_decided(
-        ctx,
-        &req,
-        Route::INTERNAL,
-        analyze,
-        true,
-    )
-    .await;
-    if r.is_uncertain() {
-        return unconfirmed::note(
-            ctx,
-            &NewPending {
-                mode: mode_name(analyze),
-                kind: "entry",
-                symbol: &f.symbol,
-                exchange: &f.exchange,
-                product: &f.product,
-                action: &f.action,
-                quantity: f.quantity,
-                client_tag: r.client_tag(),
-            },
-        );
-    }
-    if accepted(&r) {
-        let mode = mode_name(analyze);
-        // The page saves the entry's stop for the side the entry went to.
-        if let Some(answer) = r.body.as_object_mut() {
-            answer.insert("mode".into(), json!(mode));
-        }
-        if let Err(e) = ctx
-            .scalping
-            .store
-            .track(&f.symbol, &f.exchange, &f.product, mode)
-        {
-            tracing::error!("Scalping list could not record {}: {}", f.symbol, e);
-        }
-    }
-    r
-}
-
-/// The freeze-safe, whole-lot risk-reducing exit (web `_reducing_exit`), to
-/// the side the caller decided (`analyze`: the sandbox).
-pub async fn reducing_exit(
-    ctx: &AppState,
-    analyze: bool,
-    symbol: &str,
-    exchange: &str,
-    product: &str,
-    action: &str,
-    quantity: i64,
-) -> Reply {
     let mode = mode_name(analyze);
-    if let Some(r) = unconfirmed::refuse_repeat(ctx, mode, symbol, exchange, product) {
-        return r;
+    let monitor = &ctx.scalping.monitor;
+    let leg = monitor.exit_leg(mode, &f.symbol, &f.exchange, &f.product);
+    if let Some(r) = refuse_repeat(ctx, &leg) {
+        return untold(r);
     }
-    let exit = |quantity, client_tag| NewPending {
-        mode,
-        kind: "exit",
-        symbol,
-        exchange,
-        product,
-        action,
-        quantity,
-        client_tag,
+    let order = NewOrder {
+        action: f.action.clone(),
+        quantity: f.quantity,
+        levels,
     };
-    let chunk = match exit_chunk(&ctx.symbols, &ctx.freeze, symbol, exchange, quantity) {
-        Ok(c) => c,
-        Err(e) => return err(400, e),
+    let placing = match monitor.begin_order(&leg, order).await {
+        Ok(p) => p,
+        Err(not) => return untold(err(not.status, not.why)),
     };
-    if let Some(c) = chunk.filter(|c| quantity > *c) {
-        let req = json!({
-            "strategy": SCALPING_STRATEGY,
-            "symbol": symbol,
-            "exchange": exchange,
-            "action": action,
-            "quantity": quantity,
-            "splitsize": c,
-            "pricetype": "MARKET",
-            "product": product,
-        });
-        let reply = crate::services::batch_order_service::split_order_decided(
-            ctx,
-            &req,
-            Route::INTERNAL,
-            analyze,
-        )
-        .await;
-        if !reply.is_uncertain() {
-            return reply;
-        }
-        // The split stopped at the first chunk with no definite answer and
-        // sent nothing after it: that chunk may be at the broker.
-        let q = unconfirmed::uncertain_chunk(&reply).unwrap_or(quantity);
-        return unconfirmed::note(ctx, &exit(q, reply.client_tag()));
-    }
-    let req = json!({
-        "strategy": SCALPING_STRATEGY,
-        "symbol": symbol,
-        "exchange": exchange,
-        "action": action,
-        "pricetype": "MARKET",
-        "product": product,
-        "quantity": quantity,
-        "price": 0,
-        "trigger_price": 0,
-        "disclosed_quantity": 0,
-    });
     let r = crate::services::order_service::place_order_decided(
         ctx,
         &req,
@@ -264,96 +179,42 @@ pub async fn reducing_exit(
     )
     .await;
     if r.is_uncertain() {
-        return unconfirmed::note(ctx, &exit(quantity, r.client_tag()));
+        placing.answered(Answer::Unconfirmed(r.client_tag())).await;
+        return err(500, NOT_CONFIRMED);
     }
+    if !accepted(&r) {
+        placing.answered(Answer::Refused).await;
+        return r;
+    }
+    let store = &ctx.scalping.store;
+    if let Err(e) = store.track(&f.symbol, &f.exchange, &f.product, mode) {
+        tracing::error!("Scalping list could not record {}: {}", f.symbol, e);
+    }
+    let id = r.body.get("orderid").and_then(Value::as_str);
+    placing.answered(Answer::Accepted(id)).await;
     r
 }
 
-/// `POST /scalping/api/close_leg`.
+/// `POST /scalping/api/close_leg`: one position, at most the quantity asked.
 pub async fn close_leg(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let f = match order_fields(body, "NRML") {
         Ok(f) => f,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
-    reducing_exit(
-        ctx,
-        analyze,
-        &f.symbol,
-        &f.exchange,
-        &f.product,
-        &f.action,
-        f.quantity,
-    )
-    .await
+    closes::close_row(ctx, analyze, &f).await
 }
 
 /// `POST /scalping/api/close_all`: only the scalping list's open positions.
-pub async fn close_all(ctx: &AppState, body: &Map<String, Value>) -> Reply {
+pub async fn close_all(ctx: &Arc<AppState>, body: &Map<String, Value>) -> Reply {
     // One side for the list, the position book and every exit.
-    let analyze = match requested_side(ctx, body) {
-        Ok(a) => a,
-        Err(r) => return r,
-    };
-    let mode = mode_name(analyze);
-    let tracked = ctx.scalping.store.tracked(Some(mode)).unwrap_or_else(|e| {
-        tracing::error!("Scalping list could not be read: {}", e);
-        Vec::new()
-    });
-    if tracked.is_empty() {
-        return Reply::ok(json!({
-            "status": "success",
-            "message": "No scalping positions to close",
-            "results": [],
-        }));
+    match requested_side(ctx, body) {
+        Ok(analyze) => closes::close_listed(ctx, analyze).await,
+        Err(r) => untold(r),
     }
-    let book = crate::services::account_service::positionbook_on(ctx, analyze).await;
-    if !accepted(&book) {
-        let msg = book.message();
-        let msg = if msg.is_empty() {
-            "positionbook unavailable".to_string()
-        } else {
-            msg
-        };
-        return err(502, format!("Could not fetch positions to close: {}", msg));
-    }
-    let mut results = Vec::new();
-    let mut closed = 0;
-    for t in tracked {
-        let net =
-            crate::scalping::monitor::net_quantity(&book.body, &t.symbol, &t.exchange, &t.product);
-        if net == 0 {
-            continue;
-        }
-        let action = if net > 0 { "SELL" } else { "BUY" };
-        let r = reducing_exit(
-            ctx,
-            analyze,
-            &t.symbol,
-            &t.exchange,
-            &t.product,
-            action,
-            net.abs(),
-        )
-        .await;
-        let ok = accepted(&r);
-        results.push(json!({
-            "symbol": t.symbol,
-            "status": if ok { "success" } else { "error" },
-            "message": r.body.get("message").cloned().unwrap_or(Value::Null),
-        }));
-        if ok {
-            closed += 1;
-        }
-    }
-    Reply::ok(json!({
-        "status": "success",
-        "message": format!("Closed {} scalping position(s)", closed),
-        "results": results,
-    }))
 }
 
 /// `POST /scalping/api/cancel_all`: every open order of the mode the page
@@ -361,7 +222,7 @@ pub async fn close_all(ctx: &AppState, body: &Map<String, Value>) -> Reply {
 pub async fn cancel_all(ctx: &AppState, body: &Map<String, Value>) -> Reply {
     let analyze = match requested_side(ctx, body) {
         Ok(a) => a,
-        Err(r) => return r,
+        Err(r) => return untold(r),
     };
     crate::services::order_service::cancel_all_orders_decided(
         ctx,

@@ -13,7 +13,8 @@ use super::client::{failure, Effect, Reply};
 use super::mapping::{self, to_number, Kind, RawPosition, Row, EXCHANGE, MARGIN_CURRENCY};
 use super::ratelimit::Clock;
 use super::CoinDcxBroker;
-use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Trade};
+use crate::brokers::common::book_span::Span;
+use crate::brokers::types::{AuthToken, ExactRow, Order, Position, Proof, Trade};
 use crate::error::{AppError, Result};
 use chrono::{TimeZone, Utc};
 use reqwest::Method;
@@ -29,21 +30,14 @@ const IDS_PER_READ: usize = 10;
 pub const FUTURES_OPEN_STATUSES: &str = "open,partially_filled,untriggered";
 const FUTURES_FINISHED_STATUSES: &str = "filled,partially_cancelled,cancelled,rejected";
 const FUTURES_FILLED_STATUSES: &str = "filled,partially_filled,partially_cancelled";
+/// Trades one `trade_history` read returns at most (web).
+const SPOT_TRADES: usize = 500;
 /// Cash legs, never reported as spot holdings.
 const SPOT_CASH: [&str; 2] = ["INR", "USDT"];
 
-/// IST midnight of today, epoch ms.
-pub fn start_of_ist_day_ms(now_ms: i64) -> i64 {
-    let off = crate::clock::IST_OFFSET_SECS * 1000;
-    let day = 86_400_000;
-    (now_ms + off).div_euclid(day) * day - off
-}
-
-/// Whether an order was placed, filled or ended since `start_ms`.
-fn touched_since(o: &Value, start_ms: i64) -> bool {
-    ["created_at", "updated_at"]
-        .iter()
-        .any(|k| mapping::epoch_ms(o.get(*k)).unwrap_or(0) >= start_ms)
+/// When an order was placed, and when it last filled or ended.
+fn times(o: &Value) -> [Option<i64>; 2] {
+    ["created_at", "updated_at"].map(|k| mapping::epoch_ms(o.get(k)))
 }
 
 /// Whether the rows came newest first and reach back past `start_ms`: what
@@ -58,9 +52,9 @@ fn reaches_past(rows: &[Value], start_ms: i64) -> bool {
         && created.last().is_some_and(|at| *at < start_ms)
 }
 
-/// Today in IST, `YYYY-MM-DD`.
-fn ist_today(now_ms: i64) -> String {
-    Utc.timestamp_millis_opt(now_ms)
+/// The day of `at_ms` in IST, `YYYY-MM-DD`.
+fn ist_day(at_ms: i64) -> String {
+    Utc.timestamp_millis_opt(at_ms)
         .single()
         .map(|t| {
             t.with_timezone(&crate::clock::ist_offset())
@@ -177,26 +171,27 @@ impl CoinDcxBroker {
         Ok(out)
     }
 
-    /// Futures orders of these statuses placed, filled or ended since
-    /// `start_ms`. CoinDCX filters by status only, so the account's whole
-    /// history is read, up to the page limit; past it, what was read still
-    /// holds today's when it came newest first.
-    async fn futures_orders_since(
+    /// Futures orders of these statuses placed, filled or ended in `span`.
+    /// CoinDCX filters by status only, so the account's whole history is read,
+    /// up to the page limit; past it, what was read still holds those of `span`
+    /// when it came newest first.
+    async fn futures_orders_of(
         &self,
         auth: &AuthToken,
         statuses: &str,
-        start_ms: i64,
+        span: Span,
     ) -> Result<Vec<Row>> {
+        let now = self.rest().now_ms();
         let mut out = Vec::new();
         for side in ["buy", "sell"] {
             let body = futures_orders_body(statuses, side);
             let (rows, all) = self.pages(auth, FUTURES_ORDERS, &body).await?;
-            if !all && !reaches_past(&rows, start_ms) {
+            if !all && !reaches_past(&rows, span.start_ms(now)) {
                 return Err(too_many_pages(FUTURES_ORDERS));
             }
             out.extend(
                 rows.into_iter()
-                    .filter(|o| touched_since(o, start_ms))
+                    .filter(|o| span.has(now, &times(o)))
                     .map(|v| Row::new(Kind::Futures, v)),
             );
         }
@@ -227,11 +222,11 @@ impl CoinDcxBroker {
         Ok(dicts(list_of(&r)?).cloned().collect())
     }
 
-    async fn spot_trades_today(&self, auth: &AuthToken) -> Result<Vec<Value>> {
+    async fn spot_trades(&self, auth: &AuthToken, span: Span) -> Result<Vec<Value>> {
         let body = json!({
-            "limit": 500,
+            "limit": SPOT_TRADES,
             "sort": "asc",
-            "from_timestamp": start_of_ist_day_ms(self.rest().now_ms()),
+            "from_timestamp": span.start_ms(self.rest().now_ms()),
         });
         let r = self
             .signed(
@@ -282,13 +277,14 @@ impl CoinDcxBroker {
         auth: &AuthToken,
         balances: &[Value],
     ) -> Result<Vec<Row>> {
-        let trades = self.spot_trades_today(auth).await?;
+        let trades = self.spot_trades(auth, Span::Today).await?;
         let markets = self.spot_markets_to_check(balances, &trades);
-        self.spot_open_orders(auth, &markets).await
+        Ok(self.spot_open_orders(auth, &markets).await?.rows)
     }
 
-    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Vec<Row>> {
+    async fn spot_open_orders(&self, auth: &AuthToken, markets: &[String]) -> Result<Proof<Row>> {
         let mut out = Vec::new();
+        let mut whole = true;
         let looked_at = self.rest().now_ms();
         let mut nothing_open = Vec::new();
         for market in markets {
@@ -306,6 +302,7 @@ impl CoinDcxBroker {
                 _ => return Err(failure(&r)),
             };
             // An answer without the list says nothing about the market.
+            whole &= orders.is_some();
             if orders.as_ref().is_some_and(Vec::is_empty) {
                 nothing_open.push(market.clone());
             }
@@ -320,11 +317,12 @@ impl CoinDcxBroker {
         self.order_markets
             .nothing_open(nothing_open, looked_at)
             .await;
-        Ok(out)
+        Ok(Proof::read(out, whole, &[EXCHANGE]))
     }
 
-    async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Vec<Row>> {
+    async fn spot_orders_by_ids(&self, auth: &AuthToken, ids: &[i64]) -> Result<Proof<Row>> {
         let mut out = Vec::new();
+        let mut whole = true;
         for chunk in ids.chunks(IDS_PER_READ) {
             let r = self
                 .signed(
@@ -343,6 +341,7 @@ impl CoinDcxBroker {
                 Some(Value::Array(a)) => Some(a.clone()),
                 _ => None,
             };
+            whole &= rows.is_some();
             out.extend(
                 rows.unwrap_or_default()
                     .into_iter()
@@ -350,56 +349,67 @@ impl CoinDcxBroker {
                     .map(|v| Row::new(Kind::Spot, v)),
             );
         }
-        Ok(out)
+        Ok(Proof::read(out, whole, &[EXCHANGE]))
     }
 
     /// Every working order, whatever day it was placed, plus the orders
-    /// that were placed, filled or ended today (web `get_order_book`).
+    /// that were placed, filled or ended in `span` (web `get_order_book`:
+    /// today).
     ///
     /// The web keeps the futures orders placed today only, so a stop or a
     /// limit still working at CoinDCX leaves its book at midnight.
-    pub(crate) async fn order_book(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Order>>> {
-        let start = start_of_ist_day_ms(self.rest().now_ms());
+    ///
+    /// It is not whole when an answer came without its list of spot orders, or
+    /// when there may be more trades, and with them orders, than one read shows.
+    pub(crate) async fn order_book(
+        &self,
+        auth: &AuthToken,
+        span: Span,
+    ) -> Result<Proof<ExactRow<Order>>> {
         // Open first: an order that fills between the two reads is in the
         // second, and its later row is the one kept.
         let open = self.open_futures_orders(auth).await?;
         let mut rows = self
-            .futures_orders_since(auth, FUTURES_FINISHED_STATUSES, start)
+            .futures_orders_of(auth, FUTURES_FINISHED_STATUSES, span)
             .await?;
         let ended: BTreeSet<String> = rows.iter().map(|o| o.str("id")).collect();
         rows.extend(open.into_iter().filter(|o| !ended.contains(&o.str("id"))));
         let balances = self.spot_balances(auth).await?;
-        let trades = self.spot_trades_today(auth).await?;
+        let trades = self.spot_trades(auth, span).await?;
         let markets = self.spot_markets_to_check(&balances, &trades);
         let spot = self.spot_open_orders(auth, &markets).await?;
-        let seen: BTreeSet<String> = spot.iter().map(|o| o.str("id")).collect();
-        let today: BTreeSet<i64> = trades
+        let mut whole = spot.unread.is_empty() && trades.len() < SPOT_TRADES;
+        let seen: BTreeSet<String> = spot.rows.iter().map(|o| o.str("id")).collect();
+        let traded: BTreeSet<i64> = trades
             .iter()
             .map(|t| mapping::text(t.get("order_id")))
             .filter(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit()))
             .filter(|id| !seen.contains(id))
             .filter_map(|id| id.parse().ok())
             .collect();
-        rows.extend(spot);
-        if !today.is_empty() {
-            let ids: Vec<i64> = today.into_iter().collect();
-            rows.extend(self.spot_orders_by_ids(auth, &ids).await?);
+        rows.extend(spot.rows);
+        if !traded.is_empty() {
+            let ids: Vec<i64> = traded.into_iter().collect();
+            let done = self.spot_orders_by_ids(auth, &ids).await?;
+            whole &= done.unread.is_empty();
+            rows.extend(done.rows);
         }
         let symbols = self.resolver();
-        Ok(rows
-            .iter()
-            .map(|o| mapping::map_order(o, symbols))
-            .collect())
+        let rows = rows.iter().map(|o| mapping::map_order(o, symbols));
+        Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
     }
 
-    /// Today's fills: futures trades per traded pair, then the spot trade
-    /// history (web `get_trade_book`).
-    pub(crate) async fn trade_book(&self, auth: &AuthToken) -> Result<Vec<ExactRow<Trade>>> {
+    /// The fills of `span` (web `get_trade_book`: today's): futures trades per
+    /// traded pair, which are asked for by day, then the spot trade history,
+    /// which may have more than one read shows.
+    pub(crate) async fn trade_book(
+        &self,
+        auth: &AuthToken,
+        span: Span,
+    ) -> Result<Proof<ExactRow<Trade>>> {
         let now = self.rest().now_ms();
-        let start = start_of_ist_day_ms(now);
-        let today = ist_today(now);
         let pairs: BTreeSet<String> = self
-            .futures_orders_since(auth, FUTURES_FILLED_STATUSES, start)
+            .futures_orders_of(auth, FUTURES_FILLED_STATUSES, span)
             .await?
             .iter()
             .map(|o| o.str("pair"))
@@ -409,8 +419,8 @@ impl CoinDcxBroker {
         for pair in pairs {
             let body = json!({
                 "pair": pair,
-                "from_date": today,
-                "to_date": today,
+                "from_date": ist_day(span.start_ms(now)),
+                "to_date": ist_day(now),
                 "margin_currency_short_name": [MARGIN_CURRENCY],
             });
             let fills = self
@@ -418,13 +428,12 @@ impl CoinDcxBroker {
                 .await?;
             rows.extend(fills.into_iter().map(|v| Row::new(Kind::Futures, v)));
         }
-        let spot = self.spot_trades_today(auth).await?;
+        let spot = self.spot_trades(auth, span).await?;
+        let whole = spot.len() < SPOT_TRADES;
         rows.extend(spot.into_iter().map(|v| Row::new(Kind::Spot, v)));
         let symbols = self.resolver();
-        Ok(rows
-            .iter()
-            .map(|t| mapping::map_trade(t, symbols))
-            .collect())
+        let rows = rows.iter().map(|t| mapping::map_trade(t, symbols));
+        Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
     }
 
     pub(crate) async fn futures_positions(&self, auth: &AuthToken) -> Result<Vec<Value>> {
@@ -540,19 +549,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_ist_day_starts_at_ist_midnight() {
-        // 2026-12-18 04:00 UTC is 09:30 IST; the day began at 18:30 UTC on
-        // the 17th.
-        let now = Utc
-            .with_ymd_and_hms(2026, 12, 18, 4, 0, 0)
-            .unwrap()
-            .timestamp_millis();
-        let start = Utc
-            .with_ymd_and_hms(2026, 12, 17, 18, 30, 0)
-            .unwrap()
-            .timestamp_millis();
-        assert_eq!(start_of_ist_day_ms(now), start);
-        assert_eq!(ist_today(now), "2026-12-18");
+    fn a_day_is_named_in_ist() {
+        // 04:00 UTC is 09:30 IST; the day began at 18:30 UTC on the 17th.
+        let at = |day, hour, minute| {
+            let utc = Utc.with_ymd_and_hms(2026, 12, day, hour, minute, 0);
+            ist_day(utc.unwrap().timestamp_millis())
+        };
+        assert_eq!(at(18, 4, 0), "2026-12-18");
+        assert_eq!(at(17, 18, 30), "2026-12-18");
+        assert_eq!(at(17, 18, 29), "2026-12-17");
     }
 
     /// Past the page limit the rows read still hold today's only when they

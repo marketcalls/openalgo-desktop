@@ -1,15 +1,14 @@
 //! What is done with the rest of a split after an order that the broker
-//! answered without making clear whether it took it. An exit of the scalping
-//! page stops there, whatever the broker said. A split asked for through
+//! answered without making clear whether it took it. A split asked for through
 //! `/api/v1` (`splitorder`, and a `splitsize` on `optionsorder` or a leg of
-//! `optionsmultiorder`) stops only after an answer that was lost, as up to
-//! 1.0.15: after an error the broker did state, unclear as it is, the rest
-//! goes out (the web never stops). Against the whole app at Angel One.
+//! `optionsmultiorder`) stops only after an answer that was lost: after an
+//! error the broker did state, unclear as it is, the rest goes out, as on
+//! the web, which never stops. A Close on the scalping page stops there,
+//! whatever the broker said (`scalping::answers`). Against the whole app at
+//! Angel One.
 
 use crate::broker_support::{app_at_angel, fake, App, Fake};
-use openalgo_desktop_lib::scalping::service::reducing_exit;
 use openalgo_desktop_lib::services::batch_order_service::{split_order, SPLIT_HELD};
-use openalgo_desktop_lib::services::freeze_qty_service::FreezeLimits;
 use openalgo_desktop_lib::services::options_order_service::{options_multi_order, options_order};
 use openalgo_desktop_lib::services::{Reply, Route};
 use serde_json::{json, Value};
@@ -38,11 +37,6 @@ const LOST: [(u16, &str); 3] = [
     ),
     (200, r#"{"status":true}"#),
 ];
-
-const REFUSED: (u16, &str) = (
-    200,
-    r#"{"status":false,"message":"RMS:Margin Exceeds","errorcode":"AB1007","data":null}"#,
-);
 
 /// An app whose every order is answered with `said`.
 async fn answering(said: (u16, &str)) -> (Fake, App) {
@@ -108,23 +102,6 @@ async fn an_options_split_stops_after_a_lost_answer_and_not_after_a_stated_error
         let r = options_multi_order(&app.ctx, &multi, Route::API).await;
         let rows = &r.body["results"][0]["split_results"];
         check(&f, &r, rows, sent, "optionsmultiorder");
-        app.ctx.shutdown().await;
-    }
-}
-
-/// The scalping page's exit reduces a position that the first order may
-/// already have reduced, so it stops after any doubt.
-#[tokio::test]
-async fn a_scalping_exit_stops_after_any_order_in_doubt() {
-    let lots = FreezeLimits::default().for_option(OPT, "NFO") / 65;
-    let doubts = STATED.iter().chain(&LOST).map(|said| (*said, 1));
-    for (said, sent) in doubts.chain([(REFUSED, 3)]) {
-        let (f, app) = answering(said).await;
-        let r = reducing_exit(&app.ctx, false, OPT, "NFO", "MIS", "SELL", lots * 65 * 3).await;
-        assert_eq!(f.sent("placeOrder"), sent, "{said:?}: {}", r.body);
-        // 500: the trader is told that the exit is not confirmed.
-        let status = if sent == 1 { 500 } else { 200 };
-        assert_eq!(r.status, status, "{said:?}: {}", r.body);
         app.ctx.shutdown().await;
     }
 }

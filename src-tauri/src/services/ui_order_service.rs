@@ -15,6 +15,7 @@ use super::order_service::{
 use crate::brokers::common::mapping::{Exchange, Product};
 use crate::brokers::types::{ExactRow, Position};
 use crate::events::{Event, Mode};
+use crate::scalping::service::close_managed;
 use crate::state::AppState;
 use crate::strategy::RunMode;
 use rust_decimal::Decimal;
@@ -88,7 +89,9 @@ fn close_in_sandbox(ctx: &AppState, shown: Option<RunMode>) -> Result<bool, Repl
     }
 }
 
-/// `/close_position`: exit one position with a smart order to zero.
+/// `/close_position`: exit one position with a smart order to zero. One the
+/// scalping terminal has a stop or exit orders on is closed there, so a stop
+/// and this Close never sell it twice.
 pub async fn close_position(
     ctx: &AppState,
     symbol: &str,
@@ -109,14 +112,26 @@ pub async fn close_position(
         "disclosed_quantity": 0,
         "position_size": 0,
     });
-    match close_in_sandbox(ctx, shown) {
-        // Web: the sandbox smart order with quantity 0 and position size 0.
-        Ok(true) => return orders::close_one_decided(ctx, &order, true).await,
-        Ok(false) => {}
+    let analyze = match close_in_sandbox(ctx, shown) {
+        Ok(a) => a,
         Err(r) => return r,
+    };
+    let leg = (symbol, exchange, product);
+    if !analyze {
+        if let Some(r) = require_broker(ctx) {
+            return r;
+        }
     }
-    if let Some(r) = require_broker(ctx) {
-        return r;
+    if let Some(placed) = close_managed(ctx, analyze, leg).await {
+        return if analyze {
+            placed
+        } else {
+            close_reply(ctx, &order, placed)
+        };
+    }
+    if analyze {
+        // Web: the sandbox smart order with quantity 0 and position size 0.
+        return orders::close_one_decided(ctx, &order, true).await;
     }
     let h = match broker_handle(ctx) {
         Ok(h) => h,

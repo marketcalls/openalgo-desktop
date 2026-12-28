@@ -17,14 +17,17 @@
 //! * **Broker authorisation is resolved per order**, never cached in run
 //!   state; when it is missing the order is refused and reported.
 
-use crate::brokers::types::{Standing, TaggedOrder, Trade};
+use crate::brokers::common::mapping::Exchange;
+use crate::brokers::types::{Position, Proof, Standing, TaggedOrder, Trade};
 use crate::events::{Event, Mode};
 use crate::services::account_service::traded_average_price;
 use crate::services::core::{broker_handle, meta, safe_request, BrokerHandle, Reply};
+use crate::services::order_reconciler::UNLISTED;
 use crate::services::order_service::{place_order, sandbox_order, Route};
 use crate::state::AppState;
 use async_trait::async_trait;
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::sync::Weak;
 
 /// Exits are always MARKET: a stop that cannot fill is not a stop.
@@ -230,6 +233,8 @@ pub struct BookOrder {
     pub pricetype: String,
     pub price: f64,
     pub trigger_price: f64,
+    /// Why the order was rejected, in the broker's words (empty: not said).
+    pub reason: String,
     /// The client tag the order was sent with, where the broker reports it.
     pub client_tag: Option<String>,
     /// Whose order the row is, as far as the broker's adapter knows.
@@ -243,8 +248,11 @@ pub struct BookOrder {
 }
 
 impl BookOrder {
-    /// A row from a service order book (`order_row` keys plus fills).
+    /// A row from a service order book (`order_row` keys plus fills). One
+    /// without a number is kept: it is found for no order, and it may be the
+    /// one that is looked for.
     pub fn from_row(row: &Value) -> Option<Self> {
+        row.as_object()?;
         let s = |k: &str| {
             row.get(k)
                 .map(|v| match v {
@@ -259,12 +267,8 @@ impl BookOrder {
                 .and_then(crate::risk::value_to_f64)
                 .unwrap_or(0.0)
         };
-        let order_id = s("orderid");
-        if order_id.is_empty() {
-            return None;
-        }
         Some(Self {
-            order_id,
+            order_id: s("orderid"),
             symbol: s("symbol"),
             exchange: s("exchange").to_ascii_uppercase(),
             action: s("action").to_ascii_uppercase(),
@@ -276,6 +280,7 @@ impl BookOrder {
             pricetype: s("pricetype").to_ascii_uppercase(),
             price: n("price"),
             trigger_price: n("trigger_price"),
+            reason: s("rejection_reason"),
             client_tag: None,
             standing: Standing::Unjudged,
             change_refused: false,
@@ -300,6 +305,7 @@ impl BookOrder {
         Some(Self {
             client_tag: t.client_tag,
             standing: t.standing,
+            reason: o.rejection_reason.clone().unwrap_or_default(),
             change_refused: t.still_working,
             ..Self::from_row(&row)?
         })
@@ -381,6 +387,14 @@ pub trait OrderGateway: Send + Sync {
     }
     /// One account book through the run's pipe: the service's own envelope.
     async fn book(&self, mode: RunMode, book: Book) -> Result<Value, Value>;
+    /// The trade book as proof of what has filled: a row of `book` with what
+    /// it alone traded as `fill`, or as `filled_so_far` when that may be all
+    /// that its order has. Never on the wire. A row with neither proves
+    /// nothing: its quantity may be the whole order's. `unread` names the
+    /// exchanges whose trades the broker did not return.
+    async fn trades(&self, mode: RunMode) -> Result<Value, Value> {
+        self.book(mode, Book::Trades).await
+    }
     /// A last price for the underlying an ATM strike is measured against.
     async fn ltp(&self, symbol: &str, exchange: &str) -> Result<f64, String>;
     /// Whether `order_book_rows` carries the client tag every order was sent
@@ -412,6 +426,11 @@ pub trait OrderGateway: Send + Sync {
                 .to_string()),
         }
     }
+    /// The same read, with the exchanges whose orders the broker did not
+    /// return.
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String> {
+        Ok(self.order_book_rows(mode).await?.into())
+    }
 }
 
 pub const NO_BROKER_SESSION: &str =
@@ -426,6 +445,18 @@ impl AppGateway {
     pub fn new(ctx: Weak<AppState>) -> Self {
         Self { ctx }
     }
+}
+
+/// The exchanges of the `positions` in contracts that the contract list does
+/// not have; empty for one whose exchange is no exchange of OpenAlgo's.
+fn unlisted(ctx: &AppState, positions: &[Position]) -> BTreeSet<String> {
+    let listed = ctx.brokers.symbols().snapshot();
+    let unknown = |p: &&Position| listed.by_symbol(&p.exchange, &p.symbol).is_none();
+    let exchange = |p: &Position| match p.exchange.parse::<Exchange>() {
+        Ok(e) => e.to_string(),
+        Err(_) => String::new(),
+    };
+    positions.iter().filter(unknown).map(exchange).collect()
 }
 
 fn sandbox_reply<T: serde::Serialize>(r: crate::sandbox::SbResult<T>) -> Reply {
@@ -668,9 +699,23 @@ impl OrderGateway for AppGateway {
                             "data": t.iter().map(acct::trade_row).collect::<Vec<_>>()})),
                         Err(e) => fail(e),
                     },
-                    Book::Positions => match h.broker.get_positions(&h.auth).await {
-                        Ok(p) => Reply::ok(json!({"status": "success",
-                            "data": p.iter().map(acct::position_row).collect::<Vec<_>>()})),
+                    Book::Positions => match h.broker.get_positions_and_unread(&h.auth).await {
+                        Ok((p, unread)) => {
+                            let mut body = json!({"status": "success",
+                                "data": p.iter().map(acct::position_row).collect::<Vec<_>>()});
+                            if !unread.is_empty() {
+                                // Never on the wire: for the scalping
+                                // monitor's position checks.
+                                body["unread"] = json!(unread);
+                            }
+                            let unlisted = unlisted(&ctx, &p);
+                            if !unlisted.is_empty() {
+                                // Nor this one: for the last check before an
+                                // order is released.
+                                body[UNLISTED] = json!(unlisted);
+                            }
+                            Reply::ok(body)
+                        }
                         Err(e) => fail(e),
                     },
                 }
@@ -681,6 +726,35 @@ impl OrderGateway for AppGateway {
         } else {
             Err(reply.body)
         }
+    }
+
+    async fn trades(&self, mode: RunMode) -> Result<Value, Value> {
+        if mode == RunMode::Sandbox {
+            // Each of its rows is one fill.
+            let mut body = self.book(mode, Book::Trades).await?;
+            let rows = body.get_mut("data").and_then(Value::as_array_mut);
+            for row in rows.into_iter().flatten() {
+                row["fill"] = row["quantity"].clone();
+            }
+            return Ok(body);
+        }
+        let failed = |message: &str| json!({"status": "error", "message": message});
+        let ctx = self.ctx.upgrade();
+        let ctx = ctx.ok_or_else(|| failed("OpenAlgo is shutting down"))?;
+        let h = broker_handle(&ctx).map_err(|_| failed(NO_BROKER_SESSION))?;
+        let read = h.broker.trades_as_proof(&h.auth).await;
+        let read = read.map_err(|e| failed(&e.client_message()))?;
+        // As in `order_book_read`.
+        let listed = ctx.brokers.symbols().snapshot();
+        let rows = read.rows.iter().map(|t| {
+            let mut row = crate::services::account_service::trade_proof(t);
+            if listed.by_symbol(&t.exchange, &t.symbol).is_none() {
+                row["exchange"] = json!("");
+            }
+            row
+        });
+        let rows: Vec<Value> = rows.collect();
+        Ok(json!({"status": "success", "data": rows, "unread": read.unread}))
     }
 
     fn reports_order_tags(&self, mode: RunMode) -> bool {
@@ -700,27 +774,33 @@ impl OrderGateway for AppGateway {
     }
 
     async fn order_book_rows(&self, mode: RunMode) -> Result<Vec<BookOrder>, String> {
+        Ok(self.order_book_read(mode).await?.rows)
+    }
+
+    async fn order_book_read(&self, mode: RunMode) -> Result<Proof<BookOrder>, String> {
         let ctx = self
             .ctx
             .upgrade()
             .ok_or_else(|| "OpenAlgo is shutting down".to_string())?;
         if mode == RunMode::Sandbox {
-            let body = sandbox_reply(ctx.sandbox.orderbook().await).body;
-            let rows = body["data"]["orders"]
-                .as_array()
-                .cloned()
-                .unwrap_or_default();
-            return Ok(rows.iter().filter_map(BookOrder::from_row).collect());
+            // A book that could not be read is not an empty one: its orders
+            // would read as never placed.
+            let reply = sandbox_reply(ctx.sandbox.orderbook().await);
+            let rows = reply.body["data"]["orders"].as_array();
+            return match rows.filter(|_| reply.is_success()) {
+                Some(rows) => {
+                    let rows = rows.iter().filter_map(BookOrder::from_row);
+                    Ok(rows.collect::<Vec<_>>().into())
+                }
+                None => Err(reply.message()),
+            };
         }
         let h = broker_handle(&ctx).map_err(|_| NO_BROKER_SESSION.to_string())?;
-        let tagged = h
-            .broker
-            .get_order_book_tagged(&h.auth)
-            .await
-            .map_err(|e| e.client_message())?;
+        let read = h.broker.orders_as_proof(&h.auth).await;
+        let read = read.map_err(|e| e.client_message())?;
         // A complete order the book reports without a price takes it from
         // the trade book, read at most once per pass.
-        let needs_trades = tagged.iter().any(|t| {
+        let needs_trades = read.rows.iter().any(|t| {
             t.order.average_price <= 0.0 && t.followed_status().eq_ignore_ascii_case("complete")
         });
         let trades = if needs_trades {
@@ -728,10 +808,24 @@ impl OrderGateway for AppGateway {
         } else {
             Vec::new()
         };
-        Ok(tagged
-            .into_iter()
+        let rows = read.rows.into_iter();
+        let mut rows: Vec<BookOrder> = rows
             .filter_map(|t| BookOrder::from_tagged(t, &trades))
-            .collect())
+            .collect();
+        // A symbol that the contract list does not have on that exchange is
+        // the broker's own word, or what the adapter made of a row that
+        // leaves something out. It names no contract, so it goes without the
+        // exchange (`order_reconciler::matching::names_another`).
+        let listed = ctx.brokers.symbols().snapshot();
+        for r in &mut rows {
+            if listed.by_symbol(&r.exchange, &r.symbol).is_none() {
+                r.exchange.clear();
+            }
+        }
+        Ok(Proof {
+            rows,
+            unread: read.unread,
+        })
     }
 
     async fn ltp(&self, symbol: &str, exchange: &str) -> Result<f64, String> {

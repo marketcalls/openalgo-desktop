@@ -28,7 +28,7 @@ mod tasks;
 use crate::events::OrderMeta;
 use crate::messaging::alerts;
 use crate::messaging::channels::bots::render_whatsapp;
-use crate::messaging::channels::formatting::build_message;
+use crate::messaging::channels::formatting::{build_message, AlertMessage};
 use crate::messaging::format::redact_phone;
 use crate::state::AppState;
 use parking_lot::RwLock;
@@ -822,16 +822,22 @@ impl WhatsAppService {
 
     /// Web `send_order_alert`: to the paired owner, plus a linked user.
     pub async fn send_order_alert(&self, ctx: &AppState, meta: &OrderMeta) {
-        let Some(username) = crate::messaging::account_username(ctx) else {
-            return;
-        };
-        let text = render_whatsapp(&build_message(
+        let message = build_message(
             &meta.api_type,
             &meta.request_data,
             &meta.response_data,
             alerts::is_analyze(meta),
             &alerts::local_time(ctx),
-        ));
+        );
+        self.send_notice(ctx, &message).await;
+    }
+
+    /// An alert to those an order alert goes to.
+    pub async fn send_notice(&self, ctx: &AppState, message: &AlertMessage) {
+        let Some(username) = crate::messaging::account_username(ctx) else {
+            return;
+        };
+        let text = render_whatsapp(message);
         let cfg = Self::config(ctx);
         if cfg.is_paired && cfg.owner_username.as_deref() == Some(username.as_str()) {
             self.send_alert(ctx, &[], &text).await;

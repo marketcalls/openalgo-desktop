@@ -14,6 +14,7 @@
 
 use super::services::RunnerServices;
 use super::store::{holdings, Holding, OrderRow};
+use crate::brokers::common::mapping::same_product;
 use crate::services::tools_service::CRYPTO;
 use crate::strategy::dispatch::{Book, RunMode};
 use serde_json::{json, Value};
@@ -306,7 +307,7 @@ pub fn destination_net(
                 && contract
                     .product
                     .as_ref()
-                    .is_none_or(|p| text(&r["product"]).eq_ignore_ascii_case(p))
+                    .is_none_or(|p| same_product(exchange, &text(&r["product"]), p))
         },
         &mut net,
     )?;
@@ -407,6 +408,21 @@ mod tests {
             destination_net(&positions, Some(&holdings), &told("INFY", "BSE", "CNC")),
             Some(4)
         );
+    }
+
+    /// Nubra shows a position that was bought as NRML as CNC. An intraday one
+    /// is another position, and delivered shares are another one than a
+    /// carried derivative.
+    #[test]
+    fn a_carried_derivative_is_found_under_the_brokers_word() {
+        let positions = json!({"status": "success", "data": [
+            {"symbol": "NIFTY27OCT26FUT", "exchange": "NFO", "product": "CNC", "quantity": 65},
+            {"symbol": "SBIN", "exchange": "NSE", "product": "CNC", "quantity": 5}
+        ]});
+        let net = |contract: &Listed| destination_net(&positions, None, contract);
+        assert_eq!(net(&told("NIFTY27OCT26FUT", "NFO", "NRML")), Some(65));
+        assert_eq!(net(&told("NIFTY27OCT26FUT", "NFO", "MIS")), None);
+        assert_eq!(net(&told("SBIN", "NSE", "NRML")), None);
     }
 
     /// LOG-04b: a book that does not mention the contract, answers no rows,

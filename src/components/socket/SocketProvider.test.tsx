@@ -16,7 +16,7 @@
  */
 
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
-import { type ReactNode, useState } from 'react'
+import { type ComponentType, type ReactNode, useState } from 'react'
 import { MemoryRouter, Route, Routes, useNavigate } from 'react-router'
 import { io } from 'socket.io-client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -131,6 +131,7 @@ import { useOrderEventRefresh, useSocketConnection } from '@/hooks/useOrderEvent
 import ActionCenterPage from '@/pages/ActionCenter'
 import Historify from '@/pages/Historify'
 import WhatsAppIndex from '@/pages/whatsapp/WhatsAppIndex'
+import { useAlertStore } from '@/stores/alertStore'
 import { useAuthStore } from '@/stores/authStore'
 
 /** The provider's global alert handlers, registered once per connection. */
@@ -343,6 +344,57 @@ describe('SocketProvider', () => {
     fireEvent.click(screen.getByRole('button', { name: 'go /one' }))
     await screen.findByRole('button', { name: 'go /two' })
     expect(liveSockets()).toHaveLength(1)
+  })
+})
+
+describe('order_notification', () => {
+  const fire = (data: object) => act(() => onlySocket().fire('order_notification', data))
+  const notice = {
+    status: 'error',
+    message: 'Scalping stop for SBIN NSE: the broker refused its exit: No margin.',
+    id: 'stop-exit:live:NSE:SBIN:MIS',
+    stays: true,
+  }
+
+  function renderShell(path: string, Shell: ComponentType) {
+    renderAt(
+      path,
+      <Route element={<Shell />}>
+        <Route path={path} element={null} />
+      </Route>
+    )
+  }
+
+  beforeEach(() => {
+    for (const toast of Object.values(toasts)) toast.mockClear()
+  })
+  afterEach(() => useAlertStore.setState({ toastsEnabled: true }))
+
+  it('shows an order without a definite answer as a warning, in its own words', () => {
+    renderShell('/dashboard', Layout)
+    fire({ symbol: 'SBIN', status: 'warning', message: 'The broker did not confirm it.' })
+    expect(toasts.warning).toHaveBeenCalledExactlyOnceWith('SBIN: The broker did not confirm it.')
+    expect(toasts.info).not.toHaveBeenCalled()
+  })
+
+  it('shows the status when there is no message', () => {
+    renderShell('/dashboard', Layout)
+    fire({ symbol: 'SBIN', status: 'rejected' })
+    expect(toasts.error).toHaveBeenCalledExactlyOnceWith('SBIN: rejected')
+  })
+
+  it.each([
+    ['/dashboard', Layout],
+    ['/scalping', FullWidthLayout],
+  ])('keeps a stop that needs the trader on %s until it is closed', (path, Shell) => {
+    useAlertStore.setState({ toastsEnabled: false })
+    renderShell(path, Shell)
+    fire(notice)
+    const shown = { id: notice.id, duration: Number.POSITIVE_INFINITY, closeButton: true }
+    expect(toasts.error).toHaveBeenCalledExactlyOnceWith(notice.message, shown)
+    // The word that it is over takes its place.
+    fire({ ...notice, status: 'success', message: 'The position is closed.' })
+    expect(toasts.success).toHaveBeenCalledExactlyOnceWith('The position is closed.', shown)
   })
 })
 

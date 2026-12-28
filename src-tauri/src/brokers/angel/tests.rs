@@ -374,6 +374,11 @@ fn trade_book_uses_fill_fields() {
         (t[1].symbol.as_str(), t[1].product.as_str()),
         ("SBIN", "CNC")
     );
+    assert_eq!(t[0].traded, Traded::Fill(100));
+    // The order's quantity stands in for a missing fill, and proves nothing.
+    let bare: AngelTrade = serde_json::from_value(serde_json::json!({"quantity": 75})).unwrap();
+    let bare = &map_trades(vec![bare], &master())[0];
+    assert_eq!((bare.quantity, bare.traded), (75, Traded::NotTold));
 }
 
 #[test]

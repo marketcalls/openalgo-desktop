@@ -767,7 +767,7 @@ async fn a_held_live_exit_is_listed_on_the_health_page_and_released_by_the_trade
 #[tokio::test]
 async fn not_placed_is_refused_while_the_books_show_the_order() {
     use axum::http::StatusCode;
-    use openalgo_desktop_lib::brokers::types::{Order, Trade};
+    use openalgo_desktop_lib::brokers::types::{Order, Trade, Traded};
     let a = app();
     a.ctx.reconciler.stop();
     let cfg = config("Live", json!([short_call_leg()]), json!({}));
@@ -865,6 +865,7 @@ async fn not_placed_is_refused_while_the_books_show_the_order() {
         product: "NRML".into(),
         side: "BUY".into(),
         quantity: 65,
+        traded: Traded::Fill(65),
         average_price: 121.0,
         trade_value: 7865.0,
         timestamp: String::new(),

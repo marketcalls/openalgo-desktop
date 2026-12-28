@@ -211,6 +211,27 @@ Feature: What became of an order
     But if the position before sending is not known, it stays held
 
   # Source: src-tauri/src/services/order_reconciler/mod.rs
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "an_unlisted_position_leaves_the_net_unknown"
+  # Test: src-tauri/src/services/order_reconciler/mod.rs "a_net_counts_a_carried_position_under_either_word"
+  # Test: src-tauri/tests/it/scalping/carried.rs "an_entry_whose_position_is_shown_is_not_released"
+  @FR-ORD-24
+  Scenario: A position that may be the order's keeps it held
+    Given an unconfirmed Live order for an NRML position in an NFO option
+    When the position book shows that option under CNC, or a contract on NFO that OpenAlgo does not know
+    Then the order is not released by itself
+
+  # Source: src-tauri/src/brokers/common/book_span.rs
+  # Test: src-tauri/tests/it/broker_deltaexchange.rs "as_proof_the_books_go_back_a_day"
+  # Test: src-tauri/tests/it/broker_coindcx.rs "as_proof_the_books_go_back_a_day"
+  # Test: src-tauri/tests/it/broker_coindcx.rs "as_proof_the_trades_of_yesterday_are_asked_for_too"
+  @FR-ORD-24
+  Scenario: A crypto order that filled just before midnight
+    Given an order at Delta Exchange or CoinDCX that filled ten seconds before midnight in IST
+    When OpenAlgo looks for it five minutes after midnight
+    Then its order and its trade are found, as the last 24 hours are read
+    But the Order Book and Trade Book pages show today only
+
+  # Source: src-tauri/src/services/order_reconciler/mod.rs
   # Test: src-tauri/tests/it/strategy/unconfirmed_orders.rs "a_sandbox_uncertain_exit_absent_from_repeated_reads_frees_the_leg_to_exit_again"
   # Test: src-tauri/src/services/order_reconciler/mod.rs "absence_needs_several_reads_over_time"
   # Test: src-tauri/tests/it/scalping.rs "a_sandbox_exit_without_an_answer_is_not_taken_for_not_placed"

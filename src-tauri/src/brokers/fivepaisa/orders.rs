@@ -470,14 +470,30 @@ pub(crate) async fn get_order_book_tagged(
 }
 
 pub async fn get_trade_book(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Trade>> {
+    let rows = trade_book_raw(b, auth).await?;
+    let rows = rows.iter().map(|r| mapping::to_trade(b.resolver(), r));
+    Ok(rows.collect())
+}
+
+async fn trade_book_raw(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Value>> {
     let s = session(auth)?;
     let v = b.post(TRADE_BOOK, client_body(&s), &s).await?;
-    Ok(
-        book_rows(&v, "TradeBookDetail", &[], unreadable(Book::Trades))?
-            .iter()
-            .map(|r| mapping::to_trade(b.resolver(), r))
-            .collect(),
-    )
+    book_rows(&v, "TradeBookDetail", &[], unreadable(Book::Trades))
+}
+
+pub(crate) async fn orders_as_proof(
+    b: &FivepaisaBroker,
+    auth: &AuthToken,
+) -> Result<Proof<TaggedOrder>> {
+    let rows = order_book_raw(b, &session(auth)?).await?;
+    let rows = rows.iter().map(|r| mapping::order_told(b.resolver(), r));
+    Ok(rows.collect::<Vec<_>>().into())
+}
+
+pub(crate) async fn trades_as_proof(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Proof<Trade>> {
+    let rows = trade_book_raw(b, auth).await?;
+    let rows = rows.iter().map(|r| mapping::trade_told(b.resolver(), r));
+    Ok(rows.collect::<Vec<_>>().into())
 }
 
 pub async fn get_positions(b: &FivepaisaBroker, auth: &AuthToken) -> Result<Vec<Position>> {

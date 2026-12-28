@@ -250,6 +250,7 @@ pub fn map_trade(t: &Value, symbols: &SymbolResolver) -> Trade {
         product: book_product(&exchange, &text(t, "product_type")),
         side: text(t, "order_type").to_ascii_uppercase(),
         quantity: clamp_i32(qty),
+        traded: Traded::so_far(int(t, "filled_qty")),
         average_price: round2(price),
         trade_value: round2(qty as f64 * price),
         timestamp: ts,

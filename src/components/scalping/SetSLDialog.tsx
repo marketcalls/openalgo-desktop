@@ -15,7 +15,7 @@ import {
 import { Input } from '@/components/ui/input'
 import { KeyValueList } from '@/components/ui/key-value-list'
 import { Label } from '@/components/ui/label'
-import type { SLState } from '@/hooks/useTrailingSL'
+import type { SLState, StopToSave } from '@/hooks/useTrailingSL'
 import { priceDecimals } from '@/lib/scalpingPrice'
 import { cn } from '@/lib/utils'
 import type { ScalpingAction, ScalpingProduct, SelectedLeg } from '@/types/scalping'
@@ -40,17 +40,24 @@ interface SetSLDialogProps {
   existing?: SLState
   // Desktop change (UI-02): the dialog stays open until the save or the
   // removal is acknowledged; `false` means it failed and the trader was told.
-  onSave: (sl: SLState) => Promise<boolean>
+  onSave: (sl: StopToSave) => Promise<boolean>
   onClear?: () => Promise<boolean>
 }
 
+type StopSettings = Pick<SLState, 'side' | 'initialSl' | 'trailingEnabled' | 'trailingStep'>
+
+/** Desktop: what makes the stop itself, without the target and the level it has trailed to. */
+function stopOf(sl: StopSettings): string {
+  return [sl.side, sl.initialSl, sl.trailingEnabled, sl.trailingStep].join()
+}
+
 /**
- * Desktop: what the trader set, without what moves by itself. Each trail makes a
- * new object, and the fields must not lose what is being changed because of it.
+ * Desktop: what the trader set, without what moves by itself. Each trail and
+ * each read of the stops makes a new object, and the fields must not lose what
+ * is being changed because of it.
  */
 function settingsOf(sl: SLState | undefined): string {
-  if (!sl) return ''
-  return [sl.side, sl.initialSl, sl.trailingEnabled, sl.trailingStep, sl.target].join()
+  return sl ? `${stopOf(sl)},${sl.target}` : ''
 }
 
 export function SetSLDialog({
@@ -121,26 +128,34 @@ export function SetSLDialog({
       ? 'Trailing step must be greater than 0'
       : ''
 
-  // Desktop: the field shows the price a stop was set at, and saving it puts a
-  // stop that has trailed back there.
+  // Desktop: with the stop itself unchanged OpenAlgo keeps the level it has
+  // trailed to (the one shown here can be a moment old). A changed one starts
+  // from the price in the field, which is the one a stop was first set at.
+  const step = Number(trailingStep)
+  const stop: StopSettings = {
+    side,
+    initialSl: slNum,
+    trailingEnabled,
+    trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
+  }
+  const isSameStop = existing !== undefined && stopOf(stop) === stopOf(existing)
   const trailedTo =
     existing?.side === side && existing.currentSl !== existing.initialSl
       ? existing.currentSl.toFixed(decimals)
       : null
-  const goesBack = trailedTo !== null && slNum === existing?.initialSl
+  const goesBack = trailedTo !== null && !isSameStop && slNum === existing?.initialSl
 
   // Desktop: an entry of 0 would start trailing a long at once.
   const entry = [entryPrice, ltp, existing?.entry].find((price) => price != null && price > 0)
 
   const handleSave = async () => {
     if (!leg || entry === undefined) return
-    const sl = Number(stoploss)
-    if (!Number.isFinite(sl) || sl <= 0) return
+    if (!Number.isFinite(slNum) || slNum <= 0) return
     if (quantity <= 0) return
     // Block wrong-side stop/target (immediate exit) and an inert trailing config.
     if (directionError || targetError || trailingError) return
-    const step = Number(trailingStep)
     const tgt = Number(targetPrice)
+    const trail = isSameStop ? {} : { highestPrice: entry, lowestPrice: entry, currentSl: slNum }
     setSaving(true)
     // Reset in finally: a save that throws must not leave Save disabled.
     let saved = false
@@ -149,15 +164,10 @@ export function SetSLDialog({
         symbol: leg.symbol,
         exchange: leg.exchange,
         product,
-        side,
         entry,
         quantity,
-        initialSl: sl,
-        trailingEnabled,
-        trailingStep: Number.isFinite(step) && step > 0 ? step : 0,
-        highestPrice: entry,
-        lowestPrice: entry,
-        currentSl: sl,
+        ...stop,
+        ...trail,
         target: Number.isFinite(tgt) && tgt > 0 ? tgt : 0,
         active: true,
       })
@@ -222,6 +232,11 @@ export function SetSLDialog({
               className={cn(FIGURE_INPUT, fieldError(directionError))}
             />
             {directionError && <p className="text-xs leading-4 text-loss">{directionError}</p>}
+            {trailedTo !== null && isSameStop && (
+              <p className="text-xs leading-4 text-text-2">
+                It has trailed to {trailedTo} and stays there when you change only the target.
+              </p>
+            )}
             {goesBack && (
               <p role="alert" className="text-xs leading-4 text-foreground">
                 Saving puts the stop-loss back from {trailedTo} to {slNum.toFixed(decimals)}, the

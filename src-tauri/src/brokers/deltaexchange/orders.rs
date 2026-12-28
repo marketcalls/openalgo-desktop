@@ -1,8 +1,11 @@
 //! Orders, books and leverage (web `api/order_api.py`).
 
-use super::mapping::{self, DeltaFill, DeltaOrder, DeltaPosition, RawPosition, WalletBalance};
+use super::mapping::{
+    self, DeltaFill, DeltaOrder, DeltaPosition, RawPosition, WalletBalance, EXCHANGE,
+};
 use super::DeltaBroker;
 use crate::brokers::common::book_read::{self, Book};
+use crate::brokers::common::book_span::Span;
 use crate::brokers::common::mapping::{Action, Exchange, PriceType, Product, Validity};
 use crate::brokers::common::position_read::unread;
 use crate::brokers::types::*;
@@ -193,6 +196,21 @@ pub async fn get_order_book(b: &DeltaBroker, auth: &AuthToken) -> Result<Vec<Ord
         .collect())
 }
 
+/// The first page of a list, and whether there are more.
+async fn first_page<T: serde::de::DeserializeOwned>(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+    path: &str,
+    params: &[(&str, String)],
+) -> Result<(Vec<T>, bool)> {
+    let env = b
+        .signed_envelope(auth, Method::GET, path, params, None)
+        .await?;
+    let next = env.meta.get("after").and_then(Value::as_str);
+    let more = next.is_some_and(|after| !after.is_empty());
+    Ok((super::decode_result(env, path)?, more))
+}
+
 /// `get_order_book` with exact sizes: every working order, whatever day
 /// it was placed, plus the orders placed or ended today. The web keeps
 /// those placed today only, so a stop still working at Delta leaves its
@@ -201,30 +219,35 @@ pub async fn get_order_book_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Order>>> {
-    let open: Vec<DeltaOrder> = b
-        .signed(
-            auth,
-            Method::GET,
-            "/v2/orders",
-            &[("state", "open".into())],
-            None,
-        )
-        .await?;
-    let history: Vec<DeltaOrder> = b
-        .signed(auth, Method::GET, "/v2/orders/history", &[], None)
-        .await?;
-    let today = mapping::ist_date(b.now());
-    let ended = history.into_iter().filter(|o| {
-        mapping::is_on_ist_day(&o.created_at, today) || mapping::is_on_ist_day(&o.updated_at, today)
-    });
+    Ok(order_book(b, auth, Span::Today).await?.rows)
+}
+
+/// That book, with what ended in `span`. It is not whole while there are more
+/// open orders than the first page has, or the first page of the ended ones does
+/// not reach back past today's. As proof that is far enough too: with more than
+/// a page of them a day no book would ever be whole.
+pub async fn order_book(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+    span: Span,
+) -> Result<Proof<ExactRow<Order>>> {
+    let state = [("state", "open".to_string())];
+    let (open, more_open) = first_page::<DeltaOrder>(b, auth, "/v2/orders", &state).await?;
+    let (mut ended, more_ended) =
+        first_page::<DeltaOrder>(b, auth, "/v2/orders/history", &[]).await?;
+    let now = b.now() * 1000;
+    let times = |o: &DeltaOrder| [&o.created_at, &o.updated_at].map(|at| mapping::utc_ms(at));
+    let reaches_back = ended
+        .iter()
+        .any(|o| Span::Today.begins_after(now, &times(o)));
+    let whole = !more_open && (!more_ended || reaches_back);
+    ended.retain(|o| span.has(now, &times(o)));
     let symbols = b.resolver();
     let mut seen = HashSet::new();
-    Ok(open
-        .into_iter()
-        .chain(ended)
-        .filter(|o| seen.insert(o.composite_id()))
-        .map(|o| mapping::map_order_exact(&o, symbols))
-        .collect())
+    let rows = open.into_iter().chain(ended);
+    let rows = rows.filter(|o| seen.insert(o.composite_id()));
+    let rows = rows.map(|o| mapping::map_order_exact(&o, symbols));
+    Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
 }
 
 /// Today's fills (web `get_trade_book`).
@@ -241,14 +264,27 @@ pub async fn get_trade_book_exact(
     b: &DeltaBroker,
     auth: &AuthToken,
 ) -> Result<Vec<ExactRow<Trade>>> {
-    let fills: Vec<DeltaFill> = b.signed(auth, Method::GET, "/v2/fills", &[], None).await?;
-    let today = mapping::ist_date(b.now());
-    let symbols = b.resolver();
-    Ok(fills
+    Ok(trade_book(b, auth, Span::Today).await?.rows)
+}
+
+/// That book, with the trades of `span`: it is not whole while the first page
+/// does not reach back past today's ([`order_book`]).
+pub async fn trade_book(
+    b: &DeltaBroker,
+    auth: &AuthToken,
+    span: Span,
+) -> Result<Proof<ExactRow<Trade>>> {
+    let (mut fills, more) = first_page::<DeltaFill>(b, auth, "/v2/fills", &[]).await?;
+    let now = b.now() * 1000;
+    let time = |t: &DeltaFill| [mapping::utc_ms(&t.created_at)];
+    let reaches_back = fills
         .iter()
-        .filter(|t| mapping::is_on_ist_day(&t.created_at, today))
-        .map(|t| mapping::map_trade_exact(t, symbols))
-        .collect())
+        .any(|t| Span::Today.begins_after(now, &time(t)));
+    let whole = !more || reaches_back;
+    fills.retain(|t| span.has(now, &time(t)));
+    let symbols = b.resolver();
+    let rows = fills.iter().map(|t| mapping::map_trade_exact(t, symbols));
+    Ok(Proof::read(rows.collect(), whole, &[EXCHANGE]))
 }
 
 /// Derivative positions plus spot wallet balances (web `get_positions`).

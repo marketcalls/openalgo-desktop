@@ -11,10 +11,11 @@
 //! * running Live OpenScript runs;
 //! * active Live scalping stops;
 //! * uncertain placements (LOG-08): strategy orders still `unconfirmed`,
-//!   scalping exit orders without a definite answer, OpenScript orders
-//!   still `unconfirmed`, scalping page orders still unconfirmed
-//!   (`scalping::unconfirmed`), and scalping exit attempts that cannot be
-//!   read back (counted, never assumed settled);
+//!   orders of a scalping leg (its exits and the page's own) without a
+//!   definite answer, those an earlier version recorded
+//!   (`scalping::unconfirmed`), OpenScript orders still `unconfirmed`, and
+//!   scalping legs whose orders cannot be read back (counted, never assumed
+//!   settled);
 //! * partially filled exits still working.
 //!
 //! Live only (Sandbox runs keep running on the new broker's quotes).
@@ -27,7 +28,7 @@
 
 use crate::error::Result;
 use crate::scalping::monitor::{ChildState, ExitAttempt};
-use crate::scalping::store::MODE_LIVE;
+use crate::scalping::store::{SlState, MODE_LIVE};
 use crate::services::broker_switch::{SwitchBlockers, SwitchGuard};
 use crate::services::live_owner::LiveOwner;
 use crate::state::AppState;
@@ -72,14 +73,29 @@ fn held_brokers(state: &AppState) -> Result<Vec<String>> {
             hold(&run.destination.owner);
         }
     }
-    for sl in state.scalping.store.active_sl(Some(MODE_LIVE))? {
-        hold(&sl.owner);
+    for sl in state.scalping.store.open_legs(MODE_LIVE, state.now())? {
+        match exit_orders(&sl) {
+            // No stop, only exit orders: they need their broker while one
+            // of them may fill. Ones that cannot be read may too.
+            Some(Ok(a)) if !sl.is_active => {
+                if a.may_fill(state.now()) {
+                    hold(a.owner.as_ref().unwrap_or(&sl.owner));
+                }
+            }
+            _ => hold(&sl.owner),
+        }
     }
     Ok(held.into_iter().collect())
 }
 
 fn n(v: usize) -> u32 {
     u32::try_from(v).unwrap_or(u32::MAX)
+}
+
+/// The exit orders recorded on a leg's row, if any.
+fn exit_orders(sl: &SlState) -> Option<serde_json::Result<ExitAttempt>> {
+    let text = sl.exit_attempt.as_deref().filter(|t| !t.trim().is_empty());
+    text.map(serde_json::from_str)
 }
 
 fn working(status: &str) -> bool {
@@ -130,13 +146,16 @@ pub fn open_live_obligations(state: &AppState, broker_id: &str) -> Result<OpenOb
         .filter(|r| r.mode == RunMode::Live)
         .count());
 
-    // Scalping: active Live stops, and the exit orders recorded on them.
-    for sl in state.scalping.store.active_sl(Some(MODE_LIVE))? {
-        o.scalping_stops += 1;
-        let Some(text) = sl.exit_attempt.as_deref().filter(|t| !t.trim().is_empty()) else {
+    // Scalping: active Live stops, and the exit orders recorded with a stop
+    // or, for a Close or a stop removed since, without one. Nothing on an
+    // expired contract: it protects nothing and no order of it can fill.
+    for sl in state.scalping.store.open_legs(MODE_LIVE, state.now())? {
+        o.scalping_stops += u32::from(sl.is_active);
+        let Some(orders) = exit_orders(&sl) else {
             continue;
         };
-        match serde_json::from_str::<ExitAttempt>(text) {
+        match orders {
+            Ok(a) if !sl.is_active && !a.may_fill(state.now()) => {}
             Ok(a) => {
                 o.uncertain_placements += n(a
                     .children
@@ -171,7 +190,7 @@ pub fn open_live_obligations(state: &AppState, broker_id: &str) -> Result<OpenOb
     o.uncertain_placements += u32::try_from(unconfirmed.max(0)).unwrap_or(u32::MAX);
     o.partial_exits += u32::try_from(partial.max(0)).unwrap_or(u32::MAX);
 
-    // Orders from the scalping page the broker did not confirm.
+    // Orders of the scalping page that an earlier version recorded.
     let page: i64 = conn.query_row(
         "SELECT COUNT(*) FROM scalping_unconfirmed WHERE status = 'unconfirmed' AND mode = ?1",
         [MODE_LIVE],

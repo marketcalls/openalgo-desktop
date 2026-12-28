@@ -2,8 +2,8 @@
  * The scalping page on a real position book: a Live broker sends its average
  * price as text, every request says which mode the page showed, a row comes
  * only from a book of that mode read since the page has shown it, a list that
- * has not been read is not known, and a row's Close is sent once while it has
- * no answer.
+ * has not been read is not known, a row's Close is sent once while it has no
+ * answer, and a row says when its stop does not protect it.
  */
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -29,6 +29,7 @@ configure({ asyncUtilTimeout: 5_000 })
 const CE = 'NIFTY28OCT2625000CE'
 const PE = 'NIFTY28OCT2625000PE'
 const STAY = { duration: Number.POSITIVE_INFINITY }
+const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
 
 const scalping = vi.hoisted(() => ({
   getAllUnderlyings: vi.fn(),
@@ -74,6 +75,21 @@ vi.mock('@/hooks/useOrderEventRefresh', () => ({
     if (!on.includes('scalping_sl_update')) events.readBooks = refresh
   },
 }))
+/** The app's Socket.IO connection, with which the server tells of events. */
+const socket = vi.hoisted(() => {
+  const heard = new Map<string, Set<(payload?: unknown) => void>>()
+  const of = (event: string) => heard.get(event) ?? heard.set(event, new Set()).get(event)
+  return {
+    on: (event: string, handler: () => void) => of(event)?.add(handler),
+    off: (event: string, handler: () => void) => of(event)?.delete(handler),
+    tell: (event: string, payload?: unknown) => {
+      for (const handler of [...(of(event) ?? [])]) handler(payload)
+    },
+  }
+})
+vi.mock('@/components/socket/SocketProvider', () => ({
+  useSocketContext: () => ({ socket, playAlertSound: () => {} }),
+}))
 vi.mock('@/components/scalping/ScalpChart', () => ({ ScalpChart: () => null }))
 vi.mock('@/utils/toast', () => ({ showToast: toast }))
 vi.mock('@/stores/authStore', () => {
@@ -107,6 +123,29 @@ const held = (quantity: number, over: object = {}) => ({
   pnl: 102,
   ...over,
 })
+
+/** A stop of 95 on a long of 75, as OpenAlgo lists it. */
+const stop = (over: object = {}) => ({
+  symbol: CE,
+  exchange: 'NFO',
+  product: 'NRML',
+  mode: 'live',
+  side: 'BUY',
+  entry_price: 100,
+  quantity: 75,
+  initial_sl: 95,
+  trailing_enabled: false,
+  trailing_step: 0,
+  highest_price: 100,
+  lowest_price: 100,
+  current_sl: 95,
+  target: 0,
+  is_active: true,
+  watched: true,
+  ...over,
+})
+const nowStopped = (...stops: unknown[]) =>
+  scalping.getSLStates.mockImplementation(async () => ({ ...ok(stops), mode: stored }))
 
 /** A trade of today as the trade book gives it. */
 const fill = (symbol: string, action: string, quantity: number, average_price: string) => ({
@@ -169,12 +208,6 @@ async function showPage(cache: QueryClient) {
   return page
 }
 
-async function predefinedStop(points: string) {
-  const box = screen.getByTitle('Auto stop-loss on every entry')
-  await userEvent.click(within(box).getByRole('checkbox'))
-  await userEvent.type(within(box).getByRole('spinbutton'), points)
-}
-
 const press = async (name: RegExp | string) =>
   userEvent.click(await screen.findByRole('button', { name }))
 
@@ -201,7 +234,7 @@ beforeEach(() => {
     underlying_exchange: 'NSE_INDEX',
   })
   nowTracked(CE)
-  scalping.getSLStates.mockImplementation(async () => ({ ...ok([]), mode: stored }))
+  nowStopped()
   scalping.placeOrder.mockResolvedValue({ status: 'success', orderid: '1', mode: 'live' })
   scalping.saveSL.mockImplementation(async (sl: object) => ok(sl))
   trading.getOrders.mockImplementation(async () => book({ orders: [] }))
@@ -255,10 +288,43 @@ describe('A Live position', () => {
   })
 })
 
+// Nubra has one word for a carried position: it takes NRML and shows CNC.
+describe('A carried position that the broker shows as CNC', () => {
+  it('is listed as the NRML one, with its stop, its quantity and its Close', async () => {
+    nowStopped(stop())
+    trading.getTrades.mockImplementation(async () =>
+      book([{ ...fill(CE, 'BUY', 75, '83.74'), product: 'CNC' }])
+    )
+    await openPage([held(75, { product: 'CNC' })])
+    // One row, of the fills and the position together, with the stop's level.
+    expect(await screen.findAllByRole('button', { name: 'Close' })).toHaveLength(1)
+    expect(await screen.findByText('95.00')).toBeInTheDocument()
+    await press('Edit')
+    const dialog = await screen.findByRole('dialog')
+    expect(within(dialog).getByText('Qty').parentElement).toHaveTextContent('Qty75')
+    await userEvent.keyboard('{Escape}')
+    scalping.closeLeg.mockResolvedValue({ status: 'success' })
+    await press('Close')
+    await waitFor(() => expect(scalping.closeLeg).toHaveBeenCalledTimes(1))
+    // The product that OpenAlgo sends, and has the stop under.
+    expect(scalping.closeLeg.mock.calls[0][0]).toMatchObject({
+      symbol: CE,
+      product: 'NRML',
+      action: 'SELL',
+      quantity: 75,
+    })
+  })
+
+  it('is not the intraday position of the same contract', async () => {
+    await openPage([held(75, { product: 'MIS' })])
+    expect(await screen.findByText('No positions or trades today')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Close' })).not.toBeInTheDocument()
+  })
+})
+
 describe('The mode a request is for', () => {
   const LIVE_NOW =
     'OpenAlgo is in Live mode now, and this page still showed Analyzer. Nothing was sent. Check the page and try again.'
-  const ONE_CLICK_OFF = ' One-Click is off now. Turn it on again once you have checked the page.'
   const refusal = failure(409, { message: LIVE_NOW, mode: 'live' })
 
   it('is sent with a Close, and a refusal is shown and the page follows', async () => {
@@ -342,21 +408,35 @@ describe('The mode a request is for', () => {
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith(LIVE_NOW))
   })
 
-  it('of an entry goes with its stop, and a stop that was not saved is told', async () => {
+  it('that was switched elsewhere turns One-Click off and is told', async () => {
+    bothIn('analyzer')
     await openPage()
-    await predefinedStop('5')
-    scalping.saveSL.mockRejectedValue(failure(409, { message: 'refused', mode: 'analyze' }))
-    await press(/Buy Call/)
-    await waitFor(() =>
-      expect(toast.error).toHaveBeenCalledWith(
-        `Order placed in Live mode, but OpenAlgo is in Analyzer mode now, so its stop-loss was not saved. The position in ${CE} is not protected. Switch back to Live mode and set the stop-loss from the position's row.${ONE_CLICK_OFF}`,
-        undefined,
-        STAY
-      )
+    // Telegram has switched it. The next press comes before the page is drawn again.
+    act(() => {
+      useThemeStore.getState().setAppMode('live')
+      fireEvent.keyDown(window, { key: 'ArrowUp' })
+    })
+    await pause()
+    expect(scalping.placeOrder).not.toHaveBeenCalled()
+    expect(screen.getByRole('switch', { name: 'One-Click' })).not.toBeChecked()
+    expect(toast.error).toHaveBeenCalledWith(
+      `OpenAlgo was switched to Live mode, not from this page.${ONE_CLICK_OFF}`,
+      undefined,
+      STAY
     )
-    expect(scalping.placeOrder.mock.calls[0][0]).toMatchObject({ mode: 'live' })
-    expect(scalping.saveSL.mock.calls[0][0]).toMatchObject({ mode: 'live', initial_sl: 105 })
-    expect(useThemeStore.getState().appMode).toBe('analyzer')
+  })
+
+  it('that the trader switches on this page leaves One-Click on', async () => {
+    bothIn('analyzer')
+    await openPage()
+    act(() => {
+      useThemeStore.setState({ isTogglingMode: true })
+      useThemeStore.getState().setAppMode('live')
+      useThemeStore.setState({ isTogglingMode: false })
+    })
+    await pause()
+    expect(screen.getByRole('switch', { name: 'One-Click' })).toBeChecked()
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('leaves a refusal of the sandbox itself to the message that tells of it already', async () => {
@@ -455,6 +535,8 @@ describe('The book a row comes from', () => {
     const refusal = failure(409, { message: 'OpenAlgo is in Live mode now.', mode: 'live' })
     if (refused === 'an order') {
       scalping.placeOrder.mockRejectedValueOnce(refusal)
+      // The switch the page heard of has turned it off.
+      await userEvent.click(screen.getByRole('switch', { name: 'One-Click' }))
       await press(/Buy Call/)
     } else {
       scalping.saveSL.mockRejectedValueOnce(refusal)
@@ -598,6 +680,8 @@ describe('Positions that could not be read', () => {
     new QueryClient({ defaultOptions: { queries: { retry: 1, staleTime: 60_000 } } })
   const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   const closeButton = () => screen.queryByRole('button', { name: 'Close' })
+  const shortestWait = (asked: number[]) =>
+    Math.min(...asked.slice(1).map((at, i) => at - asked[i]))
 
   /** The page, opened again while `read` fails, and the times at which it was asked. */
   async function openedAgainFailing(read: typeof trading.getPositions) {
@@ -625,8 +709,7 @@ describe('Positions that could not be read', () => {
     const { asked } = await openedAgainFailing(read)
     await pass(16_000)
     expect(asked.length).toBeGreaterThanOrEqual(3)
-    const waits = asked.slice(1).map((at, i) => at - asked[i])
-    expect(Math.min(...waits)).toBeGreaterThanOrEqual(5_000)
+    expect(shortestWait(asked)).toBeGreaterThanOrEqual(5_000)
     expect(screen.getByText(NOT_READ)).toBeInTheDocument()
     expect(closeButton()).not.toBeInTheDocument()
 
@@ -641,7 +724,7 @@ describe('Positions that could not be read', () => {
     await pass(6_000)
     expect(closeButton()).toBeInTheDocument()
     const calls = read.mock.calls.length
-    await pass(20_000)
+    await pass(12_000)
     expect(read).toHaveBeenCalledTimes(calls)
   })
 
@@ -693,8 +776,8 @@ describe('Positions that could not be read', () => {
     await pass(1_000)
     nowTracked(CE)
     await pass(10_000)
-    expect(asked).toHaveLength(3)
-    expect(Math.min(asked[1] - asked[0], asked[2] - asked[1])).toBeGreaterThanOrEqual(5_000)
+    expect(asked.length).toBeGreaterThanOrEqual(3)
+    expect(shortestWait(asked)).toBeGreaterThanOrEqual(5_000)
   })
 
   it('are the only ones that have the other lists read twice', async () => {
@@ -777,5 +860,79 @@ describe('Close on a row', () => {
     expect(scalping.closeLeg.mock.calls.map(([order]) => order.symbol)).toEqual([CE, PE])
     await act(async () => close.refuse(new Error('Network Error')))
     expect(call).toHaveAttribute('aria-disabled', 'false')
+  })
+})
+
+describe('A row whose stop does not protect it', () => {
+  it('says Not watched while no price reaches the stop', async () => {
+    nowStopped(stop({ watched: false }))
+    await openPage([held(75)])
+    expect(await screen.findByText('Not watched')).toBeInTheDocument()
+  })
+
+  it('says On hold, and for which order, while the stop sends nothing beside it', async () => {
+    nowStopped(stop({ waits_for: 'order 2612280001' }))
+    await openPage([held(75)])
+    expect(await screen.findByText('On hold')).toBeInTheDocument()
+    expect(screen.getByText(/while order 2612280001 may still close/)).toBeInTheDocument()
+  })
+
+  it.each([
+    ['retrying', 'Trying again'],
+    ['needs_you', 'Needs you'],
+    ['needs_you_retrying', 'Needs you, trying again'],
+  ] as const)('says of an exit that has not got through (%s)', async (exit_state, title) => {
+    const exit_message = 'The last exit did not get through: No margin.'
+    nowStopped(stop({ exit_state, exit_message }))
+    await openPage([held(75)])
+    expect(await screen.findByText(title)).toBeInTheDocument()
+    expect(screen.getByText(exit_message)).toBeInTheDocument()
+  })
+
+  it('says Wrong side when the stop is for a short and a long is held', async () => {
+    nowStopped(stop({ side: 'SELL', initial_sl: 115, current_sl: 115 }))
+    await openPage([held(75)])
+    expect(await screen.findByText('Wrong side')).toBeInTheDocument()
+  })
+
+  it.each([undefined, null])('says Not known when nobody has said (%s)', async (watched) => {
+    nowStopped(stop({ watched }))
+    await openPage([held(75)])
+    expect(await screen.findByText('Not known')).toBeInTheDocument()
+    // Asked again soon, as no event tells of it.
+    nowStopped(stop())
+    await waitFor(() => expect(screen.queryByText('Not known')).not.toBeInTheDocument())
+    expect(screen.getByText('95.00')).toBeInTheDocument()
+  })
+})
+
+describe('The position book', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  // An order from the page takes what is held before it from the last read, so
+  // that it does not have to wait for the broker.
+  it('is read again every 20 seconds while the page is open', async () => {
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    await openPage([held(75)])
+    const reads = trading.getPositions.mock.calls.length
+    await pass(20_000)
+    expect(trading.getPositions).toHaveBeenCalledTimes(reads + 1)
+    await pass(20_000)
+    expect(trading.getPositions).toHaveBeenCalledTimes(reads + 2)
+  })
+
+  it('is read again once a stop is gone because its position is flat', async () => {
+    nowStopped(stop())
+    await openPage([held(75)])
+    await screen.findByText('95.00')
+    const reads = trading.getPositions.mock.calls.length
+    act(() => socket.tell('scalping_sl_update', { symbol: CE, cleared: false }))
+    await pause()
+    expect(trading.getPositions).toHaveBeenCalledTimes(reads)
+    act(() => socket.tell('scalping_sl_update', { symbol: CE, cleared: true }))
+    await waitFor(() => expect(trading.getPositions).toHaveBeenCalledTimes(reads + 1))
   })
 })

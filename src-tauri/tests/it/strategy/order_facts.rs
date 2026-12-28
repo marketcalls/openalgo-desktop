@@ -11,7 +11,7 @@ use openalgo_desktop_lib::services::order_reconciler::ENTRIES_PAUSED;
 use openalgo_desktop_lib::strategy::dispatch::RunMode;
 use std::time::Duration;
 
-fn broker_order(id: &str, action: &str, qty: i32, status: &str, price: f64) -> Order {
+pub(super) fn broker_order(id: &str, action: &str, qty: i32, status: &str, price: f64) -> Order {
     Order {
         order_id: id.into(),
         exchange_order_id: None,

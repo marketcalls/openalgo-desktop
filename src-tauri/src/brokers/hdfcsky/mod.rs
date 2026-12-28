@@ -411,6 +411,10 @@ impl Broker for HdfcSkyBroker {
         orders::get_order_book_tagged(self, auth).await
     }
 
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        orders::orders_as_proof(self, auth).await
+    }
+
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>> {
         orders::get_trade_book(self, auth).await
     }

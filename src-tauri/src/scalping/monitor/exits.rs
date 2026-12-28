@@ -1,55 +1,132 @@
-//! Exits: the worker a breach starts, placing the exit's child orders
-//! (only what was neither filled nor is still working), recording the
-//! attempt on the stop's row, and clearing the stop.
+//! Exits: the worker a breach starts and clearing the stop. The orders
+//! themselves go out through `sending`, as a Close's do.
 
+use super::closing::Claim;
+use super::reconcile::may_turn_back;
+use super::rest::TRIED_AGAIN;
+use super::sending::{Halt, Sending};
+use super::telling::{taker, waiting_part};
 use super::{
-    child_key, chunks, exit_chunk, run_mode, ChildState, ExitAttempt, ExitChild, ExitOutcome,
-    Flatness, Gen, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS, SCALPING_STRATEGY, SL_UPDATE_EVENT,
+    chunks, due, exit_chunk, run_mode, slkey, Due, ExitAttempt, ExitOutcome, Flatness, Gen, Inner,
+    LegPosition, RiskMonitor, SentBy, BOOK_LAG_GRACE_MS, SL_UPDATE_EVENT,
 };
 use crate::risk::BreachReason;
-use crate::scalping::store::{SlState, MODE_LIVE};
+use crate::scalping::store::{ExitLeg, SlState, SlUpsert, MODE_LIVE};
 use crate::services::live_owner::LiveOwner;
-use crate::strategy::dispatch::{DispatchResult, OrderPayload, RunMode};
 use crate::strategy::tick_feed::Key;
+use chrono::{DateTime, Utc};
 use serde_json::json;
 use std::sync::Arc;
 
-/// The order's state after the broker's answer: working when accepted,
-/// unconfirmed when it may be at the broker (never sent again until the
-/// order reconciler settles it, LOG-08), none when refused.
-fn answer_state(r: &DispatchResult) -> Option<ChildState> {
-    if r.ok {
-        Some(ChildState::Working)
-    } else if r.uncertain {
-        Some(ChildState::Unconfirmed)
+/// Zero rows this far apart do not count together: the position may have
+/// been opened and closed in between.
+const ZERO_GAP_MS: i64 = 120_000;
+
+/// A stop's exit, decided and ready to be sent.
+struct Decided {
+    leg: ExitLeg,
+    /// The signed position it was decided on.
+    net: i64,
+    /// The leg's record it was decided on, and whether a new one begins.
+    known: Option<ExitAttempt>,
+    anew: bool,
+    parts: Vec<i64>,
+}
+
+/// The zero rows read for a leg, for one saved stop or for none.
+pub(super) struct ZeroRows {
+    gen: Option<Gen>,
+    first: DateTime<Utc>,
+    last: DateTime<Utc>,
+}
+
+/// Whether the stop is a short position's.
+pub(super) fn protects_short(sl: &SlState) -> bool {
+    sl.side.eq_ignore_ascii_case("SELL")
+}
+
+/// The side of the position the stop protects: 1 long, -1 short.
+pub(super) fn protected_side(sl: &SlState) -> i64 {
+    if protects_short(sl) {
+        -1
     } else {
-        None
+        1
     }
 }
 
-/// An exit order that was sent and is not answered yet. It ends when this is
-/// dropped, however the exit's task ends.
-struct OnItsWay<'a> {
-    monitor: &'a RiskMonitor,
-    child: String,
+/// What became of a stop whose position is closed (`RiskMonitor::clear`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Cleared {
+    Yes,
+    /// It stays: the trader has changed it, or an order on its leg may still
+    /// open a position it protects.
+    No,
+    /// It could not be removed from the database, so it is still enforced.
+    Failed,
 }
 
-impl Drop for OnItsWay<'_> {
-    fn drop(&mut self) {
-        self.monitor.inner.lock().on_their_way.remove(&self.child);
+impl Inner {
+    /// Notes a zero row of the leg, or that it is none any more, and answers
+    /// whether it is still too new (`RiskMonitor::zero_row_too_new`).
+    pub(super) fn zero_row(
+        &mut self,
+        key: &str,
+        gen: Option<Gen>,
+        zero_row: bool,
+        now: DateTime<Utc>,
+    ) -> bool {
+        if !zero_row {
+            self.zero_since.remove(key);
+            return false;
+        }
+        // Zero for an earlier stop, or long ago, says nothing about the
+        // position this stop protects now.
+        let first = match self.zero_since.get(key) {
+            Some(z) if z.gen == gen && (now - z.last).num_milliseconds() < ZERO_GAP_MS => z.first,
+            _ => now,
+        };
+        let last = now;
+        self.zero_since
+            .insert(key.to_string(), ZeroRows { gen, first, last });
+        (now - first).num_milliseconds() < BOOK_LAG_GRACE_MS
+    }
+
+    /// Whether the stop `gen` of a leg whose position is closed goes, and
+    /// then whether the leg's orders stay. None: it stays. A replacement is
+    /// never touched, nor the stop while an order on it may still fill, the
+    /// page's own included, or one filled so lately that the position book may
+    /// not show it yet. The orders go with the stop, unless the position book
+    /// may yet show a position they have closed, which a Close would sell
+    /// again, or does not show yet what they left: the next order would begin
+    /// on a position that is not there.
+    pub(super) fn lets_go(&self, key: &str, gen: Gen, now: DateTime<Utc>) -> Option<bool> {
+        let stop = self.states.get(key).filter(|l| l.gen == gen)?;
+        let side = protected_side(&stop.sl);
+        let sent = self.attempts.get(key).map(|e| &e.attempt);
+        let goes = !sent.is_some_and(|a| !a.ended() || a.unseen(side, now));
+        let unseen_yet = |a: &ExitAttempt| a.expected() != Some(0) && !a.had_time(now);
+        goes.then(|| sent.is_some_and(|a| may_turn_back(a, now) || unseen_yet(a)))
     }
 }
 
 impl RiskMonitor {
     pub(super) async fn run_exit(
         self: Arc<Self>,
-        key: String,
+        // Given back when this ends, after the clear: no price in between
+        // can send a second exit for a leg that was just closed.
+        claim: Claim,
         gen: Gen,
         sl: SlState,
         reason: Option<BreachReason>,
         ltp: f64,
     ) {
-        let outcome = self.execute_exit(&key, gen, &sl).await;
+        let key = claim.key().to_string();
+        let decided = self.decide_exit(&claim, gen, &sl).await;
+        self.tell_reached(&key, gen, &sl);
+        let outcome = match decided {
+            Ok(exit) => self.send_decided(&claim, gen, &sl, exit).await,
+            Err(nothing_to_send) => nothing_to_send,
+        };
         let why = match reason {
             Some(BreachReason::Target) => "target",
             _ => "stop loss",
@@ -61,12 +138,13 @@ impl RiskMonitor {
                     why,
                     sl.symbol
                 );
-                self.clear(&key, gen, &sl).await;
+                self.clear_closed(&key, gen, &ExitLeg::of(&sl)).await;
             }
             ExitOutcome::Placed {
                 orders,
                 unconfirmed,
             } => {
+                self.inner.lock().exit_sent(&key);
                 tracing::info!(
                     "Scalping {} exit for {} sent in {} order(s) near {:.2} ({} unconfirmed); the stop stays until the position is flat",
                     why,
@@ -84,7 +162,8 @@ impl RiskMonitor {
                 );
             }
             ExitOutcome::Refused(msg) => {
-                tracing::error!(
+                self.inner.lock().note_problem(&key, msg);
+                tracing::warn!(
                     "Scalping {} exit for {} was refused and the position is still open; it stays protected and will be retried: {}",
                     why,
                     sl.symbol,
@@ -93,21 +172,20 @@ impl RiskMonitor {
             }
             ExitOutcome::Stale => {
                 tracing::info!(
-                    "Scalping {} for {} was changed while its exit was being decided; nothing was sent",
+                    "Scalping {} for {}: the stop was changed, or you pressed Close or placed an order, while its exit was being decided; the stop sent nothing",
                     why,
                     sl.symbol
                 );
-                // Nothing went out: the new stop decides without a cooldown.
-                self.inner.lock().last_exit.remove(&key);
+                // Nothing went out: what is there now decides without a
+                // cooldown.
+                self.inner.lock().tries.remove(&key);
             }
         }
-        // Release the claim only after the clear, so no tick in between can
-        // send a second exit for a leg that was just closed.
-        self.inner.lock().inflight.remove(&key);
+        drop(claim);
     }
 
-    /// A position the book does not show: while exit orders still work the
-    /// reconciler follows them; otherwise the leg is not flat on the book's
+    /// A position the book does not show: while orders of the leg may still
+    /// fill the reconciler follows them; otherwise the leg is not flat on the book's
     /// word alone (an empty or lagging book right after an entry, a stale
     /// zero row, an unreadable row) and stays protected.
     fn unknown_position(
@@ -117,7 +195,8 @@ impl RiskMonitor {
         unreadable: bool,
         known: Option<&ExitAttempt>,
     ) -> ExitOutcome {
-        if known.is_some_and(ExitAttempt::working) {
+        if known.is_some_and(|a| !a.ended()) {
+            self.ask_for_a_pass();
             return ExitOutcome::Waiting;
         }
         self.alert_once(
@@ -133,215 +212,14 @@ impl RiskMonitor {
         ExitOutcome::Refused("The position book does not show this position yet".into())
     }
 
-    /// A zero row with no exit orders of this leg is flat only once the book
-    /// has shown zero for BOOK_LAG_GRACE_MS: right after an entry the book
-    /// can still carry an earlier, closed row of the same contract at zero
-    /// (review P1-4). True while that grace runs; any other row resets it.
-    fn zero_row_too_new(&self, key: &str, zero_row: bool) -> bool {
-        if !zero_row {
-            self.inner.lock().zero_since.remove(key);
-            return false;
-        }
+    /// A leg read as flat that this stop's own exit orders did not close is
+    /// flat only once the book has shown it so for BOOK_LAG_GRACE_MS: right
+    /// after an entry the book can still carry an earlier, closed row of the
+    /// same contract at zero (review P1-4). True while that grace runs; any
+    /// other row resets it.
+    pub(super) fn zero_row_too_new(&self, key: &str, gen: Option<Gen>, zero_row: bool) -> bool {
         let now = self.clock.now();
-        let first = *self
-            .inner
-            .lock()
-            .zero_since
-            .entry(key.to_string())
-            .or_insert(now);
-        (now - first).num_milliseconds() < BOOK_LAG_GRACE_MS
-    }
-
-    /// How much to exit now and the attempt it continues, decided on the
-    /// stop this exit was claimed for and only that one (LOG-06: the
-    /// trader may have edited or replaced it meanwhile); or the outcome
-    /// when nothing is to be sent.
-    fn exit_quantity(
-        &self,
-        key: &str,
-        gen: Gen,
-        net: i64,
-    ) -> Result<(i64, Option<ExitAttempt>), ExitOutcome> {
-        let now = self.clock.now();
-        let attempt = {
-            let inner = self.inner.lock();
-            if inner.states.get(key).map(|l| l.gen) != Some(gen) {
-                return Err(ExitOutcome::Stale);
-            }
-            inner.attempts.get(key).cloned()
-        };
-        Ok(match attempt {
-            Some(a) => {
-                let same_side = a.net0.signum() == net.signum();
-                if net == 0 {
-                    if a.working() {
-                        // The book is ahead of the order book: let the
-                        // reconciler see the children end.
-                        return Err(ExitOutcome::Waiting);
-                    }
-                    // `flatness` already refused a zero that the exit
-                    // orders did not make.
-                    return Err(ExitOutcome::Flat);
-                }
-                let left = a.unexited();
-                if left > 0 && same_side {
-                    (left.min(net.abs()), Some(a))
-                } else if a.working() {
-                    return Err(ExitOutcome::Waiting);
-                } else if same_side
-                    && a.settled_at
-                        .is_some_and(|t| (now - t).num_milliseconds() < BOOK_LAG_GRACE_MS)
-                {
-                    // Every exit filled; the position book has not caught up.
-                    return Err(ExitOutcome::Waiting);
-                } else {
-                    // The book has had time (or the position changed side):
-                    // it is the position to protect now.
-                    (net.abs(), None)
-                }
-            }
-            None => {
-                if net == 0 {
-                    return Err(ExitOutcome::Flat);
-                }
-                (net.abs(), None)
-            }
-        })
-    }
-
-    /// Writes an exit order into the attempt before it is sent, as an
-    /// order with no answer yet: a quit or crash while it is in flight
-    /// leaves it unconfirmed and looked up in the book, never forgotten and
-    /// sent again (review P2-5). Answers its index, or the refusal when it
-    /// could not be saved (it is then not sent).
-    async fn remember_child(
-        &self,
-        key: &str,
-        sl: &SlState,
-        a: &mut ExitAttempt,
-        (action, q, net): (&str, i64, i64),
-        first: bool,
-    ) -> Result<usize, String> {
-        let pending = ExitChild {
-            order_id: None,
-            client_tag: None,
-            action: action.to_string(),
-            qty: q,
-            filled: 0,
-            state: ChildState::Unconfirmed,
-            placed_at: self.clock.now(),
-            net_before: Some(net),
-        };
-        a.children.push(pending.clone());
-        a.settled_at = None;
-        let idx = a.children.len() - 1;
-        let (_, saved) = self
-            .update_attempt(key, sl.id, |slot| match slot {
-                Some(c) if c.id == a.id => {
-                    c.children.push(pending);
-                    c.settled_at = None;
-                }
-                _ => *slot = Some(a.clone()),
-            })
-            .await;
-        if !saved {
-            // Not sent: it could not be remembered.
-            a.children.pop();
-            self.update_attempt(key, sl.id, |slot| {
-                if let Some(c) = slot.as_mut().filter(|c| c.id == a.id) {
-                    if c.children.len() == idx + 1 && c.children[idx].order_id.is_none() {
-                        c.children.pop();
-                    }
-                }
-            })
-            .await;
-            self.alert_once(
-                key,
-                "persist",
-                format!(
-                    "Scalping stop for {}: its exit could not be saved, so {} was not sent. The stop stays; check the disk and the app's data folder, then check the order book at the broker.",
-                    sl.symbol,
-                    if first { "it" } else { "the rest of it" }
-                ),
-            );
-            return Err("The exit could not be saved before sending".into());
-        }
-        Ok(idx)
-    }
-
-    /// The exit order `child` is on its way until the answer is dropped.
-    fn send_off(&self, child: String) -> OnItsWay<'_> {
-        self.inner.lock().on_their_way.insert(child.clone());
-        OnItsWay {
-            monitor: self,
-            child,
-        }
-    }
-
-    /// Records the broker's answer on the order, in the row and in memory;
-    /// a definite refusal never reached the broker, so that order is
-    /// removed. Answers whether the row was written.
-    async fn record_answer(
-        &self,
-        key: &str,
-        row_id: i64,
-        a: &mut ExitAttempt,
-        idx: usize,
-        (state, r): (Option<ChildState>, &DispatchResult),
-    ) -> bool {
-        let order_id = r.broker_order_id.clone().filter(|i| !i.is_empty());
-        let tag = r.client_tag.clone();
-        // The answer goes onto that order, as it stands now (a reconcile
-        // pass may already have found it in the book).
-        let apply = |ch: &mut ExitChild| {
-            let Some(st) = state else {
-                return;
-            };
-            if ch.order_id.is_none() {
-                ch.order_id = order_id.clone();
-            }
-            if ch.client_tag.is_none() {
-                ch.client_tag = tag.clone();
-            }
-            if ch.state == ChildState::Unconfirmed && ch.order_id.is_some() {
-                ch.state = st;
-            }
-        };
-        let (_, saved) = self
-            .update_attempt(key, row_id, |slot| {
-                if let Some(c) = slot.as_mut().filter(|c| c.id == a.id) {
-                    match state {
-                        // A definite refusal never reached the broker.
-                        None => {
-                            if c.children.len() == idx + 1 && c.children[idx].order_id.is_none() {
-                                c.children.pop();
-                            }
-                        }
-                        Some(_) => {
-                            if let Some(ch) = c.children.get_mut(idx) {
-                                apply(ch);
-                            }
-                        }
-                    }
-                }
-            })
-            .await;
-        match state {
-            None => {
-                a.children.pop();
-            }
-            Some(_) => {
-                if let Some(ch) = a.children.get_mut(idx) {
-                    apply(ch);
-                }
-            }
-        }
-        if state != Some(ChildState::Unconfirmed) {
-            // Accepted or refused: that the book did not show it on its way
-            // says nothing now, and the trader has nothing to decide.
-            self.absence.forget(&child_key(key, &a.id, idx));
-        }
-        saved
+        self.inner.lock().zero_row(key, gen, zero_row, now)
     }
 
     /// Exit orders were sent but could not be saved: the trader is told,
@@ -358,11 +236,70 @@ impl RiskMonitor {
         );
     }
 
+    /// The position is on the other side than the stop protects (the trader
+    /// turned it, or closed it and opened the opposite one): an exit would
+    /// close a position this stop was never set for. Told once per saved
+    /// stop.
+    pub(super) fn tell_other_side(&self, key: &str, gen: Gen, sl: &SlState, net: i64) {
+        let side = |short: bool| if short { "short" } else { "long" };
+        self.alert_once(
+            key,
+            &format!("other_side {}", gen.1),
+            format!(
+                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit is sent for it, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
+                sl.symbol,
+                sl.exchange,
+                side(protects_short(sl)),
+                net.abs(),
+                side(net < 0)
+            ),
+        );
+    }
+
+    /// Why the stop `u` the trader saves now is refused: orders followed here
+    /// have just closed or turned the position it is for. The row it was set
+    /// on is from before them, and it would take the place of the stop that
+    /// protects what is held, or is about to be.
+    pub fn stop_for_old_side(&self, u: &SlUpsert) -> Option<String> {
+        let short = |s: &str| s.eq_ignore_ascii_case("SELL");
+        let side = if u.side.as_deref().is_some_and(short) {
+            -1
+        } else {
+            1
+        };
+        let key = slkey(&u.mode, &u.symbol, &u.exchange, &u.product);
+        let now = self.clock.now();
+        let inner = self.inner.lock();
+        let a = &inner.attempts.get(&key)?.attempt;
+        let net = a.expected().filter(|_| !a.had_time(now))?;
+        // An order under way opens a position on its side again.
+        let opens = || a.taking(-side).next().is_some();
+        let what = match net * side {
+            0 if !opens() => format!(
+                "your last order has closed the position in {}, so there is nothing for this stop to protect",
+                u.symbol
+            ),
+            ..=-1 => format!(
+                "your last order has changed the position in {} to {} {}, and this stop is for the other side",
+                u.symbol,
+                net.abs(),
+                if net < 0 { "short" } else { "long" }
+            ),
+            _ => return None,
+        };
+        Some(format!(
+            "The stop-loss was not saved: {}. Refresh the positions and set it on the row you see then.",
+            what
+        ))
+    }
+
     /// Why this leg's exit cannot be attempted now, before anything is read
     /// or sent: no session for its side, a Live stop set on another session
     /// (LOG-07), or exit orders sent earlier that could not be read back.
-    fn exit_blocked(&self, key: &str, sl: &SlState, mode: RunMode) -> Option<String> {
-        if let Err(e) = self.gateway.authorised(mode) {
+    fn exit_blocked(&self, key: &str, sl: &SlState) -> Option<String> {
+        if let Err(e) = self.gateway.authorised(run_mode(&sl.mode)) {
+            let what = format!("its exit was not sent: {}", e);
+            self.tell_not_through(key, SentBy::Stop, &e, &what);
             return Some(e);
         }
         if let Some(why) = self.owner_refusal(key, sl) {
@@ -399,13 +336,17 @@ impl RiskMonitor {
     /// become hundreds of orders.
     fn exit_orders(&self, key: &str, sl: &SlState, qty: i64) -> Result<Vec<i64>, ExitOutcome> {
         let chunk = exit_chunk(&self.symbols, &self.freeze, &sl.symbol, &sl.exchange, qty)
-            .map_err(ExitOutcome::Refused)?;
+            .map_err(|why| {
+                let what = format!("its exit of {} was not sent: {}", qty, why);
+                self.tell_not_closed(key, SentBy::Stop, &why, &what);
+                ExitOutcome::Refused(why)
+            })?;
         chunks(qty, chunk).map_err(|why| {
             self.alert_once(
                 key,
                 "too_many_orders",
                 format!(
-                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays; check the position at the broker and close it there.",
+                    "Scalping stop for {} {}: {}. That quantity is what the broker's position book shows. The stop stays. Check the position at the broker. Before you close it there, remove the stop here first.",
                     sl.symbol, sl.exchange, why
                 ),
             );
@@ -413,170 +354,315 @@ impl RiskMonitor {
         })
     }
 
-    /// Exit one leg in the mode it was opened in: read its net position,
-    /// then send whole-lot, freeze-safe MARKET orders for what is neither
-    /// filled nor still working from earlier exits of this leg.
-    pub async fn execute_exit(&self, key: &str, gen: Gen, sl: &SlState) -> ExitOutcome {
-        let mode = run_mode(&sl.mode);
-        if let Some(why) = self.exit_blocked(key, sl, mode) {
-            return ExitOutcome::Refused(why);
+    /// The leg a stop's exit is for. A Live one's orders are the session's
+    /// they go through now, whose stop it is (`owner_refusal`): the row names
+    /// no account, or another name for the same one, when it was saved before
+    /// accounts were recorded as they are now. A session that names no
+    /// account itself takes nothing away from what the row says: the books
+    /// of another account must not settle this stop (LOG-07). A row that names
+    /// no broker says nothing: without the session's name the orders on
+    /// record would count as another broker's, and be sent again.
+    fn leg_of_stop(&self, sl: &SlState) -> ExitLeg {
+        let mut leg = ExitLeg::of(sl);
+        let session = LiveOwner::active(self.gateway.as_ref());
+        let live = sl.mode == MODE_LIVE;
+        let named = |s: &LiveOwner| live && (!s.account.is_empty() || sl.owner.broker.is_empty());
+        if let Some(session) = session.filter(named) {
+            leg.owner = session;
         }
-        let known = self.inner.lock().attempts.get(key).cloned();
-        let (pos, flat) = match self.read_leg(mode, sl, known.as_ref()).await {
-            Ok(r) => r,
-            Err(msg) => return ExitOutcome::Refused(msg),
+        leg
+    }
+
+    /// Decides the exit of one leg, in the mode it was opened in: its net
+    /// position, and whole-lot, freeze-safe MARKET orders for what the orders
+    /// sent earlier neither filled nor may still fill. `Err`: nothing is to
+    /// be sent, and why.
+    async fn decide_exit(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+    ) -> Result<Decided, ExitOutcome> {
+        let key = claim.key();
+        if let Some(why) = self.exit_blocked(key, sl) {
+            return Err(ExitOutcome::Refused(why));
+        }
+        let leg = self.leg_of_stop(sl);
+        let known = self.record_of(&leg).map_err(|why| {
+            let text = format!("Scalping stop for {}: {}", sl.symbol, why);
+            self.alert_once(key, "owner", text);
+            ExitOutcome::Refused(why)
+        })?;
+        let read_at = self.clock.now();
+        let net = self
+            .net_to_exit(claim, gen, sl, (&leg, known.as_ref()))
+            .await?;
+        let known = self.record_since(&leg, known);
+        let known = known.map_err(ExitOutcome::Refused)?;
+        let due = due(known.as_ref(), net, read_at);
+        let other_side = net != 0 && (net < 0) != protects_short(sl);
+        if other_side && matches!(due, Due::Send { .. }) {
+            // Not while the orders sent say that the book is behind.
+            self.tell_other_side(key, gen, sl, net);
+            let why = "The position is on the other side of this stop";
+            return Err(ExitOutcome::Refused(why.into()));
+        }
+        if let Some(a) = known.as_ref().filter(|_| !other_side) {
+            self.raise(waiting_part(key, a, a.waiting(net, due), (net, read_at)));
+        }
+        let (quantity, anew) = match due {
+            Due::Send { quantity, anew } => (quantity, anew),
+            Due::Covered => {
+                // What covers it may have ended: ask the order book now.
+                self.ask_for_a_pass();
+                let rests = self.inner.lock().exit_rests(key, sl, read_at);
+                self.raise(rests);
+                return Err(ExitOutcome::Waiting);
+            }
+            Due::Flat => return Err(ExitOutcome::Flat),
         };
-        // A zero row with no exit orders of this leg: flat only once the
-        // book has shown zero for BOOK_LAG_GRACE_MS. Right after an entry
-        // the book can still carry an earlier, closed row of the same
-        // contract at zero (review P1-4).
-        if self.zero_row_too_new(key, pos == LegPosition::Net(0) && known.is_none()) {
-            return ExitOutcome::Waiting;
+        Ok(Decided {
+            parts: self.exit_orders(key, sl, quantity)?,
+            known,
+            anew,
+            leg,
+            net,
+        })
+    }
+
+    /// The signed net position the stop `sl` is to close, 0 when it is
+    /// proven flat; `known`: the orders sent for it earlier. `Err` when the
+    /// book does not say, the leg is not this claim's any more, or the stop
+    /// is not there any more (LOG-06: the trader may have edited or replaced
+    /// it meanwhile).
+    async fn net_to_exit(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+        (leg, known): (&ExitLeg, Option<&ExitAttempt>),
+    ) -> Result<i64, ExitOutcome> {
+        let key = claim.key();
+        let read = self.read_leg(leg, known).await;
+        if !claim.holds() {
+            return Err(ExitOutcome::Stale);
         }
+        let (pos, flat) = read.map_err(|why| {
+            self.tell_book_unread(key, &why);
+            ExitOutcome::Refused(format!("the position book could not be read: {}", why))
+        })?;
+        // This stop's own orders closed it, or zero has to last.
+        let own = known.is_some_and(|a| a.closed_for(gen));
+        if self.zero_row_too_new(key, Some(gen), flat == Flatness::Flat && !own) {
+            return Err(ExitOutcome::Waiting);
+        }
+        // Levels nobody has decided about yet: this read may do it, and a stop
+        // set by it takes the place of this one.
+        self.decide_levels(leg, Some(pos)).await;
         let net = match flat {
             Flatness::Open(n) => n,
-            Flatness::Flat => 0,
-            Flatness::Unknown => {
+            Flatness::Flat if own || pos != LegPosition::Missing => 0,
+            _ => {
                 let unreadable = pos == LegPosition::Unreadable;
-                return self.unknown_position(key, sl, unreadable, known.as_ref());
+                return Err(self.unknown_position(key, sl, unreadable, known));
             }
         };
-        let (qty, attempt) = match self.exit_quantity(key, gen, net) {
-            Ok(q) => q,
-            Err(outcome) => return outcome,
-        };
-        let action = if net > 0 { "SELL" } else { "BUY" };
-        let parts = match self.exit_orders(key, sl, qty) {
-            Ok(p) => p,
-            Err(outcome) => return outcome,
-        };
-        let mut a = attempt.unwrap_or_else(|| ExitAttempt {
-            id: crate::strategy::state::new_position_ref(),
-            net0: net,
-            children: Vec::new(),
-            settled_at: None,
-        });
-        let mut refused: Option<String> = None;
-        let (mut accepted, mut unconfirmed) = (0usize, 0usize);
-        let last = parts.len().saturating_sub(1);
-        for (i, q) in parts.into_iter().enumerate() {
-            let order = OrderPayload {
-                symbol: sl.symbol.clone(),
-                exchange: sl.exchange.clone(),
-                action: action.to_string(),
-                quantity: q,
-                product: sl.product.clone(),
-                pricetype: "MARKET".into(),
-                strategy: SCALPING_STRATEGY.into(),
-            };
-            let idx = match self
-                .remember_child(key, sl, &mut a, (action, q, net), i == 0)
-                .await
-            {
-                Ok(idx) => idx,
-                Err(msg) => {
-                    refused = Some(msg);
-                    break;
-                }
-            };
-            // Held until the answer is recorded.
-            let _on_its_way = self.send_off(child_key(key, &a.id, idx));
-            let r = self.gateway.place(mode, &order).await;
-            let state = answer_state(&r);
-            match state {
-                Some(ChildState::Working) => accepted += 1,
-                Some(_) => unconfirmed += 1,
-                None => {}
-            }
-            let saved = self
-                .record_answer(key, sl.id, &mut a, idx, (state, &r))
-                .await;
-            if state.is_none() {
-                refused = Some(
-                    r.error
-                        .unwrap_or_else(|| "The exit order was rejected".into()),
-                );
-                break;
-            }
-            if !saved {
-                // The orders already sent are followed in memory; no more
-                // are sent while they cannot be saved.
-                self.alert_unsaved(key, sl, i < last);
-                if i < last {
-                    refused = Some("The exit orders could not be saved".into());
-                }
-                break;
-            }
+        if self.inner.lock().states.get(key).map(|l| l.gen) != Some(gen) {
+            return Err(ExitOutcome::Stale);
         }
-        match refused {
-            Some(msg) => ExitOutcome::Refused(msg),
-            None => ExitOutcome::Placed {
-                orders: accepted,
-                unconfirmed,
+        Ok(net)
+    }
+
+    async fn send_decided(
+        &self,
+        claim: &Claim,
+        gen: Gen,
+        sl: &SlState,
+        exit: Decided,
+    ) -> ExitOutcome {
+        let sending = Sending {
+            claim,
+            leg: &exit.leg,
+            by: SentBy::Stop,
+            stop: Some(gen),
+            net: exit.net,
+            known: exit.known,
+            anew: exit.anew,
+        };
+        let sent = self.send_exit(&sending, &exit.parts).await;
+        if matches!(sent.halt, None | Some(Halt::Overtaken)) && !sent.parts.is_empty() {
+            self.tell_had_fired(claim.key(), gen, sl, &sent);
+        }
+        self.stop_outcome(claim.key(), sl, sent)
+    }
+
+    /// What a stop's exit came to, with the trader told of what was sent or
+    /// held back unsaved.
+    fn stop_outcome(&self, key: &str, sl: &SlState, sent: super::sending::Sent) -> ExitOutcome {
+        let first = sent.parts.is_empty();
+        match sent.halt {
+            Some(Halt::GaveWay) => ExitOutcome::Stale,
+            // Decided again at the next price, on the record as it is then.
+            Some(Halt::Overtaken) if first => ExitOutcome::Stale,
+            None | Some(Halt::Overtaken) => ExitOutcome::Placed {
+                orders: sent.accepted(),
+                unconfirmed: sent.parts.len() - sent.accepted(),
             },
+            Some(Halt::Refused(ref why)) => {
+                self.inner.lock().exit_refused(key);
+                let what = if first {
+                    format!("{} refused its exit: {}", taker(key), why)
+                } else {
+                    format!(
+                        "{} of {} went out and {} refused the rest: {}",
+                        sent.quantity(),
+                        sent.wanted,
+                        taker(key),
+                        why
+                    )
+                };
+                self.tell_not_closed(key, SentBy::Stop, why, &what);
+                ExitOutcome::Refused(what)
+            }
+            Some(Halt::StopGone) if first => ExitOutcome::Stale,
+            Some(Halt::StopGone) => {
+                self.alert_once(
+                    key,
+                    "removed",
+                    format!(
+                        "Scalping stop for {}: it was removed while its exit was being sent. {} of {} went out and the rest was not sent. Check the position, and close what is left if you want to be out.",
+                        sl.symbol,
+                        sent.quantity(),
+                        sent.wanted
+                    ),
+                );
+                ExitOutcome::Refused("The stop was removed while its exit was being sent".into())
+            }
+            Some(Halt::NotSaved) => {
+                self.alert_once(
+                    key,
+                    "persist",
+                    format!(
+                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the stop here first.",
+                        sl.symbol,
+                        if first { "it" } else { "the rest of it" },
+                        TRIED_AGAIN
+                    ),
+                );
+                ExitOutcome::Refused("The exit could not be saved before sending".into())
+            }
+            Some(Halt::AnswerNotSaved { rest }) => {
+                self.alert_unsaved(key, sl, rest);
+                if rest {
+                    return ExitOutcome::Refused("The exit orders could not be saved".into());
+                }
+                ExitOutcome::Placed {
+                    orders: sent.accepted(),
+                    unconfirmed: sent.parts.len() - sent.accepted(),
+                }
+            }
         }
+    }
+
+    /// The position of a leg was just closed, or found closed: its stop goes.
+    /// The trader is told, once, when it cannot be removed.
+    pub(super) async fn clear_closed(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
+        let now = self.clock.now();
+        self.inner.lock().note_closed(key, now);
+        let cleared = self.clear(key, gen, leg).await;
+        if cleared == Cleared::Failed {
+            self.alert_once(
+                key,
+                "not_removed",
+                format!(
+                    "Scalping stop for {} {}: the position is closed, but its stop could not be removed because OpenAlgo could not write to its data folder. The stop is still active and would also close a new position in this contract. Check that the disk has free space. If the stop is still listed after that, remove it yourself.",
+                    leg.symbol, leg.exchange
+                ),
+            );
+        }
+        cleared
     }
 
     /// Forget a closed leg: its row, its state, its subscription when no
     /// other leg needs the instrument, then tell the terminal. Only for the
-    /// stop the exit was decided on: a replacement is never touched.
-    pub(super) async fn clear(&self, key: &str, gen: Gen, sl: &SlState) -> bool {
-        {
+    /// stop the exit was decided on, and when nothing speaks against it
+    /// (`Inner::lets_go`). One the database does not let go of stays
+    /// enforced: the next start would bring it back.
+    pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
+        // In turn with the writes of the leg's orders: none is added, the
+        // page's own included, while the stop goes.
+        let writers = self.writers(key);
+        let turn = writers.attempt.lock().await;
+        let (keep_orders, ended) = {
+            let now = self.clock.now();
             let inner = self.inner.lock();
-            if inner.states.get(key).map(|l| l.gen) != Some(gen) {
-                return false;
-            }
+            let Some(keep_orders) = inner.lets_go(key, gen, now) else {
+                return Cleared::No;
+            };
+            let sent = inner.attempts.get(key);
+            let ended = sent.map(|e| e.attempt.children.clone());
+            (keep_orders, ended.unwrap_or_default())
+        };
+        if !keep_orders {
+            self.keep_numbers(leg, ended).await;
         }
         // On the blocking pool: a busy database holds no async worker.
         let store = self.store.clone();
-        let deleted = tokio::task::spawn_blocking(move || store.delete_sl_exact(gen.0, gen.1))
+        let deleted = tokio::task::spawn_blocking(move || store.delete_sl_exact(gen, keep_orders))
             .await
             .unwrap_or_else(|e| Err(crate::error::AppError::Internal(e.to_string())));
         match deleted {
             Ok(true) => {}
             Ok(false) => {
                 // Edited since: the new stop stays, and decides next tick.
-                return false;
+                return Cleared::No;
             }
             Err(e) => {
                 tracing::error!(
                     "Scalping stop for {} could not be removed: {}",
-                    sl.symbol,
+                    leg.symbol,
                     e
                 );
+                return Cleared::Failed;
             }
         }
-        let symkey: Key = (sl.symbol.clone(), sl.exchange.clone());
-        let unsub = {
+        let symkey: Key = (leg.symbol.clone(), leg.exchange.clone());
+        let now = self.clock.now();
+        let (forgotten, troubled) = {
             let mut inner = self.inner.lock();
+            let troubled = inner.troubled.remove(key);
             if inner.states.get(key).map(|l| l.gen) == Some(gen) {
                 inner.states.remove(key);
+                if !keep_orders {
+                    inner.attempts.remove(key);
+                }
+                inner.moves += 1;
                 // A sync reading the stops now may have read this row
                 // before its delete: it reads again (`install`).
                 inner.clears += 1;
             }
-            inner.prune();
+            drop(turn);
+            drop(writers);
+            inner.prune(now);
             let needed = inner.wanted().contains(&symkey);
-            if !needed && inner.subscribed.remove(&symkey) {
-                Some(symkey)
-            } else {
-                None
-            }
+            let unsubscribe = !needed && inner.subscribed.remove(&symkey);
+            (unsubscribe.then_some(symkey), troubled)
         };
-        if let (Some(src), Some(k)) = (&self.prices, unsub) {
+        self.tell_closed(key, true, troubled);
+        if let (Some(src), Some(k)) = (&self.prices, forgotten) {
             src.unsubscribe(std::slice::from_ref(&k)).await;
         }
         self.ui
             .emit(
                 SL_UPDATE_EVENT,
                 json!({
-                    "symbol": sl.symbol,
-                    "exchange": sl.exchange,
-                    "product": sl.product,
+                    "symbol": leg.symbol,
+                    "exchange": leg.exchange,
+                    "product": leg.product,
                     "cleared": true,
                 }),
             )
             .await;
-        true
+        Cleared::Yes
     }
 }

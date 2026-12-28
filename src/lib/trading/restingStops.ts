@@ -20,6 +20,7 @@ import {
   positionKey,
   statusTone,
 } from '@/components/trading/dock/blotter'
+import { positionProduct } from '@/lib/positionProduct'
 import { readServerMode } from '@/lib/serverMode'
 import { bookOf } from '@/lib/trading/bookMode'
 import { useAuthStore } from '@/stores/authStore'
@@ -64,7 +65,8 @@ function isRestingStop(order: DockOrder): boolean {
 }
 
 /** A delivery sale opens no position the other way: it sells what the trader owns. */
-const sellsHoldings = (order: DockOrder) => order.product === 'CNC' && order.action === 'SELL'
+const sellsHoldings = (order: DockOrder) =>
+  positionProduct(order.exchange, order.product) === 'CNC' && order.action === 'SELL'
 
 const nameOf = (on: Instrument) => `${on.symbol} (${on.exchange})`
 

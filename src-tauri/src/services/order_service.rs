@@ -765,7 +765,9 @@ pub const CLOSE_IN_SEMI_AUTO: &str = "Close position operation is not allowed in
 /// position (WEB-DEFECT CL-09); here a smart order to position size 0 for
 /// that one position closes it alone, decided under the position's lock by
 /// the smart-order service, in the sandbox or live as analyzer mode says.
-/// Semi-Auto refuses it as it refuses `closeposition`.
+/// Semi-Auto refuses it as it refuses `closeposition`. A position the
+/// scalping terminal has a stop or exit orders on is closed there, so the
+/// two never sell it twice.
 pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Reply {
     let analyze = match route.analyze(ctx) {
         Ok(a) => a,
@@ -775,6 +777,11 @@ pub async fn close_one_position(ctx: &AppState, req: &Value, route: Route) -> Re
         let message = Some(reply.message());
         let meta = meta(Mode::Live, "closeposition", safe_request(req), &reply.body);
         publish(ctx, Event::PositionClosed { meta, message });
+        return reply;
+    }
+    let field = |k: &str| req.get(k).and_then(Value::as_str).unwrap_or_default();
+    let leg = (field("symbol"), field("exchange"), field("product"));
+    if let Some(reply) = crate::scalping::service::close_managed(ctx, analyze, leg).await {
         return reply;
     }
     close_one_decided(ctx, req, analyze).await

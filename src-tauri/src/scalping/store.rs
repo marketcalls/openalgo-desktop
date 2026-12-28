@@ -2,7 +2,10 @@
 //! the main SQLite database with the web's table and column names:
 //!
 //! * `scalping_sl_state`: one row per leg whose stop loss, target or trailing
-//!   stop is managed, unique on `(symbol, exchange, product, mode)`;
+//!   stop is managed, unique on `(symbol, exchange, product, mode)`. The row
+//!   also holds the leg's exit orders and outlives the stop while there are
+//!   any: a leg without a stop then has an inactive row (`is_active = 0`)
+//!   with no prices, which no list of stops shows;
 //! * `scalping_tracked_symbol`: the instruments the terminal has traded (its
 //!   "scalping list"), unique on the same key, which scopes Close All.
 //!
@@ -11,7 +14,9 @@
 
 use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
+use crate::scalping::monitor::ExitChild;
 use crate::services::live_owner::LiveOwner;
+use chrono::{DateTime, NaiveDateTime, Utc};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 use serde_json::{json, Value};
 use std::sync::Arc;
@@ -127,6 +132,36 @@ pub struct SlState {
     pub exit_attempt: Option<String>,
     /// The broker session a Live stop was set on (LOG-07).
     pub owner: LiveOwner,
+    /// When the row was last written: saved by the trader, or trailed.
+    pub saved_at: Option<DateTime<Utc>>,
+}
+
+/// The leg an exit order belongs to, whether or not a stop is set on it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ExitLeg {
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+    pub mode: String,
+    /// The broker session a Live leg's exit goes through (LOG-07).
+    pub owner: LiveOwner,
+}
+
+impl ExitLeg {
+    /// The leg `sl` protects.
+    pub fn of(sl: &SlState) -> Self {
+        Self {
+            symbol: sl.symbol.clone(),
+            exchange: sl.exchange.clone(),
+            product: sl.product.clone(),
+            mode: sl.mode.clone(),
+            owner: sl.owner.clone(),
+        }
+    }
+
+    pub fn key(&self) -> String {
+        super::monitor::slkey(&self.mode, &self.symbol, &self.exchange, &self.product)
+    }
 }
 
 impl SlState {
@@ -176,6 +211,10 @@ impl SlState {
                 r.get::<_, String>("broker")?,
                 r.get::<_, String>("broker_account")?,
             ),
+            saved_at: r
+                .get::<_, Option<String>>("updated_at")?
+                .and_then(|at| NaiveDateTime::parse_from_str(&at, "%Y-%m-%d %H:%M:%S").ok())
+                .map(|at| at.and_utc()),
         })
     }
 }
@@ -225,7 +264,98 @@ impl Tracked {
 
 const SL_COLUMNS: &str = "symbol, exchange, product, mode, side, entry_price, quantity, \
      initial_sl, trailing_enabled, trailing_step, highest_price, lowest_price, current_sl, \
-     target, is_active, id, version, exit_attempt, broker, broker_account";
+     target, is_active, id, version, exit_attempt, broker, broker_account, updated_at";
+
+/// Write `s`'s trail to exactly the row and version it was read from. A
+/// late write never brings back a leg cleared meanwhile, and never puts an
+/// old level over the one the trader has just saved.
+fn write_trail(conn: &Connection, s: &SlState) -> Result<bool> {
+    let n = conn.execute(
+        "UPDATE scalping_sl_state
+         SET current_sl = ?3, highest_price = ?4, lowest_price = ?5, updated_at = datetime('now')
+         WHERE id = ?1 AND version = ?2",
+        params![
+            s.id,
+            s.version,
+            s.current_sl,
+            s.highest_price,
+            s.lowest_price
+        ],
+    )?;
+    Ok(n > 0)
+}
+
+/// Create or update the stop on one leg's row, and read it back.
+fn write_sl(tx: &Connection, u: &SlUpsert) -> Result<SlState> {
+    let id: Option<i64> = tx
+        .query_row(
+            "SELECT id FROM scalping_sl_state
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+            params![u.symbol, u.exchange, u.product, u.mode],
+            |r| r.get(0),
+        )
+        .optional()?;
+    let id = match id {
+        Some(id) => id,
+        None => {
+            tx.execute(
+                "INSERT INTO scalping_sl_state (symbol, exchange, product, mode)
+                 VALUES (?1, ?2, ?3, ?4)",
+                params![u.symbol, u.exchange, u.product, u.mode],
+            )?;
+            tx.last_insert_rowid()
+        }
+    };
+    tx.execute(
+        "UPDATE scalping_sl_state SET
+            side = COALESCE(?2, side),
+            entry_price = COALESCE(?3, entry_price),
+            quantity = COALESCE(?4, quantity),
+            initial_sl = COALESCE(?5, initial_sl),
+            trailing_enabled = COALESCE(?6, trailing_enabled),
+            trailing_step = COALESCE(?7, trailing_step),
+            highest_price = COALESCE(?8, highest_price),
+            lowest_price = COALESCE(?9, lowest_price),
+            current_sl = COALESCE(?10, current_sl),
+            target = COALESCE(?11, target),
+            is_active = COALESCE(?12, CASE WHEN exit_attempt IS NULL THEN is_active ELSE 1 END),
+            broker = COALESCE(?13, broker),
+            broker_account = COALESCE(?14, broker_account),
+            version = version + 1,
+            updated_at = datetime('now')
+         WHERE id = ?1",
+        params![
+            id,
+            u.side,
+            u.entry_price,
+            u.quantity,
+            u.initial_sl,
+            u.trailing_enabled,
+            u.trailing_step,
+            u.highest_price,
+            u.lowest_price,
+            u.current_sl,
+            u.target,
+            u.is_active,
+            u.owner.as_ref().map(|o| o.broker.as_str()),
+            u.owner.as_ref().map(|o| o.account.as_str()),
+        ],
+    )?;
+    let row = tx.query_row(
+        &format!("SELECT {} FROM scalping_sl_state WHERE id = ?1", SL_COLUMNS),
+        [id],
+        SlState::from_row,
+    )?;
+    Ok(row)
+}
+
+/// Takes the stop off a row at one version and leaves the exit orders on it.
+const ORDERS_ALONE: &str = "UPDATE scalping_sl_state SET
+        side = 'BUY', entry_price = 0, quantity = 0, initial_sl = NULL,
+        trailing_enabled = 0, trailing_step = NULL, highest_price = NULL,
+        lowest_price = NULL, current_sl = NULL, target = NULL, is_active = 0,
+        version = version + 1, updated_at = datetime('now')
+     WHERE id = ?1 AND version = ?2";
 
 #[derive(Clone)]
 pub struct Store {
@@ -237,71 +367,57 @@ impl Store {
         Self { db }
     }
 
-    /// Create or update one leg's row and return it as stored.
+    /// Create or update one leg's row and return it as stored. A row kept
+    /// for exit orders alone becomes a stop again.
     pub fn upsert_sl(&self, u: &SlUpsert) -> Result<SlState> {
+        self.upsert_trailed_sl(u, || None)
+    }
+
+    /// `upsert_sl` on a stop the monitor may have trailed further than its
+    /// row says (`trailed`, read once this write has its turn): that move is
+    /// written first, in one transaction, so what the request leaves unset
+    /// keeps the level enforced now.
+    pub fn upsert_trailed_sl(
+        &self,
+        u: &SlUpsert,
+        trailed: impl FnOnce() -> Option<SlState>,
+    ) -> Result<SlState> {
         let conn = self.db.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
-        let id: Option<i64> = tx
-            .query_row(
-                "SELECT id FROM scalping_sl_state
-                 WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
-                params![u.symbol, u.exchange, u.product, u.mode],
-                |r| r.get(0),
-            )
-            .optional()?;
-        let id = match id {
-            Some(id) => id,
-            None => {
-                tx.execute(
-                    "INSERT INTO scalping_sl_state (symbol, exchange, product, mode)
-                     VALUES (?1, ?2, ?3, ?4)",
-                    params![u.symbol, u.exchange, u.product, u.mode],
-                )?;
-                tx.last_insert_rowid()
-            }
-        };
-        tx.execute(
-            "UPDATE scalping_sl_state SET
-                side = COALESCE(?2, side),
-                entry_price = COALESCE(?3, entry_price),
-                quantity = COALESCE(?4, quantity),
-                initial_sl = COALESCE(?5, initial_sl),
-                trailing_enabled = COALESCE(?6, trailing_enabled),
-                trailing_step = COALESCE(?7, trailing_step),
-                highest_price = COALESCE(?8, highest_price),
-                lowest_price = COALESCE(?9, lowest_price),
-                current_sl = COALESCE(?10, current_sl),
-                target = COALESCE(?11, target),
-                is_active = COALESCE(?12, is_active),
-                broker = COALESCE(?13, broker),
-                broker_account = COALESCE(?14, broker_account),
-                version = version + 1,
-                updated_at = datetime('now')
-             WHERE id = ?1",
-            params![
-                id,
-                u.side,
-                u.entry_price,
-                u.quantity,
-                u.initial_sl,
-                u.trailing_enabled,
-                u.trailing_step,
-                u.highest_price,
-                u.lowest_price,
-                u.current_sl,
-                u.target,
-                u.is_active,
-                u.owner.as_ref().map(|o| o.broker.as_str()),
-                u.owner.as_ref().map(|o| o.account.as_str()),
-            ],
-        )?;
-        let row = tx.query_row(
-            &format!("SELECT {} FROM scalping_sl_state WHERE id = ?1", SL_COLUMNS),
-            [id],
-            SlState::from_row,
-        )?;
+        if let Some(s) = trailed() {
+            write_trail(&tx, &s)?;
+        }
+        let row = write_sl(&tx, u)?;
         tx.commit()?;
         Ok(row)
+    }
+
+    /// Changes the stop of `leg` as `change` says, given the one that is
+    /// there, in one transaction; `None` when it changes nothing.
+    pub(super) fn change_sl(
+        &self,
+        leg: &ExitLeg,
+        change: impl FnOnce(Option<&SlState>) -> Option<SlUpsert>,
+    ) -> Result<Option<SlState>> {
+        let conn = self.db.conn()?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let there = tx
+            .query_row(
+                &format!(
+                    "SELECT {} FROM scalping_sl_state WHERE is_active = 1
+                        AND symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+                    SL_COLUMNS
+                ),
+                params![leg.symbol, leg.exchange, leg.product, leg.mode],
+                SlState::from_row,
+            )
+            .optional()?;
+        let Some(u) = change(there.as_ref()) else {
+            return Ok(None);
+        };
+        let row = write_sl(&tx, &u)?;
+        tx.commit()?;
+        Ok(Some(row))
     }
 
     /// Active legs, optionally of one mode only.
@@ -318,8 +434,27 @@ impl Store {
         Ok(rows)
     }
 
-    /// Remove one leg's row (scoped to `mode` when given). True when a row
-    /// went.
+    /// Every leg with a stop or with exit orders on its row, optionally of
+    /// one mode only.
+    pub fn legs(&self, mode: Option<&str>) -> Result<Vec<SlState>> {
+        let conn = self.db.conn()?;
+        let mut stmt = conn.prepare(&format!(
+            "SELECT {} FROM scalping_sl_state
+             WHERE (is_active = 1 OR exit_attempt IS NOT NULL) AND (?1 IS NULL OR mode = ?1)
+             ORDER BY id",
+            SL_COLUMNS
+        ))?;
+        let rows = stmt
+            .query_map([mode], SlState::from_row)?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        Ok(rows)
+    }
+
+    /// Remove one leg's stop (scoped to `mode` when given). True when a stop
+    /// went. Exit orders already sent outlive it: the row stays without its
+    /// stop, so a stop saved again, a Close or a restart still knows them.
+    /// Orders that cannot be read back go with the stop: removing it and
+    /// setting it again is the trader's way out of them.
     pub fn delete_sl(
         &self,
         symbol: &str,
@@ -328,55 +463,119 @@ impl Store {
         mode: Option<&str>,
     ) -> Result<bool> {
         let conn = self.db.conn()?;
-        let n = conn.execute(
-            "DELETE FROM scalping_sl_state
-             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND (?4 IS NULL OR mode = ?4)",
-            params![symbol, exchange, product, mode],
-        )?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let rows: Vec<(i64, i64, bool, Option<String>)> = tx
+            .prepare(
+                "SELECT id, version, is_active, exit_attempt FROM scalping_sl_state
+                 WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND (?4 IS NULL OR mode = ?4)",
+            )?
+            .query_map(params![symbol, exchange, product, mode], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            })?
+            .collect::<rusqlite::Result<_>>()?;
+        let mut removed = false;
+        for (id, version, active, attempt) in rows {
+            let sent = attempt.is_some_and(|t| super::monitor::ExitAttempt::sent_orders(&t));
+            if !sent {
+                tx.execute("DELETE FROM scalping_sl_state WHERE id = ?1", [id])?;
+            } else if active {
+                tx.execute(ORDERS_ALONE, [id, version])?;
+            } else {
+                continue;
+            }
+            removed = true;
+        }
+        tx.commit()?;
+        Ok(removed)
+    }
+
+    /// Remove exactly the stop on this row at this version: one edited or
+    /// replaced meanwhile is never deleted by a clear of the old one
+    /// (LOG-06). The row stays for its exit orders when `keep_orders`.
+    pub fn delete_sl_exact(&self, (id, version): (i64, i64), keep_orders: bool) -> Result<bool> {
+        let remove = if keep_orders {
+            ORDERS_ALONE
+        } else {
+            "DELETE FROM scalping_sl_state WHERE id = ?1 AND version = ?2"
+        };
+        let n = self.db.conn()?.execute(remove, [id, version])?;
         Ok(n > 0)
     }
 
-    /// Remove exactly this row at this version: a stop edited or replaced
-    /// meanwhile is never deleted by a clear of the old one (LOG-06).
-    pub fn delete_sl_exact(&self, id: i64, version: i64) -> Result<bool> {
-        let conn = self.db.conn()?;
-        let n = conn.execute(
-            "DELETE FROM scalping_sl_state WHERE id = ?1 AND version = ?2",
-            params![id, version],
-        )?;
-        Ok(n > 0)
-    }
-
-    /// Record the exit attempt a leg has in flight (`None` clears it). By
-    /// row id only: the child orders are real whatever the stop now says.
+    /// Record the exit attempt of the stop on row `id`; false when that stop
+    /// was removed.
     pub fn set_exit_attempt(&self, id: i64, attempt: Option<&str>) -> Result<bool> {
         let conn = self.db.conn()?;
         let n = conn.execute(
-            "UPDATE scalping_sl_state SET exit_attempt = ?2 WHERE id = ?1",
+            "UPDATE scalping_sl_state SET exit_attempt = ?2 WHERE id = ?1 AND is_active = 1",
             params![id, attempt],
         )?;
         Ok(n > 0)
     }
 
-    /// Write a trailed stop back. An update only: a leg cleared meanwhile is
-    /// never brought back by a late write.
-    pub fn update_trail(&self, s: &SlState) -> Result<()> {
+    /// Record a leg's exit attempt whether or not it has a stop: the orders
+    /// are real either way.
+    pub fn keep_exit_attempt(&self, leg: &ExitLeg, attempt: &str) -> Result<()> {
         let conn = self.db.conn()?;
         conn.execute(
-            "UPDATE scalping_sl_state
-             SET current_sl = ?5, highest_price = ?6, lowest_price = ?7, updated_at = datetime('now')
-             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+            "INSERT INTO scalping_sl_state
+                (symbol, exchange, product, mode, is_active, exit_attempt, broker, broker_account)
+             VALUES (?1, ?2, ?3, ?4, 0, ?5, ?6, ?7)
+             ON CONFLICT (symbol, exchange, product, mode)
+             DO UPDATE SET exit_attempt = excluded.exit_attempt",
             params![
-                s.symbol,
-                s.exchange,
-                s.product,
-                s.mode,
-                s.current_sl,
-                s.highest_price,
-                s.lowest_price
+                leg.symbol,
+                leg.exchange,
+                leg.product,
+                leg.mode,
+                attempt,
+                leg.owner.broker,
+                leg.owner.account
             ],
         )?;
         Ok(())
+    }
+
+    /// A leg's exit attempt is over: its stop stays, and a row kept for the
+    /// attempt alone goes.
+    pub fn end_exit_attempt(&self, leg: &ExitLeg) -> Result<()> {
+        let conn = self.db.conn()?;
+        let tx = crate::db::sqlite::write_transaction(&conn)?;
+        let key = params![leg.symbol, leg.exchange, leg.product, leg.mode];
+        tx.execute(
+            "UPDATE scalping_sl_state SET exit_attempt = NULL
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4",
+            key,
+        )?;
+        tx.execute(
+            "DELETE FROM scalping_sl_state
+             WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND mode = ?4
+                AND is_active = 0 AND initial_sl IS NULL AND current_sl IS NULL AND target IS NULL",
+            key,
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+
+    /// The record of a leg with these orders goes; their numbers stay.
+    pub(super) fn keep_ended(
+        &self,
+        leg: &ExitLeg,
+        orders: &[ExitChild],
+        now: DateTime<Utc>,
+    ) -> Result<()> {
+        super::unconfirmed::keep_ended(&self.db, leg, orders, now)
+    }
+
+    /// Whether an order of the page on this leg, on the side `action`, has no
+    /// definite answer yet.
+    pub(super) fn order_in_doubt(&self, leg: &ExitLeg, action: &str) -> Result<bool> {
+        super::unconfirmed::open_for(&self.db, leg, Some(action))
+    }
+
+    /// Write a trailed stop back; false when its row is gone or changed.
+    pub fn update_trail(&self, s: &SlState) -> Result<bool> {
+        write_trail(&*self.db.conn()?, s)
     }
 
     /// Put an instrument on the scalping list (idempotent).
@@ -470,5 +669,33 @@ mod tests {
         assert_eq!(row.initial_sl, Some(790.0));
         assert!(t.elapsed() >= hold / 2, "it waited for the other writer");
         assert_eq!(store.active_sl(None).unwrap().len(), 1);
+    }
+
+    /// C-V1: a trailing save that waited behind the trader's own save of the
+    /// stop wrote the old trail over the new one.
+    #[test]
+    fn a_trail_read_from_an_earlier_version_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = Store::new(Arc::new(
+            SqliteDb::new(&dir.path().join("openalgo.db")).unwrap(),
+        ));
+        let stop = |current_sl: f64| SlUpsert {
+            symbol: "NIFTY06OCT2622000CE".into(),
+            exchange: "NFO".into(),
+            product: "MIS".into(),
+            mode: MODE_LIVE.into(),
+            current_sl: Some(current_sl),
+            is_active: Some(true),
+            ..Default::default()
+        };
+        let mut old = store.upsert_sl(&stop(100.0)).unwrap();
+        let new = store.upsert_sl(&stop(122.0)).unwrap();
+        old.current_sl = Some(105.0);
+        store.update_trail(&old).unwrap();
+        assert_eq!(store.active_sl(None).unwrap(), std::slice::from_ref(&new));
+        let mut moved = new;
+        moved.current_sl = Some(124.0);
+        store.update_trail(&moved).unwrap();
+        assert_eq!(store.active_sl(None).unwrap()[0].current_sl, Some(124.0));
     }
 }

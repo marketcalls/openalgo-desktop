@@ -27,7 +27,7 @@ the automated test that proves it, and those tests run on every change.
 
 ## Inventory
 
-As of 1.0.16: 28 files, 964 scenarios (184 of them outlines with several
+As of 1.0.16: 28 files, 1000 scenarios (185 of them outlines with several
 examples), 9 without an automated test.
 
 | File | About | Scenarios | Outlines | No automated test |
@@ -49,11 +49,11 @@ examples), 9 without an automated test.
 | [messaging.feature](messaging.feature) | Messages on Telegram, WhatsApp, Slack and Discord | 31 | 14 | 0 |
 | [monitoring_and_health.feature](monitoring_and_health.feature) | Health, diagnostics and logs | 28 | 2 | 0 |
 | [openscript_live_runs.feature](openscript_live_runs.feature) | OpenScript live runs | 35 | 6 | 0 |
-| [order_outcomes.feature](order_outcomes.feature) | What became of an order | 31 | 2 | 0 |
-| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 27 | 2 | 0 |
+| [order_outcomes.feature](order_outcomes.feature) | What became of an order | 33 | 2 | 0 |
+| [orders.feature](orders.feature) | Placing, changing and cancelling orders | 28 | 2 | 0 |
 | [rest_api_inventory.feature](rest_api_inventory.feature) | The REST API | 20 | 5 | 0 |
 | [sandbox.feature](sandbox.feature) | Sandbox mode | 42 | 4 | 0 |
-| [scalping.feature](scalping.feature) | The scalping terminal | 60 | 6 | 0 |
+| [scalping.feature](scalping.feature) | The scalping terminal | 93 | 7 | 0 |
 | [security_and_access.feature](security_and_access.feature) | Who may reach OpenAlgo | 34 | 0 | 0 |
 | [server_build.feature](server_build.feature) | OpenAlgo on the trader's own server | 66 | 12 | 3 |
 | [sign_in.feature](sign_in.feature) | Signing in to OpenAlgo | 38 | 2 | 0 |

@@ -9,7 +9,7 @@
 import { type AppMode, useThemeStore } from '@/stores/themeStore'
 import type { ScalpingMode } from '@/types/scalping'
 
-export const MODE_NAME: Record<ScalpingMode, string> = { live: 'Live', analyze: 'Analyzer' }
+const MODE_NAME: Record<ScalpingMode, string> = { live: 'Live', analyze: 'Analyzer' }
 
 export function requestMode(shown: AppMode): ScalpingMode {
   return shown === 'analyzer' ? 'analyze' : 'live'
@@ -21,6 +21,11 @@ export type FollowMode = (now: ScalpingMode) => string
 export const followStoredMode: FollowMode = (now) => {
   useThemeStore.getState().setAppMode(now === 'live' ? 'live' : 'analyzer')
   return ''
+}
+
+/** The mode was changed by Telegram, the API or another window. */
+export function switchedElsewhere(now: AppMode): string {
+  return `OpenAlgo was switched to ${MODE_NAME[requestMode(now)]} mode, not from this page.`
 }
 
 interface ModeRefusal {

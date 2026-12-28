@@ -505,6 +505,7 @@ pub fn trades(result: &Value, symbols: &SymbolResolver, hooks: &XtsHooks) -> Vec
                 product: s(t, "ProductType"),
                 side: s(t, "OrderSide"),
                 quantity,
+                traded: Traded::fill(i(t, "LastTradedQuantity")),
                 average_price,
                 trade_value: f64::from(quantity) * average_price,
                 timestamp,

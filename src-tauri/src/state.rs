@@ -565,7 +565,7 @@ impl AppState {
         crate::flow::start(ctx);
         crate::strategy::register(ctx);
         crate::trading::register(ctx);
-        crate::scalping::register(&ctx.bus, &ctx.scalping);
+        crate::scalping::register(ctx);
         // One reconciler over every owner of orders (LOG-08, ARCH-01). A gap
         // in order facts pauses new strategy entries until it is repaired.
         ctx.reconciler
@@ -591,17 +591,29 @@ impl AppState {
                 crate::services::health_service::order_facts_alert(&ctx, a);
             }
         }));
-        // A scalping stop that cannot be judged safely is left in place and
-        // the trader told on the Health page.
+        // A stop or Close that needs the trader is told on every page, on
+        // the alert channels and on the Health page, by the bus's
+        // subscribers.
         let alerts = Arc::downgrade(ctx);
-        ctx.scalping
-            .monitor
-            .set_alert_sink(Arc::new(move |message: String| {
-                if let Some(ctx) = alerts.upgrade() {
-                    crate::services::health_service::scalping_alert(&ctx, message);
-                }
-            }));
-        // So is a strategy that waits for an order whose cancel was refused.
+        ctx.scalping.monitor.set_alert_sink(Arc::new(move |notice| {
+            if let Some(ctx) = alerts.upgrade() {
+                ctx.bus.publish(crate::events::Event::ScalpingStop(notice));
+            }
+        }));
+        let passes = Arc::downgrade(&ctx.reconciler);
+        ctx.scalping.monitor.set_pass_request(Arc::new(move || {
+            if let Some(reconciler) = passes.upgrade() {
+                reconciler.request_pass();
+            }
+        }));
+        let alerts = Arc::downgrade(ctx);
+        ctx.scalping.monitor.set_watch_sink(Arc::new(move |notice| {
+            if let Some(ctx) = alerts.upgrade() {
+                crate::services::health_service::scalping_watch_notice(&ctx, notice);
+            }
+        }));
+        // A strategy that waits for an order whose cancel was refused is told
+        // on the Health page.
         let alerts = Arc::downgrade(ctx);
         ctx.strategy
             .set_order_alert_sink(Arc::new(move |order: &str, message: String| {

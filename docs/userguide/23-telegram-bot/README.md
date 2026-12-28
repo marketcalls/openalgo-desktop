@@ -213,6 +213,16 @@ nobody would choose not to hear that their alerts stopped; a channel switched
 off stays silent, and WhatsApp itself is never asked to carry it. Pairing the
 device again, or disconnecting it, means the next logout is told again.
 
+## When a scalping stop needs you
+
+If a scalping stop was hit and its position is not closed (the broker refused the
+exit, did not answer, or left the order unfilled), OpenAlgo sends "Stop Needs You"
+on your alert channels, so you hear of it with the browser closed, and "Stop No
+Longer Needs You" when it is over. A Close you pressed that ends this way is told too.
+Every channel that is switched on in **Automate**, **Alerts** and has at least one
+group ticked gets it. The message says what happened and what to do
+([Scalping](../../scalping.md#how-you-are-told)).
+
 ## Slack and Discord
 
 OpenAlgo can post your order alerts to a Slack or Discord channel through an

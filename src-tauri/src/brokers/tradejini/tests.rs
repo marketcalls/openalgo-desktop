@@ -299,6 +299,27 @@ fn trade_book_rows() {
     assert_eq!(t[1].product, "NRML");
 }
 
+/// The books that are shown read a missing side as SELL and a missing product
+/// as MIS or NRML (web). As proof they stay empty.
+#[test]
+fn a_row_as_proof_leaves_out_what_was_not_told() {
+    let r = master();
+    for mut o in rows(&json(fixture!("orders.json"))).unwrap() {
+        assert_eq!(order_told(&o, &r).side, order_row(&o, &r).side);
+        o["side"] = Value::Null;
+        o["product"] = Value::Null;
+        let (told, shown) = (order_told(&o, &r), order_row(&o, &r));
+        assert_eq!((&*told.side, &*told.product), ("", ""));
+        assert_eq!((&*shown.side, &*shown.product), ("SELL", "MIS"));
+    }
+    for mut t in rows(&json(fixture!("trades.json"))).unwrap() {
+        assert_eq!(trade_told(&t, &r), trade_row(&t, &r));
+        t["side"] = Value::Null;
+        assert_eq!(trade_told(&t, &r).side, "");
+        assert_eq!(trade_row(&t, &r).side, "SELL");
+    }
+}
+
 #[test]
 fn position_rows() {
     let r = master();

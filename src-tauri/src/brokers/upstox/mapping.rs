@@ -487,6 +487,7 @@ pub fn map_trades(rows: Vec<UpstoxTrade>, symbols: &SymbolResolver) -> Vec<Trade
             exchange: t.exchange,
             side: t.transaction_type,
             quantity: clamp_i32(t.quantity),
+            traded: Traded::so_far(t.quantity),
             average_price: t.average_price,
             trade_value: t.quantity as f64 * t.average_price,
             order_id: t.order_id,

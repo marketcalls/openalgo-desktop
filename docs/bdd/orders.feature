@@ -94,6 +94,17 @@ Feature: Placing, changing and cancelling orders
     Then OpenAlgo buys 5, as OpenAlgo web does
     But with a quantity of 0 it sends no order
 
+  # Source: src-tauri/src/brokers/common/mapping.rs
+  # Test: src-tauri/tests/it/scalping/carried.rs "a_smart_order_starts_from_the_carried_position"
+  # Test: src-tauri/tests/it/scalping/carried.rs "openposition_answers_the_carried_size"
+  @FR-ORD-06
+  Scenario: A smart order knows a carried position by the broker's word
+    Given 65 of an NFO option bought as NRML, which Nubra shows as CNC
+    When a client asks for the open NRML position in it
+    Then OpenAlgo answers 65
+    When a smart order asks for an NRML position of 0
+    Then OpenAlgo sells 65
+
   # Source: src-tauri/src/services/order_service/smart.rs
   # Test: src-tauri/tests/it/broker_unread_routes.rs "kotak_unknown_positions_are_never_flat_through_the_routes"
   # Test: src-tauri/tests/it/broker_unread_routes.rs "groww_close_all_with_the_fno_segment_unread_is_not_complete"

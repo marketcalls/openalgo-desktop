@@ -137,8 +137,8 @@ pub async fn activity(ctx: &AppState) -> Activity {
     }
     let store = &ctx.scalping.store;
     match (
-        store.active_sl(Some(crate::scalping::store::MODE_LIVE)),
-        store.active_sl(Some(crate::scalping::store::MODE_ANALYZE)),
+        store.open_sl(crate::scalping::store::MODE_LIVE, ctx.now()),
+        store.open_sl(crate::scalping::store::MODE_ANALYZE, ctx.now()),
     ) {
         (Ok(live), Ok(sandbox)) => {
             a.live_scalping_stops = live.len() as u32;

@@ -20,7 +20,7 @@
 //! queued reach that path; the public API is not widened.
 
 use super::batch_order_service::{
-    buy_then_sell, split_chunks, too_many_orders, HoldAfter, SplitRows, SPLIT_PAUSE,
+    buy_then_sell, split_chunks, too_many_orders, SplitRows, SPLIT_PAUSE,
 };
 use super::core::{
     analyzer_request, broker_handle, i, meta, mode_of, num, publish, s, safe_request, BrokerHandle,
@@ -69,7 +69,7 @@ async fn place_split(
     opt: &ResolvedOption,
     chunks: &[i64],
 ) -> SplitRows {
-    let mut rows = SplitRows::new(chunks.len(), HoldAfter::LostAnswer);
+    let mut rows = SplitRows::new(chunks.len());
     for (k, qty) in chunks.iter().enumerate() {
         let order_num = k + 1;
         if rows.hold(order_num, &json!(qty)) {

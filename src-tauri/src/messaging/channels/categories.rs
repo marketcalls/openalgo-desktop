@@ -12,10 +12,12 @@
 //! because a script retrying a bad order turns every chat into a stream of
 //! rejections. They stay off every channel.
 //!
-//! One alert is not a group at all: WhatsApp logging OpenAlgo's linked
-//! device out ([`ALERTS_STOPPED`], web #2781). Every channel that is
-//! switched on receives it, whatever groups it has, as nobody would choose
-//! not to hear that their alerts stopped.
+//! Two alerts are not groups at all. WhatsApp logging OpenAlgo's linked
+//! device out ([`ALERTS_STOPPED`], web #2781) goes to every channel that is
+//! switched on, whatever groups it has, as nobody would choose not to hear
+//! that their alerts stopped. A scalping stop or Close that did not close
+//! its position ([`STOP_EXIT`], web #2909) goes to every channel that
+//! receives any group.
 
 use crate::events::Topic;
 
@@ -86,6 +88,10 @@ pub const CATEGORIES: &[Category] = &[
 /// WhatsApp logged OpenAlgo out: not a group the /alerts page shows.
 pub const ALERTS_STOPPED: &str = "alerts_stopped";
 
+/// A scalping stop or Close that needs the trader, or no longer does: not a
+/// group the /alerts page shows.
+pub const STOP_EXIT: &str = "stop_exit";
+
 /// Alerts every channel that is on receives, whatever its groups.
 pub const ALWAYS_SENT: &[&str] = &[ALERTS_STOPPED];
 
@@ -94,25 +100,26 @@ pub fn is_known(id: &str) -> bool {
     CATEGORIES.iter().any(|c| c.id == id)
 }
 
-/// The group a topic belongs to, or [`ALERTS_STOPPED`]. A topic in no
-/// group raises no alert.
+/// The group a topic belongs to, [`ALERTS_STOPPED`] or [`STOP_EXIT`]. A
+/// topic in none raises no alert.
 pub fn category_of(topic: Topic) -> Option<&'static str> {
-    if topic == Topic::WhatsAppLoggedOut {
-        return Some(ALERTS_STOPPED);
+    match topic {
+        Topic::WhatsAppLoggedOut => Some(ALERTS_STOPPED),
+        Topic::ScalpingStopExit => Some(STOP_EXIT),
+        _ => CATEGORIES
+            .iter()
+            .find(|c| c.topics.contains(&topic))
+            .map(|c| c.id),
     }
-    CATEGORIES
-        .iter()
-        .find(|c| c.topics.contains(&topic))
-        .map(|c| c.id)
 }
 
 /// The topics that raise an alert, for the subscribers to register: the
-/// order topics, and WhatsApp logging OpenAlgo out.
+/// order topics, and the two alerts that are not groups.
 pub fn alert_topics() -> Vec<Topic> {
     CATEGORIES
         .iter()
         .flat_map(|c| c.topics.iter().copied())
-        .chain([Topic::WhatsAppLoggedOut])
+        .chain([Topic::WhatsAppLoggedOut, Topic::ScalpingStopExit])
         .collect()
 }
 
@@ -146,6 +153,7 @@ mod tests {
             "gtt.triggered",
             "gtt.expired",
             "whatsapp.logged_out",
+            "scalping.stop_exit",
         ]
         .into_iter()
         .collect();
@@ -160,6 +168,13 @@ mod tests {
         assert!(!is_known(ALERTS_STOPPED));
         assert!(!all_ids().any(|id| id == ALERTS_STOPPED));
         assert_eq!(category_of(Topic::WhatsAppLoggedOut), Some(ALERTS_STOPPED));
+    }
+
+    /// Web test/test_alerts_routing.py: a stop's exit is not on the page.
+    #[test]
+    fn a_stops_exit_is_not_a_group_on_the_page() {
+        assert!(!is_known(STOP_EXIT));
+        assert_eq!(category_of(Topic::ScalpingStopExit), Some(STOP_EXIT));
     }
 
     /// Web test/test_alerts_routing.py::test_failures_and_engine_events_raise_no_alert

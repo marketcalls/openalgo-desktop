@@ -180,6 +180,18 @@ pub fn oa_symbol(symbols: &SymbolResolver, security_id: &str, exchange: &str) ->
         .unwrap_or_else(|| security_id.to_string())
 }
 
+/// Whether [`oa_exchange`] of the row is its exchange, and not what is left
+/// when the row does not say whether it is a derivative: Paytm gives NSE and
+/// BSE for those too, and names the contract by its number alone.
+pub fn exchange_told(o: &PaytmOrder) -> bool {
+    let derivative = is_derivative(&o.instrument);
+    match o.segment.trim() {
+        "" => !o.instrument.trim().is_empty(),
+        "E" => !derivative,
+        _ => derivative,
+    }
+}
+
 /// Paytm `scripType` / pref type for an instrument (web
 /// `_prepare_symbol_for_api` / `_determine_scrip_type`).
 pub fn scrip_type(row: &SymToken, allow_etf: bool) -> &'static str {
@@ -459,6 +471,7 @@ pub fn map_trades(rows: &[PaytmOrder], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: oa_product(&o.product),
                 side: oa_side(&o.txn_type),
                 quantity: clamp_i32(qty),
+                traded: Traded::so_far(o.total_traded_qty),
                 average_price: o.avg_traded_price,
                 trade_value: round2(qty as f64 * o.avg_traded_price),
                 timestamp: if o.exch_order_time.is_empty() {

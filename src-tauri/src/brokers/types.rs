@@ -15,10 +15,14 @@ use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
+mod proof;
 mod tagged;
+mod traded;
 
+pub use proof::Proof;
 pub(crate) use tagged::{is_refused_change, working_status};
 pub use tagged::{Standing, TaggedOrder, TiedBy};
+pub use traded::Traded;
 
 /// One master-contract row; the name the adapters have always used.
 pub type SymbolData = SymToken;
@@ -525,7 +529,11 @@ pub struct Trade {
     pub exchange: String,
     pub product: String,
     pub side: String,
+    /// As the web shows it: at some brokers the whole order's on every row.
     pub quantity: i32,
+    /// What the row says has traded, for whoever needs proof of a fill.
+    #[serde(skip)]
+    pub traded: Traded,
     pub average_price: f64,
     pub trade_value: f64,
     pub timestamp: String,

@@ -67,15 +67,31 @@ pub(super) async fn none_held(owners: &[Arc<dyn OrderOwner>]) -> bool {
     .await
 }
 
-/// The ids among `ids` that some owner already holds. Unknown, every one
-/// counts as held: no placement is bound to an order that may be another's.
-pub(super) async fn owned(owners: &[Arc<dyn OrderOwner>], ids: Vec<String>) -> HashSet<String> {
+/// The ids among `ids` that some owner already holds. None when one of the
+/// owners could not say: a placement is then matched to none of these orders,
+/// each of which may be another's, and none of them is left out of what may
+/// prove that an order was placed.
+pub(super) async fn owned(
+    owners: &[Arc<dyn OrderOwner>],
+    mut ids: Vec<String>,
+) -> Option<HashSet<String>> {
+    // A row without a number is nobody's.
+    ids.retain(|id| !id.is_empty());
     if ids.is_empty() {
-        return HashSet::new();
+        return Some(HashSet::new());
     }
-    let every = ids.iter().cloned().collect();
-    off_runtime(owners, every, move |owners| {
-        owners.iter().flat_map(|o| o.owned_among(&ids)).collect()
+    off_runtime(owners, None, move |owners| {
+        let mut held = HashSet::new();
+        for o in owners {
+            match o.owned_among(&ids) {
+                Ok(own) => held.extend(own),
+                Err(e) => {
+                    tracing::warn!("The {} orders could not be read: {}", o.name(), e);
+                    return None;
+                }
+            }
+        }
+        Some(held)
     })
     .await
 }
@@ -106,14 +122,24 @@ pub(super) async fn fold(
     (unresolved, folded)
 }
 
+/// The order book of `mode` could not be read: said to everyone who holds
+/// orders there.
+pub(super) async fn book_unread(holders: &[Arc<dyn OrderOwner>], mode: RunMode) {
+    for o in holders {
+        o.book_unread(mode).await;
+    }
+}
+
 impl BookSnapshot {
     /// Ask `owners`, on the blocking pool, which of this read's orders are
     /// already theirs ([`OrderOwner::owned_among`]), once: matching then
     /// reads it from memory, never an owner's saved rows on the pass's
     /// async worker.
-    pub async fn owned_by(self, owners: &[Arc<dyn OrderOwner>]) -> Self {
+    pub async fn owned_by(mut self, owners: &[Arc<dyn OrderOwner>]) -> Self {
         let ids = self.rows.iter().map(|r| r.order_id.clone()).collect();
-        *self.owned.lock() = owned(owners, ids).await;
+        let held = owned(owners, ids).await;
+        self.owners_known = held.is_some();
+        *self.owned.lock() = held.unwrap_or_default();
         self
     }
 
@@ -121,7 +147,7 @@ impl BookSnapshot {
     /// placement is matched to it in this pass, and the broker's adapter is
     /// told, so that it no longer looks for the order.
     pub fn claim(&self, order_id: &str) {
-        self.owned.lock().insert(order_id.to_string());
+        self.keep(order_id);
         let row = self.rows.iter().find(|r| r.order_id == order_id);
         let tag = row.and_then(|r| r.client_tag.as_deref());
         if let (Some((gateway, RunMode::Live)), Some(tag)) = (&self.source, tag) {

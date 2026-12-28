@@ -343,7 +343,7 @@ fn trade_book_uppercase_keys() {
     );
     assert_eq!(t[0].product, "NRML");
     assert_eq!(t[0].side, "SELL");
-    assert_eq!(t[0].quantity, 75);
+    assert_eq!((t[0].quantity, t[0].traded), (75, Traded::NotTold));
     assert_eq!(t[0].average_price, 112.35);
     assert_eq!(t[0].trade_value, 8426.25);
     assert_eq!(t[0].trade_id, "5001");

@@ -214,3 +214,40 @@ async fn a_whatsapp_logout_reaches_every_channel_that_is_on_whatever_its_groups(
     );
     assert!(!text.contains("LIVE MODE"), "{}", text);
 }
+
+/// Web test/test_scalping_stop_alerts.py: the trader is told of a stop that
+/// did not close its position with no page open.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stop_that_needs_the_trader_reaches_a_channel_with_any_group() {
+    let (t, p) = with_provider();
+    settings::save_webhook(&t.ctx, &url(WebhookKind::Slack, SLACK_URL)).unwrap();
+    settings::update(
+        &t.ctx,
+        ChannelName::Slack,
+        Change {
+            enabled: None,
+            categories: Some(vec!["gtt_orders".into()]),
+        },
+    )
+    .unwrap();
+    let notice = |text: &str, needs_trader| {
+        Event::ScalpingStop(crate::events::StopNotice {
+            mode: "live".into(),
+            symbol: "SBIN".into(),
+            exchange: "NSE".into(),
+            product: "MIS".into(),
+            text: text.into(),
+            needs_trader,
+        })
+    };
+    // A position closed with nobody told of a problem: nothing is sent.
+    t.ctx.bus.publish(notice("", false));
+    t.ctx
+        .bus
+        .publish(notice("The broker refused its exit: No margin.", true));
+    wait_for(|| p.count(), 1).await;
+    let text = p.text(0);
+    assert!(text.starts_with("*Stop Needs You*"), "{}", text);
+    assert!(text.contains("Symbol: SBIN"), "{}", text);
+    assert!(text.contains("refused its exit: No margin."), "{}", text);
+}

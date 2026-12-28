@@ -608,10 +608,12 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
         .filter(|r| r.is_object())
         .map(|t| {
             let exchange = to_oa_exchange(&s(t, "exchange"));
-            let quantity = if t.get("trade_quantity").is_some() {
-                i(t, "trade_quantity")
+            let (quantity, traded) = if t.get("trade_quantity").is_some() {
+                let quantity = i(t, "trade_quantity");
+                (quantity, Traded::fill(quantity))
             } else {
-                i(t, "filled_quantity")
+                let quantity = i(t, "filled_quantity");
+                (quantity, Traded::so_far(quantity))
             };
             let avg = if t.get("trade_price").is_some() {
                 f(t, "trade_price")
@@ -635,6 +637,7 @@ pub fn map_trades(rows: &[Value], symbols: &SymbolResolver) -> Vec<Trade> {
                 product: product_of(&s(t, "product")),
                 side: s(t, "order_side").to_ascii_uppercase(),
                 quantity: i32_of(quantity),
+                traded,
                 average_price: avg,
                 trade_value: round2(quantity as f64 * avg),
                 timestamp: ts,

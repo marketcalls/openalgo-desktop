@@ -59,7 +59,7 @@ pub mod zerodha;
 
 use crate::error::{AppError, Result};
 use async_trait::async_trait;
-use common::mapping::{Exchange, OrderStatus, PriceType, Product};
+use common::mapping::{position_product, same_product, Exchange, OrderStatus, PriceType, Product};
 use common::streaming::{BrokerFeed, OrderFeed};
 use common::symbols::SymbolResolver;
 use std::collections::HashMap;
@@ -341,6 +341,7 @@ pub trait Broker: Send + Sync {
     /// order or a close holds it from reading the position until its order
     /// is placed, so two that name one position differently must share it.
     fn position_key(&self, symbol: &str, exchange: Exchange, product: Product) -> String {
+        let product = position_product(exchange.as_str(), product.as_str());
         format!("{}:{}:{}", exchange, symbol, product)
     }
 
@@ -359,7 +360,7 @@ pub trait Broker: Send + Sync {
             .find(|p| {
                 p.symbol == symbol
                     && p.exchange == exchange.as_str()
-                    && p.product == product.as_str()
+                    && same_product(exchange.as_str(), &p.product, product.as_str())
             })
             .map(|p| i64::from(p.quantity))
             .unwrap_or(0))
@@ -388,6 +389,16 @@ pub trait Broker: Send + Sync {
     async fn get_trade_book(&self, auth: &AuthToken) -> Result<Vec<Trade>>;
     async fn get_positions(&self, auth: &AuthToken) -> Result<Vec<Position>>;
 
+    /// The position book, and the exchanges whose positions the broker did
+    /// not return this time: a position missing there may still be open.
+    /// Most brokers answer the whole book or none of it.
+    async fn get_positions_and_unread(
+        &self,
+        auth: &AuthToken,
+    ) -> Result<(Vec<Position>, &'static [&'static str])> {
+        Ok((self.get_positions(auth).await?, &[]))
+    }
+
     /// Whether this adapter tags every order with its own client tag and
     /// says in `get_order_book_tagged` which row has it. Only then is a tag
     /// the way to find an unconfirmed order (LOG-08 P1-4); the reader never
@@ -407,6 +418,14 @@ pub trait Broker: Send + Sync {
             .into_iter()
             .map(|order| TaggedOrder::unjudged(order, None))
             .collect())
+    }
+
+    /// The order book and the trade book as proof ([`Proof`]).
+    async fn orders_as_proof(&self, auth: &AuthToken) -> Result<Proof<TaggedOrder>> {
+        Ok(self.get_order_book_tagged(auth).await?.into())
+    }
+    async fn trades_as_proof(&self, auth: &AuthToken) -> Result<Proof<Trade>> {
+        Ok(self.get_trade_book(auth).await?.into())
     }
 
     /// The order sent with `client_tag`, whose answer was lost, was found in

@@ -67,6 +67,9 @@ pub enum Topic {
     /// WhatsApp logged out the linked device OpenAlgo sends from (web
     /// `events/channel_events.py`).
     WhatsAppLoggedOut,
+    /// What the trader has to know about a scalping stop's exit (web
+    /// `events/scalping_events.py`).
+    ScalpingStopExit,
 }
 
 impl Topic {
@@ -112,6 +115,7 @@ impl Topic {
             Topic::PendingOrderUpdated => "action_center.pending_order_updated",
             Topic::Historify => "historify.update",
             Topic::WhatsAppLoggedOut => "whatsapp.logged_out",
+            Topic::ScalpingStopExit => "scalping.stop_exit",
         }
     }
 }
@@ -417,6 +421,41 @@ pub enum Event {
     WhatsAppLoggedOut {
         link: String,
     },
+    /// Something about a scalping stop, or a Close, that the trader has to
+    /// know with or without a page open. Told once per cause, never per
+    /// price.
+    ScalpingStop(StopNotice),
+}
+
+/// What the trader is told about one leg's stop, or about every stop (then
+/// it names no contract).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StopNotice {
+    /// `live` or `analyze`.
+    pub mode: String,
+    pub symbol: String,
+    pub exchange: String,
+    pub product: String,
+    /// The whole message: it names the contract itself. Empty when there is
+    /// nothing to say (`is_quiet`).
+    pub text: String,
+    /// False for the word that it is over.
+    pub needs_trader: bool,
+}
+
+impl StopNotice {
+    /// The position is closed and nobody was told of a problem since the
+    /// start: it only ends an alert the Health page still lists from before.
+    pub fn is_quiet(&self) -> bool {
+        self.text.is_empty() && !self.needs_trader
+    }
+
+    /// The leg the notice is about; none when it is about every stop.
+    pub fn leg(&self) -> Option<String> {
+        (!self.symbol.is_empty()).then(|| {
+            crate::scalping::monitor::slkey(&self.mode, &self.symbol, &self.exchange, &self.product)
+        })
+    }
 }
 
 impl Event {
@@ -464,6 +503,7 @@ impl Event {
             Event::PendingOrderUpdated { .. } => Topic::PendingOrderUpdated,
             Event::Historify { .. } => Topic::Historify,
             Event::WhatsAppLoggedOut { .. } => Topic::WhatsAppLoggedOut,
+            Event::ScalpingStop(_) => Topic::ScalpingStopExit,
         }
     }
 

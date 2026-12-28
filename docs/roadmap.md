@@ -86,7 +86,7 @@ Several `/api/v1` answers change shape the way the web's do: the option chain, t
   - With order placement switched off, the order tools are left out of the tool list.
   - A refused call answers in the web's format and is recorded as `order_placement_off`.
   - The web's OAuth client fixes (#2711, #2712) do not apply: on the desktop every token is created by the signed-in trader on the API Key page.
-- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent in 1.0.17.
+- **WhatsApp (#2781):** when WhatsApp logs OpenAlgo out, the trader is told once on the other alert channels (Telegram, Slack, Discord). The web's Inbox notice comes with the Agent's new layout in 1.0.18.
 - **Sandbox mode colours (#2743):** in sandbox mode (analyzer mode) the dark styles apply again. Today the app falls back to light-mode colours on the dark sandbox theme.
 
 ### Left over from 1.0.12
@@ -199,6 +199,9 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 - **An order cut off by a crash is not recognised where the broker's book shows order tags** (Zerodha, Angel One, Kotak, XTS), because its tag is stored only with the answer; it stays held for the trader. The tag could be stored with the order before it is sent (left out of 1.0.15, 2026-12-24). Estimated size: 150 to 200 lines in about 10 files for strategies (a nullable `client_tag` column in `sm_strategy_order`, the four places that record an order, the adapters that make the tag), 40 to 60 more for OpenScript, and about as many again in tests. Kotak's tag has a form of its own.
 - **An unconfirmed order of the scalping page records no account**, so after a change of saved keys an identical order in the other account's book can be taken for it ([order-outcomes](port/order-outcomes.md#when-the-book-does-not-show-it-p0-3)). It needs two columns in `scalping_unconfirmed`, as `scalping_sl_state` has: about 40 lines and a migration.
+- **Some ways to close a position do not ask the scalping stop first** (as on the web): close-all from the Positions page, the API, Telegram, the Agent and MCP, and any order with its own quantity. Used in the seconds a stop's exit is on its way they can sell a position twice ([order-outcomes](port/order-outcomes.md#one-sender-per-scalping-position)). Later: a close-all that closes a position with a scalping stop through the monitor and the rest as today.
+- **Two orders that could be the same unanswered scalping exit cannot be told apart by the trader in the app.** The exit is held until both have filled or the next trading day begins. A stop on that contract sends only what the exit leaves of the position meanwhile (it says how much). Later: choose the right order in the list of unconfirmed orders.
+- **A message about a scalping stop is not shown again on a page opened later.** The Health page and the alert channels have it, and the row of the position says what is still open. The web sends such messages again when a page connects (#2909).
 - **"Not placed" is checked in the books of the account that is signed in.** For an order sent through another account at the same broker it should be refused until that account is signed in again.
 - **A quit drops square-offs that still wait in Chartink's queue, and signing out of the broker cuts a scalping stop's exit that is on its way** (it is followed at the next start). Read in the code, not tested.
 - **HDFC Sky, HDFC Securities, 5paisa and Nuvama: an order whose cancel was refused reads as rejected** while it works on (the web's word). The order book should say beside it that the order still works, and the check of unconfirmed orders should use that.
@@ -209,16 +212,16 @@ Decided by the maintainer on 2026-12-23: every screen matches OpenAlgo web's v3 
 
 ## 1.0.16: orders of the right size, sent once
 
-A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) and of the web's open pull requests (2026-12-27) found faults that concern real orders. They come before the AI Agent. 1.0.16 carries those that are small and proven:
+A check of the Scalping page's stops against web #2909 and #2925 (2026-12-26) and of the web's open pull requests (2026-12-27) found faults that concern real orders. They come before the AI Agent. 1.0.16 carries them as one whole (maintainer, 2026-12-27):
 - **Fyers counts MCX and currency orders in lots** (web #2929), and symbols subscribed together with an index stayed without a price (web #2932).
 - **An unclear broker error is no longer taken for a refusal**, so a scalping stop, a strategy or an OpenScript run does not send its exit again; and an order whose change or cancel was refused is followed as working ([order-outcomes](port/order-outcomes.md)).
 - **The Scalping page:** the stop window opens on a Live position, the page acts only in the mode it shows, its books are only ever those of that mode, and a second press of Close sends nothing.
+- **The server owns a scalping stop, a Close and the orders of the Buy and Sell keys.** Each order of the page is written down before it is sent, they share one record, and a predefined stop is set once the position is proved by the order book or the position book. Every stop shown is watched, or the trader is told. An order without an answer holds back only its own quantity, and the row says while an exit has not got through ([scalping](scalping.md)).
+- **One Health alert for each position whose exit waits behind a refused change or cancel**, and the trader can say that such an order has ended.
 - Today's daily bar of the Noren brokers waits for a full quote; domutils 4.1.2.
 
-## 1.0.17: one owner for a scalping stop
+## 1.0.17: smaller faults
 
-- **The server owns a scalping stop and its Close.** Each order of the page is written down before it is sent, a stop and a Close share one record, and a predefined stop is set once the position is proved by the order book or the position book. Today a Close can sell again while the broker's position book is behind, a stop can stand without being watched after a sign-in, and a Sell that takes part of a long off replaces the long's stop.
-- **One Health alert for each order that waits behind a refused change or cancel.** Two scalping stops that wait at the same time share one today, so only one of them is named.
 - **Four small faults of the released Agent:** the month a combination of MCX or currency options is measured against, the whole text on a save's approval card, a password written in a workflow, and the same order from two chats at once.
 - Items under [Left for a later release](#left-for-a-later-release) that are ready in time. The rest stay there.
 

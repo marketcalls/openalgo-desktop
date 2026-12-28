@@ -4,7 +4,7 @@
  * save left the trader believing the position was protected.
  */
 import { describe, expect, it, vi } from 'vitest'
-import type { SLState } from '@/hooks/useTrailingSL'
+import type { SLState, StopToSave } from '@/hooks/useTrailingSL'
 import { render, screen, userEvent, waitFor } from '@/test/test-utils'
 import type { SelectedLeg } from '@/types/scalping'
 import { SetSLDialog } from './SetSLDialog'
@@ -36,7 +36,7 @@ const existing: SLState = {
 }
 
 function dialog(props: {
-  onSave: (sl: SLState) => Promise<boolean>
+  onSave: (sl: StopToSave) => Promise<boolean>
   onClear?: () => Promise<boolean>
   existing?: SLState
   entryPrice?: number
@@ -114,15 +114,31 @@ describe('SetSLDialog and a stop that has trailed', () => {
     />
   )
   const field = () => screen.getByLabelText('Stop-loss price')
-  const retype = async (value: string) => {
-    await userEvent.clear(field())
-    await userEvent.type(field(), value)
+  const retype = async (value: string, input = field()) => {
+    await userEvent.clear(input)
+    await userEvent.type(input, value)
   }
   const trailing = () => screen.getByRole('checkbox', { name: 'Enable trailing stop-loss' })
+
+  it('leaves the level it has trailed to alone when only the target changes', async () => {
+    const onSave = vi.fn().mockResolvedValue(true)
+    render(open({ onSave }))
+    expect(screen.getByText(/It has trailed to 120\.00/)).toBeInTheDocument()
+    await retype('130', screen.getByLabelText('Target price (optional)'))
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(onSave).toHaveBeenCalledTimes(1))
+    const sent = onSave.mock.calls[0][0]
+    expect(sent).toMatchObject({ initialSl: 95, trailingStep: 5, target: 130 })
+    for (const level of ['currentSl', 'highestPrice', 'lowestPrice']) {
+      expect(sent).not.toHaveProperty(level)
+    }
+  })
 
   it('says before Save that the stop goes back, with both prices', async () => {
     const onSave = vi.fn().mockResolvedValue(true)
     render(open({ onSave }))
+    await retype('3', screen.getByLabelText('Trailing step'))
     expect(screen.getByRole('alert')).toHaveTextContent(
       'Saving puts the stop-loss back from 120.00 to 95.00, the price it was first set at, and it trails again from the next price. To keep it at 120.00, enter 120.00 as the stop-loss price.'
     )

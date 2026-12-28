@@ -43,6 +43,22 @@ fn an_open_leg_sorts_ahead_of_an_older_flat_leg() {
     assert_eq!(r["total"], 428.75);
 }
 
+/// A leg that was sent as NRML takes its price from the row that the broker
+/// shows as CNC (Nubra), and never from the intraday position's.
+#[test]
+fn a_carried_leg_is_priced_from_the_row_with_the_brokers_word() {
+    let row = |product: &str, ltp: f64| json!({"symbol": "NIFTY11AUG2624450PE", "exchange": "NFO", "product": product, "ltp": ltp});
+    let legs = [leg("NIFTY11AUG2624450PE", 65.0, 45.75, 0.0)];
+    let r = pnl_from_book(&legs, &[row("CNC", 50.5), row("MIS", 1.0)], "S");
+    assert_eq!(
+        (&r["unrealized"], &r["unpriced_legs"]),
+        (&json!(308.75), &json!(0))
+    );
+    assert_eq!(r["legs"][0]["product"], "NRML", "the leg's own word");
+    let r = pnl_from_book(&legs, &[row("MIS", 1.0)], "S");
+    assert_eq!(r["unpriced_legs"], 1);
+}
+
 #[test]
 fn a_short_leg_counts_as_open_and_open_legs_keep_their_order() {
     let r = pnl_from_book(

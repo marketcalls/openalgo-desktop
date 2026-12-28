@@ -346,6 +346,8 @@ pub fn map_trade(row: &Value, symbols: &SymbolResolver) -> Trade {
         product: product_name(&s(row, "product")),
         side: action_name(&s(row, "txn_type")),
         quantity,
+        // An order's row has the whole order under the same name.
+        traded: Traded::NotTold,
         average_price: price,
         trade_value: round2(f64::from(quantity) * price),
         timestamp: ist_timestamp(row.get("traded_at")),

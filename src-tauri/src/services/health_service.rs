@@ -10,6 +10,7 @@
 
 use crate::db::sqlite::monitor::{self as store, AlertRow, HealthRow};
 use crate::error::Result;
+use crate::events::StopNotice;
 use crate::state::AppState;
 use chrono::{DateTime, Duration, Utc};
 use serde_json::{json, Map, Value};
@@ -347,7 +348,7 @@ pub const ORDER_FACTS_METRIC: &str = "order_facts";
 /// Alert type and metric of a Live order held for the trader (P0-3).
 pub const ORDER_HELD_ALERT: &str = "order_unconfirmed_held";
 pub const ORDER_HELD_METRIC: &str = "order_unconfirmed";
-pub const ORDER_HELD_MESSAGE: &str = "An order the broker did not confirm was not found in its order book, and it may still be at the broker. It is not sent again, and until it is settled a stop-loss, target or square-off may not be sent for its position. Check the broker's order book and trade book for each order listed under Unconfirmed orders. If it is not there, mark it as not placed to resume; if it is there, manage it and its position at the broker yourself.";
+pub const ORDER_HELD_MESSAGE: &str = "OpenAlgo cannot tell what became of an order at the broker. It may still be working there, so it is not sent again, and until it is settled a stop-loss, target or square-off may not be sent for its position. Each such order is listed under Unconfirmed orders, with what OpenAlgo does meanwhile and what you can do about it.";
 
 /// The trader-facing alert text for a possible loss of order facts.
 pub fn order_facts_message(cause: crate::services::order_reconciler::GapCause) -> String {
@@ -402,14 +403,37 @@ pub fn order_facts_alert(ctx: &AppState, a: crate::services::order_reconciler::F
     }
 }
 
-/// Alert type and metric of a scalping stop left in place because its
-/// position or exit orders could not be judged safely.
-pub const SCALPING_ALERT: &str = "scalping_protection";
-pub const SCALPING_METRIC: &str = "scalping_protection";
+/// Alert type and metric of a scalping stop or Close that needs the trader:
+/// one per leg, so that two of them are two alerts, or one about every stop.
+fn stop_alert(notice: &StopNotice) -> String {
+    match notice.leg() {
+        Some(leg) => format!("scalping_protection_{}", leg),
+        None => "scalping_protection".to_string(),
+    }
+}
 
-/// Raise the scalping protection alert with the monitor's trader text.
-pub fn scalping_alert(ctx: &AppState, message: String) {
-    raise_fail(ctx, SCALPING_ALERT, SCALPING_METRIC, message);
+/// Raise the alert of a stop or Close with the monitor's trader text, or
+/// resolve it once it is over.
+pub fn scalping_notice(ctx: &AppState, notice: &StopNotice) {
+    let kind = stop_alert(notice);
+    if notice.needs_trader {
+        raise_fail(ctx, &kind, &kind, notice.text.clone());
+    } else {
+        resolve_quietly(ctx, &kind);
+    }
+}
+
+/// Alert type and metric of scalping stops whose prices do not come.
+pub const SCALPING_WATCH_ALERT: &str = "scalping_not_watched";
+
+/// Raise or withdraw the alert of stops that are not watched, with the
+/// monitor's trader text.
+pub fn scalping_watch_notice(ctx: &AppState, notice: crate::scalping::monitor::WatchNotice) {
+    use crate::scalping::monitor::WatchNotice::{NotWatched, Watched};
+    match notice {
+        NotWatched(message) => raise_fail(ctx, SCALPING_WATCH_ALERT, SCALPING_WATCH_ALERT, message),
+        Watched => resolve_quietly(ctx, SCALPING_WATCH_ALERT),
+    }
 }
 
 /// Alert type and metric of an OpenScript run whose page has had no answer
@@ -752,6 +776,7 @@ fn resolves_itself(metric: &str) -> bool {
             ORDER_FACTS_METRIC,
             ORDER_HELD_METRIC,
             OPENSCRIPT_ALERT,
+            SCALPING_WATCH_ALERT,
             crate::services::strategy_ticks::SLOW_EXITS_ALERT,
             crate::feed::FEED_ALERT_METRIC,
             crate::services::master_contract_service::MASTER_ALERT_METRIC,
@@ -868,6 +893,7 @@ mod tests {
             ORDER_FACTS_METRIC,
             ORDER_HELD_METRIC,
             OPENSCRIPT_ALERT,
+            SCALPING_WATCH_ALERT,
             "strategy_exits_slow",
             "market_data_feed",
             "master_contract",
@@ -880,7 +906,7 @@ mod tests {
             "automatic_bans",
             "banned_devices_on_network",
             "historify_recovery",
-            SCALPING_METRIC,
+            stop_alert(&StopNotice::default()).as_str(),
             missed_start_alert("openscript_a").as_str(),
         ] {
             assert!(!resolves_itself(m), "{}", m);

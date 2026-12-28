@@ -1226,7 +1226,14 @@ Every flaky test found so far was a race, not a slow machine:
   a task of its own (`scalping/monitor/writes.rs`; tests wait for it with
   `RiskMonitor::wait_idle`); a read that fails is tried again with a capped
   backoff, and the trader is told when it keeps failing (a stop saved
-  meanwhile is not watched yet).
+  meanwhile is not watched yet). Nor does a sync wait for the feed: asking
+  for a contract can take 45 s, so `scalping/monitor/watch.rs` asks beside
+  it, again while the feed refuses, once the instrument list is loaded
+  after a sign-in, and when a reconnect lost the contract, and tells the
+  trader when a stop stays without prices.
+- A write read from memory names the row and version it was read from. A
+  trail save that waited for the database put the old level over the stop
+  the trader had just moved (`scalping::store::write_trail`).
 - The order reconciler asks every owner which of a book's orders are
   already theirs once per read, on the blocking pool
   (`BookSnapshot::owned_by`), and matching reads that from memory; an owner
@@ -1561,8 +1568,9 @@ differences with their reasons):
   stops' and sandbox's did), and takes it again in the new session, as the
   web's internal client does once it has authenticated again (9512aa5fe):
   the 8765 clients through `bridge.resync`, Flow at its next read
-  (`flow::triggers::feed`), strategies and scalping stops every 2 s
-  (`tick_feed::FeedPrices::renew`), and the sandbox's feed worker, which
+  (`flow::triggers::feed`), strategies every 2 s
+  (`tick_feed::FeedPrices::renew`), scalping stops every 2 s too
+  (`scalping/monitor/watch.rs`), and the sandbox's feed worker, which
   follows analyzer mode and so outlives sign-ins, every 2 s too
   (`services::sandbox_feed`, `held.rs`). Such a consumer names its session
   with each take and release (`admit_in`, `subscribe_in`,

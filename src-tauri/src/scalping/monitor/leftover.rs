@@ -1,0 +1,184 @@
+//! A stop left from a position that is closed, met by a new entry in the
+//! same contract: it exited the new position right after its entry when the
+//! price was already beyond it. (A Close, or an exit, that closes the
+//! position takes the stop with it: `reconcile`. This is for a position
+//! closed elsewhere.)
+//!
+//! Before an entry, `make_way` looks at the stop already on the leg. One the
+//! price is beyond, on a position the book shows closed, is removed first;
+//! where the book does not show whether the old position is closed, the
+//! entry is refused and the trader told what to do. An order on the other
+//! side of the stop is no entry: it is how the trader gets out, and always
+//! goes.
+//!
+//! While orders that close the position are under way and the price is
+//! beyond the stop, an entry is refused too: that stop would sell it at once.
+//!
+//! No stop is removed under an entry: it is in the leg's record from before
+//! it is sent until the book had time to show it, and `RiskMonitor::clear`
+//! leaves the stop alone meanwhile. A removal that has begun ends first.
+//!
+//! It does not judge a stop of another account by this session's book
+//! (LOG-07).
+
+use super::exits::{protected_side, protects_short, Cleared};
+use super::placing::{not_sent, NewOrder, NotSent};
+use super::{
+    leg_position, leg_risk, ExitAttempt, Gen, Inner, LegPosition, RiskMonitor, BOOK_LAG_GRACE_MS,
+};
+use crate::risk::evaluate_position;
+use crate::scalping::store::{ExitLeg, SlState, MODE_LIVE};
+use crate::services::live_owner::LiveOwner;
+use chrono::{DateTime, Utc};
+
+/// A price older than this is asked for again.
+const PRICE_FRESH_MS: i64 = 10_000;
+
+/// A stop an entry has to look at.
+struct OldStop {
+    gen: Gen,
+    sl: SlState,
+    /// The last price of its contract.
+    price: Option<f64>,
+    /// Orders that close its position are under way, or the position book
+    /// may not show them yet.
+    closing: bool,
+}
+
+/// Whether something happened so short a time before `now` that the position
+/// book may not show it yet.
+fn lately(now: DateTime<Utc>) -> impl Fn(DateTime<Utc>) -> bool {
+    move |at| (now - at).num_milliseconds() < BOOK_LAG_GRACE_MS
+}
+
+impl Inner {
+    /// The exit orders of the stop `gen` closed its position: the record
+    /// proves that before the position book shows it.
+    fn closed_by_exit(&self, key: &str, gen: Gen) -> bool {
+        let sent = self.attempts.get(key);
+        sent.is_some_and(|e| e.attempt.closed_for(gen))
+    }
+
+    /// The old stop an entry on `key` has to look at: one whose position
+    /// orders of the record closed, or are closing, or one saved a while ago
+    /// with no order since that may have opened a position. That the monitor
+    /// is asking for the position because the stop is hit is no reason to
+    /// look away.
+    fn old_stop(&self, key: &str, now: DateTime<Utc>) -> Option<OldStop> {
+        let leg = self.states.get(key)?;
+        let side = protected_side(&leg.sl);
+        let sent = self.attempts.get(key).map(|e| &e.attempt);
+        let closed = self.closed_by_exit(key, leg.gen);
+        let takes = |a: &ExitAttempt| a.takes(side) && !(a.ended() && a.had_time(now));
+        let closing = !closed && sent.is_some_and(takes);
+        let entered = sent.is_some_and(|a| !a.ended() || a.unseen(side, now));
+        if !closed && !closing && (lately(now)(leg.since) || entered) {
+            return None;
+        }
+        let price = leg
+            .priced
+            .filter(|(at, _)| (now - *at).num_milliseconds() < PRICE_FRESH_MS)
+            .map(|(_, ltp)| ltp);
+        Some(OldStop {
+            gen: leg.gen,
+            sl: leg.sl.clone(),
+            price,
+            closing,
+        })
+    }
+}
+
+impl RiskMonitor {
+    /// A Live stop set on another broker or account than the one connected
+    /// now: this session's book says nothing about its position.
+    fn elsewhere(&self, sl: &SlState) -> bool {
+        let active = LiveOwner::active(self.gateway.as_ref());
+        sl.mode == MODE_LIVE && sl.owner.refusal(active.as_ref()).is_some()
+    }
+
+    /// Before an order of the page goes out on `leg`: an entry the stop there
+    /// would exit at once goes only once that stop is removed. An order on
+    /// the other side of the stop has nothing to look after.
+    pub(super) async fn make_way(&self, leg: &ExitLeg, order: &NewOrder) -> Result<(), NotSent> {
+        let key = leg.key();
+        let short = order.action.eq_ignore_ascii_case("SELL");
+        let old = {
+            let inner = self.inner.lock();
+            let stop = inner.states.get(&key);
+            if stop.is_none_or(|l| protects_short(&l.sl) != short) {
+                return Ok(());
+            }
+            inner.old_stop(&key, self.clock.now())
+        };
+        match old {
+            Some(old) => self.old_stop_makes_way(leg, old).await,
+            None => Ok(()),
+        }
+    }
+
+    /// Removes the old stop of a position that is closed, when the price is
+    /// already beyond it and it would exit the new position at once. An open
+    /// position keeps its stop, and so does a stop the price has not reached
+    /// (one set before its entry).
+    async fn old_stop_makes_way(&self, leg: &ExitLeg, old: OldStop) -> Result<(), NotSent> {
+        let OldStop { gen, sl, .. } = &old;
+        if self.elsewhere(sl) {
+            return Ok(());
+        }
+        let key = leg.key();
+        let price = match old.price {
+            Some(p) => Some(p),
+            None => self.price_now(leg).await,
+        };
+        // Without one nothing says that the stop would be hit.
+        if price.is_none() || !evaluate_position(&leg_risk(&key, sl), price).breached {
+            return Ok(());
+        }
+        if old.closing {
+            return not_sent(409, format!(
+                "Nothing was sent. The price is beyond the stop-loss of your position in {} {}, and orders that close that position are still under way, so that stop would close the new position at once. Place the order again once the position is closed.",
+                leg.symbol, leg.product
+            ));
+        }
+        let book = self.positions(&leg.mode).await;
+        let position =
+            book.map(|b| leg_position(&b.body, &leg.symbol, &leg.exchange, &leg.product));
+        let closed = self.inner.lock().closed_by_exit(&key, *gen);
+        match position {
+            Ok(LegPosition::Missing) if !closed => not_sent(409, format!(
+                "Nothing was sent. An earlier stop-loss is still active for {} {}, and the price is already beyond it, so it would close the new position at once. Your broker's position book does not show whether the earlier position is closed. If it is, remove that stop first: with this contract and {} selected, press Edit SL (Edit Call SL or Edit Put SL for an option), then Clear SL. Then place the order again.",
+                leg.symbol, leg.product, leg.product
+            )),
+            Ok(LegPosition::Net(0) | LegPosition::Missing) => self.remove_old(leg, *gen).await,
+            Ok(LegPosition::Net(_)) if closed => not_sent(409, format!(
+                "Nothing was sent. The exit of your earlier position in {} {} has just filled, and the position book does not show that yet. The stop-loss of that position is still active and would close the new one at once. Please try again in a few seconds.",
+                leg.symbol, leg.product
+            )),
+            Ok(LegPosition::Net(_)) => Ok(()),
+            Err(_) | Ok(LegPosition::Unreadable) => not_sent(409, format!(
+                "Nothing was sent. An earlier stop-loss is still active for {} {}, and the price is already beyond it. The position book could not be read just now, so OpenAlgo cannot tell whether that stop would close the new position at once. Please try again in a moment.",
+                leg.symbol, leg.product
+            )),
+        }
+    }
+
+    /// Remove a stop whose position is closed. Only when it is gone from the
+    /// database too may an entry go out. One changed meanwhile is the
+    /// trader's new one, and stays.
+    async fn remove_old(&self, leg: &ExitLeg, gen: Gen) -> Result<(), NotSent> {
+        match self.clear(&leg.key(), gen, leg).await {
+            Cleared::Yes => {
+                tracing::info!(
+                    "The scalping stop for {} was removed before a new entry: its position was closed",
+                    leg.symbol
+                );
+                Ok(())
+            }
+            Cleared::No => Ok(()),
+            Cleared::Failed => not_sent(503, format!(
+                "Nothing was sent. An earlier stop-loss is still active for {} {} and could not be removed just now, and the price is already beyond it, so it would close the new position at once. Try again. If it keeps happening, check that the disk has free space and restart OpenAlgo.",
+                leg.symbol, leg.product
+            )),
+        }
+    }
+}

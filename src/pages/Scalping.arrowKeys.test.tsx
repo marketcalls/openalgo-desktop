@@ -54,7 +54,10 @@ vi.mock('@/stores/authStore', () => ({
 vi.mock('@/stores/themeStore', () => {
   const state = { appMode: 'live' }
   const useThemeStore = (select: (s: typeof state) => unknown) => select(state)
-  return { useThemeStore: Object.assign(useThemeStore, { getState: () => state }) }
+  return {
+    useThemeStore: Object.assign(useThemeStore, { getState: () => state }),
+    onModeChange: () => () => {},
+  }
 })
 
 function leg(symbol: string) {

@@ -135,20 +135,17 @@ fn the_split_helper_counts_before_it_allocates() {
     }
 }
 
-/// The split's direct caller (the scalping exit's split, which has no
-/// schema in front of it) refuses a split beyond the limit, or of a
-/// negative total, before building its chunks, live and in the sandbox.
+/// A caller inside the app has no schema in front of it: a split beyond the
+/// limit, or of a negative total, is refused before its chunks are built,
+/// live and in the sandbox.
 #[tokio::test]
 async fn a_direct_split_beyond_the_limit_is_refused_before_its_chunks_are_built() {
     let h = H::new().await;
     for analyze in [false, true] {
+        h.analyze(analyze);
         for quantity in [i64::from(i32::MAX), -5] {
             let req = h.with_key(split(quantity, 1));
-            let (r, largest) = capped(
-                CAP,
-                batch::split_order_decided(&h.ctx, &req, Route::INTERNAL, analyze),
-            )
-            .await;
+            let (r, largest) = capped(CAP, batch::split_order(&h.ctx, &req, Route::INTERNAL)).await;
             let at = format!("analyze {} quantity {}", analyze, quantity);
             assert_eq!((r.status, r.message().as_str()), (400, TOO_MANY), "{at}");
             assert!(largest < SMALL, "{at}: {largest} bytes in one allocation");

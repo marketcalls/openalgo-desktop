@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use axum::body::Body;
 use axum::http::{Method, Request, StatusCode};
 use chrono::NaiveDate;
+use openalgo_desktop_lib::brokers::types::Proof;
 use openalgo_desktop_lib::server::routes::openscript_runner::InProcessRunnerCall;
 use openalgo_desktop_lib::services::live_owner::LiveOwner;
 use openalgo_desktop_lib::services::order_reconciler::{
@@ -415,8 +416,8 @@ impl RunnerServices for Fake {
             app.tell_book(order, filled);
         }
     }
-    async fn order_book_rows(&self, _mode: RunMode) -> Result<Vec<BookOrder>, String> {
-        Ok(Vec::new())
+    async fn order_book_read(&self, _mode: RunMode) -> Result<Proof<BookOrder>, String> {
+        Ok(Vec::new().into())
     }
     fn entry_refusal(&self, mode: RunMode) -> Option<String> {
         self.gate
@@ -2480,8 +2481,11 @@ impl OrderOwner for Holder {
     fn has_open_orders(&self, _mode: RunMode) -> bool {
         true
     }
-    fn owned_among(&self, _order_ids: &[String]) -> std::collections::HashSet<String> {
-        Default::default()
+    fn owned_among(
+        &self,
+        _order_ids: &[String],
+    ) -> openalgo_desktop_lib::error::Result<std::collections::HashSet<String>> {
+        Ok(Default::default())
     }
     async fn reconcile(
         &self,
