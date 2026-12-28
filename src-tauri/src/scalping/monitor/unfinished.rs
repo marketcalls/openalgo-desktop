@@ -4,7 +4,7 @@
 //! stop went away, or was changed, while its orders were on their way.
 
 use super::exits::protected_side;
-use super::rest::without_a_book;
+use super::rest::{without_a_book, TRIED_AGAIN};
 use super::sending::Sent;
 use super::telling::{late, order_words, quoted, sentence, subject, taker, Alert};
 use super::{child_key, run_mode, ChildState, ExitChild, Gen, Inner, LegExit, RiskMonitor, SentBy};
@@ -59,8 +59,9 @@ impl Inner {
                 );
             }
             format!(
-                "The last exit did not get through: {}. It is tried again while the price is beyond the stop.",
-                quoted(what)
+                "The last exit did not get through: {}. It is {}.",
+                quoted(what),
+                TRIED_AGAIN
             )
         });
         let state = match (&unclear, &refused) {
@@ -88,21 +89,21 @@ impl Inner {
             sentence(taker(key)),
             order_words(order),
             self.of_the_rest(key, side),
-            self.next_step(key, &e.leg, self.rest(key, side))
+            self.next_step(key, &e.leg, side)
         ))
     }
 
-    /// What the trader does about an order of `leg` nobody has confirmed, with
-    /// `rest` of the position left for the stop.
-    pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, rest: i64) -> String {
+    /// What the trader does about an order of `leg` nobody has confirmed, which
+    /// may take from the position on `side`.
+    pub(super) fn next_step(&self, key: &str, leg: &ExitLeg, side: i64) -> String {
         if self.is_blind(&leg.mode) {
-            without_a_book(key, rest)
-        } else if !self.states.contains_key(key) {
+            without_a_book(key, self.left(key, side))
+        } else if !self.has_a_stop_for(key, side) {
             way_out(leg, "press Close again")
         } else if leg.mode == MODE_LIVE {
-            format!("{}, and the stop protects that part again.", MARK_IT)
+            format!("{}, and the stop does not wait for it any longer.", MARK_IT)
         } else {
-            "OpenAlgo looks for it in the order book. If it was not placed, the stop protects that part again.".to_string()
+            "OpenAlgo looks for it in the order book. If it was not placed, the stop does not wait for it any longer.".to_string()
         }
     }
 
@@ -165,8 +166,8 @@ impl Inner {
             order,
             r.minutes
         );
-        let rest = self.rest(&r.key, r.side);
-        let next = self.next_step(&r.key, &r.leg, rest);
+        let left = self.left(&r.key, r.side);
+        let next = self.next_step(&r.key, &r.leg, r.side);
         if r.is_gone(shown) {
             let message = format!(
                 "{}. The position book shows no open position any more, so that order may have closed it. Until it is settled, a stop on this contract may send nothing. {}",
@@ -185,7 +186,7 @@ impl Inner {
             self.of_the_rest(&r.key, r.side),
             next
         );
-        Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, rest)
+        Alert::new(&r.key, r.open.as_str(), message).leaves(r.side, left)
     }
 }
 
@@ -231,7 +232,7 @@ impl RiskMonitor {
             Some(there) if there == gen => return,
             Some(_) => (
                 "changed",
-                "The new level protects what is left of the position, if anything is.",
+                "The new level protects only what that exit leaves of the position.",
             ),
             None => ("removed", "It sends nothing more."),
         };

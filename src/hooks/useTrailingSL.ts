@@ -31,8 +31,12 @@ import { useOrderEventRefresh } from './useOrderEventRefresh'
 import { useRequestGeneration } from './useRequestGeneration'
 
 const MIN_TRAIL_PROFIT = 1 // don't trail until >= 1 rupee in profit
-const SL_NOT_SAVED = 'Stop-loss not saved. This position is not protected. Try again.'
-const SL_NOT_REMOVED = 'Stop-loss not removed. It is still active. Try again.'
+// Desktop: a request whose answer was lost may have done its work, and an earlier stop may be
+// there still, so neither says more than OpenAlgo knows. The row shows what the server holds.
+const SL_NOT_SAVED =
+  'OpenAlgo did not confirm the stop-loss. Unless its row shows a stop, treat this position as not protected, and try again.'
+const SL_NOT_REMOVED =
+  'OpenAlgo did not confirm that the stop-loss was removed. Treat it as active as long as the row shows it, and try again.'
 const STAY = { duration: Number.POSITIVE_INFINITY }
 
 /** Desktop: how often the stops are read again, as no event tells of a stop that lost its prices. */

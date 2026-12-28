@@ -32,7 +32,7 @@ const LOOK_EVERY: Duration = Duration::from_secs(1);
 
 /// What the trader is told once the stops are read again.
 const STOPS_READ_AGAIN: &str =
-    "OpenAlgo can read the scalping stops again, and every saved stop is enforced.";
+    "OpenAlgo can read the scalping stops again, with those saved or changed meanwhile.";
 
 /// What the trader is told when the stops keep failing to be read.
 pub const STOPS_UNREAD: &str = "Scalping stops could not be read from OpenAlgo's data folder, so a stop saved or changed recently may not be watched yet. Stops already watched stay in place, and OpenAlgo keeps trying. Check that the disk has free space; if this lasts, watch your open positions yourself and restart OpenAlgo.";

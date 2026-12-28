@@ -95,6 +95,7 @@ mod blind;
 mod closing;
 mod consumer;
 mod exits;
+mod held_orders;
 mod leftover;
 mod placing;
 mod predefined;

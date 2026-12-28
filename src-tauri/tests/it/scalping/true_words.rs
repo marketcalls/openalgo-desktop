@@ -227,7 +227,7 @@ async fn the_row_promises_no_exit_beside_a_close_that_rests() {
     let key = m.mon.exit_leg("live", OPT, "NFO", "MIS").key();
     let row = m.mon.unfinished(&key).unwrap().message;
     assert!(row.contains("No margin"), "{row}");
-    let promise = "while the price is beyond the stop and no other order may";
+    let promise = "beyond the stop, for what no other order may still close";
     assert!(row.contains(promise), "{row}");
     m.price_after(20, 93.0).await;
     assert_eq!(m.sent(), [-130, -130], "nothing beside the Close");

@@ -190,6 +190,14 @@ pub(super) fn child_key(leg: &str, attempt: &str, idx: usize) -> String {
     format!("{}#{}#{}", leg, attempt, idx)
 }
 
+/// The leg's key, the attempt's id and the order's place in a `child_key`.
+pub(super) fn parse_child_key(id: &str) -> Option<(&str, &str, usize)> {
+    let mut parts = id.rsplitn(3, '#');
+    let place = parts.next()?.parse().ok()?;
+    let attempt = parts.next()?;
+    Some((parts.next()?, attempt, place))
+}
+
 /// The record of one leg: every order sent for it, since the first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ExitAttempt {

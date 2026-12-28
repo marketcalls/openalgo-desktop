@@ -3,6 +3,7 @@
 
 use super::closing::Claim;
 use super::reconcile::may_turn_back;
+use super::rest::TRIED_AGAIN;
 use super::sending::{Halt, Sending};
 use super::telling::{taker, waiting_part};
 use super::{
@@ -245,7 +246,7 @@ impl RiskMonitor {
             key,
             &format!("other_side {}", gen.1),
             format!(
-                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit was sent, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
+                "Scalping stop for {} {}: it was set for a {} position, but the position is now {} {}. No exit is sent for it, and this stop does not protect it. Remove the stop, or set it again for the position you hold.",
                 sl.symbol,
                 sl.exchange,
                 side(protects_short(sl)),
@@ -297,12 +298,8 @@ impl RiskMonitor {
     /// (LOG-07), or exit orders sent earlier that could not be read back.
     fn exit_blocked(&self, key: &str, sl: &SlState) -> Option<String> {
         if let Err(e) = self.gateway.authorised(run_mode(&sl.mode)) {
-            self.tell_not_closed(
-                key,
-                SentBy::Stop,
-                &e,
-                &format!("its exit was not sent: {}", e),
-            );
+            let what = format!("its exit was not sent: {}", e);
+            self.tell_not_through(key, SentBy::Stop, &e, &what);
             return Some(e);
         }
         if let Some(why) = self.owner_refusal(key, sl) {
@@ -546,9 +543,10 @@ impl RiskMonitor {
                     key,
                     "persist",
                     format!(
-                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is tried again while the price is beyond the stop. If it does not go through, close the position yourself, a Live one in your broker's app.",
+                        "Scalping stop for {}: its exit could not be saved in OpenAlgo's data folder, so {} was not sent. The position is still open. The disk may be full, or the database busy for a moment: it is {}. If it does not go through, close the position yourself, a Live one in your broker's app, and remove the stop here first.",
                         sl.symbol,
-                        if first { "it" } else { "the rest of it" }
+                        if first { "it" } else { "the rest of it" },
+                        TRIED_AGAIN
                     ),
                 );
                 ExitOutcome::Refused("The exit could not be saved before sending".into())

@@ -77,7 +77,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     vi.clearAllMocks()
   })
 
-  it('a save the request never completed shows no stop and says the position is unprotected', async () => {
+  it('a save the request never completed shows no stop and says to treat the position as unprotected', async () => {
     const { result } = await mounted()
     api.saveSL.mockRejectedValue(new Error('network'))
     let saved: boolean | undefined
@@ -87,7 +87,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(saved).toBe(false)
     expect(result.current.slMap[key]).toBeUndefined()
     expect(toast.error).toHaveBeenCalledWith(
-      'Stop-loss not saved. This position is not protected. Try again.',
+      'OpenAlgo did not confirm the stop-loss. Unless its row shows a stop, treat this position as not protected, and try again.',
       undefined,
       { duration: Number.POSITIVE_INFINITY }
     )
@@ -117,7 +117,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(toast.error).not.toHaveBeenCalled()
   })
 
-  it('a removal that failed keeps the stop on screen and says it is still active', async () => {
+  it('a removal that failed keeps the stop on screen and says to treat it as active', async () => {
     const { result } = await mounted([savedRow])
     await waitFor(() => expect(result.current.slMap[key]).toBeDefined())
     api.deleteSL.mockRejectedValue(new Error('network'))
@@ -128,7 +128,7 @@ describe('useTrailingSL shows a stop only once the server acknowledged it', () =
     expect(cleared).toBe(false)
     expect(result.current.slMap[key]).toBeDefined()
     expect(toast.error).toHaveBeenCalledWith(
-      'Stop-loss not removed. It is still active. Try again.',
+      'OpenAlgo did not confirm that the stop-loss was removed. Treat it as active as long as the row shows it, and try again.',
       undefined,
       { duration: Number.POSITIVE_INFINITY }
     )

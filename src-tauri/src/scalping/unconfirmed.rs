@@ -35,7 +35,7 @@ use crate::db::sqlite::SqliteDb;
 use crate::error::Result;
 use crate::services::core::Reply;
 use crate::services::order_reconciler::{
-    held_message, Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
+    Absence, AbsenceTracker, BookSnapshot, Found, HeldOrder, OrderOwner, Unconfirmed,
 };
 use crate::state::AppState;
 use crate::strategy::dispatch::RunMode;
@@ -66,13 +66,18 @@ pub fn repeat_refusal(leg: &ExitLeg) -> String {
 /// trader has done it comes after it.
 pub(super) const MARK_IT: &str = "Check the order book. If the order is not there, the Health page lists it after about half a minute: mark it as not placed there";
 
+/// Said wherever a trader may close the position somewhere else: its stop does
+/// not know of that before the position book shows it, and could sell again.
+pub(super) const REMOVE_IT_FIRST: &str =
+    "If the position has a stop here, remove the stop here first.";
+
 /// What the trader does about an order of `leg` that was not confirmed, before
 /// they do `again` what was refused.
 pub(super) fn way_out(leg: &ExitLeg, again: &str) -> String {
     if leg.mode == MODE_LIVE {
         format!(
-            "{}, then {}. You can also close the position in your broker's app.",
-            MARK_IT, again
+            "{}, then {}. You can also close the position in your broker's app. {}",
+            MARK_IT, again, REMOVE_IT_FIRST
         )
     } else {
         format!(
@@ -284,6 +289,16 @@ fn unconfirmed_of(p: &Pending) -> Unconfirmed<'_> {
     }
 }
 
+/// What the trader is told of the order `p` of an earlier version, which the
+/// order book does not show: what it holds back, and that a stop goes on.
+fn not_found(p: &Pending) -> String {
+    let what = "OpenAlgo did not find it in the order book. It may still be at the broker, so it is not sent again. Until it is settled, the scalping page sends no Buy and no Sell for this contract, and no Close on the side of this order. A stop on this contract is not held back by it. Check the broker's order book and trade book. If the order is not there, mark it as not placed on the Health page. If it is there, OpenAlgo cannot tell that it is this one: manage that order in your broker's app.";
+    format!(
+        "Scalping page: the broker did not confirm the {} {} {} on {}, and {}",
+        p.action, p.quantity, p.symbol, p.exchange, what
+    )
+}
+
 /// The scalping page as an owner of orders.
 pub struct ScalpingOrders {
     ctx: Weak<AppState>,
@@ -392,7 +407,7 @@ impl OrderOwner for ScalpingOrders {
                             // Live: never released on absence alone (P0-3).
                             unresolved += 1;
                             if alert {
-                                let msg = held_message("Scalping page", &u);
+                                let msg = not_found(p);
                                 self.absence.describe(&key, &msg);
                                 book.alert_held(msg);
                             }

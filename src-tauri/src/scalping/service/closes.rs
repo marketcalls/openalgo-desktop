@@ -167,7 +167,7 @@ fn answer(leg: &ExitLeg, sent: &Sent) -> Reply {
     if sent.parts.last().is_some_and(|p| !p.confirmed) {
         let rest = if open > 0 {
             format!(
-                " The other {} was not sent. Press Close again to close it.",
+                " The other {} was not sent. Press Close again for that part.",
                 open
             )
         } else {

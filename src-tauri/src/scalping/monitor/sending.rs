@@ -310,8 +310,8 @@ impl RiskMonitor {
         let key = leg.key();
         if of_the_page && state != Some(ChildState::Unconfirmed) {
             let how = match state {
-                Some(_) => "the broker has confirmed it",
-                None => "it was refused, so nothing of it is at the broker",
+                Some(_) => "the broker has confirmed it.",
+                None => "it was refused, so nothing of it is at the broker.",
             };
             self.tell_order_over(&key, (SentBy::Entry, &akey), how);
         }

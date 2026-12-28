@@ -23,8 +23,9 @@
 
 use super::blind::by_trades;
 use super::closing::held;
+use super::held_orders::unclear;
 use super::placing::held_before;
-use super::reconcile::{past_following, settled, unclear, Settled};
+use super::reconcile::{past_following, settled, Settled};
 use super::record::LegExit;
 use super::telling::{waiting_part, Alert};
 use super::writes::trail;
@@ -589,7 +590,7 @@ impl Play {
         self.inner.exit_refused(&self.key);
         self.inner.note_problem(&self.key, "No margin");
         let what = "the broker refused its exit: No margin";
-        let text = self.inner.not_closed(&self.key, SentBy::Stop, what);
+        let text = self.inner.not_closed(&self.key, SentBy::Stop, what, true);
         self.hears([Alert::new(&self.key, "refused no margin", text)]);
     }
 
@@ -772,9 +773,12 @@ impl Play {
         });
         let (first, more) = (rows.next()?.0, rows.count());
         if more > 0 && more + 1 != a.children.iter().filter(alike).count() {
-            let text = unclear(&self.key, &self.leg, one, more + 1);
+            let what = unclear(&self.key, &self.leg, one, more + 1);
             let order = child_key(&self.key, &a.id, i);
-            self.hears([Alert::new(&self.key, format!("held {order}"), text)]);
+            let alert = self
+                .inner
+                .held(&self.key, format!("held {order}"), one, &what);
+            self.hears([alert]);
             return None;
         }
         self.known_ids.push(first);

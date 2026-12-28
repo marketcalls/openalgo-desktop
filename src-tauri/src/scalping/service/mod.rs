@@ -630,7 +630,7 @@ pub fn reset_tracked(ctx: &AppState) -> Reply {
 }
 
 /// What the page reads when the saved stops cannot be read.
-pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. OpenAlgo keeps enforcing the stops it already holds. Try again; if it keeps happening, restart OpenAlgo.";
+pub const STOPS_UNAVAILABLE: &str = "The saved stop-losses could not be read just now, so this list is not complete. The stops OpenAlgo already holds go on as before. Try again; if it keeps happening, restart OpenAlgo.";
 
 /// A stop as the page shows it, in the list and in the answer to a save: the
 /// web's fields, whether its prices are followed now (`watched`, null while

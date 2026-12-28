@@ -173,7 +173,7 @@ impl Inner {
         let order = format!("your Close of {}", close.qty);
         let message = self.reached_beside(key, e, (side, &order));
         let reason = format!("close_unconfirmed {}", e.attempt.id);
-        Some(Alert::new(key, reason, message).leaves(side, self.rest(key, side)))
+        Some(Alert::new(key, reason, message).leaves(side, self.left(key, side)))
     }
 
     /// Who is sending for the leg now.
