@@ -187,6 +187,46 @@ async fn a_position_book_that_agrees_by_chance_proves_nothing() {
     assert_eq!(p.sold(OPT), 65, "130 sold, 65 bought");
 }
 
+/// Found by the generated sequences (`three_orders`): bought and sold again
+/// before the position book shows either. Its zero is the one from before
+/// both, so the stop goes, but not the record: the book shows the Buy alone a
+/// moment later, and a Close of that row sells nothing.
+#[tokio::test]
+async fn a_late_book_does_not_sell_again_what_was_bought_and_sold() {
+    let p = Page::open().await;
+    p.holds(&[]);
+    p.order("BUY", 65).await;
+    p.order("SELL", 65).await;
+    let both = [("MOCK-1", "BUY", 65, DONE), ("MOCK-2", "SELL", 65, DONE)];
+    p.pass(1, &both).await;
+    assert_eq!(p.stop(), None, "nothing is held");
+    p.holds(&[(OPT, 65)]);
+    let (s, b) = p.close(OPT, 65).await;
+    assert_eq!(p.sold(OPT), 65, "{b}");
+    assert!(!s.is_success(), "{b}");
+    p.pass(1, &both).await;
+    // Once the book had its time, it is taken at its word again.
+    p.pass(50, &both).await;
+    let (s, b) = p.close(OPT, 65).await;
+    assert!(s.is_success(), "{b}");
+}
+
+/// Found by the generated sequences: the long is turned round, and a Buy is
+/// under way. The position book still shows the long from before, which says
+/// nothing of the Buy: it is rejected, and the short keeps its stop.
+#[tokio::test]
+async fn an_old_book_sets_no_stop_for_an_order_that_is_then_rejected() {
+    let p = long_65().await;
+    p.order("SELL", 130).await;
+    p.order("BUY", 65).await;
+    let sold = ("MOCK-1", "SELL", 130, DONE);
+    p.pass(1, &[sold, ("MOCK-2", "BUY", 65, OPEN)]).await;
+    assert_eq!(p.stop(), short(105.0));
+    p.holds(&[(OPT, -65)]);
+    p.pass(1, &[sold, ("MOCK-2", "BUY", 65, "rejected")]).await;
+    assert_eq!(p.stop(), short(105.0));
+}
+
 impl M {
     /// OpenAlgo is closed and opened again: the same data folder and broker,
     /// and nothing of what the monitor remembered.

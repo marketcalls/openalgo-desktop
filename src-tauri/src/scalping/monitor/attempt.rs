@@ -333,6 +333,25 @@ impl ExitAttempt {
         (!self.net0_unknown).then_some(self.net0 + fills)
     }
 
+    /// The position book, at `net`, shows that the order at `i` opened a
+    /// position on its side, while no fill of it is known: nothing before it,
+    /// and no fill of the others, brings the book there, and the others have
+    /// not closed it since. A book from before the order can show whatever
+    /// was held then.
+    pub(super) fn only_by(&self, i: usize, net: i64) -> bool {
+        let Some(side) = self.children.get(i).map(|c| c.signed(1)) else {
+            return false;
+        };
+        let others = self.children.iter().enumerate().filter(|(n, _)| *n != i);
+        let fills = others.map(|(_, c)| c.signed(c.filled.max(0)) * side);
+        let (mut with, mut against) = (0, 0);
+        for q in fills {
+            with += q.max(0);
+            against += (-q).max(0);
+        }
+        !self.net0_unknown && self.net0 * side + with <= 0 && net * side > against
+    }
+
     /// What may still be taken from a position on `side`, sells negative.
     fn open(&self, side: i64) -> i64 {
         self.taking(side).map(|c| c.signed(c.open_qty())).sum()

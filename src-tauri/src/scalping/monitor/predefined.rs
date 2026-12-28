@@ -110,9 +110,9 @@ fn verdict(a: &ExitAttempt, i: usize, pos: Option<LegPosition>, now: DateTime<Ut
     let proven = match before {
         // Nothing was held: whatever fills is on its side.
         Some(0) if earlier_ended => true,
-        Some(before) => {
+        Some(_) => {
             let by_record = filled && a.expected().is_some_and(|n| n * side > 0);
-            by_record || (shown && before * side <= 0 && others_ended())
+            by_record || (others_ended() && a.only_by(i, held.unwrap_or_default()))
         }
         // The position before the first order is not known.
         None => filled && shown && !a.takes(side),
@@ -573,6 +573,21 @@ mod tests {
                 vec![order(-130, 65, Dead)],
                 net(0),
                 Nothing,
+            ),
+            // Nor is a book that may be from before them all a proof.
+            (
+                "turned, and a Buy that is still open",
+                Some(65),
+                vec![filled(-130), working(65)],
+                net(65),
+                Wait,
+            ),
+            (
+                "short, turned, and a Sell that is still open",
+                Some(0),
+                vec![filled(-65), filled(130), working(-130)],
+                net(-65),
+                Wait,
             ),
             // Another order may be what the book shows.
             (

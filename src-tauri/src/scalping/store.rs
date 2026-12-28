@@ -348,6 +348,14 @@ fn write_sl(tx: &Connection, u: &SlUpsert) -> Result<SlState> {
     Ok(row)
 }
 
+/// Takes the stop off a row at one version and leaves the exit orders on it.
+const ORDERS_ALONE: &str = "UPDATE scalping_sl_state SET
+        side = 'BUY', entry_price = 0, quantity = 0, initial_sl = NULL,
+        trailing_enabled = 0, trailing_step = NULL, highest_price = NULL,
+        lowest_price = NULL, current_sl = NULL, target = NULL, is_active = 0,
+        version = version + 1, updated_at = datetime('now')
+     WHERE id = ?1 AND version = ?2";
+
 #[derive(Clone)]
 pub struct Store {
     db: Arc<SqliteDb>,
@@ -455,30 +463,22 @@ impl Store {
     ) -> Result<bool> {
         let conn = self.db.conn()?;
         let tx = crate::db::sqlite::write_transaction(&conn)?;
-        let rows: Vec<(i64, bool, Option<String>)> = tx
+        let rows: Vec<(i64, i64, bool, Option<String>)> = tx
             .prepare(
-                "SELECT id, is_active, exit_attempt FROM scalping_sl_state
+                "SELECT id, version, is_active, exit_attempt FROM scalping_sl_state
                  WHERE symbol = ?1 AND exchange = ?2 AND product = ?3 AND (?4 IS NULL OR mode = ?4)",
             )?
             .query_map(params![symbol, exchange, product, mode], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<rusqlite::Result<_>>()?;
         let mut removed = false;
-        for (id, active, attempt) in rows {
+        for (id, version, active, attempt) in rows {
             let sent = attempt.is_some_and(|t| super::monitor::ExitAttempt::sent_orders(&t));
             if !sent {
                 tx.execute("DELETE FROM scalping_sl_state WHERE id = ?1", [id])?;
             } else if active {
-                tx.execute(
-                    "UPDATE scalping_sl_state SET
-                        side = 'BUY', entry_price = 0, quantity = 0, initial_sl = NULL,
-                        trailing_enabled = 0, trailing_step = NULL, highest_price = NULL,
-                        lowest_price = NULL, current_sl = NULL, target = NULL, is_active = 0,
-                        version = version + 1, updated_at = datetime('now')
-                     WHERE id = ?1",
-                    [id],
-                )?;
+                tx.execute(ORDERS_ALONE, [id, version])?;
             } else {
                 continue;
             }
@@ -488,14 +488,16 @@ impl Store {
         Ok(removed)
     }
 
-    /// Remove exactly this row at this version: a stop edited or replaced
-    /// meanwhile is never deleted by a clear of the old one (LOG-06).
-    pub fn delete_sl_exact(&self, id: i64, version: i64) -> Result<bool> {
-        let conn = self.db.conn()?;
-        let n = conn.execute(
-            "DELETE FROM scalping_sl_state WHERE id = ?1 AND version = ?2",
-            params![id, version],
-        )?;
+    /// Remove exactly the stop on this row at this version: one edited or
+    /// replaced meanwhile is never deleted by a clear of the old one
+    /// (LOG-06). The row stays for its exit orders when `keep_orders`.
+    pub fn delete_sl_exact(&self, (id, version): (i64, i64), keep_orders: bool) -> Result<bool> {
+        let remove = if keep_orders {
+            ORDERS_ALONE
+        } else {
+            "DELETE FROM scalping_sl_state WHERE id = ?1 AND version = ?2"
+        };
+        let n = self.db.conn()?.execute(remove, [id, version])?;
         Ok(n > 0)
     }
 

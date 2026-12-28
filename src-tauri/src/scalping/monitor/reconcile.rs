@@ -67,9 +67,18 @@ impl Inner {
     }
 }
 
+/// The orders of `a` ended so long ago that the position book is not behind
+/// them any more.
 fn past_following(a: &ExitAttempt, now: DateTime<Utc>) -> bool {
     a.settled_at
         .is_none_or(|t| (now - t).num_milliseconds() >= FOLLOW_MS)
+}
+
+/// Whether the position book may still show a position the orders of `a` have
+/// closed since, though it shows the one they left: it can have stood there
+/// before them, when they filled both ways.
+pub(super) fn may_turn_back(a: &ExitAttempt, now: DateTime<Utc>) -> bool {
+    a.both_ways() && !past_following(a, now)
 }
 
 impl RiskMonitor {

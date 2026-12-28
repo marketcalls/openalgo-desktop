@@ -47,7 +47,7 @@ impl Store {
             .into_iter()
             .partition(|s| expired(&s.symbol, &s.exchange, now));
         for s in over {
-            match self.delete_sl_exact(s.id, s.version) {
+            match self.delete_sl_exact((s.id, s.version), false) {
                 Ok(_) => tracing::info!(
                     "The scalping stop for {} {} ({}) was removed: the contract has expired",
                     s.symbol,

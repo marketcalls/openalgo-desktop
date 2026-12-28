@@ -2,6 +2,7 @@
 //! themselves go out through `sending`, as a Close's do.
 
 use super::closing::Claim;
+use super::reconcile::may_turn_back;
 use super::sending::{Halt, Sending};
 use super::telling::taker;
 use super::{
@@ -501,13 +502,15 @@ impl RiskMonitor {
     /// row while an order on it may still fill, the page's own included, or
     /// one filled so lately that the position book may not show it yet. One
     /// the database does not let go of stays enforced: the next start would
-    /// bring it back.
+    /// bring it back. The leg's orders go with their row, unless the position
+    /// book may yet show a position they have closed: a Close would sell it
+    /// again.
     pub(super) async fn clear(&self, key: &str, gen: Gen, leg: &ExitLeg) -> Cleared {
         // In turn with the writes of the leg's orders: none is added, the
         // page's own included, while the stop goes.
         let writers = self.writers(key);
         let turn = writers.attempt.lock().await;
-        {
+        let keep_orders = {
             let now = self.clock.now();
             let inner = self.inner.lock();
             let Some(stop) = inner.states.get(key).filter(|l| l.gen == gen) else {
@@ -518,10 +521,11 @@ impl RiskMonitor {
             if sent.is_some_and(|a| !a.ended() || a.unseen(side, now)) {
                 return Cleared::No;
             }
-        }
+            sent.is_some_and(|a| may_turn_back(a, now))
+        };
         // On the blocking pool: a busy database holds no async worker.
         let store = self.store.clone();
-        let deleted = tokio::task::spawn_blocking(move || store.delete_sl_exact(gen.0, gen.1))
+        let deleted = tokio::task::spawn_blocking(move || store.delete_sl_exact(gen, keep_orders))
             .await
             .unwrap_or_else(|e| Err(crate::error::AppError::Internal(e.to_string())));
         match deleted {
@@ -546,8 +550,9 @@ impl RiskMonitor {
             let troubled = inner.troubled.remove(key);
             if inner.states.get(key).map(|l| l.gen) == Some(gen) {
                 inner.states.remove(key);
-                // Its orders ended, and went with its row.
-                inner.attempts.remove(key);
+                if !keep_orders {
+                    inner.attempts.remove(key);
+                }
                 inner.moves += 1;
                 // A sync reading the stops now may have read this row
                 // before its delete: it reads again (`install`).
